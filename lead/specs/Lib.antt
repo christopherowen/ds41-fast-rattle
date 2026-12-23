@@ -6,7 +6,7 @@ from Rattle.pool.types use Copied
 from Rattle.serve.types use Engine, Part
 from Rattle.share.types use Rows, Work
 from native.Bool use ltb
-from native.List use get_or
+from native.List use get_or, length
 from std.Bool use Bool, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 
@@ -28,9 +28,18 @@ abbrev pub all_rows : Engine → List Part → List Rows
 all_rows _ [] = []
 all_rows engine (part ∷ rest) = rows_of engine part ∷ all_rows engine rest
 
-abbrev pub are_inside : (count : ℕ) → List Part → Bool
-are_inside _ [] = true
-are_inside count (part ∷ rest) = ltb part.slot count && are_inside count rest
+abbrev pub nobody : Part
+nobody = record { slot = 0; from = 0; tokens = []; drafts = []; }
+
+-- These parts of a pass, in this order.
+abbrev pub picked : List Part → (which : List ℕ) → List Part
+picked _ [] = []
+picked parts (at ∷ rest) = get_or parts at nobody ∷ picked parts rest
+
+abbrev pub are_there : (count : ℕ) → List Part → (which : List ℕ) → Bool
+are_there _ _ [] = true
+are_there count parts (at ∷ rest) =
+    ltb at (length parts) && (ltb (get_or parts at nobody).slot count && are_there count parts rest)
 
 abbrev pub work_of : List Copied → Engine → Span → List Part → Work
 work_of copies engine span parts = record {

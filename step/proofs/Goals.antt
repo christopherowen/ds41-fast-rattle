@@ -60,9 +60,9 @@ long_one-loop-slot-preserved it =
                 let reads : b ≡ true = ap not (sym inside.makes.ensures.value ∙ inside.if-not-makes.is) in
                 inside.found-is ∙ elim inside.after-match-job.branch [
                   | inr isnt ↦ isnt.found-is ∙ way.in-None.is ∙ sym (start ∙ not-all a b c d e
-                      (inr (inr (inl (ap has_job (sym inside.job.ensures.value ∙ isnt.in-None-job.is))))))
+                      (inr (inr (inl (ap has_job (sym inside.job.ensures.is ∙ isnt.in-None-job.is))))))
                   | inl has ↦
-                      let is_job : c ≡ true = ap has_job (sym inside.job.ensures.value ∙ has.in-Some-job.is) in
+                      let is_job : c ≡ true = ap has_job (sym inside.job.ensures.is ∙ has.in-Some-job.is) in
                       let is_rows : has.element-wants.value.rows ≡ rows =
                         ap (λ (it : Want). it.rows) (sym (is-item {all = wants} {at = slot} nothing_wanted has.element-wants.is).1) in
                       has.found-is ∙ elim has.after-if-rows-gt0.branch [

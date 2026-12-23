@@ -1,0 +1,140 @@
+//! In which passes the mover runs the parts of a turn, and which of its tokens belong to which part.
+//!
+//! `serve` plans one pass for a turn, and proves that no part of it touches another one. So its parts may run one after
+//! another, in any groups. The mover has two ways to run rows: those of prompts, and those of slots that write. Short
+//! chunks of prompts run together, as in `group_prefill_slices` of `include/ds41_sched.hpp`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod flight;
+
+ghost {
+    from Rattle.forwards.specs use
+        all_fine, all_parts, old_for, place, rows_for, those
+};
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
+
+use serve::Part;
+use std::vec::Vec;
+
+pub const PROMPT: u32 = 0;
+pub const PROMPT_END: u32 = 1;
+pub const DECODE: u32 = 2;
+/// Chunks of up to so many rows may run together, and so many rows in all. `kPrefillBatchMaxRows`.
+pub const SHORT: u32 = 512;
+pub const TOGETHER: u32 = 2048;
+
+/// What decides where a part runs.
+#[derive(Clone, Copy, Drop)]
+pub struct Shape {
+    pub rows: u32,
+    /// Its prompt is read, and it makes tokens.
+    pub writes: bool,
+    /// It has the last row of its prompt.
+    pub ends: bool,
+    /// It is a small chunk that needs the kernels of a large one, and runs alone.
+    pub alone: bool,
+}
+
+/// A pass of the mover.
+#[derive(Drop)]
+pub struct Forward {
+    pub kind: u32,
+    /// The kernels are those of a large chunk.
+    pub as_many: bool,
+    /// Which parts of the turn it has.
+    pub parts: Vec<usize>,
+}
+
+/// Each part is in one pass. The prompts come first, in their order, and then all slots that write.
+#[total]
+pub fn split(shapes: &[Shape]) -> Vec<Forward>
+    ensures once { all_parts result ≡ those false 0 shapes.now ++ those true 0 shapes.now }
+    ensures fine { all_fine shapes.now result ≡ true }
+{
+    let (mut found, mut writers) = (Vec::new(), Vec::new());
+    let (mut open, mut rows, mut ends) = (Vec::new(), 0, false);
+    let mut at = 0;
+    while at < shapes.len() {
+        let shape = shapes[at];
+        if shape.writes {
+            writers.push(at);
+        } else {
+            let is_short = !shape.alone && shape.rows <= SHORT;
+            if open.len() > 0 && (!is_short || shape.rows > TOGETHER - rows) {
+                found.push(Forward { kind: kind_of(ends), as_many: false, parts: open });
+                open = Vec::new();
+                rows = 0;
+                ends = false;
+            }
+            if is_short {
+                open.push(at);
+                rows += shape.rows;
+                ends = ends || shape.ends;
+            } else {
+                let mut alone = Vec::new();
+                alone.push(at);
+                found.push(Forward { kind: kind_of(shape.ends), as_many: shape.alone, parts: alone });
+            }
+        }
+        at += 1;
+    }
+    if open.len() > 0 {
+        found.push(Forward { kind: kind_of(ends), as_many: false, parts: open });
+    }
+    if writers.len() > 0 {
+        found.push(Forward { kind: DECODE, as_many: false, parts: writers });
+    }
+    found
+}
+
+#[total]
+fn kind_of(ends: bool) -> u32
+    ensures { result ≡ specs.kind_of ends }
+{
+    if ends { PROMPT_END } else { PROMPT }
+}
+
+/// Puts the mover's answer to a pass where `serve` wants it: for each part the tokens after its last token and after each
+/// of its drafts. A row without numbers has none. It gives nothing if there are too many rows or too few.
+#[total]
+pub fn place(
+    given: Vec<Vec<Option<u32>>>, forward: &Forward, parts: &[Part], tokens: &[Option<u32>],
+) -> Option<Vec<Vec<Option<u32>>>>
+    ensures { result ≡ place forward.now.kind parts.now forward.now.parts tokens.now given }
+    ensures as_long { (placed : _) → result ≡ Some placed → length placed ≡ length given }
+{
+    let (mut given, mut rest) = (given, tokens);
+    for &at in forward.parts.as_slice() {
+        let (before, rows) = if at < parts.len() { size_of(forward.kind, &parts[at]) } else { (0, 0) };
+        if rows > rest.len() {
+            return None;
+        }
+        let (own, later) = rest.split_at(rows);
+        if at < given.len() {
+            let mut new = Vec::new();
+            new.extend_from_copies(own.split_at(before).1);
+            given[at] = new;
+        }
+        rest = later;
+    }
+    if rest.len() > 0 { None } else { Some(given) }
+}
+
+/// For how many rows of a part the mover answers with a token, and how many of these say nothing new.
+#[total]
+fn size_of(kind: u32, part: &Part) -> (usize, usize)
+    ensures { (result.0 ≡ old_for kind part.now) × (result.1 ≡ rows_for kind part.now) }
+    ensures inside { result.0 ≤ result.1 }
+{
+    let count = part.tokens.len();
+    if kind == PROMPT || count == 0 {
+        (0, 0)
+    } else if kind == PROMPT_END {
+        (0, 1)
+    } else {
+        (count - 1, count + part.drafts.len())
+    }
+}

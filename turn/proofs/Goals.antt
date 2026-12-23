@@ -8,7 +8,8 @@ from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
 from Rattle.serve.specs use held_by, if_some, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Job, Part, Want
 use Rattle.turn.crate.needs {𝓁} as goal
-from Rattle.turn.specs use after_hold, chunk_of, hold_of, is_free, is_reading, queue_of, stays, stays_for, turns_for, unblocks, waits_for, want_for
+from Rattle.turn.specs use
+    after_hold, chunk_of, hold_of, is_free, is_reading, queue_of, stays, stays_for, turns_for, unblocks, up_to, waits_for, want_for
 from Rattle.turn.types use Hold
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -88,15 +89,15 @@ waiting-loop-slot-preserved it =
     let grown : it.after-match-job.queue ≡ it.loop-slot.queue ++ one = elim it.after-match-job.branch [
       | inl way ↦
           let job = way.in-Some.field-0 in
-          let is_job : job_of at engine ≡ Some job = sym it.job.ensures.value ∙ way.in-Some.is in
+          let is_job : job_of at engine ≡ Some job = sym it.job.ensures.is ∙ way.in-Some.is in
           let is_held = way.held-held.ensures.value in
           way.queue-is ∙ elim way.after-if-held-prompt.branch [
             | inl more ↦
                 more.queue-is ∙ more.push.ensures.value ∙ ap (it.loop-slot.queue ++◌) (
                   ap (λ held. [ record { id = job.id; remaining = job.prompt - held; total = job.prompt;
-                    turns = more.turns_of.result; unblock = more.unblocks.result; } ]) is_held
+                    turns = more.number_of.result; unblock = more.unblocks.result; } ]) is_held
                   ∙ ap (λ turns. [ record { id = job.id; remaining = job.prompt - held_by at engine; total = job.prompt;
-                    turns = turns; unblock = more.unblocks.result; } ]) more.turns_of.ensures.value
+                    turns = turns; unblock = more.unblocks.result; } ]) more.number_of.ensures.value
                   ∙ ap (λ unblock. [ record { id = job.id; remaining = job.prompt - held_by at engine; total = job.prompt;
                     turns = get_or turns at 0; unblock = unblock; } ]) more.unblocks.ensures.value
                   ∙ sym (one-for is_job (omega only (more.if-held-prompt.is, is_held)) (sym more.stays.ensures.value ∙ more.if-not-stays.is)))
@@ -107,7 +108,7 @@ waiting-loop-slot-preserved it =
                 ])))
           ]
       | inr way ↦
-          let is_job : job_of at engine ≡ None = sym it.job.ensures.value ∙ way.in-None.is in
+          let is_job : job_of at engine ≡ None = sym it.job.ensures.is ∙ way.in-None.is in
           way.queue-is ∙ sym (append-nil _)
             ∙ ap (it.loop-slot.queue ++◌) (sym (ap (waits_for (get_or turns at 0) (held_by at engine)
               (unblocks engine holds at engine.memory.count) (stays at engine holds)) is_job))
@@ -147,12 +148,14 @@ wishes-loop-slot-preserved it =
         omega only (size', length-append it.loop-slot.turns [ it.waited.result ]),
         omega only (size'', length-append it.loop-slot.holds [ it.if-stays.value ]),
         λ slot below. next-one {all = it.loop-slot.wants} {at = slot} {n = at} {one = it.want.result} nothing_wanted
-          {Is = λ i one. one ≡ want_for slices (get_or it.args.drafts.now i []) (stays i engine old.holds) (held_by i engine) (job_of i engine)}
+          {Is = λ i one. one ≡ want_for slices (get_or it.args.firsts.now i 0) (get_or it.args.drafts.now i []) (stays i engine old.holds) (held_by i engine) (job_of i engine)}
           size each
           (it.want.ensures.value
-            ∙ ap (λ those. want_for those (get_or it.args.drafts.now at []) it.stays-stays.result (held_by at engine) (job_of at engine))
+            ∙ ap (λ those. want_for those it.number_of.result (get_or it.args.drafts.now at []) it.stays-stays.result (held_by at engine) (job_of at engine))
               it.as_slice-5.ensures.value
-            ∙ ap (λ test. want_for slices (get_or it.args.drafts.now at []) test (held_by at engine) (job_of at engine)) still) below,
+            ∙ ap (λ first. want_for slices first (get_or it.args.drafts.now at []) it.stays-stays.result (held_by at engine) (job_of at engine))
+              it.number_of.ensures.value
+            ∙ ap (λ test. want_for slices (get_or it.args.firsts.now at 0) (get_or it.args.drafts.now at []) test (held_by at engine) (job_of at engine)) still) below,
         λ slot below. next-one {all = it.loop-slot.turns} {at = slot} {n = at} {one = it.waited.result} 0
           {Is = λ i one. one ≡ turns_for slices (get_or old.turns i 0) (stays i engine old.holds) (held_by i engine) (job_of i engine)}
           size' waits
@@ -173,7 +176,7 @@ others-loop-slot-preserved it =
       (omega only it.loop-slot-test.is,
         omega only (size, length-append it.loop-slot.wants [ it.want.result ]),
         λ slot below. next-one {all = it.loop-slot.wants} {at = slot} {n = it.loop-slot.slot} {one = it.want.result} nothing_wanted
-          {Is = λ i one. one ≡ want_for [] (get_or it.args.drafts.now i []) true (held_by i engine) (job_of i engine)}
+          {Is = λ i one. one ≡ want_for [] 0 (get_or it.args.drafts.now i []) true (held_by i engine) (job_of i engine)}
           size each it.want.ensures.value below)
 
 is-item : {A : Type 0} {all : List A} {at : ℕ} {one : A} (other : A) → get_elem? all at ≡ Some one
@@ -188,10 +191,10 @@ beyond [] _ _ _ = refl
 beyond (_ ∷ _) zero _ short = absurd (omega only short)
 beyond (_ ∷ rest) (suc at) other short = beyond rest at other (omega only short)
 
-pub turns_of-returns : goal.turns_of-returns-goal
-turns_of-returns it = elim it.if-slot-len.branch [
-  | inl way ↦ way.value-is ∙ sym (is-item {all = it.args.turns.now} {at = it.args.slot} 0 way.element-turns.is).1
-  | inr way ↦ way.value-is ∙ sym (beyond it.args.turns.now it.args.slot 0 (omega only (way.if-slot-len.is, it.len.ensures.value)))
+pub number_of-returns : goal.number_of-returns-goal
+number_of-returns it = elim it.if-slot-len.branch [
+  | inl way ↦ way.value-is ∙ sym (is-item {all = it.args.all.now} {at = it.args.slot} 0 way.element-all.is).1
+  | inr way ↦ way.value-is ∙ sym (beyond it.args.all.now it.args.slot 0 (omega only (way.if-slot-len.is, it.len.ensures.value)))
 ]
 
 -- ## A new request
@@ -251,7 +254,7 @@ want-returns it =
     let slot = it.args.slot in
     let slices = it.args.slices.now in
     let own = get_or it.args.drafts.now slot [] in
-    let is_job : job_of slot engine ≡ Some it.in-Some.field-0 = sym it.job-job.ensures.value ∙ it.in-Some.is in
+    let is_job : job_of slot engine ≡ Some it.in-Some.field-0 = sym it.job-job.ensures.is ∙ it.in-Some.is in
     let test : ltb (held_by slot engine) it.in-Some.field-0.prompt ≡ false = grind only (it.if-held-prompt.is, it.held.ensures.value) in
     let drafts : it.if-slot-len.own ≡ own = elim it.if-slot-len.branch [
       | inl way ↦ way.own-is ∙ way.extend_from_copies.ensures.value ∙ ap (◌++ way.as_slice.result.now) it.new-own.ensures.value
@@ -260,8 +263,8 @@ want-returns it =
           ∙ sym (beyond it.args.drafts.now slot [] (omega only (way.if-slot-len.is, it.len.ensures.value)))
     ] in
     ap (λ drafts. record { rows = it.in-Some.field-0.end; drafts = drafts }) drafts
-      ∙ sym (ap (want_for slices own it.args.stays (held_by slot engine)) is_job
-        ∙ ap (λ test. cond test (record { rows = cond it.args.stays 0 (chunk_of it.in-Some.field-0.id slices); drafts = [] })
+      ∙ sym (ap (want_for slices it.args.first own it.args.stays (held_by slot engine)) is_job
+        ∙ ap (λ test. cond test (record { rows = cond it.args.stays 0 (up_to it.args.first (chunk_of it.in-Some.field-0.id slices)); drafts = [] })
           (record { rows = it.in-Some.field-0.end; drafts = own })) test)
 
 -- ## Something runs
@@ -442,6 +445,10 @@ some-part engine wants (suc last) slot {part} below inside is =
           omega only (more, ap length one)
     ]
 
+some-up_to : (first : ℕ) {chunk : ℕ} → 0 < chunk → 0 < up_to first chunk
+some-up_to zero some = some
+some-up_to (suc _) some = omega only some
+
 pub wishes-returns-clause-runs : goal.wishes-returns-clause-runs-goal
 wishes-returns-clause-runs it (max_short, chunk) slot job is =
     let engine = it.args.engine.now in
@@ -468,15 +475,16 @@ wishes-returns-clause-runs it (max_short, chunk) slot job is =
       let (slot', inside, job', is', waits', alone', same) = of-queue engine old.turns old.holds count {at = first.at} first.there in
       let test : ltb (held_by slot' engine) job'.prompt ≡ true = grind only waits' in
       let match : eqb first.slice.id job'.id ≡ true = (let here : first.slice.id ≡ job'.id = sym first.same ∙ sym same in grind only here) in
-      let rows : (get_or wants slot' nothing_wanted).rows ≡ first.slice.chunk =
+      let cap = get_or it.args.firsts.now slot' 0 in
+      let rows : (get_or wants slot' nothing_wanted).rows ≡ up_to cap first.slice.chunk =
         ap (λ (it : Want). it.rows) (each slot' (omega only (inside, all))
-          ∙ ap (want_for slices (get_or it.args.drafts.now slot' []) (stays slot' engine old.holds) (held_by slot' engine)) is')
-          ∙ ap (λ test. (cond {A = Want} test (record { rows = cond (stays slot' engine old.holds) 0 (chunk_of job'.id slices); drafts = [] })
+          ∙ ap (want_for slices cap (get_or it.args.drafts.now slot' []) (stays slot' engine old.holds) (held_by slot' engine)) is')
+          ∙ ap (λ test. (cond {A = Want} test (record { rows = cond (stays slot' engine old.holds) 0 (up_to cap (chunk_of job'.id slices)); drafts = [] })
             (record { rows = job'.end; drafts = get_or it.args.drafts.now slot' [] })).rows) test
-          ∙ ap (λ test. cond test 0 (chunk_of job'.id slices)) alone'
-          ∙ ap (chunk_of job'.id) first.is ∙ ap (λ test. cond test first.slice.chunk (chunk_of job'.id first.rest)) match in
+          ∙ ap (λ test. cond test 0 (up_to cap (chunk_of job'.id slices))) alone'
+          ∙ ap (up_to cap) (ap (chunk_of job'.id) first.is ∙ ap (λ test. cond test first.slice.chunk (chunk_of job'.id first.rest)) match) in
       let runs' = sane.runs slot' job' is' in
-      let (part, there') = part-there engine slot' (get_or wants slot' nothing_wanted) job' is' (omega only (rows, first.some)) runs'.waits in
+      let (part, there') = part-there engine slot' (get_or wants slot' nothing_wanted) job' is' (omega only (rows, some-up_to cap first.some)) runs'.waits in
       some-part engine wants count slot' inside (omega only (size, all, inside)) there' in
     elim (which (ltb (held_by slot engine) job.prompt)) [
       | inl waits ↦ elim (which (stays slot engine old.holds)) [
@@ -487,8 +495,8 @@ wishes-returns-clause-runs it (max_short, chunk) slot job is =
       | inr read ↦
           let rows : (get_or wants slot nothing_wanted).rows ≡ job.end =
             ap (λ (it : Want). it.rows) (each slot (omega only (runs.inside, all))
-              ∙ ap (want_for slices (get_or it.args.drafts.now slot []) (stays slot engine old.holds) (held_by slot engine)) is)
-              ∙ ap (λ test. (cond {A = Want} test (record { rows = cond (stays slot engine old.holds) 0 (chunk_of job.id slices); drafts = [] })
+              ∙ ap (want_for slices (get_or it.args.firsts.now slot 0) (get_or it.args.drafts.now slot []) (stays slot engine old.holds) (held_by slot engine)) is)
+              ∙ ap (λ test. (cond {A = Want} test (record { rows = cond (stays slot engine old.holds) 0 (up_to (get_or it.args.firsts.now slot 0) (chunk_of job.id slices)); drafts = [] })
                 (record { rows = job.end; drafts = get_or it.args.drafts.now slot [] })).rows) read in
           let (part, there) = part-there engine slot (get_or wants slot nothing_wanted) job is (omega only (rows, runs.more)) runs.waits in
           some-part engine wants count slot runs.inside (omega only (size, all, runs.inside)) there

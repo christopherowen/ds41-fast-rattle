@@ -40,7 +40,8 @@ all ranks have the same slabs again. (Not written.)
 
 ## What an engine knows
 
-`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. (Not written.)
+`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
+for plain text. Drafts, branches, grammars and images aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -61,6 +62,13 @@ Between two orders it does these things, in this order:
 
 If nothing is queued and nobody runs, it gives memory back (`slabs`), and waits for the next event.
 
+A turn of `step` can need several passes, since the mover computes long and short parts differently, and prompts apart
+from slots that write. `forwards` splits it, and puts the answers together again. Each part is in exactly one pass, and
+the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
+
+`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take the order, the engine
+ends and says so, before any rank has begun it.
+
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
 
@@ -68,14 +76,15 @@ says. So `drive` has to show four things, and these are its contract:
   slots have open drafts or branches, how long each slot is, and which checkpoints there are.
 - The rows, tokens and pages of a `Run` are exactly the parts of the pass that `serve` planned, and the answer to it gives
   each part its own tokens.
-- Copies of pages go out with the first pass after the change that needs them, before anything writes there.
+- Copies of pages go out with the first pass after the change that needs them, before anything writes there. The mover
+  makes them one after another, so one may read what another has written.
 - It never waits for an event that can't come: while any request is left, there is an order on its way.
 
 ## What a request begins with
 
 `begin` holds what the engine remembers of each slot beside its text and pages: its checkpoints, what is known of the
 kernels that computed its entries (`resume::known_after`), its images and its salt. For a prompt it lists the choices, the
-best first. (Not written.)
+best first. (Written, and its proofs are open.)
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
@@ -93,10 +102,14 @@ Both are ported, and `begin` is where they would come in.
 
 ## The memory of the pages
 
-`slabs` says which slabs of pages have memory. `Map` comes before the first pass with a page in a slab without any. When
-that is refused, the request loses a parked slot after another to it, and if none is left, it is refused, unless
-others still run. Then it waits for them. Slabs without a page in use are given back when nothing runs, or when any rank
-has little memory left.
+The pool only gives out pages that have memory. It begins with none, `add_slab` gives it the pages of one more slab after
+a `Map`, and `take_slab` takes them back before an `Unmap`, if none of them is in use. So no pass can ever name a page
+without memory, and a refused `Map` leaves no request behind with pages that it can't use.
+
+`slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
+rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
+nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
+left. (Not written.)
 
 ## The HTTP side
 

@@ -67,6 +67,7 @@ memory-impl-Memory-takes-lacks-requires-clause-here it =
 pub memory-impl-Memory-new-invariant_of-result : goal.memory-impl-Memory-new-invariant_of-result-goal
 memory-impl-Memory-new-invariant_of-result it = record {
   kept = grind;
+  bounded = it.requires.bounded;
   sound = rw (it.new-2.ensures.value, it.new-3.ensures.value) (record {
     size = it.new.ensures.size;
     few = it.requires.few;
@@ -90,6 +91,7 @@ memory-impl-Memory-evict-reset-requires-clause-here it =
 pub memory-impl-Memory-evict-invariant_of-self : goal.memory-impl-Memory-evict-invariant_of-self-goal
 memory-impl-Memory-evict-invariant_of-self it = record {
   kept = grind;
+  bounded = it.ranges.self-invariant.bounded;
   sound = rw (it.without-parked.ensures.value, it.as_slice.ensures.value)
     (evicts-well it.ranges.self-invariant.sound it.reset.ensures.others.0 it.reset.ensures.others.1
       it.reset.ensures.size it.reset.ensures.no_page_lost it.requires.there it.reset.ensures.empty.0
@@ -138,13 +140,14 @@ pub memory-impl-Memory-advance-invariant_of-self : goal.memory-impl-Memory-advan
 memory-impl-Memory-advance-invariant_of-self it = elim it.match-active_of.branch [
   | inl way ↦ record {
     kept = grind;
+    bounded = it.ranges.self-invariant.bounded;
     sound = rw way.self-slots-is
       (goes-on-well it.ranges.self-invariant.sound
         (runs it.as_slice.ensures.value it.active_of.ensures.value way.in-Some.is)
         way.if-tokens-end.is way.advance.ensures.holds way.advance.ensures.others way.advance.ensures.same
         way.advance.ensures.size);
   }
-  | inr way ↦ record { sound = rw way.self-slots-is it.ranges.self-invariant.sound; kept = grind; }
+  | inr way ↦ record { sound = rw way.self-slots-is it.ranges.self-invariant.sound; kept = grind; bounded = it.ranges.self-invariant.bounded; }
 ]
 
 -- ## Tokens of parked slots
@@ -248,6 +251,7 @@ memory-impl-Memory-grant_empty-invariant_of-self it =
       (omega only (lacks-all, it.requires.fits.pages)) in
     record {
       kept = grind;
+      bounded = it.ranges.self-invariant.bounded;
       sound = rw it.push.ensures.value
         (grants-well sound it.reserve.ensures.others
           (λ table _. ap (λ entries. get_or entries table 0) it.reserve.ensures.same)
@@ -286,6 +290,7 @@ child-well {end} {now} {slots} {result} sound fits (inside, none, _) few takes f
 pub memory-impl-Memory-grant_child-invariant_of-self : goal.memory-impl-Memory-grant_child-invariant_of-self-goal
 memory-impl-Memory-grant_child-invariant_of-self it = record {
   kept = grind;
+  bounded = it.ranges.self-invariant.bounded;
   sound = rw it.push.ensures.value (
     child-well {donor = it.args.donor} {renews = it.args.renews} {now = it.args.self.old} it.ranges.self-invariant.sound
       it.requires.fits it.next_slot-slot.ensures.value it.requires.can.2 it.fork.ensures.takes it.fork.ensures.forks
@@ -302,15 +307,17 @@ memory-impl-Memory-grant_child-invariant_of-self-2 it =
           let (slots, active, same) = way.renew.ensures.same in
           rw way.self-is (record {
             kept = grind;
+            bounded = omega only (it.ranges.self-invariant.bounded, same.1);
             sound = rw (slots, way.renew.ensures.renewed, active, same.0, same.1, it.push.ensures.value)
               (renews-well it.args.donor _ well);
           })
-      | inr way ↦ rw way.self-is (record { sound = rw it.push.ensures.value well; kept = grind; })
+      | inr way ↦ rw way.self-is (record { sound = rw it.push.ensures.value well; kept = grind; bounded = it.ranges.self-invariant.bounded; })
     ]
 
 pub memory-impl-Memory-renew-invariant_of-self : goal.memory-impl-Memory-renew-invariant_of-self-goal
 memory-impl-Memory-renew-invariant_of-self it = record {
   kept = grind;
+  bounded = it.ranges.self-invariant.bounded;
   sound = rw (it.touched-parked.ensures.value, it.as_slice.ensures.value)
     (renews-well it.args.slot it.if-clock-lt18446744073709551615.self-clock it.ranges.self-invariant.sound);
 }
@@ -362,6 +369,7 @@ memory-impl-Memory-adopt-invariant_of-self it =
       (lacks-same few it.requires.fits.pages more sizes) in
     record {
       kept = grind;
+      bounded = it.ranges.self-invariant.bounded;
       sound = rw (it.push.ensures.value, it.without-parked.ensures.value, it.as_slice.ensures.value)
         (grants-well sound
           (λ table differs. it.reserve.ensures.others table differs ∙ it.truncate.ensures.others.0 table differs)
@@ -432,6 +440,7 @@ memory-impl-Memory-finish-reset-requires-clause-here it =
 pub memory-impl-Memory-finish-invariant_of-self : goal.memory-impl-Memory-finish-invariant_of-self-goal
 memory-impl-Memory-finish-invariant_of-self it = record {
   kept = grind;
+  bounded = it.ranges.self-invariant.bounded;
   sound = rw (it.without_active-active.ensures.value, it.as_slice-2.ensures.value)
     (ends-well it.ranges.self-invariant.sound it.reset.ensures.others.0 it.reset.ensures.others.1
       it.reset.ensures.size it.reset.ensures.no_page_lost
@@ -470,6 +479,7 @@ memory-impl-Memory-finish-invariant_of-self-2 it =
     let (_, holds, _) = cut-alone is it.truncate.ensures.truncated in
     record {
       kept = grind;
+      bounded = it.ranges.self-invariant.bounded;
       sound = rw (it.push.ensures.value, it.without_active-active.ensures.value, it.as_slice-2.ensures.value)
         (parks-well sound it.truncate.ensures.others.0 it.truncate.ensures.others.1 it.truncate.ensures.size
           it.truncate.ensures.no_page_lost there refl tokens (rw (sym tokens) holds));
@@ -576,13 +586,19 @@ before-last {choices} {choice} {end} {now} {first} sound size runs-same (count-s
           }))
     ]
 
-pub memory-impl-Memory-admit-returns-then-promised-capacity-clause-refused :
-    goal.memory-impl-Memory-admit-returns-then-promised-capacity-clause-refused-goal
-memory-impl-Memory-admit-returns-then-promised-capacity-clause-refused it = λ _.
-    (it.end-self, elim it.after-if-len-count-2.branch [
-      | inl way ↦ inl (omega only (few-in-use it.ranges.self-invariant.sound, it.len.ensures.value, way.if-len-count.is))
-      | inr way ↦ inr (omega only (way.promised.ensures.value, way.if-promised-capacity.is))
-    ])
+pub memory-impl-Memory-refuses-returns-clause-refused : goal.memory-impl-Memory-refuses-returns-clause-refused-goal
+memory-impl-Memory-refuses-returns-clause-refused it refuses = elim it.after-if-len-count.branch [
+  | inl way ↦ elim way.after-if-len-count-2.branch [
+    | inl full ↦ inl (omega only (few-in-use it.ranges.self-invariant.sound, it.len.ensures.value, full.if-len-count.is))
+    | inr much ↦ inr (omega only (much.promised.ensures.value, much.if-promised-capacity.is))
+  ]
+  | inr way ↦ absurd (grind only (way.value-is, refuses))
+]
+
+pub memory-impl-Memory-admit-returns-then-refuses-clause-refused :
+    goal.memory-impl-Memory-admit-returns-then-refuses-clause-refused-goal
+memory-impl-Memory-admit-returns-then-refuses-clause-refused it = λ _.
+    (it.end-self, it.refuses.ensures.refused it.if-refuses.is)
 
 pub memory-impl-Memory-admit-loop-self-init : goal.memory-impl-Memory-admit-loop-self-init-goal
 memory-impl-Memory-admit-loop-self-init it = rw it.new.ensures.value (begins, omega, refl, (refl, refl))
@@ -592,9 +608,9 @@ pub memory-impl-Memory-admit-returns-then-fits-clause-admitted :
 memory-impl-Memory-admit-returns-then-fits-clause-admitted it = λ got is.
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
-        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
         | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
-            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+            (omega only (way.if-choice-len.is, it.len.ensures.value))
       ] in
     let same : got ≡ record {
       slot = it.grant-slot.result.0; choice = it.loop-self.choice; copies = it.grant-slot.result.1; gone = it.loop-self.gone;
@@ -611,9 +627,9 @@ pub memory-impl-Memory-admit-loop-self-preserved : goal.memory-impl-Memory-admit
 memory-impl-Memory-admit-loop-self-preserved it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
-        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
         | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
-            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+            (omega only (way.if-choice-len.is, it.len.ensures.value))
       ] in
     let now = it.loop-self.self in
     let at = it.in-Some.field-0 in
@@ -648,9 +664,9 @@ pub memory-impl-Memory-admit-overflow_add-choice : goal.memory-impl-Memory-admit
 memory-impl-Memory-admit-overflow_add-choice it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
-        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
         | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
-            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+            (omega only (way.if-choice-len.is, it.len.ensures.value))
       ] in
     let now = it.loop-self.self in
     let why : Why it.args.choices.now it.loop-self.choice it.args.end now =
@@ -666,17 +682,16 @@ memory-impl-Memory-admit-overflow_add-choice it =
     let below = before-last {choices = it.args.choices.now} {end = it.args.end} {now = now} {first = it.args.self.old}
       it.ranges-loop-self.self-invariant.sound it.ranges-loop-self.self-slots-invariant.kept.same_size
       it.loop-self.invariant.2 it.loop-self.invariant.3
-      (omega only (it.if-len-count.is, it.len.ensures.value))
-      (omega only (it.if-promised-capacity.is, it.promised.ensures.value)) why in
+      (it.refuses.ensures.room it.if-refuses.is).0 (it.refuses.ensures.room it.if-refuses.is).1 why in
     omega only (below, it.ranges.choices-length)
 
 pub memory-impl-Memory-admit-loop-self-preserved-2 : goal.memory-impl-Memory-admit-loop-self-preserved-2-goal
 memory-impl-Memory-admit-loop-self-preserved-2 it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
-        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
         | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
-            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+            (omega only (way.if-choice-len.is, it.len.ensures.value))
       ] in
     let now = it.loop-self.self in
     let why : Why it.args.choices.now it.loop-self.choice it.args.end now =
@@ -692,8 +707,7 @@ memory-impl-Memory-admit-loop-self-preserved-2 it =
     let below = before-last {choices = it.args.choices.now} {end = it.args.end} {now = now} {first = it.args.self.old}
       it.ranges-loop-self.self-invariant.sound it.ranges-loop-self.self-slots-invariant.kept.same_size
       it.loop-self.invariant.2 it.loop-self.invariant.3
-      (omega only (it.if-len-count.is, it.len.ensures.value))
-      (omega only (it.if-promised-capacity.is, it.promised.ensures.value)) why in
+      (it.refuses.ensures.room it.if-refuses.is).0 (it.refuses.ensures.room it.if-refuses.is).1 why in
     rw it.choice.is
       (gives_up it.loop-self.invariant.0 (elim why [ inl cannot ↦ inl cannot | inr (does_not, victims, _) ↦ inr (does_not, victims) ]),
         omega only below, it.loop-self.invariant.2, it.loop-self.invariant.3)
@@ -702,9 +716,9 @@ pub memory-impl-Memory-admit-loop-self-smaller-2 : goal.memory-impl-Memory-admit
 memory-impl-Memory-admit-loop-self-smaller-2 it =
     let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
       elim it.if-choice-len.branch [
-        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len.ensures.value))
         | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
-            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+            (omega only (way.if-choice-len.is, it.len.ensures.value))
       ] in
     let now = it.loop-self.self in
     let why : Why it.args.choices.now it.loop-self.choice it.args.end now =
@@ -720,6 +734,5 @@ memory-impl-Memory-admit-loop-self-smaller-2 it =
     let below = before-last {choices = it.args.choices.now} {end = it.args.end} {now = now} {first = it.args.self.old}
       it.ranges-loop-self.self-invariant.sound it.ranges-loop-self.self-slots-invariant.kept.same_size
       it.loop-self.invariant.2 it.loop-self.invariant.3
-      (omega only (it.if-len-count.is, it.len.ensures.value))
-      (omega only (it.if-promised-capacity.is, it.promised.ensures.value)) why in
+      (it.refuses.ensures.room it.if-refuses.is).0 (it.refuses.ensures.room it.if-refuses.is).1 why in
     omega only (below, it.choice.is)

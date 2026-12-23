@@ -35,7 +35,9 @@ request to the last one.
 
 `Ran`, in the same file, is all that it assumes of the GPU. A pass changes only the new entries of its parts. And if a
 part finds the right entries before its own, its own are right, and so are its tokens. The kernels, the tables that they
-get, and the copies of pages have to do that. A pass is a type of its own, so nothing can be submitted or finished
+get, and the copies of pages have to do that. Where a row has numbers that aren't any, the pass gives no token for it, and
+nothing is assumed of that row or of the later ones of its part. For a part that ends before its text does, the pass has to
+say if any of its rows was like that. A pass is a type of its own, so nothing can be submitted or finished
 between a plan and its answers.
 
 A long chunk of a prompt may stop before most layers (`ds41_prefill_slice.hpp`), and its pass goes on later. For `serve`
@@ -128,6 +130,8 @@ Not in it yet:
 - **`cut`, whole microseconds.** The C++ counts in fractions of milliseconds. The costs differ by less than 0.01 ms.
 - **`cut`, a stop that has to be in time.** It takes the latest layer that is. The C++ can take a later one:
   [bug 12](ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could).
+- **`accept` and `serve`, tokens before a row whose numbers aren't any.** The request gets them, and then its error. The C++
+  drops all tokens of that step, except with a grammar. The tokens are the model's either way.
 - **`cut`, an end without the last 20 layers.** The C++ counts a tenth of a layer for it when it asks if the chunk should
   wait, and nothing elsewhere. Here it is nothing everywhere.
 - **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and
