@@ -2,11 +2,11 @@
 
 mod Rearranged where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.chat.specs.Images use block_images, images_of, order_of_images, piece_images
 from Rattle.chat.specs.Order use
-    add_keyed, answer_of, answer_place, answers_in_order, answers_keyed, block_images, blocks_of, by_place, by_system,
-    calls_tools, fill, fits_answer, fits_user, images_of, in_call_order, in_order, is_user, kept, merged, normal,
-    order_of_images, others, piece_images, pieces_of, pieces_of_block, times, to_last, weigh, user_with, with_blocks,
-    with_message, with_place
+    add_keyed, answer_of, answer_place, answers_in_order, answers_keyed, blocks_of, by_place, by_system,
+    calls_tools, fill, fits_answer, fits_user, in_call_order, in_order, is_user, kept, merged, normal, others,
+    pieces_of, pieces_of_block, times, to_last, weigh, user_with, with_blocks, with_message, with_place
 from Rattle.chat.types use
     message-Block as Block, message-Message as Message, message-Piece as Piece, message-Role as Role,
     order-Keyed as Keyed

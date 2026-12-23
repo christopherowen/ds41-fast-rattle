@@ -1,0 +1,23 @@
+-- The images of messages.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chat.types use message-Block as Block, message-Message as Message, message-Piece as Piece
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub piece_images : List Piece → List ℕ
+piece_images [] = []
+piece_images (Piece.Image image ∷ later) = image ∷ piece_images later
+piece_images (_ ∷ later) = piece_images later
+
+abbrev pub block_images : Block → List ℕ
+block_images (Block.Image image) = [ image ]
+block_images (Block.Answer _ pieces) = piece_images pieces
+block_images _ = []
+
+abbrev pub images_of : List Block → List ℕ
+images_of [] = []
+images_of (block ∷ later) = block_images block ++ images_of later
+
+abbrev pub order_of_images : List Message → List ℕ
+order_of_images [] = []
+order_of_images (message ∷ later) = images_of message.blocks ++ order_of_images later

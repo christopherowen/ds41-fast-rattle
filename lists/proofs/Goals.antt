@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.lists.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.lists.crate.proofs.Exact use lists-all, lists-exact
+from Rattle.lists.crate.proofs.Texts use no-number, number-other, number-written, same-eq
+from Rattle.lists.specs use lists_of
+from RattleGenerated.Prelude use Ok
+from std.Bool use false, true
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub read-read-returns-clause-exact : goal.read-read-returns-clause-exact-goal
+read-read-returns-clause-exact it lists is =
+    elim it.match-parse_json.branch [
+      | inl way ↦
+          let file = way.in-Ok.field-0 in
+          (file, (it.parse_json.ensures.means file).0 way.in-Ok.is,
+            lists-exact file lists (it.parse_json.ensures.whole file way.in-Ok.is)
+              (sym way.lists_of.ensures.value ∙ sym way.value-is ∙ is))
+      | inr way ↦ absurd (grind only (way.value-is, is))
+    ]
+
+pub read-read-returns-clause-all : goal.read-read-returns-clause-all-goal
+read-read-returns-clause-all it file lists means reads fits =
+    let found = (it.parse_json.ensures.means file).1 means in
+    elim it.match-parse_json.branch [
+      | inl way ↦
+          let same : way.in-Ok.field-0 ≡ file = grind only (way.in-Ok.is, found) in
+          way.value-is ∙ way.lists_of.ensures.value ∙ ap lists_of same ∙ lists-all file lists reads fits
+      | inr way ↦ absurd (grind only (way.in-Err.is, found))
+    ]
+
+pub read-id_of-returns-in_err-id : goal.read-id_of-returns-in_err-id-goal
+read-id_of-returns-in_err-id it =
+    grind only (it.in-Num.is, it.deref.ensures.value,
+      no-number it.deref.result.now it.natural_in-id.result it.natural_in-id.ensures.value it.in_err-id.is)
+
+pub read-id_of-cast-result : goal.read-id_of-cast-result-goal
+read-id_of-cast-result it =
+    omega only (((it.natural_in-id.ensures.value it.in_ok-id.field-0).0 it.in_ok-id.is).1)
+
+pub read-id_of-returns : goal.read-id_of-returns-goal
+read-id_of-returns it =
+    let text = it.deref.result.now in
+    let id = it.in_ok-id.field-0 in
+    let same = text_eq-eq (of_natural id) text in
+    let tested : it.eq.result ≡ text_eq (of_natural id) text =
+        grind (same-eq (of_natural id) text, it.eq.ensures.value, it.deref.ensures.value, it.deref-2.ensures.value,
+          it.deref-3.ensures.value, it.push_number.ensures.value, it.new-own.ensures.value) in
+    elim it.if-eq.branch [
+      | inl way ↦
+          let whole = number-written text it.natural_in-id.result id it.natural_in-id.ensures.value it.in_ok-id.is
+              (same.0 (sym tested ∙ way.if-eq.is)) in
+          grind only (way.value-is, whole, it.in-Num.is, it.deref.ensures.value)
+      | inr way ↦
+          let whole = number-other text it.natural_in-id.result id it.natural_in-id.ensures.value it.in_ok-id.is
+              (λ is. grind only (same.1 is, tested, way.if-eq.is)) in
+          grind only (way.value-is, whole, it.in-Num.is, it.deref.ensures.value)
+    ]
