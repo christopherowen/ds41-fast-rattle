@@ -1,0 +1,83 @@
+-- The messages of a request in the form that the prompt is written from.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.ask.types use
+    Block as Asked, Block-list, Block-list-cons, Block-list-nil, Call as AskedCall, Format, Image,
+    Message as AskedMessage, Param as AskedParam, Results, Text, Tools, Unsupported
+from Rattle.chat.specs.Message use role_of, task_of
+from Rattle.chat.types use
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Param as Param,
+    message-Piece as Piece, message-Task as Task
+from RattleGenerated.Prelude use None, Option, Some
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev mutual
+  pub pieces_of : Asked → List Piece
+  pieces_of (Text text) = [ Piece.Text text ]
+  pieces_of (Image at) = [ Piece.Image at ]
+  pieces_of (Unsupported name) = [ Piece.Other name ]
+  pieces_of (Tools _ _) = [ Piece.Misplaced ]
+  pieces_of (Format _) = [ Piece.Misplaced ]
+  pieces_of (Results _ blocks) = Piece.Open ∷ (pieces_in blocks ++ [ Piece.Close ])
+
+  pub pieces_in : Block-list → List Piece
+  pieces_in Block-list-nil = []
+  pieces_in (Block-list-cons block rest) = pieces_of block ++ pieces_in rest
+
+abbrev mutual
+  pub depth_of : Asked → ℕ
+  depth_of (Results _ blocks) = suc (depth_in blocks)
+  depth_of _ = 1
+
+  pub depth_in : Block-list → ℕ
+  depth_in Block-list-nil = 0
+  depth_in (Block-list-cons block rest) = suc (depth_of block + depth_in rest)
+
+abbrev pub block_of : Asked → Block
+block_of (Text text) = Block.Text text
+block_of (Tools schemas instruction) = Block.Tools schemas instruction
+block_of (Format text) = Block.Format text
+block_of (Image at) = Block.Image at
+block_of (Unsupported name) = Block.Other name
+block_of (Results id blocks) = Block.Answer id (pieces_in blocks)
+
+abbrev pub blocks_of : List Asked → List Block
+blocks_of [] = []
+blocks_of (block ∷ rest) = block_of block ∷ blocks_of rest
+
+abbrev pub params_of : List AskedParam → List Param
+params_of [] = []
+params_of (param ∷ rest) =
+    record { name = param.name; is_text = param.is_string; value = param.value; } ∷ params_of rest
+
+abbrev pub call_of : AskedCall → Call
+call_of call = record { name = call.name; params = params_of call.params; }
+
+abbrev pub calls_of : List AskedCall → List Call
+calls_of [] = []
+calls_of (call ∷ rest) = call_of call ∷ calls_of rest
+
+abbrev pub or_none : Option (List ℕ) → List ℕ
+or_none None = []
+or_none (Some text) = text
+
+abbrev pub task_in : Option (List ℕ) → Option Task
+task_in None = None
+task_in (Some name) = Some (task_of name)
+
+abbrev pub message_of : AskedMessage → Message
+message_of message = record {
+  role = role_of message.role;
+  blocks = blocks_of message.blocks;
+  reasoning = or_none message.reasoning;
+  calls = calls_of message.calls;
+  ids = message.call_ids;
+  answers = message.call_id;
+  has_tools = message.has_tools;
+  task = task_in message.task;
+  goes_on = message.is_open;
+}
+
+abbrev pub messages_of : List AskedMessage → List Message
+messages_of [] = []
+messages_of (message ∷ rest) = message_of message ∷ messages_of rest

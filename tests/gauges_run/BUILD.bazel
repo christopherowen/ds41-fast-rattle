@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Writes pages for tests/gauges_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "gauges_run",
+    deps = [
+        "//gauges",
+        "@rattle//library/std",
+    ],
+)

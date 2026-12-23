@@ -1,0 +1,320 @@
+-- What earlier responses are kept, and what a conversation is. Start at `history`, `reached` and `evicted`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.replies.types use Limits, Open, Replies, shelf-Entry as Entry, turns-Turn as Turn
+from RattleGenerated.Prelude use None, Option, Some, cond
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, map
+from std.Path use ◌≡◌
+
+-- ## Conversations
+
+abbrev pub is_at : (end : Option ℕ) → (key : ℕ) → Bool
+is_at None _ = false
+is_at (Some end) key = eqb end key
+
+-- A turn and those before it, the newest first. The turns are in this order too.
+abbrev pub chain : List Turn → (end : Option ℕ) → List Turn
+chain [] _ = []
+chain (turn ∷ rest) end = cond (is_at end turn.key) (turn ∷ chain rest turn.before) (chain rest end)
+
+abbrev pub told : List Turn → List (List ℕ)
+told [] = []
+told (turn ∷ before) = told before ++ turn.items
+
+-- All items of a conversation, the oldest first.
+abbrev pub history : List Turn → (end : Option ℕ) → List (List ℕ)
+history turns end = told (chain turns end)
+
+abbrev pub sizes : List Turn → ℕ
+sizes [] = 0
+sizes (turn ∷ rest) = turn.size + sizes rest
+
+abbrev pub chain_size : List Turn → (end : Option ℕ) → ℕ
+chain_size turns end = sizes (chain turns end)
+
+abbrev pub items_size : List (List ℕ) → ℕ
+items_size [] = 0
+items_size (item ∷ rest) = 24 + (length item + items_size rest)
+
+abbrev pub size_of : (items : List (List ℕ)) → ℕ
+size_of items = 64 + items_size items
+
+-- ## The turns that something needs
+
+-- Whether one of these conversations ends at this turn, how many do, and what is left of them without it.
+abbrev pub reaches : (key : ℕ) → (ends : List (Option ℕ)) → Bool
+reaches _ [] = false
+reaches key (end ∷ rest) = is_at end key || reaches key rest
+
+abbrev pub count : (key : ℕ) → (ends : List (Option ℕ)) → ℕ
+count _ [] = 0
+count key (end ∷ rest) = cond (is_at end key) 1 0 + count key rest
+
+abbrev pub moved : (key : ℕ) (before : Option ℕ) → (ends : List (Option ℕ)) → List (Option ℕ)
+moved _ _ [] = []
+moved key before (end ∷ rest) = cond (is_at end key) before end ∷ moved key before rest
+
+-- The turns of all these conversations, each once.
+abbrev pub reached : (ends : List (Option ℕ)) → List Turn → List Turn
+reached _ [] = []
+reached ends (turn ∷ rest) =
+    cond (reaches turn.key ends) (turn ∷ reached (moved turn.key turn.before ends) rest) (reached ends rest)
+
+-- The same, and all turns that are stored.
+abbrev pub kept : (held : List (Option ℕ)) → List Turn → List Turn
+kept _ [] = []
+kept held (turn ∷ rest) =
+    cond (ltb 0 turn.uses || reaches turn.key held) (turn ∷ kept (moved turn.key turn.before held) rest)
+      (kept held rest)
+
+-- ## How often a turn is used
+
+-- Each turn counts the stored responses that end there and the stored turns that come right after it.
+abbrev pub is_counted : (ends : List (Option ℕ)) → List Turn → Bool
+is_counted _ [] = true
+is_counted ends (turn ∷ rest) =
+    eqb turn.uses (count turn.key ends)
+      && is_counted (cond (eqb turn.uses 0) ends (turn.before ∷ moved turn.key None ends)) rest
+
+abbrev pub are_few : List Turn → Bool
+are_few [] = true
+are_few (turn ∷ rest) = ltb turn.uses 9223372036854775808 && are_few rest
+
+abbrev pub also : (size : ℕ) → List Turn × ℕ → List Turn × ℕ
+also size (turns, sum) = (turns, size + sum)
+
+abbrev pub behind : Turn → List Turn × ℕ → List Turn × ℕ
+behind turn (turns, sum) = (turn ∷ turns, sum)
+
+-- One more use of a turn. If it had none, the turn before it gets one too.
+abbrev pub store : (end : Option ℕ) → List Turn → List Turn × ℕ
+store _ [] = ([], 0)
+store end (turn ∷ rest) =
+    cond (is_at end turn.key)
+      (behind (record turn { uses = turn.uses + 1 })
+        (cond (eqb turn.uses 0) (also turn.size (store turn.before rest)) (store None rest)))
+      (behind turn (store end rest))
+
+abbrev pub free : (end : Option ℕ) → List Turn → List Turn × ℕ
+free _ [] = ([], 0)
+free end (turn ∷ rest) =
+    cond (is_at end turn.key)
+      (behind (record turn { uses = turn.uses - 1 })
+        (cond (eqb turn.uses 1) (also turn.size (free turn.before rest)) (free None rest)))
+      (behind turn (free end rest))
+
+abbrev pub stored_size : List Turn → ℕ
+stored_size [] = 0
+stored_size (turn ∷ rest) = cond (eqb turn.uses 0) 0 turn.size + stored_size rest
+
+-- The turns without that count.
+abbrev pub bare : List Turn → List Turn
+bare [] = []
+bare (turn ∷ rest) = record turn { uses = 0 } ∷ bare rest
+
+-- ## Stored responses, the one that wasn't asked for longest first
+
+abbrev pub is_same : (one other : List ℕ) → Bool
+is_same [] [] = true
+is_same [] (_ ∷ _) = false
+is_same (_ ∷ _) [] = false
+is_same (a ∷ one) (b ∷ other) = eqb a b && is_same one other
+
+abbrev pub ends : List Entry → List (Option ℕ)
+ends [] = []
+ends (entry ∷ rest) = entry.end ∷ ends rest
+
+abbrev pub bodies : List Entry → ℕ
+bodies [] = 0
+bodies (entry ∷ rest) = length entry.body + bodies rest
+
+-- The bytes of these responses. A turn that several of them share counts once.
+abbrev pub bytes_of : List Turn → List Entry → ℕ
+bytes_of turns entries = sizes (reached (ends entries) turns) + bodies entries
+
+abbrev pub has : (id : List ℕ) → List Entry → Bool
+has _ [] = false
+has id (entry ∷ rest) = is_same entry.id id || has id rest
+
+abbrev pub find : (id : List ℕ) → List Entry → Option Entry
+find _ [] = None
+find id (entry ∷ rest) = cond (is_same entry.id id) (Some entry) (find id rest)
+
+abbrev pub without : (id : List ℕ) → List Entry → List Entry
+without _ [] = []
+without id (entry ∷ rest) = cond (is_same entry.id id) rest (entry ∷ without id rest)
+
+abbrev pub used_at : (now : ℕ) → Option Entry → List Entry
+used_at _ None = []
+used_at now (Some entry) = [ record entry { used = now } ]
+
+-- A response that is asked for goes behind all others.
+abbrev pub touched : (id : List ℕ) (now : ℕ) → List Entry → List Entry
+touched id now entries = without id entries ++ used_at now (find id entries)
+
+abbrev pub is_fresh : (idle : Option ℕ) → (now used : ℕ) → Bool
+is_fresh None _ _ = true
+is_fresh (Some idle) now used = ltb (now - used) idle
+
+abbrev pub fresh : (idle : Option ℕ) → (now : ℕ) → List Entry → List Entry
+fresh _ _ [] = []
+fresh idle now (entry ∷ rest) = cond (is_fresh idle now entry.used) (entry ∷ fresh idle now rest) (fresh idle now rest)
+
+abbrev pub are_fresh : (idle : Option ℕ) → (now : ℕ) → List Entry → Bool
+are_fresh _ _ [] = true
+are_fresh idle now (entry ∷ rest) = is_fresh idle now entry.used && are_fresh idle now rest
+
+-- What stays when the ones that weren't asked for longest go, until the others are within the limits.
+abbrev pub evicted : (most room : ℕ) → List Turn → List Entry → List Entry
+evicted _ _ _ [] = []
+evicted most room turns (entry ∷ rest) =
+    cond (ltb most (length (entry ∷ rest)) || ltb room (bytes_of turns (entry ∷ rest)))
+      (evicted most room turns rest) (entry ∷ rest)
+
+abbrev pub end_of : Option Entry → Option (Option ℕ)
+end_of None = None
+end_of (Some entry) = Some entry.end
+
+abbrev pub body_of : Option Entry → Option (List ℕ)
+body_of None = None
+body_of (Some entry) = Some entry.body
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- No name is there twice.
+abbrev pub are_distinct : List Entry → Bool
+are_distinct [] = true
+are_distinct (entry ∷ rest) = not (has entry.id rest) && are_distinct rest
+
+-- ## All together
+
+abbrev pub limits_for : (most mib idle : ℕ) → Limits
+limits_for most mib idle =
+    record { most = most; bytes = mib * 1048576; idle = cond (eqb idle 0) None (Some (idle * 1000000)) }
+
+-- Everything new comes with a higher key.
+abbrev pub are_below : (next : ℕ) → List Turn → Bool
+are_below _ [] = true
+are_below next (turn ∷ rest) = ltb turn.key next && are_below next rest
+
+abbrev pub end_below : (next : ℕ) → Option ℕ → Bool
+end_below _ None = true
+end_below next (Some end) = ltb end next
+
+abbrev pub ends_below : (next : ℕ) → List (Option ℕ) → Bool
+ends_below _ [] = true
+ends_below next (end ∷ rest) = end_below next end && ends_below next rest
+
+abbrev pub is_end : (end one : Option ℕ) → Bool
+is_end None None = true
+is_end None (Some _) = false
+is_end (Some _) None = false
+is_end (Some a) (Some b) = eqb a b
+
+abbrev pub is_one_of : (end : Option ℕ) → List (Option ℕ) → Bool
+is_one_of _ [] = false
+is_one_of end (one ∷ rest) = is_end end one || is_one_of end rest
+
+abbrev pub without_one : (end : Option ℕ) → List (Option ℕ) → List (Option ℕ)
+without_one _ [] = []
+without_one end (one ∷ rest) = cond (is_end end one) rest (one ∷ without_one end rest)
+
+abbrev pub if_within : (room size : ℕ) → Option ℕ
+if_within room size = cond (ltb room size) None (Some size)
+
+abbrev pub room_after : (room size : ℕ) → Option ℕ
+room_after room size = cond (ltb room size) None (Some (room - size))
+
+-- ## What references show
+
+abbrev pub seen : List (RefValue Turn) → List Turn
+seen [] = []
+seen (turn ∷ rest) = turn.now ∷ seen rest
+
+abbrev pub texts : List (RefValue (List ℕ)) → List (List ℕ)
+texts [] = []
+texts (item ∷ rest) = item.now ∷ texts rest
+
+abbrev pub text_of : Option (RefValue (List ℕ)) → Option (List ℕ)
+text_of None = None
+text_of (Some text) = Some text.now
+
+abbrev pub End : Type 0
+End = Option ℕ
+
+abbrev pub is_on : Limits → Bool
+is_on limits = ltb 0 limits.most && ltb 0 limits.bytes
+
+abbrev pub is_empty : {A : Type 0} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub turn_size : (items : List (List ℕ)) → ℕ
+turn_size items = cond (is_empty items) 0 (size_of items)
+
+-- All that a conversation takes with these items and this body.
+abbrev pub whole_size : List Turn → (end : Option ℕ) (items : List (List ℕ)) (body : ℕ) → ℕ
+whole_size turns end items body = chain_size turns end + (turn_size items + body)
+
+-- No server gets there.
+abbrev pub is_full : Replies → Bool
+is_full replies = eqb replies.next 18446744073709551615 || not (ltb (length replies.shelf.turns) 4294967296)
+
+abbrev pub room_for : Replies → (end : Option ℕ) (items : List (List ℕ)) (body : ℕ) → Option ℕ
+room_for replies end items body =
+    cond (not (is_on replies.limits && is_one_of end replies.held)
+        || (is_full replies || ltb replies.limits.bytes (whole_size replies.shelf.turns end items body))) None
+      (Some (turn_size items))
+
+abbrev pub fits : Replies → (end : Option ℕ) (items : List (List ℕ)) (body : ℕ) → Bool
+fits replies end items body = is_some (room_for replies end items body)
+
+-- The turns with a new one, and where its conversation ends. Without items there is no new one.
+abbrev pub with_turn : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) → List Turn → List Turn
+with_turn key before items size turns =
+    cond (is_empty items) turns
+      (record { key = key; before = before; items = items; size = size; uses = 0 } ∷ turns)
+
+abbrev pub last_of : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) → Option ℕ
+last_of key before items = cond (is_empty items) before (Some key)
+
+abbrev pub end_with : Replies → (end : Option ℕ) (items : List (List ℕ)) → Option ℕ
+end_with replies end items = last_of replies.next end items
+
+abbrev pub turns_with : Replies → (end : Option ℕ) (items : List (List ℕ)) → List Turn
+turns_with replies end items = with_turn replies.next end items (turn_size items) replies.shelf.turns
+
+-- The stored responses after a new one.
+abbrev pub inserted : Replies → (end : Option ℕ) (id body : List ℕ) (items : List (List ℕ)) (now : ℕ) → List Entry
+inserted replies end id body items now =
+    evicted replies.limits.most replies.limits.bytes (turns_with replies end items)
+      (without id (fresh replies.limits.idle now replies.shelf.entries)
+        ++ [ record { id = id; body = body; end = end_with replies end items; used = now } ])
+
+-- Whether a stored response or a running request has a conversation that ends here.
+abbrev pub is_known : (end : Option ℕ) → Replies → Bool
+is_known end replies = is_one_of end (ends replies.shelf.entries) || is_one_of end replies.held
+
+abbrev pub opened : Option Open → Option (Option ℕ)
+opened None = None
+opened (Some talk) = Some talk.end
+
+abbrev pub opened_ends : Option Open → List (Option ℕ)
+opened_ends None = []
+opened_ends (Some talk) = [ talk.end ]
+
+abbrev pub or_nothing : Option (List ℕ) → List ℕ
+or_nothing None = []
+or_nothing (Some text) = text
+
+-- What holds while responses go: the counts and bytes are those of the ones left, and the turns are as they were.
+abbrev pub Right : (before turns : List Turn) → List Entry → (bytes : ℕ) → Type 0
+Right before turns entries bytes =
+    (bare turns ≡ bare before) × (is_counted (ends entries) turns ≡ true) × (bytes ≡ stored_size turns + bodies entries)
+      × (bytes ≤ 4611686018427387904) × (length entries ≤ 8589934592)

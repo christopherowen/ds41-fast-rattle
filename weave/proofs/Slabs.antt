@@ -1,0 +1,50 @@
+-- Slabs that get memory, or lose it. The part that is begun stays the same.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.admit.specs.Memory use Unmoved
+from Rattle.serve.specs use part_of
+from Rattle.serve.types use Engine, Want
+use Rattle.weave.crate.needs {𝓁} as goal
+from Rattle.weave.specs use chunk, part_from
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use None, Option, Some
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+mod _ {before after : Engine} (un : Unmoved before.memory after.memory)
+    (same : (after.texts ≡ before.texts) × (after.jobs ≡ before.jobs)) where
+  same-part : (want : Want) (slot : ℕ) → part_of want slot after ≡ part_of want slot before
+  same-part want slot = rw (un.entries, same.0, same.1) refl
+
+  same-begun : (begun : Option Begun) → part_from begun after ≡ part_from begun before
+  same-begun None = refl
+  same-begun (Some one) = same-part (chunk one.rows) one.slot
+
+pub slabs-impl-Loop-add_slab-invariant_of-self : goal.slabs-impl-Loop-add_slab-invariant_of-self-goal
+slabs-impl-Loop-add_slab-invariant_of-self it =
+    let same = it.add_slab.ensures.same in
+    record {
+      there = λ one begun.
+        let (part, is) = it.ranges.self-invariant.there one begun in
+        (part, same-part {before = it.args.self.old.engine} same.0 (same.1, same.2) (chunk one.rows) one.slot ∙ is);
+    }
+
+pub slabs-impl-Loop-add_slab-returns-clause-begun : goal.slabs-impl-Loop-add_slab-returns-clause-begun-goal
+slabs-impl-Loop-add_slab-returns-clause-begun it =
+    let same = it.add_slab.ensures.same in
+    rw it.end-self (refl, same-begun {before = it.args.self.old.engine} same.0 (same.1, same.2) it.args.self.old.begun)
+
+pub slabs-impl-Loop-take_slab-invariant_of-self : goal.slabs-impl-Loop-take_slab-invariant_of-self-goal
+slabs-impl-Loop-take_slab-invariant_of-self it =
+    let same = it.take_slab.ensures.same in
+    record {
+      there = λ one begun.
+        let (part, is) = it.ranges.self-invariant.there one begun in
+        (part, same-part {before = it.args.self.old.engine} same.0 (same.1, same.2) (chunk one.rows) one.slot ∙ is);
+    }
+
+pub slabs-impl-Loop-take_slab-returns-clause-begun : goal.slabs-impl-Loop-take_slab-returns-clause-begun-goal
+slabs-impl-Loop-take_slab-returns-clause-begun it =
+    let same = it.take_slab.ensures.same in
+    rw it.end-self (refl, same-begun {before = it.args.self.old.engine} same.0 (same.1, same.2) it.args.self.old.begun)

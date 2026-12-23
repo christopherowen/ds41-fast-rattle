@@ -1,0 +1,85 @@
+-- The names on the page have no blanks, so a reader finds where each one ends.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.decimal.specs use last_digits
+from Rattle.gauges.crate.proofs.Reads use
+    are_plain, digits-plain, has_no, is_name, natural-plain, no-append, plain-append
+from Rattle.gauges.specs use
+    ascii, bucket_rows, Count, engine_rows, first_help, first_name, front_rows, image_rows, last_help, last_name,
+    Millionths, page_rows, prefix_rows, request_rows, Row, seconds, shown, times_rows
+from Rattle.gauges.types use Engine, Front, times-Bucket as Bucket, times-Times as Times, Vision
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+both-plain : (one other : List Row) → are_plain one ≡ true → are_plain other ≡ true
+    → are_plain (one ++ other) ≡ true
+both-plain one other a b = plain-append one other ∙ ap (◌&& are_plain other) a ∙ b
+
+name-more : (name rest : List ℕ) → is_name name ≡ true → has_no b' ' rest ≡ true → has_no b'\n' rest ≡ true
+    → is_name (name ++ rest) ≡ true
+name-more [] _ never _ _ = absurd (grind only never)
+name-more (code ∷ name) rest plain blanks ends =
+    grind (plain, blanks, ends, no-append b' ' (code ∷ name) rest, no-append b'\n' (code ∷ name) rest)
+
+seconds-plain : (code millis : ℕ) → ltb code 46 ≡ true → has_no code (seconds millis) ≡ true
+seconds-plain code millis low =
+    let rest = millis % 1000 in
+    let tail =
+          cond (eqb rest 0) []
+            (b'.' ∷ cond (eqb (rest % 100) 0) (last_digits 1 (rest / 100))
+              (cond (eqb (rest % 10) 0) (last_digits 2 (rest / 10)) (last_digits 3 rest))) in
+    grind (low, no-append code (of_natural (millis / 1000)) tail, natural-plain code (millis / 1000),
+        digits-plain code 1 (rest / 100), digits-plain code 2 (rest / 10), digits-plain code 3 rest)
+
+bound-plain : (code millis : ℕ) → ltb code 34 ≡ true
+    → has_no code (ascii "_bucket{le=\"" ++ (seconds millis ++ ascii "\"}")) ≡ true
+bound-plain code millis low =
+    grind (low, no-append code (ascii "_bucket{le=\"") (seconds millis ++ ascii "\"}"),
+        no-append code (seconds millis) (ascii "\"}"), seconds-plain code millis)
+
+buckets-plain : (name : List ℕ) (buckets : List Bucket) → is_name name ≡ true
+    → are_plain (bucket_rows name buckets) ≡ true
+buckets-plain _ [] _ = refl
+buckets-plain name (bucket ∷ rest) plain =
+    let bound = ascii "_bucket{le=\"" ++ (seconds bucket.most ++ ascii "\"}") in
+    let one =
+          name-more name bound plain (bound-plain b' ' bucket.most refl) (bound-plain b'\n' bucket.most refl) in
+    ap (◌&& are_plain (bucket_rows name rest)) one ∙ buckets-plain name rest plain
+
+times-plain : (name help : List ℕ) (times : Times) → is_name name ≡ true → has_no b'\n' help ≡ true
+    → are_plain (times_rows name help times) ≡ true
+times-plain name help times plain line =
+    let one = name-more name (ascii "_bucket{le=\"+Inf\"}") plain refl refl in
+    let two = name-more name (ascii "_sum") plain refl refl in
+    let three = name-more name (ascii "_count") plain refl refl in
+    let last =
+          [ Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count, Millionths (name ++ ascii "_sum") (shown times.micros 1000000),
+            Count (name ++ ascii "_count") times.count ] in
+    let ends : are_plain last ≡ true = grind only (one, two, three) in
+    let all = both-plain (bucket_rows name times.buckets) last (buckets-plain name times.buckets plain) ends in
+    let whole : has_no b'\n' name ≡ true = grind only plain in
+    grind only (all, whole, line)
+
+images-plain : (it : Option Vision) → are_plain (image_rows it) ≡ true
+images-plain None = refl
+images-plain (Some _) = refl
+
+front-plain : (front : Front) → are_plain (front_rows front) ≡ true
+front-plain front =
+    let first = times_rows first_name first_help front.first in
+    let last = times_rows last_name last_help front.last in
+    both-plain (request_rows front) (first ++ last) refl
+      (both-plain first last (times-plain first_name first_help front.first refl refl)
+        (times-plain last_name last_help front.last refl refl))
+
+pub page-plain : (engine : Engine) (front : Front) → are_plain (page_rows engine front) ≡ true
+page-plain engine front =
+    let one = prefix_rows engine.prefixes in
+    let two = image_rows engine.images in
+    let three = front_rows front in
+    both-plain (engine_rows engine) (one ++ (two ++ three)) refl
+      (both-plain one (two ++ three) refl (both-plain two three (images-plain engine.images) (front-plain front)))

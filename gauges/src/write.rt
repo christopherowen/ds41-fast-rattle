@@ -1,0 +1,80 @@
+//! The lines of the text: Prometheus' format, in ASCII.
+
+ghost { from Prim.Native.Nat use ◌*◌, ◌+◌, ◌≤◌ };
+ghost { from Rattle.gauges.specs use row, shown };
+ghost { from native.List use length };
+
+use decimal::fixed::{push_double, push_number, quotient};
+use std::vec::Vec;
+
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Counter,
+    Gauge,
+    Histogram,
+}
+
+/// What a metric is for a reader.
+#[total]
+pub fn push_help(out: &mut Vec<u8>, name: &[u8], help: &[u8])
+    ensures { out.new ≡ out.old ++ row (specs.Help name.now help.now) }
+    ensures short { length out.new ≤ length out.old + length name.now + length help.now + 9 }
+{
+    out.extend_from_copies(b"# HELP ");
+    out.extend_from_copies(name);
+    out.push(b' ');
+    out.extend_from_copies(help);
+    out.push(b'\n');
+}
+
+#[total]
+pub fn push_type(out: &mut Vec<u8>, name: &[u8], kind: Kind)
+    ensures { out.new ≡ out.old ++ row (specs.IsKind name.now kind) }
+    ensures short { length out.new ≤ length out.old + length name.now + 18 }
+{
+    out.extend_from_copies(b"# TYPE ");
+    out.extend_from_copies(name);
+    match kind {
+        Kind::Counter => out.extend_from_copies(b" counter\n"),
+        Kind::Gauge => out.extend_from_copies(b" gauge\n"),
+        Kind::Histogram => out.extend_from_copies(b" histogram\n"),
+    }
+}
+
+/// A name, which may have labels, and its number.
+#[total]
+pub fn push_count(out: &mut Vec<u8>, name: &[u8], n: u64)
+    ensures { out.new ≡ out.old ++ row (specs.Count name.now n) }
+    ensures short { length out.new ≤ length out.old + length name.now + 22 }
+{
+    out.extend_from_copies(name);
+    out.push(b' ');
+    push_number(out, n);
+    out.push(b'\n');
+}
+
+/// A metric without labels.
+#[total]
+pub fn push_of_kind(out: &mut Vec<u8>, name: &[u8], kind: Kind, n: u64)
+    ensures { out.new ≡ out.old ++ (row (specs.IsKind name.now kind) ++ row (specs.Count name.now n)) }
+    ensures short { length out.new ≤ length out.old + 2 * length name.now + 40 }
+{
+    push_type(out, name, kind);
+    push_count(out, name, n);
+}
+
+/// A name and `part as f64 / all as f64`, as `{:.6}` writes it. Without `all` it is 0.
+#[total]
+pub fn push_ratio(out: &mut Vec<u8>, name: &[u8], part: u64, all: u64)
+    ensures { out.new ≡ out.old ++ row (specs.Millionths name.now (shown part all)) }
+    ensures short { length out.new ≤ length out.old + length name.now + 318 }
+{
+    out.extend_from_copies(name);
+    out.push(b' ');
+    if all == 0 {
+        out.extend_from_copies(b"0.000000");
+    } else {
+        push_double(out, quotient(part, all));
+    }
+    out.push(b'\n');
+}

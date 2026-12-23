@@ -68,6 +68,10 @@ pub record Forked (count room to from : ℕ) (copies : List Copied) (before afte
 
 -- ## A slot's four tables
 
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
 -- Three sources pair tokens, and the last has an entry for each.
 abbrev pub entries_of : (tokens source : ℕ) → ℕ
 entries_of tokens source = cond (ltb source 3) (tokens / 2) tokens

@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+use Rattle.begin_run.crate.given as given
+from Rattle.serve.types use Part
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
+from std.List use []
+from std.Path use ◌≡◌
+
+abbrev pub each_some {𝓁} : given.each_some-given {𝓁, _}
+each_some = record { loop-at = λ now. (at : ℕ) → at < now.at → 0 < length (get_or now.lists.now at []); }
+
+abbrev pub are_inside {𝓁} : given.are_inside-given {𝓁, _}
+are_inside = record {
+  loop-at = λ now. (at : ℕ) (part : Part) → at < now.at → get_elem? now.parts.now at ≡ Some part
+      → (part.slot < now.count) × (part.from + length part.tokens < 2 ^ 32);
+}

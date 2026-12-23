@@ -129,3 +129,23 @@ limb-more out left whole enough none so-far =
     let split : 2 ^ left ≡ 2 ^ 32 * 2 ^ (left - 32) =
       (let same : left ≡ 32 + (left - 32) = omega only (enough) in ap (λ n. 2 ^ n) same) ∙ pow-add 2 32 (left - 32) in
     (grind only (big-pushed out 0, none), grind only (split, so-far, length-append out [ 0 ]))
+
+powers-rise : (one other : ℕ) → one ≤ other → 2 ^ one ≤ 2 ^ other
+powers-rise zero zero _ = omega only
+powers-rise zero (suc other) _ = omega only (powers-rise zero other (omega only))
+powers-rise (suc one) zero never = absurd (omega only (never))
+powers-rise (suc one) (suc other) less = omega only (powers-rise one other (omega only (less)))
+
+-- One more doubling of what a number is shifted by within its limbs.
+pub doubled : (scale more left : ℕ) → 0 < more → left < 32 → scale * 2 ^ more ≡ 2 ^ left
+    → (scale * 2 < 2 ^ 32) × (scale * 2 * 2 ^ (more - 1) ≡ 2 ^ left)
+doubled _ zero _ never _ _ = absurd (omega only (never))
+doubled scale (suc more) left _ small is =
+    let power : 2 * 2 ^ more ≡ 2 ^ suc more = omega only in
+    let same : scale * 2 * 2 ^ more ≡ 2 ^ left =
+          native.Nat.mul_assoc scale 2 (2 ^ more) ∙ ap (scale *◌) power ∙ is in
+    let least : scale * 2 * 1 ≤ scale * 2 * 2 ^ more =
+          native.Nat.mul-le-mul_left (scale * 2) (powers-rise 0 more (omega only)) in
+    let most : 2 ^ left ≤ 2 ^ 31 = powers-rise left 31 (omega only (small)) in
+    let fewer : suc more - 1 ≡ more = omega only in
+    (omega only (same, least, most), ap (λ n. scale * 2 * 2 ^ n) fewer ∙ same)

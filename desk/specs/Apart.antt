@@ -1,0 +1,342 @@
+-- Each request of the engine belongs to one connection, and no two connections have the same number, after each event.
+
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.desk.specs.State use IsApart, Spot, apart, is_free, is_id, rising, waits_for
+from Rattle.desk.specs.Step use
+    after_one, cancel_after, moved, read_ones, share_all, share_one, spot_after, tick_all, told, without
+from Rattle.desk.types use Act
+from Rattle.drive.types use request-News as News
+from Rattle.pace.types use stream-Sent as Sent
+from Rattle.seat.specs use
+    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, has_same,
+    is_entry, is_reading, number_after, number_in, step
+from Rattle.seat.specs.Meaning use number-kept, true_or_not
+from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Whole
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+-- Some connections are gone, and none has got a request.
+pub data Fewer : (before after : List Spot) → Type 0 where
+  nobody : Fewer [] []
+  stays : {before after : List Spot} → Fewer before after → (number : ℕ) (old new : Seated)
+      → has_same (number_in new.stage) (number_in old.stage) ≡ true
+      → Fewer (record { number = number; place = old; } ∷ before) (record { number = number; place = new; } ∷ after)
+  goes : {before after : List Spot} → Fewer before after → (spot : Spot) → Fewer (spot ∷ before) after
+
+same-one : (id : Option ℕ) → has_same id id ≡ true
+same-one None = refl
+same-one (Some id) = grind
+
+pub all-same : (spots : List Spot) → Fewer spots spots
+all-same [] = nobody
+all-same (spot ∷ rest) = stays (all-same rest) spot.number spot.place spot.place (same-one (number_in spot.place.stage))
+
+-- ## What that keeps
+
+rising-later : (low from next : ℕ) (spots : List Spot) → low ≤ from → rising from next spots ≡ true
+    → rising low next spots ≡ true
+rising-later _ _ _ [] _ _ = refl
+rising-later low from next (spot ∷ rest) less is = grind only (less, is)
+
+fewer-rise : {before after : List Spot} → Fewer before after → (from next : ℕ) → rising from next before ≡ true
+    → rising from next after ≡ true
+fewer-rise nobody _ _ _ = refl
+fewer-rise (stays more number old new _) from next is =
+    let rest = fewer-rise more (suc number) next (grind only is) in grind only (is, rest)
+fewer-rise {after = after} (goes more spot) from next is =
+    let less : from ≤ suc spot.number = grind only is in
+    rising-later from (suc spot.number) next after less (fewer-rise more (suc spot.number) next (grind only is))
+
+fewer-wait : {before after : List Spot} → Fewer before after → (id : ℕ) → waits_for id before ≡ false
+    → waits_for id after ≡ false
+fewer-wait nobody _ _ = refl
+fewer-wait (stays more number old new same) id not =
+    let rest = fewer-wait more id (grind only not) in
+    here (number_in new.stage) (number_in old.stage) same (grind only not) rest
+  where
+    here : (now was : Option ℕ) → has_same now was ≡ true → is_id id was ≡ false → {others : Bool} → others ≡ false
+        → is_id id now || others ≡ false
+    here None _ _ _ rest = rest
+    here (Some _) None never _ _ = absurd (grind only never)
+    here (Some one) (Some was) same not rest = grind only (same, not, rest)
+fewer-wait (goes more spot) id not = fewer-wait more id (grind only not)
+
+fewer-apart : {before after : List Spot} → Fewer before after → apart before ≡ true → apart after ≡ true
+fewer-apart nobody _ = refl
+fewer-apart {after = _ ∷ after} (stays {before = before} more number old new same) is =
+    let rest = fewer-apart more (grind only is) in
+    here (number_in new.stage) (number_in old.stage) same (grind only is) rest
+  where
+    here : (now was : Option ℕ) → has_same now was ≡ true → is_free was before ≡ true → apart after ≡ true
+        → is_free now after && apart after ≡ true
+    here None _ _ _ rest = rest
+    here (Some _) None never _ _ = absurd (grind only never)
+    here (Some one) (Some was) same free rest =
+        grind only (same, free, rest, fewer-wait more was (grind only free))
+fewer-apart (goes more spot) is = fewer-apart more (grind only is)
+
+pub fewer-fine : {before after : List Spot} → Fewer before after → (next : ℕ) → IsApart next before
+    → IsApart next after
+fewer-fine more next (rises, apart) = (fewer-rise more 0 next rises, fewer-apart more apart)
+
+-- ## What does that
+
+one-fewer : (spot : Spot) (after : Option Seated × Option ℕ) {before others : List Spot}
+    → has_same (number_after after.0) (number_in spot.place.stage) ≡ true → Fewer before others
+    → Fewer (spot ∷ before) ((after_one spot.number after).0 ++ others)
+one-fewer spot (None, _) _ more = goes more spot
+one-fewer spot (Some place, _) same more = stays more spot.number spot.place place same
+
+pub told-fewer : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
+    → is_entry event ≡ false → Fewer spots (told vocabulary limits number event spots).0
+told-fewer _ _ _ _ [] _ = nobody
+told-fewer vocabulary limits number event (spot ∷ rest) other =
+    by (told-fewer vocabulary limits number event rest other) (eqb spot.number number)
+  where
+    after : Option Seated × Option ℕ
+    after = step vocabulary limits spot.place event
+    by : Fewer rest (told vocabulary limits number event rest).0 → (here : Bool)
+        → Fewer (spot ∷ rest)
+            (cond {A = List Spot × List Act} here
+              ((after_one spot.number after).0 ++ rest, (after_one spot.number after).1)
+              ( spot ∷ (told vocabulary limits number event rest).0, (told vocabulary limits number event rest).1 )).0
+    by _ true = one-fewer spot after
+        (number-kept vocabulary limits spot.place.stage spot.place.line spot.place.until event other) (all-same rest)
+    by more false = stays more spot.number spot.place spot.place
+        (same-one (number_in spot.place.stage))
+
+share-same : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : List Sent) (news : List News)
+    → (place : Seated)
+    → has_same (number_after (share_one vocabulary limits now sent news place).0) (number_in place.stage) ≡ true
+share-same vocabulary limits now sent news place = by (number_in place.stage) refl
+  where
+    by : (id : Option ℕ) → number_in place.stage ≡ id
+        → has_same (number_after (share_one vocabulary limits now sent news place).0) (number_in place.stage) ≡ true
+    by None is = grind only is
+    by (Some id) is = grind (is, same-one (Some id), number-kept vocabulary limits place.stage place.line place.until)
+
+pub share-fewer : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : List Sent) (news : List News)
+    → (spots : List Spot) → Fewer spots (share_all vocabulary limits now sent news spots).0
+share-fewer _ _ _ _ _ [] = nobody
+share-fewer vocabulary limits now sent news (spot ∷ rest) =
+    one-fewer spot (share_one vocabulary limits now sent news spot.place)
+      (share-same vocabulary limits now sent news spot.place) (share-fewer vocabulary limits now sent news rest)
+
+pub tick-fewer : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot)
+    → Fewer spots (tick_all vocabulary limits now spots).0
+tick-fewer _ _ _ [] = nobody
+tick-fewer vocabulary limits now (spot ∷ rest) =
+    one-fewer spot (step vocabulary limits spot.place (Tick now))
+      (number-kept vocabulary limits spot.place.stage spot.place.line spot.place.until (Tick now) refl)
+      (tick-fewer vocabulary limits now rest)
+
+pub without-fewer : (number : ℕ) (spots : List Spot) → Fewer spots (without number spots).0
+without-fewer _ [] = nobody
+without-fewer number (spot ∷ rest) = by (without-fewer number rest) (eqb spot.number number)
+  where
+    by : Fewer rest (without number rest).0 → (here : Bool)
+        → Fewer (spot ∷ rest)
+            (cond {A = List Spot × List Act} here
+              (rest, Act.Close spot.number ∷ cancel_after (number_in spot.place.stage))
+              (spot ∷ (without number rest).0, (without number rest).1)).0
+    by _ true = goes (all-same rest) spot
+    by more false = stays more spot.number spot.place spot.place
+        (same-one (number_in spot.place.stage))
+
+pub reading-fewer : (spots : List Spot) → Fewer spots (read_ones spots).0
+reading-fewer [] = nobody
+reading-fewer (spot ∷ rest) = by (reading-fewer rest) (is_reading spot.place.stage)
+  where
+    by : Fewer rest (read_ones rest).0 → (here : Bool)
+        → Fewer (spot ∷ rest)
+            (cond {A = List Spot × List Act} here ((read_ones rest).0, Act.Close spot.number ∷ (read_ones rest).1)
+              (spot ∷ (read_ones rest).0, (read_ones rest).1)).0
+    by more true = goes more spot
+    by more false = stays more spot.number spot.place spot.place (same-one (number_in spot.place.stage))
+
+pub moved-fewer : (number : ℕ) (to : Seated → Seated)
+    → ((place : Seated) → has_same (number_in (to place).stage) (number_in place.stage) ≡ true)
+    → (spots : List Spot) → Fewer spots (moved number to spots)
+moved-fewer _ _ _ [] = nobody
+moved-fewer number to same (spot ∷ rest) = by (moved-fewer number to same rest) (eqb spot.number number)
+  where
+    by : Fewer rest (moved number to rest) → (here : Bool)
+        → Fewer (spot ∷ rest)
+            (cond here (record { number = spot.number; place = to spot.place; } ∷ rest) (spot ∷ moved number to rest))
+    by _ true = stays (all-same rest) spot.number spot.place (to spot.place) (same spot.place)
+    by more false = stays more spot.number spot.place spot.place
+        (same-one (number_in spot.place.stage))
+
+-- ## A new client
+
+pub add-rises : (from next : ℕ) (spots : List Spot) (place : Seated) → from ≤ next → rising from next spots ≡ true
+    → rising from (suc next) (spots ++ [ record { number = next; place = place; } ]) ≡ true
+add-rises from next [] place less _ = grind only less
+add-rises from next (spot ∷ rest) place _ is =
+    let less : suc spot.number ≤ next = grind only is in
+    let more = add-rises (suc spot.number) next rest place less (grind only is) in grind only (is, more)
+
+add-waits : (id : ℕ) (spots : List Spot) (number : ℕ) (place : Seated) → number_in place.stage ≡ None
+    → waits_for id (spots ++ [ record { number = number; place = place; } ]) ≡ waits_for id spots
+add-waits _ [] _ _ none = grind only none
+add-waits id (spot ∷ rest) number place none = grind only (add-waits id rest number place none)
+
+pub add-apart : (spots : List Spot) (number : ℕ) (place : Seated) → number_in place.stage ≡ None → apart spots ≡ true
+    → apart (spots ++ [ record { number = number; place = place; } ]) ≡ true
+add-apart [] _ _ none _ = grind only none
+add-apart (spot ∷ rest) number place none is =
+    let more = add-apart rest number place none (grind only is) in by (number_in spot.place.stage) refl more
+  where
+    all : List Spot
+    all = rest ++ [ record { number = number; place = place; } ]
+    by : (id : Option ℕ) → number_in spot.place.stage ≡ id → apart all ≡ true
+        → is_free (number_in spot.place.stage) all && apart all ≡ true
+    by None same more = grind only (same, more)
+    by (Some id) same more = grind only (same, more, is, add-waits id rest number place none)
+
+-- ## A request that the engine takes
+--
+-- Its number is a new one.
+
+enter-number : (vocabulary : Vocabulary) (limits : Limits) (place : Seated) (id now : ℕ)
+    → (has_same (number_after (step vocabulary limits place (Enter id now)).0) (number_in place.stage) ≡ true)
+      ⊎ (number_after (step vocabulary limits place (Enter id now)).0 ≡ Some id)
+enter-number vocabulary limits place id now = by place.stage
+  where
+    by : (stage : _)
+        → (has_same (number_after (step vocabulary limits (record place { stage = stage; }) (Enter id now)).0)
+            (number_in stage) ≡ true)
+          ⊎ (number_after (step vocabulary limits (record place { stage = stage; }) (Enter id now)).0 ≡ Some id)
+    by (Asks _) = inr refl
+    by (Runs one _) = inl (same-one (Some one))
+    by (Reads _ _) = inl refl
+    by (Whole _) = inl refl
+    by Open = inl refl
+    by (Looks _) = inl refl
+    by Ends = inl refl
+
+pub told-rises : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
+    → (from next : ℕ) → rising from next spots ≡ true
+    → rising from next (told vocabulary limits number event spots).0 ≡ true
+told-rises _ _ _ _ [] _ _ _ = refl
+told-rises vocabulary limits number event (spot ∷ rest) from next is =
+    by (true_or_not (eqb spot.number number)) (step vocabulary limits spot.place event).0 refl
+      (told-rises vocabulary limits number event rest (suc spot.number) next (grind only is))
+  where
+    all : List Spot
+    all = (told vocabulary limits number event (spot ∷ rest)).0
+    by : (eqb spot.number number ≡ true) ⊎ (eqb spot.number number ≡ false)
+        → (after : Option Seated) → (step vocabulary limits spot.place event).0 ≡ after
+        → rising (suc spot.number) next (told vocabulary limits number event rest).0 ≡ true
+        → rising from next all ≡ true
+    by (inl here) None gone _ =
+        let less : from ≤ suc spot.number = grind only is in
+        grind only (here, gone, rising-later from (suc spot.number) next rest less (grind only is))
+    by (inl here) (Some place) there _ = grind only (here, there, is)
+    by (inr other) _ _ more = grind only (other, is, more)
+
+enter-wait : (vocabulary : Vocabulary) (limits : Limits) (number id now one : ℕ) → eqb id one ≡ false
+    → (spots : List Spot) → waits_for one spots ≡ false
+    → waits_for one (told vocabulary limits number (Enter id now) spots).0 ≡ false
+enter-wait _ _ _ _ _ _ _ [] _ = refl
+enter-wait vocabulary limits number id now one new (spot ∷ rest) not =
+    by (true_or_not (eqb spot.number number))
+      (enter-wait vocabulary limits number id now one new rest (grind only not))
+  where
+    event : Moment
+    event = Enter id now
+    at : (after : Option Seated)
+        → (has_same (number_after after) (number_in spot.place.stage) ≡ true) ⊎ (number_after after ≡ Some id)
+        → waits_for one (spot_after spot.number after ++ rest) ≡ false
+    at None _ = grind only not
+    at (Some place) (inl same) = like (number_in place.stage) (number_in spot.place.stage) same (grind only not)
+      where
+        like : (now was : Option ℕ) → has_same now was ≡ true → is_id one was ≡ false
+            → is_id one now || waits_for one rest ≡ false
+        like None _ _ _ = grind only not
+        like (Some _) None never _ = absurd (grind only never)
+        like (Some a) (Some b) same other = grind only (same, other, not)
+    at (Some place) (inr is) = grind only (is, new, not)
+    by : (eqb spot.number number ≡ true) ⊎ (eqb spot.number number ≡ false)
+        → waits_for one (told vocabulary limits number event rest).0 ≡ false
+        → waits_for one (told vocabulary limits number event (spot ∷ rest)).0 ≡ false
+    by (inl here) _ = grind only
+        ( here,
+          at (step vocabulary limits spot.place event).0 (enter-number vocabulary limits spot.place id now) )
+    by (inr other) more = grind only (other, not, more)
+
+pub enter-apart : (vocabulary : Vocabulary) (limits : Limits) (number id now : ℕ) (spots : List Spot)
+    → waits_for id spots ≡ false → apart spots ≡ true
+    → apart (told vocabulary limits number (Enter id now) spots).0 ≡ true
+enter-apart _ _ _ _ _ [] _ _ = refl
+enter-apart vocabulary limits number id now (spot ∷ rest) free is =
+    by (true_or_not (eqb spot.number number))
+      (enter-apart vocabulary limits number id now rest (grind only free) (grind only is))
+  where
+    event : Moment
+    event = Enter id now
+    at : (after : Option Seated)
+        → (has_same (number_after after) (number_in spot.place.stage) ≡ true) ⊎ (number_after after ≡ Some id)
+        → apart (spot_after spot.number after ++ rest) ≡ true
+    at None _ = grind only is
+    at (Some place) (inl same) = like (number_in place.stage) (number_in spot.place.stage) same (grind only is)
+      where
+        like : (now was : Option ℕ) → has_same now was ≡ true → is_free was rest ≡ true
+            → is_free now rest && apart rest ≡ true
+        like None _ _ _ = grind only is
+        like (Some _) None never _ = absurd (grind only never)
+        like (Some a) (Some b) same none = grind only (same, none, is)
+    at (Some place) (inr new) = grind only (new, free, is)
+    turn : (one : ℕ) → eqb one id ≡ false → eqb id one ≡ false
+    turn _ other = grind other
+    others : (one : Option ℕ) → number_in spot.place.stage ≡ one
+        → apart (told vocabulary limits number event rest).0 ≡ true
+        → is_free (number_in spot.place.stage) (told vocabulary limits number event rest).0
+            && apart (told vocabulary limits number event rest).0 ≡ true
+    others None same more = grind only (same, more)
+    others (Some one) same more =
+        let new = turn one (grind only (same, free)) in
+        grind only
+          (same, more, enter-wait vocabulary limits number id now one new rest (grind only (same, is)))
+    by : (eqb spot.number number ≡ true) ⊎ (eqb spot.number number ≡ false)
+        → apart (told vocabulary limits number event rest).0 ≡ true
+        → apart (told vocabulary limits number event (spot ∷ rest)).0 ≡ true
+    by (inl here) _ = grind only
+        ( here,
+          at (step vocabulary limits spot.place event).0 (enter-number vocabulary limits spot.place id now) )
+    by (inr other) more = grind only (other, others (number_in spot.place.stage) refl more)
+
+-- The engine gives a new number to each request.
+abbrev pub IsNew : Moment → List Spot → Type 0
+IsNew (Enter id _) spots = waits_for id spots ≡ false
+IsNew _ _ = ⊤
+
+pub told-fine : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
+    → (next : ℕ) → IsNew event spots → IsApart next spots
+    → IsApart next (told vocabulary limits number event spots).0
+told-fine vocabulary limits number (Enter id now) spots next new (rises, apart) =
+    ( told-rises vocabulary limits number (Enter id now) spots 0 next rises,
+      enter-apart vocabulary limits number id now spots new apart )
+told-fine vocabulary limits number (Came bytes now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Came bytes now) spots refl) next fine
+told-fine vocabulary limits number (Took count now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Took count now) spots refl) next fine
+told-fine vocabulary limits number (Tick now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Tick now) spots refl) next fine
+told-fine vocabulary limits number (Look draft) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Look draft) spots refl) next fine
+told-fine vocabulary limits number (Say answer now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Say answer now) spots refl) next fine
+told-fine vocabulary limits number (Ask work) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Ask work) spots refl) next fine
+told-fine vocabulary limits number (Heard tokens done cached now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Heard tokens done cached now) spots refl) next fine
+told-fine vocabulary limits number Request spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number Request spots refl) next fine
+told-fine vocabulary limits number Pictures spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number Pictures spots refl) next fine

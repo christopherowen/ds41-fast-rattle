@@ -1,0 +1,774 @@
+//! All connections of the server, and what the engine is asked for them.
+//!
+//! Like `drive`, this makes no system call. The program around it reads and writes the sockets, and tells what has
+//! happened: a connection has opened, bytes came or went, time has gone by, or the engine has news. `acts` then says
+//! what is to be done: close a connection, ask the engine, or cancel what nobody waits for.
+//!
+//! A connection is a `Seat`. `seat` has its contract: whatever happens, its client gets one answer at most, and it is
+//! the one to its own request. This package only brings each event to its seat. `pace` holds tokens back in between,
+//! while a long prompt is read.
+//!
+//! Time is a number of microseconds, of a clock that never goes back.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod plan;
+pub mod tally;
+
+ghost { from Prim.Native.Nat use ℕ, ◌^◌, ◌≤◌ };
+ghost { from Rattle.ask.specs use IsFine };
+ghost { from Rattle.desk.specs.Apart use IsNew };
+ghost {
+    from Rattle.desk.specs use
+        IsKnown, IsSound, IsWanted, all_seated, become, share_all, share_tally, tick_all, tick_tally, view_desk,
+        view_places
+};
+ghost { from Rattle.http.specs use endless };
+ghost { from Rattle.intake.types use Task as TaskOf };
+ghost { from Rattle.seat.specs use moment, view, view_after };
+
+use ask::salts::Salts;
+use drive::request::{End, News, Request};
+use gauges::{Front, Outcome};
+use intake::{read, Draft, Task};
+use job::fault::Fault;
+use pace::rule::Rule;
+use pace::stream::Sent;
+use pace::{News as Paced, Pace};
+use plan::{no_room, plan, Facts, Plan};
+use seat::{sooner, After, Done, Event, Limits, Seat, Work};
+use std::vec::Vec;
+use tally::Tally;
+use tokens::vocabulary::Vocabulary;
+
+/// What the server takes.
+#[derive(Clone, Copy)]
+pub struct Hall {
+    pub limits: Limits,
+    /// So many clients are served at once. As many more are told that there are too many.
+    pub most: usize,
+    /// A prompt and its answer can have so many tokens.
+    pub room: u32,
+    /// The model has vision.
+    pub sees: bool,
+    /// The server is open to other machines.
+    pub remote: bool,
+}
+
+impl Hall {
+    /// The limits of `front/src/main.rs`, for an engine with so many slots.
+    #[total]
+    pub fn usual(slots: u32, room: u32) -> Hall
+        ensures small { result.limits.request ≤ endless }
+        ensures many { result.most ≤ 4096 }
+    {
+        let many = slots.saturating_mul(4);
+        Hall {
+            limits: Limits {
+                request: 32 * 1024 * 1024,
+                read: 30_000_000,
+                write: 10_000_000,
+                stream: 7_200_000_000,
+                whole: 3_600_000_000,
+                probe: 10_000_000,
+                alive: 10_000_000,
+                waits: 64 * 1024 * 1024,
+            },
+            most: if many < 256 { 256 } else if many < 4096 { many as usize } else { 4096 },
+            room,
+            sees: false,
+            remote: false,
+        }
+    }
+}
+
+/// What is to be done.
+#[derive(Drop)]
+pub enum Act {
+    /// This connection is over.
+    Close(u64),
+    /// The engine gets a request for this connection. `entered` then says what became of it.
+    Enter(u64, Request),
+    /// Nobody waits for this request of the engine any more.
+    Cancel(u64),
+    /// This connection waits for its pictures (`pictures`, and then `settle` or `say`).
+    Look(u64),
+    /// This connection wants the text of `/metrics` (`say`).
+    Page(u64),
+}
+
+/// A connection. The seat is there but for a moment inside `at`.
+#[derive(Drop)]
+pub struct Place {
+    number: u64,
+    seat: Option<Seat>,
+}
+
+#[derive(Drop)]
+pub struct Desk {
+    hall: Hall,
+    vocabulary: Vocabulary,
+    /// The number of the next connection. They are never used again.
+    next: u64,
+    places: Vec<Place>,
+    pace: Pace,
+    salts: Salts,
+    /// What `/metrics` says of the requests.
+    tally: Tally,
+    /// Whether the engine works.
+    ready: bool,
+    /// Whether clients may still come.
+    lets_in: bool,
+    acts: Vec<Act>,
+    ghost fine: { IsFine salts },
+    ghost small: { hall.limits.request ≤ endless },
+    ghost sound: { IsSound next places },
+    ghost known: { IsKnown tally.runs (view_places places) },
+}
+
+/// Where a connection is.
+#[total]
+fn place_of(places: &[Place], number: u64) -> Option<usize>
+    ensures { result ≡ specs.place_of number places.now }
+{
+    let mut at = 0;
+    for place in places {
+        if place.number == number {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The first connection whose request is there, and that nobody has read.
+#[total]
+fn whole_one(places: &[Place]) -> Option<usize>
+    ensures { result ≡ specs.whole_one places.now }
+{
+    let mut at = 0;
+    for place in places {
+        if let Some(seat) = &place.seat {
+            if seat.is_whole() {
+                return Some(at);
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Whether a connection waits for this request of the engine.
+#[total]
+fn is_used(places: &[Place], id: u64) -> bool
+    ensures { result ≡ specs.is_used id places.now }
+{
+    for place in places {
+        if let Some(seat) = &place.seat {
+            if seat.number() == Some(id) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// What a connection asks of the engine, as long as that hasn't answered.
+#[total]
+fn asked(places: &[Place], number: u64) -> Option<&Work>
+    ensures { elim result [ Some work ↦ Some work.now | None ↦ None ] ≡ specs.asked number places.now }
+{
+    let at = place_of(places, number)?;
+    match &places[at].seat {
+        Some(seat) => seat.asks(),
+        None => None,
+    }
+}
+
+/// What there is to know of it when the engine answers.
+#[derive(Drop)]
+struct Asked {
+    streams: bool,
+    /// How many tokens its prompt has.
+    prompt: u64,
+    /// What the client gets if the engine doesn't take it.
+    refusal: Vec<u8>,
+}
+
+#[total]
+fn asked_of(work: Option<&Work>, ready: bool) -> Option<Asked>
+    ensures { result ≡ specs.asked_of (elim work [ Some work ↦ Some work.now | None ↦ None ]) ready }
+{
+    let work = work?;
+    let (streams, prompt) = match work {
+        Work::Fresh(job) => (job.streams(), job.prompt()),
+        Work::Answer(job) => (job.streams(), job.prompt()),
+        Work::Probe => (false, 2),
+    };
+    Some(Asked { streams, prompt, refusal: no_room(work, ready) })
+}
+
+/// The tokens of a request.
+#[total]
+fn tokens_of(id: u64, sent: &[Sent]) -> Vec<u32>
+    ensures { result ≡ specs.tokens_of id sent.now }
+{
+    let mut out = Vec::new();
+    for one in sent {
+        if one.id == id {
+            out.push(one.token);
+        }
+    }
+    out
+}
+
+/// Why a request is over, if it is.
+#[total]
+fn done_of(id: u64, news: &[News]) -> Option<Done>
+    ensures { result ≡ specs.done_of id news.now }
+{
+    for one in news {
+        if one.id == id {
+            if let Some(end) = one.end {
+                return Some(match end {
+                    End::Stop => Done::Stop,
+                    End::Length => Done::Length,
+                    End::Cancelled => Done::Fails(Fault::Cancelled),
+                    End::Refused => Done::Fails(Fault::Refused),
+                    End::Fault => Done::Fails(Fault::Numbers),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// How many tokens of its prompt were there already, or nothing if there is no news of a request.
+#[total]
+fn cached_of(id: u64, news: &[News]) -> Option<u32>
+    ensures { result ≡ specs.cached_of id news.now }
+{
+    for one in news {
+        if one.id == id {
+            return Some(one.cached);
+        }
+    }
+    None
+}
+
+#[total]
+fn paced(news: &[News]) -> Vec<Paced>
+    ensures { result ≡ specs.paced news.now }
+{
+    let mut out = Vec::new();
+    for one in news {
+        let mut tokens = Vec::new();
+        tokens.extend_from_copies(one.tokens.as_slice());
+        out.push(Paced { id: one.id, tokens, over: one.end.is_some() });
+    }
+    out
+}
+
+/// Whether there are tokens for a request.
+#[total]
+fn has_any(id: Option<u64>, sent: &[Sent]) -> bool
+    ensures { result ≡ specs.has_any id sent.now }
+{
+    let Some(id) = id else {
+        return false;
+    };
+    for one in sent {
+        if one.id == id {
+            return true;
+        }
+    }
+    false
+}
+
+/// How a request ends if its connection doesn't wait for it after the news. `behind`: the client takes too little.
+#[total]
+fn outcome_in(id: Option<u64>, news: &[News], behind: bool) -> Outcome
+    ensures { result ≡ specs.outcome_in id news.now behind }
+{
+    let done = match id {
+        Some(id) => done_of(id, news),
+        None => None,
+    };
+    match done {
+        None => if behind { Outcome::Cancelled } else { Outcome::Whole },
+        Some(Done::Fails(Fault::Cancelled)) => Outcome::Cancelled,
+        Some(Done::Fails(_)) => Outcome::Failed,
+        Some(_) => Outcome::Whole,
+    }
+}
+
+/// Whether the engine is asked for something.
+#[total]
+fn is_ask(event: &Event<'_>) -> bool
+    ensures { (now : ℕ) → result ≡ specs.is_ask (moment event.now now) }
+{
+    matches!(event, Event::Ask(_))
+}
+
+/// Whether a connection still waits for the engine.
+#[total]
+fn works_after(after: &After) -> bool
+    ensures { result ≡ specs.works_after (view_after after.now).0 }
+{
+    match &after.seat {
+        Some(seat) => seat.works(),
+        None => false,
+    }
+}
+
+/// What has become of a connection: it goes on or is over.
+#[total]
+fn settle(number: u64, after: After, places: &mut Vec<Place>, acts: &mut Vec<Act>)
+    ensures places {
+        view_places places.new ≡ view_places places.old ++ (specs.after_one number (view_after after)).0
+    }
+    ensures acts { acts.new ≡ acts.old ++ (specs.after_one number (view_after after)).1 }
+    ensures seated { all_seated places.old ≡ true → all_seated places.new ≡ true }
+{
+    let After { seat, cancel } = after;
+    match seat {
+        Some(seat) => places.push(Place { number, seat: Some(seat) }),
+        None => acts.push(Act::Close(number)),
+    }
+    if let Some(id) = cancel {
+        acts.push(Act::Cancel(id));
+    }
+}
+
+/// What a connection's seat makes of the tokens that go out now.
+#[total]
+fn share(vocabulary: &Vocabulary, limits: &Limits, seat: Seat, sent: &[Sent], news: &[News], now: u64) -> After
+    ensures { view_after result ≡ specs.share_one vocabulary.now limits.now now sent.now news.now (view seat) }
+{
+    let Some(id) = seat.number() else {
+        return After { seat: Some(seat), cancel: None };
+    };
+    let tokens = tokens_of(id, sent);
+    let cached = match cached_of(id, news) {
+        Some(cached) => cached,
+        None => {
+            if tokens.is_empty() {
+                return After { seat: Some(seat), cancel: None };
+            }
+            0
+        }
+    };
+    seat.step(vocabulary, Event::News(tokens.as_slice(), done_of(id, news), cached as u64), now, limits)
+}
+
+impl Desk {
+    #[total]
+    pub fn new(hall: Hall, vocabulary: Vocabulary, rule: Rule) -> Desk
+        requires { hall.limits.request ≤ endless }
+        ensures { view_desk result ≡ specs.start hall vocabulary rule }
+    {
+        Desk {
+            hall,
+            vocabulary,
+            next: 1,
+            places: Vec::new(),
+            pace: Pace::new(rule),
+            salts: Salts::new(),
+            tally: Tally::new(),
+            ready: true,
+            lets_in: true,
+            acts: Vec::new(),
+        }
+    }
+
+    /// What is to be done since the last time, in this order.
+    #[total]
+    pub fn acts(&mut self) -> Vec<Act>
+        ensures { result ≡ self.old.acts }
+        ensures rest { view_desk self.new ≡ record (view_desk self.old) { acts = []; } }
+    {
+        std::mem::replace(&mut self.acts, Vec::new())
+    }
+
+    /// The engine works, or it doesn't. `/health` says so.
+    #[total]
+    pub fn state(&mut self, ready: bool)
+        ensures { view_desk self.new ≡ record (view_desk self.old) { ready = ready; } }
+    {
+        self.ready = ready;
+    }
+
+    /// What the server has counted, for `gauges::page`.
+    #[total]
+    pub fn front(&self) -> &Front
+        ensures { result.now ≡ (view_desk self.now).tally.front }
+    {
+        self.tally.front()
+    }
+
+    /// Nobody is connected.
+    #[total]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ specs.is_none_there self.now.places }
+    {
+        self.places.is_empty()
+    }
+
+    /// Tells a connection what has happened. The others don't notice.
+    #[total]
+    fn tell(&mut self, number: u64, event: Event<'_>, now: u64)
+        requires new { IsNew (moment event now) (view_places self.old.places) }
+        ensures { view_desk self.new ≡ specs.tell number (moment event now) now (view_desk self.old) }
+    {
+        let Some(at) = place_of(self.places.as_slice(), number) else {
+            return;
+        };
+        let Some(seat) = self.places[at].seat.take() else {
+            return;
+        };
+        let asks = is_ask(&event);
+        let after = seat.step(&self.vocabulary, event, now, &self.hall.limits);
+        self.tally.goes(number, asks, false, works_after(&after), Outcome::Failed, now);
+        let After { seat, cancel } = after;
+        match seat {
+            Some(seat) => self.places[at].seat = Some(seat),
+            None => {
+                self.places.remove(at);
+                self.acts.push(Act::Close(number));
+            }
+        }
+        if let Some(id) = cancel {
+            self.acts.push(Act::Cancel(id));
+        }
+    }
+
+    /// A client has come. This is its number, or nothing if there is no place for it, and the connection has to be
+    /// closed at once.
+    #[total]
+    pub fn open(&mut self, now: u64) -> Option<u64>
+        ensures { (view_desk self.new, result) ≡ specs.come now (view_desk self.old) }
+    {
+        if !self.lets_in || self.next == u64::MAX {
+            return None;
+        }
+        let there = self.places.len();
+        let seat = if there < self.hall.most {
+            Seat::new(now, &self.hall.limits)
+        } else if there / 2 < self.hall.most {
+            Seat::full(now, &self.hall.limits)
+        } else {
+            return None;
+        };
+        let number = self.next;
+        self.next += 1;
+        self.places.push(Place { number, seat: Some(seat) });
+        Some(number)
+    }
+
+    /// These bytes came from a client.
+    #[total]
+    pub fn came(&mut self, number: u64, bytes: &[u8], now: u64)
+        ensures { view_desk self.new ≡ specs.tell number (specs.Came bytes.now now) now (view_desk self.old) }
+    {
+        self.tell(number, Event::Came(bytes), now);
+    }
+
+    /// The bytes that a client can have.
+    #[total]
+    pub fn waiting(&self, number: u64) -> &[u8]
+        ensures { result.now ≡ specs.waiting number (view_desk self.now).spots }
+    {
+        match place_of(self.places.as_slice(), number) {
+            Some(at) => match &self.places[at].seat {
+                Some(seat) => seat.waiting(),
+                None => &[],
+            },
+            None => &[],
+        }
+    }
+
+    /// The socket took so many of them.
+    #[total]
+    pub fn took(&mut self, number: u64, count: usize, now: u64)
+        ensures { view_desk self.new ≡ specs.tell number (specs.Took count now) now (view_desk self.old) }
+    {
+        self.tell(number, Event::Took(count), now);
+    }
+
+    /// The client has gone, or its socket is broken. The connection is closed, and its request is cancelled.
+    #[total]
+    pub fn closed(&mut self, number: u64, now: u64)
+        ensures { view_desk self.new ≡ specs.closed number now (view_desk self.old) }
+    {
+        let Some(at) = place_of(self.places.as_slice(), number) else {
+            return;
+        };
+        let Place { seat, .. } = self.places.remove(at);
+        let Some(seat) = seat else {
+            return;
+        };
+        self.tally.ends(number, Outcome::Cancelled, now);
+        self.acts.push(Act::Close(number));
+        if let Some(id) = seat.number() {
+            self.acts.push(Act::Cancel(id));
+        }
+    }
+
+    /// No more clients may come. Those whose request isn't there yet are sent away, and the others get their answers.
+    #[total]
+    pub fn close(&mut self)
+        ensures { view_desk self.new ≡ specs.close (view_desk self.old) }
+    {
+        self.lets_in = false;
+        let places = std::mem::replace(&mut self.places, Vec::new());
+        for place in places {
+            let Place { number, seat } = place;
+            let Some(seat) = seat else {
+                continue;
+            };
+            if seat.is_reading() {
+                self.acts.push(Act::Close(number));
+            } else {
+                self.places.push(Place { number, seat: Some(seat) });
+            }
+        }
+    }
+
+    /// Each connection gets the tokens of its own request.
+    #[total]
+    fn shares(&mut self, sent: &[Sent], news: &[News], now: u64)
+        ensures {
+            let old = self.old in
+            let spots = view_places old.places in
+            let tally = share_tally old.vocabulary old.hall.limits now sent.now news.now spots old.tally in
+            view_desk self.new ≡ become (record (view_desk old) { tally = tally; })
+              (share_all old.vocabulary old.hall.limits now sent.now news.now spots)
+        }
+    {
+        let places = std::mem::replace(&mut self.places, Vec::new());
+        for place in places {
+            let Place { number, seat } = place;
+            let Some(seat) = seat else {
+                continue;
+            };
+            let id = seat.number();
+            let behind = seat.waiting().len() > self.hall.limits.waits;
+            let after = share(&self.vocabulary, &self.hall.limits, seat, sent, news, now);
+            let outcome = outcome_in(id, news, behind);
+            self.tally.goes(number, false, has_any(id, sent), works_after(&after), outcome, now);
+            settle(number, after, &mut self.places, &mut self.acts);
+        }
+    }
+
+    /// Every connection learns how late it is.
+    #[total]
+    fn ticks(&mut self, now: u64)
+        ensures {
+            let old = self.old in
+            let spots = view_places old.places in
+            let tally = tick_tally old.vocabulary old.hall.limits now spots old.tally in
+            view_desk self.new ≡ become (record (view_desk old) { tally = tally; })
+              (tick_all old.vocabulary old.hall.limits now spots)
+        }
+    {
+        let places = std::mem::replace(&mut self.places, Vec::new());
+        for place in places {
+            let Place { number, seat } = place;
+            let Some(seat) = seat else {
+                continue;
+            };
+            let outcome = if seat.is_stuck(now) { Outcome::Cancelled } else { Outcome::Failed };
+            let after = seat.step(&self.vocabulary, Event::Tick, now, &self.hall.limits);
+            self.tally.goes(number, false, false, works_after(&after), outcome, now);
+            settle(number, after, &mut self.places, &mut self.acts);
+        }
+    }
+
+    /// Tokens for the requests, and which of them are over.
+    ///
+    /// Each connection gets the tokens of its own request, when `pace` lets them go. If a request is over, its last
+    /// tokens go with that.
+    #[total]
+    pub fn news(&mut self, news: &[News], now: u64)
+        requires { now ≤ 2 ^ 62 }
+        ensures { view_desk self.new ≡ specs.hear news.now now (view_desk self.old) }
+    {
+        let mut sent = Vec::new();
+        self.pace.step(paced(news).as_slice(), now, &mut sent);
+        self.shares(sent.as_slice(), news, now);
+    }
+
+    /// It is this late. `due` says when this has to come.
+    #[total]
+    pub fn tick(&mut self, now: u64)
+        requires { now ≤ 2 ^ 62 }
+        ensures { view_desk self.new ≡ specs.tick now (view_desk self.old) }
+    {
+        self.news(&[], now);
+        self.ticks(now);
+    }
+
+    /// When `tick` has to come, if nothing else happens before.
+    #[total]
+    pub fn due(&self) -> Option<u64>
+        ensures { result ≡ specs.due (view_desk self.now) }
+    {
+        let mut first = self.pace.next();
+        for place in self.places.as_slice() {
+            if let Some(seat) = &place.seat {
+                first = sooner(first, seat.due());
+            }
+        }
+        first
+    }
+
+    /// How long the engine may give nobody a token, in microseconds. Nothing if no long prompt waits.
+    #[total]
+    pub fn slack(&self, now: u64) -> Option<u32>
+        ensures { result ≡ specs.slack now (view_desk self.now) }
+    {
+        self.pace.slack(now)
+    }
+
+    /// Whether a request is there that `prepare` hasn't read.
+    #[total]
+    pub fn has_whole(&self) -> bool
+        ensures { result ≡ specs.is_there (specs.first_whole (view_desk self.now).spots) }
+    {
+        whole_one(self.places.as_slice()).is_some()
+    }
+
+    /// Reads one request that is there, and says if there was one. `created` is the time in seconds since 1970, and
+    /// `seed` a random number, for a request that has none.
+    ///
+    /// This is what takes long: the JSON and the tokens of a prompt are made here.
+    #[total]
+    pub fn prepare(&mut self, now: u64, created: u64, seed: u64) -> bool
+        ensures {
+            (task : TaskOf) × IsWanted (view_desk self.old) task
+              × ((view_desk self.new, result) ≡ specs.prepared task now created seed (view_desk self.old))
+        }
+    {
+        let Some(at) = whole_one(self.places.as_slice()) else {
+            return false;
+        };
+        let number = self.places[at].number;
+        let Some(seat) = self.places[at].seat.take() else {
+            return false;
+        };
+        let (seat, request) = seat.request();
+        self.places[at].seat = Some(seat);
+        let Some(request) = request else {
+            return false;
+        };
+        let task = read(&request, &self.vocabulary, self.hall.room, self.hall.sees, self.hall.remote);
+        let task = self.without_pictures(task);
+        self.begin(number, task, now, created, seed);
+        true
+    }
+
+    /// A conversation without pictures needn't wait for them.
+    #[total]
+    fn without_pictures(&self, task: Task) -> Task
+        ensures { result ≡ specs.without_pictures (view_desk self.now) task }
+    {
+        match task {
+            Task::Look(draft) => if draft.shown.is_empty() {
+                draft.settle(&self.vocabulary, &[], self.hall.room)
+            } else {
+                Task::Look(draft)
+            },
+            task => task,
+        }
+    }
+
+    /// Does what a request wants.
+    #[total]
+    fn begin(&mut self, number: u64, task: Task, now: u64, created: u64, seed: u64)
+        ensures { view_desk self.new ≡ specs.begin number task now created seed (view_desk self.old) }
+    {
+        let facts = Facts { number, created, seed, ready: self.ready };
+        match plan(task, &mut self.salts, &facts) {
+            Plan::Say(said) => self.tell(number, Event::Say(said), now),
+            Plan::Look(draft) => {
+                self.acts.push(Act::Look(number));
+                self.tell(number, Event::Look(draft), now);
+            }
+            Plan::Ask(work, request) => {
+                self.acts.push(Act::Enter(number, request));
+                self.tell(number, Event::Ask(work), now);
+            }
+            Plan::Page => self.acts.push(Act::Page(number)),
+        }
+    }
+
+    /// The conversation of a connection that waits for its pictures.
+    #[total]
+    pub fn pictures(&self, number: u64) -> Option<&Draft>
+        ensures {
+            elim result [ Some draft ↦ Some draft.now | None ↦ None ]
+              ≡ specs.pictures number (view_desk self.now).spots
+        }
+    {
+        let at = place_of(self.places.as_slice(), number)?;
+        match &self.places[at].seat {
+            Some(seat) => seat.looks(),
+            None => None,
+        }
+    }
+
+    /// The pictures are there. `sizes` says how many tokens each of them needs, in the order in which they are shown.
+    #[total]
+    pub fn settle(&mut self, number: u64, sizes: &[u32], now: u64, created: u64, seed: u64)
+        ensures { view_desk self.new ≡ specs.settle number sizes.now now created seed (view_desk self.old) }
+    {
+        let Some(at) = place_of(self.places.as_slice(), number) else {
+            return;
+        };
+        let Some(seat) = self.places[at].seat.take() else {
+            return;
+        };
+        let (seat, draft) = seat.draft();
+        self.places[at].seat = Some(seat);
+        let Some(draft) = draft else {
+            return;
+        };
+        let task = draft.settle(&self.vocabulary, sizes, self.hall.room);
+        self.begin(number, task, now, created, seed);
+    }
+
+    /// The answer to a connection that waits for its pictures or for a page. It is a whole answer with its head.
+    #[total]
+    pub fn say(&mut self, number: u64, answer: Vec<u8>, now: u64)
+        ensures { view_desk self.new ≡ specs.tell number (specs.Said answer now) now (view_desk self.old) }
+    {
+        self.tell(number, Event::Say(answer), now);
+    }
+
+    /// What became of a request for the engine: it has this number there, or the engine doesn't take it.
+    ///
+    /// If nobody waits for it any more, it is cancelled at once.
+    #[total]
+    pub fn entered(&mut self, number: u64, id: Option<u64>, now: u64)
+        ensures { view_desk self.new ≡ specs.enter number id now (view_desk self.old) }
+    {
+        let asked = asked(self.places.as_slice(), number);
+        let Some(Asked { streams, prompt, refusal }) = asked_of(asked, self.ready) else {
+            if let Some(id) = id {
+                self.acts.push(Act::Cancel(id));
+            }
+            return;
+        };
+        if let Some(id) = id {
+            if !is_used(self.places.as_slice(), id) {
+                if self.pace.admit(id, streams, prompt) {
+                    self.tally.admits(prompt);
+                    self.tell(number, Event::Enter(id), now);
+                    return;
+                }
+            }
+        }
+        self.tell(number, Event::Say(refusal), now);
+    }
+}

@@ -159,7 +159,7 @@ slots-impl-Slots-cut_table-returns-clause-alone it alone =
 pub slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps :
     goal.slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps-goal
 slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps it source below =
-    let (_, _, tables, _, _) = it.loop-source.invariant in
+    let (_, _, tables, _, _, _) = it.loop-source.invariant in
     let at = 4 * it.args.slot + source in
     let same : get_or it.args.self.new.pool.tables at [] ≡ get_or it.loop-source.self.pool.tables at [] =
       ap (λ those. get_or those.pool.tables at []) it.end-self
@@ -177,7 +177,7 @@ slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps it source b
 pub slots-impl-Slots-truncate-returns-then-not-cut_table-clause-alone :
     goal.slots-impl-Slots-truncate-returns-then-not-cut_table-clause-alone-goal
 slots-impl-Slots-truncate-returns-then-not-cut_table-clause-alone it unshared =
-    let (_, _, tables, _, _, _, _, when-alone) = it.loop-source.invariant in
+    let (_, _, tables, _, _, _, _, _, when-alone) = it.loop-source.invariant in
     let below = it.loop-source-test.is in
     let at = 4 * it.args.slot + it.loop-source.source in
     let (_, _, fewer) = when-alone unshared in

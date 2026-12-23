@@ -1,0 +1,280 @@
+//! When slabs of pages get memory, and when they lose it.
+//!
+//! A port of the choices of `ensure_kv_vmm_pages_lockstep_locked` and `kv_vmm_shrink_tick_locked` in
+//! `src/engine/10_step_common.cuh`, and of what they use in `include/ds41_kv_vmm.hpp`: `select_slabs_to_map`,
+//! `select_slabs_to_shrink` and `plan_shrink_slabs`. It only decides. The caller has the movers map the memory, and
+//! tells the pool of it.
+//!
+//! Before a request is admitted, the caller asks for `wanted`, with what `Engine::lacks` says. If it is empty, the
+//! request is admitted, or parked slots go for it, or it has to wait. If not, the movers `Map` these slabs. When that
+//! is done, each goes to `add_slab`, and `got` is called. After `Full` the caller calls `refused`, and asks again. When
+//! `wanted` has nothing left to try, `fewer` may, before parked slots go.
+//!
+//! Between two passes the caller asks for `spare`. Each of these slabs goes to `take_slab` first, from the last one on,
+//! and then the movers `Unmap` those that it let go of, and `lost` is called. It keeps a slab if the requests want so much
+//! memory that run.
+
+#![targets("x86_64-linux")]
+
+ghost {
+    from Rattle.slabs.specs use
+        allows, choose, empty_slabs, fewer_in, is_recent, mapped_slabs, spare_in, spare_slabs, wanted_in
+};
+ghost { from Rattle.pool.specs use pages_in };
+ghost { from native.List use length };
+
+use pool::Backing;
+use std::vec::Vec;
+
+/// The settings of `DS41_KV_VMM`. A slab's size isn't here, because the pool has it.
+#[derive(Copy, Clone)]
+pub struct Config {
+    /// So many slabs get memory at the start, but at least one.
+    pub first: u32,
+    /// So many keep it, unless some rank is short of memory.
+    pub least: u32,
+    /// If some slabs are needed, so many more get memory with them. And while requests run, so many empty ones keep it.
+    pub more: u32,
+    /// So many empty slabs besides these aren't worth an `Unmap`.
+    pub slack: u32,
+    /// No slab loses its memory so soon after some got theirs, in milliseconds.
+    pub pause: u64,
+    /// A rank is short of memory if it has less than this, in MiB: what always stays free, and some more.
+    pub short: u64,
+}
+
+/// A `Map` that some rank had no memory for.
+#[derive(Copy, Clone)]
+pub struct Refused {
+    /// How many slabs it had.
+    pub slabs: u32,
+    /// What the rank with the least memory had free then.
+    pub free: u64,
+}
+
+#[derive(Drop)]
+pub struct Slabs {
+    config: Config,
+    /// When slabs got memory last.
+    grown: Option<u64>,
+    refused: Option<Refused>,
+}
+
+/// The settings that ds41-fast begins with, if `floor` MiB always stay free.
+#[total]
+pub fn usual(floor: u32) -> Config
+    ensures {
+        result ≡ record { first = 4; least = 4; more = 2; slack = 4; pause = 2000; short = floor + 1024 }
+    }
+{
+    Config { first: 4, least: 4, more: 2, slack: 4, pause: 2000, short: floor as u64 + 1024 }
+}
+
+impl Slabs {
+    #[total]
+    pub fn new(config: Config) -> Slabs
+        ensures { result ≡ record { config = config; grown = None; refused = None } }
+    {
+        Slabs { config, grown: None, refused: None }
+    }
+
+    /// The slabs to map before the first request. The pool has `pages` pages.
+    #[total]
+    pub fn first(&self, backing: &Backing, pages: u32) -> Vec<u32>
+        ensures {
+            result ≡ choose backing.now.slab pages backing.now.mapped 0 0 (max 1 self.now.config.first)
+        }
+    {
+        choose(backing, pages, 0, if self.config.first == 0 { 1 } else { self.config.first })
+    }
+
+    /// The slabs to map before a request that lacks so many pages with memory. `free` is the least memory that any rank
+    /// has, in MiB, and 0 if that isn't known.
+    ///
+    /// The lowest slabs get it, as many as it takes, and `more` besides. If that was refused, only as many as it takes.
+    /// If that was refused too, none, until some rank has more memory than it had, or fewer slabs are enough.
+    #[total]
+    pub fn wanted(&self, backing: &Backing, pages: u32, lacks: usize, free: u64) -> Vec<u32>
+        ensures { result ≡ wanted_in self.now backing.now pages lacks free }
+    {
+        if lacks == 0 {
+            return Vec::new();
+        }
+        let all = choose(backing, pages, lacks, self.config.more);
+        if self.allows(all.len(), free) {
+            return all;
+        }
+        let few = choose(backing, pages, lacks, 0);
+        if self.allows(few.len(), free) {
+            return few;
+        }
+        Vec::new()
+    }
+
+    /// The slabs to map if there is no memory for those of `wanted`, so that parked slots have to go for the request. `must`
+    /// says how many pages it lacks even without them.
+    ///
+    /// Half as many as were refused may work, and they save parked slots. But if `must` needs more, it's those.
+    #[total]
+    pub fn fewer(&self, backing: &Backing, pages: u32, must: usize, free: u64) -> Vec<u32>
+        ensures { result ≡ fewer_in self.now backing.now pages must free }
+    {
+        let half = match self.refused {
+            Some(last) => last.slabs / 2,
+            None => 0,
+        };
+        let least = choose(backing, pages, must, 0).len();
+        let more = if least < half as usize { half - least as u32 } else { 0 };
+        let some = choose(backing, pages, must, more);
+        if self.allows(some.len(), free) {
+            return some;
+        }
+        Vec::new()
+    }
+
+    /// Slabs have memory since now. `now` is in milliseconds.
+    #[total]
+    pub fn got(&mut self, now: u64)
+        ensures { self.new ≡ record self.old { grown = Some now } }
+    {
+        self.grown = Some(now);
+    }
+
+    /// Some rank had no memory for so many slabs, when the one with the least had `free` MiB.
+    #[total]
+    pub fn refused(&mut self, slabs: u32, free: u64)
+        ensures { self.new ≡ record self.old { refused = Some (record { slabs = slabs; free = free }) } }
+    {
+        self.refused = Some(Refused { slabs, free });
+    }
+
+    /// Slabs have lost their memory, so there is some to ask for again.
+    #[total]
+    pub fn lost(&mut self)
+        ensures { self.new ≡ record self.old { refused = None } }
+    {
+        self.refused = None;
+    }
+
+    /// The slabs that can lose their memory now. `used` says for each slab whether a slot has a page of it, and `idle`
+    /// whether no request runs. The highest go first, and here the lowest of them is the first.
+    ///
+    /// If a rank is short of memory, all empty slabs go, but one slab stays. If not, they go when there are too many.
+    #[total]
+    pub fn spare(&self, backing: &Backing, used: &[bool], idle: bool, free: u64, now: u64) -> Vec<u32>
+        ensures { result ≡ spare_in self.now backing.now used.now idle free now }
+    {
+        let (mapped, empty) = counts(backing.mapped.as_slice(), used);
+        let short = free < self.config.short;
+        if !short && self.is_recent(now) {
+            return Vec::new();
+        }
+        let keep = if short || idle { 0 } else { self.config.more as usize };
+        if !short && empty <= keep + self.config.slack as usize {
+            return Vec::new();
+        }
+        let least = if short { 1 } else { self.config.least as usize };
+        let left = if empty < keep { 0 } else { empty - keep };
+        let over = if mapped < least { 0 } else { mapped - least };
+        let lose = if left < over { left } else { over };
+        spare(backing.mapped.as_slice(), used, empty - lose)
+    }
+
+    /// Whether a `Map` of so many slabs may work now, after what was refused.
+    #[total]
+    fn allows(&self, slabs: usize, free: u64) -> bool
+        ensures { result ≡ allows self.now.refused slabs free }
+    {
+        match self.refused {
+            Some(last) => slabs < last.slabs as usize || last.free < free,
+            None => true,
+        }
+    }
+
+    #[total]
+    fn is_recent(&self, now: u64) -> bool
+        ensures { result ≡ is_recent self.now.grown self.now.config.pause now }
+    {
+        match self.grown {
+            Some(grown) => now < grown || now - grown < self.config.pause,
+            None => false,
+        }
+    }
+}
+
+/// The lowest slabs without memory: as many as have `lacks` pages together, and then `more`.
+#[total]
+fn choose(backing: &Backing, pages: u32, lacks: usize, more: u32) -> Vec<u32>
+    ensures { result ≡ choose backing.now.slab pages backing.now.mapped 0 lacks more }
+{
+    let (mut chosen, mut slab, mut left, mut extra) = (Vec::new(), 0u32, lacks, more);
+    let mut rest = backing.mapped.as_slice();
+    while let [has_memory, later @ ..] = rest {
+        if !*has_memory {
+            if left > 0 {
+                let has = pages_in(slab, backing.slab, pages);
+                left = if left < has { 0 } else { left - has };
+            } else if extra > 0 {
+                extra -= 1;
+            } else {
+                return chosen;
+            }
+            chosen.push(slab);
+        }
+        slab += 1;
+        rest = later;
+    }
+    chosen
+}
+
+/// How many pages a slab has.
+#[total]
+fn pages_in(slab: u32, size: u32, pages: u32) -> usize
+    ensures { result ≡ pages_in slab size pages }
+{
+    let start = slab as u64 * size as u64;
+    if pages as u64 <= start {
+        return 0;
+    }
+    let left = pages as u64 - start;
+    (if (size as u64) < left { size as u64 } else { left }) as usize
+}
+
+/// How many slabs have memory, and how many of these are empty.
+#[total]
+fn counts(mapped: &[bool], used: &[bool]) -> (usize, usize)
+    ensures { (result.0 ≡ mapped_slabs mapped.now) × (result.1 ≡ empty_slabs mapped.now used.now) }
+    ensures fewer { result.1 ≤ result.0 }
+{
+    let (mut all, mut empty, mut at) = (0, 0, 0);
+    while at < mapped.len() {
+        if mapped[at] {
+            all += 1;
+            if at >= used.len() || !used[at] {
+                empty += 1;
+            }
+        }
+        at += 1;
+    }
+    (all, empty)
+}
+
+/// The empty slabs with memory, but for the first `stay`.
+#[total]
+fn spare(mapped: &[bool], used: &[bool], stay: usize) -> Vec<u32>
+    requires few { length mapped.now < 2 ^ 32 }
+    ensures { result ≡ spare_slabs mapped.now used.now 0 stay }
+{
+    let (mut spare, mut stay, mut at) = (Vec::new(), stay, 0);
+    while at < mapped.len() {
+        if mapped[at] && (at >= used.len() || !used[at]) {
+            if stay > 0 {
+                stay -= 1;
+            } else {
+                spare.push(at as u32);
+            }
+        }
+        at += 1;
+    }
+    spare
+}

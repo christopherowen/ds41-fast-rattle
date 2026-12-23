@@ -1,0 +1,17 @@
+-- What the test program checks of a message before it goes on.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.serve.types use Part
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
+from std.List use List, []
+from std.Path use ◌≡◌
+
+abbrev pub Each : List (List ℕ) → Type 0
+Each lists = (at : ℕ) → at < length lists → 0 < length (get_or lists at [])
+
+-- The slots of the parts are there, and no part ends too late.
+abbrev pub Inside : (count : ℕ) → List Part → Type 0
+Inside count parts =
+    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → (part.slot < count) × (part.from + length part.tokens < 2 ^ 32)

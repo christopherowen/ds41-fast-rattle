@@ -1,0 +1,603 @@
+-- The goals of the limits on parked slots.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Limits {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.admit.crate.needs {𝓁} as goal
+from Rattle.admit.crate.proofs.Crowd use
+    Leads, Line_to, enough-of, go-of, leads-first, leads-next, line-done, line-more, line-none, line-same, parked-at
+from Rattle.admit.crate.proofs.Goals {𝓁} use read
+from Rattle.admit.crate.proofs.Groups use Grouped, kin-back, kin-more, same-root
+from Rattle.admit.crate.proofs.Lists use drop-found, no-more, which, without-fewer
+from Rattle.admit.specs use IsVictim, Kin, nobody, parked_at
+from Rattle.admit.specs.Crowd use
+    All_go, Crowd, Enough, Goes, Has, Line, alone, before, cleared, enough, others, place_of, placed, too_many, trues,
+    without_all
+from Rattle.admit.specs.Memory use is_parked, parked_slots, without
+from Rattle.admit.types use crowd-Limits as Limits, parked-Parked as Parked
+from Rattle.pool.specs use count
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use
+    drop, get_elem?, get_or, get_or-take, length, length-append, length-take, set, set_of_length-le, take, take-nil
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Groups
+
+pub parked-groups-returns-clause-joined : goal.parked-groups-returns-clause-joined-goal
+parked-groups-returns-clause-joined it one other here there =
+    let (below, so_far) = it.loop-at.invariant in
+    let all = it.args.all.now in
+    let every : it.loop-at.at ≡ length all = omega only (below, it.loop-at-test.is, it.len.ensures.value) in
+    let grouped : Grouped all (length all) it.loop-at.roots it.loop-at.newest =
+      subst (λ n. Grouped all n it.loop-at.roots it.loop-at.newest) every so_far in
+    ((λ same.
+        let mine : Kin all one (get_or it.loop-at.roots other 0) = subst (Kin all one) same (grouped.kin one here) in
+        kin-more mine (kin-back there (grouped.kin other there)).1),
+      same-root grouped here)
+
+-- ## Where a slot is parked
+
+-- One step of the search.
+looks : (all : List Parked) (slot next' : ℕ) {before' : ℕ} {here : Parked} → next' < length all → before' ≡ suc next'
+    → get_elem? all next' ≡ Some here
+    → place_of all slot before' ≡ cond (eqb here.slot slot) (Some next') (place_of all slot next')
+looks all slot next' inside is found =
+    ap (place_of all slot) is
+      ∙ ap (λ it. cond (eqb it.slot slot) (Some next') (place_of all slot next')) (sym (read nobody inside refl found))
+
+pub crowd-place_of-returns-then-slot-slot-clause-is : goal.crowd-place_of-returns-then-slot-slot-clause-is-goal
+crowd-place_of-returns-then-slot-slot-clause-is it =
+    let (inside, same) = it.loop-before.invariant in
+    let next' : it.loop-before.before ≡ suc it.before-2.result = omega only (it.before-2.is, it.loop-before-test.is) in
+    let step =
+      looks it.args.all.now it.args.slot it.before-2.result (omega only (inside, next')) next' it.element-all.is in
+    let hit : eqb it.element-all.value.slot it.args.slot ≡ true = grind only it.if-slot-slot.is in
+    sym (sym same ∙ step
+      ∙ ap (λ test. cond test (Some it.before-2.result) (place_of it.args.all.now it.args.slot it.before-2.result)) hit)
+
+pub crowd-place_of-loop-before-preserved : goal.crowd-place_of-loop-before-preserved-goal
+crowd-place_of-loop-before-preserved it =
+    let (inside, same) = it.loop-before.invariant in
+    let next' : it.loop-before.before ≡ suc it.before-2.result = omega only (it.before-2.is, it.loop-before-test.is) in
+    let step =
+      looks it.args.all.now it.args.slot it.before-2.result (omega only (inside, next')) next' it.element-all.is in
+    let miss : eqb it.element-all.value.slot it.args.slot ≡ false = grind only it.if-slot-slot.is in
+    (omega only (inside, next'),
+      sym (step
+        ∙ ap (λ test. cond test (Some it.before-2.result) (place_of it.args.all.now it.args.slot it.before-2.result))
+          miss) ∙ same)
+
+pub crowd-place_of-returns-clause-is : goal.crowd-place_of-returns-clause-is-goal
+crowd-place_of-returns-clause-is it =
+    ap (place_of it.args.all.now it.args.slot) {x = 0} (omega only it.loop-before-test.is) ∙ it.loop-before.invariant.1
+
+pub place-is : (all : List Parked) (slot before' : ℕ) {at : ℕ} → place_of all slot before' ≡ Some at
+    → (at < before') × ((parked_at all at).slot ≡ slot)
+place-is _ _ zero never = absurd (grind only never)
+place-is all slot (suc before') {at} found =
+    on (eqb (parked_at all before').slot slot) refl (place-is all slot before') found
+  where
+    some-same : {a b : ℕ} → Some a ≡ Some b → a ≡ b
+    some-same is = grind only is
+    on : (test : Bool) → eqb (parked_at all before').slot slot ≡ test
+        → (place_of all slot before' ≡ Some at → (at < before') × ((parked_at all at).slot ≡ slot))
+        → cond test (Some before') (place_of all slot before') ≡ Some at
+        → (at < suc before') × ((parked_at all at).slot ≡ slot)
+    on true hit _ is =
+        let same : before' ≡ at = some-same is in
+        (omega only same, subst (λ n. (parked_at all n).slot ≡ slot) same (grind only hit))
+    on false _ more is = let (inside, there) = more is in (omega only inside, there)
+
+-- ## The line
+
+line-in : {A : Type 0} {items : List A} {at : ℕ} {item : A} → get_elem? items at ≡ Some item → at < length items
+line-in {items = []} never = absurd (grind only never)
+line-in {items = _ ∷ _} {at = zero} _ = omega
+line-in {items = _ ∷ rest} {at = suc at} found = omega only (line-in {items = rest} {at = at} found)
+
+has-item : {items : List ℕ} {at item : ℕ} → get_elem? items at ≡ Some item → Has item items
+has-item {items = []} never = absurd (grind only never)
+has-item {items = _ ∷ _} {at = zero} found = inl (grind only found)
+has-item {items = _ ∷ rest} {at = suc at} found = inr (has-item {items = rest} {at = at} found)
+
+pub crowd-line-loop-at-init : goal.crowd-line-loop-at-init-goal
+crowd-line-loop-at-init it =
+    (omega,
+      subst (Line_to it.args.all.now it.groups-roots.result.0 it.args.one 0) (sym it.new.ensures.value)
+        (line-none it.args.all.now it.groups-roots.result.0 it.args.one))
+
+pub crowd-line-in_bounds-value : goal.crowd-line-in_bounds-value-goal
+crowd-line-in_bounds-value it =
+    omega only (it.loop-at-test.is, it.len.ensures.value, it.groups-roots.ensures.inside.roots_size,
+      ap length it.deref.ensures.value)
+
+pub crowd-line-in_bounds-value-2 : goal.crowd-line-in_bounds-value-2-goal
+crowd-line-in_bounds-value-2 it =
+    omega only (it.requires, it.groups-roots.ensures.inside.roots_size, ap length it.deref-2.ensures.value)
+
+pub crowd-line-placed-members-requires-clause-here : goal.crowd-line-placed-members-requires-clause-here-goal
+crowd-line-placed-members-requires-clause-here it = omega only (it.loop-at-test.is, it.len.ensures.value)
+
+pub crowd-line-placed-members-requires-clause-inside : goal.crowd-line-placed-members-requires-clause-inside-goal
+crowd-line-placed-members-requires-clause-inside it other there =
+    let (below, line) = it.loop-at.invariant in
+    omega only ((line.linked other (subst (Has other) it.as_slice.ensures.value there)).0, below)
+
+pub crowd-line-loop-at-preserved : goal.crowd-line-loop-at-preserved-goal
+crowd-line-loop-at-preserved it =
+    let all = it.args.all.now in
+    let roots = it.groups-roots.result.0 in
+    let (_, line) = it.loop-at.invariant in
+    let inside : it.loop-at.at < length all = omega only (it.loop-at-test.is, it.len.ensures.value) in
+    let size = it.groups-roots.ensures.inside.roots_size in
+    let mine = read {items = roots} 0 (omega only (inside, size)) it.deref.ensures.value it.element-value.is in
+    let its = read {items = roots} 0 (omega only (it.requires, size)) it.deref-2.ensures.value it.element-value-2.is in
+    rw it.at.is (omega only inside, elim it.if-deref-deref.branch [
+      | inl way ↦
+          subst (Line_to all roots it.args.one (it.loop-at.at + 1))
+            (sym (way.members-is ∙ way.placed-members.ensures.value
+              ∙ ap (placed all it.loop-at.at) way.as_slice.ensures.value))
+            (line-more (sym mine ∙ way.if-deref-deref.is ∙ its) line)
+      | inr way ↦
+          subst (Line_to all roots it.args.one (it.loop-at.at + 1)) (sym way.members-is)
+            (line-same (λ same. way.if-deref-deref.is (mine ∙ same ∙ sym its)) line)
+    ])
+
+pub crowd-line-returns : goal.crowd-line-returns-goal
+crowd-line-returns it =
+    let all = it.args.all.now in
+    let (below, line) = it.loop-at.invariant in
+    let every : it.loop-at.at ≡ length all = omega only (below, it.loop-at-test.is, it.len.ensures.value) in
+    line-done it.requires it.groups-roots.ensures.joined
+      (subst (λ n. Line_to all it.groups-roots.result.0 it.args.one n it.loop-at.members) every line)
+
+-- ## One more in it
+
+pub crowd-placed-loop-at-init : goal.crowd-placed-loop-at-init-goal
+crowd-placed-loop-at-init it = ap (◌++ placed it.args.all.now it.args.one it.args.line.now) it.new.ensures.value
+
+pub crowd-placed-in_bounds-all-2 : goal.crowd-placed-in_bounds-all-2-goal
+crowd-placed-in_bounds-all-2 it = it.requires.inside it.element-line.value (has-item it.element-line.is)
+
+pub crowd-placed-loop-at-preserved : goal.crowd-placed-loop-at-preserved-goal
+crowd-placed-loop-at-preserved it =
+    let all = it.args.all.now in
+    let one = it.args.one in
+    let line = it.args.line.now in
+    let x = it.element-line.value in
+    let rest = drop (it.loop-at.at + 1) line in
+    let longer = it.loop-at.longer in
+    let here : drop it.loop-at.at line ≡ x ∷ rest = drop-found line it.loop-at.at it.element-line.is in
+    let so_far : longer ++ cond it.loop-at.is_in (x ∷ rest) (placed all one (x ∷ rest)) ≡ placed all one line =
+      subst (λ those. longer ++ cond it.loop-at.is_in those (placed all one those) ≡ placed all one line) here
+        it.loop-at.invariant in
+    let test : (a b : Parked) → get_elem? all one ≡ Some a → get_elem? all x ≡ Some b
+        → before a b ≡ before (parked_at all one) (parked_at all x) =
+      λ a b is_a is_b.
+        ap (λ p. before p b) (read nobody it.requires.here refl is_a)
+          ∙ ap (before (parked_at all one))
+            (read nobody (it.requires.inside x (has-item it.element-line.is)) refl is_b) in
+    let pushed : it.borrow-push-2.new ≡ it.after-if-not-is_in.longer ++ [ x ] = it.push-2.ensures.value in
+    rw it.at.is (ap (◌++ cond it.after-if-not-is_in.is_in rest (placed all one rest)) pushed
+      ∙ append_assoc it.after-if-not-is_in.longer [ x ] (cond it.after-if-not-is_in.is_in rest (placed all one rest))
+      ∙ elim it.after-if-not-is_in.branch [
+        | inl way ↦
+            let sooner : before (parked_at all one) (parked_at all x) ≡ true =
+              sym (test _ _ way.element-all.is (subst (λ n. get_elem? all n ≡ Some way.element-all-2.value)
+                  (grind only (way.element-line.is, it.element-line.is)) way.element-all-2.is))
+                ∙ sym way.before-2.ensures.value ∙ way.if-before.is in
+            ap (λ yes. it.after-if-not-is_in.longer ++ (x ∷ cond yes rest (placed all one rest))) way.is_in-is
+              ∙ ap (◌++ (x ∷ rest)) (way.longer-is ∙ way.push.ensures.value)
+              ∙ append_assoc longer [ one ] (x ∷ rest)
+              ∙ ap (λ yes. longer ++ cond yes (one ∷ x ∷ rest) (x ∷ placed all one rest)) (sym sooner)
+              ∙ ap (λ yes. longer ++ cond yes (x ∷ rest) (placed all one (x ∷ rest))) (sym way.if-not-is_in.is)
+              ∙ so_far
+        | inr way ↦
+            ap (λ those. those ++ (x ∷ cond it.after-if-not-is_in.is_in rest (placed all one rest))) way.longer-is
+              ∙ ap (λ yes. longer ++ (x ∷ cond yes rest (placed all one rest))) way.is_in-is
+              ∙ elim way.not-then-not-is_in.branch [
+                | inl in_it ↦
+                    ap (λ yes. longer ++ (x ∷ cond yes rest (placed all one rest))) in_it.if-not-is_in.is
+                      ∙ ap (λ yes. longer ++ cond yes (x ∷ rest) (placed all one (x ∷ rest)))
+                        (sym in_it.if-not-is_in.is)
+                      ∙ so_far
+                | inr later ↦
+                    let not_sooner : before (parked_at all one) (parked_at all x) ≡ false =
+                      sym (test _ _ later.element-all.is (subst (λ n. get_elem? all n ≡ Some later.element-all-2.value)
+                          (grind only (later.element-line.is, it.element-line.is)) later.element-all-2.is))
+                        ∙ sym later.before-2.ensures.value ∙ later.if-before.is in
+                    ap (λ yes. longer ++ (x ∷ cond yes rest (placed all one rest))) later.if-not-is_in.is
+                      ∙ ap (λ yes. longer ++ cond yes (one ∷ x ∷ rest) (x ∷ placed all one rest)) (sym not_sooner)
+                      ∙ ap (λ yes. longer ++ cond yes (x ∷ rest) (placed all one (x ∷ rest)))
+                        (sym later.if-not-is_in.is)
+                      ∙ so_far
+              ]
+      ])
+
+pub crowd-placed-returns : goal.crowd-placed-returns-goal
+crowd-placed-returns it =
+    let all = it.args.all.now in
+    let one = it.args.one in
+    let line = it.args.line.now in
+    let longer = it.loop-at.longer in
+    let none : drop it.loop-at.at line ≡ [] = no-more line (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let so_far : longer ++ cond it.loop-at.is_in [] [ one ] ≡ placed all one line =
+      subst (λ those. longer ++ cond it.loop-at.is_in those (placed all one those) ≡ placed all one line) none
+        it.loop-at.invariant in
+    elim it.if-not-is_in-2.branch [
+      | inl way ↦
+          way.longer-is ∙ way.push-then-not-is_in.ensures.value
+            ∙ ap (λ yes. longer ++ cond yes [] [ one ]) (sym way.if-not-is_in-2.is) ∙ so_far
+      | inr way ↦
+          way.longer-is ∙ sym (append-nil longer)
+            ∙ ap (λ yes. longer ++ cond yes [] [ one ]) (sym way.if-not-is_in-2.is) ∙ so_far
+    ]
+
+-- ## Too many in it
+
+pub crowd-too_many-loop-at-init : goal.crowd-too_many-loop-at-init-goal
+crowd-too_many-loop-at-init it =
+    let many = it.after-if-most-eq0.many in
+    let all = others it.args.all.now it.args.one it.line-members.result in
+    let none = it.new.ensures.value in
+    (omega only (ap length none),
+      subst (λ gone. gone ++ take (many - length gone) all ≡ take many all) (sym none)
+        (ap (λ n. take n all) {x = many - 0} {y = many} omega))
+
+pub crowd-too_many-in_bounds-all : goal.crowd-too_many-in_bounds-all-goal
+crowd-too_many-in_bounds-all it =
+    (it.line-members.ensures.value.linked it.element-value-2.value
+      (subst (Has it.element-value-2.value) it.deref-then-deref-one.ensures.value (has-item it.element-value-2.is))).0
+
+-- One of the line goes, or it is the slot itself.
+others-next : (all : List Parked) (one : ℕ) (members : List ℕ) (at : ℕ) {x : ℕ} → get_elem? members at ≡ Some x
+    → others all one (drop at members)
+      ≡ cond (eqb x one) (others all one (drop (at + 1) members))
+          ((parked_at all x).slot ∷ others all one (drop (at + 1) members))
+others-next all one members at found = ap (others all one) (drop-found members at found)
+
+take-one : (few : ℕ) (one : ℕ) (rest : List ℕ) → 0 < few → take few (one ∷ rest) ≡ one ∷ take (few - 1) rest
+take-one zero _ _ never = absurd (omega only never)
+take-one (suc few) one rest _ = ap (λ n. one ∷ take n rest) {x = few} {y = suc few - 1} omega
+
+pub crowd-too_many-loop-at-preserved : goal.crowd-too_many-loop-at-preserved-goal
+crowd-too_many-loop-at-preserved it =
+    let all = it.args.all.now in
+    let one = it.args.one in
+    let members = it.line-members.result in
+    let many = it.after-if-most-eq0.many in
+    let gone = it.loop-at.gone in
+    let rest = others all one (drop (it.loop-at.at + 1) members) in
+    let (few, so_far) = it.loop-at.invariant in
+    let some : length gone < many = omega only (it.if-len-many.is, it.len-then-at-len.ensures.value) in
+    let found : get_elem? members it.loop-at.at ≡ Some it.element-value.value =
+      subst (λ those. get_elem? those it.loop-at.at ≡ Some it.element-value.value) it.deref.ensures.value
+        it.element-value.is in
+    let step = others-next all one members it.loop-at.at found in
+    rw it.at.is (elim it.if-deref-one.branch [
+      | inl way ↦
+          let found' : get_elem? members it.loop-at.at ≡ Some way.element-value-2.value =
+            subst (λ those. get_elem? those it.loop-at.at ≡ Some way.element-value-2.value)
+              way.deref-then-deref-one.ensures.value way.element-value-2.is in
+          let x : way.element-value-2.value ≡ it.element-value.value = grind only (found, found') in
+          let inside : it.element-value.value < length all =
+            (it.line-members.ensures.value.linked it.element-value.value (has-item found)).0 in
+          let slot : way.element-all.value.slot ≡ (parked_at all it.element-value.value).slot =
+            ap (λ p. p.slot) (read nobody inside refl
+              (subst (λ n. get_elem? all n ≡ Some way.element-all.value) x way.element-all.is)) in
+          let miss : eqb it.element-value.value one ≡ false = grind only way.if-deref-one.is in
+          let s = way.element-all.value.slot in
+          let new : it.if-deref-one.gone ≡ gone ++ [ s ] = way.gone-is ∙ way.push.ensures.value in
+          let long : length it.if-deref-one.gone ≡ length gone + 1 = ap length new ∙ length-append gone [ s ] in
+          (omega only (long, some),
+            ap (◌++ take (many - length it.if-deref-one.gone) rest) new
+              ∙ append_assoc gone [ s ] (take (many - length it.if-deref-one.gone) rest)
+              ∙ ap (λ n. gone ++ (s ∷ take n rest)) {y = many - length gone - 1} (omega only (long, some))
+              ∙ ap (gone ++◌) (sym (take-one (many - length gone) s rest (omega only some)))
+              ∙ ap (λ s'. gone ++ take (many - length gone) (s' ∷ rest)) slot
+              ∙ ap (λ yes. gone ++ take (many - length gone)
+                  (cond yes rest ((parked_at all it.element-value.value).slot ∷ rest))) (sym miss)
+              ∙ ap (λ those. gone ++ take (many - length gone) those) (sym step) ∙ so_far)
+      | inr way ↦
+          let hit : eqb it.element-value.value one ≡ true = grind only way.if-deref-one.is in
+          (omega only (ap length way.gone-is, few),
+            ap (λ those. those ++ take (many - length those) rest) way.gone-is
+              ∙ ap (λ yes. gone ++ take (many - length gone)
+                  (cond yes rest ((parked_at all it.element-value.value).slot ∷ rest))) (sym hit)
+              ∙ ap (λ those. gone ++ take (many - length gone) those) (sym step) ∙ so_far)
+    ])
+
+take-none : {all : List ℕ} → take 0 all ≡ []
+take-none = refl
+
+pub crowd-too_many-returns : goal.crowd-too_many-returns-goal
+crowd-too_many-returns it =
+    let all = it.args.all.now in
+    let one = it.args.one in
+    let members = it.line-members.result in
+    let many = it.after-if-most-eq0.many in
+    let gone = it.loop-at.gone in
+    let (few, so_far) = it.loop-at.invariant in
+    let nothing : take (many - length gone) (others all one (drop it.loop-at.at members)) ≡ [] =
+      elim it.not-then-at-len.branch [
+        | inl way ↦
+            ap (λ those. take (many - length gone) (others all one those))
+                (no-more members (omega only (way.if-at-len.is, it.len-2.ensures.value)))
+              ∙ take-nil (many - length gone)
+        | inr way ↦
+            ap (λ n. take n (others all one (drop it.loop-at.at members))) {y = 0}
+              (omega only (way.if-len-many.is, way.len-then-at-len.ensures.value))
+      ] in
+    let done : gone ≡ take many (others all one members) =
+      sym (append-nil gone) ∙ ap (gone ++◌) (sym nothing) ∙ so_far in
+    (members, it.line-members.ensures.value, done ∙ elim it.after-if-most-eq0.branch [
+      | inl way ↦ ap (λ n. take n (others all one members)) way.many-is ∙ elim way.after-if-most-eq0-2.branch [
+          | inl zero' ↦
+              sym (ap (λ test. cond test [] (take (length members - it.args.most) (others all one members)))
+                {x = eqb it.args.most 0} {y = true} (grind only zero'.if-most-eq0.is))
+          | inr less ↦
+              ap (λ n. take n (others all one members)) {x = 0} {y = length members - it.args.most}
+                  (omega only (less.if-len-most.is, less.len.ensures.value))
+                ∙ sym (ap (λ test. cond test [] (take (length members - it.args.most) (others all one members)))
+                  {x = eqb it.args.most 0} {y = false} (grind only less.if-most-eq0.is))
+        ]
+      | inr way ↦
+          ap (λ n. take n (others all one members)) (way.many-is ∙ way.many.is
+              ∙ ap (λ n. n - it.args.most) way.len-else-len-most.ensures.value)
+            ∙ sym (ap (λ test. cond test [] (take (length members - it.args.most) (others all one members)))
+              {x = eqb it.args.most 0} {y = false} (grind only way.if-most-eq0.is))
+    ])
+
+-- ## What is left
+
+pub crowd-without_all-loop-at-init : goal.crowd-without_all-loop-at-init-goal
+crowd-without_all-loop-at-init it =
+    ap (without_all it.args.gone.now)
+      (it.extend_from_copies.ensures.value ∙ ap (◌++ it.args.all.now) it.new.ensures.value)
+
+pub crowd-without_all-loop-at-preserved : goal.crowd-without_all-loop-at-preserved-goal
+crowd-without_all-loop-at-preserved it =
+    let gone = it.args.gone.now in
+    rw it.at.is (ap (without_all (drop (it.loop-at.at + 1) gone))
+        (it.without-left.ensures.value ∙ ap (without it.element-gone.value) it.as_slice.ensures.value)
+      ∙ ap (λ those. without_all those it.loop-at.left) (sym (drop-found gone it.loop-at.at it.element-gone.is))
+      ∙ it.loop-at.invariant)
+
+pub crowd-without_all-returns : goal.crowd-without_all-returns-goal
+crowd-without_all-returns it =
+    ap (λ those. without_all those it.loop-at.left)
+        (sym (no-more it.args.gone.now (omega only (it.loop-at-test.is, it.len.ensures.value))))
+      ∙ it.loop-at.invariant
+
+pub crowd-cleared-loop-at-init : goal.crowd-cleared-loop-at-init-goal
+crowd-cleared-loop-at-init it =
+    ap (cleared it.args.gone.now)
+      (it.extend_from_copies.ensures.value ∙ ap (◌++ it.args.has.now) it.new.ensures.value)
+
+pub crowd-cleared-loop-at-preserved : goal.crowd-cleared-loop-at-preserved-goal
+crowd-cleared-loop-at-preserved it =
+    let gone = it.args.gone.now in
+    rw it.at.is (ap (cleared (drop (it.loop-at.at + 1) gone))
+        (it.clear-left.ensures.value ∙ ap (λ has. set has it.element-gone.value false) it.as_slice.ensures.value)
+      ∙ ap (λ those. cleared those it.loop-at.left) (sym (drop-found gone it.loop-at.at it.element-gone.is))
+      ∙ it.loop-at.invariant)
+
+pub crowd-cleared-returns : goal.crowd-cleared-returns-goal
+crowd-cleared-returns it =
+    ap (λ those. cleared those it.loop-at.left)
+        (sym (no-more it.args.gone.now (omega only (it.loop-at-test.is, it.len.ensures.value))))
+      ∙ it.loop-at.invariant
+
+pub crowd-clear-returns : goal.crowd-clear-returns-goal
+crowd-clear-returns it =
+    let copied : it.borrow-extend_from_copies.new ≡ it.args.has.now =
+      it.extend_from_copies.ensures.value ∙ ap (◌++ it.args.has.now) it.new-left.ensures.value in
+    elim it.if-slot-len.branch [
+      | inl way ↦
+          way.left-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+            ∙ ap (λ has. set has it.args.slot false) (way.deref_mut.ensures.before ∙ copied)
+      | inr way ↦
+          way.left-is ∙ copied ∙ sym (set_of_length-le it.args.has.now it.args.slot false
+            (omega only (way.if-slot-len.is, it.len.ensures.value, ap length copied)))
+    ]
+
+-- ## The checkpoints
+
+pub crowd-trues-loop-at-init : goal.crowd-trues-loop-at-init-goal
+crowd-trues-loop-at-init it = (omega, omega)
+
+trues-next : (has : List Bool) (at : ℕ) {one : Bool} → get_elem? has at ≡ Some one
+    → trues (drop at has) ≡ cond one 1 0 + trues (drop (at + 1) has)
+trues-next has at found = ap trues (drop-found has at found)
+
+pub crowd-trues-overflow_add-sum : goal.crowd-trues-overflow_add-sum-goal
+crowd-trues-overflow_add-sum it =
+    omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.range, it.wide_words.address_space)
+
+pub crowd-trues-loop-at-preserved : goal.crowd-trues-loop-at-preserved-goal
+crowd-trues-loop-at-preserved it =
+    let (few, so_far) = it.loop-at.invariant in
+    let has = it.args.has.now in
+    let step = trues-next has it.loop-at.at it.element-has.is in
+    rw it.at.is (elim it.if-has.branch [
+      | inl way ↦
+          let one : ◌≡◌ {A = ℕ} (cond it.element-has.value 1 0) 1 = ap (λ test. cond test 1 0) way.if-has.is in
+          (omega only (way.sum-is, way.sum.is, few), omega only (way.sum-is, way.sum.is, so_far, step, one))
+      | inr way ↦
+          let one : ◌≡◌ {A = ℕ} (cond it.element-has.value 1 0) 0 = ap (λ test. cond test 1 0) way.if-has.is in
+          (omega only (way.sum-is, few), omega only (way.sum-is, so_far, step, one))
+    ])
+
+pub crowd-trues-returns : goal.crowd-trues-returns-goal
+crowd-trues-returns it =
+    omega only (it.loop-at.invariant.1,
+      ap trues (no-more it.args.has.now {at = it.loop-at.at} (omega only (it.loop-at-test.is, it.len.ensures.value))))
+
+-- ## All of it
+
+pub crowd-crowd-returns-else-place_of-clause-there : goal.crowd-crowd-returns-else-place_of-clause-there-goal
+crowd-crowd-returns-else-place_of-clause-there it one found =
+    absurd (grind only (found, it.place_of-one.ensures.is, it.in-None.is))
+
+pub crowd-crowd-returns-else-place_of-clause-enough : goal.crowd-crowd-returns-else-place_of-clause-enough-goal
+crowd-crowd-returns-else-place_of-clause-enough it one found =
+    absurd (grind only (found, it.place_of-one.ensures.is, it.in-None.is))
+
+pub crowd-crowd-returns-else-place_of-clause-can_go : goal.crowd-crowd-returns-else-place_of-clause-can_go-goal
+crowd-crowd-returns-else-place_of-clause-can_go it _ =
+    subst (All_go it.args.kept it.args.parked.now) (sym it.new.ensures.value) tt
+
+-- Where `kept` is.
+mod _ {parked all : List Parked} {kept one : ℕ} {place : Option ℕ} (is : place ≡ place_of parked kept (length parked))
+    (found : place ≡ Some one) (front : all ≡ take (one + 1) parked) where
+  pub there : place_of parked kept (length parked) ≡ Some one
+  there = sym is ∙ found
+  pub inside : one < length parked
+  inside = (place-is parked kept (length parked) there).0
+  pub here : one < length all
+  here = omega only (inside, ap length front, length-take (one + 1) parked)
+  pub slot-is : (parked_at (take (one + 1) parked) one).slot ≡ kept
+  slot-is = ap (λ it. it.slot) (get_or-take (one + 1) parked one nobody omega)
+      ∙ (place-is parked kept (length parked) there).1
+
+pub crowd-crowd-overflow_add-all : goal.crowd-crowd-overflow_add-all-goal
+crowd-crowd-overflow_add-all it =
+    omega only (it.place_of-one.ensures.small it.in-Some.field-0 it.in-Some.is, it.wide_words.address_space)
+
+pub crowd-crowd-split_at-all-requires : goal.crowd-crowd-split_at-all-requires-goal
+crowd-crowd-split_at-all-requires it =
+    omega only (inside {parked = it.args.parked.now} {all = take (it.in-Some.field-0 + 1) it.args.parked.now}
+      {kept = it.args.kept} it.place_of-one.ensures.is it.in-Some.is refl)
+
+pub crowd-crowd-too_many-gone-requires : goal.crowd-crowd-too_many-gone-requires-goal
+crowd-crowd-too_many-gone-requires it =
+    here it.place_of-one.ensures.is it.in-Some.is it.split_at-all.ensures.front
+
+pub crowd-crowd-loop-has-init : goal.crowd-crowd-loop-has-init-goal
+crowd-crowd-loop-has-init it = leads-first
+
+mod _ {kept most at : ℕ} {left slice : List Parked} {one : Parked}
+    (victim : IsVictim (Some at) (Some kept) left) (same : slice ≡ left) (found : get_elem? slice at ≡ Some one) where
+  pub victim-is : one.slot ≡ (parked_at left at).slot
+  victim-is = ap (λ it. it.slot) (read nobody victim.0 same found)
+
+pub crowd-crowd-loop-has-preserved : goal.crowd-crowd-loop-has-preserved-goal
+crowd-crowd-loop-has-preserved it =
+    let kept = it.args.kept in
+    let most = it.args.limits.checkpoints in
+    let left = it.loop-has.left in
+    let victim : IsVictim (Some it.in-Some-victim.field-0) (Some kept) left =
+      subst (IsVictim (Some it.in-Some-victim.field-0) (Some kept)) it.as_slice-4.ensures.value
+        (subst (λ at. IsVictim at (Some kept) it.as_slice-4.result.now) it.in-Some-victim.is
+          it.victim-at.ensures.value) in
+    let over : most < trues it.loop-has.has =
+      omega only (it.loop-has-test.is, it.trues.ensures.value, ap trues it.as_slice-3.ensures.value) in
+    let slot = it.element-value.value.slot in
+    let goes = leads-next {first = it.too_many-gone.result} it.loop-has.invariant over victim
+      (ap (λ p. p.slot) (read nobody victim.0 it.deref-slot.ensures.value it.element-value.is)) in
+    let new_left : it.without-left.result ≡ without slot left =
+      it.without-left.ensures.value ∙ ap (without slot) it.as_slice-5.ensures.value in
+    let new_has : it.clear-has.result ≡ set it.loop-has.has slot false =
+      it.clear-has.ensures.value ∙ ap (λ has. set has slot false) it.as_slice-6.ensures.value in
+    subst (Leads kept most it.without_all-left.result it.cleared-has.result it.too_many-gone.result
+        it.without-left.result it.clear-has.result) (sym it.push.ensures.value)
+      (subst (λ those. Leads kept most it.without_all-left.result it.cleared-has.result it.too_many-gone.result
+          those it.clear-has.result (it.loop-has.gone ++ [ slot ])) (sym new_left)
+        (subst (λ those. Leads kept most it.without_all-left.result it.cleared-has.result it.too_many-gone.result
+          (without slot left) those (it.loop-has.gone ++ [ slot ])) (sym new_has) goes))
+
+pub crowd-crowd-loop-has-smaller : goal.crowd-crowd-loop-has-smaller-goal
+crowd-crowd-loop-has-smaller it =
+    let kept = it.args.kept in
+    let left = it.loop-has.left in
+    let victim : IsVictim (Some it.in-Some-victim.field-0) (Some kept) left =
+      subst (IsVictim (Some it.in-Some-victim.field-0) (Some kept)) it.as_slice-4.ensures.value
+        (subst (λ at. IsVictim at (Some kept) it.as_slice-4.result.now) it.in-Some-victim.is
+          it.victim-at.ensures.value) in
+    let slot = it.element-value.value.slot in
+    let is = ap (λ p. p.slot) (read nobody victim.0 it.deref-slot.ensures.value it.element-value.is) in
+    let there : is_parked slot left ≡ true =
+      subst (λ s. is_parked s left ≡ true) (sym is) (parked-at left it.in-Some-victim.field-0 victim.0) in
+    omega only (without-fewer slot left there,
+      ap length (it.without-left.ensures.value ∙ ap (without slot) it.as_slice-5.ensures.value))
+
+pub crowd-crowd-returns-clause-not_there : goal.crowd-crowd-returns-clause-not_there-goal
+crowd-crowd-returns-clause-not_there it none =
+    absurd (grind only (none, it.place_of-one.ensures.is, it.in-Some.is))
+
+finished : {parked all left' left : List Parked} {one kept : ℕ} {points has' has : List Bool} {limits : Limits}
+      {first gone : List ℕ}
+    → all ≡ take (one + 1) parked → (parked_at (take (one + 1) parked) one).slot ≡ kept
+    → (members : List ℕ) × Line all one members × (first ≡ too_many all one limits.line members)
+    → left' ≡ without_all first all → has' ≡ cleared first points
+    → Leads kept limits.checkpoints left' has' first left has gone → Goes kept limits.checkpoints left has []
+    → Crowd (take (one + 1) parked) one limits points gone
+finished {parked} {all} {left'} {one} {kept} {points} {has'} {limits} {first} {gone} front is
+    (members, line, whole) is_left is_has leads ended =
+    let front' = take (one + 1) parked in
+    let (more, goes, same) = leads [] ended in
+    let first' = too_many front' one limits.line members in
+    let is_first : first ≡ first' = whole ∙ ap (λ those. too_many those one limits.line members) front in
+    let is_left' : left' ≡ without_all first' front' =
+      is_left ∙ ap (λ those. without_all those all) is_first ∙ ap (without_all first') front in
+    let is_has' : has' ≡ cleared first' points = is_has ∙ ap (λ those. cleared those points) is_first in
+    record {
+      members = members;
+      line = subst (λ those. Line those one members) front line;
+      rest = more;
+      for_room =
+        subst (λ slot. Goes slot limits.checkpoints (without_all first' front') (cleared first' points) more) (sym is)
+          (subst (λ those. Goes kept limits.checkpoints (without_all first' front') those more) is_has'
+            (subst (λ those. Goes kept limits.checkpoints those has' more) is_left' goes));
+      both = sym (append-nil gone) ∙ same ∙ ap (◌++ more) is_first;
+    }
+
+-- It ends when there are few enough, or when nobody else is left.
+ended : {kept most : ℕ} {left : List Parked} {has slice : List Bool} {many : ℕ} → slice ≡ has → many ≡ trues slice
+    → ((most < many) × IsVictim None (Some kept) left) ⊎ (many ≤ most)
+    → Goes kept most left has []
+ended {most} is_has is_many (inr few) = enough (subst (λ n. n ≤ most) (is_many ∙ ap trues is_has) few)
+ended {kept} {most} {left} {has} is_has is_many (inl (over, victim)) =
+    alone (subst (λ n. most < n) (is_many ∙ ap trues is_has) over) victim
+
+pub crowd-crowd-returns-clause-there : goal.crowd-crowd-returns-clause-there-goal
+crowd-crowd-returns-clause-there it one found =
+    let parked = it.args.parked.now in
+    let at = it.in-Some.field-0 in
+    let same : at ≡ one = grind only (found, it.place_of-one.ensures.is, it.in-Some.is) in
+    subst (λ n. Crowd (take (n + 1) parked) n it.args.limits it.args.points.now it.loop-has.gone) same
+      (finished it.split_at-all.ensures.front
+        (slot-is it.place_of-one.ensures.is it.in-Some.is it.split_at-all.ensures.front)
+        it.too_many-gone.ensures.value
+        (it.without_all-left.ensures.value
+          ∙ ap (λ those. without_all those it.split_at-all.result.0.now) it.as_slice.ensures.value)
+        (it.cleared-has.ensures.value ∙ ap (λ those. cleared those it.args.points.now) it.as_slice-2.ensures.value)
+        it.loop-has.invariant
+        (ended it.as_slice-3.ensures.value it.trues.ensures.value (elim it.after-loop-has.branch [
+          | inl way ↦
+              inl (way.loop-has-test.is,
+                subst (IsVictim None (Some it.args.kept)) way.as_slice-4.ensures.value
+                  (subst (λ at. IsVictim at (Some it.args.kept) way.as_slice-4.result.now) way.in-None-victim.is
+                    way.victim-at.ensures.value))
+          | inr way ↦ inr way.loop-has-test.is
+        ])))
+
+pub crowd-crowd-returns-clause-enough : goal.crowd-crowd-returns-clause-enough-goal
+crowd-crowd-returns-clause-enough it one found =
+    let parked = it.args.parked.now in
+    subst (λ slot. Enough (take (one + 1) parked) slot it.args.limits.checkpoints it.args.points.now it.loop-has.gone)
+      (slot-is refl found refl) (enough-of (crowd-crowd-returns-clause-there it one found))
+
+pub crowd-crowd-returns-clause-can_go : goal.crowd-crowd-returns-clause-can_go-goal
+crowd-crowd-returns-clause-can_go it once =
+    let parked = it.args.parked.now in
+    let at = it.in-Some.field-0 in
+    let found : place_of parked it.args.kept (length parked) ≡ Some at =
+      sym it.place_of-one.ensures.is ∙ it.in-Some.is in
+    subst (λ slot. All_go slot parked it.loop-has.gone) (slot-is refl found refl)
+      (go-of {parked = parked} {few = at + 1} once (here refl found refl)
+        (crowd-crowd-returns-clause-there it at found))

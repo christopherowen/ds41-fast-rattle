@@ -6,16 +6,14 @@
     out
 }
 
-#[total]
-fn limb_at
+/// The limb at a place
 =>
         carry = sum / LIMB;
     }
     out
 }
 
-#[total]
-fn limb_at
+/// The limb at a place
 ----
     if borrow == 0 { Some(out) } else { None }
 =>
@@ -166,3 +164,90 @@ ones: 254 }
     Some(Both { negative: number.negative, double, single })
 =>
     Some(Both { negative: number.negative, double, single: single + 1 })
+----
+    let half = shifted(&one, 1087);
+=>
+    let half = shifted(&one, 1086);
+----
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+=>
+    let up = at_most(&half, left);
+----
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+=>
+    let up = !at_most(left, &half);
+----
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+=>
+    let up = if limb_at(left, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+----
+bits, &one), 1_000_000, 0), EVEN, 0);
+=>
+bits, &one), 1_000_000, 0), EVEN, 1);
+----
+const POINT: usize = 34;
+=>
+const POINT: usize = 33;
+----
+        left = (sum % by as u64) as u32;
+
+=>
+
+----
+        if high != 0 {
+            return false;
+        }
+=>
+        return high == 0;
+----
+    if !is_zero(&front) {
+        push_large(out, &front);
+    }
+=>
+    push_large(out, &front);
+----
+    push_digits(out, 6, rest as u64);
+=>
+    push_number(out, rest as u64);
+----
+    out.push(b'.');
+    push_digits(out, 6
+=>
+    push_digits(out, 6
+----
+    limbs.push((n / LIMB) as u32);
+
+=>
+
+----
+    nearest(DOUBLE, &num, &den, guess_quotient(part, all))
+=>
+    nearest(DOUBLE, &den, &num, guess_quotient(part, all))
+----
+        if !at_most(&units_of(format, guess, den), &value) {
+            high = guess;
+        } else {
+            low = guess;
+=>
+        {
+            low = guess;
+----
+            if !at_most(&units_of(format, guess + 1, den), &value) {
+                high = guess + 1;
+            }
+=>
+            high = guess + 1;
+----
+        scale *= 2;
+=>
+        scale *= 3;
+----
+    if n >= 10 {
+        push_number
+=>
+    if n > 10 {
+        push_number
+----
+        push_digits(out, count - 1, n / 10);
+=>
+        push_digits(out, count - 1, n);

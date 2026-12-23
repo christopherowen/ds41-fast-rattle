@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Begins requests for tests/begin_diff.cpp, which plays the GPU. The engine doesn't have it.
+rattle_binary(
+    name = "begin_run",
+    deps = [
+        "//accept",
+        "//admit",
+        "//begin",
+        "//lead",
+        "//orders",
+        "//pool",
+        "//resume",
+        "//serve",
+        "//share",
+        "//stage",
+        "//turn",
+        "@rattle//library/std",
+    ],
+)

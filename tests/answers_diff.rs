@@ -5,9 +5,8 @@
 //   rustc --edition 2021 -O diff.rs && ./diff COUNT SEED ./answers_run
 //
 // Both read the same answers in the same pieces, and have to write the same bytes: the whole answers and the streams of
-// all interfaces, and the errors. The code of the original stands in this file where a line begins with `//@`. Values
-// that aren't text are written as texts on both sides, as the package `json` has the reader for them. What is told in
-// one step is joined first on both sides, because `calls` may cut it otherwise.
+// all interfaces, and the errors. The code of the original stands in this file where a line begins with `//@`. What is
+// told in one step is joined first on both sides, because `calls` may cut it otherwise.
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write;
@@ -32,6 +31,7 @@ use dsml_parser::{MarkedText, StreamEvent, StreamingDsmlSseState};
 //@ main.rs | fn parse_json
 //@ main.rs | fn push_json_escaped
 //@ main.rs | fn json_escape
+//@ main.rs | fn format_non_string_param_json
 //@ main.rs | fn tool_call_args_json
 //@ main.rs | fn format_openai_tool_calls_json
 //@ main.rs | fn openai_usage_json
@@ -46,10 +46,6 @@ use dsml_parser::{MarkedText, StreamEvent, StreamingDsmlSseState};
 #[derive(Clone, Copy, PartialEq, Eq)]
 //@ main.rs | enum AnthropicOpenBlock
 //@ main.rs | fn close_anthropic_block
-
-fn format_non_string_param_json(raw: &str) -> String {
-    format!("\"{}\"", json_escape(raw))
-}
 
 fn write_sse_frame(tcp: &mut impl Write, frame: &str) -> std::io::Result<()> {
     tcp.write_all(frame.as_bytes())
@@ -361,6 +357,47 @@ fn words(random: &mut Random, most: u64) -> String {
     (0..random.below(most)).map(|_| random.pick(&SCRAPS)).collect()
 }
 
+// JSON as a model writes it: with layout, sometimes with an error, and with any blanks around it.
+fn json(random: &mut Random, depth: u64) -> String {
+    let blank = |random: &mut Random| random.pick(&["", "", "", " ", "\n", "\t ", "  "]);
+    match random.below(if depth == 0 { 6 } else { 9 }) {
+        0 => random.pick(&["true", "false", "null", "True", "nul", ""]).to_string(),
+        1 => random.pick(&["0", "-0", "12", "-7", "1.5", "1e3", "1E-2", "0.10", "01", "1.", "+1", "-", "1e999"]).to_string(),
+        2 => format!("{}{}", random.number(), random.pick(&["", ".25", "e2", "000000000000000000"])),
+        3 | 4 => {
+            let inside: String = (0..random.below(4))
+                .map(|_| random.pick(&["a", "\\n", "\\u00e9", "\\ud83d\\ude00", "\\ud800", "é", "\\\"", "\\/", "\n", "\\x"]))
+                .collect();
+            format!("\"{inside}\"")
+        }
+        5 => words(random, 3),
+        6 | 7 => {
+            let items: Vec<String> = (0..random.below(4))
+                .map(|_| format!("{}{}{}", blank(random), json(random, depth - 1), blank(random)))
+                .collect();
+            format!("[{}]", items.join(","))
+        }
+        _ => {
+            let items: Vec<String> = (0..random.below(4))
+                .map(|_| {
+                    let name = random.pick(&["\"a\"", "\"b\"", "\"\"", "\"é\\n\"", "a"]);
+                    format!("{}{name}{}:{}", blank(random), blank(random), json(random, depth - 1))
+                })
+                .collect();
+            format!("{{{}}}", items.join(","))
+        }
+    }
+}
+
+fn value(random: &mut Random, is_text: bool) -> String {
+    if is_text || random.below(5) == 0 {
+        return words(random, 6);
+    }
+    let around = ["", "", " ", "\n", "\u{85}", "\u{a0}", "\u{2028}", "\u{3000} ", "\u{200b}", "\u{1f}", "\r\n"];
+    let (before, after) = (random.pick(&around), random.pick(&around));
+    format!("{before}{}{after}", json(random, 3))
+}
+
 fn add(tokens: &mut Vec<Token>, text: &str) {
     let mut rest = text;
     while !rest.is_empty() {
@@ -391,7 +428,8 @@ fn tokens(random: &mut Random, thinks: bool) -> Vec<Token> {
             let name = random.pick(&["go", "read_file", "é", "", "a\\b\n", "\u{1}"]);
             add(&mut tokens, &format!("<｜DSML｜ invoke name=\"{name}\">\n"));
             for at in 0..random.below(4) {
-                let (is_text, value) = (random.is(), words(random, 6));
+                let is_text = random.is();
+                let value = value(random, is_text);
                 let name = random.pick(&["same", "p", "p\\", "é\t"]);
                 let start = format!("<｜DSML｜ parameter name=\"{name}{at}\" string=\"{is_text}\">");
                 add(&mut tokens, &format!("{start}{value}</｜DSML｜ parameter>\n"));

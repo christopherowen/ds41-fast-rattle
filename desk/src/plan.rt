@@ -1,0 +1,156 @@
+//! From what a request wants to what the engine is asked.
+
+ghost { from Rattle.ask.specs use IsFine, kept_of };
+ghost { from Rattle.desk.specs use health, no_room, planned, request_for };
+
+use answers::Head;
+use ask::salts::Salts;
+use drive::request::Request;
+use http::answer::push_answer;
+use http::failure::other_failure;
+use http::{Kind as Body, Status};
+use intake::{Asking, Draft, Task};
+use job::fault::{plain_failure, text_failure};
+use job::shape::Kind;
+use job::Job;
+use json::write::to_json;
+use json::Json;
+use orders::Sample;
+use seat::said::{unwell, well};
+use seat::Work;
+use std::vec::Vec;
+use tokens::prompt::END_ID;
+
+/// What is known at the moment when a request is read.
+#[derive(Clone, Copy)]
+pub struct Facts {
+    /// The connection's number, which names the answer too.
+    pub number: u64,
+    /// Seconds since 1970.
+    pub created: u64,
+    /// A random number, for a request that has none.
+    pub seed: u64,
+    /// The engine works.
+    pub ready: bool,
+}
+
+/// What is done for a request.
+#[derive(Drop)]
+pub enum Plan {
+    Say(Vec<u8>),
+    Look(Draft),
+    Ask(Work, Request),
+    Page,
+}
+
+#[total]
+fn failure(status: Status, body: Json) -> Vec<u8>
+    ensures { result ≡ specs.failure status body }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, status, Body::JsonText, to_json(&body, false).as_slice());
+    out
+}
+
+/// `/health`
+#[total]
+fn health(ready: bool) -> Vec<u8>
+    ensures { result ≡ health ready }
+{
+    if ready {
+        return well();
+    }
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::Unavailable, Body::JsonText, b"{\"status\":\"faulted\"}");
+    out
+}
+
+#[total]
+fn busy(kind: Kind) -> Vec<u8>
+    ensures { result ≡ specs.busy kind }
+{
+    match kind {
+        Kind::Message => failure(Status::Overloaded, other_failure(b"overloaded_error", b"engine busy")),
+        _ => failure(Status::Unavailable, plain_failure(b"engine busy or admission rejected")),
+    }
+}
+
+/// The answer to a request that the engine doesn't take: `submit_error_openai` and `submit_error_anthropic`. An engine
+/// that has no room for a probe works.
+#[total]
+pub fn no_room(work: &Work, ready: bool) -> Vec<u8>
+    ensures { result ≡ no_room work.now ready }
+{
+    match work {
+        Work::Probe => if ready { well() } else { unwell() },
+        Work::Fresh(job) => busy(job.kind()),
+        Work::Answer(job) => busy(job.kind()),
+    }
+}
+
+/// What the engine is asked to see if it works: one token after a short prompt.
+#[total]
+fn probe() -> Request
+    ensures { result ≡ specs.probe }
+{
+    let mut prompt = Vec::new();
+    prompt.push(0);
+    prompt.push(42);
+    // The bits of an `f32` that is 1.
+    let sample = Sample { seed: 1, temperature: 0, top_p: 1_065_353_216, top_k: 0 };
+    Request { prompt, most: 1, stop: Some(END_ID), sample, salt: 0 }
+}
+
+/// The number that keeps the prompts of requests with another salt apart. Without a salt it is 0.
+#[total]
+fn salt_of(salt: Option<Vec<u8>>, salts: &mut Salts) -> Option<u64>
+    requires { IsFine salts.old }
+    ensures fine { IsFine salts.new }
+    ensures then { (result, kept_of salts.new) ≡ specs.salt_of salt (kept_of salts.old) }
+{
+    match salt {
+        None => Some(0),
+        Some(text) => salts.number_of(&text),
+    }
+}
+
+/// The request for the engine, and what makes its tokens an answer.
+#[total]
+fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
+    ensures { result ≡ request_for asking salt facts.now }
+{
+    let Asking { prompt, most, params, options, wish, .. } = asking;
+    let seed = match params.seed {
+        Some(seed) => seed,
+        None => facts.seed,
+    };
+    let sample = Sample { seed, temperature: params.temperature, top_p: params.top_p, top_k: params.top_k };
+    let head = Head { id: facts.number, created: facts.created };
+    let job = Job::new(head, wish, prompt.len() as u32);
+    let stop = if options.ignore_eos { None } else { Some(END_ID) };
+    Plan::Ask(Work::Fresh(job), Request { prompt, most, stop, sample, salt })
+}
+
+/// What is done for a request that wants this.
+#[total]
+pub fn plan(task: Task, salts: &mut Salts, facts: &Facts) -> Plan
+    requires { IsFine salts.old }
+    ensures fine { IsFine salts.new }
+    ensures then { (result, kept_of salts.new) ≡ planned task facts.now (kept_of salts.old) }
+{
+    match task {
+        Task::Say(said) => Plan::Say(said),
+        Task::Look(draft) => Plan::Look(draft),
+        Task::Health => Plan::Say(health(facts.ready)),
+        Task::Probe => Plan::Ask(Work::Probe, probe()),
+        Task::Metrics => Plan::Page,
+        Task::Go(asking) => {
+            let mut asking = asking;
+            let Some(salt) = salt_of(asking.options.salt.take(), salts) else {
+                let body = text_failure(b"namespace_exhausted", b"cache_salt namespace exhausted");
+                return Plan::Say(failure(Status::Unavailable, body));
+            };
+            ask_for(asking, salt, facts)
+        }
+    }
+}

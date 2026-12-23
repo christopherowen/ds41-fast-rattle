@@ -28,7 +28,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-none-there : {A : Type 0} (all : List A) (at : ℕ) → length all ≤ at → get_elem? all at ≡ None
+pub none-there : {A : Type 0} (all : List A) (at : ℕ) → length all ≤ at → get_elem? all at ≡ None
 none-there [] _ _ = grind
 none-there (_ ∷ _) zero short = absurd (omega only short)
 none-there (_ ∷ rest) (suc at) short = none-there rest at (omega only short)
@@ -244,12 +244,12 @@ mod _ {old : Pasts} {before : Engine} {slot : ℕ} {starts : List Start} {got : 
     pub sound-between : (way : Way) → (past_at slot old).waits ≡ true
         → Usable (start_of way) restarted.one.end restarted.begins.last
         → Sound old before prompt text salt limits way → Sound old between prompt text salt limits way
-    sound-between (Way.Wait donor _ _) waits _ (inside, less, same_salt, (job, is, id, reads), doesnt) =
+    sound-between (Way.Wait donor _ _) waits _ (inside, less, same_salt, (job, is, id, reads), doesnt, some) =
         let differs : donor ≢ slot = λ same.
           cc only (waits, doesnt, ap (λ slot. (past_at slot old).waits) same) in
         let held = same_held donor differs in
         (omega only (inside, restarted.ends.1.same_size.0), omega only (less, held), same_salt,
-          (job, (rest donor differs).job ∙ is, id, omega only (reads, held)), doesnt)
+          (job, (rest donor differs).job ∙ is, id, omega only (reads, held)), doesnt, some)
     sound-between (Way.Replay donor _ _ _) _ usable
         (lends, far, before_kept, some, fits_in, in_chunk, ends, known, exact) =
         let differs : donor ≢ slot = λ same.

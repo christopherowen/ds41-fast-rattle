@@ -87,7 +87,7 @@ fn size_bits(format: Format, number: &Number) -> Option<u64>
     }
     let mut one: Vec<u32> = Vec::new();
     one.push(1);
-    Some(nearest(format, &tens(digits_value(digits, from), rise), &tens(one, fall)))
+    Some(nearest(format, &tens(digits_value(digits, from), rise), &tens(one, fall), 0))
 }
 
 /// The bits of the `f64` that is nearest to a number's text, and of the even one in the middle of two. What is too

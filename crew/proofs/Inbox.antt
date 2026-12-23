@@ -1,0 +1,50 @@
+-- Pieces of an answer.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Inbox {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+use Rattle.crew.crate.needs {𝓁} as goal
+from Rattle.orders.specs use Sized, answer_fits, answer_message
+from Rattle.wire.specs use bytes
+from native.List use drop, length
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+none_after : (list : List ℕ) → drop (length list) list ≡ []
+none_after [] = refl
+none_after (_ ∷ rest) = none_after rest
+
+pub inbox-impl-Inbox-feed-returns-clause-an_answer : goal.inbox-impl-Inbox-feed-returns-clause-an_answer-goal
+inbox-impl-Inbox-feed-returns-clause-an_answer it answer found =
+    let came = it.extend_from_copies.ensures.value in
+    elim it.after-match-take.branch [
+      | inl way ↦
+          let same : way.in-Whole.field-0 ≡ answer = grind only (way.value-2-is, found) in
+          let (fits, are) = it.take.ensures.an_answer way.in-Whole.field-0 way.in-Whole.field-1 way.in-Whole.is in
+          let from_is = it.as_slice.ensures.value in
+          let no_more : drop way.in-Whole.field-1 it.as_slice.result.now ≡ [] =
+            ap (λ count. drop count it.as_slice.result.now) (way.if-take-len.is ∙ way.len.ensures.value ∙ ap length (sym from_is))
+              ∙ none_after it.as_slice.result.now in
+          (ap answer_fits (sym same) ∙ fits,
+            sym came ∙ sym from_is ∙ are ∙ ap (bytes (answer_message way.in-Whole.field-0) ++◌) no_more ∙ append-nil _
+              ∙ ap (λ answer. bytes (answer_message answer)) same,
+            ap (λ it. it.bytes) it.end-self ∙ way.self-bytes-is ∙ way.new-bytes.ensures.value)
+      | inr (inl way) ↦ absurd (grind only (way.value-2-is, found))
+      | inr (inr way) ↦ absurd (grind only (way.value-2-is, found))
+    ]
+
+pub inbox-impl-Inbox-feed-returns-clause-each_answer : goal.inbox-impl-Inbox-feed-returns-clause-each_answer-goal
+inbox-impl-Inbox-feed-returns-clause-each_answer it answer fits small are =
+    let all_is : it.as_slice.result.now ≡ bytes (answer_message answer) =
+      it.as_slice.ensures.value ∙ it.extend_from_copies.ensures.value ∙ are in
+    let whole = it.take.ensures.each_answer answer [] fits small (all_is ∙ sym (append-nil _)) in
+    elim it.after-match-take.branch [
+      | inl way ↦ way.value-2-is ∙ grind only (whole, way.in-Whole.is)
+      | inr (inl way) ↦ absurd (grind only (whole, way.in-More.is))
+      | inr (inr way) ↦ elim way.after-match-take-2.branch [
+          | inl other ↦ absurd (other.if-take-len.is
+              (grind only (whole, other.in-Whole.is, other.len.ensures.value, it.as_slice.ensures.value, all_is)))
+          | inr other ↦ absurd (grind only (whole, other.in-Wrong.is))
+        ]
+    ]
