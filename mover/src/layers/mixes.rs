@@ -8,6 +8,7 @@ use crate::check;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::model::HIDDEN;
+use crate::ring::{Meanwhile, Mixing, Sent};
 use crate::weights::Mix;
 use std::mem::swap;
 
@@ -107,8 +108,32 @@ impl Rows {
         Ok(())
     }
 
-    /// What was next is now.
-    fn turn(&mut self) {
+    /// `go_on` for the sum of what a kernel has sent to all ranks, in the kernel that waits for it. Decode passes do
+    /// this at the end of nearly every half of a layer.
+    pub fn sum_and_go_on(
+        &mut self, on: On<'_>, mix: &Mix, rows: usize, sent: Sent, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        let On { stream, ring, .. } = on;
+        let mixing = Mixing {
+            streams: stream.read(&self.streams, ..rows * 4 * HIDDEN)?,
+            shares: stream.read(&self.shares, ..rows * 4)?,
+            crossed: stream.read(&self.crossed, ..rows * 16)?,
+            weighed: stream.read(&self.next_weighed, ..rows * 4)?,
+            norm: stream.read(&mix.norm, ..)?,
+            next: stream.write(&mut self.next, ..rows * 4 * HIDDEN)?,
+            scale: stream.write(&mut self.next_scale, ..rows)?,
+            input: stream.write(&mut self.input, ..rows * HIDDEN)?,
+            codes: stream.write(&mut self.codes, ..rows * HIDDEN)?,
+            scales: stream.write(&mut self.scales, ..rows * HIDDEN / 32)?,
+            scratch: stream.write(&mut self.scratch, ..)?,
+        };
+        ring.sum_and_mix(stream, sent, mixing, meanwhile)?;
+        self.turn();
+        Ok(())
+    }
+
+    /// What was next is now. Each half of a layer ends so, whichever kernel mixes.
+    pub fn turn(&mut self) {
         swap(&mut self.streams, &mut self.next);
         swap(&mut self.weighed, &mut self.next_weighed);
         swap(&mut self.scale, &mut self.next_scale);

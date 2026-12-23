@@ -1,8 +1,8 @@
 //! How orders and answers go through the two pipes to the engine.
 //!
 //! A message is two words, its kind and how many words follow, and then these. The mover answers each order before it
-//! reads the next one. If anything goes wrong, it says so in a last answer and ends: what the GPU has may be wrong then,
-//! and only the engine can decide what to do about that.
+//! reads the next one. If anything goes wrong, it says so in a last answer and ends: what the GPU has may be wrong
+//! then, and only the engine can decide what to do about that.
 
 use crate::check;
 use crate::error::{During, Error, Result};

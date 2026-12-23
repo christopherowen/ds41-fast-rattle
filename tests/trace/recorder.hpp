@@ -87,6 +87,7 @@ void trace_call(void* stream, const char* name, const void* const* addresses, co
 void trace_name(const void* address, const char* name);
 void trace_name_stream(const void* stream, const char* name);
 void trace_name_event(const void* event, const char* name);
-// Writes the trace, and how often each call was made to `path.calls`. A program that doesn't call it can have TRACE_OUT.
+// Writes the trace, and how often each call was made to `path.calls`. For a program that doesn't call it, TRACE_OUT
+// says the path.
 void trace_write(const char* path);
 }

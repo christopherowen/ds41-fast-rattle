@@ -11,7 +11,7 @@ use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::orders::{Asked, Branch, Sample};
 use mover::pack::Pack;
 use mover::pass::{Branched, Pass};
-use mover::ring::{Meanwhile, Ring};
+use mover::ring::{Meanwhile, Mixing, Ring, Sent};
 use mover::slots::Slots;
 use mover::weights::Weights;
 use mover::work::{Kind, Rows, Work};
@@ -58,6 +58,23 @@ impl Ring for Told {
     ) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "wave_sum", &[At(values.cu_deviceptr()), Number(rows as u64), Number(halves.into())])?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let mut said = vec![
+            At(rows.streams.cu_deviceptr()), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),
+            At(rows.weighed.cu_deviceptr()), At(rows.norm.cu_deviceptr()), At(rows.next.cu_deviceptr()),
+            At(rows.scale.cu_deviceptr()), At(rows.input.cu_deviceptr()), At(rows.codes.cu_deviceptr()),
+            At(rows.scales.cu_deviceptr()), At(rows.scratch.cu_deviceptr()),
+            Number(rows.scale.len() as u64), Number(HIDDEN as u64),
+        ];
+        let name = match sent {
+            Sent::Placed { halves } => { said.push(Number(halves.into())); "placed_sum_mix" }
+            Sent::Waves { halves } => { said.push(Number(halves.into())); "wave_sum_mix" }
+            Sent::TwoWaves => "two_waves_sum_mix",
+        };
+        self.tell(Some(on), name, &said)?;
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 }
@@ -129,6 +146,27 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
         } else {
             rows.go_on(on, &next.attention_mix, length, next.chooser.is_some())?;
         }
+    }
+    Ok(())
+}
+
+/// The sums of a decode pass that mix the streams too, in the graphs that it is cut into. An Engram adds to the streams
+/// before its layer, so the end of the layer before is another kernel.
+fn mix_decode(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, count: usize) -> Result<()> {
+    let sent = Sent::Placed { halves: count > 1 };
+    for part in [0..1, 1..14, 14..LAYERS] {
+        let graph = on.stream.capture(&[], || {
+            for number in part.clone() {
+                rows.sum_and_go_on(on, &weights.layers[number].forward_mix, count, sent, None)?;
+                if number + 1 < part.end {
+                    rows.sum_and_go_on(on, &weights.layers[number + 1].attention_mix, count, sent, None)?;
+                }
+            }
+            // The last sum of a graph isn't mixed by this kernel, but the streams change places all the same.
+            rows.turn();
+            Ok(())
+        })?;
+        on.stream.run(&graph)?;
     }
     Ok(())
 }
@@ -223,7 +261,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let mut slots = Slots::new(&device, 819_456, 2048)?;
     check!(slots.pages.map(&[0, 1, 2, 3], &stream)?, "no memory for the first slabs");
     let mut pass = Pass::new(&device, 16384)?;
-    let mut rows = layers::Rows::new(&device, 16384)?;
+    let mut streams = layers::Rows::new(&device, 16384)?;
     let out = device.event("ev_fwd_out")?;
     device.settle()?;
 
@@ -235,7 +273,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         slots.send(&stream, &work)?;
         pass.send(&stream, &work, &[ASKED], None)?;
         if length == 100 {
-            mix_layers(on, &weights, &mut rows, length)?;
+            mix_layers(on, &weights, &mut streams, length)?;
         }
         pass.send_samples(&stream, &[(length as u32 - 1, ASKED.sample)])?;
         stream.finish()?;
@@ -262,10 +300,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         ("verify_4", &[(0, 14, 6), (1, 101, 6), (2, 601, 6), (3, 1001, 6)]),
         ("fork", &[(9, 9058, 6), (40, 9060, 1), (41, 9061, 1)]),
     ] {
+        let count = rows.len();
         recorder.phase(name);
         let work = pages.work(Kind::Decode, rows);
         pass.send(&stream, &work, &vec![ASKED; rows.len()], (name == "fork").then_some(&branched))?;
         if name.starts_with("decode") {
+            mix_decode(on, &weights, &mut streams, count)?;
             stream.finish()?;
         } else {
             stream.record(&out)?;

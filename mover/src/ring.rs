@@ -36,6 +36,31 @@ pub struct Columns {
     pub lag: u64,
 }
 
+/// How the parts of a sum reach the other ranks: a kernel has put them into the ring's own memory, all at once, in four
+/// waves, or in two waves for up to 16 rows of experts. `halves` says that each rank adds up a part and the parts are
+/// gathered.
+#[derive(Clone, Copy, Debug)]
+pub enum Sent {
+    Placed { halves: bool },
+    Waves { halves: bool },
+    TwoWaves,
+}
+
+/// What the ring's kernel needs beside the sum to do `Rows::go_on` too, in the same names as `Rows`.
+pub struct Mixing<'a> {
+    pub streams: Read<'a, u16>,
+    pub shares: Read<'a, f32>,
+    pub crossed: Read<'a, f32>,
+    pub weighed: Read<'a, f32>,
+    pub norm: Read<'a, u16>,
+    pub next: Write<'a, u16>,
+    pub scale: Write<'a, f32>,
+    pub input: Write<'a, u16>,
+    pub codes: Write<'a, u8>,
+    pub scales: Write<'a, u8>,
+    pub scratch: Write<'a, u8>,
+}
+
 fn missing<T>(what: &str) -> Result<T> {
     Err(Error::new(format!("the ring can't {what} yet")))
 }
@@ -72,6 +97,13 @@ pub trait Ring {
         &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
     ) -> Result<()> {
         missing("add up waves")
+    }
+
+    /// Adds up what a kernel has sent, puts the sum into the streams, and makes the input of the next half of a layer.
+    /// `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
+    /// `wormhole_2wave_finish_fused_mhc_epilogue`.
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        missing("add up and mix")
     }
 
     // Gathers. Each rank has a quarter, and ends up with all four, in the order of the ranks.

@@ -2,8 +2,8 @@
 //!
 //! Work on one stream runs in the order in which it was given. Work on two streams runs in any order, unless one of
 //! them waits for an event of the other. `Order` follows that: for each stream it keeps how far each other one is known
-//! to be, and the same for the host. Each buffer has a `Log` of the work that uses it. Before new work touches a buffer,
-//! the log says whether all that it could disturb is known to have ended, and if not, the mover stops.
+//! to be, and the same for the host. Each buffer has a `Log` of the work that uses it. Before new work touches a
+//! buffer, the log says whether all that it could disturb is known to have ended, and if not, the mover stops.
 //!
 //! So a missing wait is an error on the first try, also with the stand-ins that have no GPU, and not a wrong number on
 //! some day. The original has no such check.

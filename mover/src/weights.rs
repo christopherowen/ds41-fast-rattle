@@ -395,8 +395,8 @@ fn bind_layer(pack: &Pack, kernels: &Kernels, number: usize) -> Result<Layer> {
 }
 
 /// The Engram's weights, and `build_engram_weight_product`. The product of two bf16 numbers always fits a float unless
-/// it is too small, and the original goes on without the product then. These weights have none that small, so that is an
-/// error here.
+/// it is too small, and the original goes on without the product then. These weights have none that small, so that is
+/// an error here.
 fn bind_engram(pack: &Pack, kernels: &Kernels, layer: &str) -> Result<Engram> {
     let (device, stream) = (pack.device(), pack.device().default_stream());
     let query = pack.tensor(&format!("{layer}engram.q_weight"), Kind::Bf16, &[4, HIDDEN])?;

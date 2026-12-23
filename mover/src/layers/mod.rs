@@ -46,6 +46,8 @@ pub struct Rows {
     pub scales: Buffer<u8>,
     /// What comes out of it, in f32, or in bf16 in the first half of the bytes. `d_sub_out`.
     pub output: Buffer<f32>,
+    /// What the ring's kernels of `sum_and_go_on` keep for themselves. `d_pdl_epilogue_scratch`.
+    pub scratch: Buffer<u8>,
 }
 
 impl Rows {
@@ -60,6 +62,7 @@ impl Rows {
             next_weighed: device.zeros("d_pre_mix_b", most * 4)?,
             mixes: device.zeros("d_hc_mixes", most * 24)?,
             parts: device.zeros("d_mhc_split_scratch", 1 << 17)?,
+            scratch: device.zeros("d_pdl_epilogue_scratch", 31872)?,
             shares: device.zeros("d_hc_post", most * 4)?,
             crossed: device.zeros("d_hc_comb", most * 16)?,
             scale: device.zeros("d_mhc_rsqrt", most)?,

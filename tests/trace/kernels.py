@@ -80,6 +80,7 @@ with open(out + '/default_variants.txt', 'w') as f:
         for text, n in variants[name].most_common():
             f.write(f'{n:7} {name}{text}\n')
 wrong = [n for n in order if state.get(n, ('', ''))[1] == 'never']
-print(f'{sum(sum(c.values()) for c in products.values())} products of cuBLASLt. {len(order)} kernels, {sum(map(len, variants.values()))} variants. No list has {len(set(order) - set(state))}. '
+print(f'{sum(sum(c.values()) for c in products.values())} products of cuBLASLt. {len(order)} kernels, '
+      f'{sum(map(len, variants.values()))} variants. No list has {len(set(order) - set(state))}. '
       f'Launched, but `never` in a list: {len(wrong)}. In a list as todo, but not launched here: '
       f'{sum(w == "todo" and n not in counts for n, (_, w) in state.items())}.')
