@@ -11,8 +11,8 @@ SEEDS = 6  # the most inputs for each case, if the first don't settle all sums
 
 class Kernel:
     """The sums of a kernel that ptxas may fuse with a product, and what it did with each."""
-    def __init__(self, module, name):
-        self.module, self.name, self.fused, self.unclear, self.trouble = module, name, {}, {}, None
+    def __init__(self, module, name, short):
+        self.module, self.name, self.short, self.fused, self.unclear, self.trouble = module, name, short, {}, {}, None  # `name` is mangled
         # A sum whose only product is exact comes to the same in both ways.
         self.all = module.sums(name); self.sums = [it for it in self.all if any(what in '*?' for what, *_ in it[2])]
 
@@ -42,10 +42,10 @@ def compare(name, make, how, pair, sides):
     kernels = [k for side in sides for k in side]; sums = {(s, k.name, it[0]): k for s, side in enumerate(sides) for k in side for it in k.sums}
     if not sums: return ('exact' if any(k.all for k in kernels) else 'explicit'), []
     for k in kernels:
-        if k.trouble: return "can't tell", [f'{k.name}: {k.trouble}']
+        if k.trouble: return "can't tell", [f'{k.short}: {k.trouble}']
         k.module.ways(k.name, k.fused); k.module.cover(k.name, True)
     count = collections.defaultdict(collections.Counter); other = {}; bytes_differ = None
-    known = {key: any(it[0] == key[2] and any(what == '*' for what, *_ in it[2]) for it in k.sums) for key, k in sums.items()}  # else ptxas can hardly fuse it, and all that matters is that it didn't
+    known = {key: any(it[0] == key[2] and any(what == '*' for what, *_ in it[2]) for it in k.sums) for key, k in sums.items()}  # a sum of one of several values can't be fused as it stands
     for seed in range(SEEDS):
         for sizes in how.get('cases', ({},)):
             ptx.LIB.px_trace(0)
@@ -57,7 +57,7 @@ def compare(name, make, how, pair, sides):
         if bytes_differ or all(count[key]['same'] or count[key]['differs'] for key, it in known.items() if it): break
     ptx.LIB.px_trace(0); by = {(s, k.name): k for s, side in enumerate(sides) for k in side}; differ, unsure, fine = [], [], collections.Counter()
     for key, k in sums.items():
-        side, kernel, at = key; n = count[key]; where = f'{("C++", "Rust")[side]} {k.says(at)}' + (f' in {kernel.split("(")[0].split("::")[-1]}' if len(by) > 2 else '')
+        side, kernel, at = key; n = count[key]; where = f'{("C++", "Rust")[side]} {k.says(at)}' + (f' in {k.short}' if len(by) > 2 else '')
         if n['differs']:
             to = other[key]; (unsure if at in k.unclear or to[2] in by[to[:2]].unclear else differ).append(f'{where}. {("C++", "Rust")[to[0]]} {by[to[:2]].says(to[2])}. {n["differs"]} of {n["differs"] + n["same"]} results differ')
         elif not known[key] and at not in k.unclear: fine['not fused'] += 1
@@ -81,7 +81,7 @@ def main():
             for side, calls in enumerate(make(ptx.np.random.default_rng(0), **sizes)[1:3]):
                 for it in [calls] if isinstance(calls, ptx.Call) else calls:
                     m = (pair.cuda, rust)[side]; key = m.path, m.kernel(it.name).decode()
-                    if key not in kernels: kernels[key] = Kernel(m, key[1])
+                    if key not in kernels: kernels[key] = Kernel(m, key[1], it.name)
                     sides[side][key] = kernels[key]
         todo.append((name, make, how, pair, [list(it.values()) for it in sides]))
     # If neither has a product that goes into a sum, or all are exact, there is nothing to compile.

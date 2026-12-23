@@ -76,7 +76,7 @@ def _(rng, bias, rows=3, width=1024):
 
 
 @test('split_heads', module='vision', cases=[dict(kernel=k, heads=h, bias=b) for k, h, b in (('1214', 16, True), ('1214', 16, False), ('sharded', 4, True), ('sharded', 16, False), ('parts_sharded', 4, True), ('parts_sharded', 4, False), ('parts_sharded', 12, 'q'), ('parts_sharded', 12, 'qk'), ('parts_sharded', 12, 'qv'))],
-      pairs='the C++ has a turn of the loop by itself for an odd number of them, and 16 heads take two')
+      pairs='the C++ has a copy of the loop for an odd number of turns, and 16 heads take two')
 def _(rng, kernel, heads, bias, n=3):
     width = heads * 64; angle = rng.uniform(-3, 3, (n, 32)); apart = kernel.startswith('parts')
     b = dict(q=bf16(rng, (n, width)), k=bf16(rng, (n, width)), v=bf16(rng, (n, width)), qkv=bf16(rng, (n, 3 * width)), qb=bf16(rng, width), kb=bf16(rng, width), vb=bf16(rng, width), bias=bf16(rng, 3 * width),
