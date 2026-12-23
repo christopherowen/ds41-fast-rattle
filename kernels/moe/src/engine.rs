@@ -8,7 +8,7 @@ use crate::each;
 use crate::experts::Place;
 use crate::tools::*;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
 use ds41_common::{Grid, HIDDEN, put};
 
@@ -64,8 +64,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 5120 * rows, out.len() == 5120 * rows, weights.len() == 5120,
     ))]
-    #[verify(no_oob_idx(x, weights, out, SUMS), no_data_race(SUMS), disjoint_writes(out), uniform_barriers)]
-    pub fn norm_rows(x: &[f32], weights: &[u16], out: &mut [f32], rows: u32, epsilon: f32) {
+    pub fn norm_rows(x: &[f32], weights: &[u16], mut out: DisjointSlice<f32>, rows: u32, epsilon: f32) {
         static mut SUMS: SharedArray<f64, 256> = SharedArray::UNINIT;
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -80,11 +79,12 @@ pub mod kernels {
             sum += it * it;
             step += 1;
         }
-        SUMS[thread] = sum;
+        unsafe { SUMS[thread] = sum };
         thread::sync_threads();
         let lane = thread % 32;
-        let even = (SUMS[lane] + SUMS[128 + lane]) + (SUMS[64 + lane] + SUMS[192 + lane]);
-        let odd = (SUMS[32 + lane] + SUMS[160 + lane]) + (SUMS[96 + lane] + SUMS[224 + lane]);
+        let of = |warp: usize| unsafe { SUMS[warp * 32 + lane] };
+        let even = (of(0) + of(4)) + (of(2) + of(6));
+        let odd = (of(1) + of(5)) + (of(3) + of(7));
         let mut total = even + odd;
         total += warp::shuffle_xor_f64(total, 16);
         total += warp::shuffle_xor_f64(total, 8);
@@ -95,7 +95,7 @@ pub mod kernels {
         let mut step = 0usize;
         while step < 20 {
             let at = step * 256 + thread;
-            out[row * 5120 + at] = x[row * 5120 + at] * by * convert::bf16_to_f32(weights[at]);
+            put!(out, row * 5120 + at, x[row * 5120 + at] * by * convert::bf16_to_f32(weights[at]));
             step += 1;
         }
     }

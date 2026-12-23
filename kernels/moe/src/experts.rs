@@ -1743,8 +1743,8 @@ down_early!(down_early_8, 5312 words, order_few, up to 48, room 40, most 16, [fe
 down_early!(down_early_16, 5312 words, order_many, up to 384, room 40, most 16, [pairs [0]]);
 down_early!(down_early_32, 7360 words, order_many, up to 384, room 36, most 32, [pairs [0 1]]);
 
-/// What a block does next: nothing more, a task of the first layers, or one of the last layer. Such a one is `STOLEN` if
-/// the expert's codes are known to be there.
+/// What a block does next: nothing more, a task of the first layers, or one of the last layer. Such a one is `STOLEN`
+/// if the expert's codes are known to be there.
 const OVER: u32 = 0;
 const FIRST: u32 = 1;
 const STOLEN: u32 = 2;
