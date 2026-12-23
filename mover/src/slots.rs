@@ -1,34 +1,39 @@
 //! What each slot has on the GPU: its last rows, the page tables of its compressed entries, and the pages themselves.
-//! `Ds41KvPool::init`, `checkpoint_slot_state` and `restore_slot_state`.
+//! `Ds41KvPool::init`, `checkpoint_slot_state` and `restore_slot_state`. What changes a slot beside its passes is in
+//! `branches.rs`.
 //!
-//! The engine decides which page goes where. Here is only the memory.
+//! The engine decides which page goes where. Here is only the memory, and how far each slot has come.
 
 use crate::check;
 use crate::device::{Device, Stream};
 use crate::error::{During, Error, Result};
 use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
+use crate::orders::Branch;
 use crate::pages::Pages;
 use crate::pass::Branched;
 use crate::work::{LONGEST, SLOTS, Work};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// A compressed entry: 512 numbers in fp4 with their scales, and its key in the index. `kKvEntryBytes` and
 /// `PackedIndexPage`.
 const ENTRY_BYTES: usize = 288;
 const KEY_BYTES: usize = 68;
 /// Sources with an entry for each two tokens. The first of a pair waits in `carry`.
-const HALVED: usize = SOURCES.len() - 1;
-/// How many rows of drafts can be taken back. `kMaxSpecSnapRing` and `kMaxSpecEvenSlots`.
-const UNSURE: usize = 9;
-const UNSURE_PAIRS: usize = 8;
+pub const HALVED: usize = SOURCES.len() - 1;
+/// How many rows can be taken back, the first of which is no draft. `kMaxSpecSnapRing` and `kMaxSpecEvenSlots`.
+pub const UNSURE: usize = 9;
+pub const UNSURE_PAIRS: usize = 8;
 /// The entries of a table: the pages of the longest text. `max_pages_per_slot_`.
-const TABLE: usize = LONGEST as usize / PAGE;
+pub const TABLE: usize = LONGEST as usize / PAGE;
+/// The most rows of a pass whose states after the last layer are kept. `dspark_max_tap_rows_`.
+pub const TAPPED: usize = 2048;
 
 /// The elements that a slot has in `ring`, in a row of `carry`, in `taps`, and in each of `drafter`.
-const RING: usize = LAYERS * WINDOW * HEAD_WIDTH;
-const CARRY: usize = HALVED * HEAD_WIDTH;
-const TAP: usize = TAPS * HIDDEN;
+pub const RING: usize = LAYERS * WINDOW * HEAD_WIDTH;
+pub const CARRY: usize = HALVED * HEAD_WIDTH;
+pub const TAP: usize = TAPS * HIDDEN;
 const DRAFTER: usize = WINDOW * HEAD_WIDTH;
 
 pub struct Slots {
@@ -38,7 +43,7 @@ pub struct Slots {
     pub keys: Buffer<u8>,
     /// `d_page_tables`: four for each slot. -1 where there is no page.
     pub tables: Buffer<i32>,
-    tables_here: Pinned<i32>,
+    pub(crate) tables_here: Pinned<i32>,
     /// The last 128 tokens in each layer, at their position modulo 128. `d_win_ring`.
     pub ring: Buffer<u16>,
     /// The first token of a pair, how it is weighed, and its position or -1. `d_carry_ckv`, `d_carry_cscore` and
@@ -49,13 +54,22 @@ pub struct Slots {
     pub unsure: Unsure,
     /// Which slot's `ring` a slot reads. `d_slot_swa_src`.
     pub reads: Buffer<i32>,
+    /// What is in `reads` while no slot has branches, and what is in it while one has.
+    pub(crate) reads_itself: Pinned<i32>,
+    pub(crate) reads_other: Pinned<i32>,
     /// The row after the last layer, and those that the drafter reads. `d_slot_last_hidden` and `d_slot_taps`.
     pub last: Buffer<u16>,
     pub taps: Buffer<u16>,
+    /// The same of each row of the last pass, for up to `TAPPED`. `d_batch_last_hidden` and `d_batch_taps`.
+    pub pass_last: Buffer<u16>,
+    pub pass_taps: Buffer<u16>,
     /// The last 128 tokens in each layer of the drafter. `d_dspark_win_kv`.
     pub drafter: Vec<Buffer<u16>>,
     /// The branches of a slot, while there are any.
     pub branched: Option<Branched>,
+    pub(crate) known: Vec<Known>,
+    /// The slots of the last pass, in its order.
+    pub(crate) ran: Vec<usize>,
     kept: BTreeMap<u32, Kept>,
     /// Checkpoints that are forgotten. Their memory is used again.
     free: Vec<Kept>,
@@ -68,9 +82,33 @@ pub struct Unsure {
     pub carry_weight: Buffer<f32>,
     pub carry_at: Buffer<i32>,
     pub base: Buffer<i32>,
+    pub(crate) base_here: Pinned<i32>,
+    /// For a pass with drafts of several slots: where the drafts of each slot start, and then how many rows it has, or
+    /// more than `UNSURE` if it isn't in the pass.
+    pub(crate) starts: Buffer<u32>,
+    pub(crate) starts_here: Pinned<u32>,
     pub pairs: Buffer<f32>,
     pub pairs_weight: Buffer<f32>,
     pub pairs_at: Buffer<i32>,
+}
+
+/// How far a slot has come.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Known {
+    /// How many tokens it has. `slot_seq_len_`.
+    pub length: u32,
+    /// How often it started over. `slot_reset_epoch_`.
+    pub begun: u64,
+    /// The rows of its last pass: the row of the first one in that pass, its position, and how many there were.
+    pub row: usize,
+    pub from: u32,
+    pub rows: usize,
+    /// The positions of the rows that `Unsure` can take back. `slot_snap_base_pos_` and `slot_snap_k_`.
+    pub unsure: Option<Range<u32>>,
+    /// The positions that run again while another slot reads their entries, so nothing may write these. `rr_`.
+    pub again: Option<Range<u32>>,
+    /// How many pages each of its tables had in its last pass.
+    pub pages: [usize; SOURCES.len()],
 }
 
 /// A checkpoint: what a slot has beside its pages. `SlotStateCheckpoint`.
@@ -106,15 +144,22 @@ impl Slots {
             carry_weight: device.zeros("d_snap_carry_cscore", SLOTS * CARRY)?,
             carry_at: none("d_snap_carry_pos", SLOTS * HALVED)?,
             base: none("d_slot_snap_base", SLOTS)?,
+            base_here: device.pinned("h_slot_snap_base", SLOTS)?,
+            starts: device.zeros("d_snap_starts", 2 * SLOTS)?,
+            starts_here: device.pinned("h_snap_starts", 2 * SLOTS)?,
             pairs: device.zeros("d_spec_even_ckv", SLOTS * UNSURE_PAIRS * CARRY)?,
             pairs_weight: device.zeros("d_spec_even_cscore", SLOTS * UNSURE_PAIRS * CARRY)?,
             pairs_at: device.unwritten("d_spec_even_pos", SLOTS * UNSURE_PAIRS * HALVED)?,
         };
         device.fill_now(&mut unsure.pairs_at, .., 0xFF)?;
         let mut reads = device.unwritten("d_slot_swa_src", SLOTS)?;
-        device.put_now(&mut reads, 0, &std::array::from_fn::<i32, SLOTS, _>(|slot| slot as i32))?;
+        let mut reads_itself = device.pinned("h_slot_swa_src", SLOTS)?;
+        reads_itself.values_mut(..)?.iter_mut().zip(0..).for_each(|(from, slot)| *from = slot);
+        device.put_now(&mut reads, 0, &reads_itself.values(..)?)?;
         let taps = device.zeros("d_slot_taps", SLOTS * TAP)?;
+        let pass_taps = device.zeros("d_batch_taps", TAPPED * TAP)?;
         let last = device.zeros("d_slot_last_hidden", SLOTS * HIDDEN)?;
+        let pass_last = device.zeros("d_batch_last_hidden", TAPPED * HIDDEN)?;
         let window = |layer| device.zeros(format!("d_dspark_win_kv[{layer}]"), SLOTS * DRAFTER);
         let drafter = (0..DRAFT_LAYERS).map(window).collect::<Result<_>>()?;
         device.settle()?;
@@ -130,19 +175,57 @@ impl Slots {
             carry_at,
             unsure,
             reads,
+            reads_itself,
+            reads_other: device.pinned("h_slot_swa_src_forks", SLOTS)?,
             last,
             taps,
+            pass_last,
+            pass_taps,
             drafter,
             branched: None,
+            known: vec![Known::default(); SLOTS],
+            ran: Vec::new(),
             kept: BTreeMap::new(),
             free: Vec::new(),
         })
     }
 
+    /// How many tokens a slot has, with those of the pass that runs now.
+    pub fn length(&self, slot: usize) -> u32 {
+        self.known[slot].length
+    }
+
+    /// How often a slot started over. Whoever keeps something about a slot can tell by this whether it still holds.
+    pub fn begun(&self, slot: usize) -> u64 {
+        self.known[slot].begun
+    }
+
     /// Makes the pages ready that a pass writes: copies those that another slot goes on reading, and then sends the
     /// new entries of the tables. The last pass must have ended. `cow_shared_tail_pages_` and
-    /// `ensure_compressed_capacity`.
+    /// `ensure_compressed_capacity`. From here on the slots have the rows of this pass, or if it stops between two
+    /// layers, from the piece on that ends it.
     pub fn send(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+        self.ran.clear();
+        let mut row = 0;
+        for part in &work.parts {
+            let rows = part.from..part.from + part.len() as u32;
+            let drafts = !part.drafts.is_empty() && self.branch(part.slot).is_none();
+            let (slot, known) = (part.slot as usize, &mut self.known[part.slot as usize]);
+            check!(part.from == known.length, "slot {slot} has {} tokens, and goes on at {}", known.length, part.from);
+            // `save` has to come before this, and `cut` or `join` after each pass with drafts.
+            check!(
+                known.unsure == drafts.then_some(rows),
+                "slot {slot} can take back {:?}, and has {} drafts from {} on", known.unsure, part.drafts.len(), part.from
+            );
+            (known.row, known.from, known.rows) = (row, part.from, part.len());
+            known.pages = part.tables.each_ref().map(Vec::len);
+            known.again = known.again.take().filter(|again| part.from < again.end);
+            if work.to as usize == LAYERS {
+                known.length += part.len() as u32;
+            }
+            row += part.len();
+            self.ran.push(slot);
+        }
         for copy in &work.copies {
             for page in [copy.from, copy.to] {
                 check!(self.pages.has(page as usize), "page {page} is copied, and has no memory");
@@ -201,8 +284,10 @@ impl Slots {
     /// Copies a checkpoint into a slot, and waits for it. `restore_slot_state`.
     pub fn restore(&mut self, stream: &Stream, slot: usize, length: u32, number: u32) -> Result<()> {
         check!(slot < SLOTS, "there is no slot {slot}");
+        self.is_whole(slot)?;
         let from = self.kept.get(&number).ok_or_else(|| Error::new(format!("there is no checkpoint {number}")))?;
         check!(from.length == length, "checkpoint {number} is after {} tokens, and not after {length}", from.length);
+        self.known[slot] = Known { length, begun: self.known[slot].begun + 1, ..Known::default() };
         let mut at = 0;
         let mut next = |len: usize| {
             at += len;
@@ -218,6 +303,20 @@ impl Slots {
             stream.put(window, slot * DRAFTER, &from.rows, next(DRAFTER))?;
         }
         stream.finish().during("restore a slot")
+    }
+
+    /// Fails while a slot has drafts of which nobody has said whether they stay, or takes part in branches.
+    pub(crate) fn is_whole(&self, slot: usize) -> Result<()> {
+        check!(slot < SLOTS, "there is no slot {slot}");
+        check!(self.known[slot].unsure.is_none(), "nobody has said which drafts of slot {slot} stay");
+        let has_some = self.branched.as_ref().is_some_and(|all| all.slot as usize == slot);
+        check!(!has_some && self.branch(slot as u32).is_none(), "slot {slot} has branches, or is one");
+        Ok(())
+    }
+
+    /// The branch that has this slot.
+    pub(crate) fn branch(&self, slot: u32) -> Option<&Branch> {
+        self.branched.as_ref()?.branches.iter().find(|branch| branch.slot == slot)
     }
 
     pub fn forget(&mut self, number: u32) -> Result<()> {

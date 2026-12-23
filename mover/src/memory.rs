@@ -41,6 +41,8 @@ macro_rules! plain {
 plain!(u8 u16 u32 u64 u128 i32 i64 f32 f64);
 // SAFETY: four words, with a size of 16.
 unsafe impl Plain for ds41_common::Quad {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_core::Quad {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
@@ -574,6 +576,16 @@ impl<T: Plain> Pinned<T> {
         // SAFETY: as in `values`, and this borrows the block's only owner for writing.
         let values = unsafe { std::slice::from_raw_parts_mut(self.start(from), len) };
         Ok(ValuesMut { values, _held: held })
+    }
+
+    /// The same, but if the GPU may still be at it, the host waits for `stream` first.
+    pub fn rewrite(&mut self, stream: &Stream, range: impl RangeBounds<usize>) -> Result<ValuesMut<'_, T>> {
+        let (from, len) = part(range, self.len, self.name())?;
+        let bytes = from * size_of::<T>()..(from + len) * size_of::<T>();
+        if !self.block.log.is_idle_at(self.block.device.order(), &bytes) {
+            stream.finish()?;
+        }
+        self.values_mut(from..from + len)
     }
 
     /// The address of an element that is there or one past the end, and never null.

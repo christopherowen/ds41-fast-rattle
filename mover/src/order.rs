@@ -182,6 +182,13 @@ impl Log {
         Ok(Held { host: &self.host, writes })
     }
 
+    /// Whether nothing on the GPU can still be at these bytes.
+    pub fn is_idle_at(&self, order: &Order, bytes: &Range<usize>) -> bool {
+        let state = order.0.borrow();
+        let uses = self.uses.borrow();
+        uses.iter().all(|old| !overlap(&old.bytes, bytes) || knows(&state.host, old.stream, old.count))
+    }
+
     /// Whether nothing on the GPU can still be at the buffer.
     pub fn is_idle(&self, order: &Order) -> bool {
         let state = order.0.borrow();

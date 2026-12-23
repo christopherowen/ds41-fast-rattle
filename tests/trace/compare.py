@@ -44,10 +44,10 @@ class Rules:
             return function
         return keep
 
-    def only(self, side, pattern, reason):
+    def only(self, side, pattern, reason, phases='.*'):
         """Lines that only `cpp` or only `rust` has."""
         assert side in ('cpp', 'rust') and reason
-        self.lines.append((side, re.compile(pattern), reason))
+        self.lines.append((side, re.compile(pattern), reason, re.compile(phases)))
 
     def host(self, pattern, reason):
         """Pinned memory here, where ds41-fast copies from memory that isn't pinned."""
@@ -130,9 +130,9 @@ def main():
 
     used, loose, unnamed, back = collections.Counter(), collections.Counter(), {}, {}
 
-    def keep(side, line):
-        for which, pattern, reason in rules.lines:
-            if which == side and pattern.search(line): used[side, reason] += 1; return False
+    def keep(side, line, phase):
+        for which, pattern, reason, phases in rules.lines:
+            if which == side and pattern.search(line) and phases.fullmatch(phase): used[side, reason] += 1; return False
         return True
 
     def name(line):
@@ -222,8 +222,8 @@ def main():
     show = int(options['--show'])
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
-        theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line)]
-        lines = [hosted(line) for line in lines if keep('rust', line)]
+        theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
+        lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]
         if phase in rules.mixed:
             there = {name(line) for line in lines if re.match('allocate|make', line)}

@@ -8,14 +8,14 @@ use mover::kernels::{Kernels, On};
 use mover::layers;
 use mover::memory::Write;
 use mover::model::{HIDDEN, LAYERS, PAGE};
-use mover::orders::{Asked, Branch, Sample};
+use mover::orders::{Asked, Branch, Cut, Sample};
 use mover::pack::Pack;
-use mover::pass::{Branched, Pass};
+use mover::pass::Pass;
 use mover::ring::{Meanwhile, Mixing, Ring, Sent};
 use mover::slots::Slots;
 use mover::weights::Weights;
-use mover::work::{Kind, Rows, Work};
-use std::collections::BTreeMap;
+use mover::work::{Copied, Kind, Rows, Work};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 use std::rc::Rc;
@@ -89,6 +89,8 @@ const ASKED: Asked = Asked {
 #[derive(Default)]
 struct Pages {
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
+    /// Pages that came back. The lowest one goes first.
+    free: BTreeSet<u32>,
     next: u32,
 }
 
@@ -97,19 +99,16 @@ impl Pages {
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
         let mut parts: Vec<Rows> = Vec::new();
         for &(slot, from, count) in rows {
-            let mut tokens: Vec<u32> = (from..from + count).map(|at| 1000 + at as u32 % 5000).collect();
-            let drafts = if kind == Kind::Decode { tokens.split_off(1) } else { Vec::new() };
+            let tokens: Vec<u32> = (from..from + count).map(|at| 1000 + at as u32 % 5000).collect();
             let same = self.tables.entry(slot).or_default().each_ref().map(|table| table.len() as u32);
-            parts.push(Rows { slot, from: from as u32, tokens, drafts, tables: Default::default(), same });
+            parts.push(Rows { slot, from: from as u32, tokens, drafts: Vec::new(), tables: Default::default(), same });
         }
         for source in 0..4 {
-            for &(slot, from, count) in rows.iter().rev() {
-                let entries = if source == 3 { from + count } else { (from + count).div_ceil(2) };
-                let table = &mut self.tables.get_mut(&slot).expect("it was made above")[source];
-                while table.len() < entries.div_ceil(PAGE) {
-                    table.push(self.next);
-                    self.next += 1;
-                }
+            // For prompts ds41-fast has the slots in a map. The last one comes first there, and those that were in it
+            // when it grew are in order again.
+            let grown = if kind == Kind::Decode { rows.len() } else if rows.len() > 13 { 13 } else { 0 };
+            for &(slot, from, count) in rows[grown..].iter().rev().chain(&rows[..grown]) {
+                self.reach(slot, source, entries(source, from + count));
             }
         }
         for part in &mut parts {
@@ -117,6 +116,56 @@ impl Pages {
         }
         Work { copies: Vec::new(), kind: kind as u32, from: 0, to: LAYERS as u32, parts }
     }
+
+    /// The same, where all but the first token of each slot are drafts.
+    fn drafts(&mut self, rows: &[(u32, usize, usize)]) -> Work {
+        let mut work = self.work(Kind::Decode, rows);
+        work.parts.iter_mut().for_each(|part| part.drafts = part.tokens.split_off(1));
+        work
+    }
+
+    fn reach(&mut self, slot: u32, source: usize, entries: usize) {
+        let table = &mut self.tables.entry(slot).or_default()[source];
+        while table.len() < entries.div_ceil(PAGE) {
+            table.push(self.free.pop_first().unwrap_or_else(|| {
+                self.next += 1;
+                self.next - 1
+            }));
+        }
+    }
+
+    /// Takes back the pages after a length. The tables on the GPU stay.
+    fn cut(&mut self, slot: u32, length: usize) {
+        for source in 0..4 {
+            let table = &mut self.tables.entry(slot).or_default()[source];
+            let gone = table.split_off(table.len().min(entries(source, length).div_ceil(PAGE)));
+            let held = |page: &u32| self.tables.values().flatten().flatten().any(|other| other == page);
+            let gone: Vec<u32> = gone.into_iter().filter(|page| !held(page)).collect();
+            self.free.extend(gone);
+        }
+    }
+
+    /// Gives branches the full pages of the slot that they come from, and a copy of the one that isn't.
+    fn branch(&mut self, slot: u32, base: usize, branches: &[Branch]) -> Vec<Copied> {
+        let mut copies = Vec::new();
+        for one in branches {
+            for source in 0..4 {
+                let full = entries(source, base) / PAGE;
+                let from = self.tables[&slot][source].clone();
+                self.tables.entry(one.slot).or_default()[source] = from[..full].to_vec();
+                self.reach(one.slot, source, entries(source, base + (one.depth + 1 + one.length) as usize));
+                if let (Some(&from), Some(&to)) = (from.get(full), self.tables[&one.slot][source].get(full)) {
+                    copies.push(Copied { from, to });
+                }
+            }
+        }
+        copies
+    }
+}
+
+/// How many entries of a source so many tokens have.
+fn entries(source: usize, tokens: usize) -> usize {
+    if source == 3 { tokens } else { tokens / 2 }
 }
 
 /// All that is ported of the layers for a few rows, and the norm in front of the head. `Layers::run` has them in this
@@ -271,45 +320,93 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
 
     let on = On { kernels: &kernels, stream: &stream, ring: &Told(recorder) };
     let mut pages = Pages::default();
-    for (slot, length) in [(0, 12), (1, 100), (2, 600), (3, 1000), (4, 1500)] {
-        recorder.phase(&format!("prefill_{length}"));
-        let work = pages.work(Kind::PromptEnd, &[(slot, 0, length)]);
-        slots.send(&stream, &work)?;
-        pass.send(&stream, &work, &[ASKED], None)?;
-        if length == 100 {
-            mix_layers(on, &weights, &mut streams, length)?;
-        }
-        pass.send_samples(&stream, &[(length as u32 - 1, ASKED.sample)])?;
-        stream.finish()?;
-    }
-    // These phases of `original.cu` aren't here, but they take pages.
-    for (slot, from, count) in
-        [(5, 0, 2000), (6, 0, 5000), (7, 0, 9000), (8, 0, 16384), (9, 0, 16384), (9, 16384, 16384), (9, 32768, 7232)]
+    // Of the longer prompts only what they do to their slots is here.
+    for (slot, length) in [(0, 12), (1, 100), (2, 600), (3, 1000), (4, 1500), (5, 2000), (6, 5000), (7, 9000),
+        (8, 16384), (9, 40000)]
     {
-        pages.work(Kind::Prompt, &[(slot, from, count)]);
+        recorder.phase(&format!("prefill_{length}"));
+        slots.reset(&stream, slot as usize)?;
+        for from in (0..length).step_by(16384) {
+            let count = (length - from).min(16384);
+            let work = pages.work(Kind::PromptEnd, &[(slot, from, count)]);
+            slots.send(&stream, &work)?;
+            if length <= 1500 {
+                pass.send(&stream, &work, &[ASKED], None)?;
+                if length == 100 {
+                    mix_layers(on, &weights, &mut streams, length)?;
+                }
+                pass.send_samples(&stream, &[(length as u32 - 1, ASKED.sample)])?;
+            }
+            stream.finish()?;
+        }
     }
     recorder.phase("prefill_3x300");
+    (10..13).try_for_each(|slot| slots.reset(&stream, slot))?;
     let work = pages.work(Kind::PromptEnd, &[(10, 0, 300), (11, 0, 300), (12, 0, 300)]);
     slots.send(&stream, &work)?;
     pass.send(&stream, &work, &[ASKED; 3], None)?;
     pass.send_samples(&stream, &[(299, ASKED.sample); 3])?;
     stream.finish()?;
+    recorder.phase("prefill_24x64");
+    for slot in 10..34 {
+        slots.reset(&stream, slot)?;
+        pages.cut(slot as u32, 0);
+    }
+    let work = pages.work(Kind::PromptEnd, &(10..34).map(|slot| (slot, 0, 64)).collect::<Vec<_>>());
+    slots.send(&stream, &work)?;
+    stream.finish()?;
+    recorder.phase("prefill_sliced");
+    slots.reset(&stream, 9)?;
+    pages.cut(9, 0);
+    let mut work = pages.work(Kind::PromptEnd, &[(9, 0, 9000)]);
+    for (from, to) in [(0, 5), (5, 12), (12, 40)] {
+        (work.from, work.to) = (from, to);
+        slots.send(&stream, &work)?;
+        work.parts[0].same = work.parts[0].tables.each_ref().map(|table| table.len() as u32);
+        stream.finish()?;
+    }
 
-    let branches = vec![Branch { slot: 40, depth: 1, length: 1 }, Branch { slot: 41, depth: 2, length: 1 }];
-    let branched = Branched { slot: 9, base: 9058, branches };
-    for (name, rows) in [
-        ("decode_1", &[(0, 12, 1)][..]),
-        ("decode_4", &[(0, 13, 1), (1, 100, 1), (2, 600, 1), (3, 1000, 1)]),
-        ("verify_1", &[(9, 9000, 6)]),
-        ("verify_4", &[(0, 14, 6), (1, 101, 6), (2, 601, 6), (3, 1001, 6)]),
-        ("fork", &[(9, 9058, 6), (40, 9060, 1), (41, 9061, 1)]),
-    ] {
-        let count = rows.len();
-        recorder.phase(name);
-        let work = pages.work(Kind::Decode, rows);
-        pass.send(&stream, &work, &vec![ASKED; rows.len()], (name == "fork").then_some(&branched))?;
-        if name.starts_with("decode") {
-            mix_decode(on, &weights, &mut streams, count)?;
+    for again in ["", "_again"] {
+        for (name, kept, rows) in [
+            ("decode_1", 1, &[(0, 1)][..]),
+            ("decode_4", 1, &[(0, 1), (1, 1), (2, 1), (3, 1)]),
+            ("verify_1", 3, &[(9, 6)]),
+            ("verify_4", 6, &[(0, 6), (1, 6), (2, 6), (3, 6)]),
+            ("verify_1_deep", 8, &[(9, 8)]),
+        ] {
+            recorder.phase(&format!("{name}{again}"));
+            let rows: Vec<_> = rows.iter().map(|&(slot, count)| (slot, slots.length(slot as usize) as usize, count)).collect();
+            let work = pages.drafts(&rows);
+            slots.save(on, &work)?;
+            slots.send(&stream, &work)?;
+            if again.is_empty() && !name.ends_with("deep") {
+                pass.send(&stream, &work, &vec![ASKED; rows.len()], None)?;
+            }
+            if name.starts_with("decode") {
+                if again.is_empty() {
+                    mix_decode(on, &weights, &mut streams, rows.len())?;
+                }
+                stream.finish()?;
+                continue;
+            }
+            stream.record(&out)?;
+            device.reach(&out)?;
+            for (slot, from, _) in rows {
+                let length = from + kept;
+                slots.cut(on, &Cut { slot, length: length as u32, rows: kept as u32 })?;
+                pages.cut(slot, length);
+            }
+        }
+    }
+    let wide = [2, 3, 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192];
+    let wide = wide.map(|count| (format!("decode_{count}_rows"), count));
+    let more = ["greedy", "logits", "grammar"].map(|name| (format!("decode_{name}"), 6));
+    for (name, count) in wide.into_iter().chain(more) {
+        recorder.phase(&name);
+        let of = |slot: usize| (slot as u32, slots.length(slot) as usize, (count - slot * 6).min(6));
+        let work = pages.work(Kind::Decode, &(0..count.div_ceil(6)).map(of).collect::<Vec<_>>());
+        slots.send(&stream, &work)?;
+        if count > 64 || name == "decode_grammar" {
             stream.finish()?;
         } else {
             stream.record(&out)?;
@@ -317,10 +414,49 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         }
     }
 
+    recorder.phase("fork");
+    let base = slots.length(9);
+    let branches = vec![Branch { slot: 40, depth: 1, length: 1 }, Branch { slot: 41, depth: 2, length: 1 }];
+    let copies = pages.branch(9, base as usize, &branches);
+    let at = base as usize;
+    let mut work = pages.drafts(&[(9, at, 6), (40, at + 2, 1), (41, at + 3, 1)]);
+    work.copies = copies;
+    for part in &mut work.parts[1..] {
+        part.same = [0; 4];
+    }
+    slots.save(on, &work)?;
+    slots.split(&stream, 9, base, branches)?;
+    slots.send(&stream, &work)?;
+    pass.send(&stream, &work, &[ASKED; 3], slots.branched.as_ref())?;
+    stream.record(&out)?;
+    device.reach(&out)?;
+    slots.join(on, 9, Some(40), 1)?;
+    for (slot, length) in [(9, at + 3), (40, 0), (41, 0)] {
+        pages.cut(slot, length);
+    }
+
     recorder.phase("checkpoint");
-    slots.keep(&stream, 9, 100, 1)?;
+    slots.keep(&stream, 9, base + 3, 1)?;
     recorder.phase("restore");
-    slots.restore(&stream, 9, 100, 1)?;
+    slots.restore(&stream, 9, base + 3, 1)?;
+
+    // A request that shares 4,096 tokens with slot 9. Its pages come with its first pass.
+    recorder.phase("resume");
+    slots.reset(&stream, 8)?;
+    pages.cut(8, 0);
+    for source in 0..4 {
+        let shared = entries(source, 4096) / PAGE;
+        pages.tables.get_mut(&8).expect("it has run")[source] = pages.tables[&9][source][..shared].to_vec();
+    }
+    slots.replay(&stream, 8, 4096 - 256, 4096)?;
+    let mut work = pages.work(Kind::PromptEnd, &[(8, 4096 - 256, 256 + 40)]);
+    work.parts[0].same = [0; 4];
+    slots.send(&stream, &work)?;
+    for source in 0..4 {
+        slots.hide(&stream, source)?;
+        slots.show(&stream, source)?;
+    }
+    stream.finish()?;
     recorder.phase("end");
     stream.finish()
 }
