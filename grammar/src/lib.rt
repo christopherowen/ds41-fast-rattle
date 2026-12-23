@@ -1,0 +1,6 @@
+//! What a model may write when its answer has to follow a JSON schema.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod chars;

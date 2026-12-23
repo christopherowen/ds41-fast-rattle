@@ -1,0 +1,194 @@
+//! The characters of a JSON text, byte by byte.
+
+ghost { from Rattle.grammar.specs use escaped, hex_digit, lead, step_char, step_hex, utf8 };
+
+/// How far a character has been read.
+#[derive(Clone, Copy)]
+pub enum Char {
+    /// Between two characters.
+    Between,
+    /// Inside of a character that stands for itself: the bytes that are left, and between which numbers the next one is.
+    Raw { left: u8, low: u8, high: u8 },
+    /// After a backslash.
+    Escape,
+    /// After `\u`: the digits that are left, and the number so far.
+    Hex { left: u8, value: u32 },
+    /// After the first half of a pair.
+    Pair { high: u32 },
+    /// After the first half of a pair and a backslash.
+    PairEscape { high: u32 },
+    /// After the first half of a pair and `\u`.
+    PairHex { high: u32, left: u8, value: u32 },
+}
+
+/// What a byte adds to the text that is meant.
+#[derive(Clone, Copy)]
+pub enum Means {
+    Nothing,
+    Byte(u8),
+    /// A character by its number, which was escaped.
+    Scalar(u32),
+}
+
+#[derive(Clone, Copy)]
+pub struct Read {
+    pub next: Char,
+    pub means: Means,
+}
+
+#[derive(Clone, Copy)]
+pub struct Lead {
+    pub left: u8,
+    pub low: u8,
+    pub high: u8,
+}
+
+/// `step_str_byte`: reads a byte of a text. Nothing if no character goes on like this. The quote at the end is no part of one.
+#[total]
+pub fn step_char(at: Char, byte: u8) -> Option<Read>
+    ensures { result ≡ step_char at byte }
+{
+    match at {
+        Char::Between => {
+            if byte == b'\\' {
+                return Some(Read { next: Char::Escape, means: Means::Nothing });
+            }
+            let Some(lead) = lead(byte) else { return None };
+            let next = if lead.left == 0 {
+                Char::Between
+            } else {
+                Char::Raw { left: lead.left, low: lead.low, high: lead.high }
+            };
+            Some(Read { next, means: Means::Byte(byte) })
+        }
+        Char::Raw { left, low, high } => {
+            if byte < low || byte > high {
+                return None;
+            }
+            let next = if left <= 1 { Char::Between } else { Char::Raw { left: left - 1, low: 128, high: 191 } };
+            Some(Read { next, means: Means::Byte(byte) })
+        }
+        Char::Escape => {
+            if byte == b'u' {
+                return Some(Read { next: Char::Hex { left: 4, value: 0 }, means: Means::Nothing });
+            }
+            let Some(means) = escaped(byte) else { return None };
+            Some(Read { next: Char::Between, means: Means::Byte(means) })
+        }
+        Char::Hex { left, value } => {
+            let Some(value) = step_hex(value, byte) else { return None };
+            if left > 1 {
+                // The second half of a pair can't come first.
+                if left == 3 && value / 4 == 55 {
+                    return None;
+                }
+                return Some(Read { next: Char::Hex { left: left - 1, value }, means: Means::Nothing });
+            }
+            if value / 1024 == 54 {
+                return Some(Read { next: Char::Pair { high: value }, means: Means::Nothing });
+            }
+            if value / 1024 == 55 {
+                return None;
+            }
+            Some(Read { next: Char::Between, means: Means::Scalar(value) })
+        }
+        Char::Pair { high } => {
+            if byte != b'\\' {
+                return None;
+            }
+            Some(Read { next: Char::PairEscape { high }, means: Means::Nothing })
+        }
+        Char::PairEscape { high } => {
+            if byte != b'u' {
+                return None;
+            }
+            Some(Read { next: Char::PairHex { high, left: 4, value: 0 }, means: Means::Nothing })
+        }
+        Char::PairHex { high, left, value } => {
+            let Some(value) = step_hex(value, byte) else { return None };
+            if left > 1 {
+                if (left == 4 && value != 13) || (left == 3 && value / 4 != 55) {
+                    return None;
+                }
+                return Some(Read { next: Char::PairHex { high, left: left - 1, value }, means: Means::Nothing });
+            }
+            if value / 1024 != 55 {
+                return None;
+            }
+            let scalar = 65_536 + high % 1024 * 1024 + value % 1024;
+            Some(Read { next: Char::Between, means: Means::Scalar(scalar) })
+        }
+    }
+}
+
+/// How many bytes come after the first one of a character that stands for itself, and between which numbers the second one
+/// is: the table of RFC 3629.
+#[total]
+fn lead(byte: u8) -> Option<Lead>
+    ensures { result ≡ lead byte }
+{
+    if byte < 32 || byte == b'"' || byte == b'\\' {
+        None
+    } else if byte < 128 {
+        Some(Lead { left: 0, low: 0, high: 0 })
+    } else if byte < 194 {
+        None
+    } else if byte < 224 {
+        Some(Lead { left: 1, low: 128, high: 191 })
+    } else if byte == 224 {
+        Some(Lead { left: 2, low: 160, high: 191 })
+    } else if byte == 237 {
+        Some(Lead { left: 2, low: 128, high: 159 })
+    } else if byte < 240 {
+        Some(Lead { left: 2, low: 128, high: 191 })
+    } else if byte == 240 {
+        Some(Lead { left: 3, low: 144, high: 191 })
+    } else if byte < 244 {
+        Some(Lead { left: 3, low: 128, high: 191 })
+    } else if byte == 244 {
+        Some(Lead { left: 3, low: 128, high: 143 })
+    } else {
+        None
+    }
+}
+
+/// What a letter after a backslash means, other than `u`.
+#[total]
+fn escaped(byte: u8) -> Option<u8>
+    ensures { result ≡ escaped byte }
+{
+    match byte {
+        b'"' | b'\\' | b'/' => Some(byte),
+        b'b' => Some(8),
+        b'f' => Some(12),
+        b'n' => Some(10),
+        b'r' => Some(13),
+        b't' => Some(9),
+        _ => None,
+    }
+}
+
+#[total]
+fn step_hex(value: u32, byte: u8) -> Option<u32>
+    ensures { result ≡ step_hex value byte }
+{
+    let Some(digit) = hex_digit(byte) else { return None };
+    // Four digits at most are read, so nothing is lost.
+    Some(value % 4096 * 16 + digit)
+}
+
+#[total]
+fn hex_digit(byte: u8) -> Option<u32>
+    ensures { result ≡ hex_digit byte }
+    ensures small { (digit : _) → result ≡ Some digit → digit < 16 }
+{
+    if b'0' <= byte && byte <= b'9' {
+        Some((byte - b'0') as u32)
+    } else if b'a' <= byte && byte <= b'f' {
+        Some((byte - b'a') as u32 + 10)
+    } else if b'A' <= byte && byte <= b'F' {
+        Some((byte - b'A') as u32 + 10)
+    } else {
+        None
+    }
+}
