@@ -1,0 +1,132 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.store.crate.given use
+    impl-Store-make_room-given, impl-Store-new-given, impl-Store-offers-given, kept-covered-given, kept-joined-given,
+    kept-limited-given, kept-oldest-given, kept-parts_within-given, kept-rows_between-given, kept-window_of-given,
+    layout-most_rows-given, layout-planned-given, room-free_place-given, room-in_the_way-given, room-in_the_way_of_slot-given
+from Rattle.store.crate.proofs.Planning use Counted, IsMost
+from Rattle.store.crate.proofs.Rooms use OldestSo, Quits, used
+from Rattle.store.specs use
+    Each, Evicted, Free, Runs, covered, nothing, offers, offers_of, parts_within, placed, windows_upto
+from Rattle.store.specs.Room use Apart, IsBlock, IsFree
+from Rattle.store.types use Block, Kept, Part, Placed
+from RattleGenerated.Prelude use Some, length, max, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop, get_elem?, take
+
+abbrev pub kept-covered {𝓁} : kept-covered-given {𝓁, _}
+kept-covered = record {
+  loop-index = λ now.
+      (now.index ≤ length now.parts.now) × (now.from ≡ covered (drop now.index now.parts.now) now.args.at);
+  loop-index-measure = λ now. now.index;
+}
+
+abbrev pub kept-rows_between {𝓁} : kept-rows_between-given {𝓁, _}
+kept-rows_between = record {
+  loop-index = λ now.
+      (now.index ≤ length now.parts.now)
+      × (now.at ≡ max now.from (covered (drop now.index now.parts.now) now.args.to))
+      × Runs now.parts.now now.at now.args.to now.rows;
+  loop-index-measure = λ now. now.index;
+}
+
+abbrev pub kept-parts_within {𝓁} : kept-parts_within-given {𝓁, _}
+kept-parts_within = record {
+  loop-index = λ now.
+      now.found ++ parts_within (drop now.index now.parts.now) now.args.from now.args.to
+      ≡ parts_within now.parts.now now.args.from now.args.to;
+  loop-index-measure = λ now. length now.parts - now.index;
+}
+
+abbrev pub kept-limited {𝓁} : kept-limited-given {𝓁, _}
+kept-limited = record {
+  loop-index = λ now.
+      now.windows ++ windows_upto (drop now.index now.kept.now.windows) now.args.length
+      ≡ windows_upto now.kept.now.windows now.args.length;
+  loop-index-measure = λ now. length now.kept.windows - now.index;
+}
+
+abbrev pub kept-joined {𝓁} : kept-joined-given {𝓁, _}
+kept-joined = record {
+  loop-index = λ now.
+      now.windows ++ placed now.new.now.piece.block (drop now.index now.new.now.windows)
+      ≡ placed now.new.now.piece.block now.new.now.windows;
+  loop-index-measure = λ now. length now.new.windows - now.index;
+  loop-index-2 = λ now.
+      (now.windows ≡ placed now.new.now.piece.block now.new.now.windows ++ take now.index now.kept.now.windows)
+      × ((i : ℕ) (it : Placed) → i < now.index → get_elem? now.kept.now.windows i ≡ Some it
+          → now.new.now.piece.layout.end ≤ it.window.at + 2176)
+      × (0 < now.index → length now.windows ≤ 8);
+  loop-index-2-measure = λ now. length now.kept.windows - now.index;
+}
+
+abbrev pub kept-window_of {𝓁} : kept-window_of-given {𝓁, _}
+kept-window_of = record {
+  loop-index = λ now.
+      (i : ℕ) (it : Placed) → i < now.index → get_elem? now.windows.now i ≡ Some it → it.window.at ≡ now.args.at → ⊥;
+  loop-index-measure = λ now. length now.windows - now.index;
+}
+
+abbrev pub kept-oldest {𝓁} : kept-oldest-given {𝓁, _}
+kept-oldest = record {
+  loop-index = λ now. OldestSo now.args.but now.slots.now now.index now.found;
+  loop-index-measure = λ now. length now.slots - now.index;
+}
+
+abbrev pub room-in_the_way_of_slot {𝓁} : room-in_the_way_of_slot-given {𝓁, _}
+room-in_the_way_of_slot = record {
+  loop-index = λ now.
+      (i : ℕ) (it : Part) → i < now.index → get_elem? now.kept.now.parts i ≡ Some it → Apart now.block.now it.piece.block;
+  loop-index-measure = λ now. length now.kept.parts - now.index;
+  loop-index-2 = λ now.
+      ((i : ℕ) (it : Part) → get_elem? now.kept.now.parts i ≡ Some it → Apart now.block.now it.piece.block)
+      × ((i : ℕ) (it : Placed) → i < now.index → get_elem? now.kept.now.windows i ≡ Some it → Apart now.block.now it.block);
+  loop-index-2-measure = λ now. length now.kept.windows - now.index;
+}
+
+abbrev pub room-in_the_way {𝓁} : room-in_the_way-given {𝓁, _}
+room-in_the_way = record {
+  loop-index = λ now.
+      (i : ℕ) (it : Kept) → i < now.index → get_elem? now.slots.now i ≡ Some it → Quits now.block.now it;
+  loop-index-measure = λ now. length now.slots - now.index;
+}
+
+abbrev pub room-free_place {𝓁} : room-free_place-given {𝓁, _}
+room-free_place = record {
+  loop-at = λ now. (lower : ℕ) → lower < now.at → IsFree now.args.room now.args.size (IsBlock now.slots.now) lower → ⊥;
+  loop-at-measure = λ now. now.room + 1 - now.at;
+}
+
+abbrev pub layout-most_rows {𝓁} : layout-most_rows-given {𝓁, _}
+layout-most_rows = record {
+  loop-rank = λ now. (now.rank ≤ 4) × IsMost now.layout.now now.rank now.most;
+  loop-rank-measure = λ now. 4 - now.rank;
+}
+
+abbrev pub layout-planned {𝓁} : layout-planned-given {𝓁, _}
+layout-planned = record {
+  loop-index = λ now. Counted now.chunk.now now.args.valid_from now.all now.index now.windows now.counts now.most;
+  loop-index-measure = λ now. length now.all - now.index;
+}
+
+abbrev pub impl-Store-new {𝓁} : impl-Store-new-given {𝓁, _}
+impl-Store-new = record {
+  loop-left = λ now. (length now.kept + now.left ≡ now.args.slots) × Each (λ it. it ≡ nothing) now.kept;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Store-offers {𝓁} : impl-Store-offers-given {𝓁, _}
+impl-Store-offers = record {
+  loop-index = λ now.
+      now.found ++ offers_of now.kept.now.parts (drop now.index now.kept.now.windows) ≡ offers now.kept.now;
+  loop-index-measure = λ now. length now.kept.windows - now.index;
+}
+
+abbrev pub impl-Store-make_room {𝓁} : impl-Store-make_room-given {𝓁, _}
+impl-Store-make_room = record {
+  loop-self = λ now.
+      let before = now.args.self.old in
+      Free before.room before.writing now.self.old.kept × (length now.self.old.kept ≡ length before.kept)
+      × (get_elem? now.self.old.kept now.slot ≡ get_elem? before.kept now.slot)
+      × Evicted now.slot before.room now.size before.kept now.self.old.kept;
+  loop-self-measure = λ now. used now.self.kept;
+}

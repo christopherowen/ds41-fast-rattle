@@ -1,0 +1,81 @@
+-- Reading a list that was cut, extended or changed.
+
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.store.specs use Each
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, take, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub either : {A : Type 0} (front back : List A) (i : ℕ) (it : A) → get_elem? (front ++ back) i ≡ Some it
+    → ((j : ℕ) × (get_elem? front j ≡ Some it)) ⊎ ((j : ℕ) × (get_elem? back j ≡ Some it))
+either [] back i it at = inr (i, at)
+either (_ ∷ _) back zero it at = inl (0, at)
+either (_ ∷ front) back (suc i) it at = elim (either front back i it at) [
+  | inl (j, there) ↦ inl (suc j, there)
+  | inr there ↦ inr there
+]
+
+pub in_front : {A : Type 0} (list : List A) (count i : ℕ) (it : A) → get_elem? (take count list) i ≡ Some it
+    → (i < count) × (get_elem? list i ≡ Some it)
+in_front [] zero i it at = absurd (grind only at)
+in_front [] (suc _) i it at = absurd (grind only at)
+in_front (_ ∷ _) zero i it at = absurd (grind only at)
+in_front (_ ∷ _) (suc count) zero it at = (omega, at)
+in_front (_ ∷ rest) (suc count) (suc i) it at =
+    let (below, there) = in_front rest count i it at in (omega only below, there)
+
+pub alone : {A : Type 0} (one : A) (i : ℕ) (it : A) → get_elem? [ one ] i ≡ Some it → it ≡ one
+alone one zero it at = grind only at
+alone one (suc i) it at = absurd (grind only at)
+
+pub each-nil : {A : Type 0} {P : A → Type 0} → Each P []
+each-nil i it at = absurd (grind only at)
+
+pub each-append : {A : Type 0} {P : A → Type 0} (front back : List A) → Each P front → Each P back → Each P (front ++ back)
+each-append front back first second i it at = elim (either front back i it at) [
+  | inl (j, there) ↦ first j it there
+  | inr (j, there) ↦ second j it there
+]
+
+pub each-one : {A : Type 0} {P : A → Type 0} (one : A) → P one → Each P [ one ]
+each-one {P = P} one holds i it at = subst P (sym (alone one i it at)) holds
+
+pub each-take : {A : Type 0} {P : A → Type 0} (list : List A) (count : ℕ) → Each P list → Each P (take count list)
+each-take list count all i it at = all i it (in_front list count i it at).1
+
+pub each-tail : {A : Type 0} {P : A → Type 0} (one : A) (rest : List A) → Each P (one ∷ rest) → Each P rest
+each-tail one rest all i it at = all (suc i) it at
+
+-- What holds before the item at `index`, and for it, holds before the next one.
+pub one_more : {A : Type 0} (P : ℕ → A → Type 0) (list : List A) (index : ℕ) (item : A) → get_elem? list index ≡ Some item
+    → ((i : ℕ) (it : A) → i < index → get_elem? list i ≡ Some it → P i it) → P index item
+    → (i : ℕ) (it : A) → i < index + 1 → get_elem? list i ≡ Some it → P i it
+one_more P list index item here before new i it below at = elim (same_or_not i index) [
+  | inl same ↦
+      let found = subst (λ i. get_elem? list i ≡ Some it) same at in
+      subst (λ i. P i it) (sym same) (subst (P index) (grind only (here, found)) new)
+  | inr other ↦ before i it (omega only (below, other)) at
+]
+
+pub last_or_not : {A : Type 0} (list : List A) (last : A) (i : ℕ) (it : A) → get_elem? (list ++ [ last ]) i ≡ Some it
+    → ((i < length list) × (get_elem? list i ≡ Some it)) ⊎ ((i ≡ length list) × (it ≡ last))
+last_or_not [] last zero it at = inr (refl, grind only at)
+last_or_not [] last (suc i) it at = absurd (grind only at)
+last_or_not (_ ∷ _) last zero it at = inl (omega, at)
+last_or_not (_ ∷ rest) last (suc i) it at = elim (last_or_not rest last i it at) [
+  | inl (below, there) ↦ inl (omega only below, there)
+  | inr (last, same) ↦ inr (ap suc last, same)
+]
+
+pub in_longer : {A : Type 0} (list : List A) (last : A) (i : ℕ) (it : A) → get_elem? list i ≡ Some it
+    → get_elem? (list ++ [ last ]) i ≡ Some it
+in_longer [] last i it at = absurd (grind only at)
+in_longer (_ ∷ _) last zero it at = at
+in_longer (_ ∷ rest) last (suc i) it at = in_longer rest last i it at
+
+pub at_end : {A : Type 0} (list : List A) (last : A) → get_elem? (list ++ [ last ]) (length list) ≡ Some last
+at_end [] last = refl
+at_end (_ ∷ rest) last = at_end rest last

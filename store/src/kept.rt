@@ -1,0 +1,154 @@
+//! The checkpoints of one slot.
+
+ghost {
+    from Rattle.store.specs use Joined, Oldest, Runs, covered, limited, nothing, parts_within, windows_upto
+};
+ghost { from native.List use get_elem?, length };
+
+use crate::layout::{larger, needed_from, smaller};
+use crate::{Kept, Part, Placed, Writing};
+use std::vec::Vec;
+
+#[total]
+pub(crate) fn nothing() -> Kept
+    ensures { result ≡ nothing }
+{
+    Kept { parts: Vec::new(), windows: Vec::new(), used_at: 0 }
+}
+
+/// Those of the first `length` tokens.
+#[total]
+pub(crate) fn limited(kept: &Kept, length: u32) -> Kept
+    ensures { result ≡ limited kept.now length }
+{
+    let mut windows = Vec::new();
+    let mut index = 0;
+    while index < kept.windows.len() {
+        let placed = kept.windows[index];
+        if placed.window.at <= length {
+            windows.push(placed);
+        }
+        index += 1;
+    }
+    Kept { parts: parts_within(&kept.parts, 0, length), windows, used_at: kept.used_at }
+}
+
+/// The rows from `from` to before `to`.
+#[total]
+fn parts_within(parts: &[Part], from: u32, to: u32) -> Vec<Part>
+    ensures { result ≡ parts_within parts.now from to }
+{
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < parts.len() {
+        let part = parts[index];
+        let (from, to) = (larger(part.from, from), smaller(part.to, to));
+        if from < to {
+            found.push(Part { piece: part.piece, from, to });
+        }
+        index += 1;
+    }
+    found
+}
+
+/// What a slot has with its new chunk: at most 8 boundaries, all among its last 2176 tokens, and only the rows that a
+/// prompt needs that goes on at one of them. Without any it keeps 4717 rows. A later boundary needs fewer of them.
+#[total]
+pub(crate) fn joined(kept: &Kept, new: &Writing, used_at: u64) -> Kept
+    ensures { Joined kept.now new.now used_at result }
+{
+    let end = new.piece.layout.end;
+    let mut windows = Vec::new();
+    let mut index = 0;
+    while index < new.windows.len() {
+        windows.push(Placed { window: new.windows[index], block: new.piece.block });
+        index += 1;
+    }
+    let mut index = 0;
+    while index < kept.windows.len() && windows.len() < 8 && kept.windows[index].window.at as u64 + 2176 >= end as u64 {
+        windows.push(kept.windows[index]);
+        index += 1;
+    }
+
+    let least = if windows.len() > 0 { windows[windows.len() - 1].window.at } else { end.saturating_sub(2177) };
+    let from = needed_from(least);
+    let mut parts = parts_within(&kept.parts, from, end);
+    parts.push(Part { piece: new.piece, from: larger(new.piece.layout.from, from), to: end });
+    Kept { parts, windows, used_at }
+}
+
+/// The first row from which on all rows before `at` are there.
+#[total]
+pub(crate) fn covered(parts: &[Part], at: u32) -> u32
+    ensures { result ≡ covered parts.now at }
+{
+    let mut from = at;
+    let mut index = parts.len();
+    while index > 0 {
+        index -= 1;
+        let part = parts[index];
+        if part.from < from && from <= part.to {
+            from = part.from;
+        }
+    }
+    from
+}
+
+#[total]
+pub(crate) fn window_of(windows: &[Placed], at: u32) -> Option<&Placed>
+    ensures some { (it : _) → result ≡ Some it → (it.now.window.at ≡ at) × ((index : _) × (get_elem? windows.now index ≡ Some it.now)) }
+    ensures none { result ≡ None → (index : _) (it : _) → get_elem? windows.now index ≡ Some it → it.window.at ≡ at → ⊥ }
+{
+    let mut index = 0;
+    while index < windows.len() {
+        if windows[index].window.at == at {
+            return Some(&windows[index]);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The rows from `from` to before `to`, the last ones first, each of them once.
+#[total]
+pub(crate) fn rows_between(parts: &[Part], from: u32, to: u32) -> Option<Vec<Part>>
+    requires order { from ≤ to }
+    ensures some { (rows : _) → result ≡ Some rows → Runs parts.now from to rows }
+    ensures none { result ≡ None → from < covered parts.now to }
+{
+    let mut rows = Vec::new();
+    let mut at = to;
+    let mut index = parts.len();
+    while index > 0 {
+        index -= 1;
+        let part = parts[index];
+        if from < at && part.from < at && at <= part.to {
+            let start = larger(part.from, from);
+            rows.push(Part { piece: part.piece, from: start, to: at });
+            at = start;
+        }
+    }
+    if at == from { Some(rows) } else { None }
+}
+
+/// The slot that was not used for longest. Slots that have nothing don't count, nor does the slot `but`.
+#[total]
+pub(crate) fn oldest(slots: &[Kept], but: usize) -> Option<usize>
+    ensures { Oldest but slots.now result }
+{
+    let mut found = None;
+    let mut index = 0;
+    while index < slots.len() {
+        let slot = &slots[index];
+        let has_some = slot.parts.len() > 0 || slot.windows.len() > 0;
+        let is_older = match found {
+            Some(other) => slot.used_at < slots[other].used_at,
+            None => true,
+        };
+        if index != but && has_some && is_older {
+            found = Some(index);
+        }
+        index += 1;
+    }
+    found
+}

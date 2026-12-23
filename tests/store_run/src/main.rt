@@ -1,0 +1,185 @@
+//! Works a store of Layer-20 checkpoints, for a comparison with the C++.
+//!
+//! Its numbers have four bytes, the lowest first, or eight where that is said. The input has eight for each operation:
+//! which one, and `a` to `g`.
+//!
+//! - 0: a new store for `a` slots, in a buffer of `b` times 4096 bytes, with boundaries in steps of `c`.
+//! - 1: slot `a` begins a chunk from `b` to `d` of a prompt of `f` tokens, with the second half from `c` on. `e` is 1 if
+//!   the ranks split it. Rows before `g` are not to be kept.
+//! - 2: the chunk is done.
+//! - 3: slot `a` starts over.
+//! - 4: slot `a` goes back to `b` tokens.
+//! - 5: slot `a` takes over `c` tokens of slot `b`.
+//! - 6: slot `a` was used.
+//! - 7: the boundaries of slot `a`.
+//! - 8: what a prompt reads that goes on at the boundary `b` of slot `a`, with the rows from `c` on.
+//!
+//! The answer to 1 is 0, or 1 and what is written: the block, its shares, and then its windows. To 7 it is the
+//! boundaries with the first row that each of them has. To 8 it is 0, or 1 and the window, and then the rows with their
+//! shares. Before a list comes its length, in eight bytes. There is no answer to the others. If a precondition doesn't hold, it is a 9.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.store.specs.Layout use Fits };
+
+use std::io;
+use std::vec::Vec;
+use store::layout::{share, streams_at, weights_at, window_at, Chunk};
+use store::{Piece, Placed, Store};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut slots: usize = 0;
+    let mut store = Store::new(slots, 0, 128);
+    let mut rest = input.as_slice();
+    while rest.len() >= 32 {
+        let (now, later) = rest.split_at(32);
+        rest = later;
+        let kind = word(now, 0);
+        let slot = word(now, 1) as usize;
+        let (b, c, d) = (word(now, 2), word(now, 3), word(now, 4));
+        let (e, f, g) = (word(now, 5), word(now, 6), word(now, 7));
+        if kind == 0 && c >= 128 && c % 128 == 0 {
+            slots = slot;
+            store = Store::new(slots, b, c);
+        } else if kind == 2 {
+            store.publish();
+        } else if slot >= slots {
+            put(&mut output, 9);
+        } else if kind == 1 && b <= c && c <= d && d <= f && f < 2147483648 && g < 2147483648 {
+            if store.begin(slot, &Chunk { start: b, middle: c, end: d, is_split: e == 1 }, f, g) {
+                put(&mut output, 1);
+                put_writing(&mut output, &store);
+            } else {
+                put(&mut output, 0);
+            }
+        } else if kind == 3 {
+            store.drop(slot);
+        } else if kind == 4 {
+            store.cut(slot, b);
+        } else if kind == 5 && (b as usize) < slots {
+            store.inherit(slot, b as usize, c);
+        } else if kind == 6 {
+            store.touch(slot);
+        } else if kind == 7 {
+            let found = store.offers(slot);
+            put_wide(&mut output, found.len() as u64);
+            let mut at = 0;
+            while at < found.len() {
+                put(&mut output, found[at].at);
+                put(&mut output, found[at].kept_from);
+                at += 1;
+            }
+        } else if kind == 8 && c <= b {
+            match store.look(slot, b, c) {
+                Some(reading) => {
+                    put(&mut output, 1);
+                    put_window(&mut output, reading.window);
+                    put_wide(&mut output, reading.rows.len() as u64);
+                    let mut at = 0;
+                    while at < reading.rows.len() {
+                        let part = reading.rows[at];
+                        put(&mut output, part.piece.block.at);
+                        put(&mut output, part.from);
+                        put(&mut output, part.to);
+                        put_shares(&mut output, &part.piece, part.from, part.to);
+                        at += 1;
+                    }
+                }
+                None => put(&mut output, 0),
+            }
+        } else {
+            put(&mut output, 9);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn put_writing(output: &mut Vec<u8>, store: &Store) {
+    let Some(it) = store.writing() else {
+        return;
+    };
+    put(output, it.piece.block.at);
+    put(output, it.piece.block.size);
+    put(output, it.piece.layout.from);
+    put_shares(output, &it.piece, it.piece.layout.from, it.piece.layout.end);
+    put_wide(output, it.windows.len() as u64);
+    let mut at = 0;
+    while at < it.windows.len() {
+        put_window(output, &Placed { window: it.windows[at], block: it.piece.block });
+        at += 1;
+    }
+}
+
+fn put_window(output: &mut Vec<u8>, placed: &Placed) {
+    put(output, placed.window.at);
+    put(output, placed.window.owner);
+    put_wide(output, window_at(placed));
+}
+
+/// For each half and rank the count of rows. If it has any, then the first row and where it is come next.
+fn put_shares(output: &mut Vec<u8>, piece: &Piece, from: u32, to: u32) {
+    let layout = piece.layout;
+    if layout.start > layout.middle || layout.middle > layout.end || layout.end >= 2147483648 || from > to || to >= 2147483648 {
+        put(output, 9);
+        return;
+    }
+    let mut index = 0;
+    while index < 8 {
+        let it = share(&layout, index >= 4, index % 4, from, to);
+        if it.rows.from < it.rows.to {
+            put(output, it.rows.to - it.rows.from);
+            put(output, it.rows.from);
+            put_wide(output, streams_at(piece, it.place));
+            put_wide(output, weights_at(piece, it.place));
+        } else {
+            put(output, 0);
+        }
+        index += 1;
+    }
+}
+
+fn word(bytes: &[u8], index: usize) -> u32
+    requires { (index < 8) × (length bytes.now ≡ 32) }
+{
+    let at = 4 * index;
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+fn put_wide(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

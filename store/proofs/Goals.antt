@@ -1,0 +1,435 @@
+-- The goals of the functions on one slot's lists.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.store.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, is_nil, take_next
+from Rattle.store.crate.proofs.Lists use each-append, each-one, one_more
+from Rattle.store.crate.proofs.Rooms use OldestSo, free-less, lost-more, none-is, oldest-all, only-own, own-of-uses, past, some-is, used, used-less,
+    uses-of-own
+from Rattle.store.crate.proofs.Planning use counted-next, counted-none, counted-same, few-windows, most-next, shared
+from Rattle.store.crate.proofs.Steps use
+    covered-in, covered-less, covered-out, done, item, last-is, offers-next, part-in, part-out, placed-next, runs-next,
+    slot-is, window-in, window-out
+from Rattle.store.specs use Oldest, Runs, covered, last_at, nothing, offers, offers_of, parts_within, placed, windows_upto
+from Rattle.store.specs.Layout use Fits, HasAll, Planned
+from Rattle.store.specs.Room use Apart, Blocker, InRoom, IsBlock, IsFree, Lowest, Uses
+from Rattle.store.types use Kept, Part, Placed, Store, layout-Layout as Layout, layout-Window as Window
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, false, leb, length, ltb, max, min, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length-append, length-set, set, take
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub kept-parts_within-loop-index-preserved : goal.kept-parts_within-loop-index-preserved-goal
+kept-parts_within-loop-index-preserved it =
+    let parts = it.args.parts.now in let one = it.element-parts.value in
+    let all = parts_within parts it.args.from it.args.to in
+    rw (it.index.is) (elim it.if-from-to.branch [
+      | inl way ↦ rw (way.found-is, way.push.ensures.value, it.larger.ensures.value, it.smaller.ensures.value)
+          (part-in parts it.loop-index.index it.args.from it.args.to one it.loop-index.found all it.element-parts.is
+            (omega only (way.if-from-to.is, it.larger.ensures.value, it.smaller.ensures.value)) it.loop-index.invariant)
+      | inr way ↦ rw way.found-is
+          (part-out parts it.loop-index.index it.args.from it.args.to one it.loop-index.found all it.element-parts.is
+            (omega only (way.if-from-to.is, it.larger.ensures.value, it.smaller.ensures.value)) it.loop-index.invariant)
+    ])
+
+pub kept-parts_within-returns : goal.kept-parts_within-returns-goal
+kept-parts_within-returns it =
+    done (λ list. parts_within list it.args.from it.args.to) it.args.parts.now it.loop-index.index it.loop-index.found _ refl
+      (omega only (it.loop-index-test.is, it.len.ensures.value)) it.loop-index.invariant
+
+pub kept-limited-loop-index-preserved : goal.kept-limited-loop-index-preserved-goal
+kept-limited-loop-index-preserved it =
+    let windows = it.args.kept.now.windows in
+    let here = item it.deref-placed.ensures.value it.element-value.is in
+    let all = windows_upto windows it.args.length in
+    rw (it.index.is) (elim it.if-at-length.branch [
+      | inl way ↦ rw (way.windows-is, way.push.ensures.value)
+          (window-in windows it.loop-index.index it.args.length it.element-value.value it.loop-index.windows all here
+            way.if-at-length.is it.loop-index.invariant)
+      | inr way ↦ rw way.windows-is
+          (window-out windows it.loop-index.index it.args.length it.element-value.value it.loop-index.windows all here
+            way.if-at-length.is it.loop-index.invariant)
+    ])
+
+pub kept-limited-returns : goal.kept-limited-returns-goal
+kept-limited-returns it =
+    let kept = it.args.kept.now in
+    let windows = done (λ list. windows_upto list it.args.length) kept.windows it.loop-index.index it.loop-index.windows _ refl
+          (omega only (it.loop-index-test.is, it.len.ensures.value)) it.loop-index.invariant in
+    let parts = it.parts_within.ensures.value ∙ ap (λ list. parts_within list 0 it.args.length) it.deref.ensures.value in
+    λ i. record { parts = parts i; windows = windows i; used_at = kept.used_at }
+
+pub kept-joined-loop-index-preserved : goal.kept-joined-loop-index-preserved-goal
+kept-joined-loop-index-preserved it =
+    let new = it.args.new.now in
+    rw (it.index.is, it.push.ensures.value)
+      (placed-next new.windows it.loop-index.index new.piece.block it.element-value.value it.loop-index.windows _
+        (item it.deref.ensures.value it.element-value.is) it.loop-index.invariant)
+
+pub kept-joined-loop-index-2-init : goal.kept-joined-loop-index-2-init-goal
+kept-joined-loop-index-2-init it =
+    let new = it.args.new.now in
+    let all = done (placed new.piece.block) new.windows it.loop-index.index it.loop-index.windows _ refl
+          (omega only (it.loop-index-test.is, it.len.ensures.value)) it.loop-index.invariant in
+    (all ∙ sym (append-nil _), λ i it below _. absurd (omega only below), λ some. absurd (omega only some))
+
+pub kept-joined-loop-index-2-preserved : goal.kept-joined-loop-index-2-preserved-goal
+kept-joined-loop-index-2-preserved it =
+    let (is, near, few) = it.loop-index-2.invariant in
+    let old = it.args.kept.now.windows in let index = it.loop-index-2.index in
+    let here = item it.deref-then-at-end.ensures.value it.element-value-2.is in
+    let same : it.element-value.value ≡ it.element-value-2.value =
+          grind only (item it.deref-then-len-lt8.ensures.value it.element-value.is, here) in
+    let end = it.args.new.now.piece.layout.end in
+    let first = placed it.args.new.now.piece.block it.args.new.now.windows in
+    rw (it.index.is, it.push-then-at-end.ensures.value)
+      ( ap (λ list. list ++ [ it.element-value-2.value ]) is ∙ append_assoc first (take index old) [ it.element-value-2.value ]
+          ∙ ap (λ list. first ++ list) (sym (take_next old index here))
+      , one_more (λ _ placed. end ≤ placed.window.at + 2176) old index it.element-value-2.value here near
+          (subst (λ placed. end ≤ placed.window.at + 2176) same it.if-at-end.is)
+      , λ _. omega only (length-append it.loop-index-2.windows [ it.element-value-2.value ], it.if-len-lt8.is, it.len-then-index-len.ensures.value)
+      )
+
+pub kept-joined-returns : goal.kept-joined-returns-goal
+kept-joined-returns it =
+    let (is, near, few) = it.loop-index-2.invariant in
+    let kept = it.args.kept.now in let new = it.args.new.now in let end = new.piece.layout.end in
+    let windows = it.loop-index-2.windows in
+    let least : it.if-len-gt0.least ≡ last_at windows (end - 2177) = elim it.if-len-gt0.branch [
+          | inl way ↦ way.least-is ∙ sym (last-is windows (length windows - 1) (end - 2177) way.element-value.value
+              (omega only (way.if-len-gt0.is, it.len-3.ensures.value))
+              (subst (λ index. get_elem? windows index ≡ Some way.element-value.value)
+                (omega only way.len-then-len-gt0.ensures.value) (item way.deref-least.ensures.value way.element-value.is)))
+          | inr way ↦ way.least-is ∙ way.saturating_sub-least.ensures.value
+              ∙ ap (λ list. last_at list (end - 2177)) (sym (is_nil windows (omega only (way.if-len-gt0.is, it.len-3.ensures.value))))
+        ] in
+    let from : it.needed_from-from.result ≡ last_at windows (end - 2177) - 2540 =
+          it.needed_from-from.ensures.value ∙ ap (λ least. least - 2540) least in
+    record {
+      others = it.loop-index-2.index;
+      windows = is;
+      near = near;
+      few = few;
+      no_fewer = λ one at. elim it.not-then-index-len.branch [
+        | inl way ↦ absurd (omega only (at_bound kept.windows it.loop-index-2.index at, way.if-index-len.is, it.len-2.ensures.value))
+        | inr (inl way) ↦ inl (omega only (way.if-len-lt8.is, way.len-then-index-len.ensures.value))
+        | inr (inr way) ↦
+            let same : way.element-value.value ≡ one =
+                  grind only (item way.deref-then-len-lt8.ensures.value way.element-value.is, at) in
+            inr (subst (λ one. one.window.at + 2176 < end) same way.if-at-end.is)
+      ];
+      parts = rw (it.push-2.ensures.value, it.parts_within-parts.ensures.value, it.deref-2.ensures.value, it.larger.ensures.value, from) refl;
+      used = refl;
+    }
+
+pub kept-covered-loop-index-preserved : goal.kept-covered-loop-index-preserved-goal
+kept-covered-loop-index-preserved it =
+    let (inside, is) = it.loop-index.invariant in
+    let parts = it.args.parts.now in let one = it.element-parts.value in
+    let is : it.loop-index.from ≡ covered (drop (it.index.result + 1) parts) it.args.at =
+          is ∙ ap (λ index. covered (drop index parts) it.args.at) (omega only (it.index.is, it.loop-index-test.is)) in
+    (omega only (it.index.is, inside), elim it.after-if-from-from.branch [
+      | inl way ↦ way.from-is
+          ∙ covered-in parts it.index.result it.args.at it.loop-index.from one it.element-parts.is is way.if-from-from.is way.if-from-to.is
+      | inr way ↦ way.from-is
+          ∙ covered-out parts it.index.result it.args.at it.loop-index.from one it.element-parts.is is
+              (elim way.not-then-from-from.branch [
+                | inl nay ↦ grind only nay.if-from-from.is
+                | inr nay ↦ grind only nay.if-from-to.is
+              ])
+    ])
+
+pub kept-window_of-returns-clause-none : goal.kept-window_of-returns-clause-none-goal
+kept-window_of-returns-clause-none it _ index one here =
+    it.loop-index.invariant index one
+      (omega only (at_bound it.args.windows.now index here, it.loop-index-test.is, it.len.ensures.value)) here
+
+pub kept-rows_between-loop-index-preserved : goal.kept-rows_between-loop-index-preserved-goal
+kept-rows_between-loop-index-preserved it =
+    let (inside, is, run) = it.loop-index.invariant in
+    let parts = it.args.parts.now in let one = it.element-parts.value in let to = it.args.to in
+    let before = covered (drop (it.index.result + 1) parts) to in
+    let is : it.loop-index.at ≡ max it.args.from before =
+          is ∙ ap (λ index. max it.args.from (covered (drop index parts) to)) (omega only (it.index.is, it.loop-index-test.is)) in
+    let (now, runs) : (it.after-if-from-at.at ≡ max it.args.from (covered (drop it.index.result parts) to))
+          × Runs parts it.after-if-from-at.at to it.after-if-from-at.rows = elim it.after-if-from-at.branch [
+      | inl way ↦
+          let at : it.loop-index.at ≡ before = omega only (is, way.if-from-at.is) in
+          rw (way.at-is, way.rows-is, way.push.ensures.value, way.larger-start.ensures.value)
+            ( ap (λ from. max from it.args.from)
+                (covered-in parts it.index.result to it.loop-index.at one it.element-parts.is at way.if-from-at-then-from-at.is way.if-at-to.is)
+              ∙ omega
+            , runs-next parts it.loop-index.rows it.index.result it.loop-index.at to (max one.from it.args.from) one
+                it.element-parts.is run omega (omega only (way.if-from-at.is, way.if-from-at-then-from-at.is)) way.if-at-to.is
+            )
+      | inr way ↦
+          let less = covered-less parts it.index.result to one it.element-parts.is in
+          let same : it.args.from < it.loop-index.at → ltb one.from it.loop-index.at && leb it.loop-index.at one.to ≡ false
+                → it.loop-index.at ≡ covered (drop it.index.result parts) to =
+                λ some none. covered-out parts it.index.result to it.loop-index.at one it.element-parts.is
+                  (omega only (is, some)) none in
+          rw (way.at-is, way.rows-is)
+            ( elim way.not-then-from-at.branch [
+                | inl nay ↦ omega only (is, less, nay.if-from-at.is)
+                | inr (inl nay) ↦ omega only (same nay.if-from-at.is (grind only nay.if-from-at-then-from-at.is), nay.if-from-at.is)
+                | inr (inr nay) ↦ omega only (same nay.if-from-at.is (grind only nay.if-at-to.is), nay.if-from-at.is)
+              ]
+            , run
+            )
+    ] in
+    (omega only (it.index.is, inside), now, runs)
+
+pub kept-oldest-in_bounds-slots-2 : goal.kept-oldest-in_bounds-slots-2-goal
+kept-oldest-in_bounds-slots-2 it =
+    let found = subst (OldestSo it.args.but it.args.slots.now it.loop-index.index) it.in-Some.is it.loop-index.invariant in
+    at_bound it.args.slots.now it.in-Some.field-0 found.1.1
+
+pub kept-oldest-returns : goal.kept-oldest-returns-goal
+kept-oldest-returns it =
+    oldest-all it.args.but it.args.slots.now it.loop-index.index it.loop-index.found
+      (omega only (it.loop-index-test.is, it.len.ensures.value)) it.loop-index.invariant
+
+pub impl-Store-offers-loop-index-preserved : goal.impl-Store-offers-loop-index-preserved-goal
+impl-Store-offers-loop-index-preserved it =
+    let kept = it.element-value.value in
+    rw (it.index.is, it.push.ensures.value, it.covered.ensures.value, it.deref.ensures.value)
+      (offers-next kept.parts kept.windows it.loop-index.index it.element-value-2.value it.loop-index.found _
+        (item it.deref-at.ensures.value it.element-value-2.is) it.loop-index.invariant)
+
+pub impl-Store-offers-returns : goal.impl-Store-offers-returns-goal
+impl-Store-offers-returns it =
+    let kept = it.element-value.value in
+    done (offers_of kept.parts) kept.windows it.loop-index.index it.loop-index.found (offers kept) refl
+      (omega only (it.loop-index-test.is, it.len.ensures.value)) it.loop-index.invariant
+    ∙ ap offers (sym (slot-is it.args.self.now.kept it.args.slot kept (item it.deref-kept.ensures.value it.element-value.is)))
+
+-- ## A free place
+
+pub room-free_place-loop-at-preserved : goal.room-free_place-loop-at-preserved-goal
+room-free_place-loop-at-preserved it =
+    λ lower. past it.args.room it.args.size it.loop-at.at (IsBlock it.args.slots.now) it.in-Some.field-0 lower it.loop-at.invariant
+      (subst (Blocker (record { at = it.loop-at.at; size = it.args.size }) (IsBlock it.args.slots.now)) it.in-Some.is
+        it.in_the_way.ensures.value)
+
+pub room-in_the_way-returns : goal.room-in_the_way-returns-goal
+room-in_the_way-returns it other (index, kept, here, uses) =
+    it.loop-index.invariant index kept
+      (omega only (at_bound it.args.slots.now index here, it.loop-index-test.is, it.len.ensures.value)) here other uses
+
+pub room-in_the_way_of_slot-loop-index-2-init : goal.room-in_the_way_of_slot-loop-index-2-init-goal
+room-in_the_way_of_slot-loop-index-2-init it =
+    ( λ index part here. it.loop-index.invariant index part
+        (omega only (at_bound it.args.kept.now.parts index here, it.loop-index-test.is, it.len.ensures.value)) here
+    , λ index placed below here. absurd (omega only below)
+    )
+
+pub room-in_the_way_of_slot-returns : goal.room-in_the_way_of_slot-returns-goal
+room-in_the_way_of_slot-returns it other uses =
+    let block = it.args.block.now in elim uses [
+      | inl (index, part, here, same) ↦ subst (Apart block) same (it.loop-index-2.invariant.0 index part here)
+      | inr (index, placed, here, same) ↦ subst (Apart block) same (it.loop-index-2.invariant.1 index placed
+          (omega only (at_bound it.args.kept.now.windows index here, it.loop-index-2-test.is, it.len-2.ensures.value)) here)
+    ]
+
+-- ## The layout
+
+pub layout-most_rows-loop-rank-preserved : goal.layout-most_rows-loop-rank-preserved-goal
+layout-most_rows-loop-rank-preserved it =
+    rw (it.rank.is, it.larger-most.ensures.value, it.half.ensures.value, it.half-2.ensures.value)
+      (omega only it.loop-rank-test.is, most-next it.args.layout.now it.loop-rank.rank it.loop-rank.most it.loop-rank.invariant.1)
+
+pub layout-planned-loop-index-init : goal.layout-planned-loop-index-init-goal
+layout-planned-loop-index-init it = rw it.new-windows.ensures.value (counted-none it.args.chunk.now it.args.valid_from it.boundaries-all.result)
+
+pub layout-planned-overflow_add-counts : goal.layout-planned-overflow_add-counts-goal
+layout-planned-overflow_add-counts it =
+    few-windows it.args.prompt it.args.step it.boundaries-all.result it.loop-index.index it.loop-index.counts it.in-Some.field-0
+      it.element-counts.value it.boundaries-all.ensures.none it.boundaries-all.ensures.some
+      (omega only (it.loop-index-test.is, it.len-3.ensures.value)) it.element-counts.is (it.loop-index.invariant.few it.in-Some.field-0)
+
+pub layout-planned-overflow_add-most : goal.layout-planned-overflow_add-most-goal
+layout-planned-overflow_add-most it =
+    few-windows it.args.prompt it.args.step it.boundaries-all.result it.loop-index.index it.loop-index.counts it.in-Some.field-0
+      it.element-counts.value it.boundaries-all.ensures.none it.boundaries-all.ensures.some
+      (omega only (it.loop-index-test.is, it.len-3.ensures.value)) it.element-counts.is (it.loop-index.invariant.few it.in-Some.field-0)
+
+pub layout-planned-loop-index-preserved : goal.layout-planned-loop-index-preserved-goal
+layout-planned-loop-index-preserved it =
+    let chunk = it.args.chunk.now in let at = it.element-value-2.value in
+    let here = item it.deref-at.ensures.value it.element-value-2.is in
+    rw it.index.is (elim it.if-at-valid_from.branch [
+      | inl way ↦ rw (way.windows-is, way.counts-is, way.most-is) (elim way.after-match-owner.branch [
+          | inl way_2 ↦ rw (way_2.windows-is, way_2.counts-is, way_2.most-is, way_2.push.ensures.value, way_2.larger-most.ensures.value)
+              (counted-next chunk it.args.valid_from it.boundaries-all.result it.loop-index.index it.loop-index.windows
+                it.loop-index.counts it.loop-index.most at way_2.in-Some.field-0 way_2.element-counts.value it.loop-index.invariant
+                way_2.element-counts.is (subst (HasAll chunk at) way_2.in-Some.is way.owner.ensures.value)
+                way.if-at-valid_from.is here)
+          | inr way_2 ↦ rw (way_2.windows-is, way_2.counts-is, way_2.most-is)
+              (counted-same at here
+                (λ owner _ has. absurd (subst (HasAll chunk at) way_2.in-None.is way.owner.ensures.value owner has))
+                it.loop-index.invariant)
+        ])
+      | inr way ↦ rw (way.windows-is, way.counts-is, way.most-is)
+          (counted-same at here (λ _ valid _. absurd (omega only (valid, way.if-at-valid_from.is))) it.loop-index.invariant)
+    ])
+
+pub layout-planned-returns : goal.layout-planned-returns-goal
+layout-planned-returns it layout windows same =
+    let chunk = it.args.chunk.now in
+    let from = it.larger-from.result in
+    let start = it.if-is_split.value-field-0 in let middle = it.if-is_split.value-field-1 in
+    let mine : Layout = record {
+          start = start; middle = middle; end = chunk.end; from = from; windows = it.loop-index.most; rows = it.most_rows-rows.result
+        } in
+    let is : (mine, it.loop-index.windows) ≡ (layout, windows) = grind only same in
+    let order = it.requires.order in
+    let from_is : from ≡ max (max chunk.start it.args.valid_from) it.needed_from.result =
+          it.larger-from.ensures.value ∙ ap (λ least. max least it.needed_from.result) it.larger.ensures.value in
+    let (start_most, some_middle, in_order, computed) : (start ≤ from) × (start ≤ middle) × (middle ≤ chunk.end)
+          × (chunk.is_split ≡ true → (start ≡ chunk.start) × (middle ≡ chunk.middle)) = elim it.if-is_split.branch [
+          | inl way ↦
+              ( omega only (from_is, way.value-field-0-is)
+              , omega only (order, way.value-field-0-is, way.value-field-1-is)
+              , omega only (order, way.value-field-1-is)
+              , λ _. (way.value-field-0-is, way.value-field-1-is)
+              )
+          | inr way ↦
+              ( omega only way.value-field-0-is
+              , omega only (it.if-from-end.is, way.value-field-0-is, way.value-field-1-is)
+              , omega only way.value-field-1-is
+              , λ yes. absurd (grind only (yes, way.if-is_split.is))
+              )
+        ] in
+    let counted = it.loop-index.invariant in
+    let fits : Fits mine = record { middle = some_middle; end = in_order; small = omega only it.requires.fits } in
+    subst (λ (now : Layout × List Window). Planned chunk it.args.prompt it.args.valid_from it.args.step now.0 now.1) is (record {
+      fits = fits;
+      end = refl;
+      some_rows = it.if-from-end.is;
+      start = omega only from_is;
+      valid = omega only from_is;
+      shared = λ row after before. shared mine fits row start_most after before;
+      computed = computed;
+      room = it.most_rows-rows.ensures.at_least;
+      owned = λ index window here.
+        let (has, valid, below) = counted.owned index window here in
+        (has, valid, omega only (below, counted.no_more window.owner));
+      apart = counted.apart;
+      all = it.boundaries-all.result;
+      are = (it.boundaries-all.ensures.none, it.boundaries-all.ensures.some);
+      earliest = it.element-value.value;
+      is_earliest = subst (λ all. get_elem? it.boundaries-all.result (all - 1) ≡ Some it.element-value.value) it.len-2.ensures.value
+        (item it.deref.ensures.value it.element-value.is);
+      from = from_is ∙ ap (max (max chunk.start it.args.valid_from)) it.needed_from.ensures.value;
+      only = counted.only;
+      each = λ index at owner here. counted.each index at
+        (omega only (at_bound it.boundaries-all.result index here, it.loop-index-test.is, it.len-3.ensures.value)) here owner;
+      least_windows = counted.least;
+      least_rows = it.most_rows-rows.ensures.no_more;
+    })
+
+-- ## Room
+
+-- The slot's own blocks are what the first search looks at.
+own-room : (slots own : List Kept) (slot room size : ℕ) → slot < length slots → own ≡ drop slot (take (slot + 1) slots)
+    → (found : Option ℕ) → Lowest room size (IsBlock own) found → Lowest room size (Uses (get_or slots slot nothing)) found
+own-room slots own slot room size below is =
+    let here : get_elem? slots slot ≡ Some (get_or slots slot nothing) = get_elem?-eq-get_or slots nothing below in
+    let free : (at : ℕ) → IsFree room size (Uses (get_or slots slot nothing)) at → IsFree room size (IsBlock own) at = λ at it.
+          (it.0, λ block has. it.1 block (uses-of-own slots slot (get_or slots slot nothing) block here (subst (λ own. IsBlock own block) is has))) in
+    elim [
+      | None ↦ λ none at it. none at (free at it)
+      | Some at ↦ λ it.
+          ( (it.0.0, λ block uses. it.0.1 block (subst (λ own. IsBlock own block) (sym is)
+              (own-of-uses slots slot (get_or slots slot nothing) block here uses)))
+          , λ lower less now. it.1 lower less (free lower now)
+          )
+    ]
+
+pub impl-Store-make_room-free_place-requires-clause-inside : goal.impl-Store-make_room-free_place-requires-clause-inside-goal
+impl-Store-make_room-free_place-requires-clause-inside it block (index, kept, here, uses) =
+    let slots = it.args.self.old.kept in let slot = it.args.slot in
+    let own : it.index.result.now ≡ drop slot (take (slot + 1) slots) =
+          it.index.ensures.value ∙ ap (λ slots. drop slot (take (slot + 1) slots)) it.deref.ensures.value in
+    let there = get_elem?-eq-get_or slots nothing it.requires.here in
+    it.ranges.self-invariant.free.inside block (slot, get_or slots slot nothing, there,
+      uses-of-own slots slot (get_or slots slot nothing) block there (subst (λ own. IsBlock own block) own (index, kept, here, uses)))
+
+pub impl-Store-make_room-returns-then-is_none-clause-refuses : goal.impl-Store-make_room-returns-then-is_none-clause-refuses-goal
+impl-Store-make_room-returns-then-is_none-clause-refuses it _ =
+    let slots = it.args.self.old.kept in let slot = it.args.slot in
+    let own : it.index.result.now ≡ drop slot (take (slot + 1) slots) =
+          it.index.ensures.value ∙ ap (λ slots. drop slot (take (slot + 1) slots)) it.deref.ensures.value in
+    ( ap (λ (store : Store). store.kept) it.end-self
+    , own-room slots it.index.result.now slot it.args.self.old.room it.args.size it.requires.here own None
+        (subst (Lowest it.args.self.old.room it.args.size (IsBlock it.index.result.now))
+          (none-is it.free_place.result (sym it.is_none.ensures.value ∙ it.if-is_none.is)) it.free_place.ensures.value)
+    )
+
+pub impl-Store-make_room-in_bounds-value : goal.impl-Store-make_room-in_bounds-value-goal
+impl-Store-make_room-in_bounds-value it =
+    let slots = it.deref_mut.ensures.before ∙ sym it.deref-3.ensures.value in
+    subst (λ slots. it.in-Some-oldest.field-0 < length slots) (sym slots)
+      (at_bound it.deref-3.result.now it.in-Some-oldest.field-0
+        (subst (Oldest it.args.slot it.deref-3.result.now) it.in-Some-oldest.is it.oldest.ensures.value).1.1)
+
+pub impl-Store-make_room-returns-in-None-clause-refuses : goal.impl-Store-make_room-returns-in-None-clause-refuses-goal
+impl-Store-make_room-returns-in-None-clause-refuses it _ =
+    let before = it.args.self.old.kept in let slot = it.args.slot in let slots = it.loop-self.self-kept in
+    let (room, size) : ℕ × ℕ = (it.args.self.old.room, it.args.size) in
+    let kept = get_or before slot nothing in
+    let own : it.index.result.now ≡ drop slot (take (slot + 1) before) =
+          it.index.ensures.value ∙ ap (λ slots. drop slot (take (slot + 1) slots)) it.deref.ensures.value in
+    let here : get_elem? slots slot ≡ Some kept = it.loop-self.invariant.2 ∙ get_elem?-eq-get_or before nothing it.requires.here in
+    let others : Oldest slot slots None = subst (λ slots. Oldest slot slots None) it.deref-3.ensures.value
+          (subst (Oldest slot it.deref-3.result.now) it.in-None-oldest.is it.oldest.ensures.value) in
+    let full : Lowest room size (IsBlock slots) None = subst (λ slots. Lowest room size (IsBlock slots) None) it.deref-2.ensures.value
+          (subst (Lowest room size (IsBlock it.deref-2.result.now)) it.in-None.is it.free_place-2.ensures.value) in
+    let (at, found) = some-is it.free_place.result (sym it.is_none.ensures.value ∙ it.if-is_none.is) in
+    let (free, _) = own-room before it.index.result.now slot room size it.requires.here own (Some at)
+          (subst (Lowest room size (IsBlock it.index.result.now)) found it.free_place.ensures.value) in
+    absurd (full at (free.0, λ block is. free.1 block (only-own slots slot kept block here others is)))
+
+pub impl-Store-make_room-loop-self-preserved : goal.impl-Store-make_room-loop-self-preserved-goal
+impl-Store-make_room-loop-self-preserved it =
+    let (free, long, own, (lost, evicted)) = it.loop-self.invariant in
+    let old = it.args.self.old in let slot = it.args.slot in
+    let slots = it.loop-self.self-kept in let other = it.in-Some-oldest.field-0 in
+    let oldest : Oldest slot slots (Some other) =
+          subst (λ slots. Oldest slot slots (Some other)) it.deref-3.ensures.value
+            (subst (Oldest slot it.deref-3.result.now) it.in-Some-oldest.is it.oldest.ensures.value) in
+    let full : Lowest old.room it.args.size (IsBlock slots) None =
+          subst (λ slots. Lowest old.room it.args.size (IsBlock slots) None) it.deref-2.ensures.value
+            (subst (Lowest old.room it.args.size (IsBlock it.deref-2.result.now)) it.in-None.is it.free_place-2.ensures.value) in
+    let after : it.borrow-deref_mut.new ≡ set slots other nothing =
+          sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ kept. set it.deref_mut.result.old other kept) it.nothing-deref_mut.ensures.value
+          ∙ ap (λ slots. set slots other nothing) it.deref_mut.ensures.before in
+    rw after
+      ( free-less old.room old.writing slots other free
+      , length-set slots other nothing ∙ long
+      , at_set_other slots other slot nothing (λ same. oldest.0 (sym same)) ∙ own
+      , (lost ++ [ other ], lost-more slot old.room it.args.size other lost old.kept slots evicted full oldest)
+      )
+
+pub impl-Store-make_room-loop-self-smaller : goal.impl-Store-make_room-loop-self-smaller-goal
+impl-Store-make_room-loop-self-smaller it =
+    let slot = it.args.slot in let slots = it.loop-self.self-kept in let other = it.in-Some-oldest.field-0 in
+    let (_, (kept, here, some, _)) : Oldest slot slots (Some other) =
+          subst (λ slots. Oldest slot slots (Some other)) it.deref-3.ensures.value
+            (subst (Oldest slot it.deref-3.result.now) it.in-Some-oldest.is it.oldest.ensures.value) in
+    let after : it.borrow-deref_mut.new ≡ set slots other nothing =
+          sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ kept. set it.deref_mut.result.old other kept) it.nothing-deref_mut.ensures.value
+          ∙ ap (λ slots. set slots other nothing) it.deref_mut.ensures.before in
+    subst (λ after. used after < used slots) (sym after) (used-less slots other kept here some)
+
+pub impl-Store-new-loop-left-preserved : goal.impl-Store-new-loop-left-preserved-goal
+impl-Store-new-loop-left-preserved it =
+    rw (it.push.ensures.value, it.left.is)
+      ( omega only (length-append it.loop-left.kept [ it.nothing.result ], it.loop-left.invariant.0, it.loop-left-test.is)
+      , each-append it.loop-left.kept [ it.nothing.result ] it.loop-left.invariant.1
+          (each-one it.nothing.result it.nothing.ensures.value)
+      )

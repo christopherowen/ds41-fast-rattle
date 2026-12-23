@@ -1,0 +1,592 @@
+-- The goals of the store's own methods.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Methods {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.store.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.store.crate.proofs.Contents use
+    free-idle, free-new, free-publish, free-set, right-joined, right-keep, right-limited, right-lost, right-nothing,
+    right-outside, right-runs, right-set, right-used, uses-limited
+from Rattle.store.crate.proofs.Rooms use free-less
+from Rattle.store.crate.proofs.Steps use item, slot-is
+from Rattle.store.specs use
+    After, Evicted, Free, Joined, Lost, Memory, Outside, Publishes, Right, RightReading, Runs, Wrote, at, covered, cut, inherited, limited, nothing,
+    touched, used
+from Rattle.store.specs.Layout use Inside, Planned, blocks
+from Rattle.store.specs.Room use Apart, IsBlock, IsFree, Lowest, Uses
+from Rattle.store.types use
+    Block, Kept, Piece, Reading, Store, Writing, layout-Chunk as Chunk, layout-Layout as Layout, layout-Window as Window
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, take, true, ◌%◌, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length-set, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ## What an assignment to `kept[slot]` does
+
+-- `slots` is `kept` as the borrow of it has it.
+replaced : {old before slots now new : List Kept} (slot : ℕ) (kept : Kept) → slots ≡ before → before ≡ old → now ≡ new
+    → now ≡ set slots slot kept → new ≡ set old slot kept
+replaced slot kept borrowed same after is = sym after ∙ is ∙ ap (λ slots. set slots slot kept) (borrowed ∙ same)
+
+-- The item at `slot`, in terms of the first list.
+the_one : {old before slots : List Kept} {slot : ℕ} {kept : Kept} → slots ≡ before → before ≡ old → get_elem? slots slot ≡ Some kept
+    → kept ≡ get_or old slot nothing
+the_one {old = old} {slot = slot} {kept} borrowed same at = sym (slot-is old slot kept (item (borrowed ∙ same) at))
+
+cut-is : (old : List Kept) (slot length : ℕ) {kept value : Kept} {new : List Kept} → value ≡ limited kept length
+    → kept ≡ get_or old slot nothing → new ≡ set old slot value → new ≡ cut slot length old
+cut-is old slot length value is new = new ∙ ap (set old slot) (value ∙ ap (λ kept. limited kept length) is)
+
+touched-is : (old : List Kept) (slot used_at : ℕ) {kept : Kept} {new : List Kept} → kept ≡ get_or old slot nothing
+    → new ≡ set old slot (used kept used_at) → new ≡ touched slot used_at old
+touched-is old slot used_at is new =
+    new ∙ ap (λ (kept : Kept). set old slot (used kept used_at)) is
+
+inherited-is : (old : List Kept) (child donor length used_at : ℕ) {kept value : Kept} {new : List Kept} → value ≡ limited kept length
+    → kept ≡ get_or old donor nothing
+    → new ≡ set old child (used value used_at)
+    → new ≡ inherited child donor length used_at old
+inherited-is old child donor length used_at value is new =
+    new ∙ ap (λ (kept : Kept). set old child (used kept used_at))
+      (value ∙ ap (λ kept. limited kept length) is)
+
+-- ## What stays free, and right
+
+own : (slots : List Kept) (slot : ℕ) (block : Block) → slot < length slots → Uses (get_or slots slot nothing) block → IsBlock slots block
+own slots slot block below uses = (slot, get_or slots slot nothing, get_elem?-eq-get_or slots nothing below, uses)
+
+free-cut : (room : ℕ) (writing : Option Writing) (slots : List Kept) (slot length_now : ℕ) → slot < length slots
+    → Free room writing slots → Free room writing (cut slot length_now slots)
+free-cut room writing slots slot length_now below free =
+    free-set room writing slots slot (limited (get_or slots slot nothing) length_now) free
+      (λ block uses. own slots slot block below (uses-limited (get_or slots slot nothing) length_now block uses))
+
+free-touched : (room : ℕ) (writing : Option Writing) (slots : List Kept) (slot used_at : ℕ) → slot < length slots
+    → Free room writing slots → Free room writing (touched slot used_at slots)
+free-touched room writing slots slot used_at below free =
+    let kept = get_or slots slot nothing in
+    free-set room writing slots slot (used kept used_at) free
+      (λ block. elim [ | inl uses ↦ own slots slot block below (inl uses) | inr uses ↦ own slots slot block below (inr uses) ])
+
+free-inherited : (room : ℕ) (writing : Option Writing) (slots : List Kept) (child donor length_now used_at : ℕ)
+    → donor < length slots → Free room writing slots → Free room writing (inherited child donor length_now used_at slots)
+free-inherited room writing slots child donor length_now used_at below free =
+    let kept = limited (get_or slots donor nothing) length_now in
+    let has : (block : Block) → Uses kept block → IsBlock slots block = λ block uses.
+          own slots donor block below (uses-limited (get_or slots donor nothing) length_now block uses) in
+    free-set room writing slots child (used kept used_at) free
+      (λ block. elim [ | inl uses ↦ has block (inl uses) | inr uses ↦ has block (inr uses) ])
+
+right-cut : (memory : Memory) (tokens : ℕ → List ℕ) (slots : List Kept) (slot length_now : ℕ) → slot < length slots
+    → Right memory tokens slots → Right memory (at slot (take length_now (tokens slot)) tokens) (cut slot length_now slots)
+right-cut memory tokens slots slot length_now below right =
+    let kept = get_or slots slot nothing in
+    right-set memory tokens (take length_now (tokens slot)) slots slot (limited kept length_now) right
+      (right-limited memory (tokens slot) kept length_now (right slot kept (get_elem?-eq-get_or slots nothing below)))
+
+right-touched : (memory : Memory) (tokens : ℕ → List ℕ) (slots : List Kept) (slot used_at : ℕ) → slot < length slots
+    → Right memory tokens slots → Right memory tokens (touched slot used_at slots)
+right-touched memory tokens slots slot used_at below right =
+    let kept = get_or slots slot nothing in
+    right-keep memory tokens slots slot (used kept used_at) right
+      (right-used memory (tokens slot) kept used_at (right slot kept (get_elem?-eq-get_or slots nothing below)))
+
+-- ## `drop`
+
+pub impl-Store-drop-invariant_of-self : goal.impl-Store-drop-invariant_of-self-goal
+impl-Store-drop-invariant_of-self it =
+    let before = it.borrow-give_up.new in let slot = it.args.slot in
+    let now : it.borrow-deref_mut.new ≡ set before.kept slot nothing =
+          replaced slot it.nothing-deref_mut.result it.deref_mut.ensures.before refl it.deref_mut.ensures.after it.end-value
+          ∙ ap (set before.kept slot) it.nothing-deref_mut.ensures.value in
+    let held = it.ranges-returned-self.self-invariant in
+    record {
+      distance = held.distance;
+      free = subst (Free before.room before.writing) (sym now) (free-less before.room before.writing before.kept slot held.free);
+    }
+
+pub impl-Store-drop-returns-clause-right : goal.impl-Store-drop-returns-clause-right-goal
+impl-Store-drop-returns-clause-right it memory tokens all right =
+    let slots = it.args.self.old.kept in let slot = it.args.slot in
+    let now : it.args.self.new.kept ≡ set slots slot nothing = ap (λ (store : Store). store.kept) it.end-self
+          ∙ replaced slot it.nothing-deref_mut.result it.deref_mut.ensures.before it.give_up.ensures.same.1 it.deref_mut.ensures.after it.end-value
+          ∙ ap (set slots slot) it.nothing-deref_mut.ensures.value in
+    subst (Right memory (at slot all tokens)) (sym now)
+      (right-set memory tokens all slots slot nothing right (right-nothing memory all))
+
+-- ## `cut`
+
+pub impl-Store-cut-invariant_of-self : goal.impl-Store-cut-invariant_of-self-goal
+impl-Store-cut-invariant_of-self it =
+    let before = it.borrow-give_up.new in let slot = it.args.slot in
+    let now : it.borrow-deref_mut.new ≡ cut slot it.args.tokens before.kept =
+          cut-is before.kept slot it.args.tokens it.limited-deref_mut.ensures.value (the_one it.deref.ensures.value refl it.element-value.is)
+            (replaced slot it.limited-deref_mut.result it.deref_mut.ensures.before refl it.deref_mut.ensures.after it.end-value) in
+    let held = it.ranges-returned-self.self-invariant in
+    let below : slot < length before.kept = omega only (it.requires.here, ap length it.give_up.ensures.same.1) in
+    record {
+      distance = held.distance;
+      free = subst (Free before.room before.writing) (sym now)
+        (free-cut before.room before.writing before.kept slot it.args.tokens below held.free);
+    }
+
+pub impl-Store-cut-returns-clause-cuts : goal.impl-Store-cut-returns-clause-cuts-goal
+impl-Store-cut-returns-clause-cuts it =
+    let same = it.give_up.ensures.same.1 in
+    ap (λ (store : Store). store.kept) it.end-self
+    ∙ cut-is it.args.self.old.kept it.args.slot it.args.tokens it.limited-deref_mut.ensures.value
+        (the_one it.deref.ensures.value same it.element-value.is)
+        (replaced it.args.slot it.limited-deref_mut.result it.deref_mut.ensures.before same it.deref_mut.ensures.after it.end-value)
+
+pub impl-Store-cut-returns-clause-right : goal.impl-Store-cut-returns-clause-right-goal
+impl-Store-cut-returns-clause-right it memory tokens right =
+    let slots = it.args.self.old.kept in let slot = it.args.slot in
+    subst (Right memory (at slot (take it.args.tokens (tokens slot)) tokens)) (sym (impl-Store-cut-returns-clause-cuts it))
+      (right-cut memory tokens slots slot it.args.tokens it.requires.here right)
+
+-- ## `touch`
+
+pub impl-Store-touch-invariant_of-self : goal.impl-Store-touch-invariant_of-self-goal
+impl-Store-touch-invariant_of-self it =
+    let before = it.borrow-tick.new in let slot = it.args.slot in
+    let now : it.borrow-deref_mut.new ≡ touched slot before.clock before.kept =
+          touched-is before.kept slot before.clock (the_one it.deref_mut.ensures.before refl it.element-value.is)
+            (replaced slot (used it.element-value.value before.clock) it.deref_mut.ensures.before refl it.deref_mut.ensures.after it.end-value) in
+    let held = it.ranges-returned-self.self-invariant in
+    let below : slot < length before.kept = omega only (it.requires.here, ap length it.tick.ensures.value.1) in
+    record {
+      distance = held.distance;
+      free = subst (Free before.room before.writing) (sym now)
+        (free-touched before.room before.writing before.kept slot before.clock below held.free);
+    }
+
+pub impl-Store-touch-returns-clause-touches : goal.impl-Store-touch-returns-clause-touches-goal
+impl-Store-touch-returns-clause-touches it =
+    let same = it.tick.ensures.value.1 in let used_at = it.borrow-tick.new.clock in
+    ( used_at
+    , ap (λ (store : Store). store.kept) it.end-self
+      ∙ touched-is it.args.self.old.kept it.args.slot used_at (the_one it.deref_mut.ensures.before same it.element-value.is)
+          (replaced it.args.slot (used it.element-value.value used_at) it.deref_mut.ensures.before same it.deref_mut.ensures.after it.end-value)
+    )
+
+pub impl-Store-touch-returns-clause-right : goal.impl-Store-touch-returns-clause-right-goal
+impl-Store-touch-returns-clause-right it memory tokens right =
+    let (used_at, now) = impl-Store-touch-returns-clause-touches it in
+    subst (Right memory tokens) (sym now) (right-touched memory tokens it.args.self.old.kept it.args.slot used_at it.requires.here right)
+
+-- ## `inherit`
+
+pub impl-Store-inherit-invariant_of-self : goal.impl-Store-inherit-invariant_of-self-goal
+impl-Store-inherit-invariant_of-self it =
+    let before = it.borrow-tick.new in let child = it.args.child in let donor = it.args.donor in let tokens = it.args.tokens in
+    let now : it.borrow-deref_mut.new ≡ inherited child donor tokens before.clock before.kept =
+          inherited-is before.kept child donor tokens before.clock it.limited-all.ensures.value
+            (the_one it.deref.ensures.value refl it.element-value.is)
+            (replaced child (used it.limited-all.result before.clock) it.deref_mut.ensures.before refl it.deref_mut.ensures.after it.end-value) in
+    let held = it.ranges-returned-self-2.self-invariant in
+    let below : donor < length before.kept =
+          omega only (it.requires.here, ap length (it.tick.ensures.value.1 ∙ it.give_up.ensures.same.1)) in
+    record {
+      distance = held.distance;
+      free = subst (Free before.room before.writing) (sym now)
+        (free-inherited before.room before.writing before.kept child donor tokens before.clock below held.free);
+    }
+
+pub impl-Store-inherit-returns-clause-inherits : goal.impl-Store-inherit-returns-clause-inherits-goal
+impl-Store-inherit-returns-clause-inherits it =
+    let same = it.tick.ensures.value.1 ∙ it.give_up.ensures.same.1 in let used_at = it.borrow-tick.new.clock in
+    ( used_at
+    , ap (λ (store : Store). store.kept) it.end-self
+      ∙ inherited-is it.args.self.old.kept it.args.child it.args.donor it.args.tokens used_at it.limited-all.ensures.value
+          (the_one it.deref.ensures.value same it.element-value.is)
+          (replaced it.args.child (used it.limited-all.result used_at) it.deref_mut.ensures.before same it.deref_mut.ensures.after it.end-value)
+    )
+
+pub impl-Store-inherit-returns-clause-right : goal.impl-Store-inherit-returns-clause-right-goal
+impl-Store-inherit-returns-clause-right it memory tokens right =
+    let slots = it.args.self.old.kept in let child = it.args.child in let donor = it.args.donor in
+    let (used_at, now) = impl-Store-inherit-returns-clause-inherits it in
+    let has = take it.args.tokens (tokens donor) in
+    let kept = limited (get_or slots donor nothing) it.args.tokens in
+    subst (Right memory (at child has tokens)) (sym now)
+      (right-set memory tokens has slots child (used kept used_at) right
+        (right-used memory has kept used_at (right-limited memory (tokens donor) (get_or slots donor nothing) it.args.tokens
+          (right donor (get_or slots donor nothing) (get_elem?-eq-get_or slots nothing it.requires.here.1)))))
+
+-- ## `look`
+
+pub impl-Store-look-returns-in_err-window-clause-reads : goal.impl-Store-look-returns-in_err-window-clause-reads-goal
+impl-Store-look-returns-in_err-window-clause-reads it =
+    let kept = the_one it.deref-kept.ensures.value refl it.element-value.is in
+    inl (λ index placed here.
+      it.window_of-window.ensures.none it.in_err-window.is index placed
+        (subst (λ windows. get_elem? windows index ≡ Some placed)
+          (sym (it.deref.ensures.value ∙ ap (λ (kept : Kept). kept.windows) kept)) here))
+
+pub impl-Store-look-returns-in_err-rows-clause-reads : goal.impl-Store-look-returns-in_err-rows-clause-reads-goal
+impl-Store-look-returns-in_err-rows-clause-reads it =
+    let kept = the_one it.deref-kept.ensures.value refl it.element-value.is in
+    inr (subst (λ parts. it.args.from < covered parts it.args.at) (it.deref-2.ensures.value ∙ ap (λ (kept : Kept). kept.parts) kept)
+      (it.rows_between-rows.ensures.none it.in_err-rows.is))
+
+pub impl-Store-look-returns-clause-reads : goal.impl-Store-look-returns-clause-reads-goal
+impl-Store-look-returns-clause-reads it =
+    let kept = the_one it.deref-kept.ensures.value refl it.element-value.is in
+    ( (it.window_of-window.ensures.some it.in_ok-window.field-0 it.in_ok-window.is).0
+    , subst (λ parts. Runs parts it.args.from it.args.at it.in_ok-rows.field-0)
+        (it.deref-2.ensures.value ∙ ap (λ (kept : Kept). kept.parts) kept)
+        (it.rows_between-rows.ensures.some it.in_ok-rows.field-0 it.in_ok-rows.is)
+    )
+
+pub impl-Store-look-returns-clause-right : goal.impl-Store-look-returns-clause-right-goal
+impl-Store-look-returns-clause-right it memory tokens reading right same =
+    let kept = it.element-value.value in
+    let has = right it.args.slot kept (item it.deref-kept.ensures.value it.element-value.is) in
+    let (_, (index, here)) = it.window_of-window.ensures.some it.in_ok-window.field-0 it.in_ok-window.is in
+    let mine : Reading = record { window = it.in_ok-window.field-0; rows = it.in_ok-rows.field-0 } in
+    let is : mine ≡ reading = grind only same in
+    subst (RightReading memory (tokens it.args.slot)) is
+      ( has.windows index it.in_ok-window.field-0.now (item it.deref.ensures.value here)
+      , right-runs memory (tokens it.args.slot) kept.parts it.args.from it.args.at it.in_ok-rows.field-0 has.parts
+          (subst (λ parts. Runs parts it.args.from it.args.at it.in_ok-rows.field-0) it.deref-2.ensures.value
+            (it.rows_between-rows.ensures.some it.in_ok-rows.field-0 it.in_ok-rows.is))
+      )
+
+-- ## `publish`
+
+pub impl-Store-publish-invariant_of-self-3 : goal.impl-Store-publish-invariant_of-self-3-goal
+impl-Store-publish-invariant_of-self-3 it =
+    let old = it.args.self.old in let new = it.in-Some.field-0 in let kept = it.element-value.value in
+    let after = it.joined-deref_mut.result in
+    let same = it.tick.ensures.value.1 in
+    let writes : old.writing ≡ Some new = sym it.take-new.ensures.value ∙ it.in-Some.is in
+    let now : it.borrow-deref_mut.new ≡ set old.kept new.slot after =
+          replaced new.slot after it.deref_mut.ensures.before same it.deref_mut.ensures.after it.end-value in
+    let free : Free old.room None (set old.kept new.slot after) =
+          free-publish old.room old.kept new kept after it.borrow-tick.new.clock
+            (subst (λ writing. Free old.room writing old.kept) writes it.ranges.self-invariant.free)
+            (item (it.deref.ensures.value ∙ same) it.element-value.is) it.joined-deref_mut.ensures.value in
+    record {
+      distance = it.ranges-returned-self.self-invariant.distance;
+      free = rw (now, it.tick.ensures.value.2, it.take-new.ensures.unnamed-2, it.tick.ensures.value.0.0) free;
+    }
+
+pub impl-Store-publish-returns-clause-publishes : goal.impl-Store-publish-returns-clause-publishes-goal
+impl-Store-publish-returns-clause-publishes it =
+    let old = it.args.self.old in let new = it.in-Some.field-0 in let after = it.joined-deref_mut.result in
+    let same = it.tick.ensures.value.1 in let used_at = it.borrow-tick.new.clock in
+    let writes : old.writing ≡ Some new = sym it.take-new.ensures.value ∙ it.in-Some.is in
+    let now : it.args.self.new.kept ≡ set old.kept new.slot after = ap (λ (store : Store). store.kept) it.end-self
+          ∙ replaced new.slot after it.deref_mut.ensures.before same it.deref_mut.ensures.after it.end-value in
+    subst (λ writing. Publishes writing old.kept it.args.self.new.kept) (sym writes)
+      ( used_at
+      , after
+      , subst (λ kept. Joined kept new used_at after) (the_one it.deref.ensures.value same it.element-value.is)
+          it.joined-deref_mut.ensures.value
+      , now
+      )
+
+pub impl-Store-publish-returns-clause-right : goal.impl-Store-publish-returns-clause-right-goal
+impl-Store-publish-returns-clause-right it memory tokens all right wrote =
+    let old = it.args.self.old in let new = it.in-Some.field-0 in let after = it.joined-deref_mut.result in
+    let kept = it.element-value.value in
+    let same = it.tick.ensures.value.1 in
+    let writes : old.writing ≡ Some new = sym it.take-new.ensures.value ∙ it.in-Some.is in
+    let now : it.args.self.new.kept ≡ set old.kept new.slot after = ap (λ (store : Store). store.kept) it.end-self
+          ∙ replaced new.slot after it.deref_mut.ensures.before same it.deref_mut.ensures.after it.end-value in
+    let (holds, ends, more, upto) = subst (λ writing. Wrote memory writing tokens all) writes wrote in
+    subst (λ writing. Right memory (After writing all tokens) it.args.self.new.kept) (sym writes)
+      (subst (Right memory (at new.slot all tokens)) (sym now)
+        (right-set memory tokens all old.kept new.slot after right
+          (right-joined memory (tokens new.slot) all kept after new it.borrow-tick.new.clock
+            (right new.slot kept (item (it.deref.ensures.value ∙ same) it.element-value.is)) it.joined-deref_mut.ensures.value
+            holds ends more upto)))
+
+-- ## `begin`
+
+-- Nothing is written, and the slot was cut.
+gave-up : (old : Store) (new : Store) (slot start : ℕ) → slot < length old.kept → new.writing ≡ None → new.kept ≡ cut slot start old.kept
+    → (memory after : Memory) (tokens : ℕ → List ℕ) → Right memory tokens old.kept → Outside new.writing memory after
+    → Right after (at slot (take start (tokens slot)) tokens) new.kept
+gave-up old new slot start below none now memory after tokens right outside =
+    let same : after ≡ memory = λ i unit. subst (λ writing. Outside writing memory after) none outside unit i in
+    subst (λ memory. Right memory (at slot (take start (tokens slot)) tokens) new.kept) (sym same)
+      (subst (Right memory (at slot (take start (tokens slot)) tokens)) (sym now)
+        (right-cut memory tokens old.kept slot start below right))
+
+-- The slot is cut first.
+begins-with : {old borrowed slice now new : List Kept} (slot start : ℕ) {kept value : Kept} → borrowed ≡ old → get_elem? borrowed slot ≡ Some kept
+    → value ≡ limited kept start → slice ≡ old → now ≡ new → now ≡ set slice slot value → new ≡ cut slot start old
+begins-with {old = old} slot start {value = new_value} is at value before after end =
+    cut-is old slot start value (the_one is refl at) (replaced slot new_value before refl after end)
+
+free-begin : (old : Store) (slot start : ℕ) (now : List Kept) → slot < length old.kept → Free old.room old.writing old.kept
+    → now ≡ cut slot start old.kept → Free old.room None now
+free-begin old slot start now below free is =
+    subst (Free old.room None) (sym is)
+      (free-cut old.room None old.kept slot start below (free-idle old.room old.writing None old.kept free (inl refl)))
+
+pub impl-Store-begin-invariant_of-self : goal.impl-Store-begin-invariant_of-self-goal
+impl-Store-begin-invariant_of-self it = record {
+  distance = it.ranges.self-invariant.distance;
+  free = free-begin it.args.self.old it.args.slot it.args.chunk.now.start it.borrow-deref_mut.new it.requires.here
+    it.ranges.self-invariant.free
+    (begins-with it.args.slot it.args.chunk.now.start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+      it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value);
+}
+
+pub impl-Store-begin-invariant_of-self-then-size-room : goal.impl-Store-begin-invariant_of-self-then-size-room-goal
+impl-Store-begin-invariant_of-self-then-size-room it = record {
+  distance = it.ranges.self-invariant.distance;
+  free = free-begin it.args.self.old it.args.slot it.args.chunk.now.start it.borrow-deref_mut.new it.requires.here
+    it.ranges.self-invariant.free
+    (begins-with it.args.slot it.args.chunk.now.start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+      it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value);
+}
+
+pub impl-Store-begin-invariant_of-self-2 : goal.impl-Store-begin-invariant_of-self-2-goal
+impl-Store-begin-invariant_of-self-2 it = record {
+  distance = it.ranges.self-invariant.distance;
+  free = free-begin it.args.self.old it.args.slot it.args.chunk.now.start it.borrow-deref_mut.new it.requires.here
+    it.ranges.self-invariant.free
+    (begins-with it.args.slot it.args.chunk.now.start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+      it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value);
+}
+
+pub impl-Store-begin-returns-else-planned-clause-refuses : goal.impl-Store-begin-returns-else-planned-clause-refuses-goal
+impl-Store-begin-returns-else-planned-clause-refuses it _ =
+    ( ap (λ (store : Store). store.writing) it.end-self
+    , ap (λ (store : Store). store.kept) it.end-self
+      ∙ begins-with it.args.slot it.args.chunk.now.start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+          it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value
+    , inl (it.planned-layout.ensures.none it.in-None.is)
+    )
+
+pub impl-Store-begin-returns-else-planned-clause-right : goal.impl-Store-begin-returns-else-planned-clause-right-goal
+impl-Store-begin-returns-else-planned-clause-right it =
+    let (none, now, _) = impl-Store-begin-returns-else-planned-clause-refuses it refl in
+    gave-up it.args.self.old it.args.self.new it.args.slot it.args.chunk.now.start it.requires.here none now
+
+pub impl-Store-begin-returns-then-size-room-clause-refuses : goal.impl-Store-begin-returns-then-size-room-clause-refuses-goal
+impl-Store-begin-returns-then-size-room-clause-refuses it _ =
+    ( ap (λ (store : Store). store.writing) it.end-self
+    , ap (λ (store : Store). store.kept) it.end-self
+      ∙ begins-with it.args.slot it.args.chunk.now.start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+          it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value
+    , inr ( it.in-Some.field-0.0, it.in-Some.field-0.1, it.planned-layout.ensures.value it.in-Some.field-0.0 it.in-Some.field-0.1 it.in-Some.is
+      , λ at free. absurd (omega only (free.0, it.if-size-room.is, it.size_of-size.ensures.value))
+      )
+    )
+
+pub impl-Store-begin-returns-then-size-room-clause-right : goal.impl-Store-begin-returns-then-size-room-clause-right-goal
+impl-Store-begin-returns-then-size-room-clause-right it =
+    let (none, now, _) = impl-Store-begin-returns-then-size-room-clause-refuses it refl in
+    gave-up it.args.self.old it.args.self.new it.args.slot it.args.chunk.now.start it.requires.here none now
+
+lost-length : (slot room size : ℕ) (lost : List ℕ) (before after : List Kept) → Lost slot room size lost before after
+    → length after ≡ length before
+lost-length slot room size [] before after same = ap length same
+lost-length slot room size (one ∷ rest) before after (_, _, more) =
+    lost-length slot room size rest (set before one nothing) after more ∙ length-set before one nothing
+
+pub impl-Store-begin-touch-requires-clause-here : goal.impl-Store-begin-touch-requires-clause-here-goal
+impl-Store-begin-touch-requires-clause-here it =
+    let slot = it.args.slot in
+    let (_, (lost, evicted)) = it.make_room.ensures.finds it.in-Some-make_room.field-0 it.in-Some-make_room.is in
+    let now = begins-with slot it.args.chunk.now.start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+          it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value in
+    omega only
+      ( it.requires.here, lost-length slot it.args.self.old.room it.size.result lost it.borrow-deref_mut.new it.borrow-make_room.new.kept evicted
+      , ap length now, length-set it.args.self.old.kept slot (limited (get_or it.args.self.old.kept slot nothing) it.args.chunk.now.start)
+      )
+
+-- What is known if there was room.
+record Begun (old : Store) (slot start : ℕ) (roomy new : Store) (piece : Piece) (windows : List Window) : Type 0 where
+  before : List Kept
+  before_is : before ≡ cut slot start old.kept
+  evicted : (lost : List ℕ) × Lost slot old.room piece.block.size lost before roomy.kept
+  lowest : Lowest old.room piece.block.size (IsBlock roomy.kept) (Some piece.block.at)
+  free : Free old.room None roomy.kept
+  used_at : ℕ
+  now : new.kept ≡ touched slot used_at roomy.kept
+  writing : new.writing ≡ Some (record { slot = slot; piece = piece; windows = windows })
+  room : new.room ≡ old.room
+
+begun-length : (old : Store) (slot start : ℕ) (roomy new : Store) (piece : Piece) (windows : List Window)
+    → Begun old slot start roomy new piece windows
+    → (length roomy.kept ≡ length old.kept) × (length new.kept ≡ length old.kept)
+begun-length old slot start roomy new piece windows it =
+    let (lost, evicted) = it.evicted in
+    let first = lost-length slot old.room piece.block.size lost it.before roomy.kept evicted
+          ∙ ap length it.before_is ∙ length-set old.kept slot (limited (get_or old.kept slot nothing) start) in
+    (first, ap length it.now ∙ length-set roomy.kept slot (used (get_or roomy.kept slot nothing) it.used_at) ∙ first)
+
+begun-free : (old : Store) (slot start : ℕ) (roomy new : Store) (piece : Piece) (windows : List Window) → slot < length old.kept
+    → Begun old slot start roomy new piece windows → Free new.room new.writing new.kept
+begun-free old slot start roomy new piece windows below it =
+    let mine : Writing = record { slot = slot; piece = piece; windows = windows } in
+    let here : slot < length roomy.kept = omega only (below, (begun-length old slot start roomy new piece windows it).0) in
+    rw (it.now, it.writing, it.room)
+      (free-touched old.room (Some mine) roomy.kept slot it.used_at here
+        (free-new old.room roomy.kept mine it.free here it.lowest.0))
+
+begun-right : (old : Store) (slot start : ℕ) (roomy new : Store) (piece : Piece) (windows : List Window) → slot < length old.kept
+    → Begun old slot start roomy new piece windows
+    → (memory after : Memory) (tokens : ℕ → List ℕ) → Right memory tokens old.kept → Outside new.writing memory after
+    → Right after (at slot (take start (tokens slot)) tokens) new.kept
+begun-right old slot start roomy new piece windows below it memory after tokens right outside =
+    let mine : Writing = record { slot = slot; piece = piece; windows = windows } in
+    let has = at slot (take start (tokens slot)) tokens in
+    let here : slot < length roomy.kept = omega only (below, (begun-length old slot start roomy new piece windows it).0) in
+    let (lost, evicted) = it.evicted in
+    let first : Right memory has it.before = subst (Right memory has) (sym it.before_is) (right-cut memory tokens old.kept slot start below right) in
+    let second : Right memory has roomy.kept = right-lost memory has slot old.room piece.block.size lost it.before roomy.kept evicted first in
+    let third : Right after has roomy.kept = right-outside memory after has roomy.kept piece.block second
+          (subst (λ writing. Outside writing memory after) it.writing outside) it.lowest.0.1 in
+    subst (Right after has) (sym it.now) (right-touched after has roomy.kept slot it.used_at here third)
+
+begun : (old : Store) (slot start : ℕ) (roomy held new : Store) (before : List Kept) (layout : Layout) (windows : List Window) (at size : ℕ)
+    → before ≡ cut slot start old.kept → roomy.writing ≡ None → roomy.room ≡ old.room
+    → Lowest old.room size (IsBlock roomy.kept) (Some at) × Evicted slot old.room size before roomy.kept
+    → Free roomy.room roomy.writing roomy.kept → held.room ≡ roomy.room
+    → (used_at : ℕ) × (held.kept ≡ touched slot used_at roomy.kept)
+    → let piece : Piece = record { layout = layout; block = record { at = at; size = size } } in
+      new ≡ record {
+        room = held.room; step = held.step; clock = held.clock; kept = held.kept;
+        writing = Some (record { slot = slot; piece = piece; windows = windows });
+      }
+    → Begun old slot start roomy new piece windows
+begun old slot start roomy held new before layout windows at size is idle room (lowest, evicted) free same (used_at, now) all = record {
+  before = before;
+  before_is = is;
+  evicted = evicted;
+  lowest = lowest;
+  free = subst (λ room. Free room None roomy.kept) room (subst (λ writing. Free roomy.room writing roomy.kept) idle free);
+  used_at = used_at;
+  now = ap (λ (store : Store). store.kept) all ∙ now;
+  writing = ap (λ (store : Store). store.writing) all;
+  room = ap (λ (store : Store). store.room) all ∙ same ∙ room;
+}
+
+fits-in : (chunk : Chunk) (prompt valid_from step at size : ℕ) (layout : Layout) (windows : List Window)
+    → Planned chunk prompt valid_from step layout windows → size ≡ blocks layout
+    → Inside (record { layout = layout; block = record { at = at; size = size } }) windows
+fits-in chunk prompt valid_from step at size layout windows planned is = record {
+  size = is;
+  windows = λ index window here. omega only (planned.owned index window here).2;
+  streams = λ place below. omega only below;
+  weights = λ place below. omega only (below, is);
+}
+
+pub impl-Store-begin-invariant_of-self-3 : goal.impl-Store-begin-invariant_of-self-3-goal
+impl-Store-begin-invariant_of-self-3 it =
+    let old = it.args.self.old in let slot = it.args.slot in let start = it.args.chunk.now.start in
+    let roomy = it.borrow-make_room.new in
+    let (layout, windows) = it.in-Some.field-0 in
+    let cuts = begins-with slot start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+          it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value in
+    elim it.match-make_room.branch [
+      | inl way ↦
+          let at = way.in-Some-make_room.field-0 in let size = it.size.result in
+          let held = way.borrow-touch.new in
+          let piece : Piece = record { layout = layout; block = record { at = at; size = size } } in
+          let all = begun old slot start roomy held it.match-make_room.self it.borrow-deref_mut.new layout windows at size
+                cuts it.make_room.ensures.idle it.make_room.ensures.same.0 (it.make_room.ensures.finds at way.in-Some-make_room.is)
+                it.ranges-returned-self.self-invariant.free way.touch.ensures.same.0.0 way.touch.ensures.touches way.self-is in
+          record {
+            distance = subst (λ (store : Store). (128 ≤ store.step) × (store.step % 128 ≡ 0)) (sym way.self-is)
+              way.ranges-returned-self-2.self-invariant.distance;
+            free = begun-free old slot start roomy it.match-make_room.self piece windows it.requires.here all;
+          }
+      | inr way ↦ rw way.self-is it.ranges-returned-self.self-invariant
+    ]
+
+full-after-cut : (slots : List Kept) (slot start room : ℕ) {before : List Kept} {size blocks_now : ℕ} → slot < length slots
+    → before ≡ cut slot start slots → size ≡ blocks_now → Lowest room size (Uses (get_or before slot nothing)) None
+    → Lowest room blocks_now (Uses (limited (get_or slots slot nothing) start)) None
+full-after-cut slots slot start room {before = before} {size = size} below is same full =
+    let kept = limited (get_or slots slot nothing) start in
+    let mine : get_or before slot nothing ≡ kept = ap (λ slots. get_or slots slot nothing) is ∙ get_or-set_same slots slot kept nothing below in
+    subst (λ size. Lowest room size (Uses kept) None) same (subst (λ kept. Lowest room size (Uses kept) None) mine full)
+
+-- Either there was room, or nothing was found.
+abbrev RoomOrNot : (old : Store) (slot start : ℕ) (new : Store) (chunk : Chunk) (prompt valid_from step : ℕ) (value : Bool) → Type 0
+RoomOrNot old slot start new chunk prompt valid_from step value =
+    ((value ≡ true) × ((roomy : Store) × (piece : Piece) × (windows : List Window) × Begun old slot start roomy new piece windows
+        × Planned chunk prompt valid_from step piece.layout windows × Inside piece windows))
+    ⊎ ((value ≡ false) × (new.writing ≡ None) × (new.kept ≡ cut slot start old.kept)
+      × ((layout : Layout) × (windows : List Window) × Planned chunk prompt valid_from step layout windows
+        × Lowest old.room (blocks layout) (Uses (limited (get_or old.kept slot nothing) start)) None))
+
+outcome : (it : goal.impl-Store-begin-known-22) → RoomOrNot it.args.self.old it.args.slot it.args.chunk.now.start it.args.self.new
+    it.args.chunk.now it.args.prompt it.args.valid_from it.args.self.old.step it.match-make_room.value
+outcome it =
+    let old = it.args.self.old in let slot = it.args.slot in let start = it.args.chunk.now.start in
+    let roomy = it.borrow-make_room.new in
+    let (layout, windows) = it.in-Some.field-0 in
+    let cuts = begins-with slot start it.deref.ensures.value it.element-value.is it.limited-deref_mut.ensures.value
+          it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value in
+    elim it.match-make_room.branch [
+      | inl way ↦
+          let at = way.in-Some-make_room.field-0 in let size = it.size.result in
+          let held = way.borrow-touch.new in
+          let piece : Piece = record { layout = layout; block = record { at = at; size = size } } in
+          let planned = it.planned-layout.ensures.value layout windows it.in-Some.is in
+          inl
+            ( way.value-is
+            , ( roomy, piece, windows
+              , begun old slot start roomy held it.args.self.new it.borrow-deref_mut.new layout windows at size
+                  cuts it.make_room.ensures.idle it.make_room.ensures.same.0 (it.make_room.ensures.finds at way.in-Some-make_room.is)
+                  it.ranges-returned-self.self-invariant.free way.touch.ensures.same.0.0 way.touch.ensures.touches (it.end-self ∙ way.self-is)
+              , planned
+              , fits-in it.args.chunk.now it.args.prompt it.args.valid_from old.step at size layout windows planned
+                  (it.size.is ∙ it.size_of-size.ensures.value)
+              ))
+      | inr way ↦
+          let all = it.end-self ∙ way.self-is in
+          inr
+            ( way.value-is
+            , ap (λ (store : Store). store.writing) all ∙ it.make_room.ensures.idle
+            , ap (λ (store : Store). store.kept) all ∙ (it.make_room.ensures.refuses way.in-None-make_room.is).0 ∙ cuts
+            , ( layout, windows, it.planned-layout.ensures.value layout windows it.in-Some.is
+              , full-after-cut old.kept slot start old.room it.requires.here cuts (it.size.is ∙ it.size_of-size.ensures.value)
+                  (it.make_room.ensures.refuses way.in-None-make_room.is).1
+              )
+            )
+    ]
+
+pub impl-Store-begin-returns-clause-slots : goal.impl-Store-begin-returns-clause-slots-goal
+impl-Store-begin-returns-clause-slots it =
+    let old = it.args.self.old in let slot = it.args.slot in let start = it.args.chunk.now.start in
+    elim (outcome it) [
+      | inl (_, (roomy, piece, windows, all, _, _)) ↦ (begun-length old slot start roomy it.args.self.new piece windows all).1
+      | inr (_, _, now, _) ↦ ap length now ∙ length-set old.kept slot (limited (get_or old.kept slot nothing) start)
+    ]
+
+pub impl-Store-begin-returns-clause-writes : goal.impl-Store-begin-returns-clause-writes-goal
+impl-Store-begin-returns-clause-writes it found =
+    let slot = it.args.slot in
+    elim (outcome it) [
+      | inl (_, (roomy, piece, windows, all, planned, inside)) ↦
+          ( record { slot = slot; piece = piece; windows = windows }, all.writing, refl, planned, inside
+          , roomy.kept, all.used_at
+          , subst (λ before. Evicted slot it.args.self.old.room piece.block.size before roomy.kept) all.before_is all.evicted
+          , all.lowest, all.now
+          )
+      | inr (not_found, _, _, _) ↦ absurd (grind only (found, not_found))
+    ]
+
+pub impl-Store-begin-returns-clause-refuses : goal.impl-Store-begin-returns-clause-refuses-goal
+impl-Store-begin-returns-clause-refuses it not_found = elim (outcome it) [
+  | inl (found, _) ↦ absurd (grind only (found, not_found))
+  | inr (_, none, now, full) ↦ (none, now, inr full)
+]
+
+pub impl-Store-begin-returns-clause-right : goal.impl-Store-begin-returns-clause-right-goal
+impl-Store-begin-returns-clause-right it =
+    let old = it.args.self.old in let slot = it.args.slot in let start = it.args.chunk.now.start in
+    elim (outcome it) [
+      | inl (_, (roomy, piece, windows, all, _, _)) ↦ begun-right old slot start roomy it.args.self.new piece windows it.requires.here all
+      | inr (_, none, now, _) ↦ gave-up old it.args.self.new slot start it.requires.here none now
+    ]

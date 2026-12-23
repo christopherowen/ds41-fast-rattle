@@ -1,0 +1,335 @@
+-- What is right in the memory stays right.
+
+mod Contents where
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from Rattle.store.crate.proofs.Lists use each-append, each-one, each-take, either, in_front, last_or_not
+from Rattle.store.crate.proofs.Rooms use fewer_blocks
+from Rattle.store.specs use
+    Each, Free, Holds, Joined, Lost, Memory, Right, RightPart, RightSlot, RightWindow, Runs, SameTokens,
+    Within, Written, at, last_at, limited, nothing, parts_within, placed, used, windows_upto
+from Rattle.store.specs.Room use Apart, InRoom, IsBlock, IsFree, Uses
+from Rattle.store.types use Block, Kept, Part, Piece, Placed, Writing, layout-Window as Window
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, leb, ltb, max, min, take, true, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length-set, length-take, set, take-take
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ## Tokens
+
+pub same-all : (all : List ℕ) (count : ℕ) → count ≤ length all → SameTokens count all all
+same-all all count enough = (enough, refl)
+
+pub same-less : (one other : List ℕ) (count less : ℕ) → SameTokens count one other → less ≤ count → SameTokens less one other
+same-less one other count less (enough, same) below =
+    let is : min less count ≡ less = omega only below in
+    ( omega only (enough, below)
+    , ap (λ n. take n one) (sym is) ∙ sym (take-take less count one) ∙ ap (take less) same ∙ take-take less count other
+      ∙ ap (λ n. take n other) is
+    )
+
+pub same-cut : (one other : List ℕ) (count length : ℕ) → SameTokens count one other → count ≤ length
+    → SameTokens count one (take length other)
+same-cut one other count length (enough, same) below =
+    let is : min count length ≡ count = omega only below in
+    ( omega only (length-take length other, enough, below)
+    , same ∙ ap (λ n. take n other) (sym is) ∙ sym (take-take count length other)
+    )
+
+-- The slot has these tokens now, and then more.
+pub same-longer : (one before all : List ℕ) (count : ℕ) → SameTokens count one before → SameTokens (length before) before all
+    → SameTokens count one all
+same-longer one before all count (enough, same) more =
+    let (enough_2, same_2) = same-less before all (length before) count more enough in (enough_2, same ∙ same_2)
+
+-- ## Parts and windows of a slot that was cut
+
+in-cond : {A : Type 0} (is : Bool) (first : A) (rest : List A) (i : ℕ) (it : A) → get_elem? (cond is (first ∷ rest) rest) i ≡ Some it
+    → ((is ≡ true) × (it ≡ first)) ⊎ ((j : ℕ) × (get_elem? rest j ≡ Some it))
+in-cond true first rest zero it here = inl (refl, grind only here)
+in-cond true first rest (suc i) it here = inr (i, here)
+in-cond false first rest i it here = inr (i, here)
+
+pub of-parts : (parts : List Part) (from to i : ℕ) (it : Part) → get_elem? (parts_within parts from to) i ≡ Some it
+    → (j : ℕ) × (one : Part) × (get_elem? parts j ≡ Some one)
+      × (it ≡ record { piece = one.piece; from = max one.from from; to = min one.to to })
+of-parts [] from to i it here = absurd (grind only here)
+of-parts (one ∷ rest) from to i it here =
+    elim (in-cond (ltb (max one.from from) (min one.to to)) (record { piece = one.piece; from = max one.from from; to = min one.to to })
+        (parts_within rest from to) i it here) [
+      | inl (_, same) ↦ (0, one, refl, same)
+      | inr (j, there) ↦ let (k, one, at, same) = of-parts rest from to j it there in (suc k, one, at, same)
+    ]
+
+pub of-windows : (windows : List Placed) (length i : ℕ) (it : Placed) → get_elem? (windows_upto windows length) i ≡ Some it
+    → (j : ℕ) × (get_elem? windows j ≡ Some it) × (it.window.at ≤ length)
+of-windows [] length i it here = absurd (grind only here)
+of-windows (one ∷ rest) length i it here =
+    elim (in-cond (leb one.window.at length) one (windows_upto rest length) i it here) [
+      | inl (is, same) ↦ (0, ap Some (sym same), subst (λ (it : Placed). it.window.at ≤ length) (sym same) (grind only is))
+      | inr (j, there) ↦ let (k, at, below) = of-windows rest length j it there in (suc k, at, below)
+    ]
+
+part-within : (memory : Memory) (before after : List ℕ) (from to : ℕ) (one : Part) → RightPart memory before one
+    → ((count : ℕ) (written : List ℕ) → SameTokens count written before → count ≤ to → SameTokens count written after)
+    → RightPart memory after (record { piece = one.piece; from = max one.from from; to = min one.to to })
+part-within memory before after from to one it same = record {
+  written = it.written;
+  holds = it.holds;
+  same = it.same;
+  tokens_same = same (min one.to to) it.written.tokens
+    (same-less it.written.tokens before one.to (min one.to to) it.tokens_same omega) omega;
+  from = omega only it.from;
+  to = omega only it.to;
+}
+
+window-with : (memory : Memory) (before after : List ℕ) (it : Placed) → RightWindow memory before it
+    → ((written : List ℕ) → SameTokens it.window.at written before → SameTokens it.window.at written after)
+    → RightWindow memory after it
+window-with memory before after it right same = record {
+  written = right.written;
+  holds = right.holds;
+  same = right.same;
+  index = right.index;
+  is_there = right.is_there;
+  tokens_same = same right.written.tokens right.tokens_same;
+}
+
+pub parts-within : (memory : Memory) (before after : List ℕ) (parts : List Part) (from to : ℕ) → Each (RightPart memory before) parts
+    → ((count : ℕ) (written : List ℕ) → SameTokens count written before → count ≤ to → SameTokens count written after)
+    → Each (RightPart memory after) (parts_within parts from to)
+parts-within memory before after parts from to right same i it here =
+    let (j, one, there, is) = of-parts parts from to i it here in
+    subst (RightPart memory after) (sym is) (part-within memory before after from to one (right j one there) same)
+
+pub right-nothing : (memory : Memory) (tokens : List ℕ) → RightSlot memory tokens nothing
+right-nothing memory tokens = record {
+  parts = λ i it here. absurd (grind only here);
+  windows = λ i it here. absurd (grind only here);
+}
+
+pub right-limited : (memory : Memory) (tokens : List ℕ) (kept : Kept) (length : ℕ) → RightSlot memory tokens kept
+    → RightSlot memory (take length tokens) (limited kept length)
+right-limited memory tokens kept length right = record {
+  parts = parts-within memory tokens (take length tokens) kept.parts 0 length right.parts
+    (λ count written same below. same-cut written tokens count length same below);
+  windows = λ i it here.
+    let (j, there, below) = of-windows kept.windows length i it here in
+    window-with memory tokens (take length tokens) it (right.windows j it there)
+      (λ written same. same-cut written tokens it.window.at length same below);
+}
+
+pub right-used : (memory : Memory) (tokens : List ℕ) (kept : Kept) (used_at : ℕ) → RightSlot memory tokens kept
+    → RightSlot memory tokens (used kept used_at)
+right-used memory tokens kept used_at right = record { parts = right.parts; windows = right.windows }
+
+-- ## A chunk is done
+
+placed-at : (block : Block) (windows : List Window) (i : ℕ) (it : Placed) → get_elem? (placed block windows) i ≡ Some it
+    → (window : Window) × (get_elem? windows i ≡ Some window) × (it ≡ record { window = window; block = block })
+placed-at block [] i it here = absurd (grind only here)
+placed-at block (window ∷ _) zero it here = (window, refl, grind only here)
+placed-at block (_ ∷ rest) (suc i) it here = placed-at block rest i it here
+
+pub right-joined : (memory : Memory) (before all : List ℕ) (kept after : Kept) (new : Writing) (used_at : ℕ)
+    → RightSlot memory before kept → Joined kept new used_at after
+    → Holds memory new.piece.block (record { piece = new.piece; windows = new.windows; tokens = all })
+    → length all ≡ new.piece.layout.end → SameTokens (length before) before all
+    → Each (λ window. window.at ≤ new.piece.layout.end) new.windows
+    → RightSlot memory all after
+right-joined memory before all kept after new used_at right joined holds ends more upto = record {
+    parts = subst (Each (RightPart memory all)) (sym joined.parts) (each-append old [ part ]
+      (parts-within memory before all kept.parts needed new.piece.layout.end right.parts
+        (λ count written same _. same-longer written before all count same more))
+      (each-one part (record {
+        written = written;
+        holds = holds;
+        same = refl;
+        tokens_same = same-all all new.piece.layout.end (omega only ends);
+        from = omega;
+        to = omega;
+      })));
+    windows = subst (Each (RightWindow memory all)) (sym joined.windows)
+      (each-append (placed new.piece.block new.windows) (take joined.others kept.windows)
+        (λ i it here.
+          let (window, there, is) = placed-at new.piece.block new.windows i it here in
+          subst (RightWindow memory all) (sym is) (record {
+            written = written;
+            holds = holds;
+            same = refl;
+            index = i;
+            is_there = there;
+            tokens_same = same-all all window.at (omega only (upto i window there, ends));
+          }))
+        (each-take kept.windows joined.others λ i it here. window-with memory before all it (right.windows i it here)
+          (λ written same. same-longer written before all it.window.at same more)));
+  }
+  where
+    needed : ℕ
+    needed = last_at after.windows (new.piece.layout.end - 2177) - 2540
+    old : List Part
+    old = parts_within kept.parts needed new.piece.layout.end
+    part : Part
+    part = record { piece = new.piece; from = max new.piece.layout.from needed; to = new.piece.layout.end }
+    written : Written
+    written = record { piece = new.piece; windows = new.windows; tokens = all }
+
+-- ## All slots
+
+at-same : (slot : ℕ) (all : List ℕ) (tokens : ℕ → List ℕ) → at slot all tokens slot ≡ all
+at-same slot all tokens = let same : eqb slot slot ≡ true = grind in ap (λ is. cond is all (tokens slot)) same
+
+at-other : (slot other : ℕ) (all : List ℕ) (tokens : ℕ → List ℕ) → other ≢ slot → at slot all tokens other ≡ tokens other
+at-other slot other all tokens differs =
+    let same : eqb other slot ≡ false = grind only differs in ap (λ is. cond is all (tokens other)) same
+
+pub right-set : (memory : Memory) (tokens : ℕ → List ℕ) (all : List ℕ) (slots : List Kept) (slot : ℕ) (kept : Kept)
+    → Right memory tokens slots → RightSlot memory all kept → Right memory (at slot all tokens) (set slots slot kept)
+right-set memory tokens all slots slot kept right new other it here = elim (at_set slots slot other kept here) [
+  | inl (same, is) ↦
+      let has : all ≡ at slot all tokens other = sym (at-same slot all tokens) ∙ ap (at slot all tokens) (sym same) in
+      subst (λ kept. RightSlot memory (at slot all tokens other) kept) (sym is) (subst (λ all. RightSlot memory all kept) has new)
+  | inr (differs, there) ↦
+      subst (λ tokens. RightSlot memory tokens it) (sym (at-other slot other all tokens differs)) (right other it there)
+]
+
+-- The slot has the tokens that it had.
+pub right-keep : (memory : Memory) (tokens : ℕ → List ℕ) (slots : List Kept) (slot : ℕ) (kept : Kept)
+    → Right memory tokens slots → RightSlot memory (tokens slot) kept → Right memory tokens (set slots slot kept)
+right-keep memory tokens slots slot kept right new other it here = elim (at_set slots slot other kept here) [
+  | inl (same, is) ↦ subst (λ slot. RightSlot memory (tokens slot) it) (sym same)
+      (subst (λ kept. RightSlot memory (tokens slot) kept) (sym is) new)
+  | inr (_, there) ↦ right other it there
+]
+
+pub right-lost : (memory : Memory) (tokens : ℕ → List ℕ) (slot room size : ℕ) (lost : List ℕ) (before after : List Kept)
+    → Lost slot room size lost before after → Right memory tokens before → Right memory tokens after
+right-lost memory tokens slot room size [] before after same right = subst (Right memory tokens) (sym same) right
+right-lost memory tokens slot room size (one ∷ rest) before after (_, _, more) right =
+    right-lost memory tokens slot room size rest (set before one nothing) after more
+      (right-keep memory tokens before one nothing right (right-nothing memory (tokens one)))
+
+-- Writing where no slot has a block changes nothing for them.
+pub right-outside : (memory after : Memory) (tokens : ℕ → List ℕ) (slots : List Kept) (block : Block) → Right memory tokens slots
+    → ((unit : ℕ) → (Within block unit → ⊥) → after unit ≡ memory unit)
+    → ((other : Block) → IsBlock slots other → Apart block other) → Right after tokens slots
+right-outside memory after tokens slots block right outside apart slot kept here =
+    let it = right slot kept here in
+    record {
+      parts = λ i part at. let one = it.parts i part at in record {
+        written = one.written;
+        holds = still part.piece.block one.written (slot, kept, here, inl (i, part, at, refl)) one.holds;
+        same = one.same;
+        tokens_same = one.tokens_same;
+        from = one.from;
+        to = one.to;
+      };
+      windows = λ i placed at. let one = it.windows i placed at in record {
+        written = one.written;
+        holds = still placed.block one.written (slot, kept, here, inr (i, placed, at, refl)) one.holds;
+        same = one.same;
+        index = one.index;
+        is_there = one.is_there;
+        tokens_same = one.tokens_same;
+      };
+    }
+  where
+    still : (other : Block) (written : _) → IsBlock slots other → Holds memory other written → Holds after other written
+    still other written is holds unit here =
+        outside unit (λ there. apart other is (omega only (here, there), omega only (here, there))) ∙ holds unit here
+
+-- ## Reading
+
+pub right-runs : (memory : Memory) (tokens : List ℕ) (parts : List Part) (from to : ℕ) (rows : List Part)
+    → Each (RightPart memory tokens) parts → Runs parts from to rows → Each (RightPart memory tokens) rows
+right-runs memory tokens parts from to [] right _ i it here = absurd (grind only here)
+right-runs memory tokens parts from to (one ∷ rest) right (_, _, (index, part, there, same, after, before), _) zero it here =
+    let is : one ≡ it = grind only here in let whole = right index part there in
+    subst (RightPart memory tokens) is (record {
+      written = whole.written;
+      holds = subst (λ (piece : Piece). Holds memory piece.block whole.written) (sym same) whole.holds;
+      same = whole.same ∙ sym same;
+      tokens_same = same-less whole.written.tokens tokens part.to one.to whole.tokens_same before;
+      from = subst (λ (piece : Piece). piece.layout.from ≤ one.from) (sym same) (omega only (whole.from, after));
+      to = subst (λ (piece : Piece). one.to ≤ piece.layout.end) (sym same) (omega only (whole.to, before));
+    })
+right-runs memory tokens parts from to (one ∷ rest) right (_, _, _, more) (suc i) it here =
+    right-runs memory tokens parts from one.from rest right more i it here
+
+-- ## The blocks in use
+
+pub uses-limited : (kept : Kept) (length : ℕ) (block : Block) → Uses (limited kept length) block → Uses kept block
+uses-limited kept length block (inl (i, part, here, same)) =
+    let (j, one, there, is) = of-parts kept.parts 0 length i part here in
+    inl (j, one, there, sym (ap (λ (part : Part). part.piece.block) is) ∙ same)
+uses-limited kept length block (inr (i, placed, here, same)) =
+    let (j, there, _) = of-windows kept.windows length i placed here in inr (j, placed, there, same)
+
+pub uses-joined : (kept after : Kept) (new : Writing) (used_at : ℕ) (block : Block) → Joined kept new used_at after
+    → Uses after block → (new.piece.block ≡ block) ⊎ Uses kept block
+uses-joined kept after new used_at block joined (inl (i, part, here, same)) =
+    let needed = last_at after.windows (new.piece.layout.end - 2177) - 2540 in
+    let old = parts_within kept.parts needed new.piece.layout.end in
+    let last : Part = record { piece = new.piece; from = max new.piece.layout.from needed; to = new.piece.layout.end } in
+    elim (last_or_not old last i part (subst (λ parts. get_elem? parts i ≡ Some part) joined.parts here)) [
+      | inl (_, there) ↦
+          let (j, one, at, is) = of-parts kept.parts needed new.piece.layout.end i part there in
+          inr (inl (j, one, at, sym (ap (λ (part : Part). part.piece.block) is) ∙ same))
+      | inr (_, is) ↦ inl (sym (ap (λ (part : Part). part.piece.block) is) ∙ same)
+    ]
+uses-joined kept after new used_at block joined (inr (i, it, here, same)) =
+    elim (either (placed new.piece.block new.windows) (take joined.others kept.windows) i it
+        (subst (λ windows. get_elem? windows i ≡ Some it) joined.windows here)) [
+      | inl (j, there) ↦
+          let (_, _, is) = placed-at new.piece.block new.windows j it there in
+          inl (sym (ap (λ (placed : Placed). placed.block) is) ∙ same)
+      | inr (j, there) ↦ inr (inr (j, it, (in_front kept.windows joined.others j it there).1, same))
+    ]
+
+pub free-set : (room : ℕ) (writing : Option Writing) (slots : List Kept) (slot : ℕ) (kept : Kept) → Free room writing slots
+    → ((block : Block) → Uses kept block → IsBlock slots block) → Free room writing (set slots slot kept)
+free-set room writing slots slot kept free old =
+    let has : (block : Block) → IsBlock (set slots slot kept) block → IsBlock slots block = λ block.
+          fewer_blocks slots slot kept block old in
+    record {
+      inside = λ block is. free.inside block (has block is);
+      apart = λ it is.
+        let (here, inside, apart) = free.apart it is in
+        (omega only (here, length-set slots slot kept), inside, λ block is. apart block (has block is));
+    }
+
+-- Nothing is being written.
+pub free-idle : (room : ℕ) (writing after : Option Writing) (slots : List Kept) → Free room writing slots
+    → (after ≡ None) ⊎ (after ≡ writing) → Free room after slots
+free-idle room writing after slots free which = record {
+  inside = free.inside;
+  apart = λ it is. elim which [
+    | inl none ↦ absurd (grind only (none, is))
+    | inr same ↦ free.apart it (sym same ∙ is)
+  ];
+}
+
+pub free-publish : (room : ℕ) (slots : List Kept) (new : Writing) (kept after : Kept) (used_at : ℕ)
+    → Free room (Some new) slots → get_elem? slots new.slot ≡ Some kept → Joined kept new used_at after
+    → Free room None (set slots new.slot after)
+free-publish room slots new kept after used_at free here joined = record {
+  inside = λ block (i, it, there, uses). elim (at_set slots new.slot i after there) [
+    | inl (_, is) ↦ elim (uses-joined kept after new used_at block joined (subst (λ kept. Uses kept block) is uses)) [
+        | inl same ↦ subst (InRoom room) same (free.apart new refl).1
+        | inr old ↦ free.inside block (new.slot, kept, here, old)
+      ]
+    | inr (_, other) ↦ free.inside block (i, it, other, uses)
+  ];
+  apart = λ it is. absurd (grind only is);
+}
+
+pub free-new : (room : ℕ) (slots : List Kept) (new : Writing) → Free room None slots → new.slot < length slots
+    → IsFree room new.piece.block.size (IsBlock slots) new.piece.block.at → Free room (Some new) slots
+free-new room slots new free here (fits, apart) = record {
+  inside = free.inside;
+  apart = λ it is.
+    let same : new ≡ it = grind only is in
+    subst (λ (it : Writing). (it.slot < length slots) × InRoom room it.piece.block × ((block : Block) → IsBlock slots block → Apart it.piece.block block))
+      same (here, fits, apart);
+}

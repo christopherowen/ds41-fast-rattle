@@ -1,0 +1,257 @@
+-- What a chunk leaves on each rank.
+
+mod Planning where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.store.crate.proofs.Lists use at_end, in_longer, last_or_not, one_more
+from Rattle.store.crate.proofs.Rooms use below_or_not
+from Rattle.resume.specs.Layer20 use Down, lowest, newest
+from Rattle.resume.specs use floor
+from Rattle.store.specs.Layout use AreBoundaries, Fits, Has, HasWindow, IsLast, Shared, count, half, quarter, stride, within
+from Rattle.store.types use layout-Chunk as Chunk, layout-Layout as Layout, layout-Rows as Rows, layout-Window as Window
+from RattleGenerated.Prelude use List, Some, [], false, length, max, min, true, ◌*◌, ◌-◌, ◌^◌, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length-set, replicate, set
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+abbrev pub rows_of : Layout → (rank : ℕ) → ℕ
+rows_of layout rank = count (half layout false rank) + count (half layout true rank)
+
+pub down-few : (step low room at : ℕ) (rest : List ℕ) → Down step low room at rest → length rest ≤ room
+down-few step low room at [] _ = omega
+down-few step low room at (one ∷ rest) (some, _, _, more) = omega only (down-few step low (room - 1) (at - step) rest more, some)
+
+abbrev pub IsMost : Layout → (ranks most : ℕ) → Type 0
+IsMost layout ranks most = ((rank : ℕ) → rank < ranks → rows_of layout rank ≤ most)
+    × (((ranks ≡ 0) × (most ≡ 0)) ⊎ ((rank : ℕ) × (rank < ranks) × (most ≡ rows_of layout rank)))
+
+-- The window of this boundary is there, if it can be.
+abbrev pub Kept : Chunk → (valid_from : ℕ) → List Window → (at : ℕ) → Type 0
+Kept chunk valid_from windows at = (owner : ℕ) → valid_from + 128 ≤ at → HasWindow chunk at owner
+    → (i : ℕ) × (window : Window) × (get_elem? windows i ≡ Some window) × (window.at ≡ at)
+
+abbrev pub IsLeast : List Window → (most : ℕ) → Type 0
+IsLeast windows most = (most ≡ 0)
+    ⊎ ((i : ℕ) × (window : Window) × (get_elem? windows i ≡ Some window) × (window.place + 1 ≡ most))
+
+-- After the first `index` of all boundaries: `counts` says how many windows each rank has.
+pub record Counted (chunk : Chunk) (valid_from : ℕ) (all : List ℕ) (index : ℕ) (windows : List Window) (counts : List ℕ) (most : ℕ)
+    : Type 0 where
+  pub ranks : length counts ≡ 4
+  pub few : (rank : ℕ) → get_or counts rank 0 ≤ index
+  pub no_more : (rank : ℕ) → get_or counts rank 0 ≤ most
+  pub owned : (i : ℕ) (window : Window) → get_elem? windows i ≡ Some window
+      → HasWindow chunk window.at window.owner × (valid_from + 128 ≤ window.at) × (window.place < get_or counts window.owner 0)
+  pub apart : (i j : ℕ) (one two : Window) → get_elem? windows i ≡ Some one → get_elem? windows j ≡ Some two
+      → one.owner ≡ two.owner → one.place ≡ two.place → i ≡ j
+  pub only : (i : ℕ) (window : Window) → get_elem? windows i ≡ Some window → (j : ℕ) × (get_elem? all j ≡ Some window.at)
+  pub each : (j at : ℕ) → j < index → get_elem? all j ≡ Some at → Kept chunk valid_from windows at
+  pub least : IsLeast windows most
+
+pub most-next : (layout : Layout) (rank most : ℕ) → IsMost layout rank most
+    → IsMost layout (rank + 1) (max most (rows_of layout rank))
+most-next layout rank most (before, is) =
+    ( λ other below. elim (same_or_not other rank) [
+        | inl same ↦ subst (λ other. rows_of layout other ≤ max most (rows_of layout rank)) (sym same) omega
+        | inr differs ↦ omega only (before other (omega only (below, differs)))
+      ]
+    , elim (below_or_not most (rows_of layout rank)) [
+        | inl less ↦ inr (rank, omega, omega only less)
+        | inr more ↦ elim is [
+            | inl (_, is_zero) ↦ inr (rank, omega, omega only (more, is_zero))
+            | inr (other, below, is) ↦ inr (other, omega only below, omega only (more, is))
+          ]
+      ]
+    )
+
+pub counted-none : (chunk : Chunk) (valid_from : ℕ) (all : List ℕ) → Counted chunk valid_from all 0 [] (replicate 4 0) 0
+unfolding replicate
+counted-none chunk valid_from all = record {
+    ranks = refl;
+    few = λ rank. omega only (none rank);
+    no_more = λ rank. omega only (none rank);
+    owned = λ i window at. absurd (grind only at);
+    apart = λ i j one two at _ _ _. absurd (grind only at);
+    only = λ i window at. absurd (grind only at);
+    each = λ j at below. absurd (omega only below);
+    least = inl refl;
+  }
+  where
+    none : (rank : ℕ) → get_or {A = ℕ} (replicate 4 0) rank 0 ≡ 0
+    none zero = refl
+    none (suc zero) = refl
+    none (suc (suc zero)) = refl
+    none (suc (suc (suc zero))) = refl
+    none (suc (suc (suc (suc _)))) = refl
+
+-- A boundary leaves no window here.
+pub counted-same : {chunk : Chunk} {valid_from : ℕ} {all : List ℕ} {index : ℕ} {windows : List Window} {counts : List ℕ} {most : ℕ}
+    (at : ℕ) → get_elem? all index ≡ Some at → Kept chunk valid_from windows at
+    → Counted chunk valid_from all index windows counts most → Counted chunk valid_from all (index + 1) windows counts most
+counted-same {chunk = chunk} {valid_from = valid_from} {all = all} {index = index} {windows = windows} at here kept it = record {
+    ranks = it.ranks;
+    few = λ rank. omega only (it.few rank);
+    no_more = it.no_more;
+    owned = it.owned;
+    apart = it.apart;
+    only = it.only;
+    each = λ j other below there.
+      one_more (λ _ at. Kept chunk valid_from windows at) all index at here (λ j at below there. it.each j at below there) kept
+        j other below there;
+    least = it.least;
+  }
+
+pub counted-next : (chunk : Chunk) (valid_from : ℕ) (all : List ℕ) (index : ℕ) (windows : List Window) (counts : List ℕ)
+    (most at owner place : ℕ)
+    → Counted chunk valid_from all index windows counts most → get_elem? counts owner ≡ Some place
+    → HasWindow chunk at owner → valid_from + 128 ≤ at → get_elem? all index ≡ Some at
+    → Counted chunk valid_from all (index + 1) (windows ++ [ record { at = at; owner = owner; place = place } ])
+        (set counts owner (place + 1)) (max most (place + 1))
+counted-next chunk valid_from all index windows counts most at owner place it here has valid boundary =
+    let new : Window = record { at = at; owner = owner; place = place } in
+    let after = set counts owner (place + 1) in
+    let is : get_or counts owner 0 ≡ place = grind only (get_elem?-eq-get_or counts 0 (at_bound counts owner here), here) in
+    let mine : get_or after owner 0 ≡ place + 1 = get_or-set_same counts owner (place + 1) 0 (at_bound counts owner here) in
+    let others : (rank : ℕ) → rank ≢ owner → get_or after rank 0 ≡ get_or counts rank 0 =
+          λ rank differs. get_or-set-ne counts owner rank (place + 1) 0 (λ same. differs (sym same)) in
+    let grows : (rank : ℕ) → get_or counts rank 0 ≤ get_or after rank 0 = λ rank. elim (same_or_not rank owner) [
+          | inl same ↦ subst (λ rank. get_or counts rank 0 ≤ get_or after rank 0) (sym same) (omega only (is, mine))
+          | inr differs ↦ omega only (others rank differs)
+        ] in
+    record {
+      ranks = length-set counts owner (place + 1) ∙ it.ranks;
+      few = λ rank. elim (same_or_not rank owner) [
+        | inl same ↦ subst (λ rank. get_or after rank 0 ≤ index + 1) (sym same) (omega only (is, mine, it.few owner))
+        | inr differs ↦ omega only (others rank differs, it.few rank)
+      ];
+      no_more = λ rank. elim (same_or_not rank owner) [
+        | inl same ↦ subst (λ rank. get_or after rank 0 ≤ max most (place + 1)) (sym same) (omega only mine)
+        | inr differs ↦ omega only (others rank differs, it.no_more rank)
+      ];
+      owned = λ i window at_i. elim (last_or_not windows new i window at_i) [
+        | inl (_, there) ↦ let (has, valid, below) = it.owned i window there in (has, valid, omega only (below, grows window.owner))
+        | inr (_, same) ↦ subst
+            (λ (window : Window). HasWindow chunk window.at window.owner × (valid_from + 128 ≤ window.at) × (window.place < get_or after window.owner 0))
+            (sym same) (has, valid, omega only mine)
+      ];
+      apart = λ i j one two at_i at_j owners places. elim (last_or_not windows new i one at_i) [
+        | inl (_, one_there) ↦ elim (last_or_not windows new j two at_j) [
+            | inl (_, two_there) ↦ it.apart i j one two one_there two_there owners places
+            | inr (_, same) ↦ absurd (no_two i one one_there (owners ∙ ap (λ (it : Window). it.owner) same) (places ∙ ap (λ (it : Window). it.place) same))
+          ]
+        | inr (last, same) ↦ elim (last_or_not windows new j two at_j) [
+            | inl (_, two_there) ↦ absurd (no_two j two two_there (sym owners ∙ ap (λ (it : Window). it.owner) same) (sym places ∙ ap (λ (it : Window). it.place) same))
+            | inr (other_last, _) ↦ last ∙ sym other_last
+          ]
+      ];
+      only = λ i window at_i. elim (last_or_not windows new i window at_i) [
+        | inl (_, there) ↦ it.only i window there
+        | inr (_, same) ↦ (index, boundary ∙ ap (λ (window : Window). Some window.at) (sym same))
+      ];
+      each = one_more (λ _ at. Kept chunk valid_from (windows ++ [ new ]) at) all index at boundary
+        (λ j at below there owner valid has.
+          let (i, window, found, same) = it.each j at below there owner valid has in
+          (i, window, in_longer windows new i window found, same))
+        (λ _ _ _. (length windows, new, at_end windows new, refl));
+      least = elim (below_or_not most (place + 1)) [
+        | inl less ↦ inr (length windows, new, at_end windows new, omega only less)
+        | inr more ↦ elim it.least [
+            | inl none ↦ absurd (omega only (more, none))
+            | inr (i, window, there, is) ↦ inr (i, window, in_longer windows new i window there, omega only (more, is))
+          ]
+      ];
+    }
+  where
+    no_two : (i : ℕ) (window : Window) → get_elem? windows i ≡ Some window → window.owner ≡ owner → window.place ≡ place → ⊥
+    no_two i window there same_owner same_place =
+        let below = subst (λ rank. window.place < get_or counts rank 0) same_owner (it.owned i window there).2 in
+        let is : get_or counts owner 0 ≡ place = grind only (get_elem?-eq-get_or counts 0 (at_bound counts owner here), here) in
+        omega only (below, same_place, is)
+
+pub few-windows : (prompt step : ℕ) (all : List ℕ) (index : ℕ) (counts : List ℕ) (owner place : ℕ)
+    → (prompt ≤ 128 → all ≡ [])
+    → (128 < prompt → (rest : List ℕ) × (all ≡ newest prompt ∷ rest)
+        × Down step (lowest prompt) 7 (floor step (newest prompt - 1)) rest)
+    → index < length all → get_elem? counts owner ≡ Some place → get_or counts owner 0 ≤ index → place + 1 < 2 ^ 32
+few-windows prompt step all index counts owner place none some below here few =
+    let is : get_or counts owner 0 ≡ place = grind only (get_elem?-eq-get_or counts 0 (at_bound counts owner here), here) in
+    let most : length all ≤ 8 = elim (below_or_not 128 prompt) [
+          | inl long ↦ let (rest, is, down) = some long in
+              omega only (ap length is, down-few step (lowest prompt) 7 (floor step (newest prompt - 1)) rest down)
+          | inr short ↦ omega only (ap length (none short))
+        ] in
+    omega only (is, below, few, most)
+
+-- ## Each row is in exactly one share
+
+times-less : (a b s : ℕ) → a < b → a * s + s ≤ b * s
+times-less a zero s below = absurd (omega only below)
+times-less zero (suc b) s below = omega
+times-less (suc a) (suc b) s below = omega only (times-less a b s (omega only below))
+
+abbrev Q : (from to s rank : ℕ) → Rows
+Q from to s rank = record { from = min (from + rank * s) to; to = min (min (from + rank * s) to + s) to }
+
+one-rank : (from to s row rank other : ℕ) → Has (Q from to s rank) row → Has (Q from to s other) row → other ≡ rank
+one-rank from to s row rank other here there = elim (below_or_not other rank) [
+  | inl less ↦ absurd (omega only (times-less other rank s less, here, there))
+  | inr more ↦ elim (below_or_not rank other) [
+      | inl less ↦ absurd (omega only (times-less rank other s less, here, there))
+      | inr less ↦ omega only (more, less)
+    ]
+]
+
+some-rank : (from to s row : ℕ) → from ≤ row → row < to → to ≤ from + 4 * s
+    → (rank : ℕ) × (rank < 4) × Has (Q from to s rank) row
+some-rank from to s row after before enough = elim (below_or_not row (from + s)) [
+  | inl less ↦ (0, omega, omega only (after, before, less))
+  | inr more ↦ elim (below_or_not row (from + 2 * s)) [
+      | inl less ↦ (1, omega, omega only (after, before, less, more))
+      | inr more ↦ elim (below_or_not row (from + 3 * s)) [
+          | inl less ↦ (2, omega, omega only (after, before, less, more))
+          | inr more ↦ (3, omega, omega only (after, before, enough, more))
+        ]
+    ]
+]
+
+-- A half keeps what is not before `from`.
+kept-of : (rows : Rows) (from to row : ℕ) → from ≤ row → row < to → Has rows row → Has (within rows from to) row
+kept-of rows from to row after before has = omega only (after, before, has)
+
+of-kept : (rows : Rows) (from to row : ℕ) → Has (within rows from to) row → Has rows row
+of-kept rows from to row has = omega only has
+
+pub shared : (layout : Layout) → Fits layout → (row : ℕ) → layout.start ≤ layout.from → layout.from ≤ row → row < layout.end
+    → Shared layout row
+shared layout fits row start after before =
+    let start_to = layout.start in let middle_to = layout.middle in let end_to = layout.end in
+    let is_first : (other : ℕ) → Has (half layout false other) row → Has (Q start_to middle_to (stride start_to middle_to) other) row =
+          λ other. of-kept (quarter start_to middle_to other) layout.from end_to row in
+    let is_second : (other : ℕ) → Has (half layout true other) row → Has (Q middle_to end_to (stride middle_to end_to) other) row =
+          λ other. of-kept (quarter middle_to end_to other) layout.from end_to row in
+    elim (below_or_not row middle_to) [
+      | inl less ↦
+          let (rank, is_rank, has) = some-rank start_to middle_to (stride start_to middle_to) row (omega only (start, after)) less omega in
+          record {
+            is_second = false;
+            rank = rank;
+            is_rank = is_rank;
+            has = kept-of (quarter start_to middle_to rank) layout.from end_to row after before has;
+            alone = elim [
+              | false ↦ λ other _ here. (refl, one-rank start_to middle_to (stride start_to middle_to) row rank other has (is_first other here))
+              | true ↦ λ other _ here. absurd (omega only (less, is_second other here))
+            ];
+          }
+      | inr more ↦
+          let (rank, is_rank, has) = some-rank middle_to end_to (stride middle_to end_to) row more before omega in
+          record {
+            is_second = true;
+            rank = rank;
+            is_rank = is_rank;
+            has = kept-of (quarter middle_to end_to rank) layout.from end_to row after before has;
+            alone = elim [
+              | true ↦ λ other _ here. (refl, one-rank middle_to end_to (stride middle_to end_to) row rank other has (is_second other here))
+              | false ↦ λ other _ here. absurd (omega only (more, is_first other here))
+            ];
+          }
+    ]

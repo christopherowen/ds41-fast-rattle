@@ -1,0 +1,260 @@
+//! Which rank writes what of a chunk, and where in the block.
+
+ghost {
+    from Rattle.store.specs.Layout use
+        Fits, HasAll, Inside, LeavesNothing, Planned, blocks, count, half, quarter, stream_bytes, weight_bytes, window_bytes, within
+};
+ghost { from native.List use get_elem? };
+
+use crate::{Block, Piece, Placed};
+use resume::layer20::boundaries;
+use std::vec::Vec;
+
+/// The rows from `from` to before `to`.
+#[derive(Clone, Copy)]
+pub struct Rows {
+    pub from: u32,
+    pub to: u32,
+}
+
+/// A prefill chunk. A long one has two halves.
+#[derive(Clone, Copy)]
+pub struct Chunk {
+    pub start: u32,
+    /// Where the second half starts, or `end`.
+    pub middle: u32,
+    pub end: u32,
+    /// Whether each rank computes a quarter of each half. If not, all ranks compute all rows.
+    pub is_split: bool,
+}
+
+/// What a chunk leaves. A rank has a quarter of the rows from `start` to `middle`, and one of those from there to `end`.
+/// It keeps those of them that are not before `from`.
+#[derive(Clone, Copy)]
+pub struct Layout {
+    pub start: u32,
+    pub middle: u32,
+    pub end: u32,
+    pub from: u32,
+    /// The most windows that one rank has.
+    pub windows: u32,
+    /// The most rows that one rank has.
+    pub rows: u32,
+}
+
+/// The last 128 entries before the boundary `at`, in each of the first 20 layers.
+#[derive(Clone, Copy)]
+pub struct Window {
+    pub at: u32,
+    /// The rank that has it.
+    pub owner: u32,
+    /// Which one it is of the windows of that rank.
+    pub place: u32,
+}
+
+/// Some rows of one rank, and which row of its part of the block the first one is.
+#[derive(Clone, Copy)]
+pub struct Share {
+    pub rows: Rows,
+    pub place: u32,
+}
+
+#[total]
+pub(crate) fn smaller(a: u32, b: u32) -> u32
+    ensures { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+#[total]
+pub(crate) fn larger(a: u32, b: u32) -> u32
+    ensures { result ≡ max a b }
+{
+    if a > b { a } else { b }
+}
+
+/// The rows of a quarter, but for the last one, which may have fewer.
+#[total]
+fn stride(rows: u32) -> u32
+    requires fits { rows < 2 ^ 31 }
+    ensures { result ≡ (rows + 3) / 4 }
+{
+    (rows + 3) / 4
+}
+
+#[total]
+fn quarter(from: u32, to: u32, rank: u32) -> Rows
+    requires order { from ≤ to }
+    requires fits { (to < 2 ^ 31) × (rank < 4) }
+    ensures { result ≡ quarter from to rank }
+{
+    let rows = stride(to - from);
+    let start = from as u64 + rank as u64 * rows as u64;
+    let start = if start < to as u64 { start as u32 } else { to };
+    Rows { from: start, to: smaller(start + rows, to) }
+}
+
+#[total]
+fn within(rows: Rows, from: u32, to: u32) -> Rows
+    ensures { result ≡ within rows from to }
+{
+    let start = larger(rows.from, from);
+    Rows { from: start, to: larger(start, smaller(rows.to, to)) }
+}
+
+#[total]
+fn half(layout: &Layout, is_second: bool, rank: u32) -> Rows
+    requires fits { Fits layout.now × (rank < 4) }
+    ensures { result ≡ half layout.now is_second rank }
+{
+    let rows = if is_second {
+        quarter(layout.middle, layout.end, rank)
+    } else {
+        quarter(layout.start, layout.middle, rank)
+    };
+    within(rows, layout.from, layout.end)
+}
+
+/// The rows from `from` to before `to` that a rank has of one half.
+#[total]
+pub fn share(layout: &Layout, is_second: bool, rank: u32, from: u32, to: u32) -> Share
+    requires fits { Fits layout.now × (rank < 4) × (from ≤ to) × (to < 2 ^ 31) }
+    ensures rows { result.rows ≡ within (half layout.now is_second rank) from to }
+    ensures place {
+        result.place ≡ cond is_second (count (half layout.now false rank)) 0
+          + (result.rows.from - (half layout.now is_second rank).from)
+    }
+{
+    let all = half(layout, is_second, rank);
+    let rows = within(all, from, to);
+    let mut place = rows.from - all.from;
+    if is_second {
+        let first = half(layout, false, rank);
+        place += first.to - first.from;
+    }
+    Share { rows, place }
+}
+
+/// The rank that has the window before `at` when it computes this chunk. It has the row before `at`, and the ranks
+/// give each other the 128 rows before their own. None if the window is not in one half.
+#[total]
+fn owner(chunk: &Chunk, at: u32) -> Option<u32>
+    requires order { (chunk.now.start ≤ chunk.now.middle) × (chunk.now.middle ≤ chunk.now.end) }
+    requires fits { chunk.now.end < 2 ^ 31 }
+    ensures { HasAll chunk.now at result }
+{
+    if at > chunk.end {
+        return None;
+    }
+    let (start, end) = if at > chunk.middle { (chunk.middle, chunk.end) } else { (chunk.start, chunk.middle) };
+    if !chunk.is_split {
+        return if at >= chunk.start + 128 { Some(0) } else { None };
+    }
+    if at < start + 128 {
+        return None;
+    }
+    Some((at - 1 - start) / stride(end - start))
+}
+
+/// What a chunk leaves for the boundaries of its prompt.
+#[total]
+pub(crate) fn planned(chunk: &Chunk, prompt: u32, valid_from: u32, step: u32) -> Option<(Layout, Vec<Window>)>
+    requires step { (128 ≤ step) × (step % 128 ≡ 0) }
+    requires order { (chunk.now.start ≤ chunk.now.middle) × (chunk.now.middle ≤ chunk.now.end) }
+    requires fits { (chunk.now.end ≤ prompt) × (prompt < 2 ^ 31) × (valid_from < 2 ^ 31) }
+    ensures {
+        (layout : _) (windows : _) → result ≡ Some (layout, windows)
+          → Planned chunk.now prompt valid_from step layout windows
+    }
+    ensures none { result ≡ None → LeavesNothing chunk.now prompt valid_from step }
+{
+    let all = boundaries(prompt, step);
+    if all.len() == 0 {
+        return None;
+    }
+    let from = larger(larger(chunk.start, valid_from), needed_from(all[all.len() - 1]));
+    if from >= chunk.end {
+        return None;
+    }
+
+    let mut windows = Vec::new();
+    let mut counts = [0; 4];
+    let mut most = 0;
+    let mut index = 0;
+    while index < all.len() {
+        let at = all[index];
+        if at >= valid_from + 128 {
+            if let Some(owner) = owner(chunk, at) {
+                let place = counts[owner as usize];
+                windows.push(Window { at, owner, place });
+                counts[owner as usize] = place + 1;
+                most = larger(most, place + 1);
+            }
+        }
+        index += 1;
+    }
+
+    let (start, middle) = if chunk.is_split { (chunk.start, chunk.middle) } else { (from, chunk.end) };
+    let mut layout = Layout { start, middle, end: chunk.end, from, windows: most, rows: 0 };
+    layout.rows = most_rows(&layout);
+    Some((layout, windows))
+}
+
+/// The first row that a longer prompt can need if it goes on at the boundary `at`: with one more token, the later
+/// layers compute 2541 rows.
+#[total]
+pub(crate) fn needed_from(at: u32) -> u32
+    ensures { result ≡ at - 2540 }
+{
+    if at > 2540 { at - 2540 } else { 0 }
+}
+
+#[total]
+fn most_rows(layout: &Layout) -> u32
+    requires fits { Fits layout.now }
+    ensures at_least { (rank : _) → rank < 4 → count (half layout.now false rank) + count (half layout.now true rank) ≤ result }
+    ensures no_more {
+        (rank : _) × (rank < 4) × (result ≡ count (half layout.now false rank) + count (half layout.now true rank))
+    }
+{
+    let mut most = 0;
+    let mut rank = 0;
+    while rank < 4 {
+        let (first, second) = (half(layout, false, rank), half(layout, true, rank));
+        most = larger(most, first.to - first.from + (second.to - second.from));
+        rank += 1;
+    }
+    most
+}
+
+/// How many times 4096 bytes a block needs.
+#[total]
+pub(crate) fn size_of(layout: &Layout) -> u64
+    ensures { result ≡ blocks layout.now }
+{
+    640 * layout.windows as u64 + (40976 * layout.rows as u64 + 4095) / 4096
+}
+
+/// The byte of the buffer where a window starts. It has 2621440 bytes.
+#[total]
+pub fn window_at(placed: &Placed) -> u64
+    ensures { result ≡ window_bytes placed.now }
+{
+    4096 * placed.block.at as u64 + 2621440 * placed.window.place as u64
+}
+
+/// Where the residual streams of a row are. A row has 40960 bytes of them.
+#[total]
+pub fn streams_at(piece: &Piece, place: u32) -> u64
+    ensures { result ≡ stream_bytes piece.now place }
+{
+    4096 * piece.block.at as u64 + 2621440 * piece.layout.windows as u64 + 40960 * place as u64
+}
+
+/// Where the four weights of a row's streams are, which have 16 bytes.
+#[total]
+pub fn weights_at(piece: &Piece, place: u32) -> u64
+    ensures { result ≡ weight_bytes piece.now place }
+{
+    4096 * piece.block.at as u64 + 2621440 * piece.layout.windows as u64 + 40960 * piece.layout.rows as u64 + 16 * place as u64
+}

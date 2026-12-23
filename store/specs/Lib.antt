@@ -1,0 +1,221 @@
+-- What the store's contracts mean. Start at `Right`.
+
+pub mod Layout
+pub mod Room
+from Rattle.resume.types use layer20-Boundary as Boundary
+from Rattle.store.specs.Layout use Fits
+from Rattle.store.specs.Room use Apart, InRoom, IsBlock, IsFree
+from Rattle.store.types use Block, Kept, Part, Piece, Placed, Reading, Store, Writing, layout-Window as Window
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, leb, ltb, max, min, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, get_or, set, take
+from RattleOwnership.References use RefValue
+from std.Logic use ◌≢◌, ◌⊎◌
+
+-- ## What the memory holds
+
+-- What a chunk wrote into its block, and the tokens that the prompt had up to the chunk's end.
+pub record Written : Type 0 where
+  pub piece : Piece
+  pub windows : List Window
+  pub tokens : List ℕ
+
+-- What was last written to each unit of 4096 bytes.
+abbrev pub Memory : Type 0
+Memory = ℕ → Option Written
+
+abbrev pub Within : Block → (unit : ℕ) → Type 0
+Within block unit = (block.at ≤ unit) × (unit < block.at + block.size)
+
+abbrev pub Holds : Memory → Block → Written → Type 0
+Holds memory block written = (unit : ℕ) → Within block unit → memory unit ≡ Some written
+
+-- The first `count` tokens are the same.
+abbrev pub SameTokens : (count : ℕ) → (one other : List ℕ) → Type 0
+SameTokens count one other = (count ≤ length other) × (take count one ≡ take count other)
+
+-- The rows are there, as computed for the tokens that the slot has.
+pub record RightPart (memory : Memory) (tokens : List ℕ) (part : Part) : Type 0 where
+  pub written : Written
+  pub holds : Holds memory part.piece.block written
+  pub same : written.piece ≡ part.piece
+  pub tokens_same : SameTokens part.to written.tokens tokens
+  pub from : part.piece.layout.from ≤ part.from
+  pub to : part.to ≤ part.piece.layout.end
+
+pub record RightWindow (memory : Memory) (tokens : List ℕ) (placed : Placed) : Type 0 where
+  pub written : Written
+  pub holds : Holds memory placed.block written
+  pub same : written.piece.block ≡ placed.block
+  pub index : ℕ
+  pub is_there : get_elem? written.windows index ≡ Some placed.window
+  pub tokens_same : SameTokens placed.window.at written.tokens tokens
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each P list = (index : ℕ) (it : _) → get_elem? list index ≡ Some it → P it
+
+pub record RightSlot (memory : Memory) (tokens : List ℕ) (kept : Kept) : Type 0 where
+  pub parts : Each (RightPart memory tokens) kept.parts
+  pub windows : Each (RightWindow memory tokens) kept.windows
+
+-- `tokens` says which tokens each slot has. All that a slot can read was computed for these, and nothing has been
+-- written over it. More tokens at a slot's end keep this true.
+abbrev pub Right : Memory → (tokens : ℕ → List ℕ) → List Kept → Type 0
+Right memory tokens slots =
+    (slot : ℕ) (kept : Kept) → get_elem? slots slot ≡ Some kept → RightSlot memory (tokens slot) kept
+
+abbrev pub RightReading : Memory → List ℕ → Reading → Type 0
+RightReading memory tokens reading =
+    RightWindow memory tokens reading.window.now × Each (RightPart memory tokens) reading.rows
+
+abbrev pub at : (slot : ℕ) → List ℕ → (ℕ → List ℕ) → (ℕ → List ℕ)
+at slot all tokens other = cond (eqb other slot) all (tokens other)
+
+-- Only the block that is being written differs.
+abbrev pub Outside : Option Writing → (before after : Memory) → Type 0
+Outside None before after = (unit : ℕ) → after unit ≡ before unit
+Outside (Some it) before after = (unit : ℕ) → (Within it.piece.block unit → ⊥) → after unit ≡ before unit
+
+-- The chunk wrote all that it leaves, and went on from the tokens that the slot had.
+abbrev pub Wrote : Memory → Option Writing → (tokens : ℕ → List ℕ) → (all : List ℕ) → Type 0
+Wrote _ None _ _ = ⊤
+Wrote memory (Some it) tokens all =
+    Holds memory it.piece.block (record { piece = it.piece; windows = it.windows; tokens = all })
+    × (length all ≡ it.piece.layout.end)
+    × SameTokens (length (tokens it.slot)) (tokens it.slot) all
+    × Each (λ window. window.at ≤ it.piece.layout.end) it.windows
+
+abbrev pub After : Option Writing → (all : List ℕ) → (ℕ → List ℕ) → (ℕ → List ℕ)
+After None _ tokens = tokens
+After (Some it) all tokens = at it.slot all tokens
+
+-- ## What a slot has
+
+abbrev pub nothing : Kept
+nothing = record { parts = []; windows = []; used_at = 0 }
+
+abbrev pub parts_within : List Part → (from to : ℕ) → List Part
+parts_within [] _ _ = []
+parts_within (part ∷ rest) from to = cond (ltb (max part.from from) (min part.to to))
+  (record { piece = part.piece; from = max part.from from; to = min part.to to } ∷ parts_within rest from to)
+  (parts_within rest from to)
+
+abbrev pub windows_upto : List Placed → (length : ℕ) → List Placed
+windows_upto [] _ = []
+windows_upto (placed ∷ rest) length =
+  cond (leb placed.window.at length) (placed ∷ windows_upto rest length) (windows_upto rest length)
+
+abbrev pub limited : Kept → (length : ℕ) → Kept
+limited kept length = record {
+  parts = parts_within kept.parts 0 length;
+  windows = windows_upto kept.windows length;
+  used_at = kept.used_at;
+}
+
+abbrev pub cut : (slot length : ℕ) → List Kept → List Kept
+cut slot length slots = set slots slot (limited (get_or slots slot nothing) length)
+
+abbrev pub placed : Block → List Window → List Placed
+placed _ [] = []
+placed block (window ∷ rest) = record { window = window; block = block } ∷ placed block rest
+
+abbrev pub last_at : List Placed → (other : ℕ) → ℕ
+last_at [] other = other
+last_at (one ∷ rest) _ = last_at rest one.window.at
+
+abbrev pub used : Kept → (used_at : ℕ) → Kept
+used kept used_at = record { parts = kept.parts; windows = kept.windows; used_at = used_at }
+
+abbrev pub touched : (slot used_at : ℕ) → List Kept → List Kept
+touched slot used_at slots = set slots slot (used (get_or slots slot nothing) used_at)
+
+-- What `child` has of `donor`.
+abbrev pub inherited : (child donor length used_at : ℕ) → List Kept → List Kept
+inherited child donor length used_at slots = set slots child (used (limited (get_or slots donor nothing) length) used_at)
+
+-- The new boundaries come first, and then as many of the others as may stay.
+pub record Joined (kept : Kept) (new : Writing) (used_at : ℕ) (after : Kept) : Type 0 where
+  pub others : ℕ
+  pub windows : after.windows ≡ placed new.piece.block new.windows ++ take others kept.windows
+  pub near : (index : ℕ) (it : Placed) → index < others → get_elem? kept.windows index ≡ Some it
+      → new.piece.layout.end ≤ it.window.at + 2176
+  pub few : 0 < others → length after.windows ≤ 8
+  pub no_fewer : (it : Placed) → get_elem? kept.windows others ≡ Some it
+      → (8 ≤ length after.windows) ⊎ (it.window.at + 2176 < new.piece.layout.end)
+  pub parts : let from = last_at after.windows (new.piece.layout.end - 2177) - 2540 in
+      after.parts ≡ parts_within kept.parts from new.piece.layout.end
+        ++ [ record { piece = new.piece; from = max new.piece.layout.from from; to = new.piece.layout.end } ]
+  pub used : after.used_at ≡ used_at
+
+-- The first row from which on all rows before `at` are there.
+abbrev pub covered : List Part → (at : ℕ) → ℕ
+covered [] at = at
+covered (part ∷ rest) at = cond (ltb part.from (covered rest at) && leb (covered rest at) part.to) part.from (covered rest at)
+
+abbrev pub offers_of : List Part → List Placed → List Boundary
+offers_of _ [] = []
+offers_of parts (one ∷ rest) =
+  record { at = one.window.at; kept_from = covered parts one.window.at } ∷ offers_of parts rest
+
+abbrev pub offers : Kept → List Boundary
+offers kept = offers_of kept.parts kept.windows
+
+-- Rows one after another from `from` to before `to`, the last ones first. Each is of one of these parts.
+abbrev pub Runs : List Part → (from to : ℕ) → List Part → Type 0
+Runs _ from to [] = from ≡ to
+Runs parts from to (one ∷ rest) = (one.to ≡ to) × (one.from < to)
+    × ((index : ℕ) × (part : Part) × (get_elem? parts index ≡ Some part)
+        × (one.piece ≡ part.piece) × (part.from ≤ one.from) × (one.to ≤ part.to))
+    × Runs parts from one.from rest
+
+abbrev pub Reads : Kept → (at from : ℕ) → Option Reading → Type 0
+Reads kept at from None =
+    ((index : ℕ) (it : Placed) → get_elem? kept.windows index ≡ Some it → it.window.at ≡ at → ⊥)
+    ⊎ (from < covered kept.parts at)
+Reads kept at from (Some reading) = (reading.window.now.window.at ≡ at) × Runs kept.parts from at reading.rows
+
+-- ## The buffer
+
+pub record Free (room : ℕ) (writing : Option Writing) (slots : List Kept) : Type 0 where
+  pub inside : (block : Block) → IsBlock slots block → InRoom room block
+  -- What is being written is in no block that a slot has.
+  pub apart : (it : Writing) → writing ≡ Some it → (it.slot < length slots) × InRoom room it.piece.block
+      × ((block : Block) → IsBlock slots block → Apart it.piece.block block)
+
+abbrev pub HasSome : Kept → Type 0
+HasSome kept = (0 < length kept.parts) ⊎ (0 < length kept.windows)
+
+abbrev pub Oldest : (but : ℕ) → List Kept → Option ℕ → Type 0
+Oldest but slots None = (slot : ℕ) (kept : Kept) → get_elem? slots slot ≡ Some kept → slot ≢ but → HasSome kept → ⊥
+Oldest but slots (Some slot) = (slot ≢ but)
+    × ((kept : Kept) × (get_elem? slots slot ≡ Some kept) × HasSome kept
+      × ((other : ℕ) (one : Kept) → get_elem? slots other ≡ Some one → other ≢ but → HasSome one → kept.used_at ≤ one.used_at))
+
+-- What this slot was writing is not needed any more.
+abbrev pub given_up : (slot : ℕ) → Option Writing → Option Writing
+given_up _ None = None
+given_up slot (Some it) = cond (eqb it.slot slot) None (Some it)
+
+abbrev pub SameSizes : (old new : Store) → Type 0
+SameSizes old new = (new.room ≡ old.room) × (new.step ≡ old.step)
+
+-- The chunk that ends has written all, and the slot has it.
+abbrev pub Publishes : Option Writing → (before after : List Kept) → Type 0
+Publishes None before after = after ≡ before
+Publishes (Some it) before after = (used_at : ℕ) × (kept : Kept)
+    × Joined (get_or before it.slot nothing) it used_at kept × (after ≡ set before it.slot kept)
+
+-- These slots lost all, in this order, and each of them only because there was still no room.
+abbrev pub Lost : (slot room size : ℕ) → List ℕ → (before after : List Kept) → Type 0
+Lost _ _ _ [] before after = after ≡ before
+Lost slot room size (one ∷ rest) before after =
+    ((at : ℕ) → IsFree room size (IsBlock before) at → ⊥) × Oldest slot before (Some one)
+    × Lost slot room size rest (set before one nothing) after
+
+abbrev pub Evicted : (slot room size : ℕ) → (before after : List Kept) → Type 0
+Evicted slot room size before after = (lost : List ℕ) × Lost slot room size lost before after
+
+abbrev pub Same : {A : Type 0} → Option A → Option (RefValue A) → Type 0
+Same None None = ⊤
+Same (Some one) (Some other) = other.now ≡ one
+Same _ _ = ⊥

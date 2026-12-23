@@ -1,0 +1,72 @@
+//! Finds a place for a block.
+
+ghost { from Rattle.store.specs.Room use Blocker, InRoom, IsBlock, Lowest, Overlaps, Uses };
+
+use crate::{Block, Kept};
+
+/// The lowest place in a buffer of `room` where a block of this size overlaps none that these slots refer to.
+#[total]
+pub(crate) fn free_place(room: u32, size: u32, slots: &[Kept]) -> Option<u32>
+    requires inside { (block : _) → IsBlock slots.now block → InRoom room block }
+    ensures { Lowest room size (IsBlock slots.now) result }
+{
+    let mut at = 0;
+    while at <= room && size <= room - at {
+        match in_the_way(room, &Block { at, size }, slots) {
+            Some(end) => at = end,
+            None => return Some(at),
+        }
+    }
+    None
+}
+
+/// The end of a block that overlaps this one, if there is any.
+#[total]
+fn in_the_way(room: u32, block: &Block, slots: &[Kept]) -> Option<u32>
+    requires fits { InRoom room block.now }
+    requires inside { (other : _) → IsBlock slots.now other → InRoom room other }
+    ensures { Blocker block.now (IsBlock slots.now) result }
+{
+    let mut index = 0;
+    while index < slots.len() {
+        if let Some(end) = in_the_way_of_slot(room, block, &slots[index]) {
+            return Some(end);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[total]
+fn in_the_way_of_slot(room: u32, block: &Block, kept: &Kept) -> Option<u32>
+    requires fits { InRoom room block.now }
+    requires inside { (other : _) → Uses kept.now other → InRoom room other }
+    ensures { Blocker block.now (Uses kept.now) result }
+{
+    let mut index = 0;
+    while index < kept.parts.len() {
+        let other = kept.parts[index].piece.block;
+        if overlap(room, block, &other) {
+            return Some(other.at + other.size);
+        }
+        index += 1;
+    }
+    let mut index = 0;
+    while index < kept.windows.len() {
+        let other = kept.windows[index].block;
+        if overlap(room, block, &other) {
+            return Some(other.at + other.size);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[total]
+fn overlap(room: u32, one: &Block, other: &Block) -> bool
+    requires fits { InRoom room one.now × InRoom room other.now }
+    ensures yes { result ≡ true → Overlaps one.now other.now }
+    ensures no { result ≡ false → Overlaps one.now other.now → ⊥ }
+{
+    one.at < other.at + other.size && other.at < one.at + one.size
+}

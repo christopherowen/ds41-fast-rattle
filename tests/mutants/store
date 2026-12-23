@@ -1,0 +1,397 @@
+        self.writing = None;
+        self.kept[slot] = limited(&self.kept[slot], chunk.start);
+=>
+        self.kept[slot] = limited(&self.kept[slot], chunk.start);
+----
+        self.kept[slot] = limited(&self.kept[slot], chunk.start);
+        let Some
+=>
+        let Some
+----
+limited(&self.kept[slot], chunk.start)
+=>
+limited(&self.kept[slot], chunk.end)
+----
+planned(chunk, prompt, valid_from, self.step)
+=>
+planned(chunk, prompt, 0, self.step)
+----
+        if size > self.room as u64 {
+            return false;
+        }
+
+=>
+
+----
+let size = size as u32;
+=>
+let size = size as u32 - 1;
+----
+                self.touch(slot);
+                self.writing
+=>
+                self.writing
+----
+Some(Writing { slot, piece: Piece { layout, block: Block { at, size } }, windows })
+=>
+Some(Writing { slot: 0, piece: Piece { layout, block: Block { at, size } }, windows })
+----
+block: Block { at, size } }, windows })
+=>
+block: Block { at: 0, size } }, windows })
+----
+block: Block { at, size } }, windows })
+=>
+block: Block { at, size } }, windows: Vec::new() })
+----
+            None => false,
+        }
+    }
+
+    /// The chunk is done
+=>
+            None => true,
+        }
+    }
+
+    /// The chunk is done
+----
+joined(&self.kept[new.slot], &new, self.clock)
+=>
+joined(&nothing(), &new, self.clock)
+----
+self.kept[new.slot] = joined(
+=>
+self.kept[0] = joined(
+----
+        self.give_up(slot);
+        self.kept[slot] = nothing();
+=>
+        self.kept[slot] = nothing();
+        self.give_up(0);
+----
+        self.give_up(slot);
+        self.kept[slot] = nothing();
+=>
+        self.give_up(slot);
+----
+limited(&self.kept[slot], tokens)
+=>
+limited(&self.kept[slot], tokens.saturating_add(1))
+----
+let mut all = limited(&self.kept[donor], tokens);
+=>
+let mut all = limited(&self.kept[child], tokens);
+----
+let mut all = limited(&self.kept[donor], tokens);
+=>
+let mut all = limited(&self.kept[donor], 4294967295);
+----
+        all.used_at = self.clock;
+
+=>
+
+----
+self.kept[child] = all;
+=>
+self.kept[donor] = all;
+----
+self.kept[slot].used_at = self.clock;
+=>
+self.kept[slot].used_at = 0;
+----
+found.push(Boundary { at, kept_from: covered(&kept.parts, at) });
+=>
+found.push(Boundary { at, kept_from: 0 });
+----
+let window = window_of(&kept.windows, at)?;
+=>
+let window = window_of(&self.kept[0].windows, at)?;
+----
+let rows = rows_between(&kept.parts, from, at)?;
+=>
+let rows = rows_between(&kept.parts, from, at).unwrap_or(Vec::new());
+----
+            if writing.slot == slot {
+
+=>
+            {
+
+----
+free_place(self.room, size, &self.kept[slot..slot + 1])
+=>
+free_place(self.room, size, &self.kept)
+----
+        if free_place(self.room, size, &self.kept[slot..slot + 1]).is_none() {
+            return None;
+        }
+
+=>
+
+----
+free_place(self.room, size, &self.kept) {
+=>
+free_place(self.room, size, &self.kept[slot..slot + 1]) {
+----
+match oldest(&self.kept, slot) {
+=>
+match oldest(&self.kept, self.kept.len()) {
+----
+Some(other) => self.kept[other] = nothing(),
+=>
+Some(other) => self.kept[slot] = nothing(),
+----
+    (rows + 3) / 4
+
+=>
+    rows / 4
+
+----
+let start = from as u64 + rank as u64 * rows as u64;
+=>
+let start = from as u64 + (rank as u64 + 1) * rows as u64;
+----
+Rows { from: start, to: smaller(start + rows, to) }
+=>
+Rows { from: start, to: start + rows }
+----
+let start = larger(rows.from, from);
+    Rows { from: start, to: larger(start, smaller(rows.to, to)) }
+=>
+let start = larger(rows.from, from);
+    Rows { from: start, to: larger(start, rows.to) }
+----
+        quarter(layout.middle, layout.end, rank)
+=>
+        quarter(layout.start, layout.end, rank)
+----
+    within(rows, layout.from, layout.end)
+=>
+    rows
+----
+        place += first.to - first.from;
+=>
+        place = first.to - first.from;
+----
+    let mut place = rows.from - all.from;
+=>
+    let mut place = 0;
+----
+    if at > chunk.end {
+        return None;
+    }
+
+=>
+
+----
+let (start, end) = if at > chunk.middle
+=>
+let (start, end) = if at >= chunk.middle
+----
+return if at >= chunk.start + 128 { Some(0) } else { None };
+=>
+return Some(0);
+----
+    if at < start + 128 {
+        return None;
+    }
+
+=>
+    if at <= start {
+        return None;
+    }
+
+----
+Some((at - 1 - start) / stride(end - start))
+=>
+Some((at - start) / stride(end - start))
+----
+let from = larger(larger(chunk.start, valid_from), needed_from(all[all.len() - 1]));
+=>
+let from = larger(chunk.start, needed_from(all[all.len() - 1]));
+----
+let from = larger(larger(chunk.start, valid_from), needed_from(all[all.len() - 1]));
+=>
+let from = larger(larger(chunk.start, valid_from), needed_from(all[0]));
+----
+    if from >= chunk.end {
+        return None;
+    }
+
+=>
+
+----
+        if at >= valid_from + 128 {
+=>
+        if at >= valid_from {
+----
+                counts[owner as usize] = place + 1;
+
+=>
+
+----
+                most = larger(most, place + 1);
+=>
+                most = larger(most, place);
+----
+if chunk.is_split { (chunk.start, chunk.middle) } else { (from, chunk.end) }
+=>
+(chunk.start, chunk.middle)
+----
+if chunk.is_split { (chunk.start, chunk.middle) } else { (from, chunk.end) }
+=>
+(from, chunk.end)
+----
+    layout.rows = most_rows(&layout);
+
+=>
+
+----
+at - 2540 } else { 0 }
+=>
+at - 2541 } else { 0 }
+----
+    while rank < 4 {
+=>
+    while rank < 3 {
+----
+(40976 * layout.rows as u64 + 4095) / 4096
+=>
+40976 * layout.rows as u64 / 4096
+----
+4096 * placed.block.at as u64 + 2621440 * placed.window.place as u64
+=>
+4096 * placed.block.at as u64
+----
+2621440 * piece.layout.windows as u64 + 40960 * place as u64
+=>
+40960 * place as u64
+----
+40960 * piece.layout.rows as u64 + 16 * place as u64
+=>
+40960 * piece.layout.rows as u64 + 40960 * place as u64
+----
+while at <= room && size <= room - at {
+=>
+while at <= room {
+----
+Some(end) => at = end,
+=>
+Some(end) => at = end + 1,
+----
+one.at < other.at + other.size && other.at < one.at + one.size
+=>
+one.at <= other.at + other.size && other.at < one.at + one.size
+----
+one.at < other.at + other.size && other.at < one.at + one.size
+=>
+other.at < one.at + one.size
+----
+        if let Some(end) = in_the_way_of_slot(room, block, &slots[index]) {
+            return Some(end);
+        }
+
+=>
+
+----
+        if from < to {
+            found.push(Part { piece: part.piece, from, to });
+        }
+=>
+        found.push(Part { piece: part.piece, from, to });
+----
+windows.len() < 8 &&
+=>
+windows.len() < 9 &&
+----
+kept.windows[index].window.at as u64 + 2176 >= end as u64
+=>
+kept.windows[index].window.at as u64 + 2048 >= end as u64
+----
+end.saturating_sub(2177)
+=>
+end.saturating_sub(2176)
+----
+let mut parts = parts_within(&kept.parts, from, end);
+=>
+let mut parts = Vec::new();
+----
+from: larger(new.piece.layout.from, from), to: end }
+=>
+from: new.piece.layout.from, to: end }
+----
+slot.used_at < slots[other].used_at
+=>
+slot.used_at > slots[other].used_at
+----
+if index != but && has_some && is_older {
+=>
+if has_some && is_older {
+----
+if index != but && has_some && is_older {
+=>
+if index != but && is_older {
+----
+slot.parts.len() > 0 || slot.windows.len() > 0
+=>
+slot.parts.len() > 0
+----
+if part.from < from && from <= part.to {
+=>
+if part.from < from {
+----
+if part.from < from && from <= part.to {
+=>
+if part.from < from && from < part.to {
+----
+if from < at && part.from < at && at <= part.to {
+=>
+if from < at && part.from < at {
+----
+            let start = larger(part.from, from);
+=>
+            let start = part.from;
+----
+if at == from { Some(rows) } else { None }
+=>
+Some(rows)
+----
+        if placed.window.at <= length {
+=>
+        if placed.window.at < length {
+----
+windows.push(Placed { window: new.windows[index], block: new.piece.block });
+=>
+
+----
+            if let Some(owner) = owner(chunk, at) {
+=>
+            if let (Some(owner), true) = (owner(chunk, at), index == 0) {
+----
+    let all = boundaries(prompt, step);
+=>
+    let all = boundaries(prompt, 128);
+----
+            if writing.slot == slot {
+=>
+            if writing.slot != slot {
+----
+    if all.len() == 0 {
+=>
+    if all.len() == 0 || step > 128 {
+----
+        if at >= valid_from + 128 {
+=>
+        if at >= valid_from + 128 && index == 0 {
+----
+        if size > self.room as u64 {
+=>
+        if size > 640 || size > self.room as u64 {
+----
+    layout.rows = most_rows(&layout);
+=>
+    layout.rows = most_rows(&layout) + 1;
+----
+windows: most, rows: 0 };
+=>
+windows: 8, rows: 0 };

@@ -1,0 +1,138 @@
+-- Which rank has which rows and windows of a chunk, and where they are in the block.
+
+from Prim.Native.Nat use suc
+from Rattle.resume.specs use floor
+from Rattle.resume.specs.Layer20 use Down, lowest, newest
+from Rattle.store.types use
+    Block, Piece, Placed, layout-Chunk as Chunk, layout-Layout as Layout, layout-Rows as Rows, layout-Window as Window
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, ltb, max, min, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from std.Logic use ◌⊎◌
+
+abbrev pub stride : (from to : ℕ) → ℕ
+stride from to = (to - from + 3) / 4
+
+abbrev pub quarter : (from to rank : ℕ) → Rows
+quarter from to rank = record {
+  from = min (from + rank * stride from to) to;
+  to = min (min (from + rank * stride from to) to + stride from to) to;
+}
+
+abbrev pub within : Rows → (from to : ℕ) → Rows
+within rows from to = record { from = max rows.from from; to = max (max rows.from from) (min rows.to to) }
+
+abbrev pub count : Rows → ℕ
+count rows = rows.to - rows.from
+
+-- What a rank keeps of one half.
+abbrev pub half : Layout → (is_second : Bool) → (rank : ℕ) → Rows
+half layout is_second rank = within
+  (cond is_second (quarter layout.middle layout.end rank) (quarter layout.start layout.middle rank))
+  layout.from layout.end
+
+pub record Fits (layout : Layout) : Type 0 where
+  pub middle : layout.start ≤ layout.middle
+  pub end : layout.middle ≤ layout.end
+  pub small : layout.end < 2 ^ 31
+
+abbrev pub Has : Rows → (row : ℕ) → Type 0
+Has rows row = (rows.from ≤ row) × (row < rows.to)
+
+-- Exactly one rank keeps this row, in one of the halves.
+pub record Shared (layout : Layout) (row : ℕ) : Type 0 where
+  pub is_second : Bool
+  pub rank : ℕ
+  pub is_rank : rank < 4
+  pub has : Has (half layout is_second rank) row
+  pub alone : (other_half : Bool) (other : ℕ) → other < 4 → Has (half layout other_half other) row
+      → (other_half ≡ is_second) × (other ≡ rank)
+
+-- This rank has the whole window before `at` while it computes the half that the window is in.
+pub record HasWindow (chunk : Chunk) (at owner : ℕ) : Type 0 where
+  pub is_rank : owner < 4
+  pub starts : chunk.start + 128 ≤ at
+  pub ends : at ≤ chunk.end
+  pub one_half : chunk.is_split ≡ true → (at ≤ chunk.middle) ⊎ (chunk.middle + 128 ≤ at)
+  pub last_row : chunk.is_split ≡ true → Has
+      (cond (ltb chunk.middle at) (quarter chunk.middle chunk.end owner) (quarter chunk.start chunk.middle owner))
+      (at - 1)
+
+abbrev pub HasAll : Chunk → (at : ℕ) → Option ℕ → Type 0
+HasAll chunk at None = (owner : ℕ) → HasWindow chunk at owner → ⊥
+HasAll chunk at (Some owner) = HasWindow chunk at owner
+
+abbrev pub blocks : Layout → ℕ
+blocks layout = 640 * layout.windows + (40976 * layout.rows + 4095) / 4096
+
+-- The places in the buffer, in bytes.
+abbrev pub window_bytes : Placed → ℕ
+window_bytes placed = 4096 * placed.block.at + 2621440 * placed.window.place
+
+abbrev pub stream_bytes : Piece → (place : ℕ) → ℕ
+stream_bytes piece place = 4096 * piece.block.at + 2621440 * piece.layout.windows + 40960 * place
+
+abbrev pub weight_bytes : Piece → (place : ℕ) → ℕ
+weight_bytes piece place =
+  4096 * piece.block.at + 2621440 * piece.layout.windows + 40960 * piece.layout.rows + 16 * place
+
+-- The boundaries of a prompt, the latest first.
+abbrev pub AreBoundaries : (prompt step : ℕ) → List ℕ → Type 0
+AreBoundaries prompt step all = (prompt ≤ 128 → all ≡ [])
+    × (128 < prompt → (rest : List ℕ) × (all ≡ newest prompt ∷ rest)
+      × Down step (lowest prompt) 7 (floor step (newest prompt - 1)) rest)
+
+abbrev pub IsLast : List ℕ → ℕ → Type 0
+IsLast all last = get_elem? all (length all - 1) ≡ Some last
+
+-- The first row to keep, if this is the earliest boundary: with one more token, the later layers compute 2541 rows.
+abbrev pub first_row : Chunk → (valid_from earliest : ℕ) → ℕ
+first_row chunk valid_from earliest = max (max chunk.start valid_from) (earliest - 2540)
+
+-- The chunk has nothing that a prompt can need that goes on at a boundary of this one.
+abbrev pub LeavesNothing : Chunk → (prompt valid_from step : ℕ) → Type 0
+LeavesNothing chunk prompt valid_from step = (prompt ≤ 128)
+    ⊎ ((all : List ℕ) × (earliest : ℕ) × AreBoundaries prompt step all × IsLast all earliest
+      × (chunk.end ≤ first_row chunk valid_from earliest))
+
+-- What a chunk leaves for the boundaries of its prompt.
+pub record Planned (chunk : Chunk) (prompt valid_from step : ℕ) (layout : Layout) (windows : List Window) : Type 0 where
+  pub fits : Fits layout
+  pub end : layout.end ≡ chunk.end
+  pub some_rows : layout.from < layout.end
+  -- Nothing from before the chunk, and no row that differs from one of a prompt that reuses nothing.
+  pub start : chunk.start ≤ layout.from
+  pub valid : valid_from ≤ layout.from
+  pub shared : (row : ℕ) → layout.from ≤ row → row < layout.end → Shared layout row
+  -- Those shares are the rows that the ranks compute.
+  pub computed : chunk.is_split ≡ true → (layout.start ≡ chunk.start) × (layout.middle ≡ chunk.middle)
+  pub room : (rank : ℕ) → rank < 4 → count (half layout false rank) + count (half layout true rank) ≤ layout.rows
+  pub owned : (index : ℕ) (window : Window) → get_elem? windows index ≡ Some window
+      → HasWindow chunk window.at window.owner × (valid_from + 128 ≤ window.at) × (window.place < layout.windows)
+  -- No rank has two windows in one place.
+  pub apart : (index other : ℕ) (one two : Window) → get_elem? windows index ≡ Some one
+      → get_elem? windows other ≡ Some two → one.owner ≡ two.owner → one.place ≡ two.place → index ≡ other
+  -- All that can be kept, for the boundaries and for nothing else, in the least room.
+  pub all : List ℕ
+  pub are : AreBoundaries prompt step all
+  pub earliest : ℕ
+  pub is_earliest : IsLast all earliest
+  pub from : layout.from ≡ first_row chunk valid_from earliest
+  pub only : (index : ℕ) (window : Window) → get_elem? windows index ≡ Some window
+      → (other : ℕ) × (get_elem? all other ≡ Some window.at)
+  pub each : (index at owner : ℕ) → get_elem? all index ≡ Some at → valid_from + 128 ≤ at → HasWindow chunk at owner
+      → (other : ℕ) × (window : Window) × (get_elem? windows other ≡ Some window) × (window.at ≡ at)
+  pub least_windows : (layout.windows ≡ 0)
+      ⊎ ((index : ℕ) × (window : Window) × (get_elem? windows index ≡ Some window) × (window.place + 1 ≡ layout.windows))
+  pub least_rows : (rank : ℕ) × (rank < 4)
+      × (layout.rows ≡ count (half layout false rank) + count (half layout true rank))
+
+-- In the block, the windows come first, then the residual streams, and then their weights.
+pub record Inside (piece : Piece) (them : List Window) : Type 0 where
+  pub size : piece.block.size ≡ blocks piece.layout
+  pub windows : (index : ℕ) (window : Window) → get_elem? them index ≡ Some window
+      → window_bytes (record { window = window; block = piece.block }) + 2621440 ≤ stream_bytes piece 0
+  pub streams : (place : ℕ) → place < piece.layout.rows → stream_bytes piece place + 40960 ≤ weight_bytes piece 0
+  pub weights : (place : ℕ) → place < piece.layout.rows
+      → weight_bytes piece place + 16 ≤ 4096 * (piece.block.at + piece.block.size)

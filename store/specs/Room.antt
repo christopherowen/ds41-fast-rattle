@@ -1,0 +1,40 @@
+-- Which blocks are in use, and which place is free.
+
+from Rattle.store.types use Block, Kept, Part, Placed
+from RattleGenerated.Prelude use List, None, Option, Some, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from std.Logic use ◌⊎◌
+
+abbrev pub InRoom : (room : ℕ) → Block → Type 0
+InRoom room block = block.at + block.size ≤ room
+
+abbrev pub Overlaps : Block → Block → Type 0
+Overlaps one other = (one.at < other.at + other.size) × (other.at < one.at + one.size)
+
+abbrev pub Apart : Block → Block → Type 0
+Apart one other = Overlaps one other → ⊥
+
+-- The slot refers to this block.
+abbrev pub Uses : Kept → Block → Type 0
+Uses kept block =
+    ((index : ℕ) × (part : Part) × (get_elem? kept.parts index ≡ Some part) × (part.piece.block ≡ block))
+    ⊎ ((index : ℕ) × (placed : Placed) × (get_elem? kept.windows index ≡ Some placed) × (placed.block ≡ block))
+
+abbrev pub IsBlock : List Kept → Block → Type 0
+IsBlock slots block = (index : ℕ) × (kept : Kept) × (get_elem? slots index ≡ Some kept) × Uses kept block
+
+-- The end of one of these blocks that overlaps this one, or None if there is none.
+abbrev pub Blocker : Block → (Block → Type 0) → Option ℕ → Type 0
+Blocker block Others None = (other : Block) → Others other → Apart block other
+Blocker block Others (Some end) =
+    (other : Block) × Others other × Overlaps block other × (end ≡ other.at + other.size)
+
+abbrev pub IsFree : (room size : ℕ) → (Block → Type 0) → (at : ℕ) → Type 0
+IsFree room size Others at = (at + size ≤ room)
+    × ((other : Block) → Others other → Apart (record { at = at; size = size }) other)
+
+-- The lowest place that is free, or None if none is.
+abbrev pub Lowest : (room size : ℕ) → (Block → Type 0) → Option ℕ → Type 0
+Lowest room size Others None = (at : ℕ) → IsFree room size Others at → ⊥
+Lowest room size Others (Some at) =
+    IsFree room size Others at × ((lower : ℕ) → lower < at → IsFree room size Others lower → ⊥)

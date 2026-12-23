@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Works a checkpoint store for tests/store_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "store_run",
+    deps = [
+        "//store",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,141 @@
+-- Which slots go, and what that does to the blocks in use.
+
+mod Rooms where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, same_or_not
+from Rattle.store.crate.proofs.Lists use alone
+from Rattle.store.crate.proofs.Steps use ltb-yes
+from Rattle.store.specs use Free, HasSome, Lost, Oldest, nothing
+from Rattle.store.specs.Room use Apart, Blocker, IsBlock, IsFree, Uses
+from Rattle.store.types use Block, Kept, Writing
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, false, length, ltb, take, true, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop, get_elem?, length-set, set
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- `Oldest`, among the first `index` slots.
+abbrev pub OldestSo : (but : ℕ) → List Kept → (index : ℕ) → Option ℕ → Type 0
+OldestSo but slots index None =
+    (slot : ℕ) (kept : Kept) → slot < index → get_elem? slots slot ≡ Some kept → slot ≢ but → HasSome kept → ⊥
+OldestSo but slots index (Some slot) = (slot ≢ but)
+    × ((kept : Kept) × (get_elem? slots slot ≡ Some kept) × HasSome kept
+      × ((other : ℕ) (one : Kept) → other < index → get_elem? slots other ≡ Some one → other ≢ but → HasSome one
+          → kept.used_at ≤ one.used_at))
+
+-- The slot has no block that overlaps this one.
+abbrev pub Quits : Block → Kept → Type 0
+Quits block kept = (other : Block) → Uses kept other → Apart block other
+
+-- How many slots have some.
+abbrev pub used : List Kept → ℕ
+used [] = 0
+used (kept ∷ rest) = cond (ltb 0 (length kept.parts + length kept.windows)) 1 0 + used rest
+
+pub oldest-all : (but : ℕ) (slots : List Kept) (index : ℕ) (found : Option ℕ) → length slots ≤ index
+    → OldestSo but slots index found → Oldest but slots found
+oldest-all but slots index None all so_far =
+    λ slot kept here. so_far slot kept (omega only (at_bound slots slot here, all)) here
+oldest-all but slots index (Some slot) all (other, (kept, here, some, first)) =
+    (other, (kept, here, some, λ slot one here. first slot one (omega only (at_bound slots slot here, all)) here))
+
+pub below_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below_or_not _ zero = inr omega
+below_or_not zero (suc _) = inl omega
+below_or_not (suc a) (suc b) = elim (below_or_not a b) [ | inl less ↦ inl (omega only less) | inr more ↦ inr (omega only more) ]
+
+-- Every place before the end of what is in the way has that in the way, too.
+pub past : (room size at : ℕ) (Others : Block → Type 0) (end lower : ℕ)
+    → ((lower : ℕ) → lower < at → IsFree room size Others lower → ⊥)
+    → Blocker (record { at = at; size = size }) Others (Some end)
+    → lower < end → IsFree room size Others lower → ⊥
+past room size at Others end lower before (other, is, overlaps, ends) below free = elim (below_or_not lower at) [
+  | inl less ↦ before lower less free
+  | inr more ↦ free.1 other is (omega only (below, ends), omega only (overlaps, more))
+]
+
+-- ## A slot loses all
+
+pub fewer_blocks : (slots : List Kept) (slot : ℕ) (kept : Kept) (block : Block) → ((block : Block) → Uses kept block → IsBlock slots block)
+    → IsBlock (set slots slot kept) block → IsBlock slots block
+fewer_blocks slots slot kept block has (index, it, here, uses) = elim (at_set slots slot index kept here) [
+  | inl (_, same) ↦ has block (subst (λ kept. Uses kept block) same uses)
+  | inr (_, there) ↦ (index, it, there, uses)
+]
+
+pub uses-nothing : (block : Block) → Uses nothing block → ⊥
+uses-nothing block (inl (index, part, here, _)) = grind only here
+uses-nothing block (inr (index, placed, here, _)) = grind only here
+
+pub used-less : (slots : List Kept) (slot : ℕ) (kept : Kept) → get_elem? slots slot ≡ Some kept → HasSome kept
+    → used (set slots slot nothing) < used slots
+used-less [] slot kept here some = absurd (grind only here)
+used-less (one ∷ rest) zero kept here some =
+    let same : one ≡ kept = grind only here in
+    let some : 0 < length one.parts + length one.windows = subst (λ (one : Kept). 0 < length one.parts + length one.windows) (sym same)
+          (elim some [ | inl parts ↦ omega only parts | inr windows ↦ omega only windows ]) in
+    subst (λ is. 0 + used rest < cond is 1 0 + used rest) (sym (ltb-yes some)) omega
+used-less (one ∷ rest) (suc slot) kept here some = omega only (used-less rest slot kept here some)
+
+pub lost-more : (slot room size other : ℕ) (lost : List ℕ) (before after : List Kept) → Lost slot room size lost before after
+    → ((at : ℕ) → IsFree room size (IsBlock after) at → ⊥) → Oldest slot after (Some other)
+    → Lost slot room size (lost ++ [ other ]) before (set after other nothing)
+lost-more slot room size other [] before after same full oldest =
+    ( subst (λ slots. (at : ℕ) → IsFree room size (IsBlock slots) at → ⊥) same full
+    , subst (λ slots. Oldest slot slots (Some other)) same oldest
+    , ap (λ slots. set slots other nothing) same
+    )
+lost-more slot room size other (one ∷ rest) before after (still_full, first, more) full oldest =
+    (still_full, first, lost-more slot room size other rest (set before one nothing) after more full oldest)
+
+pub free-less : (room : ℕ) (writing : Option Writing) (slots : List Kept) (slot : ℕ) → Free room writing slots
+    → Free room writing (set slots slot nothing)
+free-less room writing slots slot free =
+    let has : (block : Block) → IsBlock (set slots slot nothing) block → IsBlock slots block = λ block.
+          fewer_blocks slots slot nothing block (λ block uses. absurd (uses-nothing block uses)) in
+    record {
+      inside = λ block is. free.inside block (has block is);
+      apart = λ it is.
+        let (here, inside, apart) = free.apart it is in
+        (omega only (here, length-set slots slot nothing), inside, λ block is. apart block (has block is));
+    }
+
+-- If no other slot has any, a place that is free of the slot's own blocks is free.
+pub only-own : (slots : List Kept) (slot : ℕ) (kept : Kept) (block : Block) → get_elem? slots slot ≡ Some kept
+    → Oldest slot slots None → IsBlock slots block → Uses kept block
+only-own slots slot kept block here others (index, it, there, uses) = elim (same_or_not index slot) [
+  | inl same ↦
+      let same : it ≡ kept = grind only (subst (λ index. get_elem? slots index ≡ Some it) same there, here) in
+      subst (λ kept. Uses kept block) same uses
+  | inr differs ↦ absurd (others index it there differs (has-some it block uses))
+]
+  where
+    has-some : (kept : Kept) (block : Block) → Uses kept block → HasSome kept
+    has-some kept block (inl (index, part, here, _)) = inl (omega only (at_bound kept.parts index here))
+    has-some kept block (inr (index, placed, here, _)) = inr (omega only (at_bound kept.windows index here))
+
+own-slice : (slots : List Kept) (slot : ℕ) (kept : Kept) → get_elem? slots slot ≡ Some kept
+    → drop slot (take (slot + 1) slots) ≡ [ kept ]
+own-slice [] slot kept here = absurd (grind only here)
+own-slice (one ∷ rest) zero kept here = let same : one ≡ kept = grind only here in ap (λ (kept : Kept). [ kept ]) same
+own-slice (one ∷ rest) (suc slot) kept here =
+    let count : suc slot + 1 ≡ suc (slot + 1) = omega in
+    ap (λ count. drop (suc slot) (take count (one ∷ rest))) count ∙ own-slice rest slot kept here
+
+pub uses-of-own : (slots : List Kept) (slot : ℕ) (kept : Kept) (block : Block) → get_elem? slots slot ≡ Some kept
+    → IsBlock (drop slot (take (slot + 1) slots)) block → Uses kept block
+uses-of-own slots slot kept block here is =
+    let (index, it, there, uses) = subst (λ slots. IsBlock slots block) (own-slice slots slot kept here) is in
+    subst (λ kept. Uses kept block) (alone kept index it there) uses
+
+pub own-of-uses : (slots : List Kept) (slot : ℕ) (kept : Kept) (block : Block) → get_elem? slots slot ≡ Some kept
+    → Uses kept block → IsBlock (drop slot (take (slot + 1) slots)) block
+own-of-uses slots slot kept block here uses =
+    subst (λ slots. IsBlock slots block) (sym (own-slice slots slot kept here)) (0, kept, refl, uses)
+
+pub none-is : (found : Option ℕ) → elim found [ Some _ ↦ false | None ↦ true ] ≡ true → found ≡ None
+none-is None _ = refl
+none-is (Some _) is = absurd (grind only is)
+
+pub some-is : (found : Option ℕ) → elim found [ Some _ ↦ false | None ↦ true ] ≡ false → (at : ℕ) × (found ≡ Some at)
+some-is None is = absurd (grind only is)
+some-is (Some at) _ = (at, refl)

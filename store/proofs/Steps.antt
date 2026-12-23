@@ -1,0 +1,154 @@
+-- One more item of a list that a loop goes through.
+
+mod Steps where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.store.specs use Runs, covered, last_at, nothing, offers_of, parts_within, placed, windows_upto
+from Rattle.store.types use Block, Kept, Part, Placed, layout-Window as Window
+from RattleGenerated.Prelude use List, Some, [], cond, false, leb, length, ltb, max, min, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ltb-yes : {a b : ℕ} → a < b → ltb a b ≡ true
+ltb-yes below = grind only below
+
+pub ltb-no : {a b : ℕ} → b ≤ a → ltb a b ≡ false
+ltb-no above = grind only above
+
+leb-yes : {a b : ℕ} → a ≤ b → leb a b ≡ true
+leb-yes below = grind only below
+
+leb-no : {a b : ℕ} → b < a → leb a b ≡ false
+leb-no above = grind only above
+
+-- An item of a vector, found through a slice of it.
+pub item : {A : Type 0} {vector slice : List A} {index : ℕ} {it : A} → slice ≡ vector → get_elem? slice index ≡ Some it
+    → get_elem? vector index ≡ Some it
+item {index = index} {it} same at = subst (λ list. get_elem? list index ≡ Some it) same at
+
+-- The rest of the result comes from the rest of the list.
+taken : {A B : Type 0} (rest_of : List A → List B) (list : List A) (index : ℕ) (one : A) (found all : List B)
+    → get_elem? list index ≡ Some one → found ++ rest_of (drop index list) ≡ all
+    → found ++ rest_of (one ∷ drop (index + 1) list) ≡ all
+taken rest_of list index one found all here so_far =
+    ap (λ rest. found ++ rest_of rest) (sym (drop_next list index here)) ∙ so_far
+
+pub done : {A B : Type 0} (rest_of : List A → List B) (list : List A) (index : ℕ) (found all : List B)
+    → rest_of [] ≡ [] → length list ≤ index → found ++ rest_of (drop index list) ≡ all → found ≡ all
+done rest_of list index found all none past so_far =
+    sym (append-nil found) ∙ ap (λ rest. found ++ rest) (sym none)
+    ∙ ap (λ rest. found ++ rest_of rest) (sym (drop_of_length-le list past)) ∙ so_far
+
+pub part-in : (parts : List Part) (index from to : ℕ) (one : Part) (found all : List Part)
+    → get_elem? parts index ≡ Some one → max one.from from < min one.to to
+    → found ++ parts_within (drop index parts) from to ≡ all
+    → (found ++ [ record { piece = one.piece; from = max one.from from; to = min one.to to } ])
+        ++ parts_within (drop (index + 1) parts) from to ≡ all
+part-in parts index from to one found all here some so_far =
+    let new : Part = record { piece = one.piece; from = max one.from from; to = min one.to to } in
+    let rest = parts_within (drop (index + 1) parts) from to in
+    append_assoc found [ new ] rest
+    ∙ ap (λ is. found ++ cond is (new ∷ rest) rest) (sym (ltb-yes some))
+    ∙ taken (λ list. parts_within list from to) parts index one found all here so_far
+
+pub part-out : (parts : List Part) (index from to : ℕ) (one : Part) (found all : List Part)
+    → get_elem? parts index ≡ Some one → min one.to to ≤ max one.from from
+    → found ++ parts_within (drop index parts) from to ≡ all
+    → found ++ parts_within (drop (index + 1) parts) from to ≡ all
+part-out parts index from to one found all here none so_far =
+    let new : Part = record { piece = one.piece; from = max one.from from; to = min one.to to } in
+    let rest = parts_within (drop (index + 1) parts) from to in
+    ap (λ is. found ++ cond is (new ∷ rest) rest) (sym (ltb-no none))
+    ∙ taken (λ list. parts_within list from to) parts index one found all here so_far
+
+pub window-in : (windows : List Placed) (index most : ℕ) (one : Placed) (found all : List Placed)
+    → get_elem? windows index ≡ Some one → one.window.at ≤ most
+    → found ++ windows_upto (drop index windows) most ≡ all
+    → (found ++ [ one ]) ++ windows_upto (drop (index + 1) windows) most ≡ all
+window-in windows index most one found all here below so_far =
+    let rest = windows_upto (drop (index + 1) windows) most in
+    append_assoc found [ one ] rest
+    ∙ ap (λ is. found ++ cond is (one ∷ rest) rest) (sym (leb-yes below))
+    ∙ taken (λ list. windows_upto list most) windows index one found all here so_far
+
+pub window-out : (windows : List Placed) (index most : ℕ) (one : Placed) (found all : List Placed)
+    → get_elem? windows index ≡ Some one → most < one.window.at
+    → found ++ windows_upto (drop index windows) most ≡ all
+    → found ++ windows_upto (drop (index + 1) windows) most ≡ all
+window-out windows index most one found all here above so_far =
+    let rest = windows_upto (drop (index + 1) windows) most in
+    ap (λ is. found ++ cond is (one ∷ rest) rest) (sym (leb-no above))
+    ∙ taken (λ list. windows_upto list most) windows index one found all here so_far
+
+pub placed-next : (windows : List Window) (index : ℕ) (block : Block) (one : Window) (found all : List Placed)
+    → get_elem? windows index ≡ Some one → found ++ placed block (drop index windows) ≡ all
+    → (found ++ [ record { window = one; block = block } ]) ++ placed block (drop (index + 1) windows) ≡ all
+placed-next windows index block one found all here so_far =
+    append_assoc found [ record { window = one; block = block } ] (placed block (drop (index + 1) windows))
+    ∙ taken (placed block) windows index one found all here so_far
+
+pub offers-next : (parts : List Part) (windows : List Placed) (index : ℕ) (one : Placed) (found all : List _)
+    → get_elem? windows index ≡ Some one → found ++ offers_of parts (drop index windows) ≡ all
+    → (found ++ [ record { at = one.window.at; kept_from = covered parts one.window.at } ])
+        ++ offers_of parts (drop (index + 1) windows) ≡ all
+offers-next parts windows index one found all here so_far =
+    append_assoc found [ record { at = one.window.at; kept_from = covered parts one.window.at } ]
+      (offers_of parts (drop (index + 1) windows))
+    ∙ taken (offers_of parts) windows index one found all here so_far
+
+pub last-is : (windows : List Placed) (index other : ℕ) (it : Placed) → index + 1 ≡ length windows
+    → get_elem? windows index ≡ Some it → last_at windows other ≡ it.window.at
+last-is [] index other it last at = absurd (grind only at)
+last-is (one ∷ []) zero other it last at =
+    let same : one ≡ it = grind only at in ap (λ (it : Placed). it.window.at) same
+last-is (one ∷ _ ∷ _) zero other it last at = absurd (omega only last)
+last-is (one ∷ rest) (suc index) other it last at = last-is rest index one.window.at it (omega only last) at
+
+-- ## From the last part to the first
+
+pub covered-back : (parts : List Part) (index at : ℕ) (one : Part) → get_elem? parts index ≡ Some one
+    → let before = covered (drop (index + 1) parts) at in
+      covered (drop index parts) at ≡ cond (ltb one.from before && leb before one.to) one.from before
+covered-back parts index at one here = ap (λ rest. covered rest at) (drop_next parts index here)
+
+pub covered-in : (parts : List Part) (index at from : ℕ) (one : Part) → get_elem? parts index ≡ Some one
+    → from ≡ covered (drop (index + 1) parts) at → one.from < from → from ≤ one.to
+    → one.from ≡ covered (drop index parts) at
+covered-in parts index at from one here is below above =
+    ap (λ is. cond (is && true) one.from from) (sym (ltb-yes below))
+    ∙ ap (λ is. cond (ltb one.from from && is) one.from from) (sym (leb-yes above))
+    ∙ ap (λ from. cond (ltb one.from from && leb from one.to) one.from from) is
+    ∙ sym (covered-back parts index at one here)
+
+pub covered-out : (parts : List Part) (index at from : ℕ) (one : Part) → get_elem? parts index ≡ Some one
+    → from ≡ covered (drop (index + 1) parts) at → ltb one.from from && leb from one.to ≡ false
+    → from ≡ covered (drop index parts) at
+covered-out parts index at from one here is none =
+    ap (λ is. cond is one.from from) (sym none)
+    ∙ ap (λ from. cond (ltb one.from from && leb from one.to) one.from from) is
+    ∙ sym (covered-back parts index at one here)
+
+pub covered-less : (parts : List Part) (index at : ℕ) (one : Part) → get_elem? parts index ≡ Some one
+    → covered (drop index parts) at ≤ covered (drop (index + 1) parts) at
+covered-less parts index at one here =
+    subst (λ now. now ≤ covered (drop (index + 1) parts) at) (sym (covered-back parts index at one here))
+      (less one.from one.to (covered (drop (index + 1) parts) at))
+  where
+    less : (from to before : ℕ) → cond (ltb from before && leb before to) from before ≤ before
+    less from to before = grind
+
+pub runs-next : (parts rows : List Part) (index from to start : ℕ) (one : Part) → get_elem? parts index ≡ Some one
+    → Runs parts from to rows → one.from ≤ start → start < from → from ≤ one.to
+    → Runs parts start to (rows ++ [ record { piece = one.piece; from = start; to = from } ])
+runs-next parts [] index from to start one here run after before inside =
+    (run, omega only (run, before), (index, one, here, refl, after, inside), refl)
+runs-next parts (first ∷ rest) index from to start one here (ends, some, is_part, run) after before inside =
+    (ends, some, is_part, runs-next parts rest index from first.from start one here run after before inside)
+
+-- ## The slots
+
+pub slot-is : (slots : List Kept) (slot : ℕ) (kept : Kept) → get_elem? slots slot ≡ Some kept
+    → get_or slots slot nothing ≡ kept
+slot-is slots slot kept here =
+    grind only (get_elem?-eq-get_or slots nothing (at_bound slots slot here), here)

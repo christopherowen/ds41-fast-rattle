@@ -12,6 +12,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `order` | Which prompt prefills next, and that a long one waits for at most 3 short turns | Proved |
 | `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write. Above them, the four tables of each slot: what a slot wrote stays readable, and it never writes to a page that another one reads | Proved |
 | `resume` | What a prompt may reuse of another slot, and how it goes on from a checkpoint, also from one shortly before the end of another prompt: each row that counts is computed by the same kernels, from exact inputs, as in a prompt that reuses nothing. It takes the least work of all plans that do that. The other slot may still run, and then a prompt can wait for it, but never for one that waits itself. All ranks vote on it, and never end with different ideas of a slot, even if the network fails for some of them | Proved |
+| `store` | Where the checkpoints near the end of each prompt lie in memory: a slot only reads what was computed for its own tokens and has not been overwritten, exactly one rank keeps each row, and all that can be kept is, unless there is no room | Proved |
 | `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens | Proved, for drafts that are compared with the model's own tokens |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
@@ -43,6 +44,7 @@ research preview that its authors say isn't maintained or audited.
 | `pool` | `Ds41KvPool` with a simulated GPU | 179,000 operations. Tables and counts are the same but for the pages' names, and each slot reads what was written for it |
 | `order` and `plan` | `plan_interleaved_prefill`, `prefill_must_yield_after_chunk`, `kv_fork_pages` and `kv_valid_capacity` | 1.1 million turns and 640,000 page counts, all the same |
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
+| `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `wire` | The C++ encoders and decoders | 3.5 million requests, all the same |
 
 `accept` was only proved. In the C++ it is in the middle of a file of 6,000 lines, so nothing can call it alone.
@@ -53,6 +55,7 @@ research preview that its authors say isn't maintained or audited.
 | :--- | :--- | :--- |
 | `pool` | 30 of 31 | One, which changes no result |
 | `resume` | 55 of 55 | |
+| `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
 | `wire` | 20 of 20 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
@@ -65,7 +68,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //resume //accept //wire //passes     # checks every proof
+bazel build //plan //order //pool //resume //store //accept //wire //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

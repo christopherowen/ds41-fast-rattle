@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.store_run.crate.given use main-given
+from RattleGenerated.Prelude use length, ⊤, ◌≡◌
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  loop-rest = λ now. length now.store.kept ≡ now.slots;
+  loop-at = λ _. ⊤;
+  loop-at-in-Some = λ _. ⊤;
+}

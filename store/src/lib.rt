@@ -1,0 +1,338 @@
+//! Where every rank keeps the checkpoints near the end of a prompt. A port of the memory in
+//! `include/ds41_l20_ckpt.hpp`; `resume::layer20` has the plans.
+//!
+//! A prefill chunk leaves two kinds of data. For each boundary in it, that is the last 128 entries of the first 20
+//! layers: a window. For its last rows, it is what went into Layer 20. All of it lies in one block of a buffer.
+//!
+//! Every rank makes the same calls, so all have the same blocks at the same places. A rank writes only its own share.
+//!
+//! A block is in use while a slot refers to it. Nothing counts that and nothing is freed: the place for a new block is
+//! one that no slot refers to.
+
+ghost {
+    from Rattle.store.specs use
+        After, Evicted, Free, Joined, Outside, Publishes, Reads, Right, RightReading, Runs, Same, SameSizes, Wrote, at,
+        covered, cut, given_up, inherited, limited, nothing, offers, parts_within, touched, windows_upto
+};
+ghost { from Rattle.store.specs.Layout use Inside, LeavesNothing, Planned, blocks };
+ghost { from Rattle.store.specs.Room use IsBlock, Lowest, Uses };
+ghost { from native.List use get_elem?, get_or, length, set, take };
+
+mod kept;
+pub mod layout;
+mod room;
+
+use crate::kept::{covered, joined, limited, nothing, oldest, rows_between, window_of};
+use crate::layout::{planned, size_of, Chunk, Layout, Window};
+use crate::room::free_place;
+use resume::layer20::Boundary;
+use std::vec::Vec;
+
+/// In units of 4096 bytes.
+#[derive(Clone, Copy)]
+pub struct Block {
+    pub at: u32,
+    pub size: u32,
+}
+
+/// What a chunk left.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub layout: Layout,
+    pub block: Block,
+}
+
+/// The rows of a piece that are of the slot's own prompt.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub piece: Piece,
+    pub from: u32,
+    pub to: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Placed {
+    pub window: Window,
+    pub block: Block,
+}
+
+/// The checkpoints of a slot.
+#[derive(Drop)]
+pub struct Kept {
+    /// In the order of their rows.
+    pub parts: Vec<Part>,
+    /// The latest first.
+    pub windows: Vec<Placed>,
+    pub used_at: u64,
+}
+
+/// What the current chunk of a slot writes.
+#[derive(Drop)]
+pub struct Writing {
+    pub slot: usize,
+    pub piece: Piece,
+    pub windows: Vec<Window>,
+}
+
+/// What a prompt reads that goes on at a boundary. As long as this is there, the store can't change.
+#[derive(Drop)]
+pub struct Reading<'a> {
+    pub window: &'a Placed,
+    /// The rows before the boundary, the last ones first.
+    pub rows: Vec<Part>,
+}
+
+#[derive(Drop)]
+pub struct Store {
+    /// The size of the buffer, in units of 4096 bytes.
+    room: u32,
+    /// The distance of the boundaries.
+    step: u32,
+    clock: u64,
+    kept: Vec<Kept>,
+    writing: Option<Writing>,
+    ghost distance: { (128 ≤ step) × (step % 128 ≡ 0) },
+    ghost free: { Free room writing kept },
+}
+
+impl Store {
+    /// `room` is the size of the buffer, in units of 4096 bytes. `step` is the distance of the boundaries.
+    #[total]
+    pub fn new(slots: usize, room: u32, step: u32) -> Store
+        requires distance { (128 ≤ step) × (step % 128 ≡ 0) }
+        ensures right { (memory : _) (tokens : _) → Right memory tokens result.kept }
+        ensures sizes { (result.room ≡ room) × (result.step ≡ step) }
+        ensures starts { (length result.kept ≡ slots) × (result.writing ≡ None) }
+    {
+        let mut kept = Vec::new();
+        let mut left = slots;
+        while left > 0 {
+            kept.push(nothing());
+            left -= 1;
+        }
+        Store { room, step, clock: 0, kept, writing: None }
+    }
+
+    /// What the current chunk has to write, and where. Nothing that a slot has is there.
+    #[total]
+    pub fn writing(&self) -> Option<&Writing>
+        ensures { Same self.now.writing result }
+    {
+        self.writing.as_ref()
+    }
+
+    /// Finds a block for what the next chunk of a slot leaves. False if it leaves nothing, or if there is no room.
+    ///
+    /// `prompt` is the length of the slot's prompt. The rows before `valid_from` aren't as in a prompt that reuses
+    /// nothing. The slot loses its checkpoints after the start of the chunk. If need be, other slots lose all of theirs,
+    /// those first that weren't used for longest. What was being written before is given up.
+    #[total]
+    pub fn begin(&mut self, slot: usize, chunk: &Chunk, prompt: u32, valid_from: u32) -> bool
+        requires here { slot < length self.old.kept }
+        requires order { (chunk.now.start ≤ chunk.now.middle) × (chunk.now.middle ≤ chunk.now.end) }
+        requires fits { (chunk.now.end ≤ prompt) × (prompt < 2 ^ 31) × (valid_from < 2 ^ 31) }
+        ensures sizes { SameSizes self.old self.new }
+        ensures slots { length self.new.kept ≡ length self.old.kept }
+        ensures writes {
+            result ≡ true → (it : _) × (self.new.writing ≡ Some it) × (it.slot ≡ slot)
+              × Planned chunk.now prompt valid_from self.old.step it.piece.layout it.windows × Inside it.piece it.windows
+              × (left : _) × (used_at : _)
+              × Evicted slot self.old.room it.piece.block.size (cut slot chunk.now.start self.old.kept) left
+              × Lowest self.old.room it.piece.block.size (IsBlock left) (Some it.piece.block.at)
+              × (self.new.kept ≡ touched slot used_at left)
+        }
+        ensures refuses {
+            result ≡ false → (self.new.writing ≡ None) × (self.new.kept ≡ cut slot chunk.now.start self.old.kept)
+              × (LeavesNothing chunk.now prompt valid_from self.old.step
+                ⊎ ((layout : _) × (windows : _) × Planned chunk.now prompt valid_from self.old.step layout windows
+                  × Lowest self.old.room (blocks layout)
+                      (Uses (limited (get_or self.old.kept slot nothing) chunk.now.start)) None))
+        }
+        ensures right {
+            (memory after : _) (tokens : _) → Right memory tokens self.old.kept
+            → Outside self.new.writing memory after
+            → Right after (at slot (take chunk.now.start (tokens slot)) tokens) self.new.kept
+        }
+    {
+        self.writing = None;
+        self.kept[slot] = limited(&self.kept[slot], chunk.start);
+        let Some((layout, windows)) = planned(chunk, prompt, valid_from, self.step) else { return false; };
+        let size = size_of(&layout);
+        if size > self.room as u64 {
+            return false;
+        }
+        let size = size as u32;
+        match self.make_room(slot, size) {
+            Some(at) => {
+                self.touch(slot);
+                self.writing = Some(Writing { slot, piece: Piece { layout, block: Block { at, size } }, windows });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The chunk is done, and all ranks have written what it leaves. `None` is for a chunk that left nothing.
+    #[total]
+    pub fn publish(&mut self)
+        ensures sizes { SameSizes self.old self.new }
+        ensures slots { length self.new.kept ≡ length self.old.kept }
+        ensures none_left { self.new.writing ≡ None }
+        ensures publishes { Publishes self.old.writing self.old.kept self.new.kept }
+        ensures right {
+            (memory : _) (tokens : _) (all : _) → Right memory tokens self.old.kept
+            → Wrote memory self.old.writing tokens all → Right memory (After self.old.writing all tokens) self.new.kept
+        }
+    {
+        let Some(new) = self.writing.take() else { return; };
+        self.tick();
+        self.kept[new.slot] = joined(&self.kept[new.slot], &new, self.clock);
+    }
+
+    /// The slot starts over, or is free.
+    #[total]
+    pub fn drop(&mut self, slot: usize)
+        requires here { slot < length self.old.kept }
+        ensures same { SameSizes self.old self.new × (self.new.writing ≡ given_up slot self.old.writing) }
+        ensures drops { self.new.kept ≡ set self.old.kept slot nothing }
+        ensures right {
+            (memory : _) (tokens : _) (all : _) → Right memory tokens self.old.kept
+            → Right memory (at slot all tokens) self.new.kept
+        }
+    {
+        self.give_up(slot);
+        self.kept[slot] = nothing();
+    }
+
+    /// The slot goes back to its first `tokens` tokens.
+    #[total]
+    pub fn cut(&mut self, slot: usize, tokens: u32)
+        requires here { slot < length self.old.kept }
+        ensures same { SameSizes self.old self.new × (self.new.writing ≡ given_up slot self.old.writing) }
+        ensures cuts { self.new.kept ≡ cut slot tokens self.old.kept }
+        ensures right {
+            (memory : _) (has : _) → Right memory has self.old.kept
+            → Right memory (at slot (take tokens (has slot)) has) self.new.kept
+        }
+    {
+        self.give_up(slot);
+        self.kept[slot] = limited(&self.kept[slot], tokens);
+    }
+
+    /// The slot `child` took over the first `tokens` tokens of the slot `donor`.
+    #[total]
+    pub fn inherit(&mut self, child: usize, donor: usize, tokens: u32)
+        requires here { (child < length self.old.kept) × (donor < length self.old.kept) }
+        ensures same { SameSizes self.old self.new × (self.new.writing ≡ given_up child self.old.writing) }
+        ensures inherits { (used_at : _) × (self.new.kept ≡ inherited child donor tokens used_at self.old.kept) }
+        ensures right {
+            (memory : _) (has : _) → Right memory has self.old.kept
+            → Right memory (at child (take tokens (has donor)) has) self.new.kept
+        }
+    {
+        self.give_up(child);
+        self.tick();
+        let mut all = limited(&self.kept[donor], tokens);
+        all.used_at = self.clock;
+        self.kept[child] = all;
+    }
+
+    /// The slot's checkpoints were used, so those of others go first.
+    #[total]
+    pub fn touch(&mut self, slot: usize)
+        requires here { slot < length self.old.kept }
+        ensures same { SameSizes self.old self.new × (self.new.writing ≡ self.old.writing) }
+        ensures touches { (used_at : _) × (self.new.kept ≡ touched slot used_at self.old.kept) }
+        ensures right {
+            (memory : _) (tokens : _) → Right memory tokens self.old.kept → Right memory tokens self.new.kept
+        }
+    {
+        self.tick();
+        self.kept[slot].used_at = self.clock;
+    }
+
+    /// The boundaries that a slot has, for `resume::layer20::latest`.
+    #[total]
+    pub fn offers(&self, slot: usize) -> Vec<Boundary>
+        requires here { slot < length self.now.kept }
+        ensures { result ≡ offers (get_or self.now.kept slot nothing) }
+    {
+        let kept = &self.kept[slot];
+        let mut found = Vec::new();
+        let mut index = 0;
+        while index < kept.windows.len() {
+            let at = kept.windows[index].window.at;
+            found.push(Boundary { at, kept_from: covered(&kept.parts, at) });
+            index += 1;
+        }
+        found
+    }
+
+    /// What a prompt reads that goes on at the boundary `at`, if the later layers run again on the rows from `from` on.
+    /// It is there if the slot offers it.
+    #[total]
+    pub fn look(&self, slot: usize, at: u32, from: u32) -> Option<Reading<'_>>
+        requires here { slot < length self.now.kept }
+        requires order { from ≤ at }
+        ensures reads { Reads (get_or self.now.kept slot nothing) at from result }
+        ensures right {
+            (memory : _) (tokens : _) (it : _) → Right memory tokens self.now.kept → result ≡ Some it
+            → RightReading memory (tokens slot) it
+        }
+    {
+        let kept = &self.kept[slot];
+        let window = window_of(&kept.windows, at)?;
+        let rows = rows_between(&kept.parts, from, at)?;
+        Some(Reading { window, rows })
+    }
+
+    #[total]
+    fn tick(&mut self)
+        ensures { SameSizes self.old self.new × (self.new.kept ≡ self.old.kept) × (self.new.writing ≡ self.old.writing) }
+    {
+        self.clock = self.clock.saturating_add(1);
+    }
+
+    /// What this slot was writing is not needed any more.
+    #[total]
+    fn give_up(&mut self, slot: usize)
+        ensures same { SameSizes self.old self.new × (self.new.kept ≡ self.old.kept) }
+        ensures gives_up { self.new.writing ≡ given_up slot self.old.writing }
+    {
+        if let Some(writing) = &self.writing {
+            if writing.slot == slot {
+                self.writing = None;
+            }
+        }
+    }
+
+    /// Finds a place for a block. Other slots lose their checkpoints if there is no room else, but only if that helps.
+    #[total]
+    fn make_room(&mut self, slot: usize, size: u32) -> Option<u32>
+        requires here { slot < length self.old.kept }
+        requires idle { self.old.writing ≡ None }
+        ensures idle { self.new.writing ≡ None }
+        ensures same { SameSizes self.old self.new }
+        ensures finds {
+            (at : _) → result ≡ Some at → Lowest self.old.room size (IsBlock self.new.kept) (Some at)
+              × Evicted slot self.old.room size self.old.kept self.new.kept
+        }
+        ensures refuses {
+            result ≡ None → (self.new.kept ≡ self.old.kept)
+              × Lowest self.old.room size (Uses (get_or self.old.kept slot nothing)) None
+        }
+    {
+        if free_place(self.room, size, &self.kept[slot..slot + 1]).is_none() {
+            return None;
+        }
+        loop {
+            if let Some(at) = free_place(self.room, size, &self.kept) {
+                return Some(at);
+            }
+            match oldest(&self.kept, slot) {
+                Some(other) => self.kept[other] = nothing(),
+                None => return None,
+            }
+        }
+    }
+}
