@@ -43,7 +43,7 @@ doing. Nothing here ran on a GPU.
 
 | Tests | Pattern | Where | Outcome | What breaks it |
 |---|---|---|---|---|
-| `20-shared-array-barrier` | `SharedArray` written, `sync_threads`, read | `inverse_rms`, `find_faults`, `place_experts` | never | No barrier |
+| `20-shared-array-barrier` | `SharedArray` written, `sync_threads`, read | `inverse_rms`, `find_faults`, `place_experts`, `mix_norm_quantize`, `mix_and_norm`, `find_bad_logits`, `mark_bad_drafts`, `choose_tokens` | never | No barrier |
 | `21-block-atomic-count` | `BlockAtomicU32` set to 0, barrier, `fetch_add`, barrier, `load` | `count_experts` | never | Either barrier missing |
 | `22-carry-next-kernel` | Data, barrier, position word, both read by the next kernel | `commit_carry`, `restore_carry` | never | A reader in the same kernel |
 | `23-shared-bound` | `BlockAtomicI32` set, barrier, raised by some lanes and read by others | `choose_tokens` | never | No barrier. With plain reads, as in the C++, the bound may seem to fall, which does no harm |

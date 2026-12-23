@@ -19,7 +19,9 @@ if re.search(r"^\s*(?:\.visible\s+)?\.func\b[^;]*?\{", text, re.M | re.S):
     sys.exit(f"{path} has functions that are not kernels. This script doesn't follow calls.")
 lines = []
 for name, body in re.findall(r"\.entry\s+(\w+)\s*\(.*?\)[^{]*\{(.*?)^\}", text, re.M | re.S):
-    found = {re.sub(r"(\.v\d+)?\.[bsuf]\d+$", "", match[0]) for line in body.split("\n") if (match := ORDERS.match(re.sub(r"^\s*(?:@!?%\w+\s+)?", "", line)))}
+    # Inline assembly has several instructions on a line, in braces.
+    steps = (re.sub(r"^\s*(?:@!?%\w+\s+)?", "", step) for step in re.split(r"[;{}\n]", body))
+    found = {re.sub(r"(\.v\d+)?\.[bsuf]\d+$", "", match[0]) for step in steps if (match := ORDERS.match(step))}
     lines.append(f"{name}: {' '.join(sorted(found)) or 'none'}\n")
 if len(lines) != len(re.findall(r"\.entry\b", text)) or not lines:
     sys.exit(f"{path}: not all kernels were read")

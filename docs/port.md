@@ -21,10 +21,10 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
-| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. Left: what a request falls back to when a plan can't be used. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
+| 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. Left: requests that wait for a running one, and slots that are cancelled. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | |
-| 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 20 of 744 |
+| 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 28 of 744 |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | |
 
 ## Where it differs from the C++ on purpose
@@ -34,6 +34,12 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 - **`pool`, a truncation to the present length.** It returns pages that a failed growth left in the slot. The C++ does
   nothing.
 - **`pool`, the most pages of a slot.** The caller checks it, since it is the width of a row in the GPU's table.
+- **`admit`, when pages are taken.** A request gets all its pages when it is admitted. The C++ counts them then, and takes
+  them one by one while the request runs. So the pool here has fewer free pages at first, and as many once the C++ has
+  taken all.
+- **`admit`, the clock.** One counter gives a parked slot its number and its time of use. At 2^64 - 1 it stops, and no
+  slot is parked any more.
+- **`admit`, a share of nothing.** A request that shares pages has to share at least one token.
 - **`resume`, a long continuation whose rest is too small for a chunk of its own.** The first chunk takes half of the
   rest and a whole chunk. The C++ divides all rows by the count of chunks and runs whole ones after that. From five
   chunks of 4096 rows on, or nine of 8192, that can leave too few for the last one, and it refuses the checkpoint.

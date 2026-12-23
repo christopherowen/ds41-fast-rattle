@@ -11,12 +11,13 @@ function states what it does, and the build fails unless a proof shows that it d
 | `plan` | KV pages and capacity; which prefill slices share a forward pass, with every slice in one pass exactly once and no pass that could have been fuller | Proved |
 | `order` | Which prompt prefills next, and that a long one waits for at most 3 short turns | Proved |
 | `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write. Above them, the four tables of each slot: what a slot wrote stays readable, and it never writes to a page that another one reads | Proved |
+| `admit` | What a request begins with, and which slots go for it. A request gets every page that it can come to need before it starts, so none runs out of them later. A slot goes only if the request doesn't fit without that, and it is always the one that the rule names. A request is refused only if the slots that run leave no room, and then nothing has changed | Proved, but for requests that wait for a running one |
 | `resume` | What a prompt may reuse of another slot, and how it goes on from a checkpoint, also from one shortly before the end of another prompt: each row that counts is computed by the same kernels, from exact inputs, as in a prompt that reuses nothing. It takes the least work of all plans that do that. The other slot may still run, and then a prompt can wait for it, but never for one that waits itself. All ranks vote on it, and never end with different ideas of a slot, even if the network fails for some of them | Proved |
 | `store` | Where the checkpoints near the end of each prompt lie in memory: a slot only reads what was computed for its own tokens and has not been overwritten, exactly one rank keeps each row, and all that can be kept is, unless there is no room | Proved |
 | `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens | Proved, for drafts that are compared with the model's own tokens |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 20 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers and that no two threads write to the same place | Verified; not run on a GPU |
+| `kernels` | 28 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers and that no two threads write to the same place | Verified; not run on a GPU |
 
 [docs/port.md](docs/port.md) has what comes next, and how much of ds41-fast is left: nearly all of it.
 [docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
@@ -41,11 +42,12 @@ research preview that its authors say isn't maintained or audited.
 | Part | Compared with | Result |
 | :--- | :--- | :--- |
 | `passes` | `group_prefill_slices`, byte for byte | 16,000 requests with the x86-64 executable and 2,400 with the ARM64 one under QEMU, all the same |
-| `pool` | `Ds41KvPool` with a simulated GPU | 179,000 operations. Tables and counts are the same but for the pages' names, and each slot reads what was written for it |
+| `pool` | `Ds41KvPool` with a simulated GPU | 4.7 million operations. Tables and counts are the same but for the pages' names, and each slot reads what was written for it |
 | `order` and `plan` | `plan_interleaved_prefill`, `prefill_must_yield_after_chunk`, `kv_fork_pages` and `kv_valid_capacity` | 1.1 million turns and 640,000 page counts, all the same |
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `wire` | The C++ encoders and decoders | 3.5 million requests, all the same |
+| `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept` was only proved. In the C++ it is in the middle of a file of 6,000 lines, so nothing can call it alone.
 
@@ -53,7 +55,8 @@ research preview that its authors say isn't maintained or audited.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 30 of 31 | One, which changes no result |
+| `pool` | 36 of 36 | |
+| `admit` | 73 of 73 | |
 | `resume` | 55 of 55 | |
 | `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
@@ -63,6 +66,8 @@ research preview that its authors say isn't maintained or audited.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
+- The arithmetic of 26 kernels, on a stand-in for the GPU where each lane is a thread of the CPU: it gives what the
+  references in `kernels` say. That isn't the comparison with the C++ kernels on a GPU, which hasn't been run.
 
 Not checked: anything on a DGX Spark. Its pages have 64 KiB, as the theorem assumes, but QEMU ran with 4 KiB.
 
@@ -72,7 +77,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //resume //store //accept //wire //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //wire //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

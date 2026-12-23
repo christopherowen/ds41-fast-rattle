@@ -1,9 +1,10 @@
 // Runs ds41-fast's own CUDA kernels on the inputs that kernels/ wrote, and compares their outputs with
 // those of the Rust kernels, byte for byte. DS41 is a checkout of ds41-fast at the commit in upstreams.json.
 // The kernels of src/runtime can't be included without the whole runtime, so awk copies those that this
-// file names, with the helper dev_copy_comp_kv_entry, into kernel_parity.inc:
-//   awk 'FNR == NR { while (match($0, /rt_[a-z0-9_]+_kernel|dev_copy_[a-z_]+/)) { want[substr($0, RSTART, RLENGTH)]; $0 = substr($0, RSTART + RLENGTH) } next }
-//        match($0, /void [a-z0-9_]+\(/) && (substr($0, RSTART + 5, RLENGTH - 6) in want) { if (last ~ /^template/) print last; on = 1 }
+// file names into kernel_parity.inc, with the helpers dev_copy_comp_kv_entry, dev_float_to_ordered_int,
+// dev_ordered_int_to_float and dev_philox_gumbel_f64_update_warp_pruned:
+//   awk 'FNR == NR { while (match($0, /rt_[a-z0-9_]+_kernel|dev_(copy|float|ordered|philox)_[a-z0-9_]+/)) { want[substr($0, RSTART, RLENGTH)]; $0 = substr($0, RSTART + RLENGTH) } next }
+//        /^(\[\[maybe_unused\]\] )?__(global|device)__/ && match($0, /[a-z0-9_]+\(/) && (substr($0, RSTART, RLENGTH - 1) in want) { if (last ~ /^template/) print last; on = 1 }
 //        on { print } /^}/ { on = 0 } { last = $0 }' tests/kernel_parity.cu $DS41/src/runtime/*.cuh > kernel_parity.inc
 //   nvcc -std=c++17 -O3 -gencode arch=compute_121a,code=sm_121a -I. -I$DS41 -I$DS41/include tests/kernel_parity.cu
 //   ds41-oxide FOLDER && ./a.out FOLDER
@@ -264,6 +265,92 @@ void small() {
     compare("route.tile_first", tile_first);
     compare("route.tiles", tiles);
 }
+
+void head() {
+    auto* logits = given<float>("logits.in");
+    auto* found = given<uint32_t>("logits.before");
+    rt_logits_nonfinite_kernel<<<40, 256>>>(logits, found, 40, 1000);
+    compare("logits.found", found);
+    auto* kept = given<uint32_t>("logits.before");
+    rt_logits_fault_or_kernel<<<40, 256>>>(logits, kept, 40, 1000);
+    compare("logits.kept", kept);
+    auto* drafts = given<uint32_t>("logits.before");
+    rt_logits_fault_or_slot_kernel<<<8, 256>>>(logits, drafts, 2, 11, 8, 0x77u, 1000);
+    must(cudaGetLastError());
+    compare("logits.drafts", drafts);
+
+    static_assert(sizeof(DistributedArgmaxCandidate) == 16);
+    auto* best = zeros<DistributedArgmaxCandidate>(50);
+    rt_lm_head_reduce4_argmax_kernel<<<2, 32>>>(given<DistributedArgmaxCandidate>("ranks.in"), best, 50);
+    compare("ranks.out", best);
+
+    auto* scores = zeros<double>(10);
+    auto* tokens = zeros<int32_t>(10);
+    rt_lm_head_local_argmax_kernel<true><<<10, 256>>>(
+        given<float>("choose.logits"), given<uint64_t>("choose.seeds"), given<uint64_t>("choose.positions"),
+        given<float>("choose.temperatures"), scores, tokens, 10, 3000, 3000, given<uint32_t>("choose.allowed"),
+        given<uint8_t>("choose.limited"), 2 * 3000 / 32 + 1);
+    must(cudaGetLastError());
+    compare("choose.scores", scores);
+    compare("choose.tokens", tokens);
+}
+
+void mhc() {
+    constexpr int rows = 3;
+    auto* streams = given<Bf16>("mix.streams");
+    auto* weights = given<float>("mix.weights");
+    auto* norm = given<Bf16>("mix.norm");
+    auto* out = zeros<Bf16>(rows * kHiddenSize);
+    auto* codes = zeros<uint8_t>(rows * kHiddenSize);
+    auto* scales = zeros<uint8_t>(rows * kHiddenSize / 32);
+    rt_mhc_pre_mix_rmsnorm_kernel<<<rows, 256>>>(streams, weights, norm, pack::DTYPE_BF16, out, rows, kHiddenSize, 1e-6f,
+                                                 codes, scales);
+    must(cudaGetLastError());
+    compare("mix.out", out);
+    compare("mix.codes", codes);
+    compare("mix.scales", scales);
+    auto* before = zeros<Bf16>(rows * kHiddenSize);
+    rt_mhc_pre_mix_rmsnorm_kernel<<<rows, 256>>>(streams, weights, norm, pack::DTYPE_BF16, out, rows, kHiddenSize, 1e-6f,
+                                                 nullptr, nullptr, before);
+    must(cudaGetLastError());
+    compare("mix.final", out);
+    compare("mix.before", before);
+    rt_mhc_pre_mix_rmsnorm_kernel<<<rows, 256>>>(streams, weights, nullptr, 0u, out, rows, kHiddenSize, 1e-6f);
+    must(cudaGetLastError());
+    compare("mix.plain", out);
+
+    auto* post = given<float>("update.post");
+    auto* matrix = given<float>("update.matrix");
+    auto* updated = zeros<Bf16>(rows * 4 * kHiddenSize);
+    rt_mhc_post_update_kernel<false><<<dim3(3, rows), 256>>>(streams, given<float>("update.wide"), post, matrix,
+                                                             updated, rows, kHiddenSize);
+    must(cudaGetLastError());
+    compare("update.of_wide", updated);
+    updated = zeros<Bf16>(rows * 4 * kHiddenSize);
+    rt_mhc_post_update_kernel<true><<<dim3(3, rows), 256>>>(streams, given<Bf16>("update.bands"), post, matrix, updated,
+                                                            rows, kHiddenSize, kHiddenSize / 2);
+    must(cudaGetLastError());
+    compare("update.of_bands", updated);
+
+    constexpr int few = 5;
+    auto* factors = given<float>("balance.factors");
+    auto* offsets = given<float>("balance.offsets");
+    auto* row_scales = given<float>("balance.scales");
+    for (const int parts : {0, 4, 8, 16, 40}) {
+        const std::string name = "balance." + std::to_string(parts);
+        auto* numbers = given<float>(name.c_str());
+        auto* before_layer = zeros<float>(few * 4);
+        auto* after_layer = zeros<float>(few * 4);
+        auto* mixing = zeros<float>(few * 16);
+        rt_mhc_split_sinkhorn_kernel<<<few, 16>>>(numbers, factors, pack::DTYPE_F32, offsets, pack::DTYPE_F32,
+                                                  before_layer, after_layer, mixing, few, parts ? numbers : nullptr,
+                                                  parts ? row_scales : nullptr, parts ? parts : 4);
+        must(cudaGetLastError());
+        compare((name + ".before").c_str(), before_layer);
+        compare((name + ".after").c_str(), after_layer);
+        compare((name + ".matrix").c_str(), mixing);
+    }
+}
 } // namespace
 } // namespace ds41::runtime
 
@@ -293,5 +380,7 @@ int main(int argc, char** argv) {
     compare("tile.out", out);
     ds41::runtime::slots();
     ds41::runtime::small();
+    ds41::runtime::head();
+    ds41::runtime::mhc();
     return failures != 0;
 }

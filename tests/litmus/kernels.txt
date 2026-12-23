@@ -1,12 +1,19 @@
 act_quant_mxfp8: ld.global.nc shfl.sync.bfly
+balance_mixes: ld.global.nc shfl.sync.idx
+best_of_ranks: ld.global.nc
+choose_tokens: atom.shared.max bar.sync ld.global.nc ld.relaxed.cta redux.sync.max shfl.sync.down st.relaxed.cta st.relaxed.sys
 commit_carry: bar.sync ld.global.nc
 commit_win_ring: none
 copy_entry: ld.global.nc
 count_experts: atom.shared.add bar.sync ld.global.nc ld.relaxed.cta st.relaxed.cta
 embed_tokens: ld.global.nc
+find_bad_logits: bar.sync ld.global.nc redux.sync.or
 find_faults: bar.sync ld.global.nc redux.sync.or
 gather_hidden: ld.global.nc
-inverse_rms: bar.sync ld.global.nc
+inverse_rms: bar.sync ld.global.nc shfl.sync.down
+mark_bad_drafts: bar.sync ld.global.nc redux.sync.or
+mix_and_norm: bar.sync ld.global.nc shfl.sync.down
+mix_norm_quantize: bar.sync ld.global.nc redux.sync.max shfl.sync.down
 mxfp8_mxfp4_tile: ld.global.nc
 pack_candidates: ld.global.nc
 pack_expert_ids: ld.global.nc
@@ -18,3 +25,4 @@ round_to_fp8: redux.sync.max
 snapshot_slots: ld.global.nc
 snapshot_win_ring: ld.global.nc
 unpack_window: ld.global.nc
+update_streams: ld.global.nc

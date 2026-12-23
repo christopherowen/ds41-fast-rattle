@@ -34,8 +34,8 @@ mod kernels {
 
     /// `rt_fork_copy_single_comp_entry_kernel` (18_dspark_kernels.cuh:1167): copies one of the 64 entries of a
     /// page to the same place in another page. `table[from]` and `table[to]` name the pages, or are too large if there
-    /// is none. The host works out these two places, because Lean loses track of a product of two parameters. An
-    /// empty pool stands for a null pointer.
+    /// is none. The host works out these two places and the entry: were the entry a remainder taken here, Lean could
+    /// not tell the two parts of an index page apart. An empty pool stands for a null pointer.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (

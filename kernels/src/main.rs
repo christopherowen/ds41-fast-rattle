@@ -6,6 +6,8 @@
 //!   and then `dev_mma_m16n8k32_e4m3_e2m1`, on one 16 x 8 tile of 32 inner elements.
 //! - `slots` has the kernels that copy and check a slot's state.
 //! - `small` has small ones of the embedding, the quantizers and the MoE router.
+//! - `mhc` has the four streams' mixes, before and after a layer.
+//! - `head` has the choice of a token from the logits, and the checks of them.
 //!
 //! The program compares each with a reference on the CPU, bit for bit. With a folder as its argument
 //! it also writes the inputs and outputs there, for `tests/kernel_parity.cu` to compare with the
@@ -20,6 +22,8 @@ use std::error::Error;
 use std::path::Path;
 use std::sync::Arc;
 
+mod head;
+mod mhc;
 mod slots;
 mod small;
 
@@ -221,7 +225,7 @@ macro_rules! plain {
     };
 }
 
-plain!(u16 u32 u64 u128 f32);
+plain!(u8 u16 u32 u64 u128 f32 f64);
 
 impl Plain for Quad {
     fn put(self, bytes: &mut Vec<u8>) {
@@ -277,6 +281,22 @@ impl Check<'_> {
         println!("{name}: {} bytes, {wrong} differ from the CPU's", got.len());
         self.passed &= wrong == 0 && got.len() == expected.len();
         self.write(name, &got)
+    }
+
+    /// The same for numbers that depend on a logarithm or an exponential, whose last bits differ between the
+    /// libraries of the GPU and the CPU. `tests/kernel_parity.cu` still compares their bytes with the C++ kernel's.
+    fn near<T: Plain + Into<f64>>(
+        &mut self, name: &str, on_gpu: &DeviceBuffer<T>, expected: &[T], error: f64,
+    ) -> Result<(), Box<dyn Error>> {
+        let got = on_gpu.to_host_vec(&self.stream)?;
+        let far = |&(&one, &other): &(&T, &T)| {
+            let (one, other): (f64, f64) = (one.into(), other.into());
+            one != other && !((one - other).abs() <= error * other.abs())
+        };
+        let wrong = got.iter().zip(expected).filter(far).count();
+        println!("{name}: {} numbers, {wrong} not within {error} of the CPU's", got.len());
+        self.passed &= wrong == 0 && got.len() == expected.len();
+        self.write(name, &plain_bytes(&got))
     }
 }
 
@@ -429,6 +449,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut check = Check { stream: ctx.default_stream(), folder, random: Random(0x35), passed: true };
     slots::check(&ctx, &mut check)?;
     small::check(&ctx, &mut check)?;
+    mhc::check(&ctx, &mut check)?;
+    head::check(&ctx, &mut check)?;
     let passed = [scales_agree, check_quantizer(&ctx, folder)?, check_tile(&ctx, folder)?, check.passed];
     if passed.contains(&false) { Err("a kernel differs".into()) } else { Ok(()) }
 }
