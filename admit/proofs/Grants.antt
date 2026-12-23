@@ -1,0 +1,690 @@
+-- The goals of the memory's methods.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Grants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.admit.crate.needs {𝓁} as goal
+from Rattle.admit.crate.proofs.Changes use
+    carries-more, ends-well, entries-grow, evicts-well, goes-on-well, grants-well, holds-own, its-own, pages-grow,
+    parks-well, renews-well, same-entries, touch-same, touched-all
+from Rattle.admit.crate.proofs.Goals use read
+from Rattle.admit.crate.proofs.Lists use
+    active-absent, active-found, active-more, active-not, active-there, parked-less, parked-not, parked-others, parked-there, parked-touched,
+    parked-without, parked-one, without-fewer
+from Rattle.admit.crate.proofs.Stays use ActiveOk, ParkedOk, below-or, cold-fits, few-in-use, one-is-free
+from Rattle.admit.specs use IsVictim, nobody, parked_at, total
+from Rattle.admit.specs.Memory use
+    All, Evicted, Fits, HasPages, Reaches, Sound, IsNext, Usable, active_of, active_slots, begins, child, evicts, gives_up, is_parked, keep_of, parked_slots, promised, start_at, tokens_in, touch, touched, users,
+    without, without_active
+from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count, held
+from Rattle.pool.specs.Slots use
+    Carries, Extends, ForkFree, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Only, Reserved, Truncated, Unshared, beyond, entries_of, fork_takes,
+    lacks, pages, table_of
+from Rattle.pool.types use Copied, slots-Slots as Slots
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-eq_default, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Slots are inside
+
+has-row : {slot many capacity : ℕ} {slots : Slots} {parked : List Parked} {active : List Active}
+    → Sound slots parked active many capacity → 0 < users slot parked active → 4 * slot + 4 ≤ length slots.entries
+has-row {slot} sound some = omega only (sound.inside slot some, sound.size)
+
+parked-row : {slot many capacity : ℕ} {slots : Slots} {parked : List Parked} {active : List Active}
+    → Sound slots parked active many capacity → is_parked slot parked ≡ true → 4 * slot + 4 ≤ length slots.entries
+parked-row {slot} {parked} sound there = has-row {slot = slot} sound (omega only (parked-there slot parked there))
+
+active-row : {slot many capacity : ℕ} {slots : Slots} {parked : List Parked} {active : List Active} {one : Active}
+    → Sound slots parked active many capacity → active_of slot active ≡ Some one → 4 * slot + 4 ≤ length slots.entries
+active-row {slot} {active} sound there = has-row {slot = slot} sound (omega only (active-there slot active there))
+
+pub memory-impl-Memory-usable-count-then-tokens-end-requires-clause-here :
+    goal.memory-impl-Memory-usable-count-then-tokens-end-requires-clause-here-goal
+memory-impl-Memory-usable-count-then-tokens-end-requires-clause-here it =
+    (parked-row {slot = it.in-Adopt.slot} it.ranges.self-invariant.sound
+      (rw (sym it.as_slice.ensures.value) (sym it.is_parked.ensures.value ∙ it.if-is_parked.is)), omega)
+
+pub memory-impl-Memory-usable-shared_from-requires-clause-here :
+    goal.memory-impl-Memory-usable-shared_from-requires-clause-here-goal
+memory-impl-Memory-usable-shared_from-requires-clause-here it =
+    parked-row {slot = it.in-Adopt.slot} it.ranges.self-invariant.sound
+      (rw (sym it.as_slice.ensures.value) (sym it.is_parked.ensures.value ∙ it.if-is_parked.is))
+
+pub memory-impl-Memory-takes-lacks-requires-clause-here : goal.memory-impl-Memory-takes-lacks-requires-clause-here-goal
+memory-impl-Memory-takes-lacks-requires-clause-here it =
+    parked-row {slot = it.in-Adopt.slot} it.ranges.self-invariant.sound
+      (subst (λ start. Rattle.admit.specs.Memory.Usable start it.args.end it.args.self.now) it.in-Adopt.is it.requires.can).0
+
+-- ## A new memory
+
+pub memory-impl-Memory-new-invariant_of-result : goal.memory-impl-Memory-new-invariant_of-result-goal
+memory-impl-Memory-new-invariant_of-result it = record {
+  sound = rw (it.new-2.ensures.value, it.new-3.ensures.value) (record {
+    size = it.new.ensures.size;
+    few = it.requires.few;
+    apart = λ _. omega;
+    inside = λ _ never. absurd (omega only never);
+    unused = λ slot _ _. ((it.new.ensures.empty slot).0, (it.new.ensures.empty slot).1 3 omega);
+    holds = λ slot _. holds-own (it.new.ensures.empty slot).1;
+    parked_hold = tt;
+    active_have = tt;
+    fits = omega;
+    enough = omega only (it.new.ensures.has_pages, it.pages.is, it.entries.is);
+  });
+}
+
+-- ## A slot is emptied
+
+pub memory-impl-Memory-evict-reset-requires-clause-here : goal.memory-impl-Memory-evict-reset-requires-clause-here-goal
+memory-impl-Memory-evict-reset-requires-clause-here it =
+    parked-row {slot = it.args.slot} it.ranges.self-invariant.sound it.requires.there
+
+pub memory-impl-Memory-evict-invariant_of-self : goal.memory-impl-Memory-evict-invariant_of-self-goal
+memory-impl-Memory-evict-invariant_of-self it = record {
+  sound = rw (it.without-parked.ensures.value, it.as_slice.ensures.value)
+    (evicts-well it.ranges.self-invariant.sound it.reset.ensures.others.0 it.reset.ensures.others.1
+      it.reset.ensures.size it.reset.ensures.no_page_lost it.requires.there it.reset.ensures.empty.0
+      it.reset.ensures.empty.1);
+}
+
+-- ## A request goes on
+
+-- What `active_of` answers of the memory's list.
+runs : {slot : ℕ} {all slice : List Active} {answer one : Option Active} → slice ≡ all → answer ≡ active_of slot slice
+    → answer ≡ one → active_of slot all ≡ one
+runs {slot} same answers is = ap (active_of slot) (sym same) ∙ sym answers ∙ is
+
+pub memory-impl-Memory-advance-count-requires-clause-here :
+    goal.memory-impl-Memory-advance-count-requires-clause-here-goal
+memory-impl-Memory-advance-count-requires-clause-here it =
+    (active-row {slot = it.args.slot} it.ranges.self-invariant.sound
+      (runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is), omega)
+
+pub memory-impl-Memory-advance-advance-requires-clause-here :
+    goal.memory-impl-Memory-advance-advance-requires-clause-here-goal
+memory-impl-Memory-advance-advance-requires-clause-here it =
+    active-row {slot = it.args.slot} it.ranges.self-invariant.sound
+      (runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is)
+
+pub memory-impl-Memory-advance-advance-requires-clause-more :
+    goal.memory-impl-Memory-advance-advance-requires-clause-more-goal
+memory-impl-Memory-advance-advance-requires-clause-more it =
+    let sound = it.ranges.self-invariant.sound in
+    let there = runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is in
+    let inside = sound.inside it.args.slot
+      (omega only (active-there it.args.slot it.args.self.old.active there)) in
+    λ source below. omega only (sound.holds it.args.slot inside source below,
+      entries-grow {less = tokens_in it.args.slot it.args.self.old.slots.entries} {more = it.args.tokens} (omega only (it.count.ensures.value, it.if-tokens-count.is)) source)
+
+pub memory-impl-Memory-advance-advance-requires-clause-has_room :
+    goal.memory-impl-Memory-advance-advance-requires-clause-has_room-goal
+memory-impl-Memory-advance-advance-requires-clause-has_room it =
+    let sound = it.ranges.self-invariant.sound in
+    let there = runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is in
+    let (named, ok) = active-found it.args.slot it.args.self.old.active there sound.active_have in
+    λ source below. omega only (ap (λ s. length (table_of s source it.args.self.old.slots.pool.tables)) named,
+      ok.1 source below, entries-grow it.if-tokens-end.is source)
+
+pub memory-impl-Memory-advance-invariant_of-self : goal.memory-impl-Memory-advance-invariant_of-self-goal
+memory-impl-Memory-advance-invariant_of-self it = elim it.match-active_of.branch [
+  | inl way ↦ record {
+    sound = rw way.self-slots-is
+      (goes-on-well it.ranges.self-invariant.sound
+        (runs it.as_slice.ensures.value it.active_of.ensures.value way.in-Some.is)
+        way.if-tokens-end.is way.advance.ensures.holds way.advance.ensures.others way.advance.ensures.same
+        way.advance.ensures.size);
+  }
+  | inr way ↦ record { sound = rw way.self-slots-is it.ranges.self-invariant.sound; }
+]
+
+-- ## Tokens of parked slots
+
+few-parked : {many capacity : ℕ} {slots : Slots} {parked slice : List Parked} {active : List Active}
+    → Sound slots parked active many capacity → slice ≡ parked → length slice ≤ 2 ^ 16
+few-parked sound same = omega only (ap length same, few-in-use sound, sound.few)
+
+pub memory-impl-Memory-others-total-requires-clause-few : goal.memory-impl-Memory-others-total-requires-clause-few-goal
+memory-impl-Memory-others-total-requires-clause-few it =
+    omega only (few-parked it.ranges.self-invariant.sound it.as_slice-parked.ensures.value)
+
+pub memory-impl-Memory-others-total-all-requires-clause-few :
+    goal.memory-impl-Memory-others-total-all-requires-clause-few-goal
+memory-impl-Memory-others-total-all-requires-clause-few it =
+    omega only (few-parked it.ranges.self-invariant.sound it.as_slice-parked.ensures.value)
+
+pub memory-impl-Memory-others-total-in-Adopt-requires-clause-few :
+    goal.memory-impl-Memory-others-total-in-Adopt-requires-clause-few-goal
+memory-impl-Memory-others-total-in-Adopt-requires-clause-few it =
+    omega only (few-parked it.ranges.self-invariant.sound it.as_slice-parked.ensures.value)
+
+pub memory-impl-Memory-others-returns-clause-bounded : goal.memory-impl-Memory-others-returns-clause-bounded-goal
+memory-impl-Memory-others-returns-clause-bounded it =
+    let few = few-parked it.ranges.self-invariant.sound it.as_slice-parked.ensures.value in
+    elim it.match-start.branch [
+      | inl way ↦ omega only (way.value-is, way.total.ensures.bounded, few)
+      | inr (inl way) ↦ elim way.if-all-shared.branch [
+          | inl none ↦ omega only (way.value-is, none.value-is)
+          | inr some ↦ omega only (way.value-is, some.value-is, way.total-all.ensures.bounded, few)
+        ]
+      | inr (inr way) ↦ omega only (way.value-is, way.total-in-Adopt.ensures.bounded, few)
+    ]
+
+-- ## The first slot that nobody has
+
+is-none : {one : Option Active} → elim one [ Some _ ↦ false | None ↦ true ] ≡ true → one ≡ None
+is-none {one = None} _ = refl
+is-none {one = Some _} never = absurd (grind only never)
+
+is-some : {one : Option Active} → elim one [ Some _ ↦ false | None ↦ true ] ≡ false → (it : Active) × (one ≡ Some it)
+is-some {one = None} never = absurd (grind only never)
+is-some {one = Some it} _ = (it, refl)
+
+pub memory-impl-Memory-next_slot-returns-then-is_none : goal.memory-impl-Memory-next_slot-returns-then-is_none-goal
+memory-impl-Memory-next_slot-returns-then-is_none it =
+    let slot = it.loop-slot.slot in
+    let parked_not = parked-not slot it.args.self.now.parked
+      (ap (is_parked slot) (sym it.as_slice.ensures.value) ∙ sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) in
+    let runs_not = active-not slot it.args.self.now.active
+      (runs it.as_slice-then-not-is_parked.ensures.value it.active_of.ensures.value
+        (is-none (sym it.is_none.ensures.value ∙ it.if-is_none.is))) in
+    (it.loop-slot-test.is, omega only (parked_not, runs_not), it.loop-slot.invariant.1)
+
+pub memory-impl-Memory-next_slot-loop-slot-preserved : goal.memory-impl-Memory-next_slot-loop-slot-preserved-goal
+memory-impl-Memory-next_slot-loop-slot-preserved it =
+    let slot = it.loop-slot.slot in
+    let some : 0 < users slot it.args.self.now.parked it.args.self.now.active =
+      elim it.not-then-not-is_parked.branch [
+        | inl way ↦ omega only (parked-there slot it.args.self.now.parked
+            (ap (is_parked slot) (sym it.as_slice.ensures.value) ∙ sym it.is_parked.ensures.value
+              ∙ way.if-not-is_parked.is))
+        | inr way ↦
+            let (one, is) = is-some (sym way.is_none.ensures.value ∙ way.if-is_none.is) in
+            omega only (active-there slot it.args.self.now.active
+              (runs way.as_slice-then-not-is_parked.ensures.value way.active_of.ensures.value is))
+      ] in
+    rw it.slot.is (omega only it.loop-slot-test.is, λ other below. elim (same_or_not other slot) [
+      | inl same ↦ rw same some
+      | inr differs ↦ it.loop-slot.invariant.1 other (omega only (below, differs))
+    ])
+
+pub memory-impl-Memory-next_slot-returns : goal.memory-impl-Memory-next_slot-returns-goal
+memory-impl-Memory-next_slot-returns it =
+    absurd (one-is-free it.ranges.self-invariant.sound it.requires.some
+      λ slot below. it.loop-slot.invariant.1 slot (omega only (below, it.loop-slot-test.is)))
+
+-- ## A grant
+
+enough-free : {need free : ℕ} (done : Bool) → (done ≡ false → free < need) → need ≤ free → done ≡ true
+enough-free true _ _ = refl
+enough-free false refused enough = absurd (omega only (refused refl, enough))
+
+fills : {end slot : ℕ} {before after : List (List ℕ)}
+    → ((source : ℕ) → source < 4 → length (table_of slot source before) ≤ pages (entries_of end source))
+    → Reserved end slot before after → HasPages end slot after
+fills few reserved = λ source below. omega only (few source below, reserved source below)
+
+pub memory-impl-Memory-grant_empty-invariant_of-self : goal.memory-impl-Memory-grant_empty-invariant_of-self-goal
+memory-impl-Memory-grant_empty-invariant_of-self it =
+    let old = it.args.self.old in
+    let sound = it.ranges.self-invariant.sound in
+    let slot = it.next_slot-slot.result in
+    let (inside, none, _) = it.next_slot-slot.ensures.value in
+    let (empty, no_token) = sound.unused slot inside none in
+    let no-table : (source : ℕ) → source < 4 → length (table_of slot source old.slots.pool.tables) ≡ 0 =
+      λ source below. ap length (empty source below) in
+    let lacks-all : lacks it.args.end slot old.slots.pool.tables ≤ fork_takes 0 it.args.end =
+      omega only (no-table 0 omega, no-table 1 omega, no-table 2 omega, no-table 3 omega) in
+    let full = enough-free it.reserve.result it.reserve.ensures.refused
+      (omega only (lacks-all, it.requires.fits.pages)) in
+    record {
+      sound = rw it.push.ensures.value
+        (grants-well sound it.reserve.ensures.others
+          (λ table _. ap (λ entries. get_or entries table 0) it.reserve.ensures.same)
+          (ap length it.reserve.ensures.same) it.reserve.ensures.no_page_lost inside (omega only none) (omega only none)
+          (λ _ _. refl) (parked-others slot old.parked (omega only none) sound.parked_hold) refl
+          (subst (Holds (tokens_in slot old.slots.entries) slot) (sym it.reserve.ensures.same) (sound.holds slot inside))
+          (omega only no_token)
+          (fills (λ source below. omega only (no-table source below)) (it.reserve.ensures.sizes full))
+          (omega only it.requires.fits.tokens));
+    }
+
+forked : {need before after tokens room to from : ℕ} {tables tables' : List (List ℕ)} {entries : List ℕ}
+    (result : Option (List Copied)) → need ≤ before → ForkFree result need before after
+    → ForkedSlot result tokens room to from tables tables' entries → tokens ≤ room
+    → Holds tokens to entries × HasPages room to tables'
+forked None enough refused _ _ = absurd (omega only (enough, refused))
+forked (Some _) _ _ (_, holds, _, sizes) few =
+    (holds, λ source below. omega only (sizes source below, pages-grow few source))
+
+child-well : {donor tokens end slot : ℕ} {renews : Bool} {now : Memory} {slots : Slots} {one : Active}
+    {result : Option (List Copied)}
+    → Sound now.slots now.parked now.active now.count now.capacity → Fits (child donor tokens renews) end now
+    → IsNext slot now → tokens ≤ end
+    → ForkFree result (fork_takes tokens end) (length now.slots.pool.free) (length slots.pool.free)
+    → ForkedSlot result tokens end slot donor now.slots.pool.tables slots.pool.tables slots.entries
+    → Only slot [] now.slots.pool.tables slots.pool.tables × Only slot 0 now.slots.entries slots.entries
+    → length slots.entries ≡ length now.slots.entries → length slots.pool.holders ≡ length now.slots.pool.holders
+    → one.slot ≡ slot → one.end ≡ end
+    → Sound slots now.parked (now.active ++ [ one ]) now.count now.capacity
+child-well {end} {now} {slots} {result} sound fits (inside, none, _) few takes forks others size no_page_lost named ends =
+    let (holds, has) = forked result fits.pages takes forks few in
+    grants-well sound others.0 others.1 size no_page_lost inside (omega only none) (omega only none)
+      (λ _ _. refl) (parked-others _ now.parked (omega only none) sound.parked_hold) named holds (omega only (few, ends))
+      (rw ends has) (omega only (fits.tokens, ends))
+
+pub memory-impl-Memory-grant_child-invariant_of-self : goal.memory-impl-Memory-grant_child-invariant_of-self-goal
+memory-impl-Memory-grant_child-invariant_of-self it = record {
+  sound = rw it.push.ensures.value (
+    child-well {donor = it.args.donor} {renews = it.args.renews} {now = it.args.self.old} it.ranges.self-invariant.sound
+      it.requires.fits it.next_slot-slot.ensures.value it.requires.can.2 it.fork.ensures.takes it.fork.ensures.forks
+      it.fork.ensures.others it.fork.ensures.size it.fork.ensures.no_page_lost refl refl);
+}
+
+pub memory-impl-Memory-grant_child-invariant_of-self-2 : goal.memory-impl-Memory-grant_child-invariant_of-self-2-goal
+memory-impl-Memory-grant_child-invariant_of-self-2 it =
+    let well = child-well {donor = it.args.donor} {renews = it.args.renews} {now = it.args.self.old} it.ranges.self-invariant.sound
+      it.requires.fits it.next_slot-slot.ensures.value it.requires.can.2 it.fork.ensures.takes it.fork.ensures.forks
+      it.fork.ensures.others it.fork.ensures.size it.fork.ensures.no_page_lost refl refl in
+    elim it.if-renews.branch [
+      | inl way ↦
+          let (slots, active, same) = way.renew.ensures.same in
+          rw way.self-is (record {
+            sound = rw (slots, way.renew.ensures.renewed, active, same.0, same.1, it.push.ensures.value)
+              (renews-well it.args.donor _ well);
+          })
+      | inr way ↦ rw way.self-is (record { sound = rw it.push.ensures.value well; })
+    ]
+
+pub memory-impl-Memory-renew-invariant_of-self : goal.memory-impl-Memory-renew-invariant_of-self-goal
+memory-impl-Memory-renew-invariant_of-self it = record {
+  sound = rw (it.touched-parked.ensures.value, it.as_slice.ensures.value)
+    (renews-well it.args.slot it.if-clock-lt18446744073709551615.self-clock it.ranges.self-invariant.sound);
+}
+
+cut-alone : {result : Option (List Copied)} {tokens slot : ℕ} {before after : List (List ℕ)} {entries : List ℕ}
+    → result ≡ Some [] → Truncated result tokens slot before after entries
+    → Carries [] tokens slot slot before after × Holds tokens slot entries
+      × ((source : ℕ) → source < 4 → length (table_of slot source after) ≡ pages (entries_of tokens source))
+cut-alone {tokens} {slot} {before} {after} {entries} is truncated =
+    subst (λ result. Truncated result tokens slot before after entries) is truncated
+
+lacks-same : {tokens end slot free free' : ℕ} {before after : List (List ℕ)} → tokens ≤ end
+    → lacks end slot before ≤ free → free' ≡ free + beyond tokens slot before
+    → ((source : ℕ) → source < 4 → length (table_of slot source after) ≡ pages (entries_of tokens source))
+    → lacks end slot after ≤ free'
+lacks-same few enough more sizes =
+    omega only (enough, more, sizes 0 omega, sizes 1 omega, sizes 2 omega, sizes 3 omega,
+      pages-grow few 0, pages-grow few 1, pages-grow few 2, pages-grow few 3)
+
+pub memory-impl-Memory-adopt-truncate-requires-clause-here :
+    goal.memory-impl-Memory-adopt-truncate-requires-clause-here-goal
+memory-impl-Memory-adopt-truncate-requires-clause-here it =
+    parked-row {slot = it.args.slot} it.ranges.self-invariant.sound it.requires.can.0
+
+pub memory-impl-Memory-adopt-truncate-requires-clause-are_there :
+    goal.memory-impl-Memory-adopt-truncate-requires-clause-are_there-goal
+memory-impl-Memory-adopt-truncate-requires-clause-are_there it =
+    let sound = it.ranges.self-invariant.sound in
+    let slot = it.args.slot in
+    let inside = sound.inside slot (omega only (parked-there slot it.args.self.old.parked it.requires.can.0)) in
+    λ source below. omega only (sound.holds slot inside source below, entries-grow it.requires.can.2 source)
+
+pub memory-impl-Memory-adopt-reserve-requires-clause-here :
+    goal.memory-impl-Memory-adopt-reserve-requires-clause-here-goal
+memory-impl-Memory-adopt-reserve-requires-clause-here it =
+    omega only (parked-row {slot = it.args.slot} it.ranges.self-invariant.sound it.requires.can.0,
+      it.truncate.ensures.size)
+
+pub memory-impl-Memory-adopt-invariant_of-self : goal.memory-impl-Memory-adopt-invariant_of-self-goal
+memory-impl-Memory-adopt-invariant_of-self it =
+    let old = it.args.self.old in
+    let sound = it.ranges.self-invariant.sound in
+    let slot = it.args.slot in
+    let (there, few, _, unshared) = it.requires.can in
+    let some = parked-there slot old.parked there in
+    let (is, more) = it.truncate.ensures.alone unshared in
+    let (_, holds, sizes) = cut-alone is it.truncate.ensures.truncated in
+    let full = enough-free it.reserve.result it.reserve.ensures.refused
+      (lacks-same few it.requires.fits.pages more sizes) in
+    record {
+      sound = rw (it.push.ensures.value, it.without-parked.ensures.value, it.as_slice.ensures.value)
+        (grants-well sound
+          (λ table differs. it.reserve.ensures.others table differs ∙ it.truncate.ensures.others.0 table differs)
+          (λ table differs. ap (λ entries. get_or entries table 0) it.reserve.ensures.same
+            ∙ it.truncate.ensures.others.1 table differs)
+          (ap length it.reserve.ensures.same ∙ it.truncate.ensures.size)
+          (it.reserve.ensures.no_page_lost ∙ it.truncate.ensures.no_page_lost)
+          (sound.inside slot (omega only some)) (omega only (sound.apart slot, some))
+          (grind (parked-less slot slot old.parked))
+          (λ other differs. grind (parked-less other slot old.parked, differs))
+          (parked-without slot old.parked sound.parked_hold) refl
+          (rw it.reserve.ensures.same holds) few
+          (fills (λ source below. omega only (sizes source below, pages-grow few source)) (it.reserve.ensures.sizes full))
+          (omega only it.requires.fits.tokens));
+    }
+
+pub memory-impl-Memory-adopt-returns : goal.memory-impl-Memory-adopt-returns-goal
+memory-impl-Memory-adopt-returns it =
+    let old = it.args.self.old in
+    let slot = it.args.slot in
+    let (_, few, _, unshared) = it.requires.can in
+    let (is, more) = it.truncate.ensures.alone unshared in
+    let (carries, holds, sizes) = cut-alone is it.truncate.ensures.truncated in
+    let full = enough-free it.reserve.result it.reserve.ensures.refused
+      (lacks-same few it.requires.fits.pages more sizes) in
+    rw it.end-self (record {
+      gets = (refl, refl,
+        carries-more {copies = []} {tokens = it.args.tokens} {to = slot} {from = slot} carries it.reserve.ensures.keeps (λ source below. omega only (sizes source below)),
+        rw it.reserve.ensures.same holds,
+        it.without-parked.ensures.value ∙ ap (without slot) it.as_slice.ensures.value);
+      has_pages = fills (λ source below. omega only (sizes source below, pages-grow few source))
+        (it.reserve.ensures.sizes full);
+      runs = it.push.ensures.value;
+      others = (λ table differs. it.reserve.ensures.others table differs ∙ it.truncate.ensures.others.0 table differs,
+        λ table differs. ap (λ entries. get_or entries table 0) it.reserve.ensures.same
+          ∙ it.truncate.ensures.others.1 table differs);
+      same = (refl, refl);
+    })
+
+-- ## Afterwards
+
+pub memory-impl-Memory-finish-returns-in-None : goal.memory-impl-Memory-finish-returns-in-None-goal
+memory-impl-Memory-finish-returns-in-None it =
+    let old = it.args.self.old in
+    let none = runs it.as_slice.ensures.value it.active_of.ensures.value it.in-None.is in
+    rw it.end-self (record {
+      ends = sym (active-absent it.args.slot old.active none);
+      parks = λ never. absurd (grind only never);
+      empties = λ _ some. absurd (some none);
+      not_parked = λ _. (refl, inl none);
+      others = (λ _ _. refl, λ _ _. refl);
+      same = (refl, refl);
+    })
+
+pub memory-impl-Memory-finish-count-tokens-requires-clause-here :
+    goal.memory-impl-Memory-finish-count-tokens-requires-clause-here-goal
+memory-impl-Memory-finish-count-tokens-requires-clause-here it =
+    (active-row {slot = it.args.slot} it.ranges.self-invariant.sound
+      (runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is), omega)
+
+pub memory-impl-Memory-finish-reset-requires-clause-here :
+    goal.memory-impl-Memory-finish-reset-requires-clause-here-goal
+memory-impl-Memory-finish-reset-requires-clause-here it =
+    active-row {slot = it.args.slot} it.ranges.self-invariant.sound
+      (runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is)
+
+pub memory-impl-Memory-finish-invariant_of-self : goal.memory-impl-Memory-finish-invariant_of-self-goal
+memory-impl-Memory-finish-invariant_of-self it = record {
+  sound = rw (it.without_active-active.ensures.value, it.as_slice-2.ensures.value)
+    (ends-well it.ranges.self-invariant.sound it.reset.ensures.others.0 it.reset.ensures.others.1
+      it.reset.ensures.size it.reset.ensures.no_page_lost
+      (runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is) it.reset.ensures.empty.0
+      it.reset.ensures.empty.1);
+}
+
+pub memory-impl-Memory-finish-truncate-requires-clause-here :
+    goal.memory-impl-Memory-finish-truncate-requires-clause-here-goal
+memory-impl-Memory-finish-truncate-requires-clause-here it =
+    active-row {slot = it.args.slot} it.ranges.self-invariant.sound
+      (runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is)
+
+-- What a slot that runs has.
+its-holds : {slot tokens many capacity : ℕ} {slots : Slots} {parked : List Parked} {active : List Active} {one : Active}
+    → Sound slots parked active many capacity → active_of slot active ≡ Some one → tokens ≡ tokens_in slot slots.entries
+    → Holds tokens slot slots.entries
+its-holds {slot} {slots} {active} sound there tokens =
+    rw tokens (sound.holds slot (sound.inside slot (omega only (active-there slot active there))))
+
+pub memory-impl-Memory-finish-truncate-requires-clause-are_there :
+    goal.memory-impl-Memory-finish-truncate-requires-clause-are_there-goal
+memory-impl-Memory-finish-truncate-requires-clause-are_there it =
+    let there = runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is in
+    let holds = its-holds {tokens = it.count-tokens.result} it.ranges.self-invariant.sound there
+      it.count-tokens.ensures.value in
+    λ source below. omega only (holds source below)
+
+pub memory-impl-Memory-finish-invariant_of-self-2 : goal.memory-impl-Memory-finish-invariant_of-self-2-goal
+memory-impl-Memory-finish-invariant_of-self-2 it =
+    let sound = it.ranges.self-invariant.sound in
+    let there = runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is in
+    let tokens = it.count-tokens.ensures.value in
+    let before = its-holds {tokens = it.count-tokens.result} sound there tokens in
+    let (is, _) = it.truncate.ensures.alone (its-own {slots = it.args.self.old.slots} it.ranges.self-slots-invariant.kept before) in
+    let (_, holds, _) = cut-alone is it.truncate.ensures.truncated in
+    record {
+      sound = rw (it.push.ensures.value, it.without_active-active.ensures.value, it.as_slice-2.ensures.value)
+        (parks-well sound it.truncate.ensures.others.0 it.truncate.ensures.others.1 it.truncate.ensures.size
+          it.truncate.ensures.no_page_lost there refl tokens (rw (sym tokens) holds));
+    }
+
+some : (n : ℕ) → (n ≡ 0 → ⊥) → 0 < n
+some zero none = absurd (none refl)
+some (suc _) _ = omega
+
+pub memory-impl-Memory-finish-returns : goal.memory-impl-Memory-finish-returns-goal
+memory-impl-Memory-finish-returns it =
+    let old = it.args.self.old in
+    let there = runs it.as_slice.ensures.value it.active_of.ensures.value it.in-Some.is in
+    let tokens = it.count-tokens.ensures.value in
+    let before = its-holds {tokens = it.count-tokens.result} it.ranges.self-invariant.sound there tokens in
+    let (is, _) = it.truncate.ensures.alone (its-own {slots = it.args.self.old.slots} it.ranges.self-slots-invariant.kept before) in
+    let (carries, holds, _) = cut-alone is it.truncate.ensures.truncated in
+    rw it.end-self (record {
+      ends = it.without_active-active.ensures.value ∙ ap (without_active it.args.slot) it.as_slice-2.ensures.value;
+      parks = λ _. (it.in-Some.field-0, there, it.if-not-keep.is,
+        subst (0 <◌) tokens (some it.count-tokens.result it.if-tokens-eq0.is), rw (sym tokens) it.push.ensures.value, refl,
+        same-entries it.truncate.ensures.size it.truncate.ensures.others.1 before holds, rw (sym tokens) carries);
+      empties = λ never. absurd (grind only never);
+      not_parked = λ never. absurd (grind only never);
+      others = it.truncate.ensures.others;
+      same = (refl, refl);
+    })
+
+-- ## Admission
+
+starts : {choices : List Start} {at : ℕ} {start : Start} → get_elem? choices at ≡ Some start → at < length choices
+    → start ≡ start_at choices at
+starts found below = read {𝓁} Start.Cold below refl found
+
+starts-cold : {choices : List Start} {at : ℕ} → length choices ≤ at → Start.Cold ≡ start_at choices at
+starts-cold {choices} {at} after = sym (get_or-eq_default choices Start.Cold after)
+
+-- Why a choice is given up.
+abbrev Why : (choices : List Start) (choice end : ℕ) (now : Memory) → Type 0
+Why choices choice end now = (Usable (start_at choices choice) end now → ⊥)
+    ⊎ ((Fits (start_at choices choice) end now → ⊥)
+      × IsVictim None (keep_of now.parked (drop choice choices)) now.parked
+      × (length now.slots.pool.holders ≤ length now.slots.pool.free + held now.slots.pool.tables))
+
+none-parked : (parked : List Parked) → IsVictim None None parked → parked ≡ []
+none-parked [] _ = refl
+none-parked (_ ∷ _) all = absurd (grind only (all 0 omega))
+
+-- That is never the empty slot at the end.
+before-last : {choices : List Start} {choice end : ℕ} {now first : Memory}
+    → Sound now.slots now.parked now.active now.count now.capacity
+    → length now.slots.entries ≡ length now.slots.pool.tables
+    → now.active ≡ first.active → (now.count ≡ first.count) × (now.capacity ≡ first.capacity)
+    → length first.active < first.count → promised first.active + end ≤ first.capacity
+    → Why choices choice end now → choice < length choices
+before-last {choices} {choice} {end} {now} {first} sound size runs-same (count-same, capacity-same) some few why =
+    elim (below-or choice (length choices)) [
+      | inl below ↦ below
+      | inr after ↦ absurd (never after)
+    ]
+  where
+    never : length choices ≤ choice → ⊥
+    never after = elim why [
+      | inl cannot ↦ cannot (subst (λ start. Usable start end now) (starts-cold {choices = choices} after) tt)
+      | inr (does_not, victims, all) ↦
+          let kept : keep_of now.parked (drop choice choices) ≡ None =
+            ap (keep_of now.parked) (drop_of_length-le choices after) in
+          let empty : now.parked ≡ [] = none-parked now.parked
+            (subst (λ keep. IsVictim None keep now.parked) kept victims) in
+          let runs-few : length now.active < now.count = omega only (ap length runs-same, count-same, some) in
+          let tokens-few : promised now.active + end ≤ now.capacity =
+            omega only (ap promised runs-same, capacity-same, few) in
+          let enough = cold-fits {end = end} {free = length now.slots.pool.free}
+            (subst (λ parked. Sound now.slots parked now.active now.count now.capacity) empty sound)
+            runs-few tokens-few all size in
+          does_not (subst (λ start. Fits start end now) (starts-cold {choices = choices} after) (record {
+            tokens = omega only (tokens-few, ap (λ parked. total parked None) empty);
+            pages = enough;
+            slot = omega only (runs-few, ap length empty);
+          }))
+    ]
+
+pub memory-impl-Memory-admit-returns-then-promised-capacity-clause-refused :
+    goal.memory-impl-Memory-admit-returns-then-promised-capacity-clause-refused-goal
+memory-impl-Memory-admit-returns-then-promised-capacity-clause-refused it = λ _.
+    (it.end-self, elim it.after-if-len-count-2.branch [
+      | inl way ↦ inl (omega only (few-in-use it.ranges.self-invariant.sound, it.len.ensures.value, way.if-len-count.is))
+      | inr way ↦ inr (omega only (way.promised.ensures.value, way.if-promised-capacity.is))
+    ])
+
+pub memory-impl-Memory-admit-loop-self-init : goal.memory-impl-Memory-admit-loop-self-init-goal
+memory-impl-Memory-admit-loop-self-init it = rw it.new.ensures.value (begins, omega, refl, (refl, refl))
+
+pub memory-impl-Memory-admit-returns-then-fits-clause-admitted :
+    goal.memory-impl-Memory-admit-returns-then-fits-clause-admitted-goal
+memory-impl-Memory-admit-returns-then-fits-clause-admitted it = λ got is.
+    let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
+      elim it.if-choice-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
+            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+      ] in
+    let same : got ≡ record {
+      slot = it.grant-slot.result.0; choice = it.loop-self.choice; copies = it.grant-slot.result.1; gone = it.loop-self.gone;
+    } = grind only is in
+    rw (same, sym start-is) (it.loop-self.self, it.loop-self.invariant.0, it.usable.ensures.yes it.if-usable.is,
+      it.fits.ensures.yes it.if-fits.is, it.grant-slot.ensures.value)
+
+pub memory-impl-Memory-admit-evict-requires-clause-there : goal.memory-impl-Memory-admit-evict-requires-clause-there-goal
+memory-impl-Memory-admit-evict-requires-clause-there it =
+    parked-one it.loop-self.self.parked it.in-Some.field-0
+      (ap (λ those. get_elem? those it.in-Some.field-0) (sym it.deref-slot.ensures.value) ∙ it.element-value.is)
+
+pub memory-impl-Memory-admit-loop-self-preserved : goal.memory-impl-Memory-admit-loop-self-preserved-goal
+memory-impl-Memory-admit-loop-self-preserved it =
+    let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
+      elim it.if-choice-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
+            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+      ] in
+    let now = it.loop-self.self in
+    let at = it.in-Some.field-0 in
+    let victims : IsVictim (Some at) (keep_of now.parked (drop it.loop-self.choice it.args.choices.now)) now.parked =
+      subst (λ keep. IsVictim (Some at) keep now.parked) it.keep.ensures.value
+        (subst (IsVictim (Some at) it.keep.result) it.as_slice.ensures.value
+          (subst (λ one. IsVictim one it.keep.result it.as_slice.result.now) it.in-Some.is it.victim.ensures.value)) in
+    let one : it.element-value.value ≡ parked_at now.parked at =
+      read {𝓁} nobody victims.0 it.deref-slot.ensures.value it.element-value.is in
+    let slot : it.element-value.value.slot ≡ (parked_at now.parked at).slot = ap (λ it'. it'.slot) one in
+    let done : Evicted it.element-value.value.slot now it.borrow-evict.new = record {
+      goes = it.evict.ensures.goes; empty = it.evict.ensures.empty; others = it.evict.ensures.others;
+      loses_none = it.evict.ensures.loses_none; same = it.evict.ensures.same;
+    } in
+    rw (it.push.ensures.value, slot)
+      (evicts it.loop-self.invariant.0
+          (subst (λ start. Usable start it.args.end now) start-is (it.usable.ensures.yes it.if-usable.is))
+          (λ fits. it.fits.ensures.no it.if-fits.is (rw start-is fits))
+          victims (subst (λ s. Evicted s now it.borrow-evict.new) slot done),
+        it.loop-self.invariant.1,
+        it.evict.ensures.same.0 ∙ it.loop-self.invariant.2,
+        (it.evict.ensures.same.2.0 ∙ it.loop-self.invariant.3.0, it.evict.ensures.same.2.1 ∙ it.loop-self.invariant.3.1))
+
+pub memory-impl-Memory-admit-loop-self-smaller : goal.memory-impl-Memory-admit-loop-self-smaller-goal
+memory-impl-Memory-admit-loop-self-smaller it =
+    omega only (ap length it.evict.ensures.goes,
+      without-fewer it.element-value.value.slot it.loop-self.self.parked
+        (parked-one it.loop-self.self.parked it.in-Some.field-0
+          (ap (λ those. get_elem? those it.in-Some.field-0) (sym it.deref-slot.ensures.value) ∙ it.element-value.is)))
+
+pub memory-impl-Memory-admit-overflow_add-choice : goal.memory-impl-Memory-admit-overflow_add-choice-goal
+memory-impl-Memory-admit-overflow_add-choice it =
+    let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
+      elim it.if-choice-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
+            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+      ] in
+    let now = it.loop-self.self in
+    let why : Why it.args.choices.now it.loop-self.choice it.args.end now =
+      elim it.if-usable.branch [
+        | inl way ↦ inr (
+            (λ fits. way.fits.ensures.no way.if-fits.is (rw start-is fits)),
+            subst (λ keep. IsVictim None keep now.parked) way.keep.ensures.value
+              (subst (IsVictim None way.keep.result) way.as_slice.ensures.value
+                (subst (λ one. IsVictim one way.keep.result way.as_slice.result.now) way.in-None.is way.victim.ensures.value)),
+            way.fits.ensures.others_held)
+        | inr way ↦ inl λ can. it.usable.ensures.no way.if-usable.is (rw start-is can)
+      ] in
+    let below = before-last {choices = it.args.choices.now} {end = it.args.end} {now = now} {first = it.args.self.old}
+      it.ranges-loop-self.self-invariant.sound it.ranges-loop-self.self-slots-invariant.kept.same_size
+      it.loop-self.invariant.2 it.loop-self.invariant.3
+      (omega only (it.if-len-count.is, it.len.ensures.value))
+      (omega only (it.if-promised-capacity.is, it.promised.ensures.value)) why in
+    omega only (below, it.ranges.choices-length)
+
+pub memory-impl-Memory-admit-loop-self-preserved-2 : goal.memory-impl-Memory-admit-loop-self-preserved-2-goal
+memory-impl-Memory-admit-loop-self-preserved-2 it =
+    let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
+      elim it.if-choice-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
+            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+      ] in
+    let now = it.loop-self.self in
+    let why : Why it.args.choices.now it.loop-self.choice it.args.end now =
+      elim it.if-usable.branch [
+        | inl way ↦ inr (
+            (λ fits. way.fits.ensures.no way.if-fits.is (rw start-is fits)),
+            subst (λ keep. IsVictim None keep now.parked) way.keep.ensures.value
+              (subst (IsVictim None way.keep.result) way.as_slice.ensures.value
+                (subst (λ one. IsVictim one way.keep.result way.as_slice.result.now) way.in-None.is way.victim.ensures.value)),
+            way.fits.ensures.others_held)
+        | inr way ↦ inl λ can. it.usable.ensures.no way.if-usable.is (rw start-is can)
+      ] in
+    let below = before-last {choices = it.args.choices.now} {end = it.args.end} {now = now} {first = it.args.self.old}
+      it.ranges-loop-self.self-invariant.sound it.ranges-loop-self.self-slots-invariant.kept.same_size
+      it.loop-self.invariant.2 it.loop-self.invariant.3
+      (omega only (it.if-len-count.is, it.len.ensures.value))
+      (omega only (it.if-promised-capacity.is, it.promised.ensures.value)) why in
+    rw it.choice.is
+      (gives_up it.loop-self.invariant.0 (elim why [ inl cannot ↦ inl cannot | inr (does_not, victims, _) ↦ inr (does_not, victims) ]),
+        omega only below, it.loop-self.invariant.2, it.loop-self.invariant.3)
+
+pub memory-impl-Memory-admit-loop-self-smaller-2 : goal.memory-impl-Memory-admit-loop-self-smaller-2-goal
+memory-impl-Memory-admit-loop-self-smaller-2 it =
+    let start-is : it.if-choice-len.start ≡ start_at it.args.choices.now it.loop-self.choice =
+      elim it.if-choice-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = it.args.choices.now} {at = it.loop-self.choice} way.element-choices.is (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+        | inr way ↦ way.start-is ∙ starts-cold {choices = it.args.choices.now}
+            (omega only (way.if-choice-len.is, it.len-2.ensures.value))
+      ] in
+    let now = it.loop-self.self in
+    let why : Why it.args.choices.now it.loop-self.choice it.args.end now =
+      elim it.if-usable.branch [
+        | inl way ↦ inr (
+            (λ fits. way.fits.ensures.no way.if-fits.is (rw start-is fits)),
+            subst (λ keep. IsVictim None keep now.parked) way.keep.ensures.value
+              (subst (IsVictim None way.keep.result) way.as_slice.ensures.value
+                (subst (λ one. IsVictim one way.keep.result way.as_slice.result.now) way.in-None.is way.victim.ensures.value)),
+            way.fits.ensures.others_held)
+        | inr way ↦ inl λ can. it.usable.ensures.no way.if-usable.is (rw start-is can)
+      ] in
+    let below = before-last {choices = it.args.choices.now} {end = it.args.end} {now = now} {first = it.args.self.old}
+      it.ranges-loop-self.self-invariant.sound it.ranges-loop-self.self-slots-invariant.kept.same_size
+      it.loop-self.invariant.2 it.loop-self.invariant.3
+      (omega only (it.if-len-count.is, it.len.ensures.value))
+      (omega only (it.if-promised-capacity.is, it.promised.ensures.value)) why in
+    omega only (below, it.choice.is)

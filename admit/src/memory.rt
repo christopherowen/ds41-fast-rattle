@@ -1,0 +1,514 @@
+//! Who has which slot, and what a new request gets.
+//!
+//! A port of how a request gets its slot (`ds41_submit` in `src/engine/14_c_api.cuh`, `KvAdmissionBudget` in
+//! `include/ds41_sched.hpp`) and of what happens to the slot afterwards. A request gets all pages that it can come to
+//! need at once, so it never waits for one or fails for want of one later.
+
+ghost {
+    from Rattle.admit.specs.Memory use
+        Allowed, Finished, Fits, Granted, IsNext, Reaches, Same, Sound, Usable, active_of, adopt, child, cold, is_parked, keep_of,
+        later, number_of, others, promised, start_at, takes, touched, without, without_active
+};
+ghost { from Rattle.pool.specs use held };
+ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Only };
+ghost { from native.List use drop, length };
+
+use crate::parked::{total, victim, Parked};
+use pool::{Copied, Slots, fork_pages};
+use std::vec::Vec;
+
+/// A request that runs.
+#[derive(Copy, Clone)]
+pub struct Active {
+    pub slot: u32,
+    /// The most tokens that it can come to: its prompt, and all that it may generate.
+    pub end: u32,
+    /// The number of the parked slot whose pages it shares, or 0.
+    pub donor: u64,
+    /// The tokens in those pages.
+    pub shared: u32,
+}
+
+/// What a request can begin with.
+#[derive(Copy, Clone)]
+pub enum Start {
+    /// An empty slot.
+    Cold,
+    /// A new slot that shares the first `tokens` tokens of `donor`, which runs or is parked. If `renews`, this is a
+    /// use of the donor, so that others are evicted before it.
+    Child { donor: u32, tokens: u32, renews: bool },
+    /// This parked slot, from `tokens` on.
+    Adopt { slot: u32, tokens: u32 },
+}
+
+/// What a request got.
+#[derive(Drop)]
+pub struct Admitted {
+    pub slot: u32,
+    /// Which of the choices it was. If it is their number, the slot is empty.
+    pub choice: usize,
+    /// The pages to copy before anything is written.
+    pub copies: Vec<Copied>,
+    /// The slots that were parked and had to go, in this order.
+    pub gone: Vec<u32>,
+}
+
+#[derive(Drop)]
+pub struct Memory {
+    slots: Slots,
+    parked: Vec<Parked>,
+    active: Vec<Active>,
+    count: u32,
+    /// How many tokens all slots may have together.
+    capacity: u32,
+    /// It goes on by one whenever a slot is parked, or is of use.
+    clock: u64,
+    ghost sound: { Sound slots parked active count capacity },
+}
+
+impl Memory {
+    /// Room for this many tokens in all, in this many slots.
+    #[total]
+    pub fn new(count: u32, capacity: u32) -> Memory
+        requires few { count ≤ 2 ^ 16 }
+        ensures nobody { (result.parked ≡ []) × (result.active ≡ []) }
+        ensures size { (result.count ≡ count) × (result.capacity ≡ capacity) }
+    {
+        let entries = (5 * capacity as u64 + 1) / 2;
+        let pages = (entries + 63) / 64 + 4 * count as u64;
+        Memory {
+            slots: Slots::new(pages as u32, count as usize),
+            parked: Vec::new(),
+            active: Vec::new(),
+            count,
+            capacity,
+            clock: 0,
+        }
+    }
+
+    /// How many slots there are.
+    #[total]
+    pub fn count(&self) -> u32
+        ensures { result ≡ self.now.count }
+    {
+        self.count
+    }
+
+    #[total]
+    pub fn slots(&self) -> &Slots
+        ensures is { result.now ≡ self.now.slots }
+        ensures size { length result.now.entries ≡ 4 * self.now.count }
+    {
+        &self.slots
+    }
+
+    /// The parked slots, in the order in which they were parked.
+    #[total]
+    pub fn parked(&self) -> &[Parked]
+        ensures { result.now ≡ self.now.parked }
+    {
+        self.parked.as_slice()
+    }
+
+    #[total]
+    pub fn is_parked(&self, slot: u32) -> bool
+        ensures { result ≡ is_parked slot self.now.parked }
+    {
+        is_parked(self.parked.as_slice(), slot)
+    }
+
+    #[total]
+    pub fn active(&self) -> &[Active]
+        ensures { result.now ≡ self.now.active }
+    {
+        self.active.as_slice()
+    }
+
+    /// Gives a request a slot in which it can come to `end` tokens. The choices are in order of preference, and an
+    /// empty slot is what is left after them. Parked slots go if that makes a choice possible, but never the next one
+    /// that a choice still needs.
+    ///
+    /// The request is refused only if all slots run, or if those that run may need too many tokens for it to fit.
+    #[total]
+    pub fn admit(&mut self, choices: &[Start], end: u32) -> Option<Admitted>
+        ensures refused {
+            result ≡ None
+            → (self.new ≡ self.old)
+                × ((length self.old.active ≡ self.old.count) ⊎ (self.old.capacity < promised self.old.active + end))
+        }
+        ensures admitted {
+            (got : _) → result ≡ Some got
+            → (last : _) × Reaches choices.now end self.old got.choice got.gone last
+                × Usable (start_at choices.now got.choice) end last × Fits (start_at choices.now got.choice) end last
+                × Granted (start_at choices.now got.choice) end got.slot got.copies last self.new
+        }
+    {
+        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+            return None;
+        }
+        let (mut choice, mut gone) = (0, Vec::new());
+        loop {
+            let start = if choice < choices.len() { choices[choice] } else { Start::Cold };
+            if self.usable(start, end) {
+                if self.fits(start, end) {
+                    let (slot, copies) = self.grant(start, end);
+                    return Some(Admitted { slot, choice, copies, gone });
+                }
+                if let Some(at) = victim(self.parked.as_slice(), self.keep(choices, choice)) {
+                    let slot = self.parked[at].slot;
+                    self.evict(slot);
+                    gone.push(slot);
+                    continue;
+                }
+            }
+            choice += 1;
+        }
+    }
+
+    /// Says that a request has this many tokens now. It is false, and does nothing, if the slot doesn't run, had more
+    /// before, or was never promised so many.
+    #[total]
+    pub fn advance(&mut self, slot: u32, tokens: u32) -> bool
+        ensures advanced {
+            result ≡ true → Allowed slot tokens self.old × Holds tokens slot self.new.slots.entries
+                × Only slot 0 self.old.slots.entries self.new.slots.entries × (self.new.slots.pool ≡ self.old.slots.pool)
+                × Same self.old self.new
+        }
+        ensures not_allowed { result ≡ false → (self.new ≡ self.old) × (Allowed slot tokens self.old → ⊥) }
+    {
+        match active_of(self.active.as_slice(), slot) {
+            Some(one) => {
+                if tokens > one.end || tokens < self.slots.count(slot as usize, 3) {
+                    return false;
+                }
+                self.slots.advance(slot as usize, tokens);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Ends a request. If `keep`, its slot stays parked with all its tokens, and this is true. Else it is empty.
+    #[total]
+    pub fn finish(&mut self, slot: u32, keep: bool) -> bool
+        ensures { Finished result slot keep self.old self.new }
+    {
+        let one = match active_of(self.active.as_slice(), slot) {
+            Some(one) => one,
+            None => return false,
+        };
+        let tokens = self.slots.count(slot as usize, 3);
+        self.active = without_active(self.active.as_slice(), slot);
+        if !keep || tokens == 0 || self.clock == u64::MAX {
+            self.slots.reset(slot as usize);
+            return false;
+        }
+        self.clock += 1;
+        self.slots.truncate(slot as usize, tokens);
+        let (number, donor, shared) = (self.clock, one.donor, one.shared);
+        self.parked.push(Parked { slot, tokens, number, time: number, donor, shared });
+        true
+    }
+
+    /// Empties a parked slot.
+    #[total]
+    pub fn evict(&mut self, slot: u32)
+        requires there { is_parked slot self.old.parked ≡ true }
+        ensures goes { self.new.parked ≡ without slot self.old.parked }
+        ensures empty { IsEmpty slot self.new.slots.pool.tables × Holds 0 slot self.new.slots.entries }
+        ensures others {
+            Only slot [] self.old.slots.pool.tables self.new.slots.pool.tables
+            × Only slot 0 self.old.slots.entries self.new.slots.entries
+        }
+        ensures loses_none { length self.old.slots.pool.free ≤ length self.new.slots.pool.free }
+        ensures same { (self.new.active ≡ self.old.active) × (self.new.clock ≡ self.old.clock) × Same self.old self.new }
+    {
+        self.slots.reset(slot as usize);
+        self.parked = without(self.parked.as_slice(), slot);
+    }
+
+    /// The most tokens that the requests that run can come to.
+    #[total]
+    fn promised(&self) -> u64
+        ensures { result ≡ promised self.now.active }
+    {
+        let (mut all, mut at) = (0u64, 0);
+        while at < self.active.len() {
+            all += self.active[at].end as u64;
+            at += 1;
+        }
+        all
+    }
+
+    /// Whether a request that goes to `end` can begin so.
+    #[total]
+    fn usable(&self, start: Start, end: u32) -> bool
+        ensures yes { result ≡ true → Usable start end self.now }
+        ensures no { result ≡ false → Usable start end self.now → ⊥ }
+    {
+        match start {
+            Start::Cold => true,
+            Start::Child { donor, tokens, .. } => {
+                donor < self.count && 0 < tokens && tokens <= end && tokens <= self.slots.count(donor as usize, 3)
+            }
+            Start::Adopt { slot, tokens } => {
+                is_parked(self.parked.as_slice(), slot)
+                    && tokens <= end
+                    && tokens <= self.slots.count(slot as usize, 3)
+                    && !self.slots.shared_from(slot as usize, tokens)
+            }
+        }
+    }
+
+    /// Whether there is room for it without another eviction: tokens, pages and a slot.
+    #[total]
+    fn fits(&self, start: Start, end: u32) -> bool
+        requires can { Usable start end self.now }
+        ensures yes { result ≡ true → Fits start end self.now }
+        ensures no { result ≡ false → Fits start end self.now → ⊥ }
+        ensures others_held {
+            length self.now.slots.pool.holders ≤ length self.now.slots.pool.free + held self.now.slots.pool.tables
+        }
+    {
+        let free = self.slots.free_pages();
+        let takes_slot = match start {
+            Start::Adopt { .. } => false,
+            _ => true,
+        };
+        if takes_slot && self.parked.len() + self.active.len() >= self.count as usize {
+            return false;
+        }
+        self.promised() + end as u64 + self.others(start) <= self.capacity as u64
+            && self.takes(start, end) <= free
+    }
+
+    /// The tokens of parked slots that a request which begins so doesn't share.
+    #[total]
+    fn others(&self, start: Start) -> u64
+        ensures counts { result ≡ others start self.now.parked }
+        ensures bounded { result ≤ 2 ^ 48 }
+    {
+        let parked = self.parked.as_slice();
+        match start {
+            Start::Cold => total(parked, None),
+            Start::Child { donor, tokens, .. } => {
+                let all = total(parked, None);
+                let shared = if is_parked(parked, donor) { tokens as u64 } else { 0 };
+                if all < shared { 0 } else { all - shared }
+            }
+            Start::Adopt { slot, .. } => total(parked, Some(slot)),
+        }
+    }
+
+    /// The free pages that it takes.
+    #[total]
+    fn takes(&self, start: Start, end: u32) -> usize
+        requires can { Usable start end self.now }
+        ensures { result ≡ takes start end self.now }
+    {
+        match start {
+            Start::Cold => fork_pages(0, end),
+            Start::Child { tokens, .. } => fork_pages(tokens, end),
+            Start::Adopt { slot, .. } => self.slots.lacks(slot as usize, end),
+        }
+    }
+
+    /// The parked slot that the first of these choices needs which needs one.
+    #[total]
+    fn keep(&self, choices: &[Start], from: usize) -> Option<u32>
+        ensures { result ≡ keep_of self.now.parked (drop from choices.now) }
+    {
+        let mut at = from;
+        while at < choices.len() {
+            let slot = match choices[at] {
+                Start::Cold => None,
+                Start::Child { donor, .. } => Some(donor),
+                Start::Adopt { slot, .. } => Some(slot),
+            };
+            if let Some(slot) = slot {
+                if is_parked(self.parked.as_slice(), slot) {
+                    return Some(slot);
+                }
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// The first slot that nobody has.
+    #[total]
+    fn next_slot(&self) -> u32
+        requires some { length self.now.parked + length self.now.active < self.now.count }
+        ensures { IsNext result self.now }
+    {
+        let mut slot = 0;
+        while slot < self.count {
+            if !is_parked(self.parked.as_slice(), slot) && active_of(self.active.as_slice(), slot).is_none() {
+                return slot;
+            }
+            slot += 1;
+        }
+        0
+    }
+
+    /// Gives a request what it begins with.
+    #[total]
+    fn grant(&mut self, start: Start, end: u32) -> (u32, Vec<Copied>)
+        requires can { Usable start end self.old }
+        requires fits { Fits start end self.old }
+        ensures { Granted start end result.0 result.1 self.old self.new }
+    {
+        match start {
+            Start::Cold => (self.grant_empty(end), Vec::new()),
+            Start::Child { donor, tokens, renews } => self.grant_child(donor, tokens, renews, end),
+            Start::Adopt { slot, tokens } => {
+                self.adopt(slot, tokens, end);
+                (slot, Vec::new())
+            }
+        }
+    }
+
+    #[total]
+    fn grant_empty(&mut self, end: u32) -> u32
+        requires fits { Fits cold end self.old }
+        ensures { Granted cold end result [] self.old self.new }
+    {
+        let slot = self.next_slot();
+        self.slots.reserve(slot as usize, end);
+        self.active.push(Active { slot, end, donor: 0, shared: 0 });
+        slot
+    }
+
+    #[total]
+    fn grant_child(&mut self, donor: u32, tokens: u32, renews: bool, end: u32) -> (u32, Vec<Copied>)
+        requires can { Usable (child donor tokens renews) end self.old }
+        requires fits { Fits (child donor tokens renews) end self.old }
+        ensures { Granted (child donor tokens renews) end result.0 result.1 self.old self.new }
+    {
+        let slot = self.next_slot();
+        let copies = match self.slots.fork(slot as usize, donor as usize, tokens, end) {
+            Some(copies) => copies,
+            None => Vec::new(),
+        };
+        let number = number_of(self.parked.as_slice(), donor);
+        self.active.push(Active { slot, end, donor: number, shared: tokens / 128 * 128 });
+        if renews {
+            self.renew(donor);
+        }
+        (slot, copies)
+    }
+
+    /// If this slot is parked, it was of use now.
+    #[total]
+    fn renew(&mut self, slot: u32)
+        ensures renewed { self.new.parked ≡ touched slot (later self.old.clock) self.old.parked }
+        ensures same {
+            (self.new.slots ≡ self.old.slots) × (self.new.active ≡ self.old.active) × Same self.old self.new
+        }
+    {
+        if self.clock < u64::MAX {
+            self.clock += 1;
+        }
+        self.parked = touched(self.parked.as_slice(), slot, self.clock);
+    }
+
+    #[total]
+    fn adopt(&mut self, slot: u32, tokens: u32, end: u32)
+        requires can { Usable (adopt slot tokens) end self.old }
+        requires fits { Fits (adopt slot tokens) end self.old }
+        ensures { Granted (adopt slot tokens) end slot [] self.old self.new }
+    {
+        self.parked = without(self.parked.as_slice(), slot);
+        self.slots.truncate(slot as usize, tokens);
+        self.slots.reserve(slot as usize, end);
+        self.active.push(Active { slot, end, donor: 0, shared: 0 });
+    }
+}
+
+#[total]
+fn is_parked(all: &[Parked], slot: u32) -> bool
+    ensures { result ≡ is_parked slot all.now }
+{
+    let mut at = 0;
+    while at < all.len() {
+        if all[at].slot == slot {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// The number of a parked slot, or 0.
+#[total]
+fn number_of(all: &[Parked], slot: u32) -> u64
+    ensures { result ≡ number_of slot all.now }
+{
+    let mut at = 0;
+    while at < all.len() {
+        if all[at].slot == slot {
+            return all[at].number;
+        }
+        at += 1;
+    }
+    0
+}
+
+#[total]
+fn active_of(all: &[Active], slot: u32) -> Option<Active>
+    ensures { result ≡ active_of slot all.now }
+{
+    let mut at = 0;
+    while at < all.len() {
+        if all[at].slot == slot {
+            return Some(all[at]);
+        }
+        at += 1;
+    }
+    None
+}
+
+#[total]
+fn without(all: &[Parked], slot: u32) -> Vec<Parked>
+    ensures { result ≡ without slot all.now }
+{
+    let (mut left, mut at) = (Vec::new(), 0);
+    while at < all.len() {
+        if all[at].slot != slot {
+            left.push(all[at]);
+        }
+        at += 1;
+    }
+    left
+}
+
+#[total]
+fn without_active(all: &[Active], slot: u32) -> Vec<Active>
+    ensures { result ≡ without_active slot all.now }
+{
+    let (mut left, mut at) = (Vec::new(), 0);
+    while at < all.len() {
+        if all[at].slot != slot {
+            left.push(all[at]);
+        }
+        at += 1;
+    }
+    left
+}
+
+/// The parked slots, one of which was of use now.
+#[total]
+fn touched(all: &[Parked], slot: u32, time: u64) -> Vec<Parked>
+    ensures { result ≡ touched slot time all.now }
+{
+    let (mut after, mut at) = (Vec::new(), 0);
+    while at < all.len() {
+        let mut one = all[at];
+        if one.slot == slot {
+            one.time = time;
+        }
+        after.push(one);
+        at += 1;
+    }
+    after
+}

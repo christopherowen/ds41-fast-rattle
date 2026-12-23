@@ -1,0 +1,378 @@
+-- The goals of what is known of parked slots.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.admit.crate.needs {𝓁} as goal
+from Rattle.admit.crate.proofs.Groups use Grouped, IsBest, Joins, donor-before, found-before, grouped-more, last-use
+from Rattle.admit.specs use
+    Inside, IsVictim, LastUse, NoLater, donor_of, find, is, last_use, nobody, own, parked_at, shared_with, total_of
+from Rattle.admit.types use parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub read : {A : Type 0} {items slice : List A} {at : ℕ} {item : A} (other : A) → at < length items → slice ≡ items
+    → get_elem? slice at ≡ Some item → item ≡ get_or items at other
+read {items} {at} {item} other inside same found =
+    grind only (get_elem?-eq-get_or items other inside, ap (λ those. get_elem? those at) same, found)
+
+-- ## What a slot has for itself
+
+pub parked-own-returns-then-is : goal.parked-own-returns-then-is-goal
+parked-own-returns-then-is it =
+    let one = read nobody it.requires.here refl it.element-all.is in
+    grind only (ap (λ it'. is it.args.gone it'.slot) (sym one) ∙ sym it.is.ensures.value ∙ it.if-is.is)
+
+pub parked-own-in_bounds-all-2 : goal.parked-own-in_bounds-all-2-goal
+parked-own-in_bounds-all-2 it =
+    omega only (donor-before it.args.all.now it.args.at (sym it.donor_of.ensures.value ∙ it.in-Some.is), it.requires.here)
+
+pub parked-own-returns : goal.parked-own-returns-goal
+parked-own-returns it =
+    let all = it.args.all.now in
+    let one = read nobody it.requires.here refl it.element-all.is in
+    let stays : is it.args.gone (parked_at all it.args.at).slot ≡ false =
+      ap (λ it'. is it.args.gone it'.slot) (sym one) ∙ sym it.is.ensures.value ∙ it.if-is.is in
+    let shared : it.match-donor_of.shared
+        ≡ shared_with all it.args.gone (parked_at all it.args.at).shared (donor_of all it.args.at) =
+      elim it.match-donor_of.branch [
+        | inl way ↦
+            let found = sym it.donor_of.ensures.value ∙ way.in-Some.is in
+            let donor = read {items = all} nobody (omega only (donor-before all it.args.at found, it.requires.here)) refl
+              way.element-all-2.is in
+            let gone = way.is-in-Some.ensures.value ∙ ap (λ it'. is it.args.gone it'.slot) donor in
+            rw found (way.shared-is ∙ elim way.if-is-in-Some.branch [
+              | inl left ↦ rw (sym gone, left.if-is-in-Some.is) left.shared-is
+              | inr here ↦ rw (sym gone, here.if-is-in-Some.is) (here.shared-is ∙ ap (λ it'. it'.shared) one)
+            ])
+        | inr way ↦ rw (sym it.donor_of.ensures.value ∙ way.in-None.is) way.shared-is
+      ] in
+    let tokens = ap (λ it'. it'.tokens) one in
+    rw stays (elim it.if-tokens-shared.branch [
+      | inl way ↦ omega only (way.value-is, way.if-tokens-shared.is, shared, tokens)
+      | inr way ↦ omega only (way.value-is, way.if-tokens-shared.is, shared, tokens)
+    ])
+
+-- ## Its donor
+
+mod _ {all : List Parked} {at : ℕ} {one : Parked} (inside : at < length all) (found : get_elem? all at ≡ Some one) where
+  pub no-share : one.shared ≡ 0 → None ≡ donor_of all at
+  no-share none =
+      let is_zero : eqb (parked_at all at).shared 0 ≡ true =
+        grind only (ap (λ it. it.shared) (read nobody inside refl found), none) in
+      sym (ap (λ none'. cond none' None (find all (parked_at all at).donor at)) is_zero)
+
+  pub shares : (one.shared ≡ 0 → ⊥) → find all one.donor at ≡ donor_of all at
+  shares some =
+      let same = read nobody inside refl found in
+      let not_zero : eqb (parked_at all at).shared 0 ≡ false = grind only (ap (λ it. it.shared) same, some) in
+      ap (λ it. find all it.donor at) same ∙ sym (ap (λ none'. cond none' None (find all (parked_at all at).donor at)) not_zero)
+
+pub parked-donor_of-returns-then-shared-eq0 : goal.parked-donor_of-returns-then-shared-eq0-goal
+parked-donor_of-returns-then-shared-eq0 it = no-share it.requires.here it.element-all.is it.if-shared-eq0.is
+
+-- One step of the search.
+looks : {all : List Parked} {number before next : ℕ} {here : Parked} → next < length all → before ≡ suc next
+    → get_elem? all next ≡ Some here
+    → find all number before ≡ cond (eqb here.number number) (Some next) (find all number next)
+looks {all} {number} {next} inside is found =
+    ap (find all number) is ∙ ap (λ it. cond (eqb it.number number) (Some next) (find all number next)) (sym (read nobody inside refl found))
+
+pub parked-donor_of-returns-then-number-number : goal.parked-donor_of-returns-then-number-number-goal
+parked-donor_of-returns-then-number-number it =
+    let all = it.args.all.now in
+    let (inside, same) = it.loop-before.invariant in
+    let next : it.loop-before.before ≡ suc it.before-2.result = omega only (it.before-2.is, it.loop-before-test.is) in
+    let step = looks {number = it.element-all.value.donor} (omega only (inside, next, it.requires.here)) next it.element-all-2.is in
+    let hit : eqb it.element-all-2.value.number it.element-all.value.donor ≡ true = grind only it.if-number-number.is in
+    sym (ap (λ yes. cond yes (Some it.before-2.result) (find all it.element-all.value.donor it.before-2.result)) hit)
+      ∙ sym step ∙ same ∙ shares it.requires.here it.element-all.is it.if-shared-eq0.is
+
+pub parked-donor_of-loop-before-preserved : goal.parked-donor_of-loop-before-preserved-goal
+parked-donor_of-loop-before-preserved it =
+    let all = it.args.all.now in
+    let (inside, same) = it.loop-before.invariant in
+    let next : it.loop-before.before ≡ suc it.before-2.result = omega only (it.before-2.is, it.loop-before-test.is) in
+    let step = looks {number = it.element-all.value.donor} (omega only (inside, next, it.requires.here)) next it.element-all-2.is in
+    let miss : eqb it.element-all-2.value.number it.element-all.value.donor ≡ false = grind only it.if-number-number.is in
+    (omega only (inside, next),
+      sym (ap (λ yes. cond yes (Some it.before-2.result) (find all it.element-all.value.donor it.before-2.result)) miss)
+        ∙ sym step ∙ same)
+
+pub parked-donor_of-returns : goal.parked-donor_of-returns-goal
+parked-donor_of-returns it =
+    let (_, same) = it.loop-before.invariant in
+    ap (find it.args.all.now it.element-all.value.donor) {x = 0} (omega only it.loop-before-test.is) ∙ same
+      ∙ shares it.requires.here it.element-all.is it.if-shared-eq0.is
+
+-- ## Groups
+
+pub parked-groups-in_bounds-value : goal.parked-groups-in_bounds-value-goal
+parked-groups-in_bounds-value it =
+    let (_, grouped) = it.loop-at.invariant in
+    omega only (donor-before it.args.all.now it.loop-at.at (sym it.donor_of.ensures.value ∙ it.in-Some.is),
+      grouped.roots_size, ap length it.deref-root.ensures.value)
+
+-- The root that the code takes.
+root-found : {all : List Parked} {at root : ℕ} {roots : List ℕ} {donor : Option ℕ} → donor ≡ donor_of all at
+    → ((donor ≡ None) × (root ≡ at)) ⊎ ((it : ℕ) × (donor ≡ Some it) × (root ≡ get_or roots it 0))
+    → ((donor_of all at ≡ None) × (root ≡ at))
+      ⊎ ((it : ℕ) × (donor_of all at ≡ Some it) × (root ≡ get_or roots it 0))
+root-found same (inl (none, is)) = inl (sym same ∙ none, is)
+root-found same (inr (it, found, is)) = inr (it, sym same ∙ found, is)
+
+pub parked-groups-in_bounds-value-2 : goal.parked-groups-in_bounds-value-2-goal
+parked-groups-in_bounds-value-2 it =
+    let all = it.args.all.now in
+    let (_, grouped) = it.loop-at.invariant in
+    let size : length it.deref.result.now ≡ it.loop-at.at + 1 =
+      omega only (ap length it.deref.ensures.value, ap length it.push.ensures.value,
+        length-append it.loop-at.newest [ it.element-all.value.time ], grouped.newest_size) in
+    elim it.match-donor_of.branch [
+      | inl way ↦
+          let before = donor-before all it.loop-at.at (sym it.donor_of.ensures.value ∙ way.in-Some.is) in
+          let root = read 0 (omega only (before, grouped.roots_size)) way.deref-root.ensures.value way.element-value.is in
+          omega only (size, way.root-is, root, grouped.below way.in-Some.field-0 before, before)
+      | inr way ↦ omega only (size, way.root-is)
+    ]
+
+pub parked-groups-in_bounds-value-3 : goal.parked-groups-in_bounds-value-3-goal
+parked-groups-in_bounds-value-3 it =
+    let all = it.args.all.now in
+    let (_, grouped) = it.loop-at.invariant in
+    let size : length it.deref_mut.result.old ≡ it.loop-at.at + 1 =
+      omega only (ap length it.deref_mut.ensures.before, ap length it.push.ensures.value,
+        length-append it.loop-at.newest [ it.element-all.value.time ], grouped.newest_size) in
+    elim it.match-donor_of.branch [
+      | inl way ↦
+          let before = donor-before all it.loop-at.at (sym it.donor_of.ensures.value ∙ way.in-Some.is) in
+          let root = read 0 (omega only (before, grouped.roots_size)) way.deref-root.ensures.value way.element-value.is in
+          omega only (size, way.root-is, root, grouped.below way.in-Some.field-0 before, before)
+      | inr way ↦ omega only (size, way.root-is)
+    ]
+
+pub parked-groups-loop-at-preserved : goal.parked-groups-loop-at-preserved-goal
+parked-groups-loop-at-preserved it =
+    let all = it.args.all.now in
+    let (_, grouped) = it.loop-at.invariant in
+    let at = it.loop-at.at in
+    let root = it.match-donor_of.root in
+    let inside : at < length all = omega only (it.loop-at-test.is, it.len.ensures.value) in
+    let time : it.element-all.value.time ≡ (parked_at all at).time =
+      ap (λ it'. it'.time) (read nobody inside refl it.element-all.is) in
+    let longer = it.loop-at.newest ++ [ (parked_at all at).time ] in
+    let pushed : it.borrow-push.new ≡ longer = it.push.ensures.value ∙ ap (λ t. it.loop-at.newest ++ [ t ]) time in
+    let root_of : ((donor_of all at ≡ None) × (root ≡ at))
+        ⊎ ((donor : ℕ) × (donor_of all at ≡ Some donor) × (root ≡ get_or it.loop-at.roots donor 0)) =
+      elim it.match-donor_of.branch [
+        | inl way ↦
+            let found = sym it.donor_of.ensures.value ∙ way.in-Some.is in
+            inr (way.in-Some.field-0, found,
+              way.root-is ∙ read 0 (omega only (donor-before all at found, grouped.roots_size)) way.deref-root.ensures.value
+                way.element-value.is)
+        | inr way ↦ inl (sym it.donor_of.ensures.value ∙ way.in-None.is, way.root-is)
+      ] in
+    let root_below : root ≤ at =
+      elim root_of [
+        | inl (_, is) ↦ omega only is
+        | inr (donor, found, is) ↦
+            let before = donor-before all at found in omega only (is, grouped.below donor before, before)
+      ] in
+    let size : root < length longer = omega only (root_below, length-append it.loop-at.newest [ (parked_at all at).time ], grouped.newest_size) in
+    let old : it.element-value.value ≡ get_or longer root 0 =
+      read 0 size (it.deref.ensures.value ∙ pushed) it.element-value.is in
+    let joins : Joins all at it.loop-at.roots it.loop-at.newest root it.if-deref-time.newest = record {
+      root_of = root_of;
+      times = elim it.if-deref-time.branch [
+        | inl way ↦
+            inl (omega only (old, time, way.if-deref-time.is),
+              way.newest-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                ∙ ap (λ those. set those root it.element-all.value.time) (way.deref_mut.ensures.before ∙ pushed)
+                ∙ ap (set longer root) time)
+        | inr way ↦ inr (omega only (old, time, way.if-deref-time.is), way.newest-is ∙ pushed)
+      ];
+    } in
+    rw (it.at.is, it.push-2.ensures.value) (omega only inside, grouped-more inside grouped joins)
+
+pub parked-groups-returns-clause-uses : goal.parked-groups-returns-clause-uses-goal
+parked-groups-returns-clause-uses it at inside =
+    let (below, grouped) = it.loop-at.invariant in
+    let all : it.loop-at.at ≡ length it.args.all.now = omega only (below, it.loop-at-test.is, it.len.ensures.value) in
+    last-use (subst (λ n. Grouped it.args.all.now n it.loop-at.roots it.loop-at.newest) all grouped) at inside
+
+-- ## Which goes first
+
+mod _ {all : List Parked} {roots newest : List ℕ} (lists : Inside all roots newest) where
+  pub root_in : {at root : ℕ} → at < length all → get_elem? roots at ≡ Some root
+      → (root < length newest) × (root ≡ get_or roots at 0)
+  root_in {at} {root} inside found =
+      let is : root ≡ get_or roots at 0 = read {items = roots} 0 (omega only (inside, lists.roots_size)) refl found in
+      (omega only (is, lists.roots_inside at inside, lists.newest_size), is)
+
+  pub time_in : {at root time : ℕ} → at < length all → get_elem? roots at ≡ Some root → get_elem? newest root ≡ Some time
+      → time ≡ last_use roots newest at
+  time_in inside found there =
+      let (within, is) = root_in inside found in
+      read 0 within refl there ∙ ap (λ n. get_or newest n 0) is
+
+pub parked-goes_before-in_bounds-newest : goal.parked-goes_before-in_bounds-newest-goal
+parked-goes_before-in_bounds-newest it = (root_in it.requires.inside it.requires.here.0 it.element-roots.is).0
+
+pub parked-goes_before-in_bounds-newest-2 : goal.parked-goes_before-in_bounds-newest-2-goal
+parked-goes_before-in_bounds-newest-2 it = (root_in it.requires.inside it.requires.here.1 it.element-roots-2.is).0
+
+-- The comparison, on numbers.
+abbrev Sooner : (last time slot last' time' slot' : ℕ) → Type 0
+Sooner last time slot last' time' slot' =
+    (last < last') ⊎ ((last ≡ last') × ((time < time') ⊎ ((time ≡ time') × (slot ≤ slot'))))
+
+pub parked-goes_before-returns-clause-sooner : goal.parked-goes_before-returns-clause-sooner-goal
+parked-goes_before-returns-clause-sooner it so =
+    let one = read nobody it.requires.here.0 refl it.element-all.is in
+    let other = read nobody it.requires.here.1 refl it.element-all-2.is in
+    let last = time_in it.requires.inside it.requires.here.0 it.element-roots.is it.element-newest.is in
+    let last' = time_in it.requires.inside it.requires.here.1 it.element-roots-2.is it.element-newest-2.is in
+    let sooner : Sooner it.element-newest.value it.element-all.value.time it.element-all.value.slot
+        it.element-newest-2.value it.element-all-2.value.time it.element-all-2.value.slot =
+      elim it.if-last-last_other.branch [
+        | inl way ↦ inl (grind only (way.value-is, so))
+        | inr way ↦ inr (way.if-last-last_other.is, elim way.if-time-time.branch [
+            | inl apart ↦ inl (grind only (way.value-is, apart.value-is, so))
+            | inr same ↦ inr (same.if-time-time.is, grind only (way.value-is, same.value-is, so))
+          ])
+      ] in
+    rw (sym one, sym other, sym last, sym last') sooner
+
+pub parked-goes_before-returns-clause-later : goal.parked-goes_before-returns-clause-later-goal
+parked-goes_before-returns-clause-later it so =
+    let one = read nobody it.requires.here.0 refl it.element-all.is in
+    let other = read nobody it.requires.here.1 refl it.element-all-2.is in
+    let last = time_in it.requires.inside it.requires.here.0 it.element-roots.is it.element-newest.is in
+    let last' = time_in it.requires.inside it.requires.here.1 it.element-roots-2.is it.element-newest-2.is in
+    let later : Sooner it.element-newest-2.value it.element-all-2.value.time it.element-all-2.value.slot
+        it.element-newest.value it.element-all.value.time it.element-all.value.slot =
+      elim it.if-last-last_other.branch [
+        | inl way ↦ inl (grind only (way.value-is, so, way.if-last-last_other.is))
+        | inr way ↦ inr (sym way.if-last-last_other.is, elim way.if-time-time.branch [
+            | inl apart ↦ inl (grind only (way.value-is, apart.value-is, so, apart.if-time-time.is))
+            | inr same ↦ inr (sym same.if-time-time.is, grind only (way.value-is, same.value-is, so))
+          ])
+      ] in
+    rw (sym one, sym other, sym last, sym last') later
+
+sooner-more : {a a' a'' b b' b'' c c' c'' : ℕ} → Sooner a a' a'' b b' b'' → Sooner b b' b'' c c' c'' → Sooner a a' a'' c c' c''
+sooner-more (inl first) (inl second) = inl (omega only (first, second))
+sooner-more (inl first) (inr (same, _)) = inl (omega only (first, same))
+sooner-more (inr (same, _)) (inl second) = inl (omega only (same, second))
+sooner-more (inr (same, inl first)) (inr (same', inl second)) = inr (omega only (same, same'), inl (omega only (first, second)))
+sooner-more (inr (same, inl first)) (inr (same', inr (is, _))) = inr (omega only (same, same'), inl (omega only (first, is)))
+sooner-more (inr (same, inr (is, _))) (inr (same', inl second)) = inr (omega only (same, same'), inl (omega only (is, second)))
+sooner-more (inr (same, inr (is, first))) (inr (same', inr (is', second))) =
+    inr (omega only (same, same'), inr (omega only (is, is'), omega only (first, second)))
+
+which : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+which true = inl refl
+which false = inr refl
+
+-- One more slot is compared with the best so far.
+more-best : {best after keep : Option ℕ} {all : List Parked} {roots newest : List ℕ} {at : ℕ} → at < length all
+    → IsBest best keep all roots newest at
+    → ((is keep (parked_at all at).slot ≡ true) × (after ≡ best))
+      ⊎ ((is keep (parked_at all at).slot ≡ false)
+        × (((best ≡ None) × (after ≡ Some at))
+          ⊎ ((other : ℕ) × (best ≡ Some other)
+            × (((after ≡ Some at)
+                × NoLater all at (last_use roots newest at) other (last_use roots newest other))
+              ⊎ ((after ≡ Some other)
+                × NoLater all other (last_use roots newest other) at (last_use roots newest at))))))
+    → IsBest after keep all roots newest (at + 1)
+more-best {best = None} {after} {keep} {all} {at} _ none (inl (stays, so)) =
+    subst (λ it. IsBest it keep all _ _ (at + 1)) (sym so) λ i within.
+      elim (same_or_not i at) [
+        | inl same ↦ ap (λ n. is keep (parked_at all n).slot) same ∙ stays
+        | inr differs ↦ none i (omega only (within, differs))
+      ]
+more-best {best = Some one} {after} {keep} {all} {at} _ (inside, goes, first) (inl (stays, so)) =
+    subst (λ it. IsBest it keep all _ _ (at + 1)) (sym so) (inside, goes, λ i within free.
+      elim (same_or_not i at) [
+        | inl same ↦ absurd (grind only (free, stays, ap (λ n. is keep (parked_at all n).slot) same))
+        | inr differs ↦ first i (omega only (within, differs)) free
+      ])
+more-best {best = None} {after} {keep} {all} {roots} {newest} {at} inside none (inr (goes, inl (_, so))) =
+    subst (λ it. IsBest it keep all roots newest (at + 1)) (sym so) (inside, goes, λ i within free.
+      elim (same_or_not i at) [
+        | inl same ↦ subst (λ n. NoLater all at (last_use roots newest at) n (last_use roots newest n)) (sym same)
+            (inr (refl, inr (refl, omega)))
+        | inr differs ↦ absurd (grind only (free, none i (omega only (within, differs))))
+      ])
+more-best {best = Some one} _ _ (inr (_, inl (never, _))) = absurd (grind only never)
+more-best {best = None} _ _ (inr (_, inr (_, never, _))) = absurd (grind only never)
+more-best {best = Some one} {after} {keep} {all} {roots} {newest} {at} inside (_, _, first)
+    (inr (goes, inr (other, is_other, inl (so, sooner)))) =
+    let same : one ≡ other = grind only is_other in
+    subst (λ it. IsBest it keep all roots newest (at + 1)) (sym so) (inside, goes, λ i within free.
+      elim (same_or_not i at) [
+        | inl same ↦ subst (λ n. NoLater all at (last_use roots newest at) n (last_use roots newest n)) (sym same)
+            (inr (refl, inr (refl, omega)))
+        | inr differs ↦
+            sooner-more (subst (λ n. NoLater all at (last_use roots newest at) n (last_use roots newest n)) (sym same) sooner)
+              (first i (omega only (within, differs)) free)
+      ])
+more-best {best = Some one} {after} {keep} {all} {roots} {newest} {at} _ (inside, free_one, first)
+    (inr (_, inr (other, is_other, inr (so, later)))) =
+    let same : one ≡ other = grind only is_other in
+    subst (λ it. IsBest it keep all roots newest (at + 1)) (sym so)
+      (subst (λ n. IsBest (Some n) keep all roots newest (at + 1)) same (inside, free_one, λ i within free.
+        elim (same_or_not i at) [
+          | inl here ↦
+              rw here (subst (λ n. NoLater all n (last_use roots newest n) at (last_use roots newest at)) (sym same) later)
+          | inr differs ↦ first i (omega only (within, differs)) free
+        ]))
+
+pub parked-victim-loop-at-preserved : goal.parked-victim-loop-at-preserved-goal
+parked-victim-loop-at-preserved it =
+    let all = it.args.all.now in
+    let (_, best) = it.loop-at.invariant in
+    let inside : it.loop-at.at < length all = omega only (it.loop-at-test.is, it.len.ensures.value) in
+    let stays = it.is.ensures.value ∙ ap (λ it'. is it.args.keep it'.slot) (read nobody inside refl it.element-all.is) in
+    rw it.at.is (omega only inside, more-best inside best (elim it.if-not-is.branch [
+      | inr way ↦ inl (sym stays ∙ way.if-not-is.is, way.best-is)
+      | inl way ↦ inr (sym stays ∙ way.if-not-is.is, elim way.match-best.branch [
+          | inr none ↦ inl (none.in-None.is, way.best-is ∙ none.value-is)
+          | inl some ↦ inr (some.in-Some.field-0, some.in-Some.is, elim some.if-goes_before.branch [
+              | inl sooner ↦
+                  inl (way.best-is ∙ some.value-is ∙ sooner.value-is,
+                    subst (λ those. NoLater all it.loop-at.at (last_use those _ it.loop-at.at) some.in-Some.field-0 (last_use those _ some.in-Some.field-0))
+                      some.as_slice.ensures.value
+                      (subst (λ those. NoLater all it.loop-at.at (last_use some.as_slice.result.now those it.loop-at.at) some.in-Some.field-0 (last_use some.as_slice.result.now those some.in-Some.field-0))
+                        some.as_slice-in-Some.ensures.value (some.goes_before.ensures.sooner sooner.if-goes_before.is)))
+              | inr later ↦
+                  inr (way.best-is ∙ some.value-is ∙ later.value-is,
+                    subst (λ those. NoLater all some.in-Some.field-0 (last_use those _ some.in-Some.field-0) it.loop-at.at (last_use those _ it.loop-at.at))
+                      some.as_slice.ensures.value
+                      (subst (λ those. NoLater all some.in-Some.field-0 (last_use some.as_slice.result.now those some.in-Some.field-0) it.loop-at.at (last_use some.as_slice.result.now those it.loop-at.at))
+                        some.as_slice-in-Some.ensures.value (some.goes_before.ensures.later later.if-goes_before.is)))
+            ])
+        ])
+    ]))
+
+is-victim : {best keep : Option ℕ} {all : List Parked} {roots newest : List ℕ}
+    → ((at : ℕ) → at < length all → LastUse all at (last_use roots newest at))
+    → IsBest best keep all roots newest (length all) → IsVictim best keep all
+is-victim {best = None} _ all_stay = all_stay
+is-victim {best = Some one} {roots} {newest} uses (inside, goes, first) =
+    (inside, goes, (last_use roots newest one, uses one inside,
+      λ other there free. (last_use roots newest other, uses other there, first other there free)))
+
+pub parked-victim-returns : goal.parked-victim-returns-goal
+parked-victim-returns it =
+    let (below, best) = it.loop-at.invariant in
+    let all : it.loop-at.at ≡ length it.args.all.now = omega only (below, it.loop-at-test.is, it.len.ensures.value) in
+    is-victim it.groups-roots.ensures.uses
+      (subst (λ n. IsBest it.loop-at.best it.args.keep it.args.all.now it.groups-roots.result.0 it.groups-roots.result.1 n) all best)

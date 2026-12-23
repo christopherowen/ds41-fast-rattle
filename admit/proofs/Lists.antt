@@ -1,0 +1,186 @@
+-- Lists of slots: what is there, and what is left without one of them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use
+    All, active_of, active_slots, is_parked, number_of, parked_slots, promised, touch, touched, users, without,
+    without_active
+from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub drop-found : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one
+    → drop at all ≡ one ∷ drop (at + 1) all
+drop-found [] _ never = absurd (grind only never)
+drop-found (first ∷ rest) zero found = grind only found
+drop-found (first ∷ rest) (suc at) {one} found =
+    drop-found rest at found ∙ ap (λ n. one ∷ drop n (first ∷ rest)) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub which : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+which true = inl refl
+which false = inr refl
+
+pub no-more : {A : Type 0} (all : List A) {at : ℕ} → length all ≤ at → drop at all ≡ []
+no-more [] _ = grind
+no-more (_ ∷ rest) {at = zero} short = absurd (omega only short)
+no-more (_ ∷ rest) {at = suc at} short = no-more rest {at = at} (omega only short)
+
+-- ## Without a slot
+
+pub without-append : (slot : ℕ) (a b : List Parked) → without slot (a ++ b) ≡ without slot a ++ without slot b
+without-append _ [] _ = refl
+without-append slot (one ∷ rest) b = on (eqb one.slot slot) (without-append slot rest b)
+  where
+    on : (test : Bool) {left both : List Parked} → both ≡ left ++ without slot b
+        → cond test both (one ∷ both) ≡ cond test left (one ∷ left) ++ without slot b
+    on true same = same
+    on false same = ap (one ∷◌) same
+
+pub without_active-append : (slot : ℕ) (a b : List Active)
+    → without_active slot (a ++ b) ≡ without_active slot a ++ without_active slot b
+without_active-append _ [] _ = refl
+without_active-append slot (one ∷ rest) b = on (eqb one.slot slot) (without_active-append slot rest b)
+  where
+    on : (test : Bool) {left both : List Active} → both ≡ left ++ without_active slot b
+        → cond test both (one ∷ both) ≡ cond test left (one ∷ left) ++ without_active slot b
+    on true same = same
+    on false same = ap (one ∷◌) same
+
+pub touched-append : (slot time : ℕ) (a b : List Parked)
+    → touched slot time (a ++ b) ≡ touched slot time a ++ touched slot time b
+touched-append _ _ [] _ = refl
+touched-append slot time (one ∷ rest) b = ap (touch slot time one ∷◌) (touched-append slot time rest b)
+
+-- ## Who has a slot
+
+mod _ (slot : ℕ) where
+  pub parked-more : (a b : List Parked) → count slot (parked_slots (a ++ b)) ≡ count slot (parked_slots a) + count slot (parked_slots b)
+  parked-more [] _ = omega
+  parked-more (one ∷ rest) b = omega only (parked-more rest b)
+
+  pub active-more : (a b : List Active) → count slot (active_slots (a ++ b)) ≡ count slot (active_slots a) + count slot (active_slots b)
+  active-more [] _ = omega
+  active-more (one ∷ rest) b = omega only (active-more rest b)
+
+  pub parked-there : (all : List Parked) → is_parked slot all ≡ true → 0 < count slot (parked_slots all)
+  parked-there [] never = absurd (grind only never)
+  parked-there (one ∷ rest) is = grind (parked-there rest, is)
+
+  pub parked-not : (all : List Parked) → is_parked slot all ≡ false → count slot (parked_slots all) ≡ 0
+  parked-not [] _ = refl
+  parked-not (one ∷ rest) is = grind (parked-not rest, is)
+
+  pub active-there : (all : List Active) {one : Active} → active_of slot all ≡ Some one → 0 < count slot (active_slots all)
+  active-there [] never = absurd (grind only never)
+  active-there (one ∷ rest) is = grind (active-there rest, is)
+
+  pub active-not : (all : List Active) → active_of slot all ≡ None → count slot (active_slots all) ≡ 0
+  active-not [] _ = refl
+  active-not (one ∷ rest) is = grind (active-not rest, is)
+
+  pub parked-less : (gone : ℕ) (all : List Parked)
+      → count slot (parked_slots (without gone all)) ≡ cond (eqb slot gone) 0 (count slot (parked_slots all))
+  parked-less gone [] = grind
+  parked-less gone (one ∷ rest) = grind (parked-less gone rest)
+
+  pub active-less : (gone : ℕ) (all : List Active)
+      → count slot (active_slots (without_active gone all)) ≡ cond (eqb slot gone) 0 (count slot (active_slots all))
+  active-less gone [] = grind
+  active-less gone (one ∷ rest) = grind (active-less gone rest)
+
+  pub parked-touched : (other time : ℕ) (all : List Parked)
+      → count slot (parked_slots (touched other time all)) ≡ count slot (parked_slots all)
+  parked-touched _ _ [] = refl
+  parked-touched other time (one ∷ rest) = grind (parked-touched other time rest)
+
+-- ## What holds for each
+
+pub all-more : {A : Type 0} {P : A → Type 0} (a b : List A) → All P a → All P b → All P (a ++ b)
+all-more [] _ _ second = second
+all-more (_ ∷ a) b (here, rest) second = (here, all-more a b rest second)
+
+pub all-turn : {A : Type 0} {P Q : A → Type 0} {all : List A} → ((one : A) → P one → Q one) → All P all → All Q all
+all-turn {all = []} _ _ = tt
+all-turn {all = one ∷ rest} turn (here, later) = (turn one here, all-turn {all = rest} turn later)
+
+pub parked-without : {P : Parked → Type 0} (gone : ℕ) (all : List Parked) → All P all
+    → All (λ one. (one.slot ≢ gone) × P one) (without gone all)
+parked-without _ [] _ = tt
+parked-without {P} gone (one ∷ rest) (here, later) = on (eqb one.slot gone) refl (parked-without gone rest later)
+  where
+    on : (test : Bool) → eqb one.slot gone ≡ test
+        → All (λ one. (one.slot ≢ gone) × P one) (without gone rest)
+        → All (λ one. (one.slot ≢ gone) × P one) (cond test (without gone rest) (one ∷ without gone rest))
+    on true _ others = others
+    on false is others = (((λ same. grind only (is, same)), here), others)
+
+pub active-without : {P : Active → Type 0} (gone : ℕ) (all : List Active) → All P all
+    → All (λ one. (one.slot ≢ gone) × P one) (without_active gone all)
+active-without _ [] _ = tt
+active-without {P} gone (one ∷ rest) (here, later) = on (eqb one.slot gone) refl (active-without gone rest later)
+  where
+    on : (test : Bool) → eqb one.slot gone ≡ test
+        → All (λ one. (one.slot ≢ gone) × P one) (without_active gone rest)
+        → All (λ one. (one.slot ≢ gone) × P one) (cond test (without_active gone rest) (one ∷ without_active gone rest))
+    on true _ others = others
+    on false is others = (((λ same. grind only (is, same)), here), others)
+
+-- Those that are not in a list are others than each in it.
+pub parked-others : {P : Parked → Type 0} (slot : ℕ) (all : List Parked) → count slot (parked_slots all) ≡ 0 → All P all
+    → All (λ one. (one.slot ≢ slot) × P one) all
+parked-others _ [] _ _ = tt
+parked-others slot (one ∷ rest) none (here, later) =
+    (((λ same. grind (none, same)), here), parked-others slot rest (omega only none) later)
+
+pub active-others : {P : Active → Type 0} (slot : ℕ) (all : List Active) → count slot (active_slots all) ≡ 0 → All P all
+    → All (λ one. (one.slot ≢ slot) × P one) all
+active-others _ [] _ _ = tt
+active-others slot (one ∷ rest) none (here, later) =
+    (((λ same. grind (none, same)), here), active-others slot rest (omega only none) later)
+
+pub active-found : {P : Active → Type 0} (slot : ℕ) (all : List Active) {one : Active} → active_of slot all ≡ Some one
+    → All P all → (one.slot ≡ slot) × P one
+active-found _ [] never _ = absurd (grind only never)
+active-found {P} slot (first ∷ rest) {one} found (here, later) =
+    on (eqb first.slot slot) refl (λ found. active-found slot rest found later) found
+  where
+    on : (test : Bool) → eqb first.slot slot ≡ test → (active_of slot rest ≡ Some one → (one.slot ≡ slot) × P one)
+        → cond test (Some first) (active_of slot rest) ≡ Some one
+        → (one.slot ≡ slot) × P one
+    on true is _ found =
+        let same : first ≡ one = grind only found in
+        subst (λ it. (it.slot ≡ slot) × P it) same (grind only is, here)
+    on false _ later found = later found
+
+pub promised-more : (a b : List Active) → promised (a ++ b) ≡ promised a + promised b
+promised-more [] _ = omega
+promised-more (one ∷ rest) b = omega only (promised-more rest b)
+
+pub promised-less : (gone : ℕ) (all : List Active) → promised (without_active gone all) ≤ promised all
+promised-less _ [] = omega
+promised-less gone (one ∷ rest) = grind (promised-less gone rest)
+
+pub active-absent : (slot : ℕ) (all : List Active) → active_of slot all ≡ None → without_active slot all ≡ all
+active-absent _ [] _ = refl
+active-absent slot (one ∷ rest) none = grind (active-absent slot rest, none)
+
+pub without-few : (slot : ℕ) (all : List Parked) → length (without slot all) ≤ length all
+without-few _ [] = omega
+without-few slot (one ∷ rest) = grind (without-few slot rest)
+
+pub without-fewer : (slot : ℕ) (all : List Parked) → is_parked slot all ≡ true → length (without slot all) < length all
+without-fewer _ [] never = absurd (grind only never)
+without-fewer slot (one ∷ rest) there = grind (without-fewer slot rest, without-few slot rest, there)
+
+pub parked-one : (all : List Parked) (at : ℕ) {one : Parked} → get_elem? all at ≡ Some one → is_parked one.slot all ≡ true
+parked-one [] _ never = absurd (grind only never)
+parked-one (first ∷ _) zero found = grind only found
+parked-one (first ∷ rest) (suc at) found = grind only (parked-one rest at found)

@@ -1,0 +1,84 @@
+-- What the contracts of admission mean.
+
+pub mod Memory
+from Rattle.admit.types use parked-Parked as Parked
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Prim.Native.Nat use suc, zero
+from native.List use get_or
+from std.Logic use ◌≢◌, ◌⊎◌
+
+-- ## Parked slots
+
+abbrev pub nobody : Parked
+nobody = record { slot = 0; tokens = 0; number = 0; time = 0; donor = 0; shared = 0; }
+
+abbrev pub parked_at : List Parked → ℕ → Parked
+parked_at all at = get_or all at nobody
+
+-- The last of the first `before` slots that has this number.
+abbrev pub find : (all : List Parked) → (number before : ℕ) → Option ℕ
+find _ _ zero = None
+find all number (suc before) = cond (eqb (parked_at all before).number number) (Some before) (find all number before)
+
+-- The parked slot whose pages this one shares, if it is still there. It was parked before this one.
+abbrev pub donor_of : (all : List Parked) → (at : ℕ) → Option ℕ
+donor_of all at = cond (eqb (parked_at all at).shared 0) None (find all (parked_at all at).donor at)
+
+abbrev pub is : Option ℕ → ℕ → Bool
+is None _ = false
+is (Some slot) other = eqb slot other
+
+-- The tokens of a slot that are counted with its donor. If the donor is gone, none are.
+abbrev pub shared_with : (all : List Parked) → (gone : Option ℕ) → (shared : ℕ) → (donor : Option ℕ) → ℕ
+shared_with _ _ _ None = 0
+shared_with all gone shared (Some donor) = cond (is gone (parked_at all donor).slot) 0 shared
+
+abbrev pub own : (all : List Parked) → (gone : Option ℕ) → (at : ℕ) → ℕ
+own all gone at =
+    let one = parked_at all at in
+    cond (is gone one.slot) 0 (one.tokens - shared_with all gone one.shared (donor_of all at))
+
+-- The first `count` of them.
+abbrev pub total_of : (all : List Parked) → (gone : Option ℕ) → (count : ℕ) → ℕ
+total_of _ _ zero = 0
+total_of all gone (suc count) = total_of all gone count + own all gone count
+
+abbrev pub total : (all : List Parked) → (gone : Option ℕ) → ℕ
+total all gone = total_of all gone (length all)
+
+-- The slots that one is linked with by shared pages, in any number of steps.
+pub data Kin (all : List Parked) (one : ℕ) : ℕ → Type 0 where
+  self : Kin all one one
+  to_donor : {at donor : ℕ} → Kin all one at → at < length all → donor_of all at ≡ Some donor → Kin all one donor
+  to_child : {at child : ℕ} → Kin all one at → child < length all → donor_of all child ≡ Some at → Kin all one child
+
+-- The last time that one of these was of use.
+pub record LastUse (all : List Parked) (one time : ℕ) : Type 0 where
+  pub member : ℕ
+  pub inside : member < length all
+  pub is_kin : Kin all one member
+  pub is : (parked_at all member).time ≡ time
+  pub latest : (other : ℕ) → other < length all → Kin all one other → (parked_at all other).time ≤ time
+
+-- Slot `one`, whose group was last used at `last`, goes before `other`.
+abbrev pub NoLater : (all : List Parked) → (one last other last_other : ℕ) → Type 0
+NoLater all one last other last_other = (last < last_other) ⊎ ((last ≡ last_other)
+    × (((parked_at all one).time < (parked_at all other).time)
+      ⊎ (((parked_at all one).time ≡ (parked_at all other).time) × ((parked_at all one).slot ≤ (parked_at all other).slot))))
+
+abbrev pub IsVictim : Option ℕ → (keep : Option ℕ) → (all : List Parked) → Type 0
+IsVictim None keep all = (at : ℕ) → at < length all → is keep (parked_at all at).slot ≡ true
+IsVictim (Some one) keep all = (one < length all) × (is keep (parked_at all one).slot ≡ false)
+    × ((last : ℕ) × LastUse all one last
+      × ((other : ℕ) → other < length all → is keep (parked_at all other).slot ≡ false
+        → (last_other : ℕ) × LastUse all other last_other × NoLater all one last other last_other))
+
+-- How `groups` tells the last use of a slot's group.
+abbrev pub last_use : (roots newest : List ℕ) → (at : ℕ) → ℕ
+last_use roots newest at = get_or newest (get_or roots at 0) 0
+
+pub record Inside (all : List Parked) (roots newest : List ℕ) : Type 0 where
+  pub roots_size : length roots ≡ length all
+  pub newest_size : length newest ≡ length all
+  pub roots_inside : (at : ℕ) → at < length all → get_or roots at 0 < length all

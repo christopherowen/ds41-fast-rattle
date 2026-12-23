@@ -1,0 +1,354 @@
+        sum += own(all, gone, at) as u64;
+=>
+        sum += all[at].tokens as u64;
+----
+    while at < all.len() {
+        sum
+=>
+    while at + 1 < all.len() {
+        sum
+----
+    if is(gone, one.slot) {
+        return 0;
+    }
+    let shared
+=>
+    let shared
+----
+Some(donor) => if is(gone, all[donor].slot) { 0 } else { one.shared },
+=>
+Some(_) => one.shared,
+----
+        None => 0,
+    };
+    if one.tokens
+=>
+        None => one.shared,
+    };
+    if one.tokens
+----
+    if all[at].shared == 0 {
+        return None;
+    }
+
+=>
+
+----
+        if all[before].number == number {
+=>
+        if all[before].slot as u64 == number {
+----
+        Some(slot) => slot == other,
+        None => false,
+=>
+        Some(slot) => slot == other,
+        None => true,
+----
+        if !is(keep, all[at].slot) {
+=>
+        if true {
+----
+goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(at) } else { Some(other) }
+=>
+goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) } else { Some(at) }
+----
+    let (last, last_other) = (newest[roots[at]], newest[roots[best]]);
+=>
+    let (last, last_other) = (one.time, other.time);
+----
+        last < last_other
+
+=>
+        last > last_other
+
+----
+        one.time < other.time
+
+=>
+        one.time > other.time
+
+----
+        one.slot < other.slot
+
+=>
+        one.slot > other.slot
+
+----
+            Some(donor) => roots[donor],
+=>
+            Some(donor) => donor,
+----
+        if newest[root] < time {
+=>
+        if newest[root] > time {
+----
+        newest.push(time);
+        if newest[root] < time {
+            newest[root] = time;
+        }
+
+=>
+        newest.push(time);
+
+----
+        let entries = (5 * capacity as u64 + 1) / 2;
+=>
+        let entries = 5 * capacity as u64 / 2;
+----
+        let pages = (entries + 63) / 64 + 4 * count as u64;
+=>
+        let pages = (entries + 63) / 64;
+----
+        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+=>
+        if self.promised() + end as u64 > self.capacity as u64 {
+----
+        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+=>
+        if self.active.len() >= self.count as usize {
+----
+        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+=>
+        if self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64 {
+----
+        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+=>
+        if self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+----
+victim(self.parked.as_slice(), self.keep(choices, choice))
+=>
+victim(self.parked.as_slice(), None)
+----
+victim(self.parked.as_slice(), self.keep(choices, choice))
+=>
+victim(self.parked.as_slice(), self.keep(choices, 0))
+----
+                    gone.push(slot);
+
+=>
+
+----
+                    self.evict(slot);
+                    gone.push(slot);
+                    continue;
+
+=>
+                    self.evict(slot);
+                    gone.push(slot);
+
+----
+            if self.usable(start, end) {
+                if self.fits(start, end) {
+=>
+            if true {
+                if self.fits(start, end) {
+----
+                if tokens > one.end || tokens < self.slots.count(slot as usize, 3) {
+=>
+                if tokens < self.slots.count(slot as usize, 3) {
+----
+                if tokens > one.end || tokens < self.slots.count(slot as usize, 3) {
+=>
+                if tokens > one.end {
+----
+                if tokens > one.end || tokens < self.slots.count(slot as usize, 3) {
+=>
+                if tokens >= one.end || tokens < self.slots.count(slot as usize, 3) {
+----
+                self.slots.advance(slot as usize, tokens);
+
+=>
+
+----
+        if !keep || tokens == 0 || self.clock == u64::MAX {
+=>
+        if tokens == 0 || self.clock == u64::MAX {
+----
+        if !keep || tokens == 0 || self.clock == u64::MAX {
+=>
+        if !keep || self.clock == u64::MAX {
+----
+        if !keep || tokens == 0 || self.clock == u64::MAX {
+=>
+        if !keep || tokens == 0 {
+----
+            self.slots.reset(slot as usize);
+            return false;
+=>
+            return false;
+----
+        self.active = without_active(self.active.as_slice(), slot);
+
+=>
+
+----
+        self.slots.truncate(slot as usize, tokens);
+        let (number, donor, shared) =
+=>
+        let (number, donor, shared) =
+----
+(self.clock, one.donor, one.shared);
+=>
+(self.clock, 0, one.shared);
+----
+(self.clock, one.donor, one.shared);
+=>
+(self.clock, one.donor, 0);
+----
+        self.clock += 1;
+        self.slots.truncate
+=>
+        self.slots.truncate
+----
+time: number, donor, shared });
+=>
+time: 0, donor, shared });
+----
+        self.slots.reset(slot as usize);
+        self.parked = without(self.parked.as_slice(), slot);
+=>
+        self.parked = without(self.parked.as_slice(), slot);
+----
+        self.slots.reset(slot as usize);
+        self.parked = without(self.parked.as_slice(), slot);
+=>
+        self.slots.reset(slot as usize);
+----
+            all += self.active[at].end as u64;
+=>
+            all += self.slots.count(self.active[at].slot as usize, 3) as u64;
+----
+donor < self.count && 0 < tokens &&
+=>
+donor < self.count &&
+----
+donor < self.count && 0 < tokens && tokens <= end && tokens <= self.slots.count(donor as usize, 3)
+=>
+donor < self.count && 0 < tokens && tokens <= end
+----
+donor < self.count && 0 < tokens && tokens <= end &&
+=>
+donor < self.count && 0 < tokens &&
+----
+                    && !self.slots.shared_from(slot as usize, tokens)
+
+=>
+
+----
+                    && tokens <= self.slots.count(slot as usize, 3)
+
+=>
+
+----
+            Start::Adopt { .. } => false,
+            _ => true,
+=>
+            Start::Cold => true,
+            _ => false,
+----
+self.parked.len() + self.active.len() >= self.count as usize
+=>
+self.active.len() >= self.count as usize
+----
+self.promised() + end as u64 + self.others(start) <= self.capacity as u64
+=>
+self.promised() + end as u64 <= self.capacity as u64
+----
+self.promised() + end as u64 + self.others(start) <= self.capacity as u64
+            && self.takes(start, end) <= free
+=>
+self.promised() + end as u64 + self.others(start) <= self.capacity as u64
+----
+let shared = if is_parked(parked, donor) { tokens as u64 } else { 0 };
+=>
+let shared = tokens as u64;
+----
+let shared = if is_parked(parked, donor) { tokens as u64 } else { 0 };
+=>
+let shared = 0u64;
+----
+            Start::Adopt { slot, .. } => total(parked, Some(slot)),
+=>
+            Start::Adopt { .. } => total(parked, None),
+----
+            Start::Child { tokens, .. } => fork_pages(tokens, end),
+=>
+            Start::Child { .. } => fork_pages(0, end),
+----
+            Start::Adopt { slot, .. } => self.slots.lacks(slot as usize, end),
+=>
+            Start::Adopt { .. } => fork_pages(0, end),
+----
+        let mut at = from;
+=>
+        let mut at = 0;
+----
+                if is_parked(self.parked.as_slice(), slot) {
+                    return Some(slot);
+                }
+=>
+                return Some(slot);
+----
+            if !is_parked(self.parked.as_slice(), slot) && active_of(
+=>
+            if active_of(
+----
+            if !is_parked(self.parked.as_slice(), slot) && active_of(self.active.as_slice(), slot).is_none() {
+=>
+            if !is_parked(self.parked.as_slice(), slot) {
+----
+        self.slots.reserve(slot as usize, end);
+        self.active.push(Active { slot, end, donor: 0, shared: 0 });
+        slot
+=>
+        self.active.push(Active { slot, end, donor: 0, shared: 0 });
+        slot
+----
+self.slots.fork(slot as usize, donor as usize, tokens, end)
+=>
+self.slots.fork(slot as usize, donor as usize, tokens, tokens)
+----
+donor: number, shared: tokens / 128 * 128 });
+=>
+donor: number, shared: tokens });
+----
+donor: number, shared: tokens / 128 * 128 });
+=>
+donor: donor as u64, shared: tokens / 128 * 128 });
+----
+        if renews {
+            self.renew(donor);
+        }
+=>
+        self.renew(donor);
+----
+        if renews {
+            self.renew(donor);
+        }
+
+=>
+
+----
+        if self.clock < u64::MAX {
+            self.clock += 1;
+        }
+        self.parked = touched
+=>
+        self.parked = touched
+----
+        self.parked = without(self.parked.as_slice(), slot);
+        self.slots.truncate
+=>
+        self.slots.truncate
+----
+        self.slots.truncate(slot as usize, tokens);
+        self.slots.reserve
+=>
+        self.slots.reserve
+----
+        self.slots.truncate(slot as usize, tokens);
+        self.slots.reserve(slot as usize, end);
+
+=>
+        self.slots.truncate(slot as usize, tokens);
+

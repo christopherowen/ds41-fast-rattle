@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.admit_run.crate.given use main-given, write_admitted-given, write_memory-given, write_tables-given
+from RattleGenerated.Prelude use ⊤, ℕ, ◌≤◌
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record { loop-at = λ _. ⊤; loop-left = λ _. ⊤; }
+
+abbrev pub write_admitted {𝓁} : write_admitted-given {𝓁, _}
+write_admitted = record { loop-at = λ _. ⊤; }
+
+abbrev pub write_memory {𝓁} : write_memory-given {𝓁, _}
+write_memory = record { loop-at = λ _. ⊤; }
+
+abbrev pub write_tables {𝓁} : write_tables-given {𝓁, _}
+write_tables = record {
+  loop-slot = λ _. ⊤;
+  loop-source = λ now. now.source ≤ 4;
+  loop-at = λ _. ⊤;
+}

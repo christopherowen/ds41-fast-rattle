@@ -1,0 +1,245 @@
+-- Each step of the memory changes one slot, and the memory stays sound.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Changes ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.admit.crate.proofs.Lists use
+    active-less, active-more, active-not, active-others, active-there, active-without, all-more, all-turn, parked-less,
+    parked-more, parked-not, parked-others, parked-there, parked-touched, parked-without, promised-less, promised-more
+from Rattle.admit.crate.proofs.Stays use ActiveOk, Changes, ParkedOk, active-kept, parked-kept, stays
+from Rattle.admit.specs.Memory use
+    All, HasPages, Sound, active_of, active_slots, is_parked, parked_slots, promised, tokens_in, touch, touched, users,
+    without, without_active
+from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use
+    Carries, Extends, HasLess, HasRoom, Holds, IsEmpty, Kept, Lone, Moves, Only, Reserved, Unshared, beyond, entries_of,
+    fork_takes, lacks, pages, table_of
+from Rattle.pool.types use Copied, slots-Slots as Slots
+from RattleGenerated.Prelude use None, Option, Some, cond, ltb, ⊤
+from native.Bool use eqb
+from native.List use ext_get_or, get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Tables and entries
+
+pub entries-grow : {less more : ℕ} → less ≤ more → (source : ℕ) → entries_of less source ≤ entries_of more source
+entries-grow {less} {more} few source = on (ltb source 3)
+  where
+    on : (test : Bool) → cond test (less / 2) less ≤ cond test (more / 2) more
+    on true = omega only few
+    on false = few
+
+pub pages-grow : {less more : ℕ} → less ≤ more → (source : ℕ) → pages (entries_of less source) ≤ pages (entries_of more source)
+pages-grow few source = omega only (entries-grow few source)
+
+pub holds-own : {tokens slot : ℕ} {entries : List ℕ} → Holds tokens slot entries
+    → Holds (tokens_in slot entries) slot entries
+holds-own has = λ source below. has source below ∙ ap (λ n. entries_of n source) (sym (has 3 omega))
+
+pub same-entries : {tokens slot : ℕ} {before after : List ℕ} → length after ≡ length before → Only slot 0 before after
+    → Holds tokens slot before → Holds tokens slot after → after ≡ before
+same-entries {slot} {before} {after} size others was is = ext_get_or 0 after before size λ at _.
+    elim (same_or_not (at / 4) slot) [
+      | inl here ↦
+          let at-is : at ≡ 4 * slot + (at - 4 * slot) = omega only here in
+          let below : at - 4 * slot < 4 = omega only here in
+          ap (λ n. get_or after n 0) at-is ∙ is (at - 4 * slot) below ∙ sym (was (at - 4 * slot) below)
+            ∙ ap (λ n. get_or before n 0) (sym at-is)
+      | inr differs ↦ others at differs
+    ]
+
+pub elem-more : (a b : List ℕ) (at : ℕ) → at < length a → get_elem? (a ++ b) at ≡ get_elem? a at
+elem-more [] _ _ never = absurd (omega only never)
+elem-more (_ ∷ _) _ zero _ = refl
+elem-more (_ ∷ rest) b (suc at) below = elem-more rest b at (omega only below)
+
+-- The room behind the entries does not count.
+pub carries-more : {copies : List Copied} {tokens to from : ℕ} {before middle after : List (List ℕ)}
+    → Carries copies tokens to from before middle → Extends to middle after
+    → ((source : ℕ) → source < 4 → pages (entries_of tokens source) ≤ length (table_of to source middle))
+    → Carries copies tokens to from before after
+carries-more {to} {middle} carries extends room = λ source below i a b few was is.
+    let (more, now) = extends source below in
+    carries source below i a b few was
+      (sym (elem-more (table_of to source middle) more i (omega only (few, room source below)))
+        ∙ ap (λ table. get_elem? table i) (sym now) ∙ is)
+
+-- With no page shared, a cut to what the slot has copies nothing.
+pub its-own : {tokens slot : ℕ} {slots : Slots} → Kept slots.pool.tables slots.entries → Holds tokens slot slots.entries
+    → Unshared tokens slot slots.pool.tables
+its-own {slot} {slots} kept has = λ source below page there.
+    kept.alone (4 * slot + source) page
+      (subst (λ n. 0 < count page (native.List.drop (n / 64) (table_of slot source slots.pool.tables)))
+        (sym (has source below)) there)
+
+-- ## A parked slot goes
+
+mod _ {slot many capacity : ℕ} {slots slots' : Slots} {parked : List Parked} {active : List Active}
+    (sound : Sound slots parked active many capacity)
+    (tables : Only slot [] slots.pool.tables slots'.pool.tables) (entries : Only slot 0 slots.entries slots'.entries)
+    (size : length slots'.entries ≡ length slots.entries)
+    (no_page_lost : length slots'.pool.holders ≡ length slots.pool.holders) where
+
+  pub evicts-well : is_parked slot parked ≡ true → IsEmpty slot slots'.pool.tables → Holds 0 slot slots'.entries
+      → Sound slots' (without slot parked) active many capacity
+  evicts-well there empty none =
+      let some = parked-there slot parked there in
+      let runs_not : count slot (active_slots active) ≡ 0 = omega only (sound.apart slot, some) in
+      stays sound (record {
+        inside = sound.inside slot (omega only some);
+        tables = tables; entries = entries; size = size; no_page_lost = no_page_lost;
+        others_have = λ other differs. grind (parked-less other slot parked, differs);
+        has = grind (parked-less slot slot parked, runs_not);
+        empty = λ _. (empty, none 3 omega);
+        holds = holds-own none;
+        parked_ok = parked-kept (without slot parked) entries (parked-without slot parked sound.parked_hold);
+        active_ok = active-kept active entries tables (active-others slot active runs_not sound.active_have);
+        fits = sound.fits;
+      })
+
+  pub ends-well : {one : Active} → active_of slot active ≡ Some one → IsEmpty slot slots'.pool.tables
+      → Holds 0 slot slots'.entries → Sound slots' parked (without_active slot active) many capacity
+  ends-well there empty none =
+      let some = active-there slot active there in
+      let parked_not : count slot (parked_slots parked) ≡ 0 = omega only (sound.apart slot, some) in
+      stays sound (record {
+        inside = sound.inside slot (omega only some);
+        tables = tables; entries = entries; size = size; no_page_lost = no_page_lost;
+        others_have = λ other differs. grind (active-less other slot active, differs);
+        has = grind (active-less slot slot active, parked_not);
+        empty = λ _. (empty, none 3 omega);
+        holds = holds-own none;
+        parked_ok = parked-kept parked entries (parked-others slot parked parked_not sound.parked_hold);
+        active_ok = active-kept (without_active slot active) entries tables
+          (active-without slot active sound.active_have);
+        fits = omega only (sound.fits, promised-less slot active);
+      })
+
+  pub parks-well : {one : Active} {it : Parked} → active_of slot active ≡ Some one → it.slot ≡ slot
+      → it.tokens ≡ tokens_in slot slots.entries → Holds (tokens_in slot slots.entries) slot slots'.entries
+      → Sound slots' (parked ++ [ it ]) (without_active slot active) many capacity
+  parks-well {it} there named tokens holds =
+      let some = active-there slot active there in
+      let parked_not : count slot (parked_slots parked) ≡ 0 = omega only (sound.apart slot, some) in
+      let still : tokens_in slot slots'.entries ≡ tokens_in slot slots.entries = holds 3 omega in
+      let one-more : (other : ℕ) → count other (parked_slots (parked ++ [ it ]))
+          ≡ count other (parked_slots parked) + cond (eqb slot other) 1 0 =
+        λ other. grind (parked-more other parked [ it ], named) in
+      stays sound (record {
+        inside = sound.inside slot (omega only some);
+        tables = tables; entries = entries; size = size; no_page_lost = no_page_lost;
+        others_have = λ other differs. grind (one-more other, active-less other slot active, differs);
+        has = grind (one-more slot, active-less slot slot active, parked_not);
+        empty = λ none. absurd (grind (one-more slot, none));
+        holds = holds-own holds;
+        parked_ok = all-more parked [ it ]
+          (parked-kept parked entries (parked-others slot parked parked_not sound.parked_hold))
+          (tokens ∙ sym still ∙ ap (λ s. tokens_in s slots'.entries) (sym named), tt);
+        active_ok = active-kept (without_active slot active) entries tables
+          (active-without slot active sound.active_have);
+        fits = omega only (sound.fits, promised-less slot active);
+      })
+
+  pub grants-well : {parked' : List Parked} {one : Active} {tokens : ℕ} → slot < many
+      → count slot (active_slots active) ≡ 0 → count slot (parked_slots parked') ≡ 0
+      → ((other : ℕ) → other ≢ slot → count other (parked_slots parked') ≡ count other (parked_slots parked))
+      → All (λ it. (it.slot ≢ slot) × ParkedOk slots.entries it) parked'
+      → one.slot ≡ slot → Holds tokens slot slots'.entries → tokens ≤ one.end
+      → HasPages one.end slot slots'.pool.tables → promised active + one.end ≤ capacity
+      → Sound slots' parked' (active ++ [ one ]) many capacity
+  grants-well {parked'} {one} inside runs_not parked_not parked_same parked_ok named holds few has fits =
+      let one-more : (other : ℕ) → count other (active_slots (active ++ [ one ]))
+          ≡ count other (active_slots active) + cond (eqb slot other) 1 0 =
+        λ other. grind (active-more other active [ one ], named) in
+      stays sound (record {
+        inside = inside;
+        tables = tables; entries = entries; size = size; no_page_lost = no_page_lost;
+        others_have = λ other differs. grind (one-more other, parked_same other differs, differs);
+        has = grind (one-more slot, runs_not, parked_not);
+        empty = λ none. absurd (grind (one-more slot, none));
+        holds = holds-own holds;
+        parked_ok = parked-kept parked' entries parked_ok;
+        active_ok = all-more active [ one ]
+          (active-kept active entries tables (active-others slot active runs_not sound.active_have))
+          (rw named (omega only (holds 3 omega, few), has), tt);
+        fits = omega only (fits, promised-more active [ one ]);
+      })
+
+pub touched-all : {P : Parked → Type 0} (slot time : ℕ) (all : List Parked) → ((one : Parked) → P one → P (touch slot time one))
+    → All P all → All P (touched slot time all)
+touched-all _ _ [] _ _ = tt
+touched-all {P} slot time (one ∷ rest) same (here, later) = (same one here, touched-all {P = P} slot time rest same later)
+
+pub touch-same : {P : (slot tokens : ℕ) → Type 0} (slot time : ℕ) (one : Parked) → P one.slot one.tokens
+    → P (touch slot time one).slot (touch slot time one).tokens
+touch-same {P} slot time one has = on (eqb one.slot slot)
+  where
+    on : (test : Bool) → (λ (it : Parked). P it.slot it.tokens) (cond test (record {
+      slot = one.slot; tokens = one.tokens; number = one.number; time = time; donor = one.donor; shared = one.shared;
+    }) one)
+    on true = has
+    on false = has
+
+-- ## A request goes on
+
+pub active-goes-on : {slot tokens : ℕ} {entries entries' : List ℕ} {tables : List (List ℕ)} {one : Active} (all : List Active)
+    → count slot (active_slots all) ≤ 1 → active_of slot all ≡ Some one → tokens ≤ one.end
+    → Only slot 0 entries entries' → tokens_in slot entries' ≡ tokens
+    → All (ActiveOk entries tables) all → All (ActiveOk entries' tables) all
+active-goes-on [] _ never _ _ _ _ = absurd (grind only never)
+active-goes-on {slot} {tokens} {entries} {entries'} {tables} {one} (first ∷ rest) once found few others is (here, later) =
+    elim (same_or_not first.slot slot) [
+      | inl same ↦
+          let it : first ≡ one = grind (found, same) in
+          ((omega only (ap (λ s. tokens_in s entries') same, is, few, ap (λ a. a.end) it), here.1),
+            active-kept rest others (λ _ _. refl) (active-others slot rest (grind (once, same)) later))
+      | inr differs ↦
+          ((omega only (others (4 * first.slot + 3) (λ same. differs (omega only same)), here.0), here.1),
+            active-goes-on {one = one} rest (grind (once, differs)) (grind (found, differs)) few others is later)
+    ]
+
+pub goes-on-well : {slot tokens many capacity : ℕ} {slots slots' : Slots} {parked : List Parked} {active : List Active}
+    {one : Active} → Sound slots parked active many capacity → active_of slot active ≡ Some one → tokens ≤ one.end
+    → Holds tokens slot slots'.entries → Only slot 0 slots.entries slots'.entries → slots'.pool ≡ slots.pool
+    → length slots'.entries ≡ length slots.entries → Sound slots' parked active many capacity
+goes-on-well {slot} {slots} {slots'} {parked} {active} sound there few holds others same size =
+    let some = active-there slot active there in
+    let parked_not : count slot (parked_slots parked) ≡ 0 = omega only (sound.apart slot, some) in
+    stays sound (record {
+      inside = sound.inside slot (omega only some);
+      tables = λ table _. ap (λ pool. get_or pool.tables table []) same;
+      entries = others; size = size;
+      no_page_lost = ap (λ pool. length pool.holders) same;
+      others_have = λ _ _. refl;
+      has = sound.apart slot;
+      empty = λ none. absurd (omega only (none, some));
+      holds = holds-own holds;
+      parked_ok = parked-kept parked others (parked-others slot parked parked_not sound.parked_hold);
+      active_ok = subst (λ pool. All (ActiveOk slots'.entries pool.tables) active) (sym same)
+        (active-goes-on active (omega only (sound.apart slot)) there few others (holds 3 omega) sound.active_have);
+      fits = sound.fits;
+    })
+
+-- ## A parked slot was of use
+
+pub renews-well : {many capacity : ℕ} {slots : Slots} {parked : List Parked} {active : List Active} (slot time : ℕ)
+    → Sound slots parked active many capacity → Sound slots (touched slot time parked) active many capacity
+renews-well {slots} {parked} slot time sound = record {
+  size = sound.size;
+  few = sound.few;
+  apart = λ other. omega only (parked-touched other slot time parked, sound.apart other);
+  inside = λ other there. sound.inside other (omega only (parked-touched other slot time parked, there));
+  unused = λ other below none. sound.unused other below (omega only (parked-touched other slot time parked, none));
+  holds = sound.holds;
+  parked_hold = touched-all {P = ParkedOk slots.entries} slot time parked
+    (λ one. touch-same {P = λ s tokens. tokens ≡ tokens_in s slots.entries} slot time one) sound.parked_hold;
+  active_have = sound.active_have;
+  fits = sound.fits;
+  enough = sound.enough;
+}

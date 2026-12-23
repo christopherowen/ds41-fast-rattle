@@ -1,0 +1,262 @@
+-- Groups of slots that share pages.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Groups ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs use
+    Kin, LastUse, NoLater, donor_of, find, is, last_use, nobody, parked_at, self, to_child, to_donor
+from Rattle.admit.types use parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use
+    get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub found-before : (all : List Parked) (number before : ℕ) {at : ℕ} → find all number before ≡ Some at → at < before
+found-before _ _ zero never = absurd (grind only never)
+found-before all number (suc before) {at} found =
+    on (eqb (parked_at all before).number number) (λ is. found-before all number before is) found
+  where
+    some-same : {a b : ℕ} → Some a ≡ Some b → a ≡ b
+    some-same is = grind only is
+    on : (same : Bool) → (find all number before ≡ Some at → at < before)
+        → cond same (Some before) (find all number before) ≡ Some at → at < suc before
+    on true _ is = omega only (some-same is)
+    on false earlier is = omega only (earlier is)
+
+pub donor-before : (all : List Parked) (at : ℕ) {donor : ℕ} → donor_of all at ≡ Some donor → donor < at
+donor-before all at {donor} is = on (eqb (parked_at all at).shared 0) is
+  where
+    on : (none : Bool) → cond none None (find all (parked_at all at).donor at) ≡ Some donor → donor < at
+    on true never = absurd (grind only never)
+    on false found = found-before all (parked_at all at).donor at found
+
+pub kin-more : {all : List Parked} {a b c : ℕ} → Kin all a b → Kin all b c → Kin all a c
+kin-more first self = first
+kin-more first (to_donor before inside is) = to_donor (kin-more first before) inside is
+kin-more first (to_child before inside is) = to_child (kin-more first before) inside is
+
+pub kin-back : {all : List Parked} {a b : ℕ} → a < length all → Kin all a b → (b < length all) × Kin all b a
+kin-back inside self = (inside, self)
+kin-back {all} inside (to_donor {at} {donor} before here is) =
+    let (_, back) = kin-back inside before in
+    (omega only (donor-before all at is, here), kin-more (to_child self here is) back)
+kin-back inside (to_child before here is) =
+    let (_, back) = kin-back inside before in
+    (here, kin-more (to_donor self here is) back)
+
+-- What is known after the first `count` slots.
+pub record Grouped (all : List Parked) (count : ℕ) (roots newest : List ℕ) : Type 0 where
+  pub roots_size : length roots ≡ count
+  pub newest_size : length newest ≡ count
+  pub below : (i : ℕ) → i < count → get_or roots i 0 ≤ i
+  pub again : (i : ℕ) → i < count → get_or roots (get_or roots i 0) 0 ≡ get_or roots i 0
+  pub kin : (i : ℕ) → i < count → Kin all i (get_or roots i 0)
+  pub linked : (i donor : ℕ) → i < count → donor_of all i ≡ Some donor → get_or roots i 0 ≡ get_or roots donor 0
+  pub reached : (j : ℕ) → j < count
+      → (member : ℕ) × (member < count) × (get_or roots member 0 ≡ get_or roots j 0)
+        × ((parked_at all member).time ≡ get_or newest j 0)
+  pub latest : (i : ℕ) → i < count → (parked_at all i).time ≤ get_or newest (get_or roots i 0) 0
+
+pub grouped-none : (all : List Parked) → Grouped all 0 [] []
+grouped-none all = record {
+  roots_size = refl;
+  newest_size = refl;
+  below = λ i never. absurd (omega only never);
+  again = λ i never. absurd (omega only never);
+  kin = λ i never. absurd (omega only never);
+  linked = λ i donor never _. absurd (omega only never);
+  reached = λ j never. absurd (omega only never);
+  latest = λ i never. absurd (omega only never);
+}
+
+at-last : (list : List ℕ) (item at : ℕ) → at ≡ length list → get_or (list ++ [ item ]) at 0 ≡ item
+at-last list item at is =
+    get_or-append_right list [ item ] 0 at (omega only is) ∙ ap (λ n. get_or [ item ] n 0) {y = 0} (omega only is)
+
+-- What the group of a new slot begins with, and when it was last of use.
+pub record Joins (all : List Parked) (at : ℕ) (roots newest : List ℕ) (root : ℕ) (after : List ℕ) : Type 0 where
+  pub root_of : ((donor_of all at ≡ None) × (root ≡ at))
+      ⊎ ((donor : ℕ) × (donor_of all at ≡ Some donor) × (root ≡ get_or roots donor 0))
+  pub times : let time = (parked_at all at).time in
+      ((get_or (newest ++ [ time ]) root 0 < time) × (after ≡ set (newest ++ [ time ]) root time))
+      ⊎ ((time ≤ get_or (newest ++ [ time ]) root 0) × (after ≡ newest ++ [ time ]))
+
+mod _ {all : List Parked} {at root : ℕ} {roots newest after : List ℕ} (inside : at < length all)
+    (so_far : Grouped all at roots newest) (joins : Joins all at roots newest root after) where
+  abbrev time : ℕ
+  time = (parked_at all at).time
+  abbrev roots' : List ℕ
+  roots' = roots ++ [ root ]
+  abbrev longer : List ℕ
+  longer = newest ++ [ time ]
+  which : (i : ℕ) → i < at + 1 → (i ≡ at) ⊎ (i < at)
+  which i within = elim (same_or_not i at) [ inl is ↦ inl is | inr differs ↦ inr (omega only (within, differs)) ]
+  new-root : get_or roots' at 0 ≡ root
+  new-root = at-last roots root at (sym so_far.roots_size)
+  old-root : (i : ℕ) → i < at → get_or roots' i 0 ≡ get_or roots i 0
+  old-root i early = get_or-append roots [ root ] 0 i (omega only (early, so_far.roots_size))
+  old-time : (i : ℕ) → i < at → get_or longer i 0 ≡ get_or newest i 0
+  old-time i early = get_or-append newest [ time ] 0 i (omega only (early, so_far.newest_size))
+  new-time : get_or longer at 0 ≡ time
+  new-time = at-last newest time at (sym so_far.newest_size)
+  longer_size : length longer ≡ at + 1
+  longer_size = omega only (length-append newest [ time ], so_far.newest_size)
+  root_below : root ≤ at
+  root_below = elim joins.root_of [
+    | inl (_, is) ↦ omega only is
+    | inr (donor, found, is) ↦
+        omega only (is, donor-before all at found, so_far.below donor (donor-before all at found))
+  ]
+  root_again : get_or roots' root 0 ≡ root
+  root_again = elim joins.root_of [
+    | inl (_, is) ↦ ap (λ n. get_or roots' n 0) is ∙ new-root
+    | inr (donor, found, is) ↦
+        let before = donor-before all at found in
+        ap (λ n. get_or roots' n 0) is
+          ∙ old-root (get_or roots donor 0) (omega only (before, so_far.below donor before))
+          ∙ so_far.again donor before ∙ sym is
+  ]
+  root_kin : Kin all at root
+  root_kin = elim joins.root_of [
+    | inl (_, is) ↦ subst (Kin all at) (sym is) self
+    | inr (donor, found, is) ↦
+        subst (Kin all at) (sym is) (kin-more (to_donor self inside found) (so_far.kin donor (donor-before all at found)))
+  ]
+  root_linked : (donor : ℕ) → donor_of all at ≡ Some donor → root ≡ get_or roots donor 0
+  root_linked donor found = elim joins.root_of [
+    | inl (none, _) ↦ absurd (grind only (none, found))
+    | inr (other, is_other, is) ↦ is ∙ ap (λ n. get_or roots n 0) (grind only (is_other, found))
+  ]
+  after_size : length after ≡ at + 1
+  after_size = elim joins.times [
+    | inl (_, is) ↦ ap length is ∙ length-set longer root time ∙ longer_size
+    | inr (_, is) ↦ ap length is ∙ longer_size
+  ]
+  -- Each time is what it was, or it is the root's and now that of the new slot.
+  now : (j : ℕ) → j < at + 1
+      → (get_or after j 0 ≡ get_or longer j 0) ⊎ ((j ≡ root) × (get_or after j 0 ≡ time) × (get_or longer j 0 ≤ time))
+  now j within = elim joins.times [
+    | inl (less, is) ↦ elim (same_or_not j root) [
+        | inl same ↦
+            inr (same,
+              ap (λ those. get_or those j 0) is ∙ ap (λ n. get_or (set longer root time) n 0) same
+                ∙ get_or-set_same longer root time 0 (omega only (root_below, longer_size)),
+              omega only (ap (λ n. get_or longer n 0) same, less))
+        | inr differs ↦
+            inl (ap (λ those. get_or those j 0) is ∙ get_or-set-ne longer root j time 0 (λ same. differs (sym same)))
+      ]
+    | inr (_, is) ↦ inl (ap (λ those. get_or those j 0) is)
+  ]
+  reached : (j : ℕ) → j < at + 1
+      → (member : ℕ) × (member < at + 1) × (get_or roots' member 0 ≡ get_or roots' j 0)
+        × ((parked_at all member).time ≡ get_or after j 0)
+  reached j within = elim (now j within) [
+    | inr (same, is, _) ↦
+        (at, omega, new-root ∙ sym root_again ∙ ap (λ n. get_or roots' n 0) (sym same), sym is)
+    | inl kept ↦ elim (which j within) [
+        | inl is ↦
+            (at, omega, ap (λ n. get_or roots' n 0) (sym is),
+              sym (kept ∙ ap (λ n. get_or longer n 0) is ∙ new-time))
+        | inr early ↦
+            let (member, before, same, is) = so_far.reached j early in
+            (member, omega only before, old-root member before ∙ same ∙ sym (old-root j early),
+              is ∙ sym (kept ∙ old-time j early))
+      ]
+  ]
+  latest : (i : ℕ) → i < at + 1 → (parked_at all i).time ≤ get_or after (get_or roots' i 0) 0
+  latest i within = elim (which i within) [
+    | inl is ↦
+        let here : get_or roots' i 0 ≡ root = ap (λ n. get_or roots' n 0) is ∙ new-root in
+        let there = ap (λ n. get_or after n 0) here in
+        let mine = ap (λ n. (parked_at all n).time) is in
+        elim (now root (omega only root_below)) [
+          | inl kept ↦ elim joins.times [
+              | inl (less, set_now) ↦
+                  omega only (there, mine, ap (λ those. get_or those root 0) set_now,
+                    get_or-set_same longer root time 0 (omega only (root_below, longer_size)))
+              | inr (more, _) ↦ omega only (there, mine, kept, more)
+            ]
+          | inr (_, is_time, _) ↦ omega only (there, mine, is_time)
+        ]
+    | inr early ↦
+        let r = get_or roots i 0 in
+        let there = ap (λ n. get_or after n 0) (old-root i early) in
+        let before : r < at = omega only (so_far.below i early, early) in
+        elim (now r (omega only before)) [
+          | inl kept ↦ omega only (there, kept, old-time r before, so_far.latest i early)
+          | inr (_, is_time, less) ↦ omega only (there, is_time, less, old-time r before, so_far.latest i early)
+        ]
+  ]
+
+  pub grouped-more : Grouped all (at + 1) roots' after
+  grouped-more = record {
+    roots_size = omega only (length-append roots [ root ], so_far.roots_size);
+    newest_size = after_size;
+    below = λ i within. elim (which i within) [
+      | inl is ↦ omega only (is, ap (λ n. get_or roots' n 0) is, new-root, root_below)
+      | inr early ↦ omega only (old-root i early, so_far.below i early)
+    ];
+    again = λ i within. elim (which i within) [
+      | inl is ↦
+          let here : get_or roots' i 0 ≡ root = ap (λ n. get_or roots' n 0) is ∙ new-root in
+          ap (λ n. get_or roots' n 0) here ∙ root_again ∙ sym here
+      | inr early ↦
+          ap (λ n. get_or roots' n 0) (old-root i early)
+            ∙ old-root (get_or roots i 0) (omega only (so_far.below i early, early))
+            ∙ so_far.again i early ∙ sym (old-root i early)
+    ];
+    kin = λ i within. elim (which i within) [
+      | inl is ↦ rw (is, new-root) root_kin
+      | inr early ↦ subst (Kin all i) (sym (old-root i early)) (so_far.kin i early)
+    ];
+    linked = λ i donor within found. elim (which i within) [
+      | inl is ↦
+          let here = subst (λ n. donor_of all n ≡ Some donor) is found in
+          let before = donor-before all at here in
+          ap (λ n. get_or roots' n 0) is ∙ new-root ∙ root_linked donor here ∙ sym (old-root donor before)
+      | inr early ↦
+          old-root i early ∙ so_far.linked i donor early found
+            ∙ sym (old-root donor (omega only (donor-before all i found, early)))
+    ];
+    reached = reached;
+    latest = latest;
+  }
+
+-- All slots of a group have the same root.
+same-root : {all : List Parked} {roots newest : List ℕ} {a b : ℕ} → Grouped all (length all) roots newest
+    → a < length all → Kin all a b → get_or roots a 0 ≡ get_or roots b 0
+same-root _ _ self = refl
+same-root grouped inside (to_donor {at} {donor} before here is) =
+    same-root grouped inside before ∙ grouped.linked at donor here is
+same-root grouped inside (to_child {at} {child} before here is) =
+    same-root grouped inside before ∙ sym (grouped.linked child at here is)
+
+pub last-use : {all : List Parked} {roots newest : List ℕ} → Grouped all (length all) roots newest
+    → (at : ℕ) → at < length all → LastUse all at (last_use roots newest at)
+last-use {all} {roots} {newest} grouped at inside =
+    let root = get_or roots at 0 in
+    let root_inside : root < length all = omega only (grouped.below at inside, inside) in
+    let (member, there, same, is) = grouped.reached root root_inside in
+    let one_root : get_or roots member 0 ≡ root = same ∙ grouped.again at inside in
+    let (_, back) = kin-back there (subst (Kin all member) one_root (grouped.kin member there)) in
+    record {
+      member = member;
+      inside = there;
+      is_kin = kin-more (grouped.kin at inside) back;
+      is = is;
+      latest = λ other other_inside kin.
+          omega only (grouped.latest other other_inside,
+            ap {B = ℕ} (λ n. get_or newest n 0) (same-root grouped inside kin));
+    }
+
+-- The first of the first `count` slots to go.
+abbrev pub IsBest : Option ℕ → (keep : Option ℕ) → (all : List Parked) → (roots newest : List ℕ) → (count : ℕ) → Type 0
+IsBest None keep all _ _ count = (at : ℕ) → at < count → is keep (parked_at all at).slot ≡ true
+IsBest (Some one) keep all roots newest count = (one < length all) × (is keep (parked_at all one).slot ≡ false)
+    × ((other : ℕ) → other < count → is keep (parked_at all other).slot ≡ false
+      → NoLater all one (last_use roots newest one) other (last_use roots newest other))

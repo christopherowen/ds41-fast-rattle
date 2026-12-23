@@ -1,0 +1,199 @@
+-- The goals of the searches through the lists.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loops {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.admit.crate.needs {𝓁} as goal
+from Rattle.admit.crate.proofs.Lists use
+    drop-found, no-more, touched-append, which, without-append, without_active-append
+from Rattle.admit.specs.Memory use
+    active_of, if_parked, is_parked, keep_of, needs, number_of, promised, touch, touched, without, without_active
+from Rattle.admit.types use memory-Active as Active, memory-Start as Start, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take, take_of_length-le
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same-slot : {a b : ℕ} → a ≡ b → eqb a b ≡ true
+same-slot same = grind only same
+
+other-slot : {a b : ℕ} → (a ≡ b → ⊥) → eqb a b ≡ false
+other-slot differs = grind only differs
+
+pub memory-is_parked-returns-then-slot-slot : goal.memory-is_parked-returns-then-slot-slot-goal
+memory-is_parked-returns-then-slot-slot it =
+    sym (it.loop-at.invariant ∙ ap (is_parked it.args.slot) (drop-found it.args.all.now it.loop-at.at it.element-all.is)
+      ∙ ap (λ test. cond test true (is_parked it.args.slot (drop (it.loop-at.at + 1) it.args.all.now))) (same-slot it.if-slot-slot.is))
+
+pub memory-is_parked-loop-at-preserved : goal.memory-is_parked-loop-at-preserved-goal
+memory-is_parked-loop-at-preserved it =
+    rw it.at.is (it.loop-at.invariant ∙ ap (is_parked it.args.slot) (drop-found it.args.all.now it.loop-at.at it.element-all.is)
+      ∙ ap (λ test. cond test true (is_parked it.args.slot (drop (it.loop-at.at + 1) it.args.all.now)))
+        (other-slot it.if-slot-slot.is))
+
+pub memory-is_parked-returns : goal.memory-is_parked-returns-goal
+memory-is_parked-returns it =
+    sym (it.loop-at.invariant
+      ∙ ap (is_parked it.args.slot) (no-more it.args.all.now (omega only (it.loop-at-test.is, it.len.ensures.value))))
+
+pub memory-number_of-returns-then-slot-slot : goal.memory-number_of-returns-then-slot-slot-goal
+memory-number_of-returns-then-slot-slot it =
+    sym (it.loop-at.invariant ∙ ap (number_of it.args.slot) (drop-found it.args.all.now it.loop-at.at it.element-all.is)
+      ∙ ap (λ test. cond test it.element-all.value.number (number_of it.args.slot (drop (it.loop-at.at + 1) it.args.all.now))) (same-slot it.if-slot-slot.is))
+
+pub memory-number_of-loop-at-preserved : goal.memory-number_of-loop-at-preserved-goal
+memory-number_of-loop-at-preserved it =
+    rw it.at.is (it.loop-at.invariant ∙ ap (number_of it.args.slot) (drop-found it.args.all.now it.loop-at.at it.element-all.is)
+      ∙ ap (λ test. cond test it.element-all.value.number (number_of it.args.slot (drop (it.loop-at.at + 1) it.args.all.now)))
+        (other-slot it.if-slot-slot.is))
+
+pub memory-number_of-returns : goal.memory-number_of-returns-goal
+memory-number_of-returns it =
+    sym (it.loop-at.invariant
+      ∙ ap (number_of it.args.slot) (no-more it.args.all.now (omega only (it.loop-at-test.is, it.len.ensures.value))))
+
+pub memory-active_of-returns-then-slot-slot : goal.memory-active_of-returns-then-slot-slot-goal
+memory-active_of-returns-then-slot-slot it =
+    sym (it.loop-at.invariant ∙ ap (active_of it.args.slot) (drop-found it.args.all.now it.loop-at.at it.element-all.is)
+      ∙ ap (λ test. cond test (Some it.element-all.value) (active_of it.args.slot (drop (it.loop-at.at + 1) it.args.all.now))) (same-slot it.if-slot-slot.is))
+
+pub memory-active_of-loop-at-preserved : goal.memory-active_of-loop-at-preserved-goal
+memory-active_of-loop-at-preserved it =
+    rw it.at.is (it.loop-at.invariant ∙ ap (active_of it.args.slot) (drop-found it.args.all.now it.loop-at.at it.element-all.is)
+      ∙ ap (λ test. cond test (Some it.element-all.value) (active_of it.args.slot (drop (it.loop-at.at + 1) it.args.all.now)))
+        (other-slot it.if-slot-slot.is))
+
+pub memory-active_of-returns : goal.memory-active_of-returns-goal
+memory-active_of-returns it =
+    sym (it.loop-at.invariant
+      ∙ ap (active_of it.args.slot) (no-more it.args.all.now (omega only (it.loop-at-test.is, it.len.ensures.value))))
+
+pub memory-without-loop-at-preserved : goal.memory-without-loop-at-preserved-goal
+memory-without-loop-at-preserved it =
+    let all = it.args.all.now in
+    let one = it.element-all.value in
+    let next : without it.args.slot (take (it.loop-at.at + 1) all)
+        ≡ without it.args.slot (take it.loop-at.at all) ++ cond (eqb one.slot it.args.slot) [] [ one ] =
+      ap (without it.args.slot) (take_next all it.loop-at.at it.element-all.is)
+        ∙ without-append it.args.slot (take it.loop-at.at all) [ one ] in
+    rw it.at.is (elim it.if-slot-slot.branch [
+      | inl way ↦
+          way.left-is ∙ way.push.ensures.value ∙ ap (◌++ [ one ]) it.loop-at.invariant
+            ∙ sym (next ∙ ap (λ test. without it.args.slot (take it.loop-at.at all) ++ cond test [] [ one ])
+              (other-slot way.if-slot-slot.is))
+      | inr way ↦
+          way.left-is ∙ it.loop-at.invariant ∙ sym (std.List.append-nil _)
+            ∙ sym (next ∙ ap (λ test. without it.args.slot (take it.loop-at.at all) ++ cond test [] [ one ])
+              (same-slot way.if-slot-slot.is))
+    ])
+
+pub memory-without-returns : goal.memory-without-returns-goal
+memory-without-returns it =
+    it.loop-at.invariant
+      ∙ ap (without it.args.slot) (take_of_length-le it.args.all.now (omega only (it.loop-at-test.is, it.len.ensures.value)))
+
+pub memory-without_active-loop-at-preserved : goal.memory-without_active-loop-at-preserved-goal
+memory-without_active-loop-at-preserved it =
+    let all = it.args.all.now in
+    let one = it.element-all.value in
+    let next : without_active it.args.slot (take (it.loop-at.at + 1) all)
+        ≡ without_active it.args.slot (take it.loop-at.at all) ++ cond (eqb one.slot it.args.slot) [] [ one ] =
+      ap (without_active it.args.slot) (take_next all it.loop-at.at it.element-all.is)
+        ∙ without_active-append it.args.slot (take it.loop-at.at all) [ one ] in
+    rw it.at.is (elim it.if-slot-slot.branch [
+      | inl way ↦
+          way.left-is ∙ way.push.ensures.value ∙ ap (◌++ [ one ]) it.loop-at.invariant
+            ∙ sym (next ∙ ap (λ test. without_active it.args.slot (take it.loop-at.at all) ++ cond test [] [ one ])
+              (other-slot way.if-slot-slot.is))
+      | inr way ↦
+          way.left-is ∙ it.loop-at.invariant ∙ sym (std.List.append-nil _)
+            ∙ sym (next ∙ ap (λ test. without_active it.args.slot (take it.loop-at.at all) ++ cond test [] [ one ])
+              (same-slot way.if-slot-slot.is))
+    ])
+
+pub memory-without_active-returns : goal.memory-without_active-returns-goal
+memory-without_active-returns it =
+    it.loop-at.invariant
+      ∙ ap (without_active it.args.slot)
+        (take_of_length-le it.args.all.now (omega only (it.loop-at-test.is, it.len.ensures.value)))
+
+pub memory-touched-returns : goal.memory-touched-returns-goal
+memory-touched-returns it =
+    it.loop-at.invariant
+      ∙ ap (touched it.args.slot it.args.time)
+        (take_of_length-le it.args.all.now (omega only (it.loop-at-test.is, it.len.ensures.value)))
+
+pub memory-touched-loop-at-preserved : goal.memory-touched-loop-at-preserved-goal
+memory-touched-loop-at-preserved it =
+    let all = it.args.all.now in
+    let one = it.element-all.value in
+    let now : ℕ → Parked = λ time. record {
+      slot = one.slot; tokens = one.tokens; number = one.number; time = time; donor = one.donor; shared = one.shared;
+    } in
+    let next : touched it.args.slot it.args.time (take (it.loop-at.at + 1) all)
+        ≡ touched it.args.slot it.args.time (take it.loop-at.at all) ++ [ touch it.args.slot it.args.time one ] =
+      ap (touched it.args.slot it.args.time) (take_next all it.loop-at.at it.element-all.is)
+        ∙ touched-append it.args.slot it.args.time (take it.loop-at.at all) [ one ] in
+    let same : now it.if-slot-slot.one-time ≡ touch it.args.slot it.args.time one =
+      elim it.if-slot-slot.branch [
+        | inl way ↦
+            ap now way.one-time-is ∙ sym (ap (λ test. cond test (now it.args.time) one) (same-slot way.if-slot-slot.is))
+        | inr way ↦
+            ap now way.one-time-is ∙ sym (ap (λ test. cond test (now it.args.time) one) (other-slot way.if-slot-slot.is))
+      ] in
+    rw it.at.is (it.push.ensures.value ∙ ap (◌++ [ now it.if-slot-slot.one-time ]) it.loop-at.invariant
+      ∙ ap (λ last. touched it.args.slot it.args.time (take it.loop-at.at all) ++ [ last ]) same ∙ sym next)
+
+pub memory-impl-Memory-promised-loop-at-preserved : goal.memory-impl-Memory-promised-loop-at-preserved-goal
+memory-impl-Memory-promised-loop-at-preserved it =
+    let active = it.args.self.now.active in
+    let found : get_elem? active it.loop-at.at ≡ Some it.element-value.value =
+      subst (λ those. get_elem? those it.loop-at.at ≡ Some it.element-value.value) it.deref.ensures.value it.element-value.is in
+    rw it.at.is (omega only (it.all.is, it.loop-at.invariant, ap promised (drop-found active it.loop-at.at found)))
+
+-- ## The slot that has to stay
+
+keep-next : {parked : List Parked} (choices : List Start) (at : ℕ) {start : Start} → get_elem? choices at ≡ Some start
+    → keep_of parked (drop at choices) ≡ if_parked (needs start) parked (keep_of parked (drop (at + 1) choices))
+keep-next {parked} choices at found = ap (keep_of parked) (drop-found choices at found)
+
+pub memory-impl-Memory-keep-returns-then-is_parked : goal.memory-impl-Memory-keep-returns-then-is_parked-goal
+memory-impl-Memory-keep-returns-then-is_parked it =
+    let parked = it.args.self.now.parked in
+    let there : is_parked it.in-Some.field-0 parked ≡ true =
+      ap (is_parked it.in-Some.field-0) (sym it.as_slice.ensures.value) ∙ sym it.is_parked.ensures.value ∙ it.if-is_parked.is in
+    let needed : needs it.element-choices.value ≡ Some it.in-Some.field-0 =
+      elim it.match-choices.branch [
+        | inl way ↦ absurd (grind only (way.slot-is, it.in-Some.is))
+        | inr (inl way) ↦ ap needs way.in-Child.is ∙ sym way.slot-is ∙ it.in-Some.is
+        | inr (inr way) ↦ ap needs way.in-Adopt.is ∙ sym way.slot-is ∙ it.in-Some.is
+      ] in
+    sym (it.loop-at.invariant ∙ keep-next {parked = parked} it.args.choices.now it.loop-at.at it.element-choices.is
+      ∙ ap (λ those. if_parked those parked (keep_of parked (drop (it.loop-at.at + 1) it.args.choices.now))) needed
+      ∙ ap (λ test. cond test (Some it.in-Some.field-0) (keep_of parked (drop (it.loop-at.at + 1) it.args.choices.now))) there)
+
+pub memory-impl-Memory-keep-loop-at-preserved : goal.memory-impl-Memory-keep-loop-at-preserved-goal
+memory-impl-Memory-keep-loop-at-preserved it =
+    let parked = it.args.self.now.parked in
+    let rest = keep_of parked (drop (it.loop-at.at + 1) it.args.choices.now) in
+    let needed : needs it.element-choices.value ≡ it.match-choices.slot =
+      elim it.match-choices.branch [
+        | inl way ↦ ap needs way.in-Cold.is ∙ sym way.slot-is
+        | inr (inl way) ↦ ap needs way.in-Child.is ∙ sym way.slot-is
+        | inr (inr way) ↦ ap needs way.in-Adopt.is ∙ sym way.slot-is
+      ] in
+    rw it.at.is (it.loop-at.invariant ∙ keep-next {parked = parked} it.args.choices.now it.loop-at.at it.element-choices.is
+      ∙ ap (λ those. if_parked those parked rest) needed
+      ∙ elim it.after-match-slot.branch [
+        | inl way ↦
+            let there : is_parked way.in-Some.field-0 parked ≡ false =
+              ap (is_parked way.in-Some.field-0) (sym way.as_slice.ensures.value) ∙ sym way.is_parked.ensures.value
+                ∙ way.if-is_parked.is in
+            ap (λ those. if_parked those parked rest) way.in-Some.is
+              ∙ ap (λ test. cond test (Some way.in-Some.field-0) rest) there
+        | inr way ↦ ap (λ those. if_parked those parked rest) way.in-None.is
+      ])

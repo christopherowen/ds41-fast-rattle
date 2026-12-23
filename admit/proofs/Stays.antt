@@ -1,0 +1,249 @@
+-- What holds of the memory still holds when one slot changes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stays ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.admit.crate.proofs.Lists use
+    active-found, active-less, active-more, active-not, active-others, active-there, active-without, all-more, all-turn,
+    parked-less, parked-more, parked-not, parked-others, parked-there, parked-touched, parked-without, promised-less,
+    promised-more
+from Rattle.admit.specs.Memory use
+    All, HasPages, Sound, active_of, active_slots, is_parked, parked_slots, promised, tokens_in, touch, touched, users,
+    without, without_active
+from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count, held
+from Rattle.pool.specs.Slots use
+    HasLess, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Unshared, entries_of, fork_takes, pages, sum, table_of
+from Rattle.pool.specs.Sums use held-less, held-none, sum-all, sum-least, sum-more, sum-most, sum-same
+from Rattle.pool.types use slots-Slots as Slots
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What each item needs
+
+abbrev pub ParkedOk : (entries : List ℕ) → Parked → Type 0
+ParkedOk entries one = one.tokens ≡ tokens_in one.slot entries
+
+abbrev pub ActiveOk : (entries : List ℕ) (tables : List (List ℕ)) → Active → Type 0
+ActiveOk entries tables one = (tokens_in one.slot entries ≤ one.end) × HasPages one.end one.slot tables
+
+pub same-tokens : {slot other : ℕ} {before after : List ℕ} → Only slot 0 before after → other ≢ slot
+    → tokens_in other after ≡ tokens_in other before
+same-tokens {slot} {other} others differs = others (4 * other + 3) (λ same. differs (omega only same))
+
+pub same-table : {slot other source : ℕ} {before after : List (List ℕ)} → Only slot [] before after → other ≢ slot
+    → source < 4 → table_of other source after ≡ table_of other source before
+same-table {slot} {other} {source} others differs below =
+    others (4 * other + source) (λ same. differs (omega only (same, below)))
+
+pub parked-kept : {slot : ℕ} {before after : List ℕ} (all : List Parked) → Only slot 0 before after
+    → All (λ one. (one.slot ≢ slot) × ParkedOk before one) all → All (ParkedOk after) all
+parked-kept all others = all-turn {all = all} λ one (differs, is). is ∙ sym (same-tokens others differs)
+
+pub active-kept : {slot : ℕ} {entries entries' : List ℕ} {tables tables' : List (List ℕ)} (all : List Active)
+    → Only slot 0 entries entries' → Only slot [] tables tables'
+    → All (λ one. (one.slot ≢ slot) × ActiveOk entries tables one) all → All (ActiveOk entries' tables') all
+active-kept all others others' = all-turn {all = all} λ one (differs, ok).
+    (omega only (ok.0, same-tokens others differs),
+      λ source below. ap length (same-table others' differs below) ∙ ok.1 source below)
+
+-- ## One slot changes
+
+pub record Changes (slot : ℕ) (slots : Slots) (parked : List Parked) (active : List Active)
+    (slots' : Slots) (parked' : List Parked) (active' : List Active) (count capacity : ℕ) : Type 0 where
+  pub inside : slot < count
+  pub tables : Only slot [] slots.pool.tables slots'.pool.tables
+  pub entries : Only slot 0 slots.entries slots'.entries
+  pub size : length slots'.entries ≡ length slots.entries
+  pub no_page_lost : length slots'.pool.holders ≡ length slots.pool.holders
+  pub others_have : (other : ℕ) → other ≢ slot → users other parked' active' ≡ users other parked active
+  pub has : users slot parked' active' ≤ 1
+  pub empty : users slot parked' active' ≡ 0 → IsEmpty slot slots'.pool.tables × (tokens_in slot slots'.entries ≡ 0)
+  pub holds : Holds (tokens_in slot slots'.entries) slot slots'.entries
+  pub parked_ok : All (ParkedOk slots'.entries) parked'
+  pub active_ok : All (ActiveOk slots'.entries slots'.pool.tables) active'
+  pub fits : promised active' ≤ capacity
+
+pub stays : {slot count capacity : ℕ} {slots slots' : Slots} {parked parked' : List Parked} {active active' : List Active}
+    → Sound slots parked active count capacity → Changes slot slots parked active slots' parked' active' count capacity
+    → Sound slots' parked' active' count capacity
+stays {slot} {slots} {slots'} sound changes = record {
+  size = changes.size ∙ sound.size;
+  few = sound.few;
+  apart = λ other. elim (same_or_not other slot) [
+    | inl same ↦ rw same changes.has
+    | inr differs ↦ omega only (changes.others_have other differs, sound.apart other)
+  ];
+  inside = λ other there. elim (same_or_not other slot) [
+    | inl same ↦ omega only (same, changes.inside)
+    | inr differs ↦ sound.inside other (omega only (changes.others_have other differs, there))
+  ];
+  unused = λ other below none. elim (same_or_not other slot) [
+    | inl same ↦ rw same (changes.empty (ap (λ s. users s _ _) (sym same) ∙ none))
+    | inr differs ↦
+        let (empty, no_token) = sound.unused other below (sym (changes.others_have other differs) ∙ none) in
+        (λ source few. same-table changes.tables differs few ∙ empty source few,
+          same-tokens changes.entries differs ∙ no_token)
+  ];
+  holds = λ other below. elim (same_or_not other slot) [
+    | inl same ↦ rw same changes.holds
+    | inr differs ↦ λ source few.
+        changes.entries (4 * other + source) (λ same. differs (omega only (same, few)))
+          ∙ sound.holds other below source few
+          ∙ ap (λ n. entries_of n source) (sym (same-tokens changes.entries differs))
+  ];
+  parked_hold = changes.parked_ok;
+  active_have = changes.active_ok;
+  fits = changes.fits;
+  enough = omega only (sound.enough, changes.no_page_lost);
+}
+
+-- ## How many slots are in use
+
+parked-size : (all : List Parked) → length (parked_slots all) ≡ length all
+parked-size [] = refl
+parked-size (_ ∷ rest) = omega only (parked-size rest)
+
+active-size : (all : List Active) → length (active_slots all) ≡ length all
+active-size [] = refl
+active-size (_ ∷ rest) = omega only (active-size rest)
+
+-- Counted by slot, there are as many as in the lists.
+counted : {slots : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ}
+    → Sound slots parked active count capacity
+    → sum count (λ slot. users slot parked active) ≡ length parked + length active
+counted {parked} {active} {count = slots} sound =
+    omega only (sum-more slots (λ slot. count slot (parked_slots parked)) (λ slot. count slot (active_slots active)),
+      sum-all slots (parked_slots parked) (λ slot there. sound.inside slot (omega only there)),
+      sum-all slots (active_slots active) (λ slot there. sound.inside slot (omega only there)),
+      parked-size parked, active-size active)
+
+pub few-in-use : {slots : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ}
+    → Sound slots parked active count capacity → length parked + length active ≤ count
+few-in-use {parked} {active} {count} sound =
+    omega only (counted sound, sum-most count (λ slot. users slot parked active) sound.apart)
+
+pub one-is-free : {slots : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ}
+    → Sound slots parked active count capacity → length parked + length active < count
+    → ((slot : ℕ) → slot < count → 0 < users slot parked active) → ⊥
+one-is-free {parked} {active} {count} sound some all =
+    omega only (some, counted sound, sum-least count (λ slot. users slot parked active) all)
+
+-- ## If nothing is parked, what fits by its tokens fits
+
+pub takes-few : (end : ℕ) → 128 * fork_takes 0 end ≤ 5 * end + 504
+takes-few end =
+    let all : fork_takes 0 end ≡ ((max 0 ((end / 2 + 63) / 64) - 0) + (max 0 ((end / 2 + 63) / 64) - 0)
+        + (max 0 ((end / 2 + 63) / 64) - 0) + (max 0 ((end + 63) / 64) - 0)) = grind only in
+    omega only all
+
+-- The tables without one.
+emptied : (tables : List (List ℕ)) (at : ℕ) → get_or (set tables at []) at [] ≡ []
+emptied [] _ = refl
+emptied (_ ∷ _) zero = refl
+emptied (_ ∷ rest) (suc at) = emptied rest at
+
+emptied-or : (tables : List (List ℕ)) (at other : ℕ)
+    → (get_or (set tables at []) other [] ≡ []) ⊎ (get_or (set tables at []) other [] ≡ get_or tables other [])
+emptied-or tables at other = elim (same_or_not other at) [
+  | inl same ↦ inl (ap (λ n. get_or (set tables at []) n []) same ∙ emptied tables at)
+  | inr differs ↦ inr (get_or-set-ne tables at other [] [] λ same. differs (sym same))
+]
+
+-- The tables without the first `n` of a slot.
+abbrev clear : (slot n : ℕ) → List (List ℕ) → List (List ℕ)
+clear _ zero tables = tables
+clear slot (suc n) tables = set (clear slot n tables) (4 * slot + n) []
+
+clear-or : (slot n : ℕ) (tables : List (List ℕ)) (other : ℕ)
+    → (get_or (clear slot n tables) other [] ≡ []) ⊎ (get_or (clear slot n tables) other [] ≡ get_or tables other [])
+clear-or _ zero _ _ = inr refl
+clear-or slot (suc n) tables other = elim (emptied-or (clear slot n tables) (4 * slot + n) other) [
+  | inl is ↦ inl is
+  | inr is ↦ elim (clear-or slot n tables other) [ inl was ↦ inl (is ∙ was) | inr was ↦ inr (is ∙ was) ]
+]
+
+clear-is : (slot n : ℕ) (tables : List (List ℕ)) (source : ℕ) → source < n
+    → get_or (clear slot n tables) (4 * slot + source) [] ≡ []
+clear-is _ zero _ _ never = absurd (omega only never)
+clear-is slot (suc n) tables source below = elim (same_or_not source n) [
+  | inl same ↦
+      ap (λ s. get_or (clear slot (suc n) tables) (4 * slot + s) []) same ∙ emptied (clear slot n tables) (4 * slot + n)
+  | inr differs ↦
+      get_or-set-ne (clear slot n tables) (4 * slot + n) (4 * slot + source) [] [] (λ same. differs (omega only same))
+        ∙ clear-is slot n tables source (omega only (below, differs))
+]
+
+clear-held : (slot n : ℕ) (tables : List (List ℕ))
+    → held tables ≤ held (clear slot n tables) + sum n (λ source. length (table_of slot source tables))
+clear-held _ zero _ = omega
+clear-held slot (suc n) tables =
+    omega only (clear-held slot n tables, held-less (clear slot n tables) (4 * slot + n), no-more-there)
+  where
+    no-more-there : length (get_or (clear slot n tables) (4 * slot + n) []) ≤ length (table_of slot n tables)
+    no-more-there = elim (clear-or slot n tables (4 * slot + n)) [
+      | inl is ↦ omega only (ap length is)
+      | inr is ↦ omega only (ap length is)
+    ]
+
+abbrev HasAtMost : (tables : List (List ℕ)) → Active → Type 0
+HasAtMost tables one = (source : ℕ) → source < 4 → length (table_of one.slot source tables) ≤ pages (entries_of one.end source)
+
+pub held-few : (active : List Active) (tables : List (List ℕ)) → All (HasAtMost tables) active
+    → ((slot source : ℕ) → source < 4 → count slot (active_slots active) ≡ 0 → table_of slot source tables ≡ [])
+    → 128 * held tables ≤ 5 * promised active + 504 * length active
+held-few [] tables _ empty =
+    omega only (held-none tables λ at.
+      ap (λ n. get_or tables n []) {x = at} {y = 4 * (at / 4) + (at - 4 * (at / 4))} omega
+        ∙ empty (at / 4) (at - 4 * (at / 4)) omega refl)
+held-few (one ∷ rest) tables (here, later) empty =
+    omega only (takes-few one.end, clear-held one.slot 4 tables,
+      held-few rest (clear one.slot 4 tables) (all-turn {all = rest} fewer later) still-empty,
+      four)
+  where
+    four : sum 4 (λ source. length (table_of one.slot source tables)) ≤ fork_takes 0 one.end
+    four = omega only (here 0 omega, here 1 omega, here 2 omega, here 3 omega)
+    fewer : (other : Active) → HasAtMost tables other → HasAtMost (clear one.slot 4 tables) other
+    fewer other has source below = elim (clear-or one.slot 4 tables (4 * other.slot + source)) [
+      | inl is ↦ omega only (ap length is)
+      | inr is ↦ omega only (ap length is, has source below)
+    ]
+    still-empty : (slot source : ℕ) → source < 4 → count slot (active_slots rest) ≡ 0
+        → table_of slot source (clear one.slot 4 tables) ≡ []
+    still-empty slot source below none = elim (same_or_not slot one.slot) [
+      | inl same ↦
+          ap (λ s. get_or (clear one.slot 4 tables) (4 * s + source) []) same ∙ clear-is one.slot 4 tables source below
+      | inr differs ↦ elim (clear-or one.slot 4 tables (4 * slot + source)) [
+          | inl is ↦ is
+          | inr is ↦ is ∙ empty slot source below (grind only (none, differs))
+        ]
+    ]
+
+pub below-or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below-or _ zero = inr omega
+below-or zero (suc _) = inl omega
+below-or (suc a) (suc b) = elim (below-or a b) [ inl less ↦ inl (omega only less) | inr more ↦ inr (omega only more) ]
+
+-- Whatever fits by its tokens has enough free pages, and a slot.
+pub cold-fits : {slots : Slots} {active : List Active} {count capacity end free : ℕ} → Sound slots [] active count capacity
+    → length active < count → promised active + end ≤ capacity
+    → length slots.pool.holders ≤ free + held slots.pool.tables
+    → length slots.entries ≡ length slots.pool.tables
+    → fork_takes 0 end ≤ free
+cold-fits {slots} {active} {count = many} {capacity} {end} sound some few all size =
+    omega only (sound.enough, some, few, all, takes-few end, held-few active slots.pool.tables at-most empty)
+  where
+    at-most : All (HasAtMost slots.pool.tables) active
+    at-most = all-turn {all = active} (λ one ok source below. omega only (ok.1 source below)) sound.active_have
+    empty : (slot source : ℕ) → source < 4 → count slot (active_slots active) ≡ 0
+        → table_of slot source slots.pool.tables ≡ []
+    empty slot source below none = elim (below-or slot many) [
+      | inl here ↦ (sound.unused slot here (omega only none)).0 source below
+      | inr outside ↦ native.List.get_or-eq_default slots.pool.tables [] (omega only (outside, size, sound.size))
+    ]

@@ -1,0 +1,153 @@
+//! The finished slots that stay for requests that begin alike: what they cost, and which one goes next.
+//!
+//! A port of the counts and the choice in `ParkedSlotPrefixManager` (`include/ds41_spec.hpp`).
+
+ghost { from Rattle.admit.specs use IsVictim, LastUse, NoLater, last_use };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+#[derive(Copy, Clone)]
+pub struct Parked {
+    pub slot: u32,
+    pub tokens: u32,
+    /// Slots are numbered as they are parked, from 1.
+    pub number: u64,
+    /// When it was last of use.
+    pub time: u64,
+    /// The number of the parked slot whose pages it shares, or 0.
+    pub donor: u64,
+    /// The tokens in those pages.
+    pub shared: u32,
+}
+
+/// The tokens of all parked slots, those in shared pages once. `gone` is a slot that is about to leave them.
+#[total]
+pub fn total(all: &[Parked], gone: Option<u32>) -> u64
+    requires few { length all.now ≤ 2 ^ 32 }
+    ensures counts { result ≡ specs.total all.now gone }
+    ensures bounded { result ≤ length all.now * 2 ^ 32 }
+{
+    let (mut sum, mut at) = (0u64, 0);
+    while at < all.len() {
+        sum += own(all, gone, at) as u64;
+        at += 1;
+    }
+    sum
+}
+
+#[total]
+fn own(all: &[Parked], gone: Option<u32>, at: usize) -> u32
+    requires here { at < length all.now }
+    ensures { result ≡ specs.own all.now gone at }
+{
+    let one = all[at];
+    if is(gone, one.slot) {
+        return 0;
+    }
+    let shared = match donor_of(all, at) {
+        Some(donor) => if is(gone, all[donor].slot) { 0 } else { one.shared },
+        None => 0,
+    };
+    if one.tokens < shared { 0 } else { one.tokens - shared }
+}
+
+/// The parked slot whose pages this one shares, if it is still there.
+#[total]
+fn donor_of(all: &[Parked], at: usize) -> Option<usize>
+    requires here { at < length all.now }
+    ensures { result ≡ specs.donor_of all.now at }
+{
+    if all[at].shared == 0 {
+        return None;
+    }
+    let (number, mut before) = (all[at].donor, at);
+    while before > 0 {
+        before -= 1;
+        if all[before].number == number {
+            return Some(before);
+        }
+    }
+    None
+}
+
+#[total]
+fn is(slot: Option<u32>, other: u32) -> bool
+    ensures { result ≡ specs.is slot other }
+{
+    match slot {
+        Some(slot) => slot == other,
+        None => false,
+    }
+}
+
+/// Which one goes next, if `keep` has to stay.
+///
+/// Slots that share pages belong together, since one of them alone frees only what is its own. The group whose last
+/// use is the longest ago goes first, and in it the slot that wasn't used for the longest time.
+#[total]
+pub fn victim(all: &[Parked], keep: Option<u32>) -> Option<usize>
+    ensures { IsVictim result keep all.now }
+{
+    let (roots, newest) = groups(all);
+    let (mut best, mut at) = (None, 0);
+    while at < all.len() {
+        if !is(keep, all[at].slot) {
+            best = match best {
+                Some(other) => {
+                    if goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(at) } else { Some(other) }
+                }
+                None => Some(at),
+            };
+        }
+        at += 1;
+    }
+    best
+}
+
+/// Whether the group of `at` had its last use before that of `best`, or if they are in one, whether it goes first there.
+#[total]
+fn goes_before(all: &[Parked], roots: &[usize], newest: &[u64], at: usize, best: usize) -> bool
+    requires here { (at < length all.now) × (best < length all.now) }
+    requires inside { specs.Inside all.now roots.now newest.now }
+    ensures sooner {
+        result ≡ true → NoLater all.now at (last_use roots.now newest.now at) best (last_use roots.now newest.now best)
+    }
+    ensures later {
+        result ≡ false → NoLater all.now best (last_use roots.now newest.now best) at (last_use roots.now newest.now at)
+    }
+{
+    let (one, other) = (all[at], all[best]);
+    let (last, last_other) = (newest[roots[at]], newest[roots[best]]);
+    if last != last_other {
+        last < last_other
+    } else if one.time != other.time {
+        one.time < other.time
+    } else {
+        one.slot < other.slot
+    }
+}
+
+/// The first slot of the group that each belongs to, and the last use of the group that begins with each.
+#[total]
+fn groups(all: &[Parked]) -> (Vec<usize>, Vec<u64>)
+    ensures inside { specs.Inside all.now result.0 result.1 }
+    ensures uses { (at : _) → at < length all.now → LastUse all.now at (last_use result.0 result.1 at) }
+{
+    let (mut roots, mut newest) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    while at < all.len() {
+        let root = match donor_of(all, at) {
+            Some(donor) => roots[donor],
+            None => at,
+        };
+        let time = all[at].time;
+        newest.push(time);
+        if newest[root] < time {
+            newest[root] = time;
+        }
+        roots.push(root);
+        at += 1;
+    }
+    (roots, newest)
+}

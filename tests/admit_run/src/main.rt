@@ -1,0 +1,168 @@
+//! Replays requests on the memory, for a comparison with the C++.
+//!
+//! Its numbers have the lowest byte first. The input is a count of slots and the capacity, and then the operations, all
+//! of four bytes: 0, how far a request goes, how many choices it has, and for each of them its kind, slot and tokens;
+//! 1, a slot and its tokens now; 2, a slot that ends, and whether it is kept; 3, a slot to evict. A choice is of kind 0
+//! for a child that renews its donor, 1 for one that doesn't, and 2 for an adoption.
+//!
+//! After each operation it writes whether it was done, all in eight bytes. For a request that was admitted, its slot, the
+//! choice, the count of copies, and the slots that had to go with their count follow. Then the memory: the count of free
+//! pages, the parked slots in order with their count, each with its tokens, those that it shares and its last use, and
+//! the entries, count of pages and pages of each table.
+
+#![targets("x86_64-linux")]
+
+use admit::{Admitted, Memory, Start};
+use pool::Slots;
+use std::io;
+use std::vec::Vec;
+
+const ADMIT: u32 = 0;
+const ADVANCE: u32 = 1;
+const FINISH: u32 = 2;
+const EVICT: u32 = 3;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let count = word(input.as_slice(), 0);
+    let capacity = word(input.as_slice(), 1);
+    if count > 65536 {
+        return 2;
+    }
+    let mut memory = Memory::new(count, capacity);
+    let mut output = Vec::new();
+    let mut at = 2;
+    while at < input.len() / 4 {
+        let kind = word(input.as_slice(), at);
+        let first = word(input.as_slice(), at + 1);
+        let second = word(input.as_slice(), at + 2);
+        at += 3;
+        if kind == ADMIT {
+            let mut choices = Vec::new();
+            let mut left = second;
+            while left > 0 && at < input.len() / 4 {
+                choices.push(choice(input.as_slice(), at));
+                at += 3;
+                left -= 1;
+            }
+            match memory.admit(choices.as_slice(), first) {
+                Some(got) => write_admitted(&mut output, &got),
+                None => put(&mut output, 0),
+            }
+        } else if kind == ADVANCE {
+            put(&mut output, memory.advance(first, second) as u64);
+        } else if kind == FINISH {
+            put(&mut output, memory.finish(first, second != 0) as u64);
+        } else if kind == EVICT && memory.is_parked(first) {
+            memory.evict(first);
+            put(&mut output, 1);
+        } else {
+            put(&mut output, 2);
+        }
+        write_memory(&mut output, &memory);
+    }
+    write_output(output.as_slice())
+}
+
+// A number of the input, or 0 after its end.
+fn word(input: &[u8], at: usize) -> u32 {
+    if at >= input.len() / 4 {
+        return 0;
+    }
+    u32::from_le_bytes([input[4 * at], input[4 * at + 1], input[4 * at + 2], input[4 * at + 3]])
+}
+
+fn choice(input: &[u8], at: usize) -> Start {
+    if at >= input.len() / 4 {
+        return Start::Cold;
+    }
+    let (kind, slot, tokens) = (word(input, at), word(input, at + 1), word(input, at + 2));
+    if kind == 2 {
+        Start::Adopt { slot, tokens }
+    } else {
+        Start::Child { donor: slot, tokens, renews: kind == 0 }
+    }
+}
+
+fn write_admitted(output: &mut Vec<u8>, got: &Admitted) {
+    put(output, 1);
+    put(output, got.slot as u64);
+    put(output, got.choice as u64);
+    put(output, got.copies.len() as u64);
+    put(output, got.gone.len() as u64);
+    let mut at = 0;
+    while at < got.gone.len() {
+        put(output, got.gone[at] as u64);
+        at += 1;
+    }
+}
+
+fn write_memory(output: &mut Vec<u8>, memory: &Memory) {
+    put(output, memory.slots().free_pages() as u64);
+    let parked = memory.parked();
+    put(output, parked.len() as u64);
+    let mut at = 0;
+    while at < parked.len() {
+        let one = parked[at];
+        put(output, one.slot as u64);
+        put(output, one.tokens as u64);
+        put(output, one.shared as u64);
+        put(output, one.time);
+        at += 1;
+    }
+    write_tables(output, memory.slots(), memory.count() as usize);
+}
+
+fn write_tables(output: &mut Vec<u8>, state: &Slots, slots: usize)
+    requires here { 4 * slots ≤ length state.now.entries }
+{
+    let mut slot = 0;
+    while slot < slots {
+        let mut source = 0;
+        while source < 4 {
+            put(output, state.count(slot, source) as u64);
+            let row = state.row(slot, source);
+            put(output, row.len() as u64);
+            let mut at = 0;
+            while at < row.len() {
+                put(output, row[at] as u64);
+                at += 1;
+            }
+            source += 1;
+        }
+        slot += 1;
+    }
+}
+
+fn put(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

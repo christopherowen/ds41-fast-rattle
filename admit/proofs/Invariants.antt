@@ -1,0 +1,108 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.admit.crate.given use
+    memory-active_of-given, memory-impl-Memory-admit-given, memory-impl-Memory-keep-given,
+    memory-impl-Memory-next_slot-given, memory-impl-Memory-promised-given, memory-is_parked-given,
+    memory-number_of-given, memory-touched-given, memory-without-given, memory-without_active-given,
+    parked-donor_of-given, parked-groups-given, parked-total-given, parked-victim-given
+from Rattle.admit.crate.proofs.Groups use Grouped, IsBest
+from Rattle.admit.specs use donor_of, find, is, last_use, parked_at, total_of
+from Rattle.admit.specs.Memory use
+    Reaches, Same, active_of, is_parked, keep_of, number_of, promised, touched, users, without, without_active
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop, length, take
+
+abbrev pub parked-total {𝓁} : parked-total-given {𝓁, _}
+parked-total = record {
+  loop-at = λ now.
+      (now.at ≤ length now.all.now) × (now.sum ≡ total_of now.all.now now.gone now.at) × (now.sum ≤ now.at * 2 ^ 32);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub parked-donor_of {𝓁} : parked-donor_of-given {𝓁, _}
+parked-donor_of = record {
+  loop-before = λ now.
+      (now.before ≤ now.args.at)
+      × (find now.all.now now.number now.before ≡ find now.all.now now.number now.args.at);
+  loop-before-measure = λ now. now.before;
+}
+
+abbrev pub parked-groups {𝓁} : parked-groups-given {𝓁, _}
+parked-groups = record {
+  loop-at = λ now. (now.at ≤ length now.all.now) × Grouped now.all.now now.at now.roots now.newest;
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub parked-victim {𝓁} : parked-victim-given {𝓁, _}
+parked-victim = record {
+  loop-at = λ now.
+      (now.at ≤ length now.all.now) × IsBest now.best now.keep now.all.now now.roots now.newest now.at;
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-is_parked {𝓁} : memory-is_parked-given {𝓁, _}
+memory-is_parked = record {
+  loop-at = λ now. is_parked now.slot now.all.now ≡ is_parked now.slot (drop now.at now.all.now);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-number_of {𝓁} : memory-number_of-given {𝓁, _}
+memory-number_of = record {
+  loop-at = λ now. number_of now.slot now.all.now ≡ number_of now.slot (drop now.at now.all.now);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-active_of {𝓁} : memory-active_of-given {𝓁, _}
+memory-active_of = record {
+  loop-at = λ now. active_of now.slot now.all.now ≡ active_of now.slot (drop now.at now.all.now);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-without {𝓁} : memory-without-given {𝓁, _}
+memory-without = record {
+  loop-at = λ now. now.left ≡ without now.slot (take now.at now.all.now);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-without_active {𝓁} : memory-without_active-given {𝓁, _}
+memory-without_active = record {
+  loop-at = λ now. now.left ≡ without_active now.slot (take now.at now.all.now);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-touched {𝓁} : memory-touched-given {𝓁, _}
+memory-touched = record {
+  loop-at = λ now. now.after ≡ touched now.slot now.time (take now.at now.all.now);
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub memory-impl-Memory-promised {𝓁} : memory-impl-Memory-promised-given {𝓁, _}
+memory-impl-Memory-promised = record {
+  loop-at = λ now. now.all + promised (drop now.at now.self.now.active) ≡ promised now.self.now.active;
+  loop-at-measure = λ now. length now.self.active - now.at;
+}
+
+abbrev pub memory-impl-Memory-keep {𝓁} : memory-impl-Memory-keep-given {𝓁, _}
+memory-impl-Memory-keep = record {
+  loop-at = λ now.
+      let parked = now.self.now.parked in
+      keep_of parked (drop now.from now.choices.now) ≡ keep_of parked (drop now.at now.choices.now);
+  loop-at-measure = λ now. length now.choices - now.at;
+}
+
+abbrev pub memory-impl-Memory-next_slot {𝓁} : memory-impl-Memory-next_slot-given {𝓁, _}
+memory-impl-Memory-next_slot = record {
+  loop-slot = λ now.
+      (now.slot ≤ now.self.now.count)
+      × ((other : ℕ) → other < now.slot → 0 < users other now.self.now.parked now.self.now.active);
+  loop-slot-measure = λ now. now.self.count - now.slot;
+}
+
+abbrev pub memory-impl-Memory-admit {𝓁} : memory-impl-Memory-admit-given {𝓁, _}
+memory-impl-Memory-admit = record {
+  loop-self = λ now.
+      Reaches now.choices.now now.end now.args.self.old now.choice now.gone now.self.old
+      × (now.choice ≤ length now.choices.now)
+      × (now.self.old.active ≡ now.args.self.old.active) × Same now.args.self.old now.self.old;
+  loop-self-measure = λ now. (length now.choices - now.choice) + length now.self.parked;
+}

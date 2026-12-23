@@ -1,0 +1,248 @@
+-- Who has which slot, and what a request gets. Start at `Sound`, and then `Reaches`.
+
+from Rattle.admit.specs use IsVictim, nobody, parked_at, total
+from Rattle.admit.types use
+    memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use
+    Carries, Holds, IsEmpty, Only, Unshared, entries_of, fork_takes, lacks, pages, table_of
+from Rattle.pool.types use Copied, slots-Slots as Slots
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
+from Prim.Native.Nat use suc, zero
+from native.List use drop, get_or
+from std.List use ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+
+-- ## Slots by their number
+
+abbrev pub parked_slots : List Parked → List ℕ
+parked_slots [] = []
+parked_slots (one ∷ rest) = one.slot ∷ parked_slots rest
+
+abbrev pub active_slots : List Active → List ℕ
+active_slots [] = []
+active_slots (one ∷ rest) = one.slot ∷ active_slots rest
+
+-- How many have it. In a memory it is one at most.
+abbrev pub users : (slot : ℕ) → List Parked → List Active → ℕ
+users slot parked active = count slot (parked_slots parked) + count slot (active_slots active)
+
+abbrev pub is_parked : (slot : ℕ) → List Parked → Bool
+is_parked _ [] = false
+is_parked slot (one ∷ rest) = cond (eqb one.slot slot) true (is_parked slot rest)
+
+abbrev pub number_of : (slot : ℕ) → List Parked → ℕ
+number_of _ [] = 0
+number_of slot (one ∷ rest) = cond (eqb one.slot slot) one.number (number_of slot rest)
+
+abbrev pub active_of : (slot : ℕ) → List Active → Option Active
+active_of _ [] = None
+active_of slot (one ∷ rest) = cond (eqb one.slot slot) (Some one) (active_of slot rest)
+
+abbrev pub without : (slot : ℕ) → List Parked → List Parked
+without _ [] = []
+without slot (one ∷ rest) = cond (eqb one.slot slot) (without slot rest) (one ∷ without slot rest)
+
+abbrev pub without_active : (slot : ℕ) → List Active → List Active
+without_active _ [] = []
+without_active slot (one ∷ rest) = cond (eqb one.slot slot) (without_active slot rest) (one ∷ without_active slot rest)
+
+-- The parked slots, after one of them was of use.
+abbrev pub touch : (slot time : ℕ) → Parked → Parked
+touch slot time one = cond (eqb one.slot slot)
+    (record {
+      slot = one.slot; tokens = one.tokens; number = one.number; time = time; donor = one.donor; shared = one.shared;
+    })
+    one
+
+abbrev pub touched : (slot time : ℕ) → List Parked → List Parked
+touched _ _ [] = []
+touched slot time (one ∷ rest) = touch slot time one ∷ touched slot time rest
+
+-- ## What holds at any time
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → List A → Type 0
+All _ [] = ⊤
+All is (one ∷ rest) = is one × All is rest
+
+-- The last of a slot's tables has an entry for each token.
+abbrev pub tokens_in : (slot : ℕ) → (entries : List ℕ) → ℕ
+tokens_in slot entries = get_or entries (4 * slot + 3) 0
+
+-- The most tokens that the requests can come to.
+abbrev pub promised : List Active → ℕ
+promised [] = 0
+promised (one ∷ rest) = one.end + promised rest
+
+-- The slot has the pages for so many tokens, and no more.
+abbrev pub HasPages : (tokens slot : ℕ) → (tables : List (List ℕ)) → Type 0
+HasPages tokens slot tables =
+    (source : ℕ) → source < 4 → length (table_of slot source tables) ≡ pages (entries_of tokens source)
+
+pub record Sound (slots : Slots) (parked : List Parked) (active : List Active) (count capacity : ℕ) : Type 0 where
+  pub size : length slots.entries ≡ 4 * count
+  pub few : count ≤ 2 ^ 16
+  -- No slot is given to two, and what nobody has is empty.
+  pub apart : (slot : ℕ) → users slot parked active ≤ 1
+  pub inside : (slot : ℕ) → 0 < users slot parked active → slot < count
+  pub unused : (slot : ℕ) → slot < count → users slot parked active ≡ 0
+      → IsEmpty slot slots.pool.tables × (tokens_in slot slots.entries ≡ 0)
+  pub holds : (slot : ℕ) → slot < count → Holds (tokens_in slot slots.entries) slot slots.entries
+  pub parked_hold : All (λ one. one.tokens ≡ tokens_in one.slot slots.entries) parked
+  -- A request has all pages already that it can come to need.
+  pub active_have : All (λ one. (tokens_in one.slot slots.entries ≤ one.end) × HasPages one.end one.slot slots.pool.tables) active
+  pub fits : promised active ≤ capacity
+  -- If nothing is parked, there are enough pages for whatever fits by its tokens.
+  pub enough : pages ((5 * capacity + 1) / 2) + 4 * count ≤ length slots.pool.holders
+
+abbrev pub Same : (before after : Memory) → Type 0
+Same before after = (after.count ≡ before.count) × (after.capacity ≡ before.capacity)
+
+-- ## What a request can begin with
+
+abbrev pub start_at : List Start → ℕ → Start
+start_at choices at = get_or choices at Start.Cold
+
+abbrev pub cold : Start
+cold = Start.Cold
+
+abbrev pub child : (donor tokens : ℕ) (renews : Bool) → Start
+child = Start.Child
+
+abbrev pub adopt : (slot tokens : ℕ) → Start
+adopt = Start.Adopt
+
+abbrev pub Usable : Start → (end : ℕ) → Memory → Type 0
+Usable Start.Cold _ _ = ⊤
+Usable (Start.Child donor tokens _) end now =
+    (donor < now.count) × (0 < tokens) × (tokens ≤ end) × (tokens ≤ tokens_in donor now.slots.entries)
+Usable (Start.Adopt slot tokens) end now =
+    (is_parked slot now.parked ≡ true) × (tokens ≤ end) × (tokens ≤ tokens_in slot now.slots.entries)
+    × Unshared tokens slot now.slots.pool.tables
+
+-- The tokens of parked slots that it doesn't share.
+abbrev pub others : Start → List Parked → ℕ
+others Start.Cold parked = total parked None
+others (Start.Child donor tokens _) parked = total parked None - cond (is_parked donor parked) tokens 0
+others (Start.Adopt slot _) parked = total parked (Some slot)
+
+-- The free pages that it takes.
+abbrev pub takes : Start → (end : ℕ) → Memory → ℕ
+takes Start.Cold end _ = fork_takes 0 end
+takes (Start.Child _ tokens _) end _ = fork_takes tokens end
+takes (Start.Adopt slot _) end now = lacks end slot now.slots.pool.tables
+
+abbrev pub HasSlot : Start → Memory → Type 0
+HasSlot (Start.Adopt _ _) _ = ⊤
+HasSlot _ now = length now.parked + length now.active < now.count
+
+pub record Fits (start : Start) (end : ℕ) (now : Memory) : Type 0 where
+  pub tokens : promised now.active + end + others start now.parked ≤ now.capacity
+  pub pages : takes start end now ≤ length now.slots.pool.free
+  pub slot : HasSlot start now
+
+-- The parked slot that the first of these choices needs which needs one. It must not be evicted.
+abbrev pub needs : Start → Option ℕ
+needs Start.Cold = None
+needs (Start.Child donor _ _) = Some donor
+needs (Start.Adopt slot _) = Some slot
+
+abbrev pub if_parked : Option ℕ → List Parked → (rest : Option ℕ) → Option ℕ
+if_parked None _ rest = rest
+if_parked (Some slot) parked rest = cond (is_parked slot parked) (Some slot) rest
+
+abbrev pub keep_of : List Parked → List Start → Option ℕ
+keep_of _ [] = None
+keep_of parked (start ∷ rest) = if_parked (needs start) parked (keep_of parked rest)
+
+-- ## What happens before a request is admitted
+
+-- One parked slot is empty now.
+pub record Evicted (slot : ℕ) (before after : Memory) : Type 0 where
+  pub goes : after.parked ≡ without slot before.parked
+  pub empty : IsEmpty slot after.slots.pool.tables × Holds 0 slot after.slots.entries
+  pub others : Only slot [] before.slots.pool.tables after.slots.pool.tables × Only slot 0 before.slots.entries after.slots.entries
+  pub loses_none : length before.slots.pool.free ≤ length after.slots.pool.free
+  pub same : (after.active ≡ before.active) × (after.clock ≡ before.clock) × Same before after
+
+-- The reasons for all that was evicted, and for each choice that was given up.
+pub data Reaches (choices : List Start) (end : ℕ) (first : Memory) : (choice : ℕ) → (gone : List ℕ) → Memory → Type 0 where
+  begins : Reaches choices end first 0 [] first
+  evicts : {choice at : ℕ} {gone : List ℕ} {now next : Memory} → Reaches choices end first choice gone now
+      → Usable (start_at choices choice) end now
+      → (Fits (start_at choices choice) end now → ⊥)
+      → IsVictim (Some at) (keep_of now.parked (drop choice choices)) now.parked
+      → Evicted (parked_at now.parked at).slot now next
+      → Reaches choices end first choice (gone ++ [ (parked_at now.parked at).slot ]) next
+  gives_up : {choice : ℕ} {gone : List ℕ} {now : Memory} → Reaches choices end first choice gone now
+      → (Usable (start_at choices choice) end now → ⊥)
+        ⊎ ((Fits (start_at choices choice) end now → ⊥) × IsVictim None (keep_of now.parked (drop choice choices)) now.parked)
+      → Reaches choices end first (choice + 1) gone now
+
+-- ## What it gets
+
+-- It is the first slot that nobody has.
+abbrev pub IsNext : (slot : ℕ) → Memory → Type 0
+IsNext slot now = (slot < now.count) × (users slot now.parked now.active ≡ 0)
+    × ((other : ℕ) → other < slot → 0 < users other now.parked now.active)
+
+abbrev pub later : (clock : ℕ) → ℕ
+later clock = cond (ltb clock (2 ^ 64 - 1)) (clock + 1) clock
+
+abbrev pub Gets : Start → (slot : ℕ) → (copies : List Copied) → (before after : Memory) → Type 0
+Gets Start.Cold slot copies before after =
+    IsNext slot before × (copies ≡ []) × Holds 0 slot after.slots.entries
+    × (after.parked ≡ before.parked)
+Gets (Start.Child donor tokens renews) slot copies before after =
+    IsNext slot before × Carries copies tokens slot donor before.slots.pool.tables after.slots.pool.tables
+    × Holds tokens slot after.slots.entries
+    × (after.parked ≡ cond renews (touched donor (later before.clock) before.parked) before.parked)
+Gets (Start.Adopt adopted tokens) slot copies before after =
+    (slot ≡ adopted) × (copies ≡ []) × Carries [] tokens slot slot before.slots.pool.tables after.slots.pool.tables
+    × Holds tokens slot after.slots.entries
+    × (after.parked ≡ without slot before.parked)
+
+-- The number of the parked slot that it shares pages of, and how many tokens are in these.
+abbrev pub donor_number : Start → List Parked → ℕ
+donor_number (Start.Child donor _ _) parked = number_of donor parked
+donor_number _ _ = 0
+
+abbrev pub donor_tokens : Start → ℕ
+donor_tokens (Start.Child _ tokens _) = tokens / 128 * 128
+donor_tokens _ = 0
+
+pub record Granted (start : Start) (end slot : ℕ) (copies : List Copied) (before after : Memory) : Type 0 where
+  pub gets : Gets start slot copies before after
+  pub has_pages : HasPages end slot after.slots.pool.tables
+  pub runs : after.active
+      ≡ before.active ++ [ record { slot = slot; end = end; donor = donor_number start before.parked; shared = donor_tokens start; } ]
+  -- Nobody else notices.
+  pub others : Only slot [] before.slots.pool.tables after.slots.pool.tables × Only slot 0 before.slots.entries after.slots.entries
+  pub same : Same before after
+
+-- ## Afterwards
+
+abbrev pub Allowed : (slot tokens : ℕ) → Memory → Type 0
+Allowed slot tokens now = (one : Active) × (active_of slot now.active ≡ Some one) × (tokens ≤ one.end)
+    × (tokens_in slot now.slots.entries ≤ tokens)
+
+pub record Finished (stays : Bool) (slot : ℕ) (keep : Bool) (before after : Memory) : Type 0 where
+  pub ends : after.active ≡ without_active slot before.active
+  pub parks : stays ≡ true
+      → (one : Active) × (active_of slot before.active ≡ Some one) × (keep ≡ true)
+        × (0 < tokens_in slot before.slots.entries)
+        × (after.parked ≡ before.parked ++ [
+          record {
+            slot = slot; tokens = tokens_in slot before.slots.entries; number = before.clock + 1; time = before.clock + 1;
+            donor = one.donor; shared = one.shared;
+          } ])
+        × (after.clock ≡ before.clock + 1)
+        × (after.slots.entries ≡ before.slots.entries)
+        × Carries [] (tokens_in slot before.slots.entries) slot slot before.slots.pool.tables after.slots.pool.tables
+  pub empties : stays ≡ false → (active_of slot before.active ≢ None) → IsEmpty slot after.slots.pool.tables
+  pub not_parked : stays ≡ false → (after.parked ≡ before.parked)
+      × ((active_of slot before.active ≡ None) ⊎ (keep ≡ false) ⊎ (tokens_in slot before.slots.entries ≡ 0)
+        ⊎ (before.clock ≡ 2 ^ 64 - 1))
+  pub others : Only slot [] before.slots.pool.tables after.slots.pool.tables × Only slot 0 before.slots.entries after.slots.entries
+  pub same : Same before after

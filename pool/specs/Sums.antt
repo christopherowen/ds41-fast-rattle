@@ -1,0 +1,71 @@
+-- Sums, and how much a list of tables holds.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count, held
+from Rattle.pool.specs.Slots use sum
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub sum-same : (n : ℕ) {f g : ℕ → ℕ} → ((i : ℕ) → i < n → f i ≡ g i) → sum n f ≡ sum n g
+sum-same zero _ = refl
+sum-same (suc n) same = omega only (sum-same n (λ i below. same i (omega only below)), same n omega)
+
+pub sum-more : (n : ℕ) (f g : ℕ → ℕ) → sum n (λ i. f i + g i) ≡ sum n f + sum n g
+sum-more zero _ _ = refl
+sum-more (suc n) f g = omega only (sum-more n f g)
+
+pub sum-none : (n : ℕ) → sum n (λ _. 0) ≡ 0
+sum-none zero = refl
+sum-none (suc n) = omega only (sum-none n)
+
+pub sum-least : (n : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → i < n → 0 < f i) → n ≤ sum n f
+sum-least zero _ _ = omega
+sum-least (suc n) f some = omega only (sum-least n f (λ i below. some i (omega only below)), some n omega)
+
+pub sum-most : (n : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → f i ≤ 1) → sum n f ≤ n
+sum-most zero _ _ = omega
+sum-most (suc n) f few = omega only (sum-most n f few, few n)
+
+-- One item is found once.
+pub sum-one : (n one : ℕ) → sum n (λ i. cond (eqb one i) 1 0) ≡ cond (ltb one n) 1 0
+sum-one zero _ = grind
+sum-one (suc n) one = elim (same_or_not one n) [
+  | inl same ↦ grind (sum-one n one, same)
+  | inr differs ↦ grind (sum-one n one, differs)
+]
+
+pub sum-count : (n : ℕ) (list : List ℕ) → sum n (λ i. count i list) ≤ length list
+sum-count n [] = omega only (sum-none n)
+sum-count n (one ∷ rest) =
+    omega only (sum-more n (λ i. cond (eqb one i) 1 0) (λ i. count i rest), sum-one n one,
+      at-most-one (ltb one n), sum-count n rest)
+  where
+    at-most-one : (test : Bool) → cond test 1 0 ≤ 1
+    at-most-one true = omega
+    at-most-one false = omega
+
+-- If all items are less than n, all are found.
+pub sum-all : (n : ℕ) (list : List ℕ) → ((item : ℕ) → 0 < count item list → item < n)
+    → sum n (λ i. count i list) ≡ length list
+sum-all n [] _ = sum-none n
+sum-all n (one ∷ rest) inside =
+    let here : one < n = inside one (grind only) in
+    let first : sum n (λ i. cond (eqb one i) 1 0) ≡ 1 = sum-one n one ∙ grind only here in
+    omega only (sum-more n (λ i. cond (eqb one i) 1 0) (λ i. count i rest), first,
+      sum-all n rest (λ item there. inside item (omega only there)))
+
+-- What is held without one table.
+pub held-less : (tables : List (List ℕ)) (at : ℕ) → held tables ≡ held (set tables at []) + length (get_or tables at [])
+held-less [] _ = refl
+held-less (_ ∷ _) zero = omega
+held-less (table ∷ rest) (suc at) = omega only (held-less rest at)
+
+pub held-none : (tables : List (List ℕ)) → ((at : ℕ) → get_or tables at [] ≡ []) → held tables ≡ 0
+held-none [] _ = refl
+held-none (table ∷ rest) empty = omega only (ap length (empty 0), held-none rest λ at. empty (suc at))

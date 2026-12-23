@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Replays requests on the memory for tests/admit_diff.cu. The engine doesn't have it.
+rattle_binary(
+    name = "admit_run",
+    deps = [
+        "//admit",
+        "//pool",
+        "@rattle//library/std",
+    ],
+)
