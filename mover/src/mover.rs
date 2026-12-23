@@ -86,7 +86,7 @@ impl Loaded {
         let pass = Pass::new(&device, most)?;
         let layers = Layers::new(&device, most)?;
         let engram = Engram::new(&device, most, rank as usize, store)?;
-        let passes = Passes::new(&device, most)?;
+        let passes = Passes::new(&device)?;
         let drafter = Drafter::new(&device, most)?;
         device.settle()?;
         let tables = Tables::new(pages, most);

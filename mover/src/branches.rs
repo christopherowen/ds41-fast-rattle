@@ -178,6 +178,7 @@ impl Slots {
             self.take_last(on.stream, slot, row + rows - 1)?;
         }
         self.go_back(on, slot, cut.length)?;
+        self.faults.go_back(slot, cut.length);
         self.known[slot].rows = 0;
         Ok((cut.slot, row as u32, from, cut.rows))
     }
@@ -309,6 +310,7 @@ impl Slots {
             check!(first.from == all.base && before as usize <= first.rows, "slot {slot} has no row before {from}");
             stays = Some([(slot, first.row as u32, all.base, before), (slot, row, from, kept)]);
             self.go_back(on, to, from)?;
+            self.faults.go_back(to, from);
             self.take_branch(on, one, to, from..from + kept)?;
         }
         for one in all.branches.iter().rev() {
@@ -318,6 +320,7 @@ impl Slots {
                 stream.fill(&mut self.unsure.base, old..old + 1, 0xFF)?;
             }
             self.known[old] = Known { begun: self.known[old].begun + 1, ..Known::default() };
+            self.faults.forget(old);
         }
         stream.put(&mut self.reads, 0, &self.reads_itself, ..)?;
         if let Some([_, (_, row, _, count)]) = stays {
@@ -399,6 +402,7 @@ impl Slots {
         let branches = self.branched.as_ref().is_some_and(|all| all.slot as usize == slot);
         check!(!branches && self.branch(slot as u32).is_none(), "slot {slot} starts over, and still has a branch");
         self.known[slot] = Known { begun: self.known[slot].begun + 1, ..Known::default() };
+        self.faults.forget(slot);
         let at = slot * HALVED..(slot + 1) * HALVED;
         stream.fill(&mut self.carry_at, at.clone(), 0xFF)?;
         stream.fill(&mut self.unsure.carry_at, at, 0xFF)?;
