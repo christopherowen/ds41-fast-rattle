@@ -1,0 +1,44 @@
+-- What the model said, in which the tokens for places in images are special.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.chat.specs.Parts use plain, special, utf8
+from Rattle.tokens.types use prompt-Part as Part
+from native.Bool use eqb
+from native.List use length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub starts_with : (start text : List ℕ) → Bool
+starts_with [] text = true
+starts_with (_ ∷ _) [] = false
+starts_with (one ∷ start) (other ∷ text) = eqb one other && starts_with start text
+
+abbrev pub grounding : List (List ℕ)
+grounding = [
+    utf8 "<｜/polygon｜>",
+    utf8 "<｜polygon｜>",
+    utf8 "<｜/point｜>",
+    utf8 "<｜point｜>",
+    utf8 "<｜/box｜>",
+    utf8 "<｜box｜>",
+    utf8 "<｜/ref｜>",
+    utf8 "<｜ref｜>" ]
+
+-- The length of the token with which a text starts, or 0.
+abbrev pub token_at : (tokens : List (List ℕ)) (text : List ℕ) → ℕ
+token_at [] text = 0
+token_at (token ∷ others) text = cond (starts_with token text) (length token) (token_at others text)
+
+-- One character, or the token that starts with it. `later skip` is what comes after `skip` characters more.
+abbrev pub with_token : (token c : ℕ) (rest : List ℕ) (later : (skip : ℕ) → List Part) → List Part
+with_token zero c rest later = plain [ c ] ∷ later 0
+with_token (suc more) c rest later = special (take (suc more) (c ∷ rest)) ∷ later more
+
+-- `skip` characters more belong to the token before.
+abbrev pub content_from : (skip : ℕ) (text : List ℕ) → List Part
+content_from skip [] = []
+content_from (suc skip) (c ∷ rest) = content_from skip rest
+content_from zero (c ∷ rest) = with_token (token_at grounding (c ∷ rest)) c rest (λ skip. content_from skip rest)
+
+abbrev pub content : List ℕ → List Part
+content = content_from 0

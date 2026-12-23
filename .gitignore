@@ -15,3 +15,5 @@
 /kernels/*/.*.oxide-pipeline.lock
 __pycache__/
 /kernel_parity.inc
+/mover-*/target/
+/pictures/target/

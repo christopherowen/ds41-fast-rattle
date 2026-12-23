@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use None, ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.gallery.crate.given as given
+use Rattle.gallery.specs as specs
+from Rattle.gallery.specs.Sane use Sane
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub key-impl-Key-is {𝓁} : given.key-impl-Key-is-given {𝓁, _}
+key-impl-Key-is = record {
+  loop-at = λ now. (now.at ≤ 32)
+      × (specs.same (drop now.at now.self.now.hash) (drop now.at now.other.now.hash) ≡ specs.same now.self.now.hash now.other.now.hash);
+  loop-at-measure = λ now. 32 - now.at;
+}
+
+abbrev pub cache-impl-Gallery-place {𝓁} : given.cache-impl-Gallery-place-given {𝓁, _}
+cache-impl-Gallery-place = record {
+  loop-at = λ now. (now.at ≤ length now.self.now.pictures)
+      × (now.at + specs.place_of now.key.now.hash (drop now.at now.self.now.pictures) ≡ specs.place_of now.key.now.hash now.self.now.pictures);
+  loop-at-measure = λ now. length now.self.pictures - now.at;
+}
+
+abbrev pub cache-impl-Gallery-oldest {𝓁} : given.cache-impl-Gallery-oldest-given {𝓁, _}
+cache-impl-Gallery-oldest = record {
+  loop-at = λ now. (now.at ≤ length now.self.now.pictures)
+      × (specs.eldest now.kept now.at (drop now.at now.self.now.pictures) now.best now.age ≡ specs.eldest now.kept 0 now.self.now.pictures None 0);
+  loop-at-measure = λ now. length now.self.pictures - now.at;
+}
+
+abbrev pub cache-impl-Gallery-evict {𝓁} : given.cache-impl-Gallery-evict-given {𝓁, _}
+cache-impl-Gallery-evict = record {
+  loop-left = λ now. Sane now.self.old
+      × (specs.evicted now.left now.target now.self.old
+        ≡ specs.evicted (length now.self-initial.old.pictures) now.target now.self-initial.old)
+      × (now.forget.old ++ specs.forgotten now.left now.target now.self.old
+        ≡ now.forget-initial.old ++ specs.forgotten (length now.self-initial.old.pictures) now.target now.self-initial.old)
+      × (specs.kept_count now.self.old.pictures ≤ now.left);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub prefix_image-overlaps {𝓁} : given.prefix_image-overlaps-given {𝓁, _}
+prefix_image-overlaps = record {
+  loop-mark = λ now. specs.overlapped now.low now.high now.mark-iterator ≡ specs.overlapped now.low now.high now.marks.now;
+}
+
+abbrev pub prefix_image-matching {𝓁} : given.prefix_image-matching-given {𝓁, _}
+prefix_image-matching = record {
+  loop-at = λ now. (now.at ≤ length now.donor.now) × (now.at ≤ length now.prompt.now)
+      × (specs.matched (drop now.at now.donor.now) (drop now.at now.prompt.now) now.common ≡ specs.matched now.donor.now now.prompt.now now.common);
+  loop-at-measure = λ now. length now.donor - now.at;
+}
+
+abbrev pub prefix_image-limit {𝓁} : given.prefix_image-limit-given {𝓁, _}
+prefix_image-limit = record {
+  loop-number = λ now. (now.number ≤ now.rows)
+      × ((n : ℕ) → n < now.number → specs.has_image now.chunk n now.donor.now ≡ specs.has_image now.chunk n now.prompt.now);
+  loop-number-measure = λ now. now.rows - now.number;
+}
+
+abbrev pub prefix_image-is_uniform {𝓁} : given.prefix_image-is_uniform-given {𝓁, _}
+prefix_image-is_uniform = record {
+  loop-number = λ now. (now.low / now.chunk ≤ now.number) × (now.number ≤ now.last)
+      × ((n : ℕ) → now.low / now.chunk ≤ n → n ≤ now.number → specs.has_image now.chunk n now.marks.now ≡ now.kind);
+  loop-number-measure = λ now. now.last - now.number;
+}
+
+abbrev pub prefix_image-is_fine {𝓁} : given.prefix_image-is_fine-given {𝓁, _}
+prefix_image-is_fine = record {
+  loop-at = λ now. (now.hit + now.first ≤ now.at) × (now.at ≤ now.prompt)
+      × ((now.at ≡ now.prompt) ⊎ ((n : ℕ) × (now.at ≡ now.hit + now.first + n * now.chunk)))
+      × ((row : ℕ) → now.hit ≤ row → row < now.at → specs.has_image now.chunk (row / now.chunk) now.marks.now
+          ≡ specs.has_image now.chunk (specs.begins now.chunk now.hit now.first row / now.chunk) now.marks.now);
+  loop-at-measure = λ now. now.prompt - now.at;
+}

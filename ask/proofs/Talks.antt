@@ -1,0 +1,90 @@
+-- Facts about numbers, blocks and tools.
+from RattleGenerated.Prelude use ThisTarget
+mod Talks where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
+from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp
+from Rattle.ask.crate.proofs.Orders use put
+from Rattle.ask.specs use Stated, blocks_of, colons, entry_in, has, last_place, place, pointed, with_value
+from Rattle.ask.types use Block
+from Rattle.http.specs use is_same
+from Rattle.json.specs use same, value_of
+from Rattle.json.types use
+    Entry, Entry-list, Entry-list-back, Entry-list-cons, Entry-list-nil, Entry-list-view, Json, Json-list,
+    Json-list-back, Json-list-cons, Json-list-nil, Json-list-view, make
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, true, ◌&&◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists of values
+
+pub items-back : (items : Json-list) → Json-list-back (Json-list-view items) ≡ items
+items-back Json-list-nil = refl
+items-back (Json-list-cons item rest) = ap (Json-list-cons item) (items-back rest)
+
+pub entries-back : (entries : Entry-list) → Entry-list-back (Entry-list-view entries) ≡ entries
+entries-back Entry-list-nil = refl
+entries-back (Entry-list-cons entry rest) = ap (Entry-list-cons entry) (entries-back rest)
+
+-- ---- Numbers
+
+pub pointed-long : (first : ℕ) (digits : List ℕ) → get_elem? digits 0 ≡ Some first → 2 ≤ length digits
+  → pointed digits ≡ first ∷ 46 ∷ drop 1 digits
+pointed-long _ [] never _ = absurd (grind only (never))
+pointed-long _ (_ ∷ []) _ never = absurd (omega only (never))
+pointed-long _ (_ ∷ _ ∷ _) is _ = grind only (is)
+
+-- ---- Blocks
+
+pub blocks-next : (levels : ℕ) (strip mark sees : Bool) (value : Json) (pictures : List (List ℕ)) → 0 < levels
+    → with_value (blocks_of (levels - 1) false true sees) strip mark sees value ([], pictures)
+      ≡ blocks_of levels strip mark sees value pictures
+blocks-next zero _ _ _ _ _ never = absurd (omega only (never))
+blocks-next (suc levels) strip mark sees value pictures _ =
+    let less : suc levels - 1 ≡ levels = omega only in
+      ap (λ levels. with_value (blocks_of levels false true sees) strip mark sees value ([], pictures)) less
+
+pub put-set : (some : List (List Block)) (at : ℕ) (one : List Block) (block : Block) → get_elem? some at ≡ Some one
+    → set some at (one ++ [ block ]) ≡ put at block some
+put-set [] _ _ _ never = absurd (grind only (never))
+put-set (_ ∷ some) zero one block is = grind only (is)
+put-set (first ∷ some) (suc at) one block is = ap (λ rest. first ∷ rest) (put-set some at one block is)
+
+pub place-is : (ids : List (List ℕ)) (id : List ℕ) (at : ℕ) → 0 < length id → last_place id ids ≡ Some at
+  → at ≡ place ids id
+place-is _ [] _ never _ = absurd (omega only (never))
+place-is ids (_ ∷ _) at _ is = grind only (is)
+
+pub place-first : (ids : List (List ℕ)) (id : List ℕ) → last_place id ids ≡ None → 0 ≡ place ids id
+place-first _ [] _ = refl
+place-first ids (_ ∷ _) is = grind only (is)
+
+-- ---- Names
+
+pub colons-short : (text : List ℕ) → length text ≤ 1 → colons text ≡ None
+colons-short [] _ = refl
+colons-short (_ ∷ []) _ = refl
+colons-short (_ ∷ _ ∷ _) never = absurd (omega only (never))
+
+pub same-eq : (a b : List ℕ) → list_eq eqb a b ≡ same a b
+same-eq a b = list_ties eqb nat_cmp (λ x y. grind) a b
+
+turned : (a b : List ℕ) → list_eq eqb a b ≡ is_same b a
+turned [] [] = refl
+turned [] (_ ∷ _) = refl
+turned (_ ∷ _) [] = refl
+turned (x ∷ a) (y ∷ b) = let first : eqb x y ≡ eqb y x = grind in grind only (first, turned a b)
+
+pub same-turned : (a b : List ℕ) → same a b ≡ is_same b a
+same-turned a b = sym (same-eq a b) ∙ turned a b
+
+pub has-value : (name : List ℕ) (entries : List Entry)
+  → elim (entry_in name entries) [ Some _ ↦ true | None ↦ false ] ≡ has name entries
+has-value _ [] = refl
+has-value name (make key value ∷ rest) = grind only (same-turned name key, has-value name rest)
+
+pub entry-next : (name key : List ℕ) (value : Json) (rest : List Entry)
+    → entry_in name (make key value ∷ rest) ≡ cond (is_same key name) (Some value) (entry_in name rest)
+entry-next name key value rest = grind only (same-turned name key)

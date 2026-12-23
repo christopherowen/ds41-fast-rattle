@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Gives tokens out for tests/pace_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "pace_run",
+    deps = [
+        "//pace",
+        "@rattle//library/std",
+    ],
+)

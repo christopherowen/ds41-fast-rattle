@@ -1,0 +1,69 @@
+//! Reads requests, for a comparison with the original.
+//!
+//! The input has for each request the most bytes that it may have, the number of its pieces, and each piece as a frame.
+//! The answer is a 0, the bytes that belong to the request, and frames with its head and its body, or a 1 and the
+//! number of the error. In front of it is how often the sender would have to be told to go on.
+
+#![targets("x86_64-linux")]
+
+use frames::{put_frame, put_number, write_output, Input};
+use http::framing::ENDLESS;
+use http::{Reader, Why};
+use std::vec::Vec;
+
+fn number_of(why: Why) -> usize {
+    match why {
+        Why::BadHead => 0,
+        Why::BadLength => 1,
+        Why::TwoLengths => 2,
+        Why::Coding => 3,
+        Why::Both => 4,
+        Why::TooLarge => 5,
+        Why::Size => 6,
+        Why::LongSize => 7,
+        Why::ChunkEnd => 8,
+        Why::Trailer => 9,
+        Why::LongTrailer => 10,
+        Why::NotUtf8 => 11,
+        Why::Ended => 12,
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut input) = Input::read() else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let most = input.number();
+        if most > ENDLESS {
+            return 1;
+        }
+        let mut reader = Reader::new(most);
+        let mut used: usize = 0;
+        let mut told = 0;
+        for _ in 0..input.number() {
+            let piece = input.frame();
+            used = used.saturating_add(reader.feed(&piece));
+            if told == 0 && reader.waits() {
+                told = 1;
+            }
+        }
+        put_number(&mut output, told);
+        let head = reader.head.clone();
+        match reader.finish() {
+            Ok(request) => {
+                put_number(&mut output, 0);
+                put_number(&mut output, used);
+                put_frame(&mut output, &head);
+                put_frame(&mut output, &request.body);
+            }
+            Err(why) => {
+                put_number(&mut output, 1);
+                put_number(&mut output, number_of(why));
+            }
+        }
+    }
+    write_output(&output)
+}

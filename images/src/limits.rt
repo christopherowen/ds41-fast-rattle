@@ -1,0 +1,66 @@
+//! How much memory all requests together may have for their images.
+
+/// `MAX_OUTSTANDING_VISION_HOST_BYTES`, and also `kVisionMaxOutstandingSlabBytes`.
+pub const MOST_HELD: u64 = 268_435_456;
+
+/// The bytes that the images of all requests hold, of one kind. `OUTSTANDING_HOST_PATCH_BYTES`.
+///
+/// The engine has one for the patches and one for the features, since the original has a limit for each.
+pub struct Held {
+    bytes: u64,
+}
+
+/// What one image holds. It can't be copied, and only `give` takes it back. `VisionHostGuard`.
+pub struct Share {
+    bytes: u64,
+}
+
+/// The bytes of an image's patches: 588 numbers of 4 bytes for each.
+#[total]
+pub fn patch_bytes(rows: u32, columns: u32) -> u64
+    requires { rows * columns ≤ 16384 }
+    ensures { result ≡ rows * columns * 2352 }
+{
+    rows as u64 * columns as u64 * 2352
+}
+
+/// The bytes of the features for so many tokens: 5120 numbers of 2 bytes for each.
+#[total]
+pub fn feature_bytes(tokens: u32) -> u64
+    ensures { result ≡ tokens * 10240 }
+{
+    tokens as u64 * 10240
+}
+
+impl Held {
+    #[total]
+    pub fn new() -> Self
+        ensures { result.bytes ≡ 0 }
+    {
+        Self { bytes: 0 }
+    }
+
+    /// `try_reserve`: the share, if all together stay within the limit. Otherwise nothing changes.
+    #[total]
+    pub fn take(&mut self, bytes: u64) -> Option<Share>
+        requires { self.old.bytes ≤ 268435456 }
+        ensures some { (share : _) → result ≡ Some share → (share.bytes ≡ bytes) × (self.new.bytes ≡ self.old.bytes + bytes) × (self.new.bytes ≤ 268435456) }
+        ensures none { result ≡ None → (268435456 < self.old.bytes + bytes) × (self.new ≡ self.old) }
+    {
+        if bytes > MOST_HELD - self.bytes {
+            return None;
+        }
+        self.bytes += bytes;
+        Some(Share { bytes })
+    }
+
+    /// Takes a share back.
+    #[total]
+    pub fn give(&mut self, share: Share)
+        requires { share.bytes ≤ self.old.bytes }
+        ensures { self.new.bytes + share.bytes ≡ self.old.bytes }
+    {
+        let Share { bytes } = share;
+        self.bytes -= bytes;
+    }
+}

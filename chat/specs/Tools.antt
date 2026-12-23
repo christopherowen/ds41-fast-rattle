@@ -1,0 +1,79 @@
+-- How tools and calls are told.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chat.specs.Content use content
+from Rattle.chat.specs.Parts use dsml, plain, says, think, think_end
+from Rattle.chat.types use message-Call as Call, message-Param as Param
+from Rattle.tokens.types use prompt-Part as Part
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub tools_said : (schemas instruction : List ℕ) → List Part
+tools_said schemas instruction = [
+    says "\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. ",
+    says "You can invoke tools by writing a \"<",
+    dsml,
+    says " calls>\" block like the following:\n\n<",
+    dsml,
+    says " calls>\n<",
+    dsml,
+    says " invoke name=\"$TOOL_NAME\">\n<",
+    dsml,
+    says " parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</",
+    dsml,
+    says " parameter>\n...\n</",
+    dsml,
+    says " invoke>\n<",
+    dsml,
+    says " invoke name=\"$TOOL_NAME2\">\n...\n</",
+    dsml,
+    says " invoke>\n</",
+    dsml,
+    says " calls>\n\nString parameters should be specified as is and set `string=\"true\"`. ",
+    says "For all other types (numbers, booleans, arrays, objects), pass the value ",
+    says "in JSON format and set `string=\"false\"`.\n\n",
+    says "If thinking_mode is enabled (triggered by ",
+    think,
+    says "), you MUST output your complete reasoning inside ",
+    think,
+    says "...",
+    think_end,
+    says " BEFORE any tool calls or final response.\n\nOtherwise, output directly after ",
+    think_end,
+    says " with tool calls or final response.\n\n### Available Tool Schemas\n\n",
+    plain schemas,
+    says "\n\nYou MUST strictly follow the above defined tool name and parameter ",
+    says "schemas to invoke tool calls.\n",
+    plain instruction ]
+
+abbrev pub kind_said : (is_text : Bool) → Part
+kind_said true = says "\" string=\"true\">"
+kind_said false = says "\" string=\"false\">"
+
+abbrev pub param_said : Param → List Part
+param_said param =
+    says "<" ∷ dsml ∷ says " parameter name=\"" ∷ (content param.name
+      ++ (kind_said param.is_text ∷ (content param.value
+        ++ [ says "</", dsml, says " parameter>\n" ])))
+
+abbrev pub params_said : List Param → List Part
+params_said [] = []
+params_said (param ∷ later) = param_said param ++ params_said later
+
+-- Without parameters there is an empty line.
+abbrev pub all_params_said : List Param → List Part
+all_params_said [] = [ says "\n" ]
+all_params_said (param ∷ later) = params_said (param ∷ later)
+
+abbrev pub call_said : Call → List Part
+call_said call =
+    says "<" ∷ dsml ∷ says " invoke name=\"" ∷ plain call.name ∷ says "\">\n"
+      ∷ (all_params_said call.params ++ [ says "</", dsml, says " invoke>\n" ])
+
+abbrev pub all_calls_said : List Call → List Part
+all_calls_said [] = []
+all_calls_said (call ∷ later) = call_said call ++ all_calls_said later
+
+abbrev pub calls_said : List Call → List Part
+calls_said calls =
+    says "\n\n<" ∷ dsml ∷ says " calls>\n" ∷ (all_calls_said calls ++ [ says "</", dsml, says " calls>" ])

@@ -1,0 +1,170 @@
+        if lengths.len() > 0 {
+            return Err(Why::Both);
+        }
+=>
+
+----
+        if codings.len() > 1 || !is_named(b"chunked", &codings[0]) {
+=>
+        if !is_named(b"chunked", &codings[0]) {
+----
+        if read_length(&lengths[at])? != first {
+            return Err(Why::TwoLengths);
+        }
+=>
+
+----
+    if colon == at || !stands_at(text, colon, b":") {
+=>
+    if !stands_at(text, colon, b":") {
+----
+    if !newer && !stands_at(text, end, b" HTTP/1.0\r\n") {
+        return None;
+    }
+=>
+
+----
+            return if now + 2 == text.len() { Some(fields) } else { None };
+=>
+            return Some(fields);
+----
+                if self.head.len() + n > self.most {
+=>
+                if n > self.most {
+----
+        } else if self.head.len() + self.body.len() + size > self.most {
+=>
+        } else if self.body.len() + size > self.most {
+----
+        if self.extra >= extra {
+            self.stage = Stage::Refused(Why::TooLarge);
+            return;
+        }
+=>
+
+----
+        self.stage = if self.line > LONGEST_SIZE { Stage::Refused(Why::LongSize) } else { stage };
+=>
+        self.stage = stage;
+----
+pub const ENDLESS: usize = 576_460_752_303_423_488;
+=>
+pub const ENDLESS: usize = 1_152_921_504_606_846_976;
+----
+        if before == 2 { 3 } else { 1 }
+=>
+        if before == 2 { 3 } else { 0 }
+----
+        Some((c - b'A' + 10) as usize)
+=>
+        Some((c - b'A') as usize)
+----
+                    if any {
+                        self.behind_size(size, c);
+                    } else {
+                        self.stage = Stage::Refused(Why::Size);
+                    }
+=>
+                    self.behind_size(size, c);
+----
+                self.stage = if n == left { Stage::AfterData } else { Stage::InData(left - n) };
+=>
+                self.stage = if n == left { Stage::AfterDataCr } else { Stage::InData(left - n) };
+----
+            if self.is_over() {
+                return at;
+            }
+=>
+
+----
+                self.stage = if left <= 1 { Stage::Done } else { Stage::InBody(left - 1) };
+=>
+                self.stage = if left <= 2 { Stage::Done } else { Stage::InBody(left - 1) };
+----
+    if hosts.len() > 1 {
+        return Access::Elsewhere;
+    }
+=>
+
+----
+    if is_loopback(&hosts[0]) { Access::Open } else { Access::Elsewhere }
+=>
+    Access::Open
+----
+    if text.len() > 1 && text[0] == b'0' {
+        return false;
+    }
+=>
+
+----
+    let mut dots: usize = 2;
+=>
+    let mut dots: usize = 1;
+----
+    is_port(&host[end..host.len()])
+=>
+    true
+----
+    stands_at(&head.target[0..path_end(&head.target)], 0, b"/v1/responses")
+=>
+    false
+----
+    if one.len() != other.len() {
+        return false;
+    }
+=>
+    if one.len() > other.len() {
+        return false;
+    }
+----
+    push_number(out, body.len() as u64);
+=>
+    push_number(out, body.len() as u64 + 2);
+----
+Status::Unavailable => out.extend_from_copies(b"503 Service Unavailable")
+=>
+Status::Unavailable => out.extend_from_copies(b"500 Service Unavailable")
+----
+    out.extend_from_copies(b"X-Accel-Buffering: no\r\nConnection: close\r\n\r\n");
+=>
+    out.extend_from_copies(b"X-Accel-Buffering: no\r\nConnection: close\r\n");
+----
+    out.extend_from_copies(text);
+    out.extend_from_copies(b"\n\n");
+=>
+    out.extend_from_copies(text);
+    out.extend_from_copies(b"\n");
+----
+    out.extend_from_copies(b": keepalive\n\n");
+=>
+    out.extend_from_copies(b"keepalive\n\n");
+----
+        if text[at] == b'\n' || text[at] == b'\r' {
+=>
+        if text[at] == b'\n' {
+----
+    parts.push(entry(b"code", text(code)));
+    parts.push(entry(b"message", text(message)));
+    let mut whole = Vec::new();
+    whole.push(entry(b"error", Json::Obj(parts)));
+    Json::Obj(whole)
+}
+
+/// What is wrong
+=>
+    parts.push(entry(b"code", text(message)));
+    parts.push(entry(b"message", text(message)));
+    let mut whole = Vec::new();
+    whole.push(entry(b"error", Json::Obj(parts)));
+    Json::Obj(whole)
+}
+
+/// What is wrong
+----
+    if now >= until { None } else { Some(until - now) }
+=>
+    if now > until { None } else { Some(until - now) }
+----
+        self.sent += n;
+=>
+        self.sent = n;

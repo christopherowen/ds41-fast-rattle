@@ -1,0 +1,118 @@
+-- The fewest digits that mean an `f64`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.decimal.specs.Big use big
+from Rattle.decimal.specs.Nearest use IsNearest, units
+from Rattle.decimal.types use Short, Size, shortest-Scales
+from Rattle.decimal.specs.Float use significant
+from Rattle.decimal.specs.Number use Parts, den, num, number
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use length
+from std.List use List
+from std.Option use none, some
+from native.Bool use ltb
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from RattleGenerated.Prelude use leb
+from std.Path use ◌≡◌
+
+-- ---- The nearest float, as a function
+
+abbrev pub unit : ℕ → ℕ
+unit = units 4503599627370496 1074 2047
+
+-- The bits of infinity. Up to there, the bits of the first float whose upper middle isn't below the number.
+abbrev pub infinite : ℕ
+infinite = 9218868437227405312
+
+abbrev pub is_below : (num den bits : ℕ) → Bool
+is_below num den bits = leb (2 * (num * 2 ^ 1074) + bits % 2) ((unit bits + unit (suc bits)) * den)
+
+unfoldable pub first_below : (num den left at : ℕ) → ℕ
+first_below _ _ zero at = at
+first_below num den (suc left) at = cond (is_below num den at) at (first_below num den left (suc at))
+
+abbrev pub nearest_to : (num den : ℕ) → ℕ
+nearest_to num den = first_below num den infinite 0
+
+-- The `f64` of a text. There is none for texts with too many digits.
+abbrev pub size_of_parts : (text : List ℕ) → Parts → Option Size
+size_of_parts text n =
+    cond (ltb 4294967296 (length text) || ltb 1100 (length (significant n.digits))) None
+      (Some (record { negative = n.negative; bits = nearest_to (num n) (den n); }))
+
+abbrev pub size_in : (text : List ℕ) → Option Size
+size_in text = elim (number text) [ none ↦ None | some n ↦ size_of_parts text n ]
+
+-- ---- The shortest digits
+
+-- `digits * 10 ^ (place - 400)` reads as the float with these bits.
+abbrev pub ground : ℕ
+ground = 400
+
+abbrev pub Reads : (bits digits place : ℕ) → Type 0
+Reads bits digits place = IsNearest 4503599627370496 1074 2047 (digits * 10 ^ place) (10 ^ 400) bits
+
+-- What a float and a digit at a place stand for, in the same units.
+abbrev pub size : (bits : ℕ) → ℕ
+size bits = unit bits * 10 ^ 400
+
+abbrev pub step : (place : ℕ) → ℕ
+step place = 10 ^ place * 2 ^ 1074
+
+-- For a float that is neither 0 nor infinity: not beyond the middles, and in the middle only with even bits.
+abbrev pub within : (bits twice before after : ℕ) → Bool
+within bits twice before after = leb (before + bits % 2) twice && leb (twice + bits % 2) after
+
+abbrev pub reads : (bits digits place : ℕ) → Bool
+reads bits digits place =
+    within bits (2 * (digits * step place)) (size (bits - 1) + size bits) (size bits + size (bits + 1))
+
+-- The digits at a place that aren't above the float. Those above it end with the next one.
+abbrev pub low_at : (bits place : ℕ) → ℕ
+low_at bits place = size bits / step place
+
+-- The nearer one of the two, if both read as the float. In the middle it is the one above.
+abbrev pub picked : (bits place : ℕ) → ℕ
+picked bits place =
+    cond (reads bits (low_at bits place) place
+      && (not (reads bits (low_at bits place + 1) place)
+        || ltb (2 * size bits) ((2 * low_at bits place + 1) * step place)))
+      (low_at bits place) (low_at bits place + 1)
+
+abbrev pub found : (bits place : ℕ) → Bool
+found bits place = reads bits (low_at bits place) place || reads bits (low_at bits place + 1) place
+
+-- From the largest place on down to the first one with digits that read as the float.
+unfoldable pub short_from : (bits place : ℕ) → Short
+short_from bits zero = record { digits = picked bits 0; place = 0; }
+short_from bits (suc place) =
+    cond (found bits (suc place)) (record { digits = picked bits (suc place); place = suc place; })
+      (short_from bits place)
+
+abbrev pub short_of : (bits : ℕ) → Short
+short_of bits = short_from bits 750
+
+-- What makes digits the shortest ones: they read as the float, none at a larger place do, and none at the same place
+-- are nearer to it. Of two that are as near, it is the larger one.
+abbrev pub IsShortest : (bits : ℕ) → Short → Type 0
+IsShortest bits short =
+    Reads bits short.digits short.place
+      × ((digits more : ℕ) → short.place < more → Reads bits digits more → ⊥)
+      × ((digits : ℕ) → Reads bits digits short.place →
+          (digits < short.digits → (digits + short.digits) * step short.place ≤ 2 * size bits)
+            × (short.digits < digits → 2 * size bits < (digits + short.digits) * step short.place))
+
+-- What the search compares at a place, all of it `10 ^ more` times too large.
+abbrev pub AreScales : (bits : ℕ) → shortest-Scales → Type 0
+AreScales bits scales =
+    (big scales.unit ≡ step (scales.place + scales.more)) × (big scales.value ≡ size bits * 10 ^ scales.more)
+      × (big scales.before ≡ (size (bits - 1) + size bits) * 10 ^ scales.more)
+        × (big scales.after ≡ (size bits + size (bits + 1)) * 10 ^ scales.more)
+
+-- The search is at a place. `start` is above the first digit, and none of the places in between has digits that read as
+-- the float.
+abbrev pub Going : (bits low place more : ℕ) → Type 0
+Going bits low place more =
+    (start : ℕ) × (size bits < step start) × (step (start - 1) ≤ size bits) × (17 < start) × (start ≤ 750)
+      × (place ≤ start) × (start ≤ place + 17)
+      × (low ≡ low_at bits place) × (place + more ≤ 750) × (short_from bits 750 ≡ short_from bits place)

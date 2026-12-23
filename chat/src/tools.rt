@@ -1,0 +1,114 @@
+//! Tools, and the calls that the model made.
+
+ghost { from Rattle.chat.specs.Parts use add, add_all };
+ghost { from Rattle.chat.specs.Tools use call_said, calls_said, kind_said, param_said, tools_said };
+
+use crate::content::push_content;
+use crate::message::{Call, Param};
+use crate::parts::{mark, say, DSML, THINK, THINK_END};
+use std::vec::Vec;
+use tokens::prompt::Part;
+
+/// `render_tools`
+#[total]
+pub(crate) fn push_tools(parts: &mut Vec<Part>, schemas: &[u8], instruction: &[u8])
+    ensures { parts.new ≡ add_all parts.old (tools_said schemas.now instruction.now) }
+{
+    say(parts, b"\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. ");
+    say(parts, b"You can invoke tools by writing a \"<");
+    mark(parts, DSML);
+    say(parts, b" calls>\" block like the following:\n\n<");
+    mark(parts, DSML);
+    say(parts, b" calls>\n<");
+    mark(parts, DSML);
+    say(parts, b" invoke name=\"$TOOL_NAME\">\n<");
+    mark(parts, DSML);
+    say(parts, b" parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</");
+    mark(parts, DSML);
+    say(parts, b" parameter>\n...\n</");
+    mark(parts, DSML);
+    say(parts, b" invoke>\n<");
+    mark(parts, DSML);
+    say(parts, b" invoke name=\"$TOOL_NAME2\">\n...\n</");
+    mark(parts, DSML);
+    say(parts, b" invoke>\n</");
+    mark(parts, DSML);
+    say(parts, b" calls>\n\nString parameters should be specified as is and set `string=\"true\"`. ");
+    say(parts, b"For all other types (numbers, booleans, arrays, objects), pass the value ");
+    say(parts, b"in JSON format and set `string=\"false\"`.\n\n");
+    say(parts, b"If thinking_mode is enabled (triggered by ");
+    mark(parts, THINK);
+    say(parts, b"), you MUST output your complete reasoning inside ");
+    mark(parts, THINK);
+    say(parts, b"...");
+    mark(parts, THINK_END);
+    say(parts, b" BEFORE any tool calls or final response.\n\nOtherwise, output directly after ");
+    mark(parts, THINK_END);
+    say(parts, b" with tool calls or final response.\n\n### Available Tool Schemas\n\n");
+    say(parts, schemas);
+    say(parts, b"\n\nYou MUST strictly follow the above defined tool name and parameter ");
+    say(parts, b"schemas to invoke tool calls.\n");
+    say(parts, instruction);
+}
+
+/// `render_tool_calls`
+#[total]
+pub(crate) fn push_calls(parts: &mut Vec<Part>, calls: &[Call])
+    ensures { parts.new ≡ add_all parts.old (calls_said calls.now) }
+{
+    say(parts, b"\n\n<");
+    mark(parts, DSML);
+    say(parts, b" calls>\n");
+    for call in calls {
+        push_call(parts, call);
+    }
+    say(parts, b"</");
+    mark(parts, DSML);
+    say(parts, b" calls>");
+}
+
+#[total]
+fn push_call(parts: &mut Vec<Part>, call: &Call)
+    ensures { parts.new ≡ add_all parts.old (call_said call.now) }
+{
+    say(parts, b"<");
+    mark(parts, DSML);
+    say(parts, b" invoke name=\"");
+    say(parts, &call.name);
+    say(parts, b"\">\n");
+    if call.params.len() == 0 {
+        say(parts, b"\n");
+    }
+    for param in &call.params {
+        push_param(parts, param);
+    }
+    say(parts, b"</");
+    mark(parts, DSML);
+    say(parts, b" invoke>\n");
+}
+
+#[total]
+fn push_param(parts: &mut Vec<Part>, param: &Param)
+    ensures { parts.new ≡ add_all parts.old (param_said param.now) }
+{
+    say(parts, b"<");
+    mark(parts, DSML);
+    say(parts, b" parameter name=\"");
+    push_content(parts, &param.name);
+    push_kind(parts, param.is_text);
+    push_content(parts, &param.value);
+    say(parts, b"</");
+    mark(parts, DSML);
+    say(parts, b" parameter>\n");
+}
+
+#[total]
+fn push_kind(parts: &mut Vec<Part>, is_text: bool)
+    ensures { parts.new ≡ add parts.old (kind_said is_text) }
+{
+    if is_text {
+        say(parts, b"\" string=\"true\">");
+    } else {
+        say(parts, b"\" string=\"false\">");
+    }
+}

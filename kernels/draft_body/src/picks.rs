@@ -371,11 +371,15 @@ macro_rules! join {
                 let rest = if thread < parts as usize { found[thread].rest } else { Rest::none(1.0) };
                 let counts = rest.sum > 0.0 && finite(rest.most);
                 let mut most = if counts { rest.most } else { NONE };
+                // One product for the maximum and the difference, or ptxas fuses the latter, which it doesn't do in the
+                // original.
+                let mut scaled = [NONE; $slots];
                 let mut slot = 0;
                 #[unroll]
                 while slot < $slots {
+                    scaled[slot] = product(mine[slot].value, by);
                     if mine[slot].token >= 0 {
-                        most = most.max(product(mine[slot].value, by));
+                        most = most.max(scaled[slot]);
                     }
                     slot += 1;
                 }
@@ -401,7 +405,7 @@ macro_rules! join {
                     #[unroll]
                     while slot < $slots {
                         if mine[slot].token >= 0 {
-                            let less = product(mine[slot].value, by) - most;
+                            let less = scaled[slot] - most;
                             if less > -88.0 {
                                 sum += less.exp();
                             }

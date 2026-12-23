@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.images_run.crate.given as given
+from Prim.Native.Nat use ◌≤◌
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { loop-at = λ _. ⊤; loop-word = λ _. ⊤; }
+
+abbrev pub many {𝓁} : given.many-given {𝓁, _}
+many = record { loop-height = λ _. ⊤; loop-word = λ _. ⊤; }
+
+abbrev pub place {𝓁} : given.place-given {𝓁, _}
+place = record { loop-left = λ _. ⊤; loop-left-2 = λ _. ⊤; loop-span = λ _. ⊤; loop-low = λ now. ⊤; }

@@ -1,0 +1,319 @@
+-- What each client gets.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.pace.crate.proofs.Times use at-least
+from Rattle.pace.specs use
+    add, after_all, after_one, all_after_one, all_rest, are_distinct, due, first_due, give, has, held_by, holds_nothing,
+    interval, is_awaited, is_awaiting, is_before, is_empty, is_open, is_over, is_paced, is_resting, is_some, later,
+    news_for, place_of,
+    release, sent, settled, sooner, tokens_of, waits
+from Rattle.pace.types use News, rule-Rule as Rule, stream-Sent as Sent, stream-Stream as Stream
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Where a request is
+
+pub place-in : (id : ℕ) (all : List Stream) (at : ℕ) → place_of id all ≡ Some at → at < length all
+place-in _ [] _ never = absurd (grind only never)
+place-in id (stream ∷ rest) at is = by (place_of id rest) refl (place-in id rest)
+  where
+    by : (found : Option ℕ) → place_of id rest ≡ found
+        → ((later : ℕ) → place_of id rest ≡ Some later → later < length rest) → at < length (stream ∷ rest)
+    by None none _ = grind only (is, none)
+    by (Some later) some less = grind only (is, some, less later some)
+
+some-later : (more : ℕ) (time : Option ℕ) → is_some (later more time) ≡ is_some time
+some-later _ None = refl
+some-later _ (Some _) = refl
+
+pub place-is : (id : ℕ) (all : List Stream) → has id all ≡ is_some (place_of id all)
+place-is _ [] = refl
+place-is id (stream ∷ rest) = grind (some-later 1 (place_of id rest), place-is id rest)
+
+pub place-none : (id : ℕ) (all : List Stream) → place_of id all ≡ None → has id all ≡ false
+place-none _ [] _ = refl
+place-none id (stream ∷ rest) is = by (place_of id rest) refl (place-none id rest)
+  where
+    by : (found : Option ℕ) → place_of id rest ≡ found → (place_of id rest ≡ None → has id rest ≡ false)
+        → has id (stream ∷ rest) ≡ false
+    by None none others = grind only (is, none, others none)
+    by (Some later) some _ = absurd (grind only (is, some))
+
+-- ## News
+
+-- News of another request change nothing.
+pub news-none : (now : ℕ) (one : News) (all : List Stream) → has one.id all ≡ false → all_after_one now one all ≡ all
+news-none _ _ [] _ = refl
+news-none now one (stream ∷ rest) is = grind only (is, news-none now one rest)
+
+pub news-set : (now : ℕ) (one : News) (all : List Stream) (at : ℕ) {stream : Stream} → are_distinct all ≡ true
+    → place_of one.id all ≡ Some at → get_elem? all at ≡ Some stream
+    → set all at (add now one.tokens one.over stream) ≡ all_after_one now one all
+news-set _ _ [] _ _ never _ = absurd (grind only never)
+news-set now one (first ∷ rest) at {stream = stream} apart is there =
+    by (place_of one.id rest) refl (λ later. news-set now one rest later {stream = stream} (grind only apart))
+  where
+    by : (found : Option ℕ) → place_of one.id rest ≡ found
+        → ((later : ℕ) → place_of one.id rest ≡ Some later → get_elem? rest later ≡ Some stream
+            → set rest later (add now one.tokens one.over stream) ≡ all_after_one now one rest)
+        → set (first ∷ rest) at (add now one.tokens one.over stream) ≡ all_after_one now one (first ∷ rest)
+    by None none _ = grind (is, none, there, apart, news-none now one rest (place-none one.id rest none))
+    by (Some later) some others =
+        grind (is, some, there, apart, news-none now one rest, others later some)
+
+pub after-has : (now : ℕ) (one : News) (id : ℕ) (all : List Stream) → has id (all_after_one now one all) ≡ has id all
+after-has _ _ _ [] = refl
+after-has now one id (stream ∷ rest) = grind (after-has now one id rest)
+
+pub after-distinct : (now : ℕ) (one : News) (all : List Stream)
+    → are_distinct (all_after_one now one all) ≡ are_distinct all
+after-distinct _ _ [] = refl
+after-distinct now one (stream ∷ rest) = grind (after-has now one stream.id rest, after-distinct now one rest)
+
+pub all-distinct : (now : ℕ) (news : List News) (all : List Stream)
+    → are_distinct (after_all now news all) ≡ are_distinct all
+all-distinct _ [] _ = refl
+all-distinct now (one ∷ news) all =
+    all-distinct now news (all_after_one now one all) ∙ after-distinct now one all
+
+pub all-has : (now : ℕ) (id : ℕ) (news : List News) (all : List Stream) → has id (after_all now news all) ≡ has id all
+all-has _ _ [] _ = refl
+all-has now id (one ∷ news) all = all-has now id news (all_after_one now one all) ∙ after-has now one id all
+
+after-held : (now : ℕ) (one : News) (id : ℕ) (all : List Stream) → has id all ≡ true
+    → held_by id (all_after_one now one all) ≡ held_by id all ++ cond (eqb one.id id) one.tokens []
+after-held _ _ _ [] never = absurd (grind only never)
+after-held now one id (stream ∷ rest) is = grind (is, after-held now one id rest, append-nil stream.held)
+
+pub all-held : (now : ℕ) (id : ℕ) (news : List News) (all : List Stream) → has id all ≡ true
+    → held_by id (after_all now news all) ≡ held_by id all ++ news_for id news
+all-held _ id [] all _ = sym (append-nil (held_by id all))
+all-held now id (one ∷ news) all is =
+    all-held now id news (all_after_one now one all) (after-has now one id all ∙ is)
+      ∙ ap (◌++ news_for id news) (after-held now one id all is)
+      ∙ append_assoc (held_by id all) (cond (eqb one.id id) one.tokens []) (news_for id news)
+
+after-open : (now : ℕ) (one : News) (id : ℕ) (all : List Stream)
+    → is_open id (all_after_one now one all) ≡ is_open id all && not (eqb one.id id && one.over)
+after-open _ _ _ [] = refl
+after-open now one id (stream ∷ rest) = grind (after-open now one id rest)
+
+pub all-open : (now : ℕ) (id : ℕ) (news : List News) (all : List Stream)
+    → is_open id (after_all now news all) ≡ is_open id all && not (is_over id news)
+all-open _ _ [] _ = grind
+all-open now id (one ∷ news) all =
+    all-open now id news (all_after_one now one all) ∙ grind (after-open now one id all)
+
+-- ## What a stream gives
+
+pub tokens-append : (id : ℕ) (one two : List Sent) → tokens_of id (one ++ two) ≡ tokens_of id one ++ tokens_of id two
+tokens-append _ [] _ = refl
+tokens-append id (sent ∷ rest) two = grind (tokens-append id rest two)
+
+tokens-own : (id : ℕ) (tokens : List ℕ) → tokens_of id (sent id tokens) ≡ tokens
+tokens-own _ [] = refl
+tokens-own id (_ ∷ rest) = grind (tokens-own id rest)
+
+tokens-other : (id other : ℕ) (tokens : List ℕ) → eqb other id ≡ false → tokens_of id (sent other tokens) ≡ []
+tokens-other _ _ [] _ = refl
+tokens-other id other (_ ∷ rest) apart = grind (tokens-other id other rest apart, apart)
+
+give-keeps : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream) (id : ℕ) → eqb stream.id id ≡ true
+    → tokens_of id (give rule waits now stream).0 ++ (give rule waits now stream).1.held ≡ stream.held
+give-keeps rule waits now stream id same = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held
+        → tokens_of id (give rule waits now stream).0 ++ (give rule waits now stream).1.held ≡ stream.held
+    by [] is = grind (is)
+    by (token ∷ rest) is = grind (is, same, tokens-own stream.id (token ∷ rest), append-nil (token ∷ rest))
+
+give-other : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream) (id : ℕ) → eqb stream.id id ≡ false
+    → tokens_of id (give rule waits now stream).0 ≡ []
+give-other rule waits now stream id apart = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held → tokens_of id (give rule waits now stream).0 ≡ []
+    by [] is = grind (is)
+    by (token ∷ rest) is = grind (is, apart, tokens-other id stream.id (token ∷ rest) apart)
+
+-- `give` changes nothing but what is held and when the last token went out.
+give-same : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream)
+    → let next = (give rule waits now stream).1 in
+      (next.id ≡ stream.id) × (next.streams ≡ stream.streams) × (next.long ≡ stream.long) × (next.over ≡ stream.over)
+give-same rule waits now stream = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held
+        → let next = (give rule waits now stream).1 in
+          (next.id ≡ stream.id) × (next.streams ≡ stream.streams) × (next.long ≡ stream.long)
+            × (next.over ≡ stream.over)
+    by [] is = grind (is)
+    by (_ ∷ _) is = grind (is)
+
+give-rests : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream) → stream.over ≡ false
+    → is_resting waits (give rule waits now stream).1 ≡ true
+give-rests rule waits now stream on = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held → is_resting waits (give rule waits now stream).1 ≡ true
+    by [] is = grind (is)
+    by (_ ∷ []) is = grind (is)
+    by (_ ∷ (_ ∷ _)) is = grind (is)
+
+give-waits : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream) → 60000 ≤ rule.gap
+    → is_before now (due rule waits (give rule waits now stream).1) ≡ true
+give-waits rule waits now stream wide = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held → is_before now (due rule waits (give rule waits now stream).1) ≡ true
+    by [] is = grind (is)
+    by (_ ∷ rest) is = grind (is, at-least rule (length rest) wide)
+
+-- ## What all streams give
+
+pub settled-has : (rule : Rule) (waits : Bool) (now : ℕ) (id : ℕ) (all : List Stream)
+    → has id (settled rule waits now all).1 ≡ is_open id all
+settled-has _ _ _ _ [] = refl
+settled-has rule waits now id (stream ∷ rest) =
+    grind (give-same rule waits now stream, settled-has rule waits now id rest)
+
+open-has : (id : ℕ) (all : List Stream) → has id all ≡ false → is_open id all ≡ false
+open-has _ [] _ = refl
+open-has id (stream ∷ rest) is = grind (is, open-has id rest)
+
+pub settled-distinct : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream) → are_distinct all ≡ true
+    → are_distinct (settled rule waits now all).1 ≡ true
+settled-distinct _ _ _ [] _ = refl
+settled-distinct rule waits now (stream ∷ rest) apart =
+    grind (apart, give-same rule waits now stream, settled-has rule waits now stream.id rest, open-has stream.id rest,
+        settled-distinct rule waits now rest)
+
+pub settled-awaiting : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream)
+    → is_awaiting (settled rule waits now all).1 ≡ is_awaiting all
+settled-awaiting _ _ _ [] = refl
+settled-awaiting rule waits now (stream ∷ rest) =
+    grind (give-same rule waits now stream, settled-awaiting rule waits now rest)
+
+pub settled-rests : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream)
+    → all_rest waits (settled rule waits now all).1 ≡ true
+settled-rests _ _ _ [] = refl
+settled-rests rule waits now (stream ∷ rest) =
+    grind (give-same rule waits now stream, give-rests rule waits now stream, settled-rests rule waits now rest)
+
+before-both : (now : ℕ) (a b : Option ℕ) → is_before now a ≡ true → is_before now b ≡ true
+    → is_before now (sooner a b) ≡ true
+before-both _ None _ _ b = b
+before-both _ (Some _) None a _ = a
+before-both _ (Some _) (Some _) a b = grind (a, b)
+
+pub settled-waits : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream) → 60000 ≤ rule.gap
+    → is_before now (first_due rule waits (settled rule waits now all).1) ≡ true
+settled-waits _ _ _ [] _ = refl
+settled-waits rule waits now (stream ∷ rest) wide =
+    grind (give-waits rule waits now stream wide, settled-waits rule waits now rest wide,
+        before-both now (due rule waits (give rule waits now stream).1)
+          (first_due rule waits (settled rule waits now rest).1))
+
+settled-none : (rule : Rule) (waits : Bool) (now : ℕ) (id : ℕ) (all : List Stream) → has id all ≡ false
+    → (tokens_of id (settled rule waits now all).0 ≡ []) × (held_by id (settled rule waits now all).1 ≡ [])
+settled-none _ _ _ _ [] _ = (refl, refl)
+settled-none rule waits now id (stream ∷ rest) is =
+    let (out, left) = settled-none rule waits now id rest (grind only is) in
+    let other = give-other rule waits now stream id (grind only is) in
+    grind (is, out, left, other, give-same rule waits now stream,
+        tokens-append id (give rule waits now stream).0 (settled rule waits now rest).0)
+
+gone-all : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream) → stream.over ≡ true
+    → (give rule waits now stream).1.held ≡ []
+gone-all rule waits now stream over = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held → (give rule waits now stream).1.held ≡ []
+    by [] is = grind (is)
+    by (_ ∷ _) is = grind (is, over)
+
+pub settled-keeps : (rule : Rule) (waits : Bool) (now : ℕ) (id : ℕ) (all : List Stream) → are_distinct all ≡ true
+    → tokens_of id (settled rule waits now all).0 ++ held_by id (settled rule waits now all).1 ≡ held_by id all
+settled-keeps _ _ _ _ [] _ = refl
+settled-keeps rule waits now id (stream ∷ rest) apart =
+    by (eqb stream.id id) refl (settled-keeps rule waits now id rest (grind only apart))
+  where
+    out : List Sent
+    out = (give rule waits now stream).0
+    next : Stream
+    next = (give rule waits now stream).1
+    more : List Sent
+    more = (settled rule waits now rest).0
+    by : (same : Bool) → eqb stream.id id ≡ same
+        → tokens_of id more ++ held_by id (settled rule waits now rest).1 ≡ held_by id rest
+        → tokens_of id (settled rule waits now (stream ∷ rest)).0
+            ++ held_by id (settled rule waits now (stream ∷ rest)).1
+          ≡ held_by id (stream ∷ rest)
+    by true same _ =
+        let (no_more, none_left) = settled-none rule waits now id rest (grind only (same, apart)) in
+        grind (same, no_more, none_left, give-same rule waits now stream, give-keeps rule waits now stream id same,
+            gone-all rule waits now stream, tokens-append id out more, append-nil (tokens_of id out))
+    by false other others =
+        grind (other, give-other rule waits now stream id other, give-same rule waits now stream,
+            tokens-append id out more, others)
+
+pub rest-flows : (all : List Stream) → all_rest false all ≡ true → holds_nothing all ≡ true
+rest-flows [] _ = refl
+rest-flows (stream ∷ rest) is = grind (is, rest-flows rest)
+
+-- ## When the next token goes out
+
+before-each : (now : ℕ) (a b : Option ℕ) → is_before now (sooner a b) ≡ true
+    → (is_before now a ≡ true) × (is_before now b ≡ true)
+before-each _ None _ is = (refl, is)
+before-each _ (Some _) None is = (is, refl)
+before-each _ (Some _) (Some _) is = grind (is)
+
+pub before-gives-nothing : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream) → all_rest waits all ≡ true
+    → is_before now (first_due rule waits all) ≡ true → settled rule waits now all ≡ ([], all)
+before-gives-nothing _ _ _ [] _ _ = refl
+before-gives-nothing rule waits now (stream ∷ rest) calm is =
+    let (first, others) = before-each now (due rule waits stream) (first_due rule waits rest) is in
+    grind (calm, first, others, before-gives-nothing rule waits now rest)
+
+give-some : (rule : Rule) (waits : Bool) (now : ℕ) (stream : Stream) → is_before now (due rule waits stream) ≡ false
+    → 0 < length (give rule waits now stream).0
+give-some rule waits now stream is = by stream.held refl
+  where
+    by : (held : List ℕ) → stream.held ≡ held → 0 < length (give rule waits now stream).0
+    by [] none = absurd (grind only (is, none))
+    by (_ ∷ _) some = grind (is, some)
+
+length-more : {A : Type 0} (one two : List A) → length (one ++ two) ≡ length one + length two
+length-more [] _ = grind only
+length-more (_ ∷ rest) two = grind only (length-more rest two)
+
+pub after-gives-some : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream)
+    → is_before now (first_due rule waits all) ≡ false → 0 < length (settled rule waits now all).0
+after-gives-some _ _ _ [] never = absurd (grind only never)
+after-gives-some rule waits now (stream ∷ rest) is =
+    by (is_before now (due rule waits stream)) refl (after-gives-some rule waits now rest)
+  where
+    sum : length (settled rule waits now (stream ∷ rest)).0
+        ≡ length (give rule waits now stream).0 + length (settled rule waits now rest).0
+    sum = length-more (give rule waits now stream).0 (settled rule waits now rest).0
+    by : (before : Bool) → is_before now (due rule waits stream) ≡ before
+        → (is_before now (first_due rule waits rest) ≡ false → 0 < length (settled rule waits now rest).0)
+        → 0 < length (settled rule waits now (stream ∷ rest)).0
+    by false due_now _ = omega only (sum, give-some rule waits now stream due_now)
+    by true later some =
+        let others : is_before now (first_due rule waits rest) ≡ false =
+            grind (is, before-both now (due rule waits stream) (first_due rule waits rest) later) in
+        omega only (sum, some others)
+
+pub none-due : (rule : Rule) (waits : Bool) (all : List Stream) → first_due rule waits all ≡ None
+    → holds_nothing all ≡ true
+none-due _ _ [] _ = refl
+none-due rule waits (stream ∷ rest) is =
+    by (due rule waits stream) (first_due rule waits rest) refl refl (none-due rule waits rest)
+  where
+    by : (a b : Option ℕ) → due rule waits stream ≡ a → first_due rule waits rest ≡ b
+        → (first_due rule waits rest ≡ None → holds_nothing rest ≡ true) → holds_nothing (stream ∷ rest) ≡ true
+    by None None first others empty = grind (first, empty others)
+    by (Some _) None first others _ = absurd (grind only (is, first, others))
+    by None (Some _) first others _ = absurd (grind only (is, first, others))
+    by (Some _) (Some _) first others _ = absurd (grind only (is, first, others))

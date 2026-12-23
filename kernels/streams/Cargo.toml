@@ -7,6 +7,7 @@ description = "The model's four streams, the embedding, and the vision encoder."
 
 [dependencies]
 ds41-common = { path = "../common" }
+ds41-ring = { path = "../ring" }
 cuda-core = { path = "../target/cuda-rust/cuda-core" }
 cuda-device = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-device" }
 cuda-host = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-host" }

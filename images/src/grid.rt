@@ -1,0 +1,171 @@
+//! How an image is cut into patches: `plan_image_grid_1214`.
+
+ghost { from Rattle.images.specs use HasPatches, IsEnlarged, IsPlan, IsPower, IsShrunk, IsSide, third, tokens, up };
+
+use crate::double::{quotient, root, rounded, Double};
+
+/// `VISION_PATCH_SIZE`
+pub const PATCH: u128 = 14;
+/// `VISION_DOWNSAMPLE_RATIO`: so many patches in a row, and so many rows of them, are one token.
+pub const JOINED: u128 = 3;
+/// `VISION_MAX_IMAGE_TOKENS`
+pub const MOST_TOKENS: u128 = 1024;
+/// `VISION_MIN_PIXELS`
+pub const FEWEST_PIXELS: u128 = 295_936;
+/// `MAX_IMAGE_DIM`
+pub const LONGEST: u32 = 16_384;
+
+/// `ImageGridPlan`. The original also has the pixels, which are 14 for each patch.
+#[derive(Clone, Copy)]
+pub struct Grid {
+    /// Rows and columns of patches. `n_vit_h`, `n_vit_w`.
+    pub rows: u32,
+    pub columns: u32,
+    /// Rows and columns of tokens. `n_llm_h`, `n_llm_w`.
+    pub height: u32,
+    pub width: u32,
+    /// All tokens: one more for each row, one before and one after. `span_tokens`.
+    pub tokens: u32,
+}
+
+/// Why there is no plan.
+#[derive(Clone, Copy)]
+pub enum NoPlan {
+    /// The image has no pixels.
+    Empty,
+    TooLarge,
+    /// Even the smaller image has too many tokens.
+    TooManyTokens,
+}
+
+/// The two sides of an image, in pixels or in patches.
+#[derive(Clone, Copy)]
+struct Sides {
+    width: u128,
+    height: u128,
+}
+
+/// The whole part of a double, and 1 for less.
+#[total]
+fn at_least_one(of: Double) -> u128
+    requires { 0 < of.parts }
+    ensures { result ≡ up (of.whole / of.parts) }
+{
+    let whole = of.whole / of.parts;
+    if whole == 0 { 1 } else { whole }
+}
+
+/// How many tokens these patches have in one direction.
+#[total]
+fn joined(patches: u128) -> u128
+    requires { patches ≤ 2 ^ 56 }
+    ensures { result ≡ third patches }
+{
+    (patches + (JOINED - 1)) / JOINED
+}
+
+/// `num_image_tokens`, from the patches.
+#[total]
+fn tokens_of(patches: Sides) -> u128
+    requires { patches.width ≤ 2 ^ 56 × patches.height ≤ 2 ^ 56 }
+    ensures { result ≡ tokens patches.height patches.width }
+{
+    joined(patches.height) * (joined(patches.width) + 1) + 2
+}
+
+/// A small image is made larger first, to about 544 times 544 pixels.
+#[total]
+fn enlarged(image: Sides) -> Sides
+    requires { 0 < image.width × image.width ≤ 16384 × 0 < image.height × image.height ≤ 16384 }
+    ensures { IsEnlarged image.width image.height result.width result.height }
+    ensures ranges { 0 < result.width × result.width ≤ 2 ^ 26 × 0 < result.height × result.height ≤ 2 ^ 26 }
+{
+    let pixels = image.width * image.height;
+    if pixels >= FEWEST_PIXELS {
+        return image;
+    }
+    let factor = root(quotient(FEWEST_PIXELS, pixels));
+    Sides {
+        width: at_least_one(rounded(image.width * factor.whole, factor.parts)),
+        height: at_least_one(rounded(image.height * factor.whole, factor.parts)),
+    }
+}
+
+/// The patches along one side after the image was made smaller by `factor`.
+#[total]
+fn side(pixels: u128, factor: Double) -> u128
+    requires { 0 < pixels × pixels ≤ 2 ^ 26 × IsPower factor.parts × 0 < factor.parts × factor.parts ≤ 2 ^ 74 × 2 ^ 52 ≤ factor.whole × factor.whole ≤ 2 ^ 53 × pixels * factor.whole < 2 ^ 53 * factor.parts }
+    ensures { IsSide pixels factor result }
+    ensures range { 0 < result × result ≤ 2 ^ 53 }
+{
+    let size = rounded(pixels * factor.whole, factor.parts);
+    // The parts of `size` only move the point.
+    let count = quotient(size.whole, PATCH);
+    at_least_one(Double { whole: count.whole, parts: count.parts * size.parts })
+}
+
+/// The patches of an image that would have too many tokens.
+#[total]
+fn shrunk(image: Sides) -> Sides
+    requires { 0 < image.width × image.width ≤ 2 ^ 26 × 0 < image.height × image.height ≤ 2 ^ 26 }
+    ensures { IsShrunk image.width image.height result.height result.width }
+    ensures ranges { 0 < result.width × result.width ≤ 2 ^ 53 × 0 < result.height × result.height ≤ 2 ^ 53 }
+{
+    let ratio = quotient(image.height, image.width);
+    let inverse = quotient((MOST_TOKENS - 2) * ratio.parts, ratio.whole);
+    let edge = root(quotient(4 * inverse.whole + inverse.parts, 4 * inverse.parts));
+    // `max_w_float` is this over `half`.
+    let across = (2 * edge.whole).saturating_sub(edge.parts);
+    let half = 2 * edge.parts;
+    if across < half {
+        return Sides { width: 3, height: 1533 };
+    }
+    // `max_h_float`
+    let down = rounded(across * ratio.whole, half * ratio.parts);
+    if down.whole < down.parts {
+        return Sides { width: 3063, height: 3 };
+    }
+    let one = quotient(across / half * 42, image.width);
+    let other = quotient(down.whole / down.parts * 42, image.height);
+    let factor = if one.whole * other.parts <= other.whole * one.parts { one } else { other };
+    Sides { width: side(image.width, factor), height: side(image.height, factor) }
+}
+
+/// The patches of an image, before it is known that they aren't too many.
+#[total]
+fn patches_of(image: Sides) -> Sides
+    requires { 0 < image.width × image.width ≤ 16384 × 0 < image.height × image.height ≤ 16384 }
+    ensures { HasPatches image.width image.height result.height result.width }
+    ensures ranges { 0 < result.width × result.width ≤ 2 ^ 53 × 0 < result.height × result.height ≤ 2 ^ 53 }
+{
+    let image = enlarged(image);
+    let whole = Sides { width: (image.width + (PATCH - 1)) / PATCH, height: (image.height + (PATCH - 1)) / PATCH };
+    if tokens_of(whole) > MOST_TOKENS { shrunk(image) } else { whole }
+}
+
+/// `plan_image_grid_1214`: the patches and tokens of an image with this size.
+///
+/// `TooManyTokens` is only what the original also has. No size gets it, but that isn't proved: every size was tried.
+#[total]
+pub fn plan(width: u32, height: u32) -> Result<Grid, NoPlan>
+    ensures { IsPlan width height result }
+{
+    if width == 0 || height == 0 {
+        return Err(NoPlan::Empty);
+    }
+    if width > LONGEST || height > LONGEST {
+        return Err(NoPlan::TooLarge);
+    }
+    let patches = patches_of(Sides { width: width as u128, height: height as u128 });
+    let tokens = tokens_of(patches);
+    if tokens > MOST_TOKENS {
+        return Err(NoPlan::TooManyTokens);
+    }
+    Ok(Grid {
+        rows: patches.height as u32,
+        columns: patches.width as u32,
+        height: joined(patches.height) as u32,
+        width: joined(patches.width) as u32,
+        tokens: tokens as u32,
+    })
+}
