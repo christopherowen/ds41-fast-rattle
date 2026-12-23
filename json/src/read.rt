@@ -1,0 +1,218 @@
+//! Reading a text.
+
+use crate::names::last_values;
+use crate::number::end_of_number;
+use crate::string::read_string;
+use crate::{Entry, Json, Wrong};
+use std::vec::Vec;
+
+ghost { from Rattle.json.types use Json };
+ghost {
+    from Rattle.json.specs use
+        Means, Reads, Whole, array, begun, colon, literal, member, number, object, document, quoted, skip, value
+};
+
+/// How deep arrays and objects go.
+pub const LEVELS: u32 = 65;
+
+/// `skip_ws`
+#[total]
+fn skip_blanks(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ skip (drop at text.now) }
+    ensures inside { (at ≤ result) × (result ≤ length text.now) }
+{
+    let mut now = at;
+    while now < text.len() {
+        let c = text[now];
+        if c != b' ' && c != b'\n' && c != b'\r' && c != b'\t' {
+            break;
+        }
+        now += 1;
+    }
+    now
+}
+
+#[total]
+fn read_literal(text: &[u8], at: usize, word: &[u8], means: Json) -> Result<(Json, usize), Wrong>
+    requires { (at ≤ length text.now) × (0 < length word.now) }
+    ensures { Reads text.now (literal word.now means (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    if text.len() - at < word.len() {
+        return Err(Wrong::Literal);
+    }
+    let mut same = 0;
+    while same < word.len() {
+        if text[at + same] != word[same] {
+            return Err(Wrong::Literal);
+        }
+        same += 1;
+    }
+    Ok((means, at + word.len()))
+}
+
+#[total]
+fn read_quoted(text: &[u8], at: usize) -> Result<(Vec<u8>, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (quoted (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    if at == text.len() || text[at] != b'"' {
+        return Err(Wrong::Quote);
+    }
+    read_string(text, at + 1)
+}
+
+#[total]
+fn read_number(text: &[u8], at: usize) -> Result<(Json, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (number (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    let after = end_of_number(text, at)?;
+    let mut found = Vec::new();
+    found.extend_from_copies(&text[at..after]);
+    Ok((Json::Num(found), after))
+}
+
+/// `parse_val`
+#[total]
+fn read_value(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (value levels (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    if levels == 0 {
+        return Err(Wrong::TooDeep);
+    }
+    read_begun(text, skip_blanks(text, at), levels - 1)
+}
+
+/// A value with nothing before it.
+#[total]
+fn read_begun(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (begun (value levels) (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    if at == text.len() {
+        return Err(Wrong::End);
+    }
+    let c = text[at];
+    if c == b'"' {
+        let (found, after) = read_string(text, at + 1)?;
+        return Ok((Json::Str(found), after));
+    }
+    if c == b'{' {
+        return read_object(text, at + 1, levels);
+    }
+    if c == b'[' {
+        return read_array(text, at + 1, levels);
+    }
+    if c == b't' {
+        return read_literal(text, at, &[b't', b'r', b'u', b'e'], Json::Bool(true));
+    }
+    if c == b'f' {
+        return read_literal(text, at, &[b'f', b'a', b'l', b's', b'e'], Json::Bool(false));
+    }
+    if c == b'n' {
+        return read_literal(text, at, &[b'n', b'u', b'l', b'l'], Json::Null);
+    }
+    if c == b'-' || c.is_ascii_digit() {
+        return read_number(text, at);
+    }
+    Err(Wrong::Token(text.len() - at))
+}
+
+#[total]
+fn read_array(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (array (value levels) (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    let mut now = skip_blanks(text, at);
+    let mut items: Vec<Json> = Vec::new();
+    if now < text.len() && text[now] == b']' {
+        return Ok((Json::Arr(items), now + 1));
+    }
+    'items: loop {
+        let (item, after) = read_value(text, now, levels)?;
+        items.push(item);
+        now = skip_blanks(text, after);
+        if now == text.len() {
+            return Err(Wrong::Items);
+        }
+        let c = text[now];
+        now += 1;
+        if c == b']' {
+            return Ok((Json::Arr(items), now));
+        }
+        if c != b',' {
+            return Err(Wrong::Items);
+        }
+    }
+}
+
+/// A name, a colon and a value.
+#[total]
+fn read_member(text: &[u8], at: usize, levels: u32) -> Result<(Entry, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (member (value levels) (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    let (key, after) = read_quoted(text, skip_blanks(text, at))?;
+    let now = skip_blanks(text, after);
+    if now == text.len() || text[now] != b':' {
+        return Err(Wrong::Colon);
+    }
+    let (value, after) = read_value(text, now + 1, levels)?;
+    Ok((Entry { key, value }, after))
+}
+
+/// `parse_obj`. The original keeps an entry whose name comes again, and passes over it later.
+#[total]
+fn read_object(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (object (value levels) (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    let mut now = skip_blanks(text, at);
+    let mut entries: Vec<Entry> = Vec::new();
+    if now < text.len() && text[now] == b'}' {
+        return Ok((Json::Obj(last_values(entries)), now + 1));
+    }
+    'entries: loop {
+        let (entry, after) = read_member(text, now, levels)?;
+        entries.push(entry);
+        now = skip_blanks(text, after);
+        if now == text.len() {
+            return Err(Wrong::Entries);
+        }
+        let c = text[now];
+        now += 1;
+        if c == b'}' {
+            return Ok((Json::Obj(last_values(entries)), now));
+        }
+        if c != b',' {
+            return Err(Wrong::Entries);
+        }
+    }
+}
+
+/// `parse_json`. It gives a value exactly if the text means that value by the grammar, and so each text has one meaning
+/// at most. `document` says which error there is otherwise.
+#[total]
+pub fn parse_json(text: &[u8]) -> Result<Json, Wrong>
+    ensures { result ≡ document text.now }
+    ensures whole { (value : Json) → result ≡ Ok value → Whole 65 value }
+    ensures means {
+        (value : Json) → (result ≡ Ok value → Means text.now value) × (Means text.now value → result ≡ Ok value)
+    }
+{
+    let (value, after) = read_value(text, 0, LEVELS)?;
+    if skip_blanks(text, after) != text.len() {
+        return Err(Wrong::Trailing);
+    }
+    Ok(value)
+}

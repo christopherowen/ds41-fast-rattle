@@ -1,0 +1,15 @@
+//! Which rows the Engram's layers look up, who has them, and who gets them.
+//!
+//! Ports of the decisions in `src/engine/07_engram_store.cuh` and `include/ds41_engram_*.hpp`. `docs/engram.md` says
+//! which of them a default run reaches. The Rust crate `mover-engram` has the same functions, and moves the bytes.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod cache;
+pub mod hash;
+pub mod once;
+pub mod passes;
+pub mod runs;
+pub mod share;
+pub mod table;

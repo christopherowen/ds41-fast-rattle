@@ -119,6 +119,36 @@ pub fn plan(engine: &Engine, case: &Case) -> Option<Plan>
     None
 }
 
+/// The same chunk, but with at least one page of entries that are new. The C++ can run a chunk that writes none.
+#[total]
+pub fn shortened(plan: &Plan) -> Option<Plan>
+    requires fits { plan.now.start + plan.now.first < 2 ^ 32 }
+    ensures is { result ≡ specs.shortened plan.now }
+    ensures ends {
+        (it : _) → result ≡ Some it
+        → (it.start + it.first ≡ plan.now.start + plan.now.first) × (it.kept < it.start + it.first)
+    }
+    ensures exact {
+        (prompt : _) (it : _) → result ≡ Some it → specs.Reuses plan.now.kept prompt plan.now
+        → plan.now.start + 2540 ≤ plan.now.kept → plan.now.start + 5100 ≤ prompt → specs.Reuses it.kept prompt it
+    }
+{
+    let to = plan.start + plan.first;
+    if plan.kept < to {
+        return Some(Plan { start: plan.start, kept: plan.kept, first: plan.first });
+    }
+    if plan.kept < 128 || plan.kept != to {
+        return None;
+    }
+    if plan.first >= 2688 {
+        Some(Plan { start: plan.start, kept: plan.kept - 128, first: plan.first })
+    } else if plan.start >= 256 {
+        Some(Plan { start: plan.start - 128, kept: plan.kept - 128, first: plan.first + 128 })
+    } else {
+        None
+    }
+}
+
 /// What is known of a slot that has only the first `count` entries of another one, or that was cut to them.
 #[total]
 pub fn known_of_first(count: u32, same_class: u32) -> u32

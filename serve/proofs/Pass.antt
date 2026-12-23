@@ -7,7 +7,7 @@ use Rattle.serve.crate.needs {𝓁} as goal
 from Rattle.serve.crate.proofs.Exact use apart, exact, pass-right
 from Rattle.serve.crate.proofs.Lists use is-item, read
 from Rattle.serve.crate.proofs.Steps use Passing, passed, passes
-from Rattle.serve.specs use Planned, Reaches_end, Took, Untouched, enough
+from Rattle.serve.specs use Planned, Took
 from Rattle.serve.specs.Right use Apart
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use Some
@@ -26,17 +26,6 @@ pub impl-Pass-parts-returns-clause-planned : goal.impl-Pass-parts-returns-clause
 impl-Pass-parts-returns-clause-planned it =
     let self = it.args.self.now in
     subst (Planned self.engine) (sym it.as_slice.ensures.value) it.ranges.self-invariant.planned
-
-pub impl-Pass-take-take_part-requires-clause-some : goal.impl-Pass-take-take_part-requires-clause-some-goal
-impl-Pass-take-take_part-requires-clause-some it late =
-    let part = it.element-value.value in
-    let there : get_elem? it.args.self.parts it.loop-at.at ≡ Some part =
-      ap (λ those. get_elem? those it.loop-at.at) (sym it.deref.ensures.value) ∙ it.element-value.is in
-    let still : Untouched part.slot it.args.self.engine it.loop-at.engine =
-      it.loop-at.invariant.1.rest part.slot (λ i other early is same.
-        omega only (it.ranges.self-invariant.planned.ordered i it.loop-at.at other part is there early, same)) in
-    let some = it.requires.some it.loop-at.at part there (omega only (late, ap length still.text)) in
-    omega only (some, ap length (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is))
 
 pub impl-Pass-take-loop-at-preserved : goal.impl-Pass-take-loop-at-preserved-goal
 impl-Pass-take-loop-at-preserved it =

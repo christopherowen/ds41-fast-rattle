@@ -2,6 +2,7 @@
 //! bytes, and answers. It decides nothing. `README.md` says how its parts fit together.
 
 pub mod branches;
+pub mod cards;
 pub mod device;
 pub mod drafter;
 pub mod engram;
@@ -23,6 +24,7 @@ pub mod passes;
 pub mod pipe;
 pub mod ring;
 mod sha256;
+pub mod slab;
 pub mod slots;
 pub mod tiles;
 pub mod weights;

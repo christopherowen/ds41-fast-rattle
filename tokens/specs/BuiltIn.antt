@@ -1,0 +1,35 @@
+-- The vocabulary of a server without one.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from Rattle.tokens.specs.Alphabet use letter_of
+from Rattle.tokens.types use vocabulary-Listed as Listed
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The tokens of the first bytes.
+abbrev pub bytes_listed : (count : ℕ) → List Listed
+bytes_listed zero = []
+bytes_listed (suc count) = bytes_listed count ++ [ record { text = [ letter_of count ]; id = count + 10; } ]
+
+abbrev pub characters : String → List ℕ
+characters Prim.Native.String.[] = []
+characters (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ characters rest
+
+abbrev pub listed : String → (id : ℕ) → Listed
+listed text id = record { text = characters text; id = id; }
+
+abbrev pub specials : List Listed
+specials = [
+    listed "<｜begin▁of▁sentence｜>" 0,
+    listed "<｜end▁of▁sentence｜>" 1,
+    listed "<｜User｜>" 128803,
+    listed "<｜Assistant｜>" 128804,
+    listed "<think>" 128798,
+    listed "</think>" 128799,
+    listed "<｜deepseek_image｜>" 128815,
+    listed "｜DSML｜" 128816,
+    listed "<｜point｜>" 129269,
+    listed "<｜/point｜>" 129270,
+    listed "<｜polygon｜>" 129271,
+    listed "<｜/polygon｜>" 129272 ]

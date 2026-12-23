@@ -1,0 +1,62 @@
+//! The texts that end an answer.
+
+ghost { from Rattle.ask.specs use open_stops, open_stops_in, other_stops, other_stops_in, some_texts };
+
+use crate::params::given;
+use crate::Fault;
+use json::Json;
+use std::vec::Vec;
+
+#[total]
+fn some_texts(most: usize, items: &Vec<Json>) -> Result<Vec<Vec<u8>>, Fault>
+    ensures { result ≡ some_texts most items.now }
+{
+    if items.len() > most {
+        return Err(Fault::StopMany);
+    }
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    for item in items {
+        let Json::Str(text) = item else {
+            return Err(Fault::StopText);
+        };
+        if text.len() > 0 {
+            found.push(text.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// The original is `parse_openai_stop_sequences`.
+#[total]
+pub fn open_stops(root: &Json) -> Result<Vec<Vec<u8>>, Fault>
+    ensures { result ≡ open_stops root.now }
+{
+    let Some(value) = given(root, b"stop") else {
+        return Ok(Vec::new());
+    };
+    match value {
+        Json::Str(text) => {
+            let mut found: Vec<Vec<u8>> = Vec::new();
+            if text.len() > 0 {
+                found.push(text.clone());
+            }
+            Ok(found)
+        }
+        Json::Arr(items) => some_texts(16, items),
+        _ => Err(Fault::Stop),
+    }
+}
+
+/// The original is `parse_anthropic_stop_sequences`.
+#[total]
+pub fn other_stops(root: &Json) -> Result<Vec<Vec<u8>>, Fault>
+    ensures { result ≡ other_stops root.now }
+{
+    let Some(value) = given(root, b"stop_sequences") else {
+        return Ok(Vec::new());
+    };
+    match value {
+        Json::Arr(items) => some_texts(64, items),
+        _ => Err(Fault::Stop),
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "ds41-pictures"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The process that reads the pixels of a request's images. It has no unsafe code and uses no other crates."
+
+[workspace]
+
+[lib]
+name = "pictures"
+
+[[bin]]
+name = "pictures"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3

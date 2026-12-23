@@ -1,0 +1,231 @@
+-- Rows of images, and the kinds of chunks.
+from RattleGenerated.Prelude use ThisTarget
+mod Kinds where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.gallery.crate.proofs.Lists use either, same-is
+from Rattle.gallery.specs use
+    Fine, Limits, Ordered, SameRows, Uniform, all_kinds, begins, has_image, image_at, matched, overlapped, runs_as, same, same_mark
+from Rattle.gallery.types use prefix_image-Mark as Mark
+from Rattle.resume.specs use Full, floor
+from Rattle.resume.specs.Checkpoint use IsLong, cold, last_rows, last_start, warm
+from Rattle.resume.types use Engine
+from RattleGenerated.Prelude use None, Some, leb, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length
+from native.Nat use div-eq_of_lt-le, div-mul-le_self, lt-div-mul-add, mul-le-mul_right
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Which image a row belongs to
+
+pub same-mark : (one other : Mark) → same_mark one other ≡ true → one ≡ other
+same-mark one other is =
+    let key : one.key.hash ≡ other.key.hash = same-is one.key.hash other.key.hash (grind only (is)) in
+    grind only (is, key)
+
+before-none : (row from : ℕ) (marks : List Mark) → Ordered from marks → row < from → image_at row marks ≡ None
+before-none row from [] _ _ = refl
+before-none row from (mark ∷ rest) (after, some, others) less =
+    grind only (after, less, before-none row (mark.start + mark.count) rest others (omega only (after, less)))
+
+-- Before the first difference, each row is of the same image on both sides, or of none.
+pub same-rows : (common from from' : ℕ) (donor prompt : List Mark) → Ordered from donor → Ordered from' prompt
+    → SameRows (matched donor prompt common) donor prompt
+same-rows common from from' [] [] _ _ row _ = refl
+same-rows common from from' (one ∷ donor) [] (after, some, others) _ row less =
+    before-none row one.start (one ∷ donor) (omega only, some, others) (omega only (less))
+same-rows common from from' [] (other ∷ prompt) _ (after, some, others) row less =
+    sym (before-none row other.start (other ∷ prompt) (omega only, some, others) (omega only (less)))
+same-rows common from from' (one ∷ donor) (other ∷ prompt) (after, some, others) (after', some', others') row less =
+    elim (either (same_mark one other)) [
+      | inl so ↦
+          let equal = same-mark one other so in
+          let rest = same-rows common (one.start + one.count) (other.start + other.count) donor prompt others others' row
+              (grind only (so, less)) in
+          grind only (equal, rest)
+      | inr so ↦
+          let early : row < min one.start other.start = grind (so, less) in
+          before-none row one.start (one ∷ donor) (omega only, some, others) (omega only (early))
+            ∙ sym (before-none row other.start (other ∷ prompt) (omega only, some', others') (omega only (early)))
+    ]
+
+pub matched-less : (donor prompt : List Mark) (common : ℕ) → matched donor prompt common ≤ common
+matched-less [] [] common = omega only
+matched-less (_ ∷ _) [] common = omega only
+matched-less [] (_ ∷ _) common = omega only
+matched-less (one ∷ donor) (other ∷ prompt) common = grind (matched-less donor prompt common)
+
+-- ---- Rows and chunks
+
+pub floor-is : {chunk : ℕ} (times value : ℕ) → times * chunk ≤ value → value < times * chunk + chunk → value / chunk ≡ times
+floor-is {chunk} times value low high = div-eq_of_lt-le chunk low (omega only (high))
+
+pub div-up : (chunk low high : ℕ) → 0 < chunk → low ≤ high → low / chunk ≤ high / chunk
+div-up chunk low high some up =
+    elim (compare (high / chunk) (low / chunk)) [
+      | inl less ↦
+          let more : (high / chunk + 1) * chunk ≤ low / chunk * chunk = mul-le-mul_right chunk (omega only (less)) in
+          absurd (omega only (more, up, div-mul-le_self low chunk, lt-div-mul-add {a = high} some))
+      | inr fine ↦ fine
+    ]
+  where
+    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    compare a b = omega
+
+pub wider : (low high low' high' : ℕ) (marks : List Mark) → low' ≤ low → high ≤ high' → overlapped low high marks ≡ true
+    → overlapped low' high' marks ≡ true
+wider low high low' high' [] _ _ never = never
+wider low high low' high' (mark ∷ rest) down up is = grind (wider low high low' high' rest down up, down, up, is)
+
+-- If an image has rows somewhere, it has one row there.
+pub one-row : (from low high : ℕ) (marks : List Mark) → Ordered from marks → low < high → overlapped low high marks ≡ true
+    → (row : ℕ) × (low ≤ row) × (row < high) × (overlapped row (row + 1) marks ≡ true)
+one-row from low high [] _ _ never = absurd (grind only (never))
+one-row from low high (mark ∷ rest) (after, some, others) there is =
+    elim (either (ltb mark.start high && ltb low (mark.start + mark.count))) [
+      | inl so ↦ elim (compare low mark.start) [
+          | inl less ↦ (mark.start, omega only (less), grind only (so), grind (some))
+          | inr more ↦ (low, omega only, there, grind (so, more))
+        ]
+      | inr so ↦
+          let (row, a, b, c) = one-row (mark.start + mark.count) low high rest others there (grind only (so, is)) in
+          (row, a, b, grind (c))
+    ]
+  where
+    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    compare a b = omega
+
+pub row-inside : (chunk row : ℕ) (marks : List Mark) → 0 < chunk → overlapped row (row + 1) marks ≡ true
+    → has_image chunk (row / chunk) marks ≡ true
+row-inside chunk row marks some is =
+    wider row (row + 1) (row / chunk * chunk) (row / chunk * chunk + chunk) marks (div-mul-le_self row chunk)
+      (omega only (lt-div-mul-add {a = row} some)) is
+
+-- A chunk that has rows of one kind only runs as that kind.
+pub right-kind : (marks : List Mark) (chunk low high row : ℕ) → Ordered 0 marks → 0 < chunk → 1024 < high - low
+    → Uniform marks chunk low high → low ≤ row → row < high
+    → runs_as true chunk low high marks ≡ has_image chunk (row / chunk) marks
+right-kind marks chunk low high row ordered some long uniform after before =
+    elim (either (overlapped low high marks)) [
+      | inl so ↦
+          let (one, a, b, c) = one-row 0 low high marks ordered (omega only (long)) so in
+          grind only (so, row-inside chunk one marks some c, uniform one a b, uniform row after before)
+      | inr so ↦ grind only (so, long, uniform row after before)
+    ]
+
+-- ---- One round
+
+pub drop-there : {A : Type 0} (list : List A) (at : ℕ) {x : A} → get_elem? list at ≡ Some x → drop at list ≡ x ∷ drop (suc at) list
+drop-there [] _ never = absurd (grind only (never))
+drop-there (_ ∷ _) zero is = grind only (is)
+drop-there (_ ∷ rest) (suc at) is = drop-there rest at is
+
+pub matched-step : (at common : ℕ) (donor prompt : List Mark) {one other : Mark} → get_elem? donor at ≡ Some one
+    → get_elem? prompt at ≡ Some other
+    → matched (drop at donor) (drop at prompt) common
+      ≡ cond (same_mark one other) (matched (drop (suc at) donor) (drop (suc at) prompt) common)
+          (min (min one.start other.start) common)
+matched-step at common donor prompt {one} {other} is is' =
+    ap (λ list. matched list (drop at prompt) common) (drop-there donor at is)
+      ∙ ap (λ list. matched (one ∷ drop (suc at) donor) list common) (drop-there prompt at is')
+
+pub matched-short : (at common : ℕ) (donor prompt : List Mark) {one : Mark} → get_elem? donor at ≡ Some one → length prompt ≤ at
+    → matched (drop at donor) (drop at prompt) common ≡ min one.start common
+matched-short at common donor prompt {one} is none =
+    ap (λ list. matched list (drop at prompt) common) (drop-there donor at is)
+      ∙ ap (λ list. matched (one ∷ drop (suc at) donor) list common) (drop_of_length-le prompt none)
+
+pub matched-long : (at common : ℕ) (donor prompt : List Mark) {other : Mark} → length donor ≤ at → get_elem? prompt at ≡ Some other
+    → matched (drop at donor) (drop at prompt) common ≡ min other.start common
+matched-long at common donor prompt none is =
+    ap (λ list. matched list (drop at prompt) common) (drop_of_length-le donor none)
+      ∙ ap (λ list. matched [] list common) (drop-there prompt at is)
+
+-- ---- After a checkpoint
+
+pub compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+compare a b = omega
+
+-- A row's chunk is a whole one, or it is the last one.
+long-piece : (engine : Engine) (rows row : ℕ) → 1024 < engine.chunk → row < rows → IsLong engine (last_rows engine.chunk rows)
+    → IsLong engine (min engine.chunk (rows - floor engine.chunk row))
+long-piece engine rows row large there long =
+    let chunk = engine.chunk in
+    let low = div-mul-le_self row chunk in
+    elim (compare rows (floor chunk row + chunk)) [
+      | inl last ↦
+          let same : (rows - 1) / chunk ≡ row / chunk = floor-is {chunk = chunk} (row / chunk) (rows - 1) (omega only (low, there)) (omega only (last, there)) in
+          let equal : last_rows chunk rows ≡ min chunk (rows - floor chunk row) =
+              ap (λ n. rows - n * chunk) same ∙ omega only (last) in
+          subst (IsLong engine) equal long
+      | inr whole ↦
+          let equal : chunk ≡ min chunk (rows - floor chunk row) = omega only (whole) in
+          subst (IsLong engine) equal (large, refl)
+    ]
+
+-- Later rows of the same chunk begin where this one does.
+begins-same : (chunk hit first row other : ℕ) → 0 < chunk → hit + first ≤ row
+    → hit + first + (row - (hit + first)) / chunk * chunk ≤ other → other < hit + first + (row - (hit + first)) / chunk * chunk + chunk
+    → begins chunk hit first other ≡ hit + first + (row - (hit + first)) / chunk * chunk
+begins-same chunk hit first row other some late after before =
+    let from = hit + first in
+    let n = (row - from) / chunk in
+    let same : (other - from) / chunk ≡ n = floor-is {chunk = chunk} n (other - from) (omega only (after)) (omega only (before, after)) in
+    let above : from ≤ other = omega only (after) in
+    let not : ltb other from ≡ false = grind only (above) in
+    grind only (same, not)
+
+pub fine-kinds : (engine : Engine) (marks : List Mark) (prompt hit first : ℕ) → 1024 < engine.chunk → hit < prompt
+    → IsLong engine (last_rows engine.chunk prompt) → Fine engine marks prompt hit first → Ordered 0 marks
+    → all_kinds engine marks prompt hit first
+fine-kinds engine marks prompt hit first large inside last fine ordered row after before =
+    let chunk = engine.chunk in
+    let from = hit + first in
+    let some : 0 < chunk = omega only (large) in
+    let cold_long = long-piece engine prompt row large before last in
+    elim (either (ltb row from)) [
+      | inl early ↦
+          let uniform : Uniform marks chunk hit from =
+              λ other low high. subst (λ at. has_image chunk (other / chunk) marks ≡ has_image chunk (at / chunk) marks)
+                {y = hit} (grind only (high)) (fine.uniform other low (omega only (high, fine.fits, inside))) in
+          let kind = right-kind marks chunk hit from row ordered some (omega only (fine.first_long.0)) uniform after (grind only (early)) in
+          rw early (inl cold_long, inl fine.first_long, kind)
+      | inr late ↦
+          let less : from ≤ row = grind only (late) in
+          let start = from + floor chunk (row - from) in
+          let rows = min chunk (prompt - start) in
+          let low = div-mul-le_self (row - from) chunk in
+          let high = lt-div-mul-add {a = row - from} some in
+          let warm_long : IsLong engine rows =
+              subst (IsLong engine) (omega only (less))
+                (long-piece engine (prompt - from) (row - from) large (omega only (less, before))
+                  (subst (λ n. IsLong engine (last_rows chunk n)) (omega only) (fine.last_long (omega only (less, before))))) in
+          let uniform : Uniform marks chunk start (start + rows) =
+              λ other low' high'. subst (λ at. has_image chunk (other / chunk) marks ≡ has_image chunk (at / chunk) marks)
+                (begins-same chunk hit first row other some less low' (omega only (high')))
+                (fine.uniform other (omega only (low')) (omega only (high', warm_long.0))) in
+          let kind = right-kind marks chunk start (start + rows) row ordered some (omega only (warm_long.0)) uniform (omega only (low, less))
+              (omega only (high, before, less)) in
+          rw late (inl cold_long, inl warm_long, kind)
+    ]
+
+pub its-number : {Is : ℕ → Type 0} (at prompt : ℕ) → at < prompt → (at ≡ prompt) ⊎ ((n : ℕ) × Is n) → (n : ℕ) × Is n
+its-number at prompt there (inl last) = absurd (omega only (there, last))
+its-number at prompt there (inr it) = it
+
+-- The same, for a chunk that begins at `at`.
+pub begins-at : (chunk hit first prompt at row : ℕ) → 0 < chunk → at < prompt
+    → (at ≡ prompt) ⊎ ((n : ℕ) × (at ≡ hit + first + n * chunk)) → at ≤ row → row < at + chunk → begins chunk hit first row ≡ at
+begins-at chunk hit first prompt at row some there either after before =
+    let (n, is) = its-number at prompt there either in
+    let from = hit + first in
+    let same : (row - from) / chunk ≡ n = floor-is {chunk = chunk} n (row - from) (omega only (is, after)) (omega only (is, before, after)) in
+    let above : from ≤ row = omega only (is, after) in
+    let not : ltb row from ≡ false = grind only (above) in
+    grind only (same, not, is)
+
+pub no-marks : (marks : List Mark) → length marks ≤ 0 → marks ≡ []
+no-marks [] _ = refl
+no-marks (_ ∷ _) never = absurd (grind only (never))

@@ -1,0 +1,114 @@
+-- How far a prompt may use the rows of an earlier one if images lie in them.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.gallery.specs.Cache use same
+from Rattle.gallery.types use Image, Kind, Nothing, prefix_image-Limit as Limit, prefix_image-Mark as Mark
+from Rattle.resume.specs use Full
+from Rattle.resume.specs.Checkpoint use IsLong, cold, last_rows, warm
+from Rattle.resume.types use Engine
+from RattleGenerated.Prelude use None, Option, Some, leb, ◌&&◌, ◌||◌, ⊤
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ## Which image a row belongs to
+
+abbrev pub same_mark : (one other : Mark) → Bool
+same_mark one other = eqb one.start other.start && eqb one.count other.count && eqb one.rows other.rows && eqb one.columns other.columns
+    && same one.key.hash other.key.hash
+
+-- The row is this one of that image, counted from the image's start. A row of text has none.
+abbrev pub image_at : (row : ℕ) → List Mark → Option Mark
+image_at _ [] = None
+image_at row (mark ∷ rest) = cond (leb mark.start row && ltb row (mark.start + mark.count)) (Some mark) (image_at row rest)
+
+-- Each image has rows, and it begins after the one before.
+abbrev pub Ordered : (from : ℕ) → List Mark → Type 0
+Ordered _ [] = ⊤
+Ordered from (mark ∷ rest) = (from ≤ mark.start) × (0 < mark.count) × Ordered (mark.start + mark.count) rest
+
+-- The first `count` rows are of the same images on both sides, with the same bytes, plan and place.
+abbrev pub SameRows : (count : ℕ) → (donor prompt : List Mark) → Type 0
+SameRows count donor prompt = (row : ℕ) → row < count → image_at row donor ≡ image_at row prompt
+
+-- How many of the `common` first rows come before the first image that differs.
+abbrev pub matched : (donor prompt : List Mark) (common : ℕ) → ℕ
+matched [] [] common = common
+matched (one ∷ _) [] common = min one.start common
+matched [] (other ∷ _) common = min other.start common
+matched (one ∷ donor) (other ∷ prompt) common = cond (same_mark one other) (matched donor prompt common)
+    (min (min one.start other.start) common)
+
+-- ## Chunks with images
+
+abbrev pub overlapped : (low high : ℕ) → List Mark → Bool
+overlapped _ _ [] = false
+overlapped low high (mark ∷ rest) = (ltb mark.start high && ltb low (mark.start + mark.count)) || overlapped low high rest
+
+-- Chunk `number` has a row of an image, when nothing is reused.
+abbrev pub has_image : (chunk number : ℕ) → List Mark → Bool
+has_image chunk number marks = overlapped (number * chunk) (number * chunk + chunk) marks
+
+-- What `limit` says. There is only one such answer.
+pub record Limits (donor prompt : List Mark) (common chunk : ℕ) (kinds_matter : Bool) (it : Limit) : Type 0 where
+  pub nothing : it.reason ≡ Nothing → (it.rows ≡ common) × (matched donor prompt common ≡ common)
+  pub image : it.reason ≡ Image → (it.rows ≡ matched donor prompt common) × (it.rows < common)
+  -- The chunk after the limit has images on one side only, and begins before the first image that differs.
+  pub kind : it.reason ≡ Kind → (kinds_matter ≡ true) × (0 < chunk) × (it.rows % chunk ≡ 0) × (it.rows < matched donor prompt common)
+      × (has_image chunk (it.rows / chunk) donor ≢ has_image chunk (it.rows / chunk) prompt)
+  -- All chunks before it have images on both sides or on neither.
+  pub alike : kinds_matter ≡ true → 0 < chunk → (number : ℕ) → number * chunk < it.rows
+      → has_image chunk number donor ≡ has_image chunk number prompt
+
+-- All rows from `low` to before `high` are in chunks of one kind, when nothing is reused.
+abbrev pub Uniform : List Mark → (chunk low high : ℕ) → Type 0
+Uniform marks chunk low high =
+    (row : ℕ) → low ≤ row → row < high → has_image chunk (row / chunk) marks ≡ has_image chunk (low / chunk) marks
+
+abbrev pub runs_as : (reused : Bool) (chunk low high : ℕ) → List Mark → Bool
+runs_as reused chunk low high marks =
+    overlapped low high marks || (reused && ltb 1024 (high - low) && has_image chunk (low / chunk) marks)
+
+-- ## Going on from a checkpoint
+
+-- Where the chunk begins that has this row after a checkpoint.
+abbrev pub begins : (chunk hit first row : ℕ) → ℕ
+begins chunk hit first row = cond (ltb row (hit + first)) hit (hit + first + (row - (hit + first)) / chunk * chunk)
+
+-- All chunks run a full one's kernels, and each has rows of one kind.
+pub record Fine (engine : Engine) (marks : List Mark) (prompt hit first : ℕ) : Type 0 where
+  pub fits : (first ≤ engine.chunk) × (first ≤ prompt - hit)
+  pub first_long : IsLong engine first
+  pub last_long : first < prompt - hit → IsLong engine (last_rows engine.chunk (prompt - hit - first))
+  pub uniform : (row : ℕ) → hit ≤ row → row < prompt
+      → has_image engine.chunk (row / engine.chunk) marks
+        ≡ has_image engine.chunk (begins engine.chunk hit first row / engine.chunk) marks
+
+-- The entries before the checkpoint come from chunks with a full one's kernels, and so would all later ones.
+pub record Goes (engine : Engine) (marks : List Mark) (prompt hit same_class first : ℕ) : Type 0 where
+  pub chunk : 1024 < engine.chunk
+  pub known : hit ≤ same_class
+  pub cold_last : IsLong engine (last_rows engine.chunk prompt)
+  pub fine : Fine engine marks prompt hit first
+
+-- The ways to cut the rows after a checkpoint, by the rows of the first chunk: the rest, half of the rest with a whole
+-- chunk, and up to where a chunk ends when nothing is reused.
+abbrev pub splits : (chunk hit rows : ℕ) → List ℕ
+splits chunk hit rows = last_rows chunk rows
+    ∷ cond (ltb rows chunk) (last_rows chunk rows) (chunk + last_rows chunk rows - (chunk + last_rows chunk rows) / 2)
+    ∷ min rows (chunk - hit % chunk) ∷ []
+
+-- The first one of a list for which this holds, if there is one.
+abbrev pub FirstOf : (Holds : ℕ → Type 0) → List ℕ → Option ℕ → Type 0
+FirstOf _ [] found = found ≡ None
+FirstOf Holds (one ∷ rest) found = (Holds one → found ≡ Some one) × ((Holds one → ⊥) → FirstOf Holds rest found)
+
+-- What that is for: every row is computed by the kernels that compute it when nothing is reused, those for a full
+-- chunk, and in a chunk of the same kind.
+abbrev pub all_kinds : Engine → List Mark → (prompt hit first : ℕ) → Type 0
+all_kinds engine marks prompt hit first = (row : ℕ) → hit ≤ row → row < prompt
+    → let again = warm engine prompt hit (record { first = first; as_full = false }) row in
+      Full engine (cold engine prompt row) × Full engine again
+        × (runs_as true engine.chunk again.start (again.start + again.rows) marks ≡ has_image engine.chunk (row / engine.chunk) marks)

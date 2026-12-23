@@ -1,0 +1,32 @@
+-- The table in which a pair of tokens is looked up. Its lists have the merges of the same place, each with its rank.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub place : (left right size : ℕ) → ℕ
+place left right size = (left * 2654435761 + right) % size
+
+-- Those with the place `at`. The first of the list has the rank `rank`.
+abbrev pub entries : (at size rank : ℕ) → List Merge → List Entry
+entries at size rank [] = []
+entries at size rank (merge ∷ later) =
+    cond (eqb (place merge.left merge.right size) at)
+      (record { left = merge.left; right = merge.right; rank = rank; } ∷ entries at size (1 + rank) later)
+      (entries at size (1 + rank) later)
+
+-- The rank of the first entry for the pair.
+abbrev pub found : List Entry → (left right none : ℕ) → ℕ
+found [] left right none = none
+found (entry ∷ later) left right none =
+    cond (eqb left entry.left && eqb right entry.right) entry.rank (found later left right none)
+
+abbrev pub Tabled : (list : List Merge) (table : List (List Entry)) → Type 0
+Tabled list table =
+    (0 < length table) × (length list < 4294967295)
+    × ((at : ℕ) (some : List Entry) → get_elem? table at ≡ Some some → some ≡ entries at (length table) 0 list)

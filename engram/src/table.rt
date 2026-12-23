@@ -1,0 +1,134 @@
+//! Which rank has a row, and where it is in that rank's file.
+//!
+//! A table's rows are shared out in pieces. In files without a header each rank has one piece, a quarter of all rows
+//! (`src/engine/07_engram_store.cuh:292`). In those with one a piece is a head's rows, and each rank has six of them
+//! (`BalancedShardHeaderV2`). A rank's pieces follow each other in its file, 15 rows in each page.
+
+ghost { from Rattle.engram.specs.Table use Apart, Found, Laid, all, at, find, held, laid, least, quarters };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+/// Bytes of a row: 256 codes and 8 scales.
+pub const ROW: u64 = 264;
+pub const PAGE: u64 = 4096;
+/// Rows of a page. What is left of it is nothing.
+pub const IN_PAGE: u64 = 15;
+/// More rows than any table has.
+pub const MOST: u64 = 4_294_967_296;
+
+/// Rows that follow each other, and that one rank has.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub from: u64,
+    pub rows: u64,
+    pub owner: u32,
+    /// How many rows are before them in the owner's file.
+    pub before: u64,
+}
+
+/// A row of a rank's file.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub owner: u32,
+    pub local: u64,
+}
+
+/// How many rows a rank has.
+#[total]
+pub fn held(pieces: &[Piece], rank: u32) -> u64
+    requires few { all pieces.now ≤ 4294967296 }
+    ensures { result ≡ held rank pieces.now }
+    ensures few { result ≤ 4294967296 }
+{
+    let mut sum: u64 = 0;
+    for piece in pieces {
+        if piece.owner == rank {
+            sum += piece.rows;
+        }
+    }
+    sum
+}
+
+/// Lays pieces one after the other, given their owners and how many rows they have. `None` if these are too many.
+#[total]
+pub fn laid(owners: &[u32], rows: &[u64]) -> Option<Vec<Piece>>
+    requires each { length owners.now ≡ length rows.now }
+    ensures { result ≡ laid owners.now rows.now }
+    ensures fine { (found : _) → result ≡ Some found → Laid found × (all found ≤ 4294967296) }
+{
+    let mut found = Vec::new();
+    let mut from: u64 = 0;
+    let mut index: usize = 0;
+    while index < rows.len() {
+        if rows[index] > MOST - from {
+            return None;
+        }
+        let owner = owners[index];
+        let before = held(&found, owner);
+        found.push(Piece { from, rows: rows[index], owner, before });
+        from += rows[index];
+        index += 1;
+    }
+    Some(found)
+}
+
+/// The rows that the ranks have in files without a header: a quarter each, and the last rank has the rest.
+#[total]
+pub fn quarters(rows: u64) -> [u64; 4]
+    requires some { rows ≤ 4294967296 }
+    ensures { result ≡ quarters rows }
+{
+    let each = (rows + 3) / 4;
+    let first = least(rows, each);
+    let second = least(rows - first, each);
+    let third = least(rows - first - second, each);
+    [first, second, third, rows - first - second - third]
+}
+
+#[total]
+fn least(a: u64, b: u64) -> u64
+    ensures { result ≡ least a b }
+{
+    if a < b { a } else { b }
+}
+
+/// Who has a row, and which of its rows it is: `map_owned_packed4k_row`. `None` if the table has no such row.
+#[total]
+pub fn find(pieces: &[Piece], row: u64) -> Option<Place>
+    requires fine { Laid pieces.now × (all pieces.now ≤ 4294967296) }
+    ensures { result ≡ find pieces.now row }
+    ensures there { Found pieces.now row result }
+    ensures small { (place : _) → result ≡ Some place → place.local < 4294967296 }
+    ensures apart { Apart pieces.now row result }
+{
+    for piece in pieces {
+        if row < piece.from + piece.rows {
+            return Some(Place { owner: piece.owner, local: piece.before + (row - piece.from) });
+        }
+    }
+    None
+}
+
+/// Where a row starts in a file whose rows begin at `start`: `packed_row_file_offset`.
+///
+/// It lies in one page, and no other row has a byte of it.
+#[total]
+pub fn at(start: u64, local: u64) -> u64
+    requires fine { (start % 4096 ≡ 0) × (start ≤ 4096) × (local < 4294967296) }
+    ensures { result ≡ at start local }
+    ensures in_a_page { result % 4096 + 264 ≤ 4096 }
+    ensures apart { (other : ℕ) → other < local → at start other + 264 ≤ result }
+    ensures inside { (rows : ℕ) → local < rows → result + 264 ≤ start + (rows + 14) / 15 * 4096 }
+{
+    start + local / IN_PAGE * PAGE + local % IN_PAGE * ROW
+}
+
+/// How long a file has to be that has so many rows.
+#[total]
+pub fn size(start: u64, rows: u64) -> u64
+    requires fine { (start ≤ 4096) × (rows ≤ 4294967296) }
+    ensures { result ≡ start + (rows + 14) / 15 * 4096 }
+{
+    start + (rows + IN_PAGE - 1) / IN_PAGE * PAGE
+}

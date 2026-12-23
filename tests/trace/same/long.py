@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|16384|40000|sliced)'
+LONG = 'prefill_(9000|13001|16384|40000|sliced)'
 no = same.nothing
 NEVER = -1
 
@@ -82,9 +82,10 @@ def mixes(l):
 
 @same.launch('rt_mhc_post_update_skip_h4b_kernel')
 def update_twice(l):
-    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, _, stride = l.arguments
+    # The last one is for an output of the experts in bands, and here they have been put together.
+    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, stride = l.arguments
     m = int(rows)
-    assert width == '5120' and stride in ('0', rows)
+    assert (width, bands) == ('5120', '0') and stride in ('0', rows)
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
                             second_after, 4 * m, second_matrix, 16 * m, 640, m]
 
@@ -389,7 +390,8 @@ def down(l):
     pairs = pairs_of['pass']
     return 'down', [
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
-        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns, m * int(group),
+        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
+        m * int(group),
         own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
         u32s(q, split, a, b, NEVER), at(state, RESERVED), 3, which, 'ring_control', 4096, 0, 0, 0, 0, keep, 0,
         int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440,

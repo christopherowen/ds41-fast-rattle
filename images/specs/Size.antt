@@ -1,0 +1,70 @@
+-- How large an image is, by what its file says. After the end of the file there are only zeros, as in the original.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.images.types use size-Refusal as Refusal, Empty, Header,
+    TooLarge, TooLong, Unknown, size-Size as Size
+from RattleGenerated.Prelude use Err, Ok, Result, leb, not, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List
+
+abbrev pub byte : List ℕ → (at : ℕ) → ℕ
+byte file at = get_or file at 0
+
+abbrev pub two : List ℕ → (at : ℕ) → ℕ
+two file at = byte file at * 256 + byte file (at + 1)
+
+abbrev pub four : List ℕ → (at : ℕ) → ℕ
+four file at = two file at * 65536 + two file (at + 2)
+
+abbrev pub sized : (width height : ℕ) → Result Size Refusal
+sized width height = cond (eqb width 0 || eqb height 0) (Err Header)
+    (cond (leb width 16384 && leb height 16384 && leb (width * height) 32000000) (Ok (record { width = width; height = height })) (Err TooLarge))
+
+-- PNG. A chunk is its length, its name, that many bytes, and a checksum of four bytes.
+
+abbrev pub is_known : (depth color : ℕ) → std.Bool.Bool
+is_known depth color = (eqb depth 1 || eqb depth 2 || eqb depth 4 || eqb depth 8 || eqb depth 16 && not (eqb color 3))
+    && (eqb color 0 || eqb color 2 || eqb color 3 || eqb color 4 || eqb color 6)
+
+-- "IHDR" is 0x49484452. Packing and filter have to be 0, and interlacing is 0 or 1.
+abbrev pub png_at : List ℕ → (at : ℕ) → Result Size Refusal
+png_at file at = cond (eqb (four file at) 13 && eqb (four file (at + 4)) 1229472850
+      && is_known (byte file (at + 16)) (byte file (at + 17))
+      && eqb (byte file (at + 18)) 0 && eqb (byte file (at + 19)) 0 && leb (byte file (at + 20)) 1)
+    (sized (four file (at + 8)) (four file (at + 12))) (Err Header)
+
+-- "CgBI", 0x43674249, may be before it.
+abbrev pub png_from : (parts : ℕ) → List ℕ → (at : ℕ) → Result Size Refusal
+png_from zero _ _ = Err Header
+png_from (suc parts) file at = cond (eqb (four file (at + 4)) 1130840649) (png_from parts file (at + (four file at + 12))) (png_at file at)
+
+-- JPEG. A segment is 255, its kind, its length with the two bytes of that, and the rest.
+
+abbrev pub frame_at : List ℕ → (at : ℕ) → Result Size Refusal
+frame_at file at = cond (eqb (byte file (at + 2)) 8 && (eqb (byte file (at + 7)) 1 || eqb (byte file (at + 7)) 3)
+      && eqb (two file at) (8 + 3 * byte file (at + 7)))
+    (sized (two file (at + 5)) (two file (at + 3))) (Err Header)
+
+-- Tables of codes, of factors, and how often the data restart; and what programs note.
+abbrev pub is_segment : (kind : ℕ) → std.Bool.Bool
+is_segment kind = eqb kind 196 || eqb kind 219 || eqb kind 221 || (leb 224 kind && leb kind 239) || eqb kind 254
+
+abbrev pub jpeg_from : (parts : ℕ) → List ℕ → (at : ℕ) → Result Size Refusal
+jpeg_from zero _ _ = Err Header
+jpeg_from (suc parts) file at = cond (eqb (byte file at) 255)
+    (cond (leb 192 (byte file (at + 1)) && leb (byte file (at + 1)) 194) (frame_at file (at + 2))
+      (cond (eqb (byte file (at + 1)) 255) (jpeg_from parts file (at + 1))
+        (cond (is_segment (byte file (at + 1)) && leb 2 (two file (at + 2))) (jpeg_from parts file (at + (two file (at + 2) + 2)))
+          (Err Header))))
+    (Err Header)
+
+-- What a file is, by its first bytes, if a PNG has the size `png` and a JPEG the size `jpeg`.
+abbrev pub by_magic : List ℕ → (png jpeg : Result Size Refusal) → Result Size Refusal
+by_magic file png jpeg = cond (eqb (length file) 0) (Err Empty) (cond (ltb 18874368 (length file)) (Err TooLong)
+    (cond (eqb (four file 0) 2303741511 && eqb (four file 4) 218765834) png
+      (cond (eqb (two file 0) 65496 && eqb (byte file 2) 255) jpeg (Err Unknown))))
+
+abbrev pub size_of : List ℕ → Result Size Refusal
+size_of file = by_magic file (png_from 1000 file 8) (jpeg_from 1000 file 2)

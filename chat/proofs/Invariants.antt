@@ -1,0 +1,233 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.chat.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, pieces_fit, pieces_said, texts_said
+from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
+from Rattle.chat.specs.Order use
+    answers_keyed, blocks_of, by_place, fill, ids_at, images_of, in_order, kept, merged, order_of_images, others,
+    piece_images, pieces_of, pieces_of_block, place_of, with_place
+from Rattle.chat.specs.Parts use add, add_all, dsml, plain, says
+from Rattle.chat.specs.Prompt use any_tools, encoded, rest_encoded
+from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
+from Rattle.chat.specs.Turns use
+    all_blank, any_answers, any_starts, last_turn, only_reminders, reminders_from, user_starts
+from Rattle.chat.types use message-Piece as Piece
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.tokens.specs.Vocabulary use same
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, length
+from std.Bool use true, ◌&&◌
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## What the model said
+
+abbrev pub content-stands_at {𝓁} : given.content-stands_at-given {𝓁, _}
+content-stands_at = record {
+  loop-same = λ now.
+      starts_with now.start.now (drop now.at now.text.now)
+      ≡ starts_with (drop now.same now.start.now) (drop now.same (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.start - now.same;
+}
+
+abbrev pub content-grounding_at {𝓁} : given.content-grounding_at-given {𝓁, _}
+content-grounding_at = record {
+  loop-other = λ now.
+      token_at grounding (drop now.at now.text.now) ≡ token_at (drop now.other grounding) (drop now.at now.text.now);
+  loop-other-measure = λ now. 8 - now.other;
+}
+
+abbrev pub content-push_content {𝓁} : given.content-push_content-given {𝓁, _}
+content-push_content = record {
+  loop-at = λ now.
+      (now.start ≤ now.at) × (now.at ≤ length now.text.now)
+      × (add_all (add now.parts.old (plain (between now.text.now now.start now.at)))
+          (content_from 0 (drop now.at now.text.now))
+          ≡ add_all now.args.parts.old (content now.text.now));
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+-- ## Tools
+
+abbrev pub tools-push_calls {𝓁} : given.tools-push_calls-given {𝓁, _}
+tools-push_calls = record {
+  loop-call = λ now.
+      add_all now.parts.old (all_calls_said now.call-iterator ++ [ says "</", dsml, says " calls>" ])
+      ≡ add_all now.args.parts.old (calls_said now.calls.now);
+}
+
+abbrev pub tools-push_call {𝓁} : given.tools-push_call-given {𝓁, _}
+tools-push_call = record {
+  loop-param = λ now.
+      add_all now.parts.old (params_said now.param-iterator ++ [ says "</", dsml, says " invoke>\n" ])
+      ≡ add_all now.args.parts.old (call_said now.call.now);
+}
+
+-- ## Blocks
+
+abbrev pub blocks-push_texts {𝓁} : given.blocks-push_texts-given {𝓁, _}
+blocks-push_texts = record {
+  loop-block = λ now.
+      add_all now.parts.old (texts_said now.by_model now.first now.block-iterator)
+      ≡ add_all now.args.parts.old (texts_said now.by_model true now.blocks.now);
+}
+
+abbrev pub blocks-push_extras {𝓁} : given.blocks-push_extras-given {𝓁, _}
+blocks-push_extras = record {
+  loop-block = λ now.
+      add_all now.parts.old (extras_said now.block-iterator) ≡ add_all now.args.parts.old (extras_said now.blocks.now);
+}
+
+abbrev pub blocks-push_blocks {𝓁} : given.blocks-push_blocks-given {𝓁, _}
+blocks-push_blocks = record {
+  loop-block = λ now.
+      (add_all now.parts.old (blocks_said now.first now.block-iterator)
+          ≡ add_all now.args.parts.old (blocks_said true now.blocks.now))
+      × (now.fit && all_fit now.block-iterator ≡ all_fit now.blocks.now);
+}
+
+abbrev pub blocks-push_pieces {𝓁} : given.blocks-push_pieces-given {𝓁, _}
+blocks-push_pieces = record {
+  loop-piece = λ now.
+      (add_all now.parts.old (pieces_said now.first now.piece-iterator)
+          ≡ add_all now.args.parts.old (pieces_said true now.pieces.now))
+      × (now.fit && pieces_fit now.piece-iterator ≡ pieces_fit now.pieces.now);
+}
+
+-- ## Turns
+
+abbrev pub turns-stands_at {𝓁} : given.turns-stands_at-given {𝓁, _}
+turns-stands_at = record {
+  loop-same = λ now.
+      starts_with now.start.now (drop now.at now.text.now)
+      ≡ starts_with (drop now.same now.start.now) (drop now.same (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.start - now.same;
+}
+
+abbrev pub turns-only_reminders {𝓁} : given.turns-only_reminders-given {𝓁, _}
+turns-only_reminders = record {
+  loop-at = λ now.
+      (now.at ≤ length now.text.now)
+      × (reminders_from now.inside 0 (drop now.at now.text.now) ≡ only_reminders now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub turns-all_blank {𝓁} : given.turns-all_blank-given {𝓁, _}
+turns-all_blank = record { loop-c = λ now. all_blank now.c-iterator ≡ all_blank now.text.now; }
+
+abbrev pub turns-any_answers {𝓁} : given.turns-any_answers-given {𝓁, _}
+turns-any_answers = record { loop-block = λ now. any_answers now.block-iterator ≡ any_answers now.blocks.now; }
+
+abbrev pub turns-user_starts {𝓁} : given.turns-user_starts-given {𝓁, _}
+turns-user_starts = record {
+  loop-block = λ now. any_starts now.answered now.block-iterator ≡ user_starts now.blocks.now;
+}
+
+abbrev pub turns-last_turn {𝓁} : given.turns-last_turn-given {𝓁, _}
+turns-last_turn = record {
+  loop-at = λ now. last_turn now.at now.last (drop now.at now.messages.now) ≡ last_turn 0 None now.messages.now;
+  loop-at-measure = λ now. length now.messages - now.at;
+}
+
+-- ## The prompt
+
+abbrev pub prompt-any_tools {𝓁} : given.prompt-any_tools-given {𝓁, _}
+prompt-any_tools = record { loop-message = λ now. any_tools now.message-iterator ≡ any_tools now.messages.now; }
+
+abbrev pub prompt-made {𝓁} : given.prompt-made-given {𝓁, _}
+prompt-made = record {
+  loop-at = λ now.
+      (now.at ≤ length now.messages.now)
+      × (rest_encoded now.setting now.at now.asked now.goes_on now.parts (drop now.at now.messages.now)
+          ≡ encoded now.messages.now now.thinking now.effort)
+      × (now.setting.thinking ≡ now.thinking);
+  loop-at-measure = λ now. length now.messages - now.at;
+}
+
+abbrev pub prompt-same_text {𝓁} : given.prompt-same_text-given {𝓁, _}
+prompt-same_text = record {
+  loop-at = λ now.
+      (now.at ≤ length now.other.now) × (now.at ≤ length now.one.now)
+      × (same (drop now.at now.one.now) (drop now.at now.other.now) ≡ same now.one.now now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+-- ## Messages in order
+
+abbrev pub order-image_order {𝓁} : given.order-image_order-given {𝓁, _}
+order-image_order = record {
+  loop-message = λ now. now.out ++ order_of_images now.message-iterator ≡ order_of_images now.messages.now;
+  loop-block = λ now.
+      now.out ++ (images_of now.block-iterator ++ order_of_images now.message-iterator)
+      ≡ order_of_images now.messages.now;
+}
+
+abbrev pub order-push_piece_images {𝓁} : given.order-push_piece_images-given {𝓁, _}
+order-push_piece_images = record {
+  loop-piece = λ now. now.out.old ++ piece_images now.piece-iterator ≡ now.args.out.old ++ piece_images now.pieces.now;
+}
+
+abbrev pub order-merged {𝓁} : given.order-merged-given {𝓁, _}
+order-merged = record {
+  loop-message = λ now. merged now.out now.message-iterator ≡ merged [] now.args.messages;
+}
+
+abbrev pub order-push_all {𝓁} : given.order-push_all-given {𝓁, _}
+order-push_all = record {
+  loop-block = λ now. now.out.old ++ now.block-iterator ≡ now.args.out.old ++ now.args.blocks;
+}
+
+abbrev pub order-pieces_of {𝓁} : given.order-pieces_of-given {𝓁, _}
+order-pieces_of = record {
+  loop-block = λ now. now.out ++ pieces_of now.block-iterator ≡ pieces_of now.args.blocks;
+}
+
+abbrev pub order-push_pieces {𝓁} : given.order-push_pieces-given {𝓁, _}
+order-push_pieces = record {
+  loop-piece = λ now. now.out.old ++ (now.piece-iterator ++ [ Piece.Close ]) ≡ now.args.out.old
+      ++ pieces_of_block now.args.block;
+}
+
+abbrev pub order-in_order {𝓁} : given.order-in_order-given {𝓁, _}
+order-in_order = record {
+  loop-message = λ now.
+      (now.out ++ in_order (ids_at now.out now.calls) now.message-iterator ≡ in_order [] now.args.messages)
+      × ((at : ℕ) → now.calls ≡ Some at → at < length now.out);
+}
+
+abbrev pub order-in_call_order {𝓁} : given.order-in_call_order-given {𝓁, _}
+order-in_call_order = record {
+  loop-block = λ now.
+      (now.kept ++ kept now.block-iterator ≡ kept now.args.blocks)
+      × (now.answers ++ answers_keyed now.ids.now now.block-iterator ≡ answers_keyed now.ids.now now.args.blocks);
+}
+
+abbrev pub order-call_place {𝓁} : given.order-call_place-given {𝓁, _}
+order-call_place = record {
+  loop-at = λ now.
+      place_of now.at now.found (drop now.at now.ids.now) now.id.now ≡ place_of 0 0 now.ids.now now.id.now;
+  loop-at-measure = λ now. length now.ids - now.at;
+}
+
+abbrev pub order-by_place {𝓁} : given.order-by_place-given {𝓁, _}
+order-by_place = record {
+  loop-place = λ now.
+      (now.place ≤ now.count)
+      × (now.out ++ by_place now.place (now.count - now.place) now.left ≡ by_place 0 now.count now.args.answers);
+  loop-place-measure = λ now. now.count - now.place;
+  loop-answer = λ now. now.out ++ blocks_of now.answer-iterator ≡ by_place 0 now.count now.args.answers;
+}
+
+abbrev pub order-take_place {𝓁} : given.order-take_place-given {𝓁, _}
+order-take_place = record {
+  loop-answer = λ now.
+      (now.left ++ others now.place now.answer-iterator ≡ others now.place now.args.answers)
+      × (now.out.old ++ with_place now.place now.answer-iterator ≡ now.args.out.old
+          ++ with_place now.place now.args.answers);
+}
+
+abbrev pub order-fill {𝓁} : given.order-fill-given {𝓁, _}
+order-fill = record {
+  loop-block = λ now. now.out ++ fill now.block-iterator now.blocks ≡ fill now.args.kept now.args.blocks;
+}

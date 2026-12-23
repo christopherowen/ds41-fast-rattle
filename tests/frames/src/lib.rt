@@ -1,0 +1,82 @@
+//! Input and output in frames: the length in four bytes, the lowest first, and then the bytes.
+
+#![targets("x86_64-linux")]
+
+use std::io;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Input {
+    all: Vec<u8>,
+    at: usize,
+}
+
+impl Input {
+    /// All of the standard input, or nothing if it can't be read.
+    #[unconfined]
+    pub fn read() -> Option<Input> {
+        let (mut all, mut buffer) = (Vec::new(), [0; 65536]);
+        loop {
+            let Ok(count) = io::read(0, &mut buffer) else {
+                return None;
+            };
+            if count == 0 {
+                return Some(Input { all, at: 0 });
+            }
+            all.extend_from_copies(buffer.split_at(count).0);
+        }
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.at >= self.all.len()
+    }
+
+    fn byte(&mut self) -> usize
+        ensures { result < 256 }
+    {
+        if self.at >= self.all.len() {
+            return 0;
+        }
+        let byte = self.all[self.at];
+        self.at += 1;
+        byte as usize
+    }
+
+    pub fn number(&mut self) -> usize {
+        let (a, b, c, d) = (self.byte(), self.byte(), self.byte(), self.byte());
+        a + b * 256 + c * 65536 + d * 16777216
+    }
+
+    /// The next frame. A length that is too large takes what is left.
+    pub fn frame(&mut self) -> Vec<u8> {
+        let len = self.number();
+        let mut found = Vec::new();
+        while found.len() < len && self.at < self.all.len() {
+            found.push(self.all[self.at]);
+            self.at += 1;
+        }
+        found
+    }
+}
+
+pub fn put_number(output: &mut Vec<u8>, value: usize) {
+    output.extend_from_copies(&((value as u64 % 4294967296) as u32).to_le_bytes());
+}
+
+pub fn put_frame(output: &mut Vec<u8>, bytes: &[u8]) {
+    put_number(output, bytes.len());
+    output.extend_from_copies(bytes);
+}
+
+/// The program's exit code: 0 if all was written.
+#[unconfined]
+pub fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
