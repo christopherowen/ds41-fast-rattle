@@ -60,17 +60,17 @@ include/ds41_prefill_fused.cuh rt_prefill_p39e_router_packed_kernel todo 66 line
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_p21b_128t_kernel todo 515 lines
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_presplit_hc_fn_f32_p21b_kernel todo 26 lines
 include/ds41_prefill_opt.cuh rt_prefill_bf16_gemm_64x64_kernel ported narrow_bf16::narrow_bf16 <true, 0>, narrow_f32::narrow_f32 <false, 0>, narrow_chance::narrow_chance <false, 2>
-include/ds41_prefill_opt.cuh rt_prefill_csa2_write_compressed_pool_opt_kernel todo 200 lines
-include/ds41_prefill_opt.cuh rt_prefill_kv_win_ring_commit_contig_kernel todo 10 lines
+include/ds41_prefill_opt.cuh rt_prefill_csa2_write_compressed_pool_opt_kernel ported window::write_eight_entries
+include/ds41_prefill_opt.cuh rt_prefill_kv_win_ring_commit_contig_kernel ported window::keep_window
 include/ds41_prefill_opt.cuh rt_prefill_linear_mxfp8_64x128_k128_kernel ported dense_bf16::dense_bf16 <true, false>, dense_f32::dense_f32 <false, false>, dense_codes::dense_codes <true, true>
-include/ds41_prefill_opt.cuh rt_prefill_rope_tail64_bf16_kernel todo 19 lines
+include/ds41_prefill_opt.cuh rt_prefill_rope_tail64_bf16_kernel ported window::turn_heads
 include/ds41_prefill_opt.cuh rt_prefill_shared_w1w3_64x64_k128_kernel ported shared::shared_gate
 include/ds41_prefill_opt.cuh rt_prefill_swizzle_sfa_kernel ported scales::tile_scales
 include/ds41_prefill_opt.cuh rt_prefill_swizzle_sfb_blk32_kernel ported scales::tile_scales
-include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel todo 46 lines
+include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel ported window::unpack_all_ranks
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_csa2_flash_attn_opt_kernel todo 401 lines
-include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel todo 115 lines
-include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel todo 44 lines
+include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel ported window::norm_and_pack_row
+include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel ported window::unpack_other_ranks
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_a_quant_sp_a2a_kernel todo 333 lines
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_k128_kernel todo 228 lines
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_reg_kernel never (nothing calls its launcher)

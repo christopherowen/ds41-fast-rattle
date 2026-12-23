@@ -18,6 +18,7 @@ mod experts;
 mod prim;
 mod routes;
 mod state;
+mod window;
 
 /// The same number, about which Lean then knows nothing. It gives up on a check whose terms get too long, so an index
 /// that is checked and not proved goes through this.

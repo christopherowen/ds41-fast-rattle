@@ -547,4 +547,55 @@ copied('copied_ahead_128', 'rt_prefill_moe_w1w3_p16a_kernel<128, false>', 128, 8
 copied('copied_ahead_64', 'rt_prefill_moe_w1w3_p16a_kernel<64, false>', 64, 61440, [dict(sizes=(33, 5, 70), width=96)], ahead=True)
 
 
+# ---------------------------------------------------------------- window.rs
+@test('keep_window', cases=[dict(rows=5), dict(rows=140)])
+def _(rng, rows, layer=1, layers=3):
+    b = dict(rows=quads(rng, (rows, 64)), slots=np.full(rows, 2, np.int32), positions=i32(*range(1000, 1000 + rows)), ring=quads(rng, (3 * layers * 128, 64))); b['slots'][-3:] = 0
+    return b, Call('rt_prefill_kv_win_ring_commit_contig_kernel', (1, 128), 64, ['rows', 'slots', 'positions', 'ring', rows, layer, layers]), \
+        Call('keep_window', 128, 64, [Slice('rows'), Slice('slots'), Slice('positions'), *quarters(b, 'ring'), rows, layer, layers])
+
+
+@test('turn_heads', cases=[dict(rows=13, heads=3, dim=512), dict(rows=8, heads=5, dim=128)])
+def _(rng, rows, heads, dim):
+    b = dict(x=bf16(rng, (rows, heads, dim)), positions=rng.integers(0, 1 << 20, rows, np.int32), speeds=speeds()); b['positions'][0] = 0; n = blocks(rows, 8)
+    return b, Call('rt_prefill_rope_tail64_bf16_kernel', n, (32, 8), ['x', 'positions', 'speeds', rows, heads, dim, 0]), Call('turn_heads', n, (32, 8), [rows_of('x', b, 4), Slice('positions'), Slice('speeds'), rows, heads, dim])
+
+
+@test('norm_and_pack_row', cases=[dict(wide=0), dict(wide=1)])
+def _(rng, wide, rows=5):
+    b = dict(x=bf16(rng, (rows, 512)), **norms(rng, 512, wide), positions=rng.integers(0, 1 << 20, rows, np.int32), speeds=speeds(), codes=fp8(rng, (rows, 1280)), scales=scales(rng, (rows, 40)), packed=quads(rng, (rows, 116)))
+    b['x'][1] = 0; b['x'][2, :64] = bf16(rng, 64, -40, -30); b['x'][3, 40] = 0x7F80; b['positions'][0] = 0
+    return b, Call('rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel', rows + 1, 256, ['x', 'weights', KIND[wide], 'positions', 'speeds', 'codes', 'scales', 'packed', rows, 1e-6]), \
+        Call('norm_and_pack_row', rows + 1, 256, [*quarters(b, 'x'), *either(wide), Slice('positions'), Slice('speeds'), *quarters(b, 'codes'), rows_of('scales', b, 8), *quarters(b, 'packed'), rows, 1e-6])
+
+
+def from_ranks(rng, share, rows):
+    its = np.concatenate([fp8(rng, (4 * share, 1280)), scales(rng, (4 * share, 64)), fp8(rng, (4 * share, 512))], 1); its[0, 1328:1331] = 0, 255, 254
+    return dict(packed=its, codes=junk(rng, (rows, 1280), np.uint8), scales=junk(rng, (rows, 40), np.uint8), window=junk(rng, (rows, 512), np.uint16))
+def of_ranks(b): return [*quarters(b, 'packed', 'codes'), rows_of('scales', b, 8), rows_of('window', b, 8)]
+
+
+@test('unpack_other_ranks', cases=[dict(rank=2, rows=19), dict(rank=0, rows=11)])
+def _(rng, rank, rows, share=5):
+    b = from_ranks(rng, share, rows)
+    return b, Call('rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel', rows, 128, [*b, rows, share, rank]), Call('unpack_other_ranks', rows, 128, [*of_ranks(b), rows, share, rank])
+
+
+@test('unpack_all_ranks', cases=[dict(first=2, rows=19, skipped=0), dict(first=1, rows=14, skipped=6)])
+def _(rng, first, rows, skipped, share=5):
+    b = from_ranks(rng, share, rows)
+    return b, Call('rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel', rows, 128, [*b, first, rows, skipped, share]), Call('unpack_all_ranks', rows, 128, [*of_ranks(b), first, rows, skipped, share])
+
+
+@test('write_eight_entries', cases=[dict(ratio=2, wide=0, at=60), dict(ratio=1, wide=1, at=121, both=False), dict(ratio=2, wide=0, at=117, lost=True)], flips=12)
+def _(rng, ratio, wide, at, both=True, lost=False, n=21, pages=9):
+    b = dict(latent=bf16(rng, (n, 512), -4, 3), matrix=bf16(rng, (128, 512), -8, 0), **norms(rng, 128, wide), slots=np.full(n, 1, np.int32), positions=i32(*range(at, at + n)), pages=rng.permutation(2 * 4 * 5)[:].reshape(2, 4, 5).astype(np.int32) % pages, speeds=speeds(),
+             entries_bf16=junk(rng, (pages, 64, 512), np.uint16), entries=junk(rng, (pages, 64, 288), np.uint8), keys_bf16=junk(rng, (pages, 64, 128), np.uint16), keys=junk(rng, (pages, 4352), np.uint8))
+    b['latent'][1, 32:64] = 0; b['latent'][3, 5] = 0x8000; b['pages'][1, 2] = 7, 3, 5, 1, 0
+    if lost: b['pages'][1, 2, 0] = -1
+    some = lambda name: (name if both else None, Slice(name, b[name].size if both else 0)); e, k = some('entries_bf16'), some('keys_bf16'); blocks_ = blocks((n + (at & 1)) // 2 if ratio == 2 else n, 8)
+    return b, Call('rt_prefill_csa2_write_compressed_pool_opt_kernel<ds41::runtime::PrefillIndexWriter>', blocks_, 128, ['latent', 'matrix', 'weights', KIND[wide], 'slots', 'positions', 'pages', 'speeds', e[0], 'entries', k[0], 'keys', n, 2, ratio, 5, 1e-6]), \
+        Call('write_eight_entries', blocks_, 128, [*quarters(b, 'latent', 'matrix'), *either(wide), *[Slice(it) for it in ('slots', 'positions', 'pages', 'speeds')], e[1], Slice('entries', b['entries'].size), k[1], Slice('keys', b['keys'].size), n, 2, ratio, 5, 1e-6])
+
+
 if __name__ == '__main__': main('prefill')
