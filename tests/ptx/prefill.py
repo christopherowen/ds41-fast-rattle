@@ -580,7 +580,7 @@ def _(rng, sizes, parts, m=150, blocks=2, width=576, columns=576):
     for w in ('w1', 'w3'): it.maps(w, width, HIDDEN, (32, 96), 32); it.scales(w, width, HIDDEN)
     for w in ('w1', 'w3'):
         at, of = f'{w}_at', f'{w}_of'; it.b |= {at: np.zeros(384, np.uint64), of: np.zeros((384, 2), np.uint64)}; links |= {at: {}, of: {}}
-        for k, e in enumerate(it.ids): it.b[of][e, 1] = width * HIDDEN // 2; links[at][8 * e] = links[of][16 * e] = (w, k % len(it.kinds) * width * HIDDEN // 2)
+        for k, e in enumerate(it.ids): it.b[of][e, 1] = width * HIDDEN // 32; links[at][8 * e] = links[of][16 * e] = (w, k % len(it.kinds) * width * HIDDEN // 2)
     tasks = tasks_96(sizes, columns, 96, 1); n = len(tasks) - 2; size = 94720
     b = x | it.b | dict(codes=junk(rng, (it.pairs, width), np.uint8), scales=junk(rng, (it.pairs, width // 32), np.uint8), tasks=tasks, count=np.array([n], np.uint32), next=np.zeros(1, np.uint32))
     return b, Call('rt_prefill_moe_w1w3_pipe_kernel', blocks, 512, ['w1_map', 'w3_map', all_four, 'rows', 'shares', 'starts', 'active', 'w1_at', 'w3_at', 'w1s_at', 'w1o_at', 'w3s_at', 'w3o_at', 'codes', 'scales', 'tasks', 'count', 'next'], size), \

@@ -34,6 +34,7 @@ Kernels that nothing launches have [a list of their own](#kernels-that-nothing-l
 | 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up |
 | 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring |
 | 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time |
+| 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank |
 
 ## 1. Some long continuations are refused
 
@@ -246,6 +247,13 @@ the call that is meant to cancel it.
 A fix: test for the kernel's version or `IORING_ASYNC_CANCEL_ALL`, which is a macro, and take back what the kernel hasn't taken first.
 `mover-disk` does that.
 
+## 23. A bad score in an image leaves old values
+
+`flash_attn_noncausal_d64_kernel` (`vision/ds41_vision_kernels.cu:452`) writes a row of its result only if the sum of the
+weights is above zero. If a score is infinite or no number, the sum isn't a number, and the row keeps what an earlier layer
+left in the buffer. Then the image goes on with numbers that look fine. The kernel for images on several ranks had the same
+fault: it writes zeros there now, and a comment says why (`:526`). The fix is the same.
+
 ## Kernels that nothing launches
 
 This is dead code and no bug: it makes no output wrong. 115 of the kernels, with about 9,500 lines, are never launched
@@ -256,6 +264,11 @@ How we know: in the object files there is no way from the library's functions to
 either no launch of them exists, or only in functions that nobody calls. For `ds41_ring_wait_and_reduce4_f32_kernel`,
 `ds41_ring_wait_and_unpack_bf16ag_kernel` and `ds41_ring_wait_and_unpack_allgather_bf16_kernel` it is another branch of an `#if`:
 `DS41_RING_HAS_1THREAD_WAIT` is always defined (`include/ds41_gpu_direct_ring.hpp:33`).
+
+Two more are launched in the source, but nothing can get there. `rt_mhc_project_and_pre_mix_fused_f32_kernel`
+(`src/runtime/05_embed_mhc.cuh:1147`) and `rt_mhc_post_update_next_fused_f32_kernel` (`:906`) only run if a layer has weights that
+weren't split. With `DS41_MHC_ONTHEFLY_FP32=0` the start splits the weights of all layers, or it fails
+(`src/runtime/22_init_lifecycle.cuh:1565`), and with the default they aren't used. They stay out too.
 
 Kernels that only run with a switch that is off by default aren't here.
 
