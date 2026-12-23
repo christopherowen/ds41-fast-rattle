@@ -1,14 +1,14 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_causal_refiner.cuh k_bf16_in_k5120_gemv todo 134 lines
-include/ds41_causal_refiner.cuh k_bf16_in_k5120_gemv_m1 todo 69 lines
-include/ds41_causal_refiner.cuh k_ff_down_res todo 49 lines
-include/ds41_causal_refiner.cuh k_gru_n_update todo 60 lines
-include/ds41_causal_refiner.cuh k_gru_zr todo 76 lines
-include/ds41_causal_refiner.cuh k_input_fuse todo 156 lines
-include/ds41_causal_refiner.cuh k_quant_row_sym_int8_bf16 todo 28 lines
-include/ds41_causal_refiner.cuh k_quant_row_sym_int8_f32 todo 28 lines
-include/ds41_causal_refiner.cuh k_swiglu_gate_up todo 47 lines
-include/ds41_causal_refiner.cuh k_w_out_bs_conf todo 86 lines
+include/ds41_causal_refiner.cuh k_bf16_in_k5120_gemv ported refiner::project4, 5 and 8, also _bf16
+include/ds41_causal_refiner.cuh k_bf16_in_k5120_gemv_m1 ported refiner::project1, also _bf16
+include/ds41_causal_refiner.cuh k_ff_down_res ported refiner::narrow1, 4 and 8, also _bf16
+include/ds41_causal_refiner.cuh k_gru_n_update ported refiner::update1, 4 and 8, also _bf16
+include/ds41_causal_refiner.cuh k_gru_zr ported refiner::gate1, 4 and 8, also _bf16
+include/ds41_causal_refiner.cuh k_input_fuse ported refiner::fuse1, 4 and 8, also _bf16
+include/ds41_causal_refiner.cuh k_quant_row_sym_int8_bf16 ported refiner::shorten_rows
+include/ds41_causal_refiner.cuh k_quant_row_sym_int8_f32 ported refiner::shorten_rows_f32
+include/ds41_causal_refiner.cuh k_swiglu_gate_up ported refiner::widen1, 4 and 8, also _bf16
+include/ds41_causal_refiner.cuh k_w_out_bs_conf ported refiner::query1, 4 and 8, also _bf16
 include/ds41_dspark_b2_adapter.hpp project todo 14 lines
 include/ds41_dspark_diet_cuda.cuh dspark_quant_fp8_to_mxfp4_kernel ported weights::shorten_bytes off DS41_DSPARK_DENSE_FP4
 include/ds41_dspark_diet_cuda.cuh dspark_quant_mk_head_bf16_to_i8_kernel ported weights::shorten_head

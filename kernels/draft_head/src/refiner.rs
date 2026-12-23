@@ -129,15 +129,15 @@ fn dot_512<const M: usize, const INT8: bool>(
     sums
 }
 
-/// `old + total * scale`, rounded once, but twice for the last draft of a tile. nvcc has it so for int8, and ptxas keeps
-/// it: the product of the last draft is in the block before the one with the sum.
+/// `old + total * scale`, rounded once, but twice for the last draft of a tile: nvcc has it so for int8, and ptxas
+/// leaves that product apart. `mul.rn` keeps LLVM and ptxas from fusing it here.
 macro_rules! add_scaled {
     ($int8:literal, $last:expr, $old:expr, $total:expr, $scale:expr) => {{
         let (total, scale) = ($total, $scale);
         if !$int8 {
             $old + total
         } else if $last {
-            $old + total * scale
+            $old + float::mul_rn_f32(total, scale)
         } else {
             total.mul_add(scale, $old)
         }

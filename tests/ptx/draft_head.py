@@ -483,9 +483,10 @@ for int8 in (True, False):
             return b, Call(f'k_bf16_in_k5120_gemv<{flag(int8)}, {m}, {flag(named)}>', (2, 2), 256, ['table', 'named' if named else None, tokens, 'w', scales_of(b, 'scales'), 'out', n, rows]), Call(f'project{m}{after}', (2, 2), 256, [Slice(k) for k in b] + [n, rows])
 
     for m in (1, 4, 8):
+        apart = lambda n, m=m, int8=int8: f'ptxas 13.5.79 leaves the products of the last draft of a tile apart: {n} mul.f32 give {n} FMUL' if int8 else None
         kind = f'<{flag(int8)}, {m}>'; drafts = m if m == 1 else m + m // 2; grid = lambda blocks, m=m: (blocks, 1 if m == 1 else 2)
 
-        @test(f'fuse{m}{after}', cases=[dict(), dict(depth=0, token=99)], flips=12)
+        @test(f'fuse{m}{after}', cases=[dict(), dict(depth=0, token=99)], flips=12, fused=apart(2 + m))
         def _(rng, depth=2, token=3, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'fuse{m}{after}', tokens=40):
             by_token, token_scales = weights(rng, int8, 512, 320); by_word, word_scales = weights(rng, int8, 512, 256); its = rng.integers(0, tokens, drafts).astype(np.int32); its[-1] = token
             if drafts > 2: its[1] = -1
@@ -507,7 +508,7 @@ for int8 in (True, False):
             gate, gate_scales = weights(rng, int8, 1024, 512); up, up_scales = weights(rng, int8, 1024, 512); b = dict(it=state(rng, (drafts, 512)), norm=state(rng, 512), gate=gate, gate_scales=gate_scales, up=up, up_scales=up_scales, out=junk(rng, (drafts, 1024), np.float32))
             return b, Call('k_swiglu_gate_up' + kind, grid(129), 256, ['it', 'norm', 'gate', scales_of(b, 'gate_scales'), 'up', scales_of(b, 'up_scales'), 'out', drafts]), Call(name, grid(129), 256, [Slice(k) for k in b] + [drafts])
 
-        @test(f'narrow{m}{after}', flips=12)
+        @test(f'narrow{m}{after}', flips=12, fused=apart(1))
         def _(rng, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'narrow{m}{after}'):
             w, s = weights(rng, int8, 512, 1024); b = dict(it=state(rng, (drafts, 1024)), w=w, scales=s, out=state(rng, (drafts, 512)))
             return b, Call('k_ff_down_res' + kind, grid(65), 256, ['it', 'w', scales_of(b, 'scales'), 'out', drafts]), Call(name, grid(65), 256, [Slice(k) for k in b] + [drafts])
