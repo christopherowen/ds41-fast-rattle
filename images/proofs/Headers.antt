@@ -39,4 +39,3 @@ png-past (suc left) file at past = grind only (png_at-past file at past, byte-pa
 pub jpeg-past : (left : ℕ) (file : List ℕ) (at : ℕ) → length file ≤ at → jpeg_from left file at ≡ Err Header
 jpeg-past zero _ _ _ = refl
 jpeg-past (suc left) file at past = grind (byte-past file at past)
-
