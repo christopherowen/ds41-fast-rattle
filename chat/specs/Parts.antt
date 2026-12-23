@@ -1,0 +1,83 @@
+-- A prompt as a list of parts.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.tokens.types use prompt-Part as Part
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Texts
+
+abbrev pub characters : String → List ℕ
+characters Prim.Native.String.[] = []
+characters (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ characters rest
+
+-- The bytes of a text.
+abbrev pub utf8 : String → List ℕ
+utf8 text = encode_all (characters text)
+
+-- The lines of a text, or pieces of them.
+abbrev pub all_of : List String → List ℕ
+all_of [] = []
+all_of (text ∷ later) = utf8 text ++ all_of later
+
+-- ## Parts
+
+abbrev pub plain : List ℕ → Part
+plain text = record { special = false; text = text; }
+
+-- A special token.
+abbrev pub special : List ℕ → Part
+special text = record { special = true; text = text; }
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub add_some : List Part → Part → List Part
+add_some [] part = [ part ]
+add_some (last ∷ []) part =
+    cond (last.special || part.special) (last ∷ [ part ]) [ plain (last.text ++ part.text) ]
+add_some (one ∷ next ∷ later) part = one ∷ add_some (next ∷ later) part
+
+-- With one more part at the end. A text goes to the text before it, and an empty part is none.
+abbrev pub add : List Part → Part → List Part
+add parts part = cond (is_empty part.text) parts (add_some parts part)
+
+abbrev pub add_all : List Part → (more : List Part) → List Part
+add_all parts [] = parts
+add_all parts (part ∷ later) = add_all (add parts part) later
+
+-- ## The special tokens of the format
+
+abbrev pub start : Part
+start = special (utf8 "<｜begin▁of▁sentence｜>")
+
+abbrev pub end : Part
+end = special (utf8 "<｜end▁of▁sentence｜>")
+
+abbrev pub system : Part
+system = special (utf8 "<｜System｜>")
+
+abbrev pub user : Part
+user = special (utf8 "<｜User｜>")
+
+abbrev pub assistant : Part
+assistant = special (utf8 "<｜Assistant｜>")
+
+abbrev pub reminder : Part
+reminder = special (utf8 "<｜latest_reminder｜>")
+
+abbrev pub think : Part
+think = special (utf8 "<think>")
+
+abbrev pub think_end : Part
+think_end = special (utf8 "</think>")
+
+abbrev pub image : Part
+image = special (utf8 "<｜deepseek_image｜>")
+
+abbrev pub dsml : Part
+dsml = special (utf8 "｜DSML｜")

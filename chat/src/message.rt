@@ -1,0 +1,92 @@
+//! What a conversation has. Texts are UTF-8.
+
+use std::vec::Vec;
+
+/// `ChatMessage::role`
+#[derive(Drop)]
+pub enum Role {
+    System,
+    Developer,
+    User,
+    Assistant,
+    Tool,
+    Reminder,
+    /// The format has no such role.
+    Other(Vec<u8>),
+}
+
+/// `ChatMessage::task`
+#[derive(Drop)]
+pub enum Task {
+    Action,
+    Query,
+    Authority,
+    Domain,
+    Title,
+    ReadUrl,
+    /// The format has no such task.
+    Other(Vec<u8>),
+}
+
+/// `ContentBlock`
+#[derive(Drop)]
+pub enum Block {
+    Text(Vec<u8>),
+    Tools { schemas: Vec<u8>, instruction: Vec<u8> },
+    /// The format that an answer must have.
+    Format(Vec<u8>),
+    /// A number of one of the request's images.
+    Image(usize),
+    /// What a tool answered to the call with this ID.
+    Answer { id: Vec<u8>, pieces: Vec<Piece> },
+    /// A kind of block that the format doesn't have, by its name.
+    Other(Vec<u8>),
+}
+
+/// A piece of a tool's answer. An answer within the answer stands between `Open` and `Close`, so a list of pieces says
+/// what `ContentBlock::ToolResult` says with blocks in blocks.
+#[derive(Drop)]
+pub enum Piece {
+    Text(Vec<u8>),
+    Image(usize),
+    Other(Vec<u8>),
+    Open,
+    Close,
+    /// `Tools` or a `Format`, which only a system message may have.
+    Misplaced,
+}
+
+/// `ToolCall`
+#[derive(Drop)]
+pub struct Call {
+    pub name: Vec<u8>,
+    pub params: Vec<Param>,
+}
+
+/// `ToolParam`
+#[derive(Drop)]
+pub struct Param {
+    pub name: Vec<u8>,
+    /// Otherwise the value is JSON.
+    pub is_text: bool,
+    pub value: Vec<u8>,
+}
+
+/// `ChatMessage`
+#[derive(Drop)]
+pub struct Message {
+    pub role: Role,
+    pub blocks: Vec<Block>,
+    /// Empty if there is none.
+    pub reasoning: Vec<u8>,
+    pub calls: Vec<Call>,
+    /// The IDs of `calls`. An empty one means that there was none.
+    pub ids: Vec<Vec<u8>>,
+    /// The ID of the call that this message answers, in the role `Tool`.
+    pub answers: Vec<u8>,
+    /// Whether the message brought tools.
+    pub has_tools: bool,
+    pub task: Option<Task>,
+    /// The model goes on with this message of its own.
+    pub open: bool,
+}

@@ -1,0 +1,67 @@
+//! Making the parts of a prompt.
+
+ghost { from Rattle.chat.specs.Parts use add, add_some, plain, special };
+
+use std::vec::Vec;
+use tokens::prompt::Part;
+
+pub(crate) const START: &str = "<｜begin▁of▁sentence｜>";
+pub(crate) const END: &str = "<｜end▁of▁sentence｜>";
+pub(crate) const SYSTEM: &str = "<｜System｜>";
+pub(crate) const USER: &str = "<｜User｜>";
+pub(crate) const ASSISTANT: &str = "<｜Assistant｜>";
+pub(crate) const REMINDER: &str = "<｜latest_reminder｜>";
+pub(crate) const THINK: &str = "<think>";
+pub(crate) const THINK_END: &str = "</think>";
+pub(crate) const IMAGE: &str = "<｜deepseek_image｜>";
+pub(crate) const DSML: &str = "｜DSML｜";
+
+/// Adds a part at the end. Texts side by side are one text, as `EncodedPrompt::segments` has them, so that the tokens don't
+/// depend on how a text came together.
+#[total]
+fn push(parts: &mut Vec<Part>, is_special: bool, text: &[u8])
+    ensures { parts.new ≡ add parts.old (record { special = is_special; text = text.now; }) }
+{
+    if text.len() == 0 {
+        return;
+    }
+    let mut last = match parts.pop() {
+        Some(last) => last,
+        None => {
+            parts.push(Part { special: is_special, text: copy(text) });
+            return;
+        }
+    };
+    if last.special || is_special {
+        parts.push(last);
+        parts.push(Part { special: is_special, text: copy(text) });
+        return;
+    }
+    last.text.extend_from_copies(text);
+    parts.push(last);
+}
+
+#[total]
+fn copy(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(text);
+    out
+}
+
+/// `push_literal`
+#[total]
+pub(crate) fn say(parts: &mut Vec<Part>, text: &[u8])
+    ensures { parts.new ≡ add parts.old (plain text.now) }
+{
+    push(parts, false, text);
+}
+
+/// `push_special`
+#[total]
+pub(crate) fn mark(parts: &mut Vec<Part>, text: &str)
+    ensures { parts.new ≡ add parts.old (special text.now) }
+{
+    push(parts, true, text.as_bytes());
+}
