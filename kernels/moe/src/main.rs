@@ -2,10 +2,19 @@
 //!
 //! This program only builds the kernels. `tests/ptx/moe.py` compares them with those of ds41-fast.
 
+mod beside;
 mod coded;
 mod experts;
 mod linear;
 mod router;
+// The ring's own view of its control block and state.
+#[allow(dead_code)]
+#[path = "../../ring/src/state.rs"]
+mod ring;
+#[allow(dead_code, unused_macros)]
+#[path = "../../ring/src/span.rs"]
+mod span;
 mod tools;
+mod wire;
 
 fn main() {}

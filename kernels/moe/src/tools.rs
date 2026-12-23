@@ -1,5 +1,6 @@
 //! Instructions that cuda_device lacks, and loops that must not stay loops.
 
+use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::prmt::prmt;
 use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
 use cuda_device::{convert, ptx_asm};
@@ -271,5 +272,15 @@ pub fn wait_for_kernel(early: bool) {
 pub fn start_next_kernel(early: bool) {
     if early {
         unsafe { ptx_asm!("griddepcontrol.launch_dependents;", clobber("memory")) };
+    }
+}
+
+/// Adds one to a counter that other blocks read, once all that this thread knows of is visible to them. It doesn't wait
+/// for that itself.
+#[inline(always)]
+pub fn count_later(it: &DeviceAtomicU32) {
+    unsafe {
+        ptx_asm!("red.async.release.gpu.global.add.u32 [%0], %1;", in("l") it as *const DeviceAtomicU32 as u64,
+            in("r") 1u32, clobber("memory"));
     }
 }

@@ -1,6 +1,9 @@
 """The dense layers and the MoE, kernels/moe."""
 from inputs import *
-from ptx import At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ring import OPS, Ring
+
+TESTS.clear()  # Those of the ring run with their own crate.
 
 
 DTYPE = dict(F32=0, BF16=1)
@@ -250,38 +253,56 @@ class Experts:
         return [n + '_at' for n in names], [Slice(n + '_of', 384) for n in names]
 
 
-def up(rust, cpp, cases, words=1, **how):
+class Sink:
+    """Where the sums go: nowhere else (0), or into the ring's send buffer in one piece (1) or in two waves (2)."""
+    def __init__(self, rng, mode, m, width, split=64, status=1, **how):
+        self.mode = mode; self.b, self.links = {}, {}
+        if not mode: self.cpp, self.rust = Struct('QQQIIiiI4x', None, None, None, 0, 0, m, 0, 0), [*EMPTY * 4, 0, 0, m, 0]; return
+        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if mode == 2 else 0), receive=64, aux=64, **how); self.b = r.buffers(waves=np.zeros(32, np.uint32)); self.links = dict(state=r.links); op, flags = OPS['sum'], 5
+        if mode == 2: r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32)
+        self.cpp = Struct('QQQIIiiI4x', 'control', 'state', 'waves', op, flags, m, split if mode == 2 else 0, mode); self.rust = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab'), op, flags, m, split if mode == 2 else 0]
+
+
+def up(rust, cpp, cases, early=False, **how):
+    """The first layers: `cpp` has the kernel's name for a mode, and with PDL. With `early` it runs together with the last layer."""
     @test(rust, cases=cases, **{'seeds': 1, 'flips': 16} | how)
-    def _(rng, m, grid=5, early=False, inner=96, **more):
-        it = Experts(rng, m, inner, HIDDEN, **more); pairs = 6 * m; b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32)))
-        it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); b |= it.b
-        b |= dict(codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8), state=np.zeros(784, np.uint32)); theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3')
-        return b, Call(cpp(early), grid, 128, ['x', 'xs', 'rows', 'shares', 'starts', 'active', *theirs, 'codes', 'scales', HIDDEN, inner, 'count', 'state', bytes(48)]), \
-            port(b, rust, grid, 128, [Slice('x'), Slice('xs'), Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *mine, Slice('codes'), Slice('scales'), inner, Slice('count'), Slice('state'), early], x=16, xs=16), (), it.links
+    def _(rng, m, grid=5, pdl=False, inner=96, mode=0, sink={}, **more):
+        it = Experts(rng, m, inner, HIDDEN, **more); pairs = 6 * m; b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32))); to = Sink(rng, mode, m, 64, **sink)
+        it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); b |= it.b | to.b
+        b |= dict(codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8), counts=np.zeros(784, np.uint32)); theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3')
+        return b, Call(cpp(mode, pdl), grid, 128, ['x', 'xs', 'rows', 'shares', 'starts', 'active', *theirs, 'codes', 'scales', HIDDEN, inner, 'count', 'counts', to.cpp]), \
+            port(b, rust, grid, 128, [Slice('x'), Slice('xs'), Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *mine, Slice('codes'), Slice('scales'), inner, Slice('count'), Slice('counts'), *([] if early else [pdl]), mode, *to.rust], x=16, xs=16), (), it.links | to.links
 
 
-# Eight rows or fewer, more than 16 for an expert, and experts of all sizes.
-up('up_16', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, false, false>", [dict(m=19), dict(m=3, early=True)])
-up('up_full', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<true, {'true' if early else 'false'}, 0, false, false>", [dict(m=19), dict(m=3, early=True)])
-up('up_8', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, true, false>", [dict(m=8, pool=38), dict(m=3, early=True)])
-up('up_mixed', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, false, true>", [dict(m=19), dict(m=3, early=True)])
+def flag(it): return 'true' if it else 'false'
+
+
+# Eight rows or fewer, more than 16 for an expert, and experts of all sizes. The ring has a free buffer, none, or has failed.
+RINGS = [dict(m=2, mode=1), dict(m=2, mode=2, pdl=True), dict(m=1, mode=1, sink=dict(fault=2)), dict(m=1, mode=2, sink=dict(fault=2)), dict(m=1, mode=1, sink=dict(failed=1)), dict(m=1, mode=2, sink=dict(failed=1))]
+for name, shape, few in ('up_16', '{}, false, false', 19), ('up_full', '{}, false, false', 19), ('up_8', '{}, true, false', 8), ('up_mixed', '{}, false, true', 19):
+    up(name, lambda mode, pdl, name=name, shape=shape: f"rt_moe_decode_w1w3_lpt_kernel<{flag(name == 'up_full')}, {flag(pdl)}, {shape.format(mode)}>", [dict(m=few, **dict(pool=38) if few == 8 else {}), dict(m=3, pdl=True)] + [it for it in RINGS if few > 8 or it['mode'] == 1])
+for name, general in ('up_early_8', False), ('up_early', True):
+    up(name, lambda mode, pdl, general=general: f'rt_moe_decode_w1w3_lpt_redasync_kernel<{mode}, {flag(general)}>', [dict(m=19 if general else 8, **{} if general else dict(pool=38)), dict(m=3)] + [it | dict(pdl=False) for it in RINGS], early=True)
 
 
 COUNTED = 'who reads what other blocks wrote for a row has first counted it in `arrived`, with acquire and release: all six pairs, or in turns the one before'
 
 
-def down(rust, cpp, cases, inner=576, **how):
+def down(rust, cpp, cases, inner=576, mode=0, early=False, **how):
+    """The last layer. With `early` the first ones run at the same time, and `late` experts never get done."""
     @test(rust, cases=cases, **{'seeds': 1, 'flips': 16, 'handover': COUNTED} | how)
-    def _(rng, m, grid=5, width=128, described=False, shared=True, **more):
-        it = Experts(rng, m, inner, width, **more); pairs = 6 * m; b = it.b | dict(codes=fp8(rng, (pairs, inner)), scales=scales(rng, (pairs, inner // 32)))
-        it.layer('w', 's', 'o', width, inner); b |= it.b
+    def _(rng, m, grid=5, width=128, described=False, shared=True, status=1, late=0, failed=0, spins=3, sink={}, **more):
+        it = Experts(rng, m, inner, width, **more); pairs = 6 * m; b = it.b | dict(codes=fp8(rng, (pairs, inner)), scales=scales(rng, (pairs, inner // 32))); to = Sink(rng, mode, m, width, **sink)
+        it.layer('w', 's', 'o', width, inner); b |= it.b | to.b
         if described: describe(b)
-        b |= dict(pairs=junk(rng, (pairs, width), np.float32), sums=junk(rng, (m, width), np.float32), arrived=np.zeros((m, width // 64), np.uint32), state=np.array([3, 0, 0, 0, 1, 1, 7, 7] + [9] * 776, np.uint32))
+        else: del b['s_starts']
+        counts = np.array([3, 0, 0, 0, 1, status, 7, failed if early else 7] + [18 if early else 9] * 384 + [9] * 392, np.uint32); counts[16:16 + late] = 17
+        b |= dict(pairs=junk(rng, (pairs, width), np.float32), sums=junk(rng, (m, width), np.float32), arrived=np.zeros((m, width // 64), np.uint32), counts=counts); bad = late or failed or early and mode and status != 1
         if shared: b['shared'] = floats(rng, (m, width))
         theirs, mine = it.tables('w', 's', 'o')
-        return b, Call(cpp, grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs[:2], Struct('QB7x', theirs[2], described), 'rows', 'slots', 'shared' if shared else None, 'pairs', 'sums', 'arrived', 'state', width, bytes(48)]), \
-            port(b, rust, grid, 128, [Slice('codes'), Slice('scales'), Slice('starts'), Slice('active'), Slice('count'), *mine, described, Slice('rows'), Slice('slots'), *([Slice('shared')] if shared else EMPTY), Slice('pairs'), Slice('sums'), Slice('arrived'), Slice('state'), width],
-                 codes=16, shared=16, pairs=16, sums=16), (), it.links
+        return b, Call(cpp, grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs[:2], Struct('QB7x', theirs[2], described), 'rows', 'slots', 'shared' if shared else None, 'pairs', 'sums', 'arrived', 'counts', width, to.cpp, *([spins] if early else [])]), \
+            port(b, rust, grid, 128, [Slice('codes'), Slice('scales'), Slice('starts'), Slice('active'), Slice('count'), *mine, described, Slice('rows'), Slice('slots'), *([Slice('shared')] if shared else EMPTY), Slice('pairs'), Slice('sums'), Slice('arrived'), Slice('counts'), width, *to.rust, *([spins] if early else [])],
+                 codes=16, shared=16, pairs=16, sums=16), ('pairs', 'slab') if bad else (), it.links | to.links
 
 
 def describe(b):
@@ -292,12 +313,36 @@ def describe(b):
     del b['s_starts']
 
 
-for name, way, sizes in (('down_16', '576, false, false, false, 0, false, false', (19, 3)), ('down_8', '576, false, false, false, 0, true, false', (8, 3)), ('down_mixed', '576, false, false, false, 0, false, true', (19, 3)),
-                         ('down_32', '576, false, true, false, 0, false, false', (40, 3)), ('down_32_mixed', '576, false, true, false, 0, false, true', (40, 3)), ('down_full', '576, true, true, false, 0, false, false', (40, 3)),
-                         ('turns_16', '576, false, false, true, 0, false, false', (19, 3)), ('turns_32', '576, false, true, true, 0, false, false', (40, 3)), ('turns_full', '576, true, true, true, 0, false, false', (40, 3)),
-                         ('down_512', '512, false, false, false, 0, false, false', (19, 3)), ('down_512_32', '512, false, true, false, 0, false, false', (40, 3)), ('down_512_full', '512, true, true, false, 0, false, false', (40, 3)),
-                         ('turns_512', '512, false, false, true, 0, false, false', (19, 3)), ('turns_512_32', '512, false, true, true, 0, false, false', (40, 3)), ('turns_512_full', '512, true, true, true, 0, false, false', (40, 3))):
-    down(name, f'rt_moe_decode_w2_lpt_kernel<{way}>', [dict(m=sizes[0], described='512' not in name), dict(m=sizes[1], shared=False, width=64)], inner=512 if '512' in name else 576)
+MODES = {'': 0, '_sent': 1, '_waves': 2}
+for name, k, way, c1, sizes in (('down_16', 576, 'false, false, false', 'false, false', (19, 3)), ('down_8', 576, 'false, false, false', 'true, false', (8, 3)), ('down_mixed', 576, 'false, false, false', 'false, true', (19, 3)),
+                                ('down_32', 576, 'false, true, false', 'false, false', (40, 3)), ('down_32_mixed', 576, 'false, true, false', 'false, true', (40, 3)), ('down_full', 576, 'true, true, false', 'false, false', (40, 3)),
+                                ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3)),
+                                ('down_512', 512, 'false, false, false', 'false, false', (19, 3)), ('down_512_32', 512, 'false, true, false', 'false, false', (40, 3)), ('down_512_full', 512, 'true, true, false', 'false, false', (40, 3)),
+                                ('turns_512', 512, 'false, false, true', 'false, false', (19, 3)), ('turns_512_32', 512, 'false, true, true', 'false, false', (40, 3)), ('turns_512_full', 512, 'true, true, true', 'false, false', (40, 3))):
+    for end, mode in MODES.items():
+        if name == 'down_8' and mode == 2: continue
+        down(name + end, f'rt_moe_decode_w2_lpt_kernel<{k}, {way}, {mode}, {c1}>', [dict(m=sizes[0], described=k == 576), dict(m=sizes[1], shared=False, width=64 if mode < 2 else 192)] + ([dict(m=2, status=2)] if mode else []), inner=k, mode=mode)
+for name, way, sizes in ('down_early_8', 'false, false', (8, 3)), ('down_early_16', 'true, false', (19, 3)), ('down_early_32', 'true, true', (40, 3)):
+    for end, mode in MODES.items():
+        down(name + end, f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}>', [dict(m=sizes[0], described=True), dict(m=sizes[1], shared=False, width=64 if mode < 2 else 192), dict(m=2, late=2), dict(m=2, failed=1)] + ([dict(m=2, status=2), dict(m=2, status=0), dict(m=2, sink=dict(fault=2)), dict(m=2, late=2, sink=dict(fault=2))] if mode else []), mode=mode, early=True)
+
+
+# ---------------------------------------------------------------- beside.rs
+LAST = 'who reads what other blocks wrote has counted all of them in `arrived` before, with acquire and release'
+
+
+@test('score_and_gate', cases=[dict(m=1), dict(m=8, pdl=True)], seeds=1, flips=16, handover=LAST)
+def _(rng, m, pdl=False, inner=576):
+    b = dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), plain=bf16(rng, (m, HIDDEN), -9, 2), gate=bf16(rng, (384, HIDDEN), -9, 1), gu=junk(rng, (2 * m, inner), np.float32), arrived=np.zeros(18, np.uint32),
+             codes=junk(rng, (m, inner), np.uint8), scales=junk(rng, (m, 18), np.uint8), scores=junk(rng, (m, 384), np.float32)) | {f'w{k}': fp8(rng, (inner, HIDDEN)) for k in (1, 3)} | {f's{k}': scales(rng, (18, 160), 112, 126) for k in (1, 3)}
+    names = ['x', 'xs', 'w1', 's1', 'w3', 's3', 'gu', 'arrived', 'codes', 'scales', 'plain', 'gate', 'scores']
+    return b, Call(f'router_shared_ldg256<{flag(pdl)}>', 192, 128, [*names, m]), port(b, 'score_and_gate', 192, 128, [*map(Slice, names), m, pdl], x=16, w1=16, w3=16, plain=16, gate=16)
+
+
+@test('prefetch_two', cases=[dict(), dict(normal=True), dict(bulk=(True, False)), dict(bulk=(True, True), normal=True, off=5), dict(sizes=(77, 0)), dict(sizes=(3, 50000), bulk=(True, True), off=9), dict(pause=8)], hints=True)
+def _(rng, sizes=(300000, 40001), bulk=(False, False), normal=False, off=0, pause=0, grid=2):
+    b = dict(a=raw(rng, sizes[0] + 16), b=raw(rng, sizes[1] + 16)); a, c = At('a', off), At('b', off) if sizes[1] else None
+    return b, Call('p20b_attn_window_l2pf_kernel<128>', grid, 128, [a, sizes[0], c, sizes[1], pause, *bulk, normal]), Call('prefetch_two', grid, 128, [Slice('a', sizes[0], off), Slice('b', sizes[1], off), pause, *bulk, normal])
 
 
 if __name__ == '__main__': main('moe')
