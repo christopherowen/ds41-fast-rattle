@@ -1,0 +1,254 @@
+//! SHA-256, as FIPS 180-4 defines it: of all the bytes at once, or of bytes that come in parts.
+//!
+//! `specs` has the standard's definition. How the parts are cut makes no difference: `Sha256` holds the bytes so far, one
+//! after the other, and `finish` gives the hash of those.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use length };
+ghost { from Rattle.digest.specs use Holds };
+
+use std::vec::Vec;
+
+/// The bytes that the state takes at once.
+pub const BLOCK: usize = 64;
+
+/// The first 32 bits after the point of the cube roots of the first 64 primes.
+const KEYS: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+/// The state, which the standard calls the hash value. Its eight words are a to h.
+#[derive(Clone, Copy)]
+pub struct State {
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+}
+
+/// The first 32 bits after the point of the square roots of the first 8 primes.
+const START: State = State {
+    a: 0x6a09e667,
+    b: 0xbb67ae85,
+    c: 0x3c6ef372,
+    d: 0xa54ff53a,
+    e: 0x510e527f,
+    f: 0x9b05688c,
+    g: 0x1f83d9ab,
+    h: 0x5be0cd19,
+};
+
+/// Σ₀ of the standard.
+#[total]
+fn big0(x: u32) -> u32
+    ensures { result ≡ specs.big0 x }
+{
+    x.rotate_right(2) ^ x.rotate_right(13) ^ x.rotate_right(22)
+}
+
+/// Σ₁.
+#[total]
+fn big1(x: u32) -> u32
+    ensures { result ≡ specs.big1 x }
+{
+    x.rotate_right(6) ^ x.rotate_right(11) ^ x.rotate_right(25)
+}
+
+/// σ₀.
+#[total]
+fn small0(x: u32) -> u32
+    ensures { result ≡ specs.small0 x }
+{
+    x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3)
+}
+
+/// σ₁.
+#[total]
+fn small1(x: u32) -> u32
+    ensures { result ≡ specs.small1 x }
+{
+    x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10)
+}
+
+/// Ch.
+#[total]
+fn choose(x: u32, y: u32, z: u32) -> u32
+    ensures { result ≡ specs.choose x y z }
+{
+    (x & y) ^ (!x & z)
+}
+
+/// Maj.
+#[total]
+fn majority(x: u32, y: u32, z: u32) -> u32
+    ensures { result ≡ specs.majority x y z }
+{
+    (x & y) ^ (x & z) ^ (y & z)
+}
+
+/// One of the 64 steps for a block, with its key and its word.
+#[total]
+fn turn(now: State, key: u32, word: u32) -> State
+    ensures { result ≡ specs.turn key word now }
+{
+    let one = now.h.wrapping_add(big1(now.e)).wrapping_add(choose(now.e, now.f, now.g)).wrapping_add(key).wrapping_add(word);
+    let two = big0(now.a).wrapping_add(majority(now.a, now.b, now.c));
+    State {
+        a: one.wrapping_add(two),
+        b: now.a,
+        c: now.b,
+        d: now.c,
+        e: now.d.wrapping_add(one),
+        f: now.e,
+        g: now.f,
+        h: now.g,
+    }
+}
+
+/// `compress_soft` for one block: the state after it.
+#[total]
+fn compress(before: State, block: &[u8]) -> State
+    requires { length block.now ≡ 64 }
+    ensures { result ≡ specs.compress before block.now }
+{
+    let mut words = [0u32; 64];
+    let mut read = 0;
+    while read < 16 {
+        words[read] = u32::from_be_bytes([block[4 * read], block[4 * read + 1], block[4 * read + 2], block[4 * read + 3]]);
+        read += 1;
+    }
+    let mut made = 16;
+    while made < 64 {
+        words[made] = small1(words[made - 2])
+            .wrapping_add(words[made - 7])
+            .wrapping_add(small0(words[made - 15]))
+            .wrapping_add(words[made - 16]);
+        made += 1;
+    }
+    let mut now = before;
+    let mut done = 0;
+    while done < 64 {
+        now = turn(now, KEYS[done], words[done]);
+        done += 1;
+    }
+    State {
+        a: before.a.wrapping_add(now.a),
+        b: before.b.wrapping_add(now.b),
+        c: before.c.wrapping_add(now.c),
+        d: before.d.wrapping_add(now.d),
+        e: before.e.wrapping_add(now.e),
+        f: before.f.wrapping_add(now.f),
+        g: before.g.wrapping_add(now.g),
+        h: before.h.wrapping_add(now.h),
+    }
+}
+
+/// The state after all whole blocks of the data. What is left after the last one doesn't count yet.
+#[total]
+fn all_blocks(before: State, data: &[u8]) -> State
+    ensures { result ≡ specs.hash before data.now }
+{
+    let mut now = before;
+    let mut left = data;
+    while left.len() >= BLOCK {
+        let (block, after) = left.split_at(BLOCK);
+        now = compress(now, block);
+        left = after;
+    }
+    now
+}
+
+/// The bytes so far, of which only those are kept that don't fill a block yet.
+#[derive(Drop)]
+pub struct Sha256 {
+    state: State,
+    rest: Vec<u8>,
+    /// How many bytes there were, modulo 2⁶⁴.
+    count: u64,
+}
+
+impl Sha256 {
+    /// Before the first byte.
+    #[total]
+    pub fn new() -> Sha256
+        ensures { Holds result [] }
+    {
+        Sha256 { state: START, rest: Vec::new(), count: 0 }
+    }
+
+    /// Adds bytes at the end.
+    #[total]
+    pub fn update(&mut self, more: &[u8])
+        ensures { (before : List ℕ) → Holds self.old before → Holds self.new (before ++ more.now) }
+    {
+        self.count = self.count.wrapping_add(more.len() as u64);
+        let mut left = more;
+        let held = self.rest.len();
+        if held > 0 {
+            if held >= BLOCK || left.len() < BLOCK - held {
+                self.rest.extend_from_copies(left);
+                return;
+            }
+            let (front, after) = left.split_at(BLOCK - held);
+            self.rest.extend_from_copies(front);
+            self.state = compress(self.state, self.rest.as_slice());
+            self.rest.clear();
+            left = after;
+        }
+        self.state = all_blocks(self.state, left);
+        self.rest.extend_from_copies(left.split_at(left.len() / BLOCK * BLOCK).1);
+    }
+
+    /// The hash of all the bytes.
+    #[total]
+    pub fn finish(self) -> [u8; 32]
+        ensures { (all : List ℕ) → Holds self all → result ≡ specs.sha256 all }
+    {
+        let Sha256 { state, rest, count } = self;
+        let mut last = rest;
+        let zeros = (119 - last.len() % BLOCK) % BLOCK;
+        last.push(128);
+        last.extend_with_copies(0, zeros);
+        last.extend_from_copies(&count.wrapping_mul(8).to_be_bytes());
+        bytes_of(all_blocks(state, last.as_slice()))
+    }
+}
+
+/// The words of the state, the highest byte of each first.
+#[total]
+fn bytes_of(state: State) -> [u8; 32]
+    ensures { result ≡ specs.bytes_of state }
+{
+    let (a, b, c, d) = (state.a.to_be_bytes(), state.b.to_be_bytes(), state.c.to_be_bytes(), state.d.to_be_bytes());
+    let (e, f, g, h) = (state.e.to_be_bytes(), state.f.to_be_bytes(), state.g.to_be_bytes(), state.h.to_be_bytes());
+    [
+        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3],
+        c[0], c[1], c[2], c[3], d[0], d[1], d[2], d[3],
+        e[0], e[1], e[2], e[3], f[0], f[1], f[2], f[3],
+        g[0], g[1], g[2], g[3], h[0], h[1], h[2], h[3],
+    ]
+}
+
+/// `digest`: the SHA-256 of the data. From 2⁶¹ bytes on, which the standard leaves out, their count in bits is taken
+/// modulo 2⁶⁴.
+#[total]
+pub fn sha256(data: &[u8]) -> [u8; 32]
+    ensures { result ≡ specs.sha256 data.now }
+{
+    let mut all = Sha256::new();
+    all.update(data);
+    all.finish()
+}
