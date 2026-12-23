@@ -175,7 +175,7 @@ def compare_unpacked(l):
                                 scale, n * k // 1024, f'{name}.wrong', 1]
 
 # In this phase only lines about buffers that it makes are compared. These are about others, or have no name there.
-MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b)|ffn\.shared_experts\.w2)'
+MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b|indexer\.wq_b)|ffn\.shared_experts\.w2)'
 same.only('rust', rf'^copy d2h host <- {MATRIX}\.(weight|scale) ', "ds41-fast copies a matrix that it packs too, "
           "but on the stream", 'start')
 same.only('rust', rf'^((allocate|free) device|fill|copy d2h host <-) {MATRIX}\.wrong\b', "ds41-fast counts what the "
