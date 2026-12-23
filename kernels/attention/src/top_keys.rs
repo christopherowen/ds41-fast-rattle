@@ -5,9 +5,7 @@
 //! The paths and lines are those of ds41-fast's include/ds41_csa2_longctx.cuh, whose helpers in
 //! ds41_longctx_radix_cand.hpp and ds41_longctx_decode.hpp are here too.
 
-use crate::prim::{
-    fp4x8, largest_x2, let_dependents_start, of_fp4x8, scale_for_fp4, sync_any, wait_for_launches,
-};
+use crate::prim::{fp4x8, largest_x2, of_fp4x8, scale_for_fp4, sync_any};
 use crate::{cast, place, take};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
@@ -15,7 +13,7 @@ use cuda_device::{
     programmatic_dependent_launch, thread,
     verify, warp,
 };
-use ds41_common::{Quad, inverse, put};
+use ds41_common::{Quad, inverse, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// Keys that a query gets.
 pub const TOP: usize = 512;
@@ -484,8 +482,8 @@ find_entries! {
     /// `lctx_resolve_topk_phys_rows_pdl_kernel<true>` (:700): the same, started before the launch that writes the keys
     /// is done.
     find_entries_early, [#[programmatic_dependent_launch]] {
-        let_dependents_start();
-        wait_for_launches();
+        let_the_next_kernel_start();
+        wait_for_the_kernel_before();
     }
 }
 

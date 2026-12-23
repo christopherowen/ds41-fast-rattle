@@ -8,6 +8,7 @@ mod flash;
 mod key_scores;
 mod norms;
 mod prim;
+mod projections;
 mod search_keys;
 mod top_keys;
 mod verify;

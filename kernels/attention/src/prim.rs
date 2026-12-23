@@ -47,6 +47,18 @@ macro_rules! weight {
     }};
 }
 
+/// Does the body for each number below `$count`.
+#[macro_export]
+macro_rules! each {
+    ($i:ident in 2 $body:block) => { $crate::each!(@ $i $body 0 1) };
+    ($i:ident in 3 $body:block) => { $crate::each!(@ $i $body 0 1 2) };
+    ($i:ident in 4 $body:block) => { $crate::each!(@ $i $body 0 1 2 3) };
+    ($i:ident in 7 $body:block) => { $crate::each!(@ $i $body 0 1 2 3 4 5 6) };
+    ($i:ident in 8 $body:block) => { $crate::each!(@ $i $body 0 1 2 3 4 5 6 7) };
+    ($i:ident in 16 $body:block) => { $crate::each!(@ $i $body 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) };
+    (@ $i:ident $body:block $($k:literal)*) => { $({ let $i: usize = $k; $body })* };
+}
+
 /// The value of a scale.
 #[inline(always)]
 pub fn of_scale(scale: u32) -> f32 {
@@ -489,18 +501,6 @@ pub fn min_for_all(word: &SystemAtomicU32, value: u32) {
     };
 }
 
-/// Lets the launches that depend on this one start.
-#[inline(always)]
-pub fn let_dependents_start() {
-    unsafe { ptx_asm!("griddepcontrol.launch_dependents;", clobber("memory")) };
-}
-
-/// Waits for the launches that this one depends on. What they write may only be read after it.
-#[inline(always)]
-pub fn wait_for_launches() {
-    unsafe { ptx_asm!("griddepcontrol.wait;", clobber("memory")) };
-}
-
 /// `exp`, as CUDA's `expf` computes it.
 #[inline(always)]
 pub fn exp(x: f32) -> f32 {
@@ -519,4 +519,94 @@ pub fn exp(x: f32) -> f32 {
     };
     let rest = x.mul_add(f32::from_bits(0x32A5_7060), x.mul_add(f32::from_bits(0x3FB8_AA3B), -turns));
     float::ex2_approx_ftz_f32(rest) * f32::from_bits(share.to_bits() << 23)
+}
+
+/// `log1p`, as CUDA's `log1pf` computes it.
+#[inline(always)]
+pub fn log_one_more(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let exponent = float::add_rz_f32(x, 1.0).to_bits().wrapping_sub(0x3F40_0000) & 0xFF80_0000;
+    let rest = f32::from_bits(0x4080_0000u32.wrapping_sub(exponent)).mul_add(0.25, -1.0)
+        + f32::from_bits(bits.wrapping_sub(exponent));
+    let turns = exponent as i32 as f32 * f32::from_bits(0x3400_0000);
+    let y = rest.mul_add(f32::from_bits(0xBD39_BF78), f32::from_bits(0x3DD8_0012));
+    let y = y.mul_add(rest, f32::from_bits(0xBE07_78E0));
+    let y = y.mul_add(rest, f32::from_bits(0x3E14_6475));
+    let y = y.mul_add(rest, f32::from_bits(0xBE2A_68DD));
+    let y = y.mul_add(rest, f32::from_bits(0x3E4C_AF9E));
+    let y = y.mul_add(rest, f32::from_bits(0xBE80_0042));
+    let y = y.mul_add(rest, f32::from_bits(0x3EAA_AAE6));
+    let y = y.mul_add(rest, f32::from_bits(0xBF00_0000));
+    let y = (rest * y).mul_add(rest, rest);
+    let y = turns.mul_add(f32::from_bits(0x3F31_7218), y);
+    if bits < 0x7F80_0000 {
+        return y;
+    }
+    let y = if bits as i32 > 0xBF80_0000u32 as i32 { x.mul_add(f32::INFINITY, f32::INFINITY) } else { y };
+    if x == 0.0 { -0.0 } else { y }
+}
+
+/// A product that ptxas doesn't fuse with a sum.
+#[inline(always)]
+pub fn times(a: f32, b: f32) -> f32 {
+    let it: f32;
+    unsafe { ptx_asm!("mul.rn.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
+    it
+}
+
+/// Two numbers as bf16 in one word, the first in its lower half.
+#[inline(always)]
+pub fn pair(first: f32, second: f32) -> u32 {
+    convert::cvt_bf16x2_f32(first, second)
+}
+
+/// The two numbers of such a word.
+#[inline(always)]
+pub fn two(pair: u32) -> (f32, f32) {
+    convert::cvt_f32x2_bf16x2(pair)
+}
+
+/// The e4m3 codes of the four bf16 numbers of a lane, and the scale of the 32 that eight lanes have together. The first
+/// of them is a multiple of eight, and all lanes of the warp must come here.
+#[inline(always)]
+pub fn fp8_of_block(low: u32, high: u32) -> (u32, u32) {
+    let ((a, b), (c, d)) = (two(low), two(high));
+    let mut most = a.abs().max(b.abs()).max(c.abs().max(d.abs()));
+    most = most.max(warp::shuffle_xor_f32(most, 1));
+    most = most.max(warp::shuffle_xor_f32(most, 2));
+    most = most.max(warp::shuffle_xor_f32(most, 4));
+    let scale = scale_for_fp8(most);
+    let by = inverse(scale);
+    let code = |value: f32| fp8((value * by).min(448.0).max(-448.0));
+    (code(a) | code(b) << 8 | code(c) << 16 | code(d) << 24, scale)
+}
+
+/// Stores 8 bytes past L1 with a hint.
+///
+/// # Safety
+/// `to` must be a place in a global buffer that no other thread touches.
+#[inline(always)]
+pub unsafe fn store2_past_l1(to: *mut [u32; 2], value: [u32; 2], policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "st.global.cg.L2::cache_hint.v2.u32 [%0], {%1,%2}, %3;",
+            in("l") to as u64, in("r") value[0], in("r") value[1], in("l") policy, clobber("memory"),
+        )
+    };
+}
+
+/// Loads 8 bytes past L1, which may still hold them as they were before another block wrote them.
+///
+/// # Safety
+/// `from` must be a place in a global buffer that nothing writes to at the same time.
+#[inline(always)]
+pub unsafe fn load2_past_l1(from: *const [u32; 2]) -> [u32; 2] {
+    let (a, b): (u32, u32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.cg.v2.u32 {%0,%1}, [%2];",
+            out("=r") a, out("=r") b, in("l") from as u64, clobber("memory"),
+        )
+    };
+    [a, b]
 }

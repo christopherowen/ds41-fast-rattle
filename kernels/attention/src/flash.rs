@@ -7,18 +7,17 @@
 //! out. No launch reads the first, since each one with compressed entries has them in fp4, and all leave the second null.
 
 use crate::prim::{
-    copy4, evict_first, evict_last, exp, fp8, inverse, let_dependents_start, load2, of_fp4_entry, scale_for_fp8, sin_cos,
-    store4, wait_for_launches,
+    copy4, evict_first, evict_last, exp, fp8, inverse, load2, of_fp4_entry, scale_for_fp8, sin_cos, store4, times,
 };
 use crate::top_keys::{PAGE, SOURCES, TOP};
-use crate::{place, weight};
+use crate::{each, place, weight};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::float::ex2_approx_ftz_f32 as exp2;
 use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
     programmatic_dependent_launch, thread, warp, wmma,
 };
-use ds41_common::{Quad, difference, put};
+use ds41_common::{Quad, difference, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// The tokens that every row attends to, in a ring.
 pub const WINDOW: usize = 128;
@@ -37,16 +36,6 @@ pub struct Entry {
 }
 
 const _: () = assert!(size_of::<Entry>() == 288);
-
-/// Does the body for each number below `$count`.
-macro_rules! each {
-    ($i:ident in 2 $body:block) => { each!(@ $i $body 0 1) };
-    ($i:ident in 4 $body:block) => { each!(@ $i $body 0 1 2 3) };
-    ($i:ident in 7 $body:block) => { each!(@ $i $body 0 1 2 3 4 5 6) };
-    ($i:ident in 8 $body:block) => { each!(@ $i $body 0 1 2 3 4 5 6 7) };
-    ($i:ident in 16 $body:block) => { each!(@ $i $body 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) };
-    (@ $i:ident $body:block $($k:literal)*) => { $({ let $i: usize = $k; $body })* };
-}
 
 /// The shared memory of a block. What follows the queries and the keys has the weights, the largest scores and the places
 /// of the window's rows: for 16 heads in the same words, one after the other, and else side by side.
@@ -625,14 +614,6 @@ fn turn_back_joined(pair: (f32, f32), turn: (f32, f32)) -> (f32, f32) {
     (difference!(turn.1, x, sine, y), sine.mul_add(x, turn.1 * y))
 }
 
-/// A product that ptxas doesn't fuse with a sum.
-#[inline(always)]
-fn times(a: f32, b: f32) -> f32 {
-    let it: f32;
-    unsafe { cuda_device::ptx_asm!("mul.rn.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
-    it
-}
-
 macro_rules! attend {
     ($(#[$doc:meta])* $name:ident, $heads:literal, $queries:literal, $tail:literal, $room:literal,
         shared: $shared:literal, fine: $fine:literal, [$(#[$pdl:meta])*] $starts:expr) => {
@@ -761,8 +742,8 @@ macro_rules! attend_all {
         attend! {
             /// The same, started before the launches that write its inputs are done.
             $early, $heads, $queries, $tail, $room, shared: $shared, fine: $fine, [#[programmatic_dependent_launch]] {
-                let_dependents_start();
-                wait_for_launches();
+                let_the_next_kernel_start();
+                wait_for_the_kernel_before();
             }
         }
     )* };
@@ -1079,7 +1060,7 @@ join_splits! {
     /// `lctx_csa2_flash_split_merge_pdl_kernel<true>` (:3792): the same, started before the launch that writes the parts is
     /// done.
     join_splits_early, [#[programmatic_dependent_launch]] {
-        let_dependents_start();
-        wait_for_launches();
+        let_the_next_kernel_start();
+        wait_for_the_kernel_before();
     }
 }
