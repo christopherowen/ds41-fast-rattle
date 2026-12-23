@@ -1,6 +1,6 @@
 """The dense layers and the MoE, kernels/moe."""
 from inputs import *
-from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, fixed, main, test
 from ring import OPS, Ring
 
 TESTS.clear()  # Those of the ring run with their own crate.
@@ -205,7 +205,7 @@ def route(name, most, exact, m):
             port(b, name, 48, (32, 8), [Slice('x'), Slice('gate'), *other('bias', kind), *map(Slice, outs), Slice('work', 32), m, *EMPTY], x=16, gate=16)
 
 
-route('route_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
+route('route_one_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
 
 
 # ---------------------------------------------------------------- experts.rs
@@ -232,7 +232,7 @@ class Experts:
 
     def table(self, name, parts, sizes, size, missing=()):
         """Pointers to an array for each expert in the first 384 numbers of `name_of`, as C++ has them. Then once more with lengths in elements of `size` bytes, for Rust. It is one buffer so that the check of early reads compares both."""
-        of = np.zeros(3 * 384, np.uint64); self.b |= {name: parts, name + '_of': of}; links = self.links[name + '_of'] = {}
+        of = np.zeros(3 * 384, np.uint64); self.b |= {name: fixed(parts), name + '_of': fixed(of)}; links = self.links[name + '_of'] = {}
         starts = np.concatenate([[0], np.cumsum(sizes)])
         for k, e in enumerate(self.ids):
             which = k % len(sizes)
