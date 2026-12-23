@@ -124,7 +124,9 @@ def first_step_in_tiles(l):
 
 def sink(of):
     """Where the pair sends its sums."""
-    control, state, waves, op, flags, m, split, mode, _ = of.strip('{}').split()[:9]
+    words = of.strip('{}').split()
+    if words[2] == '0': del words[3]  # No address, but two numbers.
+    control, state, waves, op, flags, m, split, mode = words[:8]
     return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing), 'ring_control', '~'], [
         op, flags, m, split]
 
@@ -265,7 +267,9 @@ def dense(l):
 # A table of the experts' matrices has slices here, with a length after each address: 16 bytes for each expert.
 def table(l):
     of, kind = l[2], l[3]
-    each = 92160 if kind == 'at' else ROW if of[1] == '2' else INNER
+    rows, columns = (ROW, INNER) if of[1] == '2' else (INNER, ROW)
+    # Weights are counted in 16 bytes. Each row of the scales has a byte before them, which says how they are packed.
+    each = rows if kind == 'rows' else rows * columns // 32 if of[0] == 'w' else rows * (1 + columns // 32)
     return f'{l[1]}{of}_{kind} <- host {2 * int(l[4])} = {l[5]} each {each} '
 
 TABLE = r'ffn\.experts\.)([ws][123])_(at|rows)'
@@ -296,12 +300,13 @@ same.only('rust', r'^(allocate device|free device|fill|copy d2h host <-) \S+\.sh
 same.only('rust', r'^copy d2h host <- \S+\.shared_experts\.w2\.(weight|scale) ',
           "`start` compares only lines about what it makes, and these read weights", 'start')
 
-same.only('rust', r'^record ev_w1w3_pdl\[', "`cuda-core` has no launch with an event that the kernel itself signals")
+same.only('rust', r'^([|>] )?record ev_w1w3_pdl\[',
+          "`cuda-core` has no launch with an event that the kernel itself signals")
 
 # ---------------------------------------------------------------- what is here
 PASSES = '(prefill|decode|verify|fork).*|resume|image'
 BUFFERS = r'(d_(moe|router|shared|expert|tetris|sh_pair)_|d_(num_active|active_exp|tok_to_pairs|sub_out_band)|\.ffn\.)'
 same.covers(PASSES, rf'^([|>] )?((launch|fill-async) .*\b{BUFFERS}|(record|wait) (ev_(moe_in|shared|csr|w2|w1w3)_|'
-            r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_next .*ffn))')
-# The sum over the ranks for the last rows, in prompts. What else the ring does there is compared with attention.
-same.covers('prefill_.*|resume|image', r'^ring (two_waves_sum|wave_begin|wave_sum) ')
+            r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_(next|next_third|after) ))')
+# The sum over the ranks for the last rows. What else the ring does there is compared with attention.
+same.covers(PASSES, r'^([|>] )?ring (two_waves_sum|wave_begin|wave_sum) ')
