@@ -306,7 +306,7 @@ mod _ (nodes : List Node) where
           (both (V list.items) (Gap 8) (value list.items) (gap 8)))
         (λ rest it. same-count V value count list (suc one) (suc other) any (omega only first) (omega only enough) K rest it) text it)
 
-  counted : (room : ℕ) (list : Items) (there : ℕ) (K : Lang) (text : List ℕ) → below list.most there ≡ true
+  pub counted : (room : ℕ) (list : Items) (there : ℕ) (K : Lang) (text : List ℕ) → below list.most there ≡ true
       → MoreValues nodes room list (next_count list.least list.most there) K text ↔ MoreValues nodes room list (suc there) K text
   counted room list there K text may = go list.most refl
     where

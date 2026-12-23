@@ -207,14 +207,14 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
   abbrev pub Dead : ℕ → Type 1
   Dead room = (which : ℕ) → ¬ (from_of nodes which ≤ room) → (K : Lang) (text : List ℕ) → Value nodes room which K text → ⊥
 
-  no-object-of : (object : Option Object) (room : ℕ) (K : Lang) (text : List ℕ) → Dead room → GoodObject nodes object
+  pub no-object-of : (object : Option Object) (room : ℕ) (K : Lang) (text : List ℕ) → Dead room → GoodObject nodes object
       → ¬ (object_from object ≤ suc room) → InObject object (λ it. ObjectOf (Value nodes room) it K) text → ⊥
   no-object-of none _ _ _ _ _ _ never = never
   no-object-of (some object) room K text dead fine over it =
       let (i, name, there, needed, far) = worst-name nodes object.names room (λ fits. over (omega only (fine.0, fits))) in
       no-object (Value nodes room) (value nodes room) object K text i name there needed (dead name.value far) it
 
-  no-list-of : (list : Option Items) (room : ℕ) (K : Lang) (text : List ℕ) → Dead room → GoodList nodes list
+  pub no-list-of : (list : Option Items) (room : ℕ) (K : Lang) (text : List ℕ) → Dead room → GoodList nodes list
       → ¬ (list_from list ≤ suc room) → InList list (λ it. ListOf (Value nodes room) it K) text → ⊥
   no-list-of none _ _ _ _ _ _ never = never
   no-list-of (some list) room K text dead fine over it =
