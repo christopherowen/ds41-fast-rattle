@@ -781,7 +781,9 @@ WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
     # Rules that let many tokens win, some of which are too far below the best one.
     dict(heat=1.4, learned=False, drafts=8, rules=(0.2, 0, 9, 0.1, 0, 0.8)), dict(heat=1.4, learned=False, drafts=8, limit=0.95, rules=(0.1, 0, 0.8, 0.2, 0, 9)), dict(heat=1.4, two=True, drafts=8, rules=(0.2, 0, 9, 0.1, 0, 0.3)),
     # The adapter.
-    dict(heat=1.0, adapter=True), dict(heat=1.0, adapter=True, counts=(3, 1, 0, 1), step=5, apart=7, drafts=2, sees='publication'), dict(heat=0.9, adapter=True)])
+    dict(heat=1.0, adapter=True), dict(heat=1.0, adapter=True, counts=(3, 1, 0, 1), step=5, apart=7, drafts=2, sees='publication'), dict(heat=0.9, adapter=True),
+    dict(heat=1.0, adapter=True, race=True, counts=(12, 12, 12, 12)), dict(heat=1.0, adapter=True, ranks=1, counts=(12,)), dict(heat=1.0, adapter=True, learned=False, counts=(12, 12, 9, 12)), dict(heat=1.0, adapter=True, two=True), dict(heat=1.0, adapter=True, race=True, twice=True),
+    dict(heat=0, adapter=True), dict(heat=0.9, adapter=True, learned=False), dict(heat=0.9, adapter=True, two=True), dict(heat=1e-42, adapter=True, race=True, flat=True, counts=(12, 12, 12, 12)), dict(heat=0.9, adapter=True, ranks=2, race=True, counts=(12, 12))])
 def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, twice=False, flat=False, left=0, bare=False, race=False, shares=True, learned=True, two=False, limit=1.0, spread=0.85, apart=-1, adapter=False, previous=True, stride=7, first=2, rules=(1.5, 0.2, 1.3, 1.1, 0.05, 3.5)):
     heats = np.full(drafts, heat, np.float32); heats[-1:] = heat if drafts < 3 or adapter else heat * 1.1; by = np.where(heats > 0, 1 / np.where(heats > 0, heats, 1), 1).astype(np.float32)
     # Close values, so that the noise can change which one is the best.
