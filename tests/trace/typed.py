@@ -92,6 +92,7 @@ def main():
     built = cargo('check', '-q', '--message-format', 'short')
     if built.returncode:
         errors = [line for line in built.stderr.split('\n') if 'error' in line]
+        errors = [line for line in errors if 'could not compile' not in line] or [built.stderr[-1000:]]
         for line in errors:
             at = re.match(r'src/lib\.rs:(\d+):', line)
             bad.append((program.split('\n')[int(at[1]) - 1].strip() + '  ' if at else '') + line[:300])
