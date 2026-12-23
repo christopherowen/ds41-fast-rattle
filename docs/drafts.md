@@ -17,7 +17,7 @@ does without them. The values below were printed by a small program that calls e
 |---|---|---|---|
 | 1, and no other request | greedy | 5, 6, 7 or 8 by what was accepted | depth and siblings chosen together, or a copy |
 | 1, and no other request | temperature above 0 | the same | a tree with at most one branch, or a copy |
-| 1, but others wait or read their prompts | any | 5, or 7 after 5 accepted drafts | the drafts as they are; or a copy; then the text's tail |
+| 1, but others wait or read their prompts | any | 5, or 7 after 5 accepted drafts | the same trees, or a copy; then the text's tail |
 | 2 to 7 | any | 5, or 7 for a slot whose runs are long | shares by expected tokens per time |
 | 8 to 16 | any | 3, 5 or 7, the same for all slots | the same |
 | 17 to 64 | any | 4, 3 or 2 rows for each slot | the same |
@@ -74,40 +74,29 @@ in the lines 4925 to 4955 and belongs to the grammars.
 
 ## What the planners read
 
-These are all numbers that the packages for drafts take from the GPU. A float comes as its bits, and "none" is
-`0xffffffff`, as in the other answers of the mover. Nothing else that ds41-fast's drafter reports is read.
+These are all numbers that the packages for drafts take from the GPU. A float comes as its bits. "None" is
+`0xffffffff`, and its chance is 0. Nothing else that ds41-fast's drafter reports is read.
 
-For each draft of each slot, in the order of the slots and then of the depth:
+The answer `Drafts` has five lists: `token*, sure*, seen*, other*, after*`.
 
-| Number | In ds41-fast | Read by |
-|---|---|---|
-| The token | `primary_id` | all |
-| How sure the drafter is that it is accepted | `conf` | `chances`, the depth for one stream, the tree |
-| How likely the token is | `p_top1` | `chances`, the tree |
+| List | What it has | In ds41-fast | Read by |
+|---|---|---|---|
+| `token` | each draft of each slot, in the order of the slots and then of the depth | `primary_id` | all |
+| `sure` | for each, how sure the drafter is that it is accepted | `conf` | `chances`, `alone`, `tree`, `branch` |
+| `seen` | for each, how likely the token is | `p_top1` | `chances`, `tree`, `branch` |
+| `other` | only if one slot drafted: for each draft the second token, its chance, the third token, its chance | `fork_alt_id`, `p_top2`, `fork2_alt_id`, `p_top3` | `tree` takes the second one, `branch` both |
+| `after` | only if one slot drafted, and its first draft has a second token: the `min(depth - 1, 2)` tokens that would follow that one, each with its chance | `graph_y` | `branch` |
 
-The last one is, at a temperature above 0, how likely the token wins with the noise that the target will use
-(`kFlagGumbelPosterior`), and at 0 its plain chance among all tokens.
+At a temperature above 0, the chances say how likely the token wins with the noise that the target will use
+(`kFlagGumbelPosterior`). At 0 they are plain chances among all tokens. The temperature alone decides which it is.
 
-Only if one slot drafts, for each of its drafts, these as well:
+`branch` may want to know what follows another second token. That needs a second launch, since the head of the drafter
+runs again (`draft_dspark_fork_continuation`). It is the order `Follow`, number 56, between `Draft` and `Run`. It has
+three words: how many drafts are before the branch, the branch's first token, and how many tokens are wanted after it (1
+or 2). It is never deeper than the drafts: `before + 1 + wanted <= depth`. The answer is `Drafts` again, with the tokens
+in `token` and their chances in `seen`.
 
-| Number | In ds41-fast | Read by |
-|---|---|---|
-| The second token, or none | `fork_alt_id` | the tree |
-| How likely it is | `p_top2` | the tree |
-| The third token, or none | `fork2_alt_id` | the tree, at a temperature above 0 |
-| How likely it is | `p_top3` | the same |
-| Up to two tokens that would follow the second token of the first draft: `depth - 1` of them, at most 2 | `graph_y` | the same |
-| How likely each of these is | `graph_y` | the same |
-
-The tree may want to know what follows another second token. That needs a second launch, since only the head of the
-drafter runs again (`draft_dspark_fork_continuation`). It is an order between `Draft` and `Run`, for all ranks:
-
-- It says: the slot, the position of its last token, how many drafts are before the branch (0 to 6), the branch's first
-  token, how many tokens are wanted after it (1 or 2), and `sample`. The branch and what is wanted are never deeper than
-  the drafts: `before + 1 + wanted <= depth`.
-- The answer has so many tokens, and for each the bits of a float that says how likely it is.
-
-After a pass of one slot with a temperature above 0, the tree reads `Experts` (order 32) for the rows that stay: the
+After a pass of one slot with a temperature above 0, `branch` reads `Experts` (order 32) for the rows that stay: the
 slot's own rows up to the last accepted draft, and those of the branch if it won. A row with 65535 is left out.
 
 ## Not reached by default
