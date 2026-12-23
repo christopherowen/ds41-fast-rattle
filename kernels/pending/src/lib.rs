@@ -5,7 +5,6 @@
 //! Whoever ports one deletes it here, and the mover's launch then names the crate that has it. There is a file for each
 //! part of the mover, so that several people can add to them at once.
 
-pub mod coded;
 pub mod engram;
 pub mod mixes;
 pub mod moves;
@@ -16,8 +15,6 @@ ds41_common::programs! {
     mixes = mixes::kernels,
     mix_parts = mixes::parts,
     engram = engram::kernels,
-    coded_few = coded::few,
-    coded_tiles = coded::tiles,
     cyclic = moves::cyclic,
     move_rows = moves::move_rows,
 }

@@ -25,7 +25,7 @@ def table(l):
     assert set(rest[1:2] + rest[4:5] + rest[6:]) == {'0'}, l.arguments
     m, n = int(rows), int(columns)
     given = [codes, m * LOOKED // 16, scales, m * GROUPS, weight, MADE * LOOKED // 16, scale, MADE * LOOKED // 1024]
-    return given, m * n * 2, [out], [rows, columns, width, from_row, 0, width, width, 0, columns, 0, 0]
+    return given, m * n * 2, [out], [rows, columns, GROUPS, from_row, 0, GROUPS, GROUPS, 0, columns, 0, 0]
 
 @same.launch('rt_linear_mxfp8_mma_tiled_kernel')
 def coded_tiles(l):
