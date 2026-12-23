@@ -112,10 +112,6 @@ impl Ring for Told {
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
-    fn wait_for_parts(&self, on: &Stream, _rows: usize, _sent: Sent) -> Result<()> {
-        self.tell(Some(on), "sum_mix_wait", &[])
-    }
-
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         let mut said = vec![
             At(rows.streams.cu_deviceptr()), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),

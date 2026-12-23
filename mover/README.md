@@ -326,10 +326,12 @@ In `bin/traced.rs` the ring's stand-in is the store too, with the lines of `hook
 - Between two layers `Rows::projected` or `Halves::goes_on` say what is done already for the next one. A graph of a
   decode pass ends with `Rows::sum`, and the next one begins with `start_few`.
 - The kernels of the second step for up to 192 rows put their sums right into the ring's memory. `Sent` says how, and
-  the ring's part for it is `wait_for_parts` and `sum_and_mix`, or `sum_two_waves` and `sum_waves`.
-- With 4 to 32 rows both steps of the experts run at the same time (`Experts::both`). The first kernel of ds41-fast
-  tells the second one itself that it may start: it signals the event `ev_w1w3_pdl` in the middle. `cuda-core` has no
-  such launch. Here the stream records the event after the first kernel, and the second one waits longer.
+  the ring's part for it is `sum_and_mix`, or `sum_two_waves` and `sum_waves`. The stream waits for the mixes before
+  `sum_and_mix`, whose first kernel waits for the other ranks' parts.
+- With up to 64 rows in decode passes, and 4 to 32 in prompts, both steps of the experts run at the same time
+  (`Few::both`). The first kernel of ds41-fast tells the second one itself that it may start: it signals the event
+  `ev_w1w3_pdl` in the middle. `cuda-core` has no such launch. Here the stream records the event after the first
+  kernel, and the second one waits longer.
 - Up to eight rows of a decode pass, attention finds its mixes itself, and has to record `Rows::mixed[0]` when they are
   there. For more rows `Layers::run_few` calls `share_beside` before attention.
 - For rows that the ranks share, attention writes this rank's rows to `Rows::attended`, from its start on, as the
