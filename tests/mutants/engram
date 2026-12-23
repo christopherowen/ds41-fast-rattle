@@ -1,0 +1,31 @@
+head < 8
+=>
+head < 7
+----
+two ^ c ^ d
+=>
+two ^ c
+----
+first as u64 + hash % count as u64
+=>
+hash % count as u64
+----
+rank != head % 4
+=>
+rank != head % 3
+----
+global >= first as u64 + count as u64
+=>
+global > first as u64 + count as u64
+----
+start + (global - first as u64)
+=>
+global - first as u64
+----
+base + index / 15 * 4096
+=>
+index / 15 * 4096
+----
+index % 15 * 264
+=>
+index % 16 * 264
