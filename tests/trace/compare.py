@@ -37,7 +37,8 @@ class Rules:
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
-        its buffer and then its length. It may change `grid`, `block`, `shared` and `marks` of what it is given."""
+        its buffer and then its length. It may change `grid`, `block`, `shared`, `marks` and `stream` of what it is
+        given."""
         def keep(function):
             assert name not in self.launches, name
             self.launches[name] = function
@@ -253,6 +254,13 @@ def main():
             compared += len(theirs) - sum(max(count, 0) for count in left.values())
             theirs = [(line, False) for line, count in sorted(left.items()) for _ in range(count)]
             lines = [line for line, count in sorted(left.items()) for _ in range(-count)]
+            # These may still be the same but for what the rules leave open.
+            for line, _ in theirs[:]:
+                found = next((other for other in lines if same(line, other, False)), None)
+                if found is None: continue
+                theirs.remove((line, False))
+                lines.remove(found)
+                compared += 1
         else: compared += sum(move(lines, theirs))
         i = j = bad = 0
         while i < len(theirs) or j < len(lines):
