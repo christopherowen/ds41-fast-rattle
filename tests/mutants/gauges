@@ -1,0 +1,96 @@
+    if n >= 10 {
+=>
+    if n > 10 {
+----
+        push_digits(out, count - 1, n / 10);
+=>
+        push_digits(out, count - 1, n);
+----
+        Kind::Counter => out.extend_from_copies(b" counter\n"),
+=>
+        Kind::Counter => out.extend_from_copies(b" gauge\n"),
+----
+    push_digits(out, 6, rest);
+=>
+    push_number(out, rest);
+----
+        if left >= all - rest {
+=>
+        if left > all - rest {
+----
+        millionths = 10 * millionths + digit;
+        left = rest;
+=>
+        millionths = 10 * millionths + digit;
+----
+    if left > all - left || (left == all - left && millionths % 2 == 1) {
+=>
+    if left > all - left || left == all - left {
+----
+    if left > all - left || (left == all - left && millionths % 2 == 1) {
+=>
+    if left > all - left {
+----
+        return (whole + 1, 0);
+=>
+        return (whole, 0);
+----
+    if all == 0 {
+        return (0, 0);
+    }
+=>
+    if all == 0 {
+        return (part, 0);
+    }
+----
+const BOUNDS: [u64; 13] = [50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
+=>
+const BOUNDS: [u64; 13] = [50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
+----
+            let more = if nanos <= bucket.most * 1_000_000 { 1 } else { 0 };
+=>
+            let more = if nanos < bucket.most * 1_000_000 { 1 } else { 0 };
+----
+            let more = if nanos <= bucket.most * 1_000_000 { 1 } else { 0 };
+=>
+            let more = if nanos / 1_000_000 <= bucket.most { 1 } else { 0 };
+----
+        self.micros = self.micros.saturating_add(nanos / 1_000);
+=>
+        self.micros = self.micros.saturating_add(nanos / 1_000 + 1);
+----
+        push_with(out, name, b"_bucket{le=\"+Inf\"}", self.count);
+=>
+        push_with(out, name, b"_bucket{le=\"+Inf\"}", self.micros);
+----
+    } else if rest % 10 == 0 {
+        push_digits(out, 2, rest / 10);
+=>
+    } else if rest % 10 == 0 {
+        push_digits(out, 1, rest / 10);
+----
+    push_ratio(out, b"ds41_avg_accepted_drafts_per_step", engine.accepted, engine.slot_steps);
+=>
+    push_ratio(out, b"ds41_avg_accepted_drafts_per_step", engine.accepted, engine.steps);
+----
+    push_count(out, b"ds41_prefix_requests_total{outcome=\"miss\"}", prefix.miss);
+=>
+    push_count(out, b"ds41_prefix_requests_total{outcome=\"resume\"}", prefix.miss);
+----
+    push_of_kind(out, b"ds41_vision_cache_bytes", Kind::Gauge, vision.bytes);
+    push_of_kind(out, b"ds41_vision_cache_images", Kind::Gauge, vision.images);
+=>
+    push_of_kind(out, b"ds41_vision_cache_images", Kind::Gauge, vision.images);
+    push_of_kind(out, b"ds41_vision_cache_bytes", Kind::Gauge, vision.bytes);
+----
+                    Outcome::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
+=>
+                    Outcome::Cancelled => self.failed = self.failed.saturating_add(1),
+----
+            Event::Began(nanos) => self.first.add(nanos),
+=>
+            Event::Began(nanos) => self.last.add(nanos),
+----
+            Event::Admitted(tokens) => self.prompt_tokens = self.prompt_tokens.saturating_add(tokens),
+=>
+            Event::Admitted(tokens) => self.prompt_tokens = self.prompt_tokens.wrapping_add(tokens),

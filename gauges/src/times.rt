@@ -1,0 +1,115 @@
+//! How long things took: `LatencyHistogramSnapshot`.
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.gauges.specs use digits, seconds, summary, text_of, times_after, times_rows };
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
+use crate::write::{push_count, push_digits, push_help, push_millionths, push_number, push_type, Kind};
+use std::vec::Vec;
+
+/// `LATENCY_BUCKET_BOUNDS_SECS`, in milliseconds.
+const BOUNDS: [u64; 13] = [50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
+
+/// How many took no longer than this many milliseconds.
+#[derive(Clone, Copy)]
+pub struct Bucket {
+    most: u64,
+    count: u64,
+    ghost small: { most ≤ 300000 },
+}
+
+#[derive(Drop)]
+pub struct Times {
+    buckets: Vec<Bucket>,
+    count: u64,
+    /// All times together, in microseconds.
+    micros: u64,
+}
+
+impl Times {
+    #[total]
+    pub fn new() -> Times
+        ensures { result ≡ specs.no_times }
+        ensures none { result ≡ summary [] }
+    {
+        let mut buckets = Vec::new();
+        for most in &BOUNDS {
+            buckets.push(Bucket { most: *most, count: 0 });
+        }
+        Times { buckets, count: 0, micros: 0 }
+    }
+
+    /// `LatencyHistogramSnapshot::observe`, with nanoseconds. All numbers stop at 2^64 - 1.
+    ///
+    /// `counts`: each bucket has the count of all times up to its bound, whatever their order.
+    #[total]
+    pub fn add(&mut self, nanos: u64)
+        ensures { self.new ≡ times_after nanos self.old }
+        ensures counts { (seen : List ℕ) → self.old ≡ summary seen → self.new ≡ summary (seen ++ [ nanos ]) }
+    {
+        let buckets = std::mem::replace(&mut self.buckets, Vec::new());
+        for bucket in buckets {
+            let more = if nanos <= bucket.most * 1_000_000 { 1 } else { 0 };
+            self.buckets.push(Bucket { most: bucket.most, count: bucket.count.saturating_add(more) });
+        }
+        self.count = self.count.saturating_add(1);
+        self.micros = self.micros.saturating_add(nanos / 1_000);
+    }
+
+    /// `append_histogram_prometheus`.
+    #[total]
+    pub fn push(&self, out: &mut Vec<u8>, name: &[u8], help: &[u8])
+        ensures { out.new ≡ out.old ++ text_of (times_rows name.now help.now self.now) }
+    {
+        push_help(out, name, help);
+        push_type(out, name, Kind::Histogram);
+        for bucket in self.buckets.as_slice() {
+            push_bucket(out, name, bucket);
+        }
+        push_with(out, name, b"_bucket{le=\"+Inf\"}", self.count);
+        let mut sum = Vec::new();
+        sum.extend_from_copies(name);
+        sum.extend_from_copies(b"_sum");
+        push_millionths(out, sum.as_slice(), self.micros);
+        push_with(out, name, b"_count", self.count);
+    }
+}
+
+/// A count whose name has an end.
+#[total]
+fn push_with(out: &mut Vec<u8>, name: &[u8], end: &[u8], n: u64)
+    ensures { out.new ≡ out.old ++ specs.row (specs.Count (name.now ++ end.now) n) }
+{
+    out.extend_from_copies(name);
+    push_count(out, end, n);
+}
+
+#[total]
+fn push_bucket(out: &mut Vec<u8>, name: &[u8], bucket: &Bucket)
+    ensures { out.new ≡ out.old ++ specs.row (specs.bucket_row name.now bucket.now) }
+{
+    out.extend_from_copies(name);
+    out.extend_from_copies(b"_bucket{le=\"");
+    push_seconds(out, bucket.most);
+    push_count(out, b"\"}", bucket.count);
+}
+
+/// Milliseconds as seconds, in as few digits as they need.
+#[total]
+fn push_seconds(out: &mut Vec<u8>, millis: u64)
+    ensures { out.new ≡ out.old ++ seconds millis }
+{
+    push_number(out, millis / 1_000);
+    let rest = millis % 1_000;
+    if rest == 0 {
+        return;
+    }
+    out.push(b'.');
+    if rest % 100 == 0 {
+        push_digits(out, 1, rest / 100);
+    } else if rest % 10 == 0 {
+        push_digits(out, 2, rest / 10);
+    } else {
+        push_digits(out, 3, rest);
+    }
+}

@@ -47,6 +47,8 @@ function states what it does, and the build fails unless a proof shows that it d
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, and the fewest digits that read as an `f64`. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved. The sockets are missing |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
+| `replies` | The answers that `/v1/responses` keeps, so that a later request can go on from one. A conversation is a chain of turns, and answers to the same turn share all before it. It keeps all its items in order for as long as an answer or a request needs it, whatever is deleted. After each call there are no more answers and bytes than the limits say, and none that is too old. The first to go is the one that nobody asked for longest | Proved, with sizes that `replies` counts itself |
+| `gauges` | The text of `/metrics`. Each counter is where it belongs, and whoever reads the text line by line finds each name with its number. Each bucket has the count of all times up to its bound, and fractions are the nearest ones with six digits | Proved, without floats |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 577 of ds41-fast's CUDA kernels, in Rust for NVIDIA's cuda-oxide. ds41-fast launches [614](kernels/launched.txt), and can reach 612 of them. Of the other 35, 34 belong to the experts and still have to pass their tests. The last one does nothing, so there is nothing to compare. A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels on a CPU; not run on a GPU |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
@@ -109,6 +111,8 @@ research preview that its authors say isn't maintained or audited.
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `ask` | `parse_chat_req_params`, `parse_completion_req_params`, `parse_anthropic_req_params`, `parse_submit_opts`, the stop texts, `parse_image_block_to_prepared` before it makes pixels, and `strip_claude_billing_header` | 100,000 bodies, 100,000 pictures and 100,000 texts, all the same |
 | `ask` | `parse_chat_messages_with_images`, `parse_tools`, `tool_schema`, `tools_requested`, `is_mandatory_tool_choice`, the order of the answers of tools, `python_number` and `cache_salt_id` | 100,000 bodies with 191,000 messages and 31,000 calls, 48,000 of them read and the others refused in the same words. 100,000 numbers, values and salts. All the same |
+| `replies` | `ResponseStore`, `History` and `Segment` of `response_store.rs`, with a clock that the test sets | 7,000 plays with 720,000 events, all the same: which answers are there, their bytes, what each one says, and all items of the conversations |
+| `gauges` | `format_prometheus_with_limits`, `format_prefix_prometheus`, `format_frontend_prometheus`, `FeatureCache::prometheus` and `FrontendMetrics` | 42,000 pages with 3.7 million lines, all the same but for 9,500 pages with a [nearer fraction](docs/port.md#where-it-differs-from-the-c-on-purpose) |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -148,6 +152,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `pace` | 30 of 30 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
+| `replies` | 30 of 30 | |
+| `gauges` | 22 of 22 | |
 | `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
@@ -195,7 +201,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //tokens //lists //chat //calls //stops //answers //replies //gauges //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 
