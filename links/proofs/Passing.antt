@@ -96,7 +96,7 @@ drop_both (suc first) second (word ∷ all) =
     later : (second first : ℕ) → suc (second + first) ≡ second + suc first
     later second first = omega
 
-drop_more : (count place : ℕ) (all : List ℕ) → drop (count * place) (drop count all) ≡ drop (count * suc place) all
+pub drop_more : (count place : ℕ) (all : List ℕ) → drop (count * place) (drop count all) ≡ drop (count * suc place) all
 drop_more count place all = drop_both count (count * place) all ∙ ap (λ count. drop count all) (one_place count place)
   where
     one_place : (count place : ℕ) → count * place + count ≡ count * suc place

@@ -1,16 +1,18 @@
 -- What a round means for all ranks: whoever gets to its end has the same words, and they are everybody's.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.links.crate.proofs.Words use one_frame
+from Rattle.links.crate.proofs.Passing use drop_more
+from Rattle.links.crate.proofs.Words use back_of, front_of, no_offset, one_frame
 from Rattle.links.specs.Frame use frame_bytes, framed
 from Rattle.links.specs.Round use Passed, next, part
 from Rattle.links.specs.Together use Arrives, IsHome, Ready, Round, Sends, Voting, came_over, is_none, over, went_over
 from Rattle.links.specs.Meet use hello, hello_bytes
-from Rattle.links.specs.Votes use is_among, verdict_of, vote_word
+from Rattle.links.specs.Votes use AllAgree, is_among, repeated, verdict_of, vote_word
 from Rattle.links.types use meet-Home as Home, star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
 from Rattle.wire.specs use AreWords
+from Rattle.wire.specs.Agreement use agreement_words
 from Rattle.wire.specs.Handshake use magic
-from Rattle.wire.types use handshake-Greeting as Greeting, handshake-Transport as Transport
+from Rattle.wire.types use agreement-Agreement as Agreement, handshake-Greeting as Greeting, handshake-Transport as Transport
 from RattleGenerated.Prelude use cond
 from RattleLanguage.Options use all
 from native.List use drop, get_or, length, length-append, length-take, take
@@ -195,6 +197,50 @@ mod _ {ranks : ℕ} {kind : ℕ → ℕ} {vote : ℕ → Vote} {links : ℕ → 
       let (votes, ends, counts) = it.concludes rank below works in
       let (others, other_ends, other_counts) = it.concludes other other_below other_works in
       sym counts ∙ ap verdict_of (one_answer it.round rank other below other_below votes others ends other_ends) ∙ other_counts
+
+-- ## The agreement
+
+part_repeated : (count rank : ℕ) (words : List ℕ) → rank < count → part (length words) rank (repeated count words) ≡ words
+part_repeated zero _ _ below = absurd (omega only below)
+part_repeated (suc count) zero words _ =
+    ap (λ offset. take (length words) (drop offset (words ++ repeated count words))) (no_offset (length words))
+      ∙ front_of words (repeated count words)
+part_repeated (suc count) (suc rank) words below =
+    ap (take (length words)) (sym (drop_more (length words) rank (words ++ repeated count words))
+        ∙ ap (drop (length words * rank)) (back_of words (repeated count words)))
+      ∙ part_repeated count rank words (omega only below)
+
+same_wide : {one two : ℕ} → one % 4294967296 ≡ two % 4294967296 → one / 4294967296 ≡ two / 4294967296 → one ≡ two
+same_wide low high = omega only (low, high)
+
+same_fields : (one two : Agreement) → one.version ≡ two.version → one.ranks ≡ two.ranks → one.slots ≡ two.slots
+    → one.rows ≡ two.rows → one.context ≡ two.context → one.pool_tokens ≡ two.pool_tokens → one.flags ≡ two.flags
+    → one.table_layout ≡ two.table_layout → one.pack ≡ two.pack → one.guide ≡ two.guide → one.binary ≡ two.binary
+    → one.table ≡ two.table → one ≡ two
+same_fields one two a b c d e f g h i j k l = grind only (a, b, c, d, e, f, g, h, i, j, k, l)
+
+same_agreement : (one two : Agreement) → one.ranks < 256 → one.slots < 256 → two.ranks < 256 → two.slots < 256
+    → agreement_words one ≡ agreement_words two → one ≡ two
+same_agreement one two ranks slots other_ranks other_slots same =
+    let word = λ (place : ℕ). ap (λ words. get_or words place 0) same in
+    let sizes : one.ranks + 256 * one.slots + 65536 * one.rows ≡ two.ranks + 256 * two.slots + 65536 * two.rows = word 1 in
+    same_fields one two (word 0) (omega only (sizes, ranks, slots, other_ranks, other_slots)) (omega only (sizes, ranks, slots, other_ranks, other_slots)) (omega only (sizes, ranks, slots, other_ranks, other_slots)) (word 2)
+      (word 3) (word 5) (same_wide (word 6) (word 7)) (same_wide (word 8) (word 9)) (same_wide (word 10) (word 11))
+      (same_wide (word 12) (word 13)) (same_wide (word 14) (word 15))
+
+-- If one rank finds that all agree, then every rank brought the same agreement.
+pub one_agreement : {ranks : ℕ} {kind : ℕ → ℕ} {agreement : ℕ → Agreement} {links : ℕ → Links}
+      {result : ℕ → Option (List ℕ)} {passed : ℕ → List Passed}
+    → Round ranks kind (λ rank. agreement_words (agreement rank)) links result passed
+    → ((rank : ℕ) → rank < ranks → ((agreement rank).ranks < 256) × ((agreement rank).slots < 256))
+    → (rank other : ℕ) → rank < ranks → other < ranks
+    → (all : List ℕ) → result rank ≡ some all → AllAgree ranks (agreement rank) all → agreement other ≡ agreement rank
+one_agreement {ranks} {agreement = agreement} it small rank other below other_below all is (repeats, _) =
+    let (said, _, _) = everyones it rank other below other_below all is in
+    let (ranks_small, slots_small) = small rank below in
+    let (other_ranks_small, other_slots_small) = small other other_below in
+    same_agreement (agreement other) (agreement rank) other_ranks_small other_slots_small ranks_small slots_small
+      (said ∙ ap (part 16 other) repeats ∙ part_repeated ranks other (agreement_words (agreement rank)) other_below)
 
 -- ## The start
 
