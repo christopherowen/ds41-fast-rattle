@@ -157,5 +157,75 @@ def _(rng, n=3):
     return dict(input=it, fp8=junk(rng, (n, HIDDEN), np.uint8), scales=junk(rng, (n, HIDDEN // 32), np.uint8)), Call('ds41_act_quant_mxfp8_kernel', n * 40, 128, ['input', 'fp8', 'scales', n, HIDDEN]), Call('act_quant_mxfp8', n * 40, 128, [Slice('input'), Slice('fp8'), Slice('scales')])
 
 
+
+
+# ---------------------------------------------------------------- the state of a slot
+SLOTS = 2
+
+
+@test('snapshot_win_ring', flips=12, cases=[dict(base=125, rows=9), dict(base=-1, rows=3)])
+def _(rng, base, rows):
+    b = dict(ring=junk(rng, (SLOTS, 40, 128, 512), np.uint16), saved=junk(rng, (SLOTS, 40, 9, 512), np.uint16))
+    return b, Call('rt_kv_win_ring_snapshot_kernel', (2, 40, rows), 256, ['ring', 'saved', 1, base, rows, 40]), Call('snapshot_win_ring', 40 * rows, 256, [Slice('ring'), Slice('saved'), 1, base, rows])
+
+
+@test('restore_win_ring', flips=12, cases=[dict(base=125, length=127, rows=7), dict(base=40, length=46, rows=5), dict(base=40, length=38, rows=4)])
+def _(rng, base, length, rows):
+    b = dict(ring=junk(rng, (SLOTS, 40, 128, 512), np.uint16), saved=junk(rng, (SLOTS, 40, 9, 512), np.uint16))
+    return b, Call('rt_kv_win_ring_restore_kernel', (2, 40, rows), 256, ['saved', 'ring', 1, base, length, rows, 40]), \
+        Call('restore_win_ring', 40 * rows, 256, [Slice('saved'), Slice('ring'), 1, base, length, rows])
+
+
+@test('snapshot_slots', flips=12)
+def _(rng, slots=3):
+    """The C++ gets a list of slots, and the port has a place for each slot."""
+    base, rows = np.array([125, 7, 300], np.uint32), np.array([9, 0, 4], np.uint32)
+    b = dict(ring=junk(rng, (slots, 40, 128, 512), np.uint16), saved=junk(rng, (slots, 40, 9, 512), np.uint16), key=junk(rng, (slots, 3, 512), np.uint32), score=junk(rng, (slots, 3, 512), np.uint32),
+             at=junk(rng, (slots, 3), np.uint32), saved_key=junk(rng, (slots, 3, 512), np.uint32), saved_score=junk(rng, (slots, 3, 512), np.uint32), saved_at=junk(rng, (slots, 3), np.uint32),
+             base_of=junk(rng, slots, np.uint32), even_at=junk(rng, (slots, 24), np.uint32), bases=base, rows=rows)
+    items = np.full((64, 3), (-1, 0, 0), np.int32); items[:slots] = [(s, base[s], rows[s]) for s in range(slots)]
+    return b, Call('rt_kv_spec_snapshot_batch_kernel', (41, slots), 256, ['ring', 'saved', 'key', 'score', 'at', 'saved_key', 'saved_score', 'saved_at', 'base_of', 'even_at', np.int32(slots).tobytes() + items.tobytes(), 40]), \
+        Call('snapshot_slots', (41, slots), 576, [Slice('bases'), Slice('rows'), Slice('ring'), Slice('key'), Slice('score'), Slice('at'), Slice('saved'), Slice('saved_key'), Slice('saved_score'), Slice('saved_at'), Slice('base_of'), Slice('even_at'), slots])
+
+
+def carries(rng, slots=3):
+    return {**{k: junk(rng, (slots, 3, 512), np.uint32) for k in ('saved_key', 'saved_score', 'key', 'score')}, **{k: junk(rng, (slots, 3, 8, 512), np.uint32) for k in ('even_key', 'even_score')},
+            **{k: np.full((slots, 3), 7, np.uint32) for k in ('saved_at', 'at')}, 'even_at': np.full((slots, 3, 8), 2**32 - 1, np.uint32)}
+
+
+@test('restore_carry', cases=[dict(length=n) for n in (100, 101, 1)])
+def _(rng, length):
+    b = carries(rng); b['at'][1, 0] = b['saved_at'][1, 1] = b['even_at'][1, 2, 5] = b['even_at'][1, 2, 7] = b['even_at'][1, 1, 2] = 100
+    names = ['saved_key', 'saved_score', 'saved_at', 'even_key', 'even_score', 'even_at', 'key', 'score', 'at']
+    return b, Call('rt_kv_restore_carry_kernel', 3, 256, [*names, 1, length]), Call('restore_carry', 3, 256, [*map(Slice, names), 3, 1, length])
+
+
+@test('commit_carry')
+def _(rng):
+    b = carries(rng); b['at'][2, 0] = b['even_at'][2, 1, 3] = b['at'][2, 1] = 100; names = ['even_key', 'even_score', 'even_at', 'key', 'score', 'at']
+    return b, Call('rt_fork_commit_carry_from_spec_even_kernel', 3, 256, [*names, 2, 0, 100]), Call('commit_carry', 3, 256, [*map(Slice, names), 3, 2, 0, 100])
+
+
+@test('copy_entry', cases=[dict(entry=e, wide=w, source=s) for e, w, s in ((130, True, 0), (63, False, 3), (64, True, 2))])
+def _(rng, entry, wide, source, most=4, pages=6):
+    """Without a wide pool the C++ gets null pointers, and the port empty slices."""
+    b = dict(key=junk(rng, (pages, 64, 512), np.uint16), fp4=junk(rng, (pages, 64, 288), np.uint8), wide=junk(rng, (pages, 64, 128), np.uint16), index=junk(rng, (pages, 4352), np.uint8), table=np.full((3, 4, most), -1, np.int32))
+    b['table'][1, :, :3] = [[0, 1, 2]] * 4; b['table'][2, :, :3] = [[3, 4, 5]] * 4; b['table'][2, 3, 0] = -1; page = entry // 64
+    big = (lambda name: name if wide else None); some = (lambda name: Slice(name) if wide else Slice(name, 0))
+    return b, Call('rt_fork_copy_single_comp_entry_kernel', 1, 256, ['table', big('key'), 'fp4', big('wide'), 'index', 1, 2, entry, source, most]), \
+        Call('copy_entry', 1, 256, [Slice('table'), some('key'), Slice('fp4'), some('wide'), Slice('index'), (4 + source) * most + page, (8 + source) * most + page, entry % 64])
+
+
+@test('pack_candidates', cases=[dict(mode=m) for m in ('plain', 'fault', 'slots', 'no places', 'no positions')])
+def _(rng, mode, n=40):
+    b = dict(scores=rng.normal(size=n), ids=rng.integers(0, 129280, n).astype(np.int32), out=junk(rng, (n, 4), np.uint32), fault=np.array([5], np.uint32), faults=rng.integers(0, 3, 64).astype(np.uint32),
+             fault_at=rng.integers(0, 20, 64).astype(np.uint32), cleared_at=rng.integers(0, 3, 64).astype(np.uint32), slots=rng.integers(-1, 65, n).astype(np.int32), positions=(rng.integers(0, 21, n) - 1).astype(np.int32))
+    many = mode not in ('plain', 'fault')
+    of = dict(fault=mode == 'fault', faults=many, fault_at=mode in ('slots', 'no positions'), cleared_at=many, slots=many, positions=mode in ('slots', 'no places'))
+    c = {k: k if on else None for k, on in of.items()}; r = {k: Slice(k) if on else Slice(k, 0) for k, on in of.items()}
+    return b, Call('rt_lm_head_pack_arg_cands_kernel<false>', 2, 32, ['scores', 'ids', 'out', n, c['fault'], 4, c['faults'], c['fault_at'], c['cleared_at'], c['slots'], c['positions']]), \
+        Call('pack_candidates', 2, 32, [Slice('scores'), Slice('ids'), Slice('out', n), r['fault'], 4, r['faults'], r['fault_at'], r['cleared_at'], r['slots'], r['positions']])
+
+
 DTYPE = dict(F32=0, BF16=1)
 if __name__ == '__main__': main('core')
