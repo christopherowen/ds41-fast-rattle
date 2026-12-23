@@ -5,10 +5,12 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, pieces_fit, pieces_said, texts_said
 from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
 from Rattle.chat.specs.Parts use add, add_all, dsml, plain, says
+from Rattle.chat.specs.Prompt use any_tools, encoded, rest_encoded
 from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
 from Rattle.chat.specs.Turns use
     all_blank, any_answers, any_starts, last_turn, only_reminders, reminders_from, user_starts
 from Rattle.core.specs.Sequences.Slice use between
+from Rattle.tokens.specs.Vocabulary use same
 from RattleGenerated.Prelude use None
 from native.List use drop, length
 from std.Bool use true, ◌&&◌
@@ -121,4 +123,27 @@ abbrev pub turns-last_turn {𝓁} : given.turns-last_turn-given {𝓁, _}
 turns-last_turn = record {
   loop-at = λ now. last_turn now.at now.last (drop now.at now.messages.now) ≡ last_turn 0 None now.messages.now;
   loop-at-measure = λ now. length now.messages - now.at;
+}
+
+-- ## The prompt
+
+abbrev pub prompt-any_tools {𝓁} : given.prompt-any_tools-given {𝓁, _}
+prompt-any_tools = record { loop-message = λ now. any_tools now.message-iterator ≡ any_tools now.messages.now; }
+
+abbrev pub prompt-encode {𝓁} : given.prompt-encode-given {𝓁, _}
+prompt-encode = record {
+  loop-at = λ now.
+      (now.at ≤ length now.messages.now)
+      × (rest_encoded now.setting now.at now.asked now.goes_on now.parts (drop now.at now.messages.now)
+          ≡ encoded now.messages.now now.thinking now.effort)
+      × (now.setting.thinking ≡ now.thinking);
+  loop-at-measure = λ now. length now.messages - now.at;
+}
+
+abbrev pub prompt-same_text {𝓁} : given.prompt-same_text-given {𝓁, _}
+prompt-same_text = record {
+  loop-at = λ now.
+      (now.at ≤ length now.other.now) × (now.at ≤ length now.one.now)
+      × (same (drop now.at now.one.now) (drop now.at now.other.now) ≡ same now.one.now now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
 }

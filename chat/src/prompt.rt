@@ -1,0 +1,393 @@
+//! The prompt.
+
+ghost {
+    from Rattle.chat.specs.Prompt use
+        answer_said, any_tools, asks, body_said, bounded, effort_said, encoded, end_said, ends_thinking, first_wrong,
+        goes_on_after, head_said, if_calls_said, is_next, keeps, later_said, message_said, over,
+        reminder_said, system_said, tail_said, thought_said, turn_said, wrong_body, wrong_task
+};
+ghost { from Rattle.chat.specs.Parts use add, add_all, plain };
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost { from Rattle.tokens.specs.Vocabulary use same };
+ghost { from native.List use drop, length };
+
+use crate::blocks::{push_blocks, push_extras, push_texts};
+use crate::content::push_content;
+use crate::message::{Block, Call, Message, Role, Task};
+use crate::parts::{mark, say, ASSISTANT, END, REMINDER, START, SYSTEM, THINK, THINK_END, USER};
+use crate::tools::push_calls;
+use crate::turns::last_turn;
+use std::vec::Vec;
+use tokens::prompt::Part;
+
+/// Why there is no prompt. Each has the place of the message.
+#[derive(Clone, Copy)]
+pub enum Wrong {
+    /// The format has no such role, or the messages weren't put in order.
+    Role(usize),
+    /// Tools or a format for the answer, which only a system message may have.
+    Blocks(usize),
+    /// The format has no such task.
+    Task(usize),
+}
+
+/// What holds for all messages of a conversation.
+#[derive(Clone, Copy)]
+pub(crate) struct Setting {
+    thinking: bool,
+    effort: u32,
+    /// There are tools, so all thoughts of the model stay.
+    has_tools: bool,
+    /// Where the last turn begins. Without tools only the thoughts since then stay.
+    turn: Option<usize>,
+}
+
+/// `encode_normalized`: the prompt for a conversation that `normalize` put in order. `effort` counts if the model is to
+/// think, and is from 1 to 100.
+#[total]
+pub fn encode(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, Wrong>
+    ensures { result ≡ encoded messages.now thinking effort }
+{
+    let setting = Setting { thinking, effort, has_tools: any_tools(messages), turn: last_turn(messages) };
+    let mut parts = Vec::new();
+    mark(&mut parts, START);
+    let mut goes_on = false;
+    let mut asked = false;
+    let mut at = 0;
+    while at < messages.len() {
+        let message = &messages[at];
+        let over = over(messages, at + 1);
+        if let Some(wrong) = push_message(&mut parts, &setting, at, asked, over, message) {
+            return Err(wrong);
+        }
+        goes_on = goes_on_after(at, over, message);
+        asked = message.task.is_some();
+        at += 1;
+    }
+    if !goes_on {
+        push_turn(&mut parts, thinking);
+    }
+    Ok(parts)
+}
+
+/// `EncodedPrompt::opens_thinking`: the prompt ends in a thought, which the model goes on with.
+#[total]
+pub fn opens_thinking(parts: &[Part]) -> bool
+    ensures { result ≡ ends_thinking parts.now }
+{
+    if parts.len() == 0 {
+        return false;
+    }
+    let last = &parts[parts.len() - 1];
+    if !last.special {
+        return false;
+    }
+    same_text(&last.text, THINK.as_bytes())
+}
+
+#[total]
+fn same_text(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ same one.now other.now }
+{
+    let mut at = 0;
+    while at < one.len() {
+        if at >= other.len() {
+            return false;
+        }
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    at == other.len()
+}
+
+#[total]
+fn any_tools(messages: &[Message]) -> bool
+    ensures { result ≡ any_tools messages.now }
+{
+    for message in messages {
+        if message.has_tools {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the thoughts of the message at a place stay.
+#[total]
+fn keeps(setting: &Setting, at: usize) -> bool
+    ensures { result ≡ keeps setting.now at }
+{
+    if !setting.thinking {
+        return false;
+    }
+    if setting.has_tools {
+        return true;
+    }
+    match setting.turn {
+        Some(turn) => turn <= at,
+        None => true,
+    }
+}
+
+/// Whether the model speaks next, after the messages before this place.
+#[total]
+fn over(messages: &[Message], at: usize) -> bool
+    requires { at ≤ length messages.now }
+    ensures { result ≡ over (drop at messages.now) }
+{
+    if at == messages.len() {
+        return true;
+    }
+    is_next(&messages[at].role)
+}
+
+#[total]
+fn is_next(role: &Role) -> bool
+    ensures { result ≡ is_next role.now }
+{
+    match role {
+        Role::Assistant => true,
+        Role::Reminder => true,
+        _ => false,
+    }
+}
+
+/// Whether the turn after a message is the model's. A system message at the start asks for nothing.
+#[total]
+fn asks(at: usize, role: &Role) -> bool
+    ensures { result ≡ asks at role.now }
+{
+    match role {
+        Role::User => true,
+        Role::System => at > 0,
+        _ => false,
+    }
+}
+
+/// Whether the model goes on where the prompt ends, if this message is the last.
+#[total]
+fn goes_on_after(at: usize, over: bool, message: &Message) -> bool
+    ensures { result ≡ goes_on_after at over message.now }
+{
+    if over {
+        if message.task.is_some() {
+            return true;
+        }
+        if asks(at, &message.role) {
+            return true;
+        }
+    }
+    matches!(message.role, Role::Assistant) && message.goes_on
+}
+
+#[total]
+fn push_message(
+    parts: &mut Vec<Part>,
+    setting: &Setting,
+    at: usize,
+    asked: bool,
+    over: bool,
+    message: &Message,
+) -> Option<Wrong>
+    ensures { result ≡ first_wrong at over message.now }
+    ensures said {
+        first_wrong at over message.now ≡ None
+          → parts.new ≡ add_all parts.old (message_said setting.now at asked over message.now)
+    }
+{
+    push_head(parts, setting, at, &message.role);
+    if let Some(wrong) = push_body(parts, setting, at, asked, message) {
+        return Some(wrong);
+    }
+    if !over {
+        return None;
+    }
+    push_tail(parts, setting, at, message)
+}
+
+#[total]
+fn push_head(parts: &mut Vec<Part>, setting: &Setting, at: usize, role: &Role)
+    ensures { parts.new ≡ add_all parts.old (head_said setting.now at role.now) }
+{
+    if at > 0 {
+        return;
+    }
+    if setting.thinking {
+        mark(parts, SYSTEM);
+        push_effort(parts, setting.effort);
+        return;
+    }
+    if matches!(role, Role::System) {
+        mark(parts, SYSTEM);
+    }
+}
+
+#[total]
+fn push_effort(parts: &mut Vec<Part>, effort: u32)
+    ensures { parts.new ≡ add_all parts.old (effort_said effort) }
+{
+    say(parts, b"Reasoning Effort: ");
+    push_number(parts, bounded(effort));
+    say(parts, b" (range 1-100, the higher the value, the more thorough the reasoning)\n\n");
+}
+
+#[total]
+fn bounded(effort: u32) -> u32
+    ensures { result ≡ bounded effort }
+{
+    if effort < 1 {
+        return 1;
+    }
+    if effort > 100 { 100 } else { effort }
+}
+
+#[total]
+fn push_number(parts: &mut Vec<Part>, number: u32)
+    requires { number ≤ 100 }
+    ensures { parts.new ≡ add parts.old (plain (of_natural number)) }
+{
+    if number == 100 {
+        say(parts, b"100");
+        return;
+    }
+    let ones = b'0' + (number % 10) as u8;
+    if number < 10 {
+        say(parts, &[ones]);
+        return;
+    }
+    say(parts, &[b'0' + (number / 10) as u8, ones]);
+}
+
+#[total]
+fn push_body(parts: &mut Vec<Part>, setting: &Setting, at: usize, asked: bool, message: &Message) -> Option<Wrong>
+    ensures { result ≡ wrong_body at message.now }
+    ensures said { parts.new ≡ add_all parts.old (body_said setting.now at asked message.now) }
+{
+    match &message.role {
+        Role::System => {
+            push_system(parts, at, &message.blocks);
+            None
+        }
+        Role::User => {
+            mark(parts, USER);
+            if push_blocks(parts, &message.blocks) { None } else { Some(Wrong::Blocks(at)) }
+        }
+        Role::Reminder => {
+            push_reminder(parts, &message.blocks);
+            None
+        }
+        Role::Assistant => {
+            push_answer(parts, keeps(setting, at) & !asked, message);
+            None
+        }
+        _ => Some(Wrong::Role(at)),
+    }
+}
+
+#[total]
+fn push_system(parts: &mut Vec<Part>, at: usize, blocks: &[Block])
+    ensures { parts.new ≡ add_all parts.old (system_said at blocks.now) }
+{
+    push_later(parts, at);
+    push_texts(parts, blocks, false);
+    push_extras(parts, blocks);
+}
+
+/// `push_head` marked the first one.
+#[total]
+fn push_later(parts: &mut Vec<Part>, at: usize)
+    ensures { parts.new ≡ add_all parts.old (later_said at) }
+{
+    if at > 0 {
+        mark(parts, SYSTEM);
+    }
+}
+
+#[total]
+fn push_reminder(parts: &mut Vec<Part>, blocks: &[Block])
+    ensures { parts.new ≡ add_all parts.old (reminder_said blocks.now) }
+{
+    mark(parts, REMINDER);
+    push_texts(parts, blocks, false);
+}
+
+/// What the model said and called.
+#[total]
+fn push_answer(parts: &mut Vec<Part>, stays: bool, message: &Message)
+    ensures { parts.new ≡ add_all parts.old (answer_said stays message.now) }
+{
+    push_thought(parts, stays, &message.reasoning);
+    push_texts(parts, &message.blocks, true);
+    push_any_calls(parts, &message.calls);
+    push_end(parts, message.goes_on);
+}
+
+#[total]
+fn push_any_calls(parts: &mut Vec<Part>, calls: &[Call])
+    ensures { parts.new ≡ add_all parts.old (if_calls_said calls.now) }
+{
+    if calls.len() > 0 {
+        push_calls(parts, calls);
+    }
+}
+
+#[total]
+fn push_end(parts: &mut Vec<Part>, goes_on: bool)
+    ensures { parts.new ≡ add_all parts.old (end_said goes_on) }
+{
+    if !goes_on {
+        mark(parts, END);
+    }
+}
+
+#[total]
+fn push_thought(parts: &mut Vec<Part>, stays: bool, reasoning: &[u8])
+    ensures { parts.new ≡ add_all parts.old (thought_said stays reasoning.now) }
+{
+    if stays {
+        push_content(parts, reasoning);
+        mark(parts, THINK_END);
+    }
+}
+
+/// The beginning of the model's turn.
+#[total]
+fn push_turn(parts: &mut Vec<Part>, thinks: bool)
+    ensures { parts.new ≡ add_all parts.old (turn_said thinks) }
+{
+    mark(parts, ASSISTANT);
+    if thinks {
+        mark(parts, THINK);
+    } else {
+        mark(parts, THINK_END);
+    }
+}
+
+#[total]
+fn push_tail(parts: &mut Vec<Part>, setting: &Setting, at: usize, message: &Message) -> Option<Wrong>
+    ensures { result ≡ wrong_task at message.now.task }
+    ensures said { parts.new ≡ add_all parts.old (tail_said setting.now at message.now) }
+{
+    let Some(task) = &message.task else {
+        if asks(at, &message.role) {
+            push_turn(parts, keeps(setting, at));
+        }
+        return None;
+    };
+    if matches!(task, Task::Action) {
+        push_turn(parts, setting.thinking);
+    }
+    let token = match task {
+        Task::Action => "<｜action｜>",
+        Task::Query => "<｜query｜>",
+        Task::Authority => "<｜authority｜>",
+        Task::Domain => "<｜domain｜>",
+        Task::Title => "<｜title｜>",
+        Task::ReadUrl => "<｜read_url｜>",
+        Task::Other(_) => return Some(Wrong::Task(at)),
+    };
+    mark(parts, token);
+    None
+}

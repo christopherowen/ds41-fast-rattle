@@ -9,5 +9,6 @@ mod blocks;
 mod content;
 pub mod message;
 mod parts;
+pub mod prompt;
 mod tools;
 mod turns;

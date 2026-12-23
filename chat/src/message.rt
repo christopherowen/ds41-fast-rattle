@@ -88,5 +88,5 @@ pub struct Message {
     pub has_tools: bool,
     pub task: Option<Task>,
     /// The model goes on with this message of its own.
-    pub open: bool,
+    pub goes_on: bool,
 }
