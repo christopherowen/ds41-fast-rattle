@@ -263,6 +263,27 @@ static void verify(const std::vector<int32_t>& slots, int k, int kept) {
                                                      rt.dspark_fast_p17f_enabled()), "window");
 }
 
+// Checks five drafts of slot 9 together with other tokens after some of them, in slots of their own: `depth` drafts are
+// before such a branch, and it has `lengths` tokens. The winner keeps `kept` of these. Without one the slot keeps so
+// many drafts of its own.
+static void branch(std::vector<int> depth, std::vector<int> lengths, int winner, int kept) {
+    auto& pool = rt.kv_pool();
+    const int base = pool.slot_seq_len(9), forks[] = {40, 41};
+    need(pool.snapshot_slot_for_spec(9, 5, rt.stream()), "snapshot");
+    need(pool.prepare_fork_slots(9, static_cast<int>(depth.size()), forks, base, depth.data(), rt.stream(),
+                                 lengths.data()), "prepare_fork");
+    Rows r;
+    add(r, 9, base, 6);
+    for (size_t i = 0; i < depth.size(); ++i) add(r, forks[i], base + depth[i] + 1, lengths[i]);
+    forward(r, {});
+    if (winner >= 0) need(pool.truncate_slot(9, base + depth[winner] + 1, rt.stream()), "truncate");
+    need(pool.finish_fork_slots(9, winner, rt.stream(), kept), "finish_fork");
+    if (winner < 0) {
+        need(rt.commit_slot_tap_from_batch(9, kept, &error), "commit_slot_tap");
+        need(pool.truncate_slot(9, base + kept + 1, rt.stream()), "truncate");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) { std::fprintf(stderr, "original PACK TRACE\n"); return 2; }
     setenv("TRACE_OUT", argv[2], 0);
@@ -344,19 +365,7 @@ int main(int argc, char** argv) {
         wide(6);
         rt.clear_pending_grammar_masks();
     });
-    run("fork", [] {
-        auto& pool = rt.kv_pool();
-        const int base = pool.slot_seq_len(9), forks[] = {40, 41}, depth[] = {1, 2}, lengths[] = {1, 1};
-        need(pool.snapshot_slot_for_spec(9, 5, rt.stream()), "snapshot");
-        need(pool.prepare_fork_slots(9, 2, forks, base, depth, rt.stream(), lengths), "prepare_fork");
-        Rows r;
-        add(r, 9, base, 6);
-        add(r, 40, base + 2, 1);
-        add(r, 41, base + 3, 1);
-        forward(r, {});
-        need(pool.truncate_slot(9, base + 2, rt.stream()), "truncate");
-        need(pool.finish_fork_slots(9, 0, rt.stream(), 1), "finish_fork");
-    });
+    run("fork", [] { branch({1, 2}, {1, 1}, 0, 1); });
     static SlotStateCheckpoint saved, resident;
     run("checkpoint", [] { need(rt.checkpoint_slot_state(9, saved, &error, false, true), "checkpoint"); });
     run("restore", [] { need(rt.restore_slot_state(9, saved, &error), "restore"); });
@@ -398,6 +407,11 @@ int main(int argc, char** argv) {
         rt.set_next_vision_inject(nullptr);
         rt.set_next_vision_class(false);
     });
+    // Two tokens of a branch with three stay, then three, the one of the second branch, and none of a branch.
+    run("fork_deep", [] { branch({1, 2}, {3, 1}, 0, 2); });
+    run("fork_whole", [] { branch({0, 4}, {3, 1}, 0, 3); });
+    run("fork_second", [] { branch({1, 3}, {1, 1}, 1, 1); });
+    run("fork_nothing", [] { branch({2}, {2}, -1, 1); });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

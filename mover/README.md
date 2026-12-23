@@ -18,9 +18,10 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `kernels.rs` | the kernels, and how a launch is prepared |
 | `pack.rs`, `sha256.rs`, `weights.rs`, `model.rs` | the weights and their shapes |
 | `work.rs`, `pass.rs`, `slots.rs` | the work of a pass, what the GPU knows of its rows, and what each slot has |
+| `branches.rs` | what changes a slot beside its passes: starting over, going back, branches, and running a part again |
 | `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
 | `ring.rs` | what the ranks do together, as a trait |
-| `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs`, `branches.rs`, `engram.rs` | only where they start |
+| `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs`, `engram.rs` | only where they start |
 | `bin/traced.rs` | runs what is ported with the stand-ins of `tests/trace` |
 
 An order for something that isn't ported fails with a message that says so, and the mover ends.
@@ -180,6 +181,17 @@ Rules for the engine that follow from this:
 - The tables of a slot are always those of its last pass, on both sides. `Reset` doesn't clear them, and neither does
   `Cut`: a row only reads pages before its own position.
 - What several ranks have to agree on is asked by the engine. The mover only checks the ring's health.
+- After each pass with drafts comes a `Cut` for every slot that had some, or a `Join` for the one with branches. A slot
+  whose drafts are open can't run again, start over or be kept.
+- A slot with branches is in the next pass, and so are these. `Branch` has where the slot is now. The first branch has
+  up to three tokens, and the others one. While they run, the tables of the slot itself have to reach as far as the
+  longest branch, since what the winner writes past its own page goes there.
+- A `Join` without a winner needs a `Cut` of the slot after it. A slot that takes part in branches can't start over
+  before the `Join`.
+- `Replay` is for a slot that has just started over. The rows from the first position to the last page that is there run
+  again, and write no entries: other slots may read these pages.
+- The mover copies pages only when a pass says so, before it. So the pages that a branch shares with its slot and will
+  write into are in the copies of the pass that the branch runs in.
 
 ## What is settled
 
@@ -222,6 +234,11 @@ It seems better that the mover refuses to start then, but that is for the owner 
   memory. ds41-fast has a buffer for each kind, and a vector.
 - All new entries of the page tables are sent before the pass. ds41-fast sends those of a layer when it comes to it.
 - Checkpoints are in pinned memory, which is used again.
+- `Slots` counts the tokens of each slot itself, from the passes, and refuses what doesn't fit.
+- A slot gets its branches before the pass keeps what its drafts write over. ds41-fast does it the other way round.
+- `Cut` and `Join` also take the state after the last row that stays. In ds41-fast the engine calls that apart.
+- While a slot runs a part again, its table on the GPU has no pages there. ds41-fast fills a buffer with -1 and copies
+  it, and here it is a fill.
 - Page tables aren't cleared when a slot starts over.
 - Buffers for `-1` are filled once, and not first with zeros.
 - Buffers aren't freed at the end. The process ends, and the driver takes them.
@@ -240,11 +257,11 @@ default, of all that are code (`tests/trace/default_lines.txt`).
 | 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head | `passes.rs`, `passes/` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
-| 5 Branches, Engram, long prompts | `branches.rs`, `slots.rs`, `engram.rs`, `engram/`, `long.rs`, `long/` | in this order: `reset_slot` to `disarm_completed_resume_redirects` of `21_kv_pool` and `arm_prefix_resume` of `35_slot_state` (340); `run_engram_layer` of `24_engram_kv_write`, `run_engram_wkv_proj` of `23_cqsp_comm` and the rest of `37_early_work` (140); `28_prefill_pingpong` (880) | 1,350 of 2,660 |
+| 5 Engram, long prompts | `engram.rs`, `engram/`, `long.rs`, `long/` | in this order: `run_engram_layer` of `24_engram_kv_write`, `run_engram_wkv_proj` of `23_cqsp_comm` and the rest of `37_early_work` (140); `28_prefill_pingpong` (880) | 1,020 of 2,230 |
 
 They compare: 1 its launches in all `prefill_*` and `decode_*`, 2 the same for the experts and the ends of layers, 3
-whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 `fork`,
-`resume`, the Engram's lines in all passes, and `prefill_9000` to `prefill_40000`.
+whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 the Engram's
+lines in all passes, and `prefill_9000` to `prefill_40000`.
 
 Notes for them:
 
@@ -275,8 +292,13 @@ Notes for them:
   takes `op` and `flags`, which `Ring::way` gives.
 - Only `rt_moe_decode_w1w3_lpt_redasync_kernel` signals an event while it runs. cuda-core has no launch for that. A
   plain event after it is right, but it waits longer (2).
-- `Slots::send` copies pages that two slots share. Nothing in the trace of ds41-fast does that in a pass, so it is only
-  checked through the pipe (5).
+- `Slots::hide` and `Slots::show` go around the writes of a source's entries (1). They do something only while a slot
+  runs a part again.
+- `Slots::cut` and `Slots::join` end in `drafter::take_rows`, the rows that the drafter needs (4). It is only called when
+  rows stay, and until it is there such orders fail after all else that they do.
+- `Slots` has the states after the rows of a pass, `pass_last` and `pass_taps`, which the end of a pass fills (3).
+  ds41-fast forgets faults of the experts' tables when a slot goes back (`clear_rolled_back_slot_fault`). That comes
+  with the memory for these faults (3).
 
 Beside `src/runtime`, and in none of the packages: the ring (`src/gpu_direct_ring.cpp`, 4,009 lines,
 `include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), the Engram's store

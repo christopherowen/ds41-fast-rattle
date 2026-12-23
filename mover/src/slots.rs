@@ -224,7 +224,8 @@ impl Slots {
             // `save` has to come before this, and `cut` or `join` after each pass with drafts.
             check!(
                 known.unsure == drafts.then_some(rows),
-                "slot {slot} can take back {:?}, and has {} drafts from {} on", known.unsure, part.drafts.len(), part.from
+                "slot {slot} can take back {:?}, and has {} drafts from {} on",
+                known.unsure, part.drafts.len(), part.from
             );
             (known.row, known.from, known.rows) = (row, part.from, part.len());
             known.pages = part.tables.each_ref().map(Vec::len);

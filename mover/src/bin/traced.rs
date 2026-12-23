@@ -6,7 +6,7 @@ use ds41_ring::state::{BALANCE, op};
 use mover::check;
 use mover::device::{Device, Named, Stream};
 use mover::error::{Error, Result, leave_out_what_is_missing};
-use mover::memory::Write;
+use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
@@ -24,6 +24,7 @@ struct Told {
     memory: Memory,
 }
 
+#[derive(Clone, Copy)]
 enum Given {
     At(u64),
     Number(u64),
@@ -71,6 +72,20 @@ impl Ring for Told {
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_placed(
+        &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        let said = [At(values.cu_deviceptr()), Number(values.len() as u64), Number(halves.into())];
+        self.tell(Some(on), "placed_sum", &said)?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let rows = values.len() / HIDDEN;
+        self.tell(Some(on), "two_waves_sum", &[At(values.cu_deviceptr()), Number(rows as u64)])?;
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
@@ -128,6 +143,73 @@ impl Ring for Told {
         said.extend([rows.drafts * rows.length, rows.drafts, rows.length, HIDDEN].map(|number| Number(number as u64)));
         said.extend([once, !heads, heads, true, halves].map(|yes| Number(yes.into())));
         self.tell(Some(on), "sum_mix_draft", &said)
+    }
+
+    fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
+        check!(all.len() == 4 * own.len(), "quarters of {} numbers for {}", own.len(), all.len());
+        let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather_bf16", &said)
+    }
+
+    fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
+        let at = At(all.cu_deviceptr());
+        self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+    }
+
+    fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(own.len() <= 4096 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
+        let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather_small", &said)
+    }
+
+    fn wait_placed(&self, on: &Stream, quarter: usize, next: Option<&Read<'_, u8>>) -> Result<()> {
+        let (at, bytes) = next.map_or((0, 0), |next| (next.cu_deviceptr(), next.len()));
+        self.tell(Some(on), "placed_gather_wait", &[Number(quarter as u64), At(at), Number(bytes as u64)])
+    }
+
+    fn gather_placed(&self, on: &Stream, all: &mut Write<'_, u16>) -> Result<()> {
+        let said = [At(all.cu_deviceptr()), Number(all.len() as u64 / 4)];
+        self.tell(Some(on), "placed_gather", &said)
+    }
+
+    fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
+        check!(from.len() == to.len() && from.len().is_multiple_of(4), "{} bytes for {}", from.len(), to.len());
+        let said = [At(from.cu_deviceptr()), At(to.cu_deviceptr()), Number(from.len() as u64 / 4)];
+        self.tell(Some(on), "swap", &said)
+    }
+
+    fn read_ahead(&self, first: &Read<'_, u8>, second: Option<&Read<'_, u8>>) -> Result<()> {
+        let (at, bytes) = second.map_or((0, 0), |second| (second.cu_deviceptr(), second.len()));
+        let said = [At(first.cu_deviceptr()), Number(first.len() as u64), At(at), Number(bytes as u64)];
+        self.tell(None, "prefetch_next", &said)
+    }
+
+    fn read_ahead_too(&self, third: &Read<'_, u8>) -> Result<()> {
+        let bytes = Number(third.len() as u64);
+        self.tell(None, "prefetch_next_third", &[At(third.cu_deviceptr()), Number(1), bytes, bytes])
+    }
+
+    fn read_after(&self, nanoseconds: u32) -> Result<()> {
+        self.tell(None, "prefetch_after", &[Number(nanoseconds.into())])
+    }
+
+    fn wait_for_reads(&self, on: &Stream) -> Result<()> {
+        self.tell(Some(on), "prefetch_after_join", &[])
+    }
+
+    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
+        self.tell(None, "gather_host", &[Number(own.len() as u64)])?;
+        Ok(own.repeat(4))
+    }
+
+    fn vote(&self, yes: bool) -> Result<bool> {
+        self.tell(None, "vote", &[Number(yes.into())])?;
+        Ok(yes)
+    }
+
+    fn check(&self) -> Result<()> {
+        self.tell(None, "check", &[])
     }
 }
 
