@@ -176,9 +176,6 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `digest` | 24 of 24 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
-| `wire` | 53 of 53 | |
-| `links` | 59 of 59 | |
-| `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
 | `chat` | 30 of 30 | |
 | `shelf` | 30 of 30 | |

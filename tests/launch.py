@@ -31,13 +31,18 @@ for line in sys.stdin:
     print('heard', line, end='', flush=True)
 if way == 'slow': time.sleep(600)
 '''
-# Asks its mover something. Rank 0 serves HTTP then. It ends with 0 after SIGTERM, and with 1 if the mover is gone.
+# Asks its mover something. Rank 0 serves HTTP then. It ends with 0 when its standard input does, and with 1 if the mover
+# is gone.
 ENGINE = '''#!/usr/bin/env python3
 import http.server, os, signal, sys, threading, time
 names = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 print('engine:', ' '.join(sys.argv[1:]), file=sys.stderr, flush=True)
 orders, answers = os.fdopen(3, 'w'), os.fdopen(4)
-signal.signal(signal.SIGTERM, lambda *_: (print('engine: told to stop', file=sys.stderr, flush=True), os._exit(0)))
+def stops():
+    sys.stdin.read()
+    print('engine: told to stop', file=sys.stderr, flush=True)
+    os._exit(0)
+threading.Thread(target=stops, daemon=True).start()
 print('hello', file=orders, flush=True)
 said = answers.readline()
 print('engine: the mover said', said.strip(), file=sys.stderr, flush=True)

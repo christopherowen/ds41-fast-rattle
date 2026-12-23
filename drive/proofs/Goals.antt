@@ -10,7 +10,7 @@ from Rattle.begin.types use Past
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.orders.types use Asked
 from Rattle.resume.types use Engine as Rules
-from Rattle.drive.specs use Asks, cached_by
+from Rattle.drive.specs use Asks, cached_by, origin_by
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
@@ -124,3 +124,7 @@ none-there (_ ∷ all) (suc at) few = none-there all at (omega only few)
 pub books-cached-returns-then-choice-len : goal.books-cached-returns-then-choice-len-goal
 books-cached-returns-then-choice-len it =
     ap cached_by (sym (none-there it.args.ways.now it.args.choice (omega only (it.len.ensures.value, it.if-choice-len.is))))
+
+pub books-origin-returns-then-choice-len : goal.books-origin-returns-then-choice-len-goal
+books-origin-returns-then-choice-len it =
+    ap origin_by (sym (none-there it.args.ways.now it.args.choice (omega only (it.len.ensures.value, it.if-choice-len.is))))

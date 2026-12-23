@@ -161,6 +161,9 @@ echo "SUMS $(sha256sum <"$ENGINE" | cut -c1-64) $(sha256sum <"$MOVER" | cut -c1-
 # Two pipes connect them. Nobody else may keep an end of these open: one of the two ends when the other one has, since it
 # sees the end of its pipe. If it doesn't within the time, it is killed. The same goes if too little memory is free three
 # times in a row: a Spark without any memory left doesn't answer at all any more.
+#
+# A third pipe is the engine's standard input. When that ends, rank 0 lets its clients finish and then stops all ranks.
+# The others pay no attention to it. So it also ends if this process is killed.
 KEEPER='MOVER="$1"; LEAST="$2"; GRACE="$3"; RUN_DIR="$4"; OVER="$5"; shift 5
 say() { echo "keeper: $*" >&2; }
 # Two descriptors, the first for what goes into the second. The file is gone again before anybody has them.
@@ -169,14 +172,19 @@ pipe() {
   rm -f "$file"
   mkfifo -m 600 "$file" && exec {both}<>"$file" && eval "exec {$1}<\"\$file\" {$2}>\"\$file\"" && exec {both}>&- && rm -f "$file"
 }
-pipe ORDERS_OUT ORDERS_IN && pipe ANSWERS_OUT ANSWERS_IN || { say "no pipes"; exit 1; }
-"$MOVER" <&$ORDERS_OUT >&$ANSWERS_IN {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- &
+pipe ORDERS_OUT ORDERS_IN && pipe ANSWERS_OUT ANSWERS_IN && pipe STOP_OUT STOP_IN || { say "no pipes"; exit 1; }
+# Whoever writes to one that is gone gets an error, and can say so. Both inherit this.
+trap "" PIPE
+"$MOVER" <&$ORDERS_OUT >&$ANSWERS_IN \
+  {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&- {STOP_IN}>&- &
 MOVER_PID=$!
-"$@" 3>&$ORDERS_IN 4<&$ANSWERS_OUT {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- </dev/null &
+"$@" 3>&$ORDERS_IN 4<&$ANSWERS_OUT <&$STOP_OUT \
+  {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&- {STOP_IN}>&- &
 ENGINE_PID=$!
-exec {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&-
+exec {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&-
 TOLD=0
-trap "TOLD=1; kill -TERM $ENGINE_PID 2>/dev/null" TERM INT HUP
+told() { [ $TOLD = 1 ] || { TOLD=1; exec {STOP_IN}>&-; }; }
+trap told TERM INT HUP
 runs() { kill -0 "$1" 2>/dev/null; }
 # Until the time is over, or something ends, or a signal comes.
 nap() { sleep "$1" & wait -n $! $MOVER_PID $ENGINE_PID 2>/dev/null; }

@@ -16,7 +16,7 @@ pub mod counts;
 pub mod flying;
 pub mod request;
 
-use crate::books::{number, Books, Now, Settings};
+use crate::books::{load_of, number, Books, Now, Settings};
 use crate::counts::Counts;
 use crate::flying::shapes_of;
 use forwards::flight::Flight;
@@ -141,15 +141,7 @@ impl Drive {
             Doing::Layers(stepper, _) => stepper.engine(),
             Doing::Turn(run, _, _) => run.engine(),
         };
-        let (mut busy, mut tokens, mut slot): (u32, u32, u32) = (0, 0, 0);
-        while slot < engine.memory().count() {
-            if let Some(_) = engine.job(slot) {
-                busy = busy.saturating_add(1);
-                tokens = tokens.saturating_add(engine.held(slot));
-            }
-            slot += 1;
-        }
-        (busy, tokens)
+        load_of(engine)
     }
 
     /// What the requests got since the last time.

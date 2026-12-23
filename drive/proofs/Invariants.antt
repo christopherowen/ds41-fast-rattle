@@ -95,6 +95,12 @@ books-slot_of = record {
   loop-slot-measure = λ now. now.engine.memory.count - now.slot;
 }
 
+abbrev pub books-load_of {𝓁} : given.books-load_of-given {𝓁, _}
+books-load_of = record {
+  loop-slot = λ now. now.slot ≤ now.engine.now.memory.count;
+  loop-slot-measure = λ now. now.engine.memory.count - now.slot;
+}
+
 abbrev pub flying-are_alone {𝓁} : given.flying-are_alone-given {𝓁, _}
 flying-are_alone = record {
   loop-left = λ now. length now.all + now.left ≡ now.count;

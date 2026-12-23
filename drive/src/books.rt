@@ -682,6 +682,20 @@ fn slot_of(engine: &Engine, id: u64) -> Option<u32> {
     None
 }
 
+/// How many slots have a request, and how many tokens these have.
+#[total]
+pub fn load_of(engine: &Engine) -> (u32, u32) {
+    let (mut busy, mut tokens, mut slot): (u32, u32, u32) = (0, 0, 0);
+    while slot < engine.memory().count() {
+        if let Some(_) = engine.job(slot) {
+            busy = busy.saturating_add(1);
+            tokens = tokens.saturating_add(engine.held(slot));
+        }
+        slot += 1;
+    }
+    (busy, tokens)
+}
+
 /// Those whose requests have a slot.
 #[total]
 fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {

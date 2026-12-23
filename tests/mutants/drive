@@ -45,3 +45,35 @@
                 let family = self.pasts.family(parts[at].slot);
 =>
                 let family = self.pasts.family(at as u32);
+----
+        Way::Replay { from, .. } => from,
+=>
+        Way::Replay { kept, .. } => kept,
+----
+        Way::Wait { .. } => 0,
+=>
+        Way::Wait { kept, .. } => kept,
+----
+        Way::Adopt { .. } => Some(Origin::Checkpoint { shared: false }),
+=>
+        Way::Adopt { .. } => Some(Origin::Checkpoint { shared: true }),
+----
+        Way::Wait { .. } => None,
+=>
+        Way::Wait { .. } => Some(Origin::Nothing),
+----
+            self.accepted = up(self.accepted, tokens as u64 - 1);
+=>
+            self.accepted = up(self.accepted, tokens as u64);
+----
+        if 0 < drafts && 0 < tokens {
+=>
+        if 0 < drafts {
+----
+        self.read = up(self.read, prompt.saturating_sub(reused) as u64);
+=>
+        self.read = up(self.read, prompt as u64);
+----
+    count.saturating_add(by)
+=>
+    count.wrapping_add(by)

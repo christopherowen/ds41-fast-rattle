@@ -22,8 +22,6 @@ use ranks::guide::{Gave, Guide, Now};
 use ranks::start::SLAB_BYTES;
 use settings::Settings;
 use std::fs;
-use std::os::fd::{AsFd, AsRawFd};
-use std::signal::{Signal, Signals};
 use std::vec::Vec;
 use step::Times;
 use tokens::vocabulary::Vocabulary;
@@ -49,12 +47,6 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     requires root { links.rank ≡ 0 }
     always io { ⊤ }
 {
-    // Before anything else, since a signal that comes earlier ends the program at once.
-    let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else {
-        say(&[b"Linux gives no signals"]);
-        return 1;
-    };
-    let stop = signals.as_fd().as_raw_fd();
     let Some(vocabulary) = vocabulary_of(settings) else {
         return 1;
     };
@@ -62,7 +54,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     let drive = Drive::new(usual::settings(settings, rows), usual::rules(rows), rows);
     let mut guide = Guide::new(links, PIPES, SLAB_BYTES, settings.floor as u64, MESSAGE);
     let load = Order::Load { rank: 0, rows, pages: drive.pages(), slab: usual::SLAB, checks: false, pack: copy(settings.pack.as_slice()) };
-    if !does(&mut guide, load, LOADING, LOADING, stop) {
+    if !does(&mut guide, load, LOADING, LOADING, STOP) {
         return 1;
     }
     let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
@@ -73,7 +65,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
             return 1;
         }
     };
-    let Some((guide, drive)) = warm(guide, drive, stop) else {
+    let Some((guide, drive)) = warm(guide, drive) else {
         return 1;
     };
     let Some(listener) = door::listen(settings.port) else {
@@ -82,13 +74,15 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     };
     let door = Door::new(listener, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
     say(&[b"ready"]);
-    let Some(guide) = serve(guide, drive, door, stop) else {
+    let Some(guide) = serve(guide, drive, door) else {
         return 1;
     };
     let mut guide = guide;
     if does(&mut guide, Order::Stop, STOPPING, STOPPING, NOBODY) { 0 } else { 1 }
 }
 
+/// Its standard input. When that ends, it stops: `launch/stop.sh` closes it, and so does the end of who started it.
+const STOP: u32 = 0;
 /// No file. Linux passes over it.
 const NOBODY: u32 = 4_294_967_295;
 
@@ -234,7 +228,7 @@ fn does(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) -> bo
 }
 
 /// The orders that come before the first client: some slabs get memory, and the kernels run once.
-fn warm(guide: Guide, drive: Drive, stop: u32) -> Option<(Guide, Drive)>
+fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
     always io { ⊤ }
 {
     let (mut guide, mut drive) = (guide, drive);
@@ -243,7 +237,7 @@ fn warm(guide: Guide, drive: Drive, stop: u32) -> Option<(Guide, Drive)>
         let times = Times { now: began / 1_000, slack: u32::MAX, paced: true };
         match drive.next(&times, free(&guide)) {
             Next::Order(after, order) => {
-                let answer = answer_to(&mut guide, order, LOADING, LOADING, stop)?;
+                let answer = answer_to(&mut guide, order, LOADING, LOADING, STOP)?;
                 drive = took(after, &answer, since(began))?;
             }
             Next::Rest(after) => return Some((guide, after)),
@@ -256,7 +250,7 @@ fn warm(guide: Guide, drive: Drive, stop: u32) -> Option<(Guide, Drive)>
 }
 
 /// Serves the clients until somebody tells the engine to stop. Nothing if it can't go on. Nobody waits for an order then.
-fn serve(guide: Guide, drive: Drive, door: Door, stop: u32) -> Option<Guide>
+fn serve(guide: Guide, drive: Drive, door: Door) -> Option<Guide>
     always io { ⊤ }
 {
     let (mut guide, mut drive, mut door) = (guide, drive, door);
@@ -304,7 +298,7 @@ fn serve(guide: Guide, drive: Drive, door: Door, stop: u32) -> Option<Guide>
 
         let mut files = guide.interests();
         let count = files.len();
-        files.push(Interest { file: if let Some(_) = end { NOBODY } else { stop }, events: READABLE });
+        files.push(Interest { file: if let Some(_) = end { NOBODY } else { STOP }, events: READABLE });
         files.append(&mut door.interests());
         if files.len() > 65536 {
             return None;
