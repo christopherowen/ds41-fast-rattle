@@ -272,7 +272,8 @@ impl Books {
         self.slabs.spare(backing, used.as_slice(), memory.active().len() == 0, self.now.free, self.now.time / 1000)
     }
 
-    /// The slabs that need memory before the first request that waits can have its slot.
+    /// The slabs that need memory before the first request that waits can have its slot. If there is none for them, fewer
+    /// may do, and parked slots go for the rest.
     #[total]
     fn wants(&self, engine: &Engine) -> Vec<u32> {
         if self.waiting.len() == 0 {
@@ -284,7 +285,12 @@ impl Books {
         let ways = self.pasts.ways(engine, prompt, prompt.len() as u32, one.request.salt, self.limits.as_slice());
         let lacks = engine.lacks(prompt, one.request.most, starts(ways.as_slice()).as_slice());
         let backing = memory.backing();
-        self.slabs.wanted(backing, self.pages, lacks, self.now.free)
+        let slabs = self.slabs.wanted(backing, self.pages, lacks, self.now.free);
+        if lacks == 0 || slabs.len() > 0 {
+            return slabs;
+        }
+        let must = memory.must(prompt.len() as u32 + one.request.most);
+        self.slabs.fewer(backing, self.pages, must, self.now.free)
     }
 
     /// Ends a request that nobody wants any more.

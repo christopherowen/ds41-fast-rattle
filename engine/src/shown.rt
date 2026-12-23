@@ -1,0 +1,44 @@
+//! What `/metrics` says of the engine.
+
+use drive::Drive;
+use gauges::{Engine, Prefix};
+use settings::Settings;
+
+/// The engine's numbers, as `gauges` wants them. Copies from the text and the reasons why a checkpoint was refused aren't
+/// counted yet, so they are 0.
+pub fn engine(drive: &Drive, settings: &Settings) -> Engine {
+    let counts = drive.counts();
+    let (active, used) = drive.load();
+    Engine {
+        steps: counts.steps,
+        drafts: counts.drafts,
+        accepted: counts.accepted,
+        emitted: counts.emitted,
+        slot_steps: counts.slot_steps,
+        copied: 0,
+        hits: counts.whole.saturating_add(counts.checkpoint).saturating_add(counts.replay),
+        misses: counts.nothing,
+        active_slots: active,
+        slots: settings.slots,
+        queued: drive.waiting() as u64,
+        kv_used: used,
+        kv_pool: settings.tokens,
+        faults: counts.faults,
+        prefixes: Prefix {
+            exact: counts.whole,
+            checkpoint: counts.checkpoint,
+            resume: counts.replay,
+            miss: counts.nothing,
+            reused: counts.reused,
+            prefilled: counts.read,
+            parks: counts.parks,
+            resume_parks: counts.bare_parks,
+            shared: counts.shared,
+            not_prompt_end: 0,
+            provenance: 0,
+            small: 0,
+            cold: 0,
+        },
+        images: None,
+    }
+}

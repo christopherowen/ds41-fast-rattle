@@ -9,10 +9,11 @@ ghost { from Rattle.settings.specs use Fits };
 
 use cards::Rails;
 use crate::log::{copy, digit, say};
-use crate::{tell, usual, CARDS, MESSAGE, PIPES};
+use crate::{shown, tell, usual, CARDS, MESSAGE, PIPES};
 use desk::Hall;
 use door::{Asked, Door};
 use drive::{Drive, Fault, Next};
+use gauges::Front;
 use links::clock::{self, SECOND};
 use links::star::Links;
 use links::wait::{ready, Interest, READABLE};
@@ -74,7 +75,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     };
     let door = Door::new(listener, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
     say(&[b"ready"]);
-    let Some(guide) = serve(guide, drive, door) else {
+    let Some(guide) = serve(settings, guide, drive, door) else {
         return 1;
     };
     let mut guide = guide;
@@ -250,10 +251,12 @@ fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
 }
 
 /// Serves the clients until somebody tells the engine to stop. Nothing if it can't go on. Nobody waits for an order then.
-fn serve(guide: Guide, drive: Drive, door: Door) -> Option<Guide>
+fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<Guide>
     always io { ⊤ }
 {
     let (mut guide, mut drive, mut door) = (guide, drive, door);
+    // The door doesn't count its requests yet.
+    let front = Front::new();
     // Whether an order is on its way, since when, whether there is nothing to do, and when the engine ends.
     let (mut out, mut began, mut rests, mut end) = (false, 0, false, None);
     loop {
@@ -265,7 +268,7 @@ fn serve(guide: Guide, drive: Drive, door: Door) -> Option<Guide>
                     door.entered(key, id, now);
                 }
                 Asked::Cancel { id } => drive.cancel(id),
-                Asked::Page { key } => door.page(key, Vec::new(), now),
+                Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), &front), now),
             }
         }
         if !out {

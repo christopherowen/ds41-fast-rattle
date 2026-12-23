@@ -11,6 +11,7 @@ rattle_binary(
         "//desk",
         "//door",
         "//drive",
+        "//gauges",
         "//links",
         "//lists",
         "//order",

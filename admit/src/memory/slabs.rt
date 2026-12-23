@@ -1,6 +1,6 @@
 //! Slabs of pages that get memory, or lose it.
 
-ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, start_at };
+ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, must, start_at };
 ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, UsedSlab, count, has_memory };
 ghost { from native.List use get_or };
 
@@ -52,6 +52,16 @@ impl Memory {
             return false;
         }
         self.slots.take_slab(slab)
+    }
+
+    /// How many pages more need memory, so that there is room for a request that goes to `end` when nothing is parked.
+    /// Without them `refuses` says yes.
+    #[total]
+    pub fn must(&self, end: u32) -> usize
+        ensures { result ≡ must end self.now }
+    {
+        let (wanted, there) = (self.wanted() + fork_pages(0, end), self.slots.pages());
+        if wanted < there { 0 } else { wanted - there }
     }
 
     /// How many pages more need memory, so that `admit` can take the first of these choices that is possible without
