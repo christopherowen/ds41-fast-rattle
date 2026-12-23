@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.stage.crate.given as given
 use Rattle.stage.specs as specs
-from Prim.Native.Nat use ◌<◌
+from Prim.Native.Nat use ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, cond
 from native.List use length
 from std.Bool use false, ◌&&◌
@@ -20,8 +20,13 @@ impl-Stage-new = record {
 abbrev pub impl-Stage-run {𝓁} : given.impl-Stage-run-given {𝓁, _}
 impl-Stage-run = record {
   loop-part = λ now.
-      specs.each (specs.part_one now.work.now.kind now.work.now.from now.work.now.to) now.part-iterator (Some now.this)
-      ≡ specs.each (specs.part_one now.work.now.kind now.work.now.from now.work.now.to) now.work.now.parts (Some now.args.self);
+      (0 < now.this.slab)
+      × (specs.each
+          (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
+          now.part-iterator (Some now.this)
+        ≡ specs.each
+        (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
+        now.work.now.parts (Some (record now.args.self { drafted = 0; routed = specs.routed_by now.work.now; })));
 }
 
 abbrev pub impl-Stage-map {𝓁} : given.impl-Stage-map-given {𝓁, _}
@@ -47,6 +52,30 @@ impl-Stage-copies_there = record {
 abbrev pub impl-Stage-cut {𝓁} : given.impl-Stage-cut-given {𝓁, _}
 impl-Stage-cut = record {
   loop-one = λ now. specs.each specs.cut now.one-iterator (Some now.this) ≡ specs.each specs.cut now.cuts.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-fork {𝓁} : given.impl-Stage-fork-given {𝓁, _}
+impl-Stage-fork = record {
+  loop-one = λ now.
+      (now.all ++ now.one-iterator ≡ now.branches.now)
+      × (specs.split now.slot now.base now.last now.most now.one-iterator (Some now.this)
+        ≡ specs.split now.slot now.base now.last 3 now.branches.now (Some now.args.self));
+}
+
+abbrev pub impl-Stage-join {𝓁} : given.impl-Stage-join-given {𝓁, _}
+impl-Stage-join = record {
+  loop-one = λ now.
+      (0 < now.this.slab)
+      × (specs.each specs.end_one now.one-iterator (Some now.this)
+        ≡ specs.join now.args.slot now.args.winner now.args.kept now.args.self);
+}
+
+abbrev pub impl-Stage-prompts_go_on {𝓁} : given.impl-Stage-prompts_go_on-given {𝓁, _}
+impl-Stage-prompts_go_on = record {
+  loop-parts = λ now.
+      specs.prompts_go_on now.self.now now.decodes now.asked.now now.parts.now
+      ≡ specs.prompts_go_on now.self.now now.decodes now.args.asked.now now.args.parts.now;
+  loop-parts-measure = λ now. length now.parts;
 }
 
 abbrev pub impl-Stage-reset {𝓁} : given.impl-Stage-reset-given {𝓁, _}
@@ -95,7 +124,10 @@ abbrev pub tokens_fit {𝓁} : given.tokens_fit-given {𝓁, _}
 tokens_fit = record { loop-token = λ now. specs.tokens_fit now.token-iterator ≡ specs.tokens_fit now.tokens.now; }
 
 abbrev pub rows_in {𝓁} : given.rows_in-given {𝓁, _}
-rows_in = record { loop-part = λ now. specs.rows_in now.rows now.part-iterator ≡ specs.rows_in 0 now.parts.now; }
+rows_in = record {
+  loop-part = λ now.
+      (specs.rows_in now.rows now.part-iterator ≡ specs.rows_in 0 now.parts.now) × (now.rows ≤ 12884901885);
+}
 
 abbrev pub once {𝓁} : given.once-given {𝓁, _}
 once = record {
@@ -105,3 +137,32 @@ once = record {
 
 abbrev pub is_in {𝓁} : given.is_in-given {𝓁, _}
 is_in = record { loop-part = λ now. specs.is_in now.slot now.part-iterator ≡ specs.is_in now.slot now.parts.now; }
+
+abbrev pub same_tables {𝓁} : given.same_tables-given {𝓁, _}
+same_tables = record {
+  loop-one = λ now. specs.same_tables now.one.now now.other.now ≡ specs.same_tables now.args.one.now now.args.other.now;
+  loop-one-measure = λ now. length now.one;
+}
+
+abbrev pub copy_part {𝓁} : given.copy_part-given {𝓁, _}
+copy_part = record { loop-table = λ now. now.tables ++ now.table-iterator ≡ now.part.now.tables; }
+
+abbrev pub length_of {𝓁} : given.length_of-given {𝓁, _}
+length_of = record {
+  loop-one = λ now. specs.length_of now.slot now.one-iterator ≡ specs.length_of now.slot now.branches.now;
+}
+
+abbrev pub longest {𝓁} : given.longest-given {𝓁, _}
+longest = record {
+  loop-one = λ now.
+      specs.longest now.base now.one-iterator now.end ≡ specs.longest now.base now.branches.now now.args.end;
+}
+
+abbrev pub branches_run {𝓁} : given.branches_run-given {𝓁, _}
+branches_run = record {
+  loop-one = λ now.
+      specs.branches_run now.own now.parts.now now.one-iterator ≡ specs.branches_run now.own now.parts.now now.branches.now;
+}
+
+abbrev pub rows_at {𝓁} : given.rows_at-given {𝓁, _}
+rows_at = record { loop-part = λ now. specs.rows_at now.slot now.part-iterator ≡ specs.rows_at now.slot now.parts.now; }

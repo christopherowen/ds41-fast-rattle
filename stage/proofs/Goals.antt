@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.stage.crate.needs {𝓁} as goal
+from native.List use take_of_length-le
+from std.List use append-nil, append_assoc
+
+pub copy_part-loop-table-preserved : goal.copy_part-loop-table-preserved-goal
+copy_part-loop-table-preserved it = grind (append_assoc, take_of_length-le)
+
+pub copy_part-returns : goal.copy_part-returns-goal
+copy_part-returns it = grind (append-nil, take_of_length-le)
