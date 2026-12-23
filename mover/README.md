@@ -212,6 +212,10 @@ Rules for the engine that follow from this:
 token and the three before it, the nearest first, with 2 where there is none. The ranks have parts of the rows, so all
 of them make the same calls in the same order.
 
+`engram/hash.rs` reads `engram_hash_meta_1214.bin` and maps each `Four` to 24 global row numbers for layer 1 or 14,
+just as `ds41_engram_hash_exact.hpp` does. `tests/engram_hash_diff.rs` compares them without a GPU. Which rank has each
+row and how it gets the bytes are still to be ported.
+
 - `ahead(fours)` says that rows are needed soon, in both layers. A decode pass calls it before layer 0, and so does the
   order `Ahead`. It returns at once.
 - `begin(fours, first, beside)` starts a prompt's pass, before its tokens are embedded. A long prompt runs in two

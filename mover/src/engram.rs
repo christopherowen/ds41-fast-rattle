@@ -8,6 +8,7 @@
 
 pub mod early;
 pub mod fours;
+pub mod hash;
 pub mod store;
 
 use crate::check;
