@@ -1,0 +1,214 @@
+//! How large an image is. That is in the first part of its file, so it is known long before the pixels are.
+//!
+//! `pictures` reads the whole file. It refuses what is wrong after this, and an image that has another size.
+
+ghost { from Rattle.images.specs use byte, four, frame_at, is_segment, jpeg_from, png_at, png_from, size_of, sized, two };
+
+use crate::grid::LONGEST;
+
+/// `MAX_RAW_IMAGE_BYTES`
+pub const MOST_BYTES: usize = 18_874_368;
+/// `MAX_IMAGE_PIXELS`
+pub const MOST_PIXELS: u64 = 32_000_000;
+/// So many chunks, segments and filling bytes may come before the size. The original has no limit, but with it the engine
+/// soon goes on. Real files have a few of them.
+pub const MOST_PARTS: usize = 1000;
+
+#[derive(Clone, Copy)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Why an image is refused.
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    /// There are no bytes.
+    Empty,
+    TooLong,
+    /// Neither a PNG nor a JPEG.
+    Unknown,
+    /// It doesn't say how large it is, or not in a way that can be read.
+    Header,
+    /// Too wide, too high, or too many pixels.
+    TooLarge,
+}
+
+/// The byte at a place, and 0 after the end.
+#[total]
+fn byte_at(file: &[u8], at: usize) -> u8
+    ensures { result ≡ byte file.now at }
+{
+    if at < file.len() { file[at] } else { 0 }
+}
+
+/// Two bytes, the high one first.
+#[total]
+fn two_at(file: &[u8], at: usize) -> u32
+    requires { at ≤ 2 ^ 62 }
+    ensures { result ≡ two file.now at }
+    ensures range { result < 65536 }
+{
+    byte_at(file, at) as u32 * 256 + byte_at(file, at + 1) as u32
+}
+
+/// Four bytes, the high one first.
+#[total]
+fn four_at(file: &[u8], at: usize) -> u32
+    requires { at ≤ 2 ^ 61 }
+    ensures { result ≡ four file.now at }
+{
+    two_at(file, at) * 65536 + two_at(file, at + 2)
+}
+
+/// The size, if an image may have it.
+#[total]
+fn checked(width: u32, height: u32) -> Result<Size, Refusal>
+    ensures { result ≡ sized width height }
+{
+    if width == 0 || height == 0 {
+        return Err(Refusal::Header);
+    }
+    if width > LONGEST || height > LONGEST || width as u64 * height as u64 > MOST_PIXELS {
+        return Err(Refusal::TooLarge);
+    }
+    Ok(Size { width, height })
+}
+
+/// The size in the chunk IHDR of a PNG, if that is the one here.
+#[total]
+fn png_size(file: &[u8], at: usize) -> Result<Size, Refusal>
+    requires { at ≤ 2 ^ 60 }
+    ensures { result ≡ png_at file.now at }
+{
+    // IHDR, and 13 bytes in it.
+    if four_at(file, at) != 13 || four_at(file, at + 4) != 0x4948_4452 {
+        return Err(Refusal::Header);
+    }
+    let depth = byte_at(file, at + 16);
+    let color = byte_at(file, at + 17);
+    let is_depth = depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16 && color != 3;
+    let is_color = color == 0 || color == 2 || color == 3 || color == 4 || color == 6;
+    // How it is packed, how it is filtered, and whether it is interlaced.
+    let is_usual = byte_at(file, at + 18) == 0 && byte_at(file, at + 19) == 0 && byte_at(file, at + 20) <= 1;
+    if !(is_depth && is_color && is_usual) {
+        return Err(Refusal::Header);
+    }
+    checked(four_at(file, at + 8), four_at(file, at + 12))
+}
+
+/// The size of a PNG. Only the chunk CgBI, which Apple's programs write, may come before IHDR, and `most` parts are read.
+#[total]
+fn png(file: &[u8], most: usize) -> Result<Size, Refusal>
+    requires { length file.now ≤ 18874368 }
+    ensures { result ≡ png_from most file.now 8 }
+{
+    let mut at = 8;
+    let mut left = most;
+    while left > 0 && at < file.len() {
+        if four_at(file, at + 4) != 0x4367_4249 {
+            return png_size(file, at);
+        }
+        at += four_at(file, at) as usize + 12;
+        left -= 1;
+    }
+    Err(Refusal::Header)
+}
+
+/// The size in the frame header of a JPEG. `stbi__process_frame_header`.
+#[total]
+fn frame_size(file: &[u8], at: usize) -> Result<Size, Refusal>
+    requires { at ≤ 2 ^ 60 }
+    ensures { result ≡ frame_at file.now at }
+{
+    let planes = byte_at(file, at + 7) as u32;
+    if byte_at(file, at + 2) != 8 || planes != 1 && planes != 3 || two_at(file, at) != 8 + 3 * planes {
+        return Err(Refusal::Header);
+    }
+    checked(two_at(file, at + 5), two_at(file, at + 3))
+}
+
+/// Whether a frame begins here. The original can't read those of the other kinds.
+#[total]
+fn is_frame(marker: u8) -> bool
+    ensures { result ≡ (leb 192 marker && leb marker 194) }
+{
+    marker >= 0xc0 && marker <= 0xc2
+}
+
+/// Whether a segment before the frame is a table or a note, which the size doesn't need.
+#[total]
+fn may_skip(marker: u8, length: u32) -> bool
+    ensures { result ≡ (is_segment marker && leb 2 length) }
+{
+    let is_table = marker == 0xc4 || marker == 0xdb || marker == 0xdd;
+    let is_note = marker >= 0xe0 && marker <= 0xef || marker == 0xfe;
+    (is_table || is_note) && length >= 2
+}
+
+/// The size of a JPEG. `stbi__decode_jpeg_header`.
+#[total]
+fn jpeg(file: &[u8], most: usize) -> Result<Size, Refusal>
+    requires { length file.now ≤ 18874368 }
+    ensures { result ≡ jpeg_from most file.now 2 }
+{
+    let mut at = 2;
+    let mut left = most;
+    while left > 0 && at < file.len() {
+        if byte_at(file, at) != 255 {
+            return Err(Refusal::Header);
+        }
+        let marker = byte_at(file, at + 1);
+        if is_frame(marker) {
+            return frame_size(file, at + 2);
+        }
+        if marker == 255 {
+            // It only fills.
+            at += 1;
+        } else {
+            let length = two_at(file, at + 2);
+            if !may_skip(marker, length) {
+                return Err(Refusal::Header);
+            }
+            at += length as usize + 2;
+        }
+        left -= 1;
+    }
+    Err(Refusal::Header)
+}
+
+/// `is_png_magic`
+#[total]
+fn is_png(file: &[u8]) -> bool
+    ensures { result ≡ (eqb (four file.now 0) 2303741511 && eqb (four file.now 4) 218765834) }
+{
+    four_at(file, 0) == 0x8950_4e47 && four_at(file, 4) == 0x0d0a_1a0a
+}
+
+/// `is_jpeg_magic`
+#[total]
+fn is_jpeg(file: &[u8]) -> bool
+    ensures { result ≡ (eqb (two file.now 0) 65496 && eqb (byte file.now 2) 255) }
+{
+    two_at(file, 0) == 0xffd8 && byte_at(file, 2) == 0xff
+}
+
+/// The size of an image, or why there is none. The first half of `decode_png_or_jpeg_rgb`.
+#[total]
+pub fn size(file: &[u8]) -> Result<Size, Refusal>
+    ensures { result ≡ size_of file.now }
+{
+    if file.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    if file.len() > MOST_BYTES {
+        return Err(Refusal::TooLong);
+    }
+    if is_png(file) {
+        return png(file, MOST_PARTS);
+    }
+    if is_jpeg(file) {
+        return jpeg(file, MOST_PARTS);
+    }
+    Err(Refusal::Unknown)
+}

@@ -1,0 +1,42 @@
+-- One more part of a file, before its size.
+from RattleGenerated.Prelude use ThisTarget
+mod Headers where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.images.specs use by_magic, byte, four, frame_at, is_segment, jpeg_from, png_at, png_from, two
+from Rattle.images.types use Empty, Header, TooLong, Unknown, size-Refusal as Refusal, size-Size as Size
+from RattleGenerated.Prelude use Err, Ok, Result, leb, ◌&&◌
+from std.Logic use ◌⊎◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub taken : {A : Type 0} (b : Bool) (x y : A) → b ≡ true → cond b x y ≡ x
+taken b x y is = ap (λ b. cond b x y) is
+
+pub left-out : {A : Type 0} (b : Bool) (x y : A) → b ≡ false → cond b x y ≡ y
+left-out b x y is = ap (λ b. cond b x y) is
+
+pub above : (n m : ℕ) → n < m → ltb n m ≡ true
+above n m is = grind only (is)
+
+pub not-above : (n m : ℕ) → m ≤ n → ltb n m ≡ false
+not-above n m is = grind only (is)
+
+pub byte-past : (file : List ℕ) (at : ℕ) → length file ≤ at → byte file at ≡ 0
+byte-past file at past = get_or-eq_default file 0 past
+
+pub png_at-past : (file : List ℕ) (at : ℕ) → length file ≤ at → png_at file at ≡ Err Header
+png_at-past file at past = grind (byte-past file at past, byte-past file (at + 1) (omega only past),
+    byte-past file (at + 2) (omega only past), byte-past file (at + 3) (omega only past))
+
+pub png-past : (left : ℕ) (file : List ℕ) (at : ℕ) → length file ≤ at → png_from left file at ≡ Err Header
+png-past zero _ _ _ = refl
+png-past (suc left) file at past = grind only (png_at-past file at past, byte-past file (at + 4) (omega only past),
+    byte-past file (at + 5) (omega only past), byte-past file (at + 6) (omega only past), byte-past file (at + 7) (omega only past))
+
+pub jpeg-past : (left : ℕ) (file : List ℕ) (at : ℕ) → length file ≤ at → jpeg_from left file at ≡ Err Header
+jpeg-past zero _ _ _ = refl
+jpeg-past (suc left) file at past = grind (byte-past file at past)
+
