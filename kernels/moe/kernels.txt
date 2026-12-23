@@ -2,13 +2,13 @@
 include/ds41_decode_moe_lpt.cuh build_w2_table todo 10 lines
 include/ds41_decode_moe_lpt.cuh rt_lpt_poison_direct_mr_kernel todo 10 lines
 include/ds41_decode_moe_lpt.cuh rt_moe_build_lpt_order_kernel todo 19 lines
-include/ds41_decode_moe_lpt.cuh rt_moe_decode_lpt_fused_kernel never 0 lines
+include/ds41_decode_moe_lpt.cuh rt_moe_decode_lpt_fused_kernel todo
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_kernel todo 0 lines
-include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_redasync_kernel never 0 lines
+include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_redasync_kernel todo
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_kernel todo 76 lines
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_lockfree_kernel todo 91 lines
-include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_redasync_kernel never 242 lines
-include/ds41_decode_moe_opt.cuh router_shared_ldg256 never 47 lines
+include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_redasync_kernel todo
+include/ds41_decode_moe_opt.cuh router_shared_ldg256 todo
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k16_m8_kernel todo 242 lines
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p15i_k16seq_kernel todo 290 lines
 include/ds41_decode_moe_opt.cuh rt_moe_prefill_w1w3_p15m_m32_kernel todo 302 lines
@@ -23,12 +23,12 @@ include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_rescore_topk6_csr_kern
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_gemv_96cta_kernel todo 86 lines
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_standalone_kernel todo 192 lines
 include/ds41_z2b_mxfp8.cuh coop8 todo 82 lines
-include/ds41_z2b_mxfp8.cuh wide never 35 lines
+include/ds41_z2b_mxfp8.cuh wide todo
 include/ds41_z2b_mxfp8_cuda.cuh z2b_decode_to_raw_gpu_kernel todo 62 lines
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_coop4_kernel never 0 lines
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel never 0 lines
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel never 127 lines
-include/ds41_z2b_mxfp8_cuda.cuh z2b_rides_idx_wqb_plus_iw_kernel never 164 lines
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_coop4_kernel todo
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel todo
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel todo
+include/ds41_z2b_mxfp8_cuda.cuh z2b_rides_idx_wqb_plus_iw_kernel todo
 include/ds41_z2b_mxfp8_cuda.cuh z2b_verify_roundtrip_gpu_kernel todo 79 lines
 kernels/ds41_c1_megakernel.cu ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel never (launch_c1_stage_a and _b have no caller)
 kernels/ds41_c1_megakernel.cu ds41_c1_fused_router_csr_kernel never (launch_c1_stage_a and _b have no caller)
@@ -62,7 +62,7 @@ src/runtime/13_moe_decode.cuh rt_moe_exact1214_w1w3_gemv_kernel todo 191 lines
 src/runtime/13_moe_decode.cuh rt_moe_exact1214_w2_gemv_kernel todo 180 lines
 src/runtime/14_moe_prefill.cuh rt_moe_prefill_w1w3_a4_kernel todo 335 lines
 src/runtime/14_moe_prefill.cuh rt_moe_prefill_w2_c4_k128_kernel todo 366 lines
-src/runtime/14_moe_prefill.cuh rt_moe_prefill_w2_c4_ticket_kernel never 280 lines
+src/runtime/14_moe_prefill.cuh rt_moe_prefill_w2_c4_ticket_kernel never (only its attributes are set)
 src/runtime/15_moe_exact_shared.cuh rt_moe_canonical_combine_kernel todo 22 lines
 src/runtime/15_moe_exact_shared.cuh rt_moe_exact1214_w1w3_swiglu_quant_kernel todo 213 lines
 src/runtime/15_moe_exact_shared.cuh rt_moe_exact1214_w2_kernel todo 114 lines
