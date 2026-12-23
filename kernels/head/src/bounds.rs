@@ -158,21 +158,10 @@ pub fn ordered_f32(x: f32) -> u32 {
     (if bits >= 0 { bits } else { bits ^ 0x7FFF_FFFF }) as u32 ^ 0x8000_0000
 }
 
-/// The 52 random bits of a token, by ten rounds of Philox4x32: `philox_bits52` (ds41_cert_head_tc.hpp:193).
+/// The 52 random bits of a token: `philox_bits52` (ds41_cert_head_tc.hpp:193).
 #[inline(always)]
 pub fn random_bits(seed: u64, position: u64, token: u32) -> u64 {
-    let (mut k0, mut k1) = (seed as u32, (seed >> 32) as u32);
-    let (mut c0, mut c1, mut c2, mut c3) = (token, position as u32, (position >> 32) as u32, 0x4453_3431u32);
-    let mut round = 0u32;
-    while round < 10 {
-        let (p0, p1) = (0xD251_1F53u64 * c0 as u64, 0xCD9E_8D57u64 * c2 as u64);
-        (c0, c1, c2, c3) = ((p1 >> 32) as u32 ^ c1 ^ k0, p1 as u32, (p0 >> 32) as u32 ^ c3 ^ k1, p0 as u32);
-        k0 = k0.wrapping_add(0x9E37_79B9);
-        k1 = k1.wrapping_add(0xBB67_AE85);
-        round += 1;
-    }
-    let _ = (c2, c3);
-    ((c0 as u64) << 20 ^ (c1 & 0xF_FFFF) as u64) & ((1 << 52) - 1)
+    crate::chance::random_bits(seed, position, token, 0x4453_3431)
 }
 
 /// The Gumbel noise of 52 random bits: `dev_philox_gumbel_f64`.
@@ -363,13 +352,7 @@ impl Seen {
     }
 }
 
-/// The norm and the best score of a row are such as the certificate relies on: `row_norm_ok` and `score_faulted`
-/// (ds41_numeric_guard.hpp:60).
-#[inline(always)]
-pub fn sound(norm: f32, score: f64) -> bool {
-    norm_sound(norm) && score > -1e299 && score < 1e300
-}
-
+/// The norm of a row is such as the certificate relies on: `row_norm_ok` (ds41_numeric_guard.hpp:55).
 #[inline(always)]
 pub fn norm_sound(norm: f32) -> bool {
     finite(norm) && norm > 1e-30

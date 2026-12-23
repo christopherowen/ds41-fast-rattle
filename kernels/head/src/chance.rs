@@ -87,11 +87,14 @@ pub fn random_bits(seed: u64, position: u64, id: u32, domain: u32) -> u64 {
     let (mut k0, mut k1) = (seed as u32, (seed >> 32) as u32);
     let (mut c0, mut c1, mut c2, mut c3) = (id, position as u32, (position >> 32) as u32, domain);
     each!(ROUND in [0 1 2 3 4 5 6 7 8 9] {
+        if ROUND > 0 {
+            k0 = k0.wrapping_add(0x9E37_79B9);
+            k1 = k1.wrapping_add(0xBB67_AE85);
+        }
         let (p0, p1) = (0xD251_1F53u64 * c0 as u64, 0xCD9E_8D57u64 * c2 as u64);
         (c0, c1, c2, c3) = ((p1 >> 32) as u32 ^ c1 ^ k0, p1 as u32, (p0 >> 32) as u32 ^ c3 ^ k1, p0 as u32);
-        k0 = k0.wrapping_add(0x9E37_79B9);
-        k1 = k1.wrapping_add(0xBB67_AE85);
     });
+    let _ = (c2, c3);
     ((c0 as u64) << 20 ^ (c1 & 0xF_FFFF) as u64) & ((1 << 52) - 1)
 }
 
@@ -99,11 +102,6 @@ pub fn random_bits(seed: u64, position: u64, id: u32, domain: u32) -> u64 {
 #[inline(always)]
 pub fn uniform(bits: u64) -> f64 {
     (bits as f64 + 0.5) * (1.0 / 4_503_599_627_370_496.0)
-}
-
-#[inline(always)]
-pub fn gumbel(bits: u64) -> f64 {
-    -(-uniform(bits).ln()).ln()
 }
 
 /// A bound from above for the noise that bits give, from the 24 high ones.
@@ -477,4 +475,4 @@ macro_rules! sum_of_8 {
     }};
 }
 
-pub(crate) use {merge_all, sum_of_8};
+pub(crate) use sum_of_8;

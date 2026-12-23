@@ -4,7 +4,7 @@
 //! The paths are those of ds41-fast's include/ds41_pb_cert_bv_cuda.cuh.
 
 use crate::blocks::*;
-use crate::bounds::finite;
+use crate::bounds::{finite, noise};
 use crate::chance::*;
 use crate::device::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU64};
@@ -128,11 +128,13 @@ pub mod sum_interval {
                 let logit = of.logits[token];
                 if !finite(logit) {
                 } else if of.is_exact(token) {
-                    let scaled = times_f64(logit as f64, by);
-                    let (below_low, below_high) = (scaled - low_most, scaled - high_most);
+                    // ptxas fuses both differences of the original with the product. It does so here only if each has
+                    // a product of its own in the same block, which LLVM would join if they were written alike.
+                    let below_low = times_f64(logit as f64, by) - low_most;
                     if below_low > VANISHES {
                         low_sum += below_low.exp();
                     }
+                    let below_high = times_f64(by, logit as f64) - high_most;
                     if below_high > VANISHES {
                         high_sum += below_high.exp();
                     }
@@ -288,7 +290,7 @@ macro_rules! draw {
         $position:ident, $id:ident, $domain:expr
     ) => {{
         let high: f64 = $high;
-        let noise = gumbel(draw_bits!($next, high, $bound, $seed, $position, $id, $domain));
+        let noise = noise(draw_bits!($next, high, $bound, $seed, $position, $id, $domain));
         if $has_low {
             let score = $low + noise;
             if beats(score, $id, $it.best, $it.best_token) {

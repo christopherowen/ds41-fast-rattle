@@ -11,8 +11,7 @@ use cuda_device::{
 };
 use ds41_common::put;
 
-/// 16 bytes in a row of X and in a token's row of a plane, and words in a row of X.
-const ROW: usize = WIDTH / 8;
+/// 16 bytes in a token's row of a plane, and words in a row of X.
 const PLANE: usize = WIDTH / 32;
 const WORDS: usize = WIDTH / 2;
 const TOKENS: usize = 64;

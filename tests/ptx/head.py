@@ -563,7 +563,7 @@ def _(rng, ranks, fork=True, siblings=True, n=48):
     own = np.arange(n) + total - n; forks = own.astype(np.int32); forks[[1, 4]] = -1, total  # each slot's sibling
     if not siblings: forks[:] = -1
     for slot, sure in ((2, 1), (6, 0), (9, 1), (11, 0)):  # slots without tokens, whose next token is the sibling. Not all siblings' own are sure.
-        one = found[:, items[slot]]; one['valid'] = 1; one['best_token'] = 7; one['best'] = 3; one['tops'] = 3.01, 1; one['top_tokens'] = 7, 8; other = found[:, own[slot]]; other['valid'] = 1; other['best_token'] = 5; other['best'] = 2; other['tops'] = 2.01, 1 if sure else 1.9999; other['top_tokens'] = 5, 6 
+        one = found[:, items[slot]]; one['valid'] = 1; one['best_token'] = 7; one['best'] = 3; one['tops'] = 3.01, 1; one['top_tokens'] = 7, 8; other = found[:, own[slot]]; other['valid'] = 1; other['best_token'] = 5; other['best'] = 2; other['tops'] = 2.01, 1 if sure else 1.9999; other['top_tokens'] = 5, 6
         if not sure: other['tops'][:, 1] = 2.005
     b = dict(slots=slots, found=found, items=items.astype(np.int32), rows=rng.permutation(total).astype(np.int32), out=junk(rng, (n, 8), np.int32), failed=np.zeros(total, np.uint8), any=i32(0), forks=forks, fork_depths=np.zeros(n, np.int32), fork_tokens=np.full(n, 7, np.int32)); b['rows'][items[3]] = -1; names = list(b)
     return b, Call('pb_cert_bv_merge_r2_certify_kernel', n + 1, 32, [*names[:7], n, 0, total, ranks, *(k if fork else None for k in names[7:])]), \

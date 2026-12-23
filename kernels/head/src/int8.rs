@@ -597,7 +597,7 @@ macro_rules! exact_loop {
             let token = if $listed { $ids[at] as usize } else { at };
             let mask = if $listed { $masks[at] } else { u32::MAX } & ((1u32 << $rows) - 1);
             let of = |row: usize| if mask >> row & 1 != 0 { row } else { NO_ROW };
-            let sums = exact_pair::<4>($x, [of(g), of(g + 8)], $weights, token, board);;
+            let sums = exact_pair::<4>($x, [of(g), of(g + 8)], $weights, token, board);
             if $thread % 4 == 0 {
                 let id = $first.wrapping_add(token as u32);
                 if mask >> g & 1 != 0 {

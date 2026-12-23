@@ -3,7 +3,6 @@
 //! those of ds41-fast's include/ds41_pb_cert_bv_cuda.cuh.
 
 use crate::chance::*;
-use crate::device::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::put;
@@ -159,7 +158,7 @@ pub mod weigh_interval {
             put!(out, at + WEIGHTS + DEPTH + 1, weights[1]);
             put!(out, at + LOG_WEIGHTS, weights[2]);
             put!(out, at + LOG_WEIGHTS + DEPTH + 1, weights[3]);
-            put!(out, at + UNIFORMS, unsafe { RANDOM[lane] });
+            put!(out, at + UNIFORMS, RANDOM[lane]);
             if lane < depth {
                 token = unsafe { TOKENS[lane] };
                 put!(out, at + LOG_Z, token[0]);
