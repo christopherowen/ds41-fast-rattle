@@ -39,6 +39,15 @@ class At:
     def __init__(self, name, offset=0): self.name, self.offset = name, offset
 
 
+class Struct:
+    """A struct by value, for a C++ kernel: its layout as `struct.pack` has it, and numbers, None, names of buffers and `At`s."""
+    def __init__(self, layout, *fields): self.layout, self.fields = layout, fields
+
+    def raw(self, buffers):
+        def field(it): return 0 if it is None else buffers[it].ctypes.data if isinstance(it, str) else buffers[it.name].ctypes.data + it.offset if isinstance(it, At) else it
+        return struct.pack('<' + self.layout, *map(field, self.fields))
+
+
 class Module:
     def __init__(self, path):
         self.path, self.handle = path, c.c_void_p(LIB.px_open(path.encode()))
@@ -61,7 +70,7 @@ class Module:
         if n < 1: raise Wrong(f'no variable {variable}')
 
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None):
-        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
+        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s, `Struct`s and `Slice`s. Returns how many instructions ran.
         `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer."""
         def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
         params = self.params(name); data = bytearray(); k = 0
@@ -77,6 +86,7 @@ class Module:
             if isinstance(arg, Slice):
                 b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
+            elif isinstance(arg, Struct): put(arg.raw(buffers), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif arg is None: put(bytes(p[2]), p)
             elif isinstance(arg, bytes): put(arg, p)
