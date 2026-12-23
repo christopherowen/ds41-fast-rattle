@@ -42,7 +42,8 @@ abbrev pub content-push_content {𝓁} : given.content-push_content-given {𝓁,
 content-push_content = record {
   loop-at = λ now.
       (now.start ≤ now.at) × (now.at ≤ length now.text.now)
-      × (add_all (add now.parts.old (plain (between now.text.now now.start now.at))) (content_from 0 (drop now.at now.text.now))
+      × (add_all (add now.parts.old (plain (between now.text.now now.start now.at)))
+          (content_from 0 (drop now.at now.text.now))
           ≡ add_all now.args.parts.old (content now.text.now));
   loop-at-measure = λ now. length now.text - now.at;
 }
@@ -134,8 +135,8 @@ turns-last_turn = record {
 abbrev pub prompt-any_tools {𝓁} : given.prompt-any_tools-given {𝓁, _}
 prompt-any_tools = record { loop-message = λ now. any_tools now.message-iterator ≡ any_tools now.messages.now; }
 
-abbrev pub prompt-encode {𝓁} : given.prompt-encode-given {𝓁, _}
-prompt-encode = record {
+abbrev pub prompt-made {𝓁} : given.prompt-made-given {𝓁, _}
+prompt-made = record {
   loop-at = λ now.
       (now.at ≤ length now.messages.now)
       × (rest_encoded now.setting now.at now.asked now.goes_on now.parts (drop now.at now.messages.now)
@@ -184,7 +185,8 @@ order-pieces_of = record {
 
 abbrev pub order-push_pieces {𝓁} : given.order-push_pieces-given {𝓁, _}
 order-push_pieces = record {
-  loop-piece = λ now. now.out.old ++ (now.piece-iterator ++ [ Piece.Close ]) ≡ now.args.out.old ++ pieces_of_block now.args.block;
+  loop-piece = λ now. now.out.old ++ (now.piece-iterator ++ [ Piece.Close ]) ≡ now.args.out.old
+      ++ pieces_of_block now.args.block;
 }
 
 abbrev pub order-in_order {𝓁} : given.order-in_order-given {𝓁, _}
@@ -221,7 +223,8 @@ abbrev pub order-take_place {𝓁} : given.order-take_place-given {𝓁, _}
 order-take_place = record {
   loop-answer = λ now.
       (now.left ++ others now.place now.answer-iterator ≡ others now.place now.args.answers)
-      × (now.out.old ++ with_place now.place now.answer-iterator ≡ now.args.out.old ++ with_place now.place now.args.answers);
+      × (now.out.old ++ with_place now.place now.answer-iterator ≡ now.args.out.old
+          ++ with_place now.place now.args.answers);
 }
 
 abbrev pub order-fill {𝓁} : given.order-fill-given {𝓁, _}

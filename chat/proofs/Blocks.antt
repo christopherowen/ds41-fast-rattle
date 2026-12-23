@@ -14,16 +14,19 @@ blocks-push_texts-loop-block-preserved-2 it =
     let first = it.loop-block.first in
     let text = it.in-Text.field-0 in
     let later = texts_said it.args.by_model false it.borrow-next.new in
-    let next : it.loop-block.block-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
+    let next : it.loop-block.block-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind
+        (it.next.ensures.value, it.in-Some.is) in
     let step = two-told it.loop-block.parts (gap first) (text_said it.args.by_model text) later in
-    grind only (next, it.in-Text.is, step, it.loop-block.invariant, it.push_gap.ensures.value, it.push_text.ensures.value,
+    grind only (next, it.in-Text.is, step, it.loop-block.invariant, it.push_gap.ensures.value,
+        it.push_text.ensures.value,
       it.deref.ensures.value)
 
 pub blocks-push_blocks-loop-block-preserved : goal.blocks-push_blocks-loop-block-preserved-goal
 blocks-push_blocks-loop-block-preserved it =
     let (same, fit) = it.loop-block.invariant in
     let block = it.in-Some.field-0.now in
-    let next : it.loop-block.block-iterator ≡ block ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
+    let next : it.loop-block.block-iterator ≡ block ∷ it.borrow-next.new = grind
+        (it.next.ensures.value, it.in-Some.is) in
     let step = two-told it.loop-block.parts (gap it.loop-block.first) (block_said block)
         (blocks_said false it.borrow-next.new) in
     (grind only (next, step, same, it.push_gap.ensures.value, it.push_block-fits.ensures.value),

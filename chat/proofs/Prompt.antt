@@ -1,13 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Prompt {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.chat.crate.proofs.Marks use apart
 from Rattle.chat.crate.proofs.Parts {𝓁} use add_all-append, two-told, with-last
 use Rattle.chat.crate.needs {𝓁} as goal
 from Rattle.chat.specs.Blocks use extras_said, texts_said
 from Rattle.chat.specs.Content use content
+from Rattle.chat.specs.Marks use marked
 from Rattle.chat.specs.Parts use add_all, think_end, utf8
 from Rattle.chat.specs.Prompt use
-    body_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said, is_last_think, later_said,
+    body_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said, is_last_think,
+        later_said,
     message_said, over, rest_encoded, tail_said, thought_said, unless_wrong
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
 from Rattle.core.specs.Numbers.Decimal use digits_within, of_natural
@@ -21,14 +24,19 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub prompt-encode-returns-in-Some : goal.prompt-encode-returns-in-Some-goal
-prompt-encode-returns-in-Some it =
+pub prompt-encode-returns-clause-apart : goal.prompt-encode-returns-clause-apart-goal
+prompt-encode-returns-clause-apart it others same turn =
+    ap marked it.made.ensures.value ∙ apart it.args.messages.now others it.args.thinking it.args.effort same turn
+
+pub prompt-made-returns-in-Some : goal.prompt-made-returns-in-Some-goal
+prompt-made-returns-in-Some it =
     let (bound, same, thinking) = it.loop-at.invariant in
     let wrong = sym it.push_message.ensures.value ∙ it.in-Some.is in
-    grind only (drop_next it.args.messages.now it.loop-at.at it.element-messages.is, wrong, same, it.over-over.ensures.value)
+    grind only (drop_next it.args.messages.now it.loop-at.at it.element-messages.is, wrong, same,
+        it.over-over.ensures.value)
 
-pub prompt-encode-loop-at-preserved : goal.prompt-encode-loop-at-preserved-goal
-prompt-encode-loop-at-preserved it =
+pub prompt-made-loop-at-preserved : goal.prompt-made-loop-at-preserved-goal
+prompt-made-loop-at-preserved it =
     let (bound, same, thinking) = it.loop-at.invariant in
     let none = sym it.push_message.ensures.value ∙ it.in-None.is in
     (omega, grind only (drop_next it.args.messages.now it.loop-at.at it.element-messages.is, none, same,
@@ -46,7 +54,8 @@ pub prompt-opens_thinking-returns-then-not-special : goal.prompt-opens_thinking-
 prompt-opens_thinking-returns-then-not-special it =
     let parts = it.args.parts.now in
     let last = it.element-parts.value in
-    let is = with-last parts last (ap (λ n. get_elem? parts (n - 1)) (sym it.len-2.ensures.value) ∙ it.element-parts.is) in
+    let is = with-last parts last (ap (λ n. get_elem? parts (n - 1)) (sym it.len-2.ensures.value)
+        ∙ it.element-parts.is) in
     let step = last-think (take (length parts - 1) parts) last in
     grind only (is, step, it.if-not-special.is)
 
@@ -54,9 +63,11 @@ pub prompt-opens_thinking-returns : goal.prompt-opens_thinking-returns-goal
 prompt-opens_thinking-returns it =
     let parts = it.args.parts.now in
     let last = it.element-parts.value in
-    let is = with-last parts last (ap (λ n. get_elem? parts (n - 1)) (sym it.len-2.ensures.value) ∙ it.element-parts.is) in
+    let is = with-last parts last (ap (λ n. get_elem? parts (n - 1)) (sym it.len-2.ensures.value)
+        ∙ it.element-parts.is) in
     let step = last-think (take (length parts - 1) parts) last in
-    grind only (is, step, it.if-not-special.is, it.same_text.ensures.value, it.deref.ensures.value, it.as_bytes.ensures.same)
+    grind only (is, step, it.if-not-special.is, it.same_text.ensures.value, it.deref.ensures.value,
+        it.as_bytes.ensures.same)
 
 next-same : (one other : List ℕ) (at : ℕ) {a b : ℕ} → get_elem? one at ≡ Some a → get_elem? other at ≡ Some b
     → same (drop at one) (drop at other) ≡ eqb a b && same (drop (at + 1) one) (drop (at + 1) other)
@@ -67,7 +78,8 @@ prompt-same_text-returns-then-at-len it =
     let (_, _, now) = it.loop-at.invariant in
     let one = it.args.one.now in
     let (a, there) = has_some one it.loop-at.at (omega only (it.loop-at-test.is, it.len.ensures.value)) in
-    let none = drop_of_length-le it.args.other.now {i = it.loop-at.at} (omega only (it.if-at-len.is, it.len-2.ensures.value)) in
+    let none = drop_of_length-le it.args.other.now {i = it.loop-at.at}
+        (omega only (it.if-at-len.is, it.len-2.ensures.value)) in
     grind only (now, none, drop_next one it.loop-at.at there)
 
 pub prompt-same_text-returns-then-one-other : goal.prompt-same_text-returns-then-one-other-goal
@@ -92,7 +104,8 @@ prompt-push_message-returns-clause-said it none =
     let message = it.args.message.now in
     let step = two-told it.args.parts.old (head_said setting it.args.at message.role)
         (body_said setting it.args.at it.args.asked message) (tail_said setting it.args.at message) in
-    grind only (step, it.push_head.ensures.value, it.push_body.ensures.said, it.push_tail.ensures.said, it.if-not-over.is)
+    grind only (step, it.push_head.ensures.value, it.push_body.ensures.said, it.push_tail.ensures.said,
+        it.if-not-over.is)
 
 one-digit : (fuel n : ℕ) → n < 10 → digits_within fuel n ≡ [ 48 + n ]
 one-digit zero n small = refl
@@ -111,7 +124,8 @@ two-digits (suc n) large small =
 pub prompt-push_number-returns : goal.prompt-push_number-returns-goal
 prompt-push_number-returns it =
     let number = it.args.number in
-    let step = two-digits number (omega only (it.if-number-lt10.is)) (omega only (it.requires, it.if-number-eq100.is)) in
+    let step = two-digits number (omega only (it.if-number-lt10.is))
+        (omega only (it.requires, it.if-number-eq100.is)) in
     grind only (step, it.say-2.ensures.value, it.ones.is)
 
 pub prompt-push_system-returns : goal.prompt-push_system-returns-goal
@@ -124,9 +138,12 @@ pub prompt-push_body-returns-clause-said : goal.prompt-push_body-returns-clause-
 prompt-push_body-returns-clause-said it =
     elim it.match-role.branch [
       | inl one ↦ grind only (one.in-System.is, one.push_system.ensures.value, one.deref.ensures.value)
-      | inr (inl one) ↦ grind only (one.in-User.is, one.mark.ensures.value, one.push_blocks.ensures.value, one.deref-in-User.ensures.value)
-      | inr (inr (inl one)) ↦ grind only (one.in-Reminder.is, one.push_reminder.ensures.value, one.deref-in-Reminder.ensures.value)
-      | inr (inr (inr (inl one))) ↦ grind only (one.in-Assistant.is, one.push_answer.ensures.value, one.keeps.ensures.value)
+      | inr (inl one) ↦ grind only (one.in-User.is, one.mark.ensures.value, one.push_blocks.ensures.value,
+          one.deref-in-User.ensures.value)
+      | inr (inr (inl one)) ↦ grind only (one.in-Reminder.is, one.push_reminder.ensures.value,
+          one.deref-in-Reminder.ensures.value)
+      | inr (inr (inr (inl one))) ↦ grind only (one.in-Assistant.is, one.push_answer.ensures.value,
+          one.keeps.ensures.value)
       | inr (inr (inr (inr one))) ↦ elim one.in_default.is [
           | inl role ↦ grind only (role.is, one.end-parts)
           | inr (inl role) ↦ grind only (role.is, one.end-parts)
@@ -139,7 +156,8 @@ prompt-push_answer-returns it =
     let message = it.args.message.now in
     let texts = texts_said true true message.blocks in
     let calls = if_calls_said message.calls in
-    let step = two-told it.args.parts.old (thought_said it.args.stays message.reasoning) texts (calls ++ end_said message.goes_on) in
+    let step = two-told it.args.parts.old (thought_said it.args.stays message.reasoning) texts
+        (calls ++ end_said message.goes_on) in
     let last = add_all-append it.borrow-push_texts.new calls (end_said message.goes_on) in
     grind only (step, last, it.push_thought.ensures.value, it.push_texts.ensures.value, it.push_any_calls.ensures.value,
       it.push_end.ensures.value, it.deref.ensures.value, it.deref-2.ensures.value, it.deref-3.ensures.value)

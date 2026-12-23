@@ -16,7 +16,8 @@ from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub turns-stands_at-returns-then-text-start : goal.turns-stands_at-returns-then-text-start-goal
 turns-stands_at-returns-then-text-start it =
-    let next = next-both it.args.start.now it.args.text.now it.args.at it.loop-same.same it.element-start.is it.element-text.is in
+    let next = next-both it.args.start.now it.args.text.now it.args.at it.loop-same.same it.element-start.is
+      it.element-text.is in
     grind only (next, it.loop-same.invariant, it.if-text-start.is)
 
 pub turns-stands_at-returns-then-len-same : goal.turns-stands_at-returns-then-len-same-goal
@@ -25,15 +26,18 @@ turns-stands_at-returns-then-len-same it =
     let none : drop it.loop-same.same text ≡ [] =
         drop_of_length-le text (omega only (it.if-len-same.is, it.len-2.ensures.value, it.requires,
           length-drop it.args.at it.args.text.now)) in
-    let (one, there) = has_some it.args.start.now it.loop-same.same (omega only (it.loop-same-test.is, it.len.ensures.value)) in
+    let (one, there) = has_some it.args.start.now it.loop-same.same
+        (omega only (it.loop-same-test.is, it.len.ensures.value)) in
     grind only (none, drop_next it.args.start.now it.loop-same.same there, it.loop-same.invariant)
 
 pub turns-stands_at-loop-same-preserved : goal.turns-stands_at-loop-same-preserved-goal
 turns-stands_at-loop-same-preserved it =
-    let next = next-both it.args.start.now it.args.text.now it.args.at it.loop-same.same it.element-start.is it.element-text.is in
+    let next = next-both it.args.start.now it.args.text.now it.args.at it.loop-same.same it.element-start.is
+      it.element-text.is in
     grind only (next, it.loop-same.invariant, it.if-text-start.is, it.same.is)
 
-skipped : (inside : Bool) (skip : ℕ) (text : List ℕ) → reminders_from inside skip text ≡ reminders_from inside 0 (drop skip text)
+skipped : (inside : Bool) (skip : ℕ) (text : List ℕ)
+    → reminders_from inside skip text ≡ reminders_from inside 0 (drop skip text)
 skipped inside zero text = refl
 skipped inside (suc skip) [] = refl
 skipped inside (suc skip) (c ∷ rest) = skipped inside skip rest
@@ -42,28 +46,35 @@ skipped inside (suc skip) (c ∷ rest) = skipped inside skip rest
 at-close : (c : ℕ) (rest : List ℕ) → starts_with close_reminder (c ∷ rest) ≡ true
     → reminders_from true 0 (c ∷ rest) ≡ reminders_from false 17 rest
 at-close c rest is =
-    ap (λ is. cond is (reminders_from false 17 rest) (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)) is
+    ap (λ is. cond is (reminders_from false 17 rest)
+        (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)) is
 
 at-second : (c : ℕ) (rest : List ℕ) → starts_with close_reminder (c ∷ rest) ≡ false
     → starts_with open_reminder (c ∷ rest) ≡ true → reminders_from true 0 (c ∷ rest) ≡ false
 at-second c rest is other =
-    ap (λ is. cond is (reminders_from false 17 rest) (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)) is
+    ap (λ is. cond is (reminders_from false 17 rest)
+        (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)) is
       ∙ ap (λ is. not is && reminders_from true 0 rest) other
 
 at-inside : (c : ℕ) (rest : List ℕ) → starts_with close_reminder (c ∷ rest) ≡ false
     → starts_with open_reminder (c ∷ rest) ≡ false → reminders_from true 0 (c ∷ rest) ≡ reminders_from true 0 rest
 at-inside c rest is other =
-    ap (λ is. cond is (reminders_from false 17 rest) (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)) is
+    ap (λ is. cond is (reminders_from false 17 rest)
+        (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)) is
       ∙ ap (λ is. not is && reminders_from true 0 rest) other
 
-at-blank : (c : ℕ) (rest : List ℕ) → is_whitespace c ≡ true → reminders_from false 0 (c ∷ rest) ≡ reminders_from false 0 rest
+at-blank : (c : ℕ) (rest : List ℕ) → is_whitespace c ≡ true
+    → reminders_from false 0 (c ∷ rest) ≡ reminders_from false 0 rest
 at-blank c rest is =
-    ap (λ is. cond is (reminders_from false 0 rest) (starts_with open_reminder (c ∷ rest) && reminders_from true 16 rest)) is
+    ap (λ is. cond is (reminders_from false 0 rest)
+        (starts_with open_reminder (c ∷ rest) && reminders_from true 16 rest)) is
 
-at-open : (c : ℕ) (rest : List ℕ) (opens : Bool) → is_whitespace c ≡ false → starts_with open_reminder (c ∷ rest) ≡ opens
+at-open : (c : ℕ) (rest : List ℕ) (opens : Bool) → is_whitespace c ≡ false
+    → starts_with open_reminder (c ∷ rest) ≡ opens
     → reminders_from false 0 (c ∷ rest) ≡ opens && reminders_from true 16 rest
 at-open c rest opens is other =
-    ap (λ is. cond is (reminders_from false 0 rest) (starts_with open_reminder (c ∷ rest) && reminders_from true 16 rest)) is
+    ap (λ is. cond is (reminders_from false 0 rest)
+        (starts_with open_reminder (c ∷ rest) && reminders_from true 16 rest)) is
       ∙ ap (λ is. is && reminders_from true 16 rest) other
 
 mod _ (text : List ℕ) (at : ℕ) {c : ℕ} (there : get_elem? text at ≡ Some c) where
@@ -74,29 +85,35 @@ mod _ (text : List ℕ) (at : ℕ) {c : ℕ} (there : get_elem? text at ≡ Some
   here = drop_next text at there
 
   -- After a sign.
-  after : (inside : Bool) (more : ℕ) → reminders_from inside more rest ≡ reminders_from inside 0 (drop (at + suc more) text)
+  after : (inside : Bool) (more : ℕ) → reminders_from inside more rest
+      ≡ reminders_from inside 0 (drop (at + suc more) text)
   after inside more =
       let place : at + 1 + more ≡ at + suc more = omega in
-      skipped inside more rest ∙ ap (reminders_from inside 0) (drop-drop more (at + 1) text ∙ ap (λ n. drop n text) place)
+      skipped inside more rest ∙ ap (reminders_from inside 0)
+          (drop-drop more (at + 1) text ∙ ap (λ n. drop n text) place)
 
   close-step : starts_with close_reminder (drop at text) ≡ true
       → reminders_from true 0 (drop at text) ≡ reminders_from false 0 (drop (at + 18) text)
   close-step is =
-      ap (reminders_from true 0) here ∙ at-close c rest (ap (starts_with close_reminder) (sym here) ∙ is) ∙ after false 17
+      ap (reminders_from true 0) here ∙ at-close c rest (ap (starts_with close_reminder) (sym here) ∙ is)
+          ∙ after false 17
 
   second-step : starts_with close_reminder (drop at text) ≡ false → starts_with open_reminder (drop at text) ≡ true
       → reminders_from true 0 (drop at text) ≡ false
   second-step is other =
       ap (reminders_from true 0) here
-        ∙ at-second c rest (ap (starts_with close_reminder) (sym here) ∙ is) (ap (starts_with open_reminder) (sym here) ∙ other)
+        ∙ at-second c rest (ap (starts_with close_reminder) (sym here) ∙ is)
+            (ap (starts_with open_reminder) (sym here) ∙ other)
 
   inside-step : starts_with close_reminder (drop at text) ≡ false → starts_with open_reminder (drop at text) ≡ false
       → reminders_from true 0 (drop at text) ≡ reminders_from true 0 (drop (at + 1) text)
   inside-step is other =
       ap (reminders_from true 0) here
-        ∙ at-inside c rest (ap (starts_with close_reminder) (sym here) ∙ is) (ap (starts_with open_reminder) (sym here) ∙ other)
+        ∙ at-inside c rest (ap (starts_with close_reminder) (sym here) ∙ is)
+            (ap (starts_with open_reminder) (sym here) ∙ other)
 
-  blank-step : is_whitespace c ≡ true → reminders_from false 0 (drop at text) ≡ reminders_from false 0 (drop (at + 1) text)
+  blank-step : is_whitespace c ≡ true → reminders_from false 0 (drop at text)
+      ≡ reminders_from false 0 (drop (at + 1) text)
   blank-step is = ap (reminders_from false 0) here ∙ at-blank c rest is
 
   open-step : (opens : Bool) → is_whitespace c ≡ false → starts_with open_reminder (drop at text) ≡ opens
@@ -106,7 +123,8 @@ mod _ (text : List ℕ) (at : ℕ) {c : ℕ} (there : get_elem? text at ≡ Some
         ∙ ap (λ later. opens && later) (after true 16)
 
 -- A sign is in the text.
-in-text : (start text : List ℕ) (at : ℕ) → at ≤ length text → starts_with start (drop at text) ≡ true → at + length start ≤ length text
+in-text : (start text : List ℕ) (at : ℕ) → at ≤ length text → starts_with start (drop at text) ≡ true
+    → at + length start ≤ length text
 in-text start text at bound is = omega only (starts-length start (drop at text) is, length-drop at text, bound)
 
 pub turns-only_reminders-loop-at-preserved : goal.turns-only_reminders-loop-at-preserved-goal
@@ -134,7 +152,8 @@ pub turns-only_reminders-loop-at-preserved-3 : goal.turns-only_reminders-loop-at
 turns-only_reminders-loop-at-preserved-3 it =
     let (bound, same) = it.loop-at.invariant in
     let is = sym it.is_whitespace.ensures.value ∙ it.if-is_whitespace.is in
-    (omega, grind only (blank-step it.args.text.now it.loop-at.at it.element-text.is is, same, it.at.is, it.if-inside.is))
+    (omega, grind only (blank-step it.args.text.now it.loop-at.at it.element-text.is is, same, it.at.is,
+        it.if-inside.is))
 
 pub turns-only_reminders-returns-then-not-stands_at : goal.turns-only_reminders-returns-then-not-stands_at-goal
 turns-only_reminders-returns-then-not-stands_at it =
@@ -150,13 +169,17 @@ turns-only_reminders-loop-at-preserved-4 it =
     let text = it.args.text.now in
     let at = it.loop-at.at in
     let is = sym it.is_whitespace.ensures.value ∙ it.if-is_whitespace.is in
-    let other : starts_with open_reminder (drop at text) ≡ true = sym it.stands_at-2.ensures.value ∙ it.if-not-stands_at.is in
+    let other : starts_with open_reminder (drop at text) ≡ true = sym it.stands_at-2.ensures.value
+        ∙ it.if-not-stands_at.is in
     (omega only (in-text open_reminder text at bound other, it.at.is),
       grind only (open-step text at it.element-text.is true is other, same, it.if-inside.is, it.at.is))
 
 pub turns-last_turn-loop-at-preserved : goal.turns-last_turn-loop-at-preserved-goal
 turns-last_turn-loop-at-preserved it =
     let messages = it.args.messages.now in
-    let last : it.if-starts_turn.value ≡ cond (starts_turn it.loop-at.at it.element-messages.value) (Some it.loop-at.at) it.loop-at.last =
-        elim it.if-starts_turn.branch [ | inl one ↦ grind only (one.if-starts_turn.is, one.value-is, it.starts_turn.ensures.value) | inr other ↦ grind only (other.if-starts_turn.is, other.value-is, it.starts_turn.ensures.value) ] in
+    let last : it.if-starts_turn.value ≡ cond (starts_turn it.loop-at.at it.element-messages.value)
+        (Some it.loop-at.at) it.loop-at.last =
+        elim it.if-starts_turn.branch [ | inl one ↦ grind only
+            (one.if-starts_turn.is, one.value-is, it.starts_turn.ensures.value) | inr other ↦ grind only
+            (other.if-starts_turn.is, other.value-is, it.starts_turn.ensures.value) ] in
     grind only (drop_next messages it.loop-at.at it.element-messages.is, it.loop-at.invariant, last, it.at.is)

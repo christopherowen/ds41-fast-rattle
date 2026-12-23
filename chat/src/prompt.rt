@@ -3,12 +3,16 @@
 ghost {
     from Rattle.chat.specs.Prompt use
         answer_said, any_tools, asks, body_said, bounded, effort_said, encoded, end_said, ends_thinking, first_wrong,
-        goes_on_after, head_said, if_calls_said, is_next, keeps, later_said, message_said, over,
-        reminder_said, system_said, tail_said, thought_said, turn_said, wrong_body, wrong_task
+        goes_on_after, head_said, if_calls_said, is_next, keeps, later_said, message_said, over, reminder_said,
+        system_said, tail_said, thought_said, turn_said, wrong_body, wrong_task
 };
+ghost { from Rattle.chat.specs.Marks use bare, marked };
 ghost { from Rattle.chat.specs.Parts use add, add_all, plain };
+ghost { from Rattle.chat.types use message-Message as Talk };
 ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
 ghost { from Rattle.tokens.specs.Vocabulary use same };
+ghost { from Rattle.chat.specs.Turns use last_turn };
+ghost { from RattleGenerated.Prelude use None };
 ghost { from native.List use drop, length };
 
 use crate::blocks::{push_blocks, push_extras, push_texts};
@@ -44,8 +48,24 @@ pub(crate) struct Setting {
 
 /// `encode_normalized`: the prompt for a conversation that `normalize` put in order. `effort` counts if the model is to
 /// think, and is from 1 to 100.
+///
+/// No text of a user, a system message or a tool can pass for a special token. `apart` says it so: two conversations
+/// that differ only in such texts have the same special tokens in the same order, if their last turn begins at the same
+/// message. `bare` is what is left without these texts.
 #[total]
 pub fn encode(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, Wrong>
+    ensures { result ≡ encoded messages.now thinking effort }
+    ensures apart {
+        (others : List Talk) → bare messages.now ≡ bare others
+          → last_turn 0 None messages.now ≡ last_turn 0 None others
+          → marked result ≡ marked (encoded others thinking effort)
+    }
+{
+    made(messages, thinking, effort)
+}
+
+#[total]
+fn made(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, Wrong>
     ensures { result ≡ encoded messages.now thinking effort }
 {
     let setting = Setting { thinking, effort, has_tools: any_tools(messages), turn: last_turn(messages) };

@@ -51,7 +51,8 @@ add_some-plain (last ∷ []) one other = joined last.special last.text
 add_some-plain (first ∷ next ∷ later) one other = grind (add_some-plain (next ∷ later) one other)
 
 -- Two texts one after the other are one text.
-pub add-plain : (parts : List Part) (one other : List ℕ) → add (add parts (plain one)) (plain other) ≡ add parts (plain (one ++ other))
+pub add-plain : (parts : List Part) (one other : List ℕ)
+    → add (add parts (plain one)) (plain other) ≡ add parts (plain (one ++ other))
 add-plain parts [] other = refl
 add-plain parts (c ∷ one) [] = ap (λ text. add parts (plain (c ∷ text))) (sym (append-nil one))
 add-plain parts (c ∷ one) (d ∷ other) = add_some-plain parts (c ∷ one) (d ∷ other)
@@ -62,7 +63,8 @@ parts-push-returns it =
     let whole = added it.args.parts.old it.borrow-pop.new it.in-Some.field-0
         (record { special = it.args.is_special; text = it.args.text.now; }) (sym it.pop.ensures.last ∙ it.in-Some.is)
         it.pop.ensures.rest not_empty in
-    grind only (whole, it.if-special.is, it.if-is_special.is, it.push-2.ensures.value, it.extend_from_copies.ensures.value)
+    grind only (whole, it.if-special.is, it.if-is_special.is, it.push-2.ensures.value,
+        it.extend_from_copies.ensures.value)
 
 pub parts-push-returns-then-is_special : goal.parts-push-returns-then-is_special-goal
 parts-push-returns-then-is_special it =
@@ -73,7 +75,8 @@ parts-push-returns-then-is_special it =
         (record { special = special; text = it.args.text.now; }) (sym it.pop.ensures.last ∙ it.in-Some.is)
         it.pop.ensures.rest not_empty in
     let either : last.special || special ≡ true =
-        elim it.after-if-special-2.branch [ | inl one ↦ grind only (one.if-special.is) | inr two ↦ grind only (two.if-is_special.is) ] in
+        elim it.after-if-special-2.branch [ | inl one ↦ grind only (one.if-special.is) | inr two ↦ grind only
+            (two.if-is_special.is) ] in
     grind only (whole, either, it.push-then-is_special.ensures.value, it.push-then-is_special-2.ensures.value,
       it.copy-then-is_special.ensures.value, append_assoc it.borrow-pop.new [ last ]
         [ record { special = special; text = it.args.text.now; } ])

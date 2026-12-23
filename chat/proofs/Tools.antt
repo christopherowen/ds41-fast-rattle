@@ -10,7 +10,8 @@ from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 -- Parts that were told are as good as parts that are still to tell.
-told : (parts : List Part) (one other more : List Part) → add_all (add_all parts one) (other ++ more) ≡ add_all parts ((one ++ other) ++ more)
+told : (parts : List Part) (one other more : List Part)
+    → add_all (add_all parts one) (other ++ more) ≡ add_all parts ((one ++ other) ++ more)
 told parts one other more =
     sym (add_all-append parts one (other ++ more)) ∙ ap (add_all parts) (sym (append_assoc one other more))
 
@@ -21,20 +22,24 @@ tools-push_param-returns it =
     let name = add_all-append it.borrow-say-2.new (content param.name)
         (kind_said param.is_text ∷ (content param.value ++ end)) in
     let value = add_all-append it.borrow-push_kind.new (content param.value) end in
-    grind only (name, value, it.say.ensures.value, it.mark.ensures.value, it.say-2.ensures.value, it.deref.ensures.value,
-      it.push_content.ensures.value, it.push_kind.ensures.value, it.deref-2.ensures.value, it.push_content-2.ensures.value,
+    grind only (name, value, it.say.ensures.value, it.mark.ensures.value, it.say-2.ensures.value,
+        it.deref.ensures.value,
+      it.push_content.ensures.value, it.push_kind.ensures.value, it.deref-2.ensures.value,
+          it.push_content-2.ensures.value,
       it.say-3.ensures.value, it.mark-2.ensures.value, it.say-4.ensures.value)
 
 pub tools-push_calls-loop-call-preserved : goal.tools-push_calls-loop-call-preserved-goal
 tools-push_calls-loop-call-preserved it =
-    let next : it.loop-call.call-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
+    let next : it.loop-call.call-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind
+        (it.next.ensures.value, it.in-Some.is) in
     let step = told it.loop-call.parts (call_said it.in-Some.field-0.now) (all_calls_said it.borrow-next.new)
         [ says "</", dsml, says " calls>" ] in
     grind only (next, step, it.loop-call.invariant, it.push_call.ensures.value)
 
 pub tools-push_call-loop-param-preserved : goal.tools-push_call-loop-param-preserved-goal
 tools-push_call-loop-param-preserved it =
-    let next : it.loop-param.param-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
+    let next : it.loop-param.param-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind
+        (it.next.ensures.value, it.in-Some.is) in
     let step = told it.loop-param.parts (param_said it.in-Some.field-0.now) (params_said it.borrow-next.new)
         [ says "</", dsml, says " invoke>\n" ] in
     grind only (next, step, it.loop-param.invariant, it.push_param.ensures.value)
