@@ -10,7 +10,7 @@ use crate::kernels::On;
 use crate::memory::{Buffer, Fixed, Pinned, Signal};
 use crate::model::{ENGRAM_LAYERS, HEAD_WIDTH, HEADS, HIDDEN, RANKS};
 use crate::weights::{Fp8, Weights};
-use ds41_pending::engram::Heads;
+use ds41_streams::early::Heads;
 use std::ops::Range;
 
 /// The most rows of a pass whose layer 14 is made early. `ew::kMaxRows`.
@@ -117,7 +117,7 @@ impl Early {
             *part = stream.read(of, rows.start * stride..rows.end * stride)?;
         }
         self.reads = self.reads.wrapping_add(1);
-        let program = &on.kernels.pending.engram;
+        let program = &on.kernels.streams.prefetch_early;
         program.prefetch_early(
             stream,
             &*on.kernels.one(1, 256, |shape| program.prepare_prefetch_early(shape))?,

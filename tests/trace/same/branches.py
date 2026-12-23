@@ -75,8 +75,8 @@ same.covers('verify_.*|fork.*', rf'^(copy-async|fill-async) (h2d |d2d )?(d_slot_
             r'^copy-async d2d d_(comp_kv|idx_k)')
 same.covers('resume', rf'^(copy|copy-async) (h2d|d2d) ({STATE}|d_page_tables)|^fill-async d_win_ring|^finish stream$')
 
-same.host(r'(?<=<- )h_slot_(snap_base(\+\d+)?|swa_src(_forks)?)\b', "what the original has on its stack, or in one list "
-          "of slots, is in a pinned list here that no copy still reads when it is written")
+same.host(r'(?<=<- )h_slot_(snap_base(\+\d+)?|swa_src(_forks)?)\b', "what the original has on its stack, or in one "
+          "list of slots, is in a pinned list here that no copy still reads when it is written")
 same.name('h_slot_swa_src', 'host')
 same.only('rust', '^(allocate|fill) .*(h_slot_snap_base|h_slot_swa_src(_forks)?|[dh]_snap_starts) ', "the same")
 same.only('cpp', '^allocate pinned h_slot_swa_src ', "the same")
@@ -87,8 +87,8 @@ same.only('cpp', r'^fill-async d_page_tables(\+\d+)? 255 ', "nobody reads a tabl
 same.anywhere('^copy-async d2d d_(comp_kv_fp4_pool|idx_k_packed_pool)', "the pages that a branch writes are copied by "
               "the pass that needs them")
 same.anywhere(r'^launch snapshot_win_ring |^copy-async d2d d_snap_carry|^copy-async h2d d_slot_snap_base\+36 |'
-              r'^fill-async d_spec_even_pos\+864 ', "a slot has its branches before the pass that keeps what its drafts "
-              "write over, and neither writes what the other reads", 'fork.*')
+              r'^fill-async d_spec_even_pos\+864 ', "a slot has its branches before the pass that keeps what its "
+              "drafts write over, and neither writes what the other reads", 'fork.*')
 for phase, row in ('fork', 6), ('fork_deep', 7), ('fork_whole', 8), ('fork_second', 7):
     for buffer, size in ('taps', 30720), ('last_hidden', 10240):
         same.only('rust', rf'^copy-async d2d d_slot_{buffer}\+{9 * size} <- d_batch_{buffer}\+{row * size} {size} ',
@@ -109,8 +109,14 @@ for source in range(4):
     same.only('rust', rf'^copy-async h2d d_page_tables\+{start} <- h_page_tables\+\d+ {4 * end + 4} ', why, 'resume')
 same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", 'resume')
 same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these isn't here",
-          'resume|image|prefill_24x64')
-same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "
-          "pages that it had there, and the GPU still has these in its table", 'image')
+          'resume|image|prefill_(24x64|sliced)')
+same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets "
+          "the pages that it had there, and the GPU still has these in its table", 'image')
 same.only('rust', '^copy-async h2d d_page_tables', "ds41-fast sends these in two halves",
           'prefill_(9000|16384|40000|sliced)')
+# The branches after the first ones: slots 40 and 41 start over, and get nearly the pages that they had.
+branch = f'({"|".join(str(4 * (slot * 4 + source) * 16384) for slot in (40, 41) for source in range(4))})'
+same.only('cpp', rf'^copy-async h2d d_page_tables\+{branch} <- h_page_tables\+\1 (284|568) ',
+          "ds41-fast sends a branch all of its pages, and here those that the GPU has in its table don't come again",
+          'fork_(deep|whole|second|nothing)')
+same.only('rust', r'^copy-async h2d d_page_tables\+\d+ <- h_page_tables\+\d+ 4 ', "the same", 'fork_deep')

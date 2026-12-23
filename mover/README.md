@@ -20,9 +20,13 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `work.rs`, `pass.rs`, `slots.rs` | the work of a pass, what the GPU knows of its rows, and what each slot has |
 | `branches.rs` | what changes a slot beside its passes: starting over, going back, branches, and running a part again |
 | `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
+| `layers/shared.rs`, `layers/ahead.rs` | layers whose rows the ranks share; what decode passes read into the cache ahead of time |
+| `layers/experts.rs`, `layers/experts/`, `packed.rs` | the experts, and matrices of theirs that are packed for decode passes |
 | `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from |
+| `long.rs`, `long/` | the lower layers of long prompts, whose rows go in two batches; `long/plan.rs` has their sizes |
+| `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
-| `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs` | only where they start |
+| `layers/attention.rs`, `passes.rs`, `drafter.rs` | only where they start |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 
 What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
@@ -71,7 +75,7 @@ of a phase needs none.
   are `pub`. The file ends in a `ds41_common::programs!` list, and `Kernels` in `kernels.rs` gets a field for the crate.
 - A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`. With `DisjointSlice<T>` it compiles and its PTX is right,
   but nobody can launch it. Nothing with `domain = 3` can be launched, and neither can a kernel that a macro makes
-  inside of a `cuda_module`: the macro has to make the whole module, as in `kernels/pending/src/mixes.rs`.
+  inside of a `cuda_module`: the macro has to make the whole module, as in `kernels/ring/src/wait.rs`.
   `python3 tests/trace/launchable.py` finds all three.
 - A launch that `overlaps` in the trace needs `#[programmatic_dependent_launch]` at the kernel. Eleven kernels are
   launched with and without it, and have to be two, made by one macro. `tests/trace/default_variants.txt` says how each
@@ -125,8 +129,8 @@ To port a phase:
 5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
    reason.
 
-`layers/mixes.rs` is the example: its functions, `kernels/pending/src/mixes.rs` with the kernels that aren't ported,
-and `tests/trace/same/mixes.py`. They cover all that mixes the streams
+`layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
+`tests/trace/same/mixes.py`. They cover all that mixes the streams
 in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`, which run in graphs.
 
 A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. What kernels
@@ -229,6 +233,61 @@ store say that it has no rows, and leaves the Engram out then. Here a rank witho
 
 In `bin/traced.rs` the ring's stand-in is the store too, with the lines of `hooks.hpp`.
 
+## Layers and experts
+
+`Layers::run` runs one layer. The plan says in which form, and each has its own order of kernels:
+
+| Form | Rows | The mixes | The experts |
+|---|---|---|---|
+| `Few` | decode passes, up to 192 | `Layers::run_few`: found on the stream `mhc`, and applied by the kernel that waits for the sums | `experts/few.rs` |
+| `Many` | prompts with fewer than 640 rows, and the last layers of the others | `Rows::start`, `go_on` and `balance`, or the `_wide` ones from 129 rows on, or if only some rows go on | `experts.rs` |
+| `Blocks` | prompts from 640 rows on; each rank has a quarter | `Layers::run_shared`, with the kernels of `long/mixes.rs` | `experts/shared.rs` |
+| `Fourths` | layers 20 to 36 of a prompt that is alone; each rank has every fourth row | the same | the same |
+| `Two` | the lower layers from 7,168 rows on | `long.rs` | `long/experts.rs` |
+
+- Between two layers `Rows::projected` or `Halves::goes_on` say what is done already for the next one. A graph of a
+  decode pass ends with `Rows::sum`, and the next one begins with `start_few`.
+- The kernels of the second step for up to 192 rows put their sums right into the ring's memory. `Sent` says how, and
+  the ring's part for it is `wait_for_parts` and `sum_and_mix`, or `sum_two_waves` and `sum_waves`.
+- With 4 to 32 rows both steps of the experts run at the same time (`Experts::both`). The first kernel of ds41-fast
+  tells the second one itself that it may start: it signals the event `ev_w1w3_pdl` in the middle. `cuda-core` has no
+  such launch. Here the stream records the event after the first kernel, and the second one waits longer.
+- Up to eight rows of a decode pass, attention finds its mixes itself, and has to record `Rows::mixed[0]` when they are
+  there. For more rows `Layers::run_few` calls `share_beside` before attention.
+- For rows that the ranks share, attention writes this rank's rows to `Rows::attended`, from its start on, as the
+  experts do in `Rows::made`. `layers::shared::places` says where everything else is.
+- `Packed::new` packs the shared experts' last matrix when the weights are loaded, and a kernel compares it with the
+  original. ds41-fast goes on with the plain matrix if packing saves less than 4%, if memory is short, or after any
+  error. The sums of such a rank would come from another kernel, so here each of these ends the mover.
+
+## Long prompts
+
+From 7,168 rows on the layers below 20 take the rows of a prompt in two batches (`Form::Two`). While the bytes of one
+are on their way to the other ranks, the GPU works on the other one. `Layers::run_two` in `long.rs` is the order of it,
+and each step of a batch is a function in `long/`:
+
+| Function | File | What |
+|---|---|---|
+| `split`, `start`, `go_on` | `long/mixes.rs` | the input of a layer; `go_on` also puts what both halves of the layer before made into the streams |
+| `keys` | `long/attention.rs` | the own keys, and on the second stream the last 128 of each rank |
+| `attend` | `long/attention.rs` | the queries, the compressed entries, all heads, and the way back to a row |
+| `halfway`, `pick` | `long/mixes.rs`, `long/experts.rs` | the input of the experts, which experts a row goes to, and the packets with both to all ranks |
+| `up` | `long/experts.rs` | sorts the pairs of rows and experts of both batches, and multiplies with the first two matrices |
+| `down` | `long/bands.rs` | the last matrix, some columns at a time; each band goes to the rank that has the row |
+| `end` | `long/mixes.rs` | after the last of these layers, the streams get what is still open |
+
+- Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other. From
+  14,336 rows on `up` runs a kernel with a block for each processor. It needs the scales of the experts in codes. A pack
+  without them is refused, where ds41-fast takes another kernel without a word.
+- The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
+  A prompt that stops there has to finish them first, or keep the rows that they belong to. Neither is here yet.
+- A pass with images can't go in two batches. The plan has to give it another form.
+- `Experts::pairs` has the buffers of the sorted pairs. Prompts in one batch use the same ones.
+- The functions of `long/mixes.rs` take `Places`, and those of `long/bands.rs` take `Bands`, so rows in one batch use
+  them too.
+- `Attention::compress_batch` and `Attention::choose_batch` are where the source layers 2, 8 and 14 make their entries
+  and search among them.
+
 ## What is settled
 
 A switch of ds41-fast that is off by default isn't ported, and one that is on is the code. The settings are those of
@@ -281,6 +340,7 @@ It seems better that the mover refuses to start then, but that is for the owner 
   and of a half, whose earlier tokens are in another one. The same rows may be multiplied fewer times, with the same
   result. The lists for it are in pinned memory, and are made once for both layers.
 - Buffers for `-1` are filled once, and not first with zeros.
+- The keys of a batch have no room for queries. ds41-fast gathers these too if a switch says so.
 - Buffers aren't freed at the end. The process ends, and the driver takes them.
 - The device isn't waited for as a whole. The mover waits for its streams.
 

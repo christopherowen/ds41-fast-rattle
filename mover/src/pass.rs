@@ -337,7 +337,7 @@ impl Pass {
         let On { kernels, stream, .. } = on;
         let block = if self.is_few { &mut self.few } else { &mut self.many };
         let words = Part::Window.words(block.most, self.rows);
-        let program = &kernels.pending.move_rows;
+        let program = &kernels.attention.move_rows;
         program.move_rows(
             stream,
             &*kernels.one(((self.rows - to) * WINDOW).div_ceil(256), 256, |shape| program.prepare_move_rows(shape))?,

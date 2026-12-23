@@ -78,7 +78,7 @@ impl Deal {
 /// From blocks to fourths, which are in `next` and `next_weighed` then.
 fn deal(on: On<'_>, rank: usize, rows: &mut Rows, blocks: Range<usize>, first: usize) -> Result<()> {
     let On { kernels, stream, ring, .. } = on;
-    let program = &kernels.pending.cyclic;
+    let program = &kernels.prefill.cyclic;
     let of = Deal::new(rank, blocks.clone(), first);
     let block = plan::own(Form::Blocks, rank, blocks.start, blocks.end);
     let own = plan::own(Form::Fourths, rank, first, blocks.end);
@@ -124,7 +124,7 @@ fn copy_back(on: On<'_>, rows: &mut Rows, own: Range<usize>) -> Result<()> {
 /// From fourths to all rows on each rank.
 fn gather_fourths(on: On<'_>, rank: usize, rows: &mut Rows, first: usize, end: usize) -> Result<()> {
     let On { kernels, stream, ring, .. } = on;
-    let program = &kernels.pending.cyclic;
+    let program = &kernels.prefill.cyclic;
     let (own, count) = (plan::own(Form::Fourths, rank, first, end), end - first);
     check!(!own.is_empty(), "too few rows are shared: {first}..{end}");
     let (each, words) = (count.div_ceil(RANKS), PACKED / size_of::<u16>());

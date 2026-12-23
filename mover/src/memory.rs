@@ -45,6 +45,12 @@ plain!(u8 u16 u32 u64 u128 i8 i32 i64 f32 f64);
 unsafe impl Plain for ds41_common::Quad {}
 // SAFETY: the same.
 unsafe impl Plain for ds41_core::Quad {}
+// SAFETY: 512 codes of one byte or half of one, and their scales, without a gap.
+unsafe impl Plain for ds41_prefill::attention::Coded {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_prefill::attention::Entry {}
+// SAFETY: a word and two halves of one.
+unsafe impl Plain for ds41_prefill::routes::Work {}
 // SAFETY: a score, a token and a word that is zero, with a size of 16.
 unsafe impl Plain for ds41_core::slots::Candidate {}
 // SAFETY: an array has no gaps that its elements don't have.
@@ -59,6 +65,8 @@ pub unsafe trait Shared: 'static {}
 
 // SAFETY: a cell of numbers, for which any bits are fine.
 unsafe impl<T: Plain> Shared for ds41_ring::span::Word<T> {}
+// SAFETY: the same.
+unsafe impl<T: Plain> Shared for ds41_moe::span::Word<T> {}
 
 macro_rules! shared {
     ($($kind:ty)+) => {
@@ -73,6 +81,10 @@ shared! {
     ds41_ring::state::Control
     ds41_ring::state::State
     ds41_draft_body::setup::Draft5
+    ds41_streams::wire::Waves
+    ds41_moe::ring::Control
+    ds41_moe::ring::State
+    ds41_moe::wire::Waves
 }
 
 /// Bytes on the GPU, as cuda-core wants to know them.
@@ -165,13 +177,68 @@ impl<T: Plain> Fixed<T> {
         let address = self.memory.raw.cu_deviceptr() + start as u64;
         check!(bytes.len().is_multiple_of(size_of::<U>()), "`{name}` ends inside of an element");
         check!(address.is_multiple_of(align_of::<U>() as u64), "`{name}` isn't aligned for its elements");
-        self.memory.device.name(Named::Bytes(address), name);
+        // An empty part may start where something else does.
+        if !bytes.is_empty() {
+            self.memory.device.name(Named::Bytes(address), name);
+        }
         Ok(Fixed(Buffer { memory: Rc::clone(&self.memory), name: name.into(), start, len, kind: PhantomData }))
     }
 
     /// Its address, for the tables of addresses that some kernels read. It stays true, since this never goes away.
     pub fn address(&self) -> CUdeviceptr {
         self.memory.raw.cu_deviceptr() + self.start as u64
+    }
+
+    /// The same with its length, as other elements.
+    pub fn place<U: Plain>(&self) -> Result<Place<U>> {
+        let (address, bytes) = (self.address(), self.len * size_of::<T>());
+        let whole = bytes.is_multiple_of(size_of::<U>()) && address.is_multiple_of(align_of::<U>() as u64);
+        check!(whole, "`{}` isn't whole elements of {} bytes", self.name, size_of::<U>());
+        Ok(Place(std::ptr::slice_from_raw_parts(address as *const U, bytes / size_of::<U>())))
+    }
+}
+
+/// Where a fixed buffer is, or a part of it, for a `Table`.
+#[derive(Debug)]
+pub struct Place<T>(*const [T]);
+
+impl<T> Clone for Place<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Place<T> {}
+
+impl<T: Plain> Place<T> {
+    /// No elements, for a buffer that isn't there.
+    pub fn nowhere() -> Self {
+        Self(std::ptr::slice_from_raw_parts(std::ptr::dangling(), 0))
+    }
+
+    pub fn address(self) -> CUdeviceptr {
+        self.0.cast::<T>() as CUdeviceptr
+    }
+
+    pub fn part(self, range: Range<usize>) -> Result<Self> {
+        let (from, len) = part(range, self.0.len(), "a place")?;
+        // The host never follows the address, so it only counts.
+        Ok(Self(std::ptr::slice_from_raw_parts(self.0.cast::<T>().wrapping_add(from), len)))
+    }
+}
+
+/// The places of other buffers, for kernels that choose one of them while they run. They have it as `&[&[T]]`: an
+/// address and a length for each, where ds41-fast has the address alone.
+pub struct Table<T> {
+    places: Fixed<[u64; 2]>,
+    /// Which of them have elements.
+    filled: Vec<bool>,
+    kind: PhantomData<T>,
+}
+
+impl<T> Table<T> {
+    pub fn has(&self, at: usize) -> bool {
+        self.filled.get(at).is_some_and(|&filled| filled)
     }
 }
 
@@ -206,6 +273,28 @@ impl Open {
         // `from_storage` checks the alignment.
         let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
         Ok(Read { view, from: PhantomData })
+    }
+
+    /// The same for a kernel that reads them as plain elements.
+    ///
+    /// # Safety
+    /// What the kernel reads of them is a `T`, and nobody writes that before it has ended.
+    pub unsafe fn plain<T: Copy>(&self, bytes: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
+        let (from, count) = part(bytes, self.bytes(), &self.name)?;
+        check!(count.is_multiple_of(size_of::<T>()), "`{}` isn't whole elements there", self.name);
+        // SAFETY: the bytes are in the memory, which stays. The caller vouches for the rest.
+        let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
+        Ok(Read { view, from: PhantomData })
+    }
+
+    /// The same for a kernel that writes them.
+    ///
+    /// # Safety
+    /// Nobody else uses what the kernel writes before it has ended.
+    pub unsafe fn plain_mut<T: Plain>(&self, bytes: impl RangeBounds<usize>) -> Result<Write<'_, T>> {
+        // SAFETY: any bits are a `T`, and the caller vouches for the rest.
+        let Read { view, .. } = unsafe { self.plain(bytes) }?;
+        Ok(Write { view, from: PhantomData })
     }
 }
 
@@ -273,6 +362,14 @@ impl Device {
         let mut buffer = self.unwritten(name, values.len())?;
         self.put_now(&mut buffer, 0, values)?;
         Ok(buffer.promise_fixed())
+    }
+
+    /// The places of buffers. As with `fixed`, other streams may read it after `settle`.
+    pub(crate) fn table<T: Plain>(&self, name: &str, places: &[Place<T>]) -> Result<Table<T>> {
+        // SAFETY: a pointer to a slice is two words, and any words are two numbers.
+        let words = places.iter().map(|place| unsafe { std::mem::transmute::<*const [T], [u64; 2]>(place.0) });
+        let filled = places.iter().map(|place| place.0.len() > 0).collect();
+        Ok(Table { places: self.fixed(name, &words.collect::<Vec<_>>())?, filled, kind: PhantomData })
     }
 
     /// Memory that is all zeros. `alloc_z`.
@@ -368,6 +465,9 @@ impl<T: Plain> Buffer<T> {
         T: 'a,
     {
         let (start, len) = part(range, self.len, &self.name)?;
+        if len == 0 {
+            return on.empty();
+        }
         let (from, bytes) = (self.start + start * size_of::<T>(), len * size_of::<T>());
         if !self.memory.fixed.get() {
             let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
@@ -487,6 +587,26 @@ impl Stream {
         let writes = writes.iter().map(write).collect::<Result<Vec<_>>>()?;
         let counted = "as many views as parts";
         Ok((reads.try_into().ok().expect(counted), writes.try_into().ok().expect(counted)))
+    }
+
+    /// A table for a kernel. `U` may be any other plain type of the same size.
+    pub fn places<'a, T: Plain, U: Plain>(&self, table: &'a Table<T>) -> Result<Read<'a, &'static [U]>> {
+        const { assert!(size_of::<T>() == size_of::<U>() && align_of::<T>() >= align_of::<U>()) };
+        let view = table.places.view(self, .., false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: each is the address and the length of elements in a `Fixed`, so they are there to the end and never
+        // change. A reference to a slice has the layout of a pointer to one.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
+    }
+
+    /// Descriptions of tiles for a kernel that lets the GPU copy these.
+    pub fn tiles<'a>(
+        &self, of: &'a Fixed<[u64; 16]>, range: impl RangeBounds<usize>,
+    ) -> Result<Read<'a, cuda_device::tma::TmaDescriptor>> {
+        let view = of.view(self, range, false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: a description is these 16 words. `from_storage` checks that they start at 64 bytes.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
     }
 
     /// For a slice that the C++ kernel takes as a null pointer.
