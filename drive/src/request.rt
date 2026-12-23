@@ -1,5 +1,7 @@
 //! What a request is, and what it gets.
 
+ghost { from native.List use length };
+
 use orders::Sample;
 use std::vec::Vec;
 
@@ -23,6 +25,10 @@ pub struct Waiting {
     pub request: Request,
     /// Its first token, if a checkpoint had its whole prompt.
     pub first: Option<u32>,
+    ghost some: { (0 < length request.prompt) × (0 < request.most) },
+    ghost fits: { length request.prompt + request.most < 2 ^ 31 },
+    /// It isn't the only one that the request gets.
+    ghost more: { (token : _) → first ≡ Some token → 1 < request.most },
 }
 
 /// What the passes have to know of the request in a slot, beside its text.

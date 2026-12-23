@@ -53,7 +53,9 @@ impl Loop {
     #[total]
     pub fn new(count: u32, capacity: u32) -> Loop
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (slot : _) → job_of slot result.engine ≡ None }
+        ensures size { result.engine.memory.count ≡ count }
         ensures nothing { result.begun ≡ None }
     {
         Loop { engine: Engine::new(count, capacity), begun: None }
@@ -180,6 +182,8 @@ impl Loop {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Says model prompt text
             → Right model rows before self.old.engine → Made got.copies before after → Right model rows after self.new.engine
         }
+        ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new.engine ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
+        ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
     {
         self.engine.submit_text(id, text, prompt, most, stop, choices)
@@ -224,6 +228,10 @@ impl Loop {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old.engine
             → Made got.copies before after → Right model rows after self.new.engine
         }
+        ensures there {
+            (got : _) (job : _) → result ≡ Some got → job_of slot self.old.engine ≡ Some job → job_of got.slot self.new.engine ≡ Some job
+        }
+        ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
     {
         if self.is_begun(slot) {

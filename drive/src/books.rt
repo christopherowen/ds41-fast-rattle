@@ -49,12 +49,16 @@ pub struct Books {
     pub news: Vec<News>,
     /// The next request's number. No two have the same.
     pub next_id: u64,
+    ghost sizes: { (length lines ≡ settings.slots) × (length pasts.slots ≡ settings.slots) },
+    ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
 }
 
 impl Books {
     #[total]
     pub fn new(settings: Settings, rules: Rules) -> Books
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
+        requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
+        ensures same { result.settings ≡ settings }
     {
         let (mut lines, mut limits, mut left) = (Vec::new(), Vec::new(), settings.slots);
         while left > 0 {
@@ -79,7 +83,10 @@ impl Books {
 
     /// Whether a request could ever run.
     #[total]
-    fn could_run(&self, request: &Request) -> bool {
+    fn could_run(&self, request: &Request) -> bool
+        ensures some { result ≡ true → (0 < length request.now.prompt) × (0 < request.now.most) }
+        ensures fits { result ≡ true → length request.now.prompt + request.now.most < 2 ^ 31 }
+    {
         let (count, most) = (request.prompt.len(), request.most);
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
         let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
@@ -87,7 +94,9 @@ impl Books {
     }
 
     #[total]
-    pub fn enter(&mut self, request: Request) -> Option<u64> {
+    pub fn enter(&mut self, request: Request) -> Option<u64>
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
         }
@@ -100,7 +109,11 @@ impl Books {
     /// Lets requests go and come, before the next pass. It says no if one waits that can't have a slot, although nobody
     /// has one.
     #[total]
-    pub fn prepare(&mut self, stepper: &mut Stepper) -> bool {
+    pub fn prepare(&mut self, stepper: &mut Stepper) -> bool
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, id);
         }
@@ -116,7 +129,12 @@ impl Books {
 
     /// Ends a request that nobody wants any more.
     #[total]
-    fn end_one(&mut self, stepper: &mut Stepper, id: u64) {
+    fn end_one(&mut self, stepper: &mut Stepper, id: u64)
+        ensures left { self.new.unwanted ≡ self.old.unwanted }
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         let mut at = 0;
         while at < self.waiting.len() {
             if self.waiting[at].id == id {
@@ -155,7 +173,12 @@ impl Books {
 
     /// The request that this one waited for has got far enough, or is gone.
     #[total]
-    fn restart(&mut self, stepper: &mut Stepper, slot: u32) {
+    fn restart(&mut self, stepper: &mut Stepper, slot: u32)
+        requires there { slot < self.old.settings.slots }
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         let Some(job) = stepper.engine().job(slot) else {
             return;
         };
@@ -178,7 +201,11 @@ impl Books {
 
     /// Gives slots to those that wait, in their order, as long as there is room.
     #[total]
-    fn admit(&mut self, stepper: &mut Stepper) -> bool {
+    fn admit(&mut self, stepper: &mut Stepper) -> bool
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         while self.waiting.len() > 0 {
             let one = &self.waiting[0];
             let (prompt, most) = (one.request.prompt.len() as u32, one.request.most);
@@ -223,7 +250,9 @@ impl Books {
 
     /// The first token of the first request that waits, from the checkpoint of its whole prompt.
     #[total]
-    pub fn first(&mut self, token: u32) {
+    pub fn first(&mut self, token: u32)
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         if self.waiting.len() == 0 {
             return;
         }
@@ -244,7 +273,9 @@ impl Books {
     #[total]
     pub fn pass(
         &mut self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], stage: Stage,
-    ) -> Option<(Stage, Order)> {
+    ) -> Option<(Stage, Order)>
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         let asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
         let work = self.others.work(engine, span, parts, which)?;
         let stage = stage.run(asked.len(), &work)?;
@@ -255,7 +286,11 @@ impl Books {
     /// All passes of a turn have run. Its requests get their tokens, and those that have all of them go. Nothing if a row
     /// has no token.
     #[total]
-    pub fn land(&mut self, run: Running, flight: Flight, us: u64) -> Option<Stepper> {
+    pub fn land(&mut self, run: Running, flight: Flight, us: u64) -> Option<Stepper>
+        requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
         if flight.given.len() != parts.len() || !are_enough(run.engine(), parts.as_slice(), flight.given.as_slice()) {

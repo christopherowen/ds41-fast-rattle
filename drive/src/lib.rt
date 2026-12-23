@@ -8,6 +8,8 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+ghost { from Rattle.drive.specs use slots_of };
+
 pub mod books;
 pub mod flying;
 pub mod request;
@@ -74,14 +76,14 @@ pub struct Drive {
     doing: Doing,
     stage: Stage,
     sent: Sent,
+    ghost size: { slots_of doing ≡ books.settings.slots },
 }
 
 impl Drive {
     /// The mover is loaded, and all pages have memory.
     #[total]
     pub fn new(settings: Settings, rules: Rules, stage: Stage) -> Drive
-        requires few { settings.slots ≤ 64 }
-        requires pages { settings.pages < 2 ^ 31 }
+        requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
     {
         let stepper = Stepper::new(settings.slots, settings.pages, settings.cuts);
@@ -180,7 +182,9 @@ impl Drive {
 
 /// The next order that is ready, or else the next pass.
 #[total]
-fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next {
+fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
+    requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
+{
     let mut books = books;
     if books.orders.len() > 0 {
         let order = books.orders.remove(0);
@@ -203,7 +207,9 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next {
 
 /// An order that isn't a pass.
 #[total]
-fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next {
+fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
+    requires size { slots_of doing ≡ books.settings.slots }
+{
     let sent = match &order {
         Order::Choose { .. } => Sent::First,
         _ => Sent::Plain,
@@ -216,7 +222,9 @@ fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next {
 
 /// The next pass of a turn.
 #[total]
-fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Next {
+fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Next
+    requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
+{
     let from = match run.kind() {
         Kind::End(_, from) => from,
         _ => 0,
@@ -235,7 +243,9 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Nex
 
 /// Some layers of a chunk.
 #[total]
-fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage) -> Next {
+fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage) -> Next
+    requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
+{
     let Some(part) = stepper.part() else {
         return Next::Fault(Fault::Stall);
     };

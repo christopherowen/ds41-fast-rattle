@@ -65,6 +65,7 @@ pub struct Memory {
     clock: u64,
     ghost sound: { Sound slots parked active count capacity },
     ghost kept: { Kept slots.pool.tables slots.entries },
+    ghost bounded: { capacity < 2 ^ 31 },
 }
 
 impl Memory {
@@ -72,6 +73,7 @@ impl Memory {
     #[total]
     pub fn new(count: u32, capacity: u32) -> Memory
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (result.parked ≡ []) × (result.active ≡ []) }
         ensures size { (result.count ≡ count) × (result.capacity ≡ capacity) }
     {

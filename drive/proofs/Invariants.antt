@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.given as given
+from Rattle.drive.specs use Whole
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub books-impl-Books-new {𝓁} : given.books-impl-Books-new-given {𝓁, _}
+books-impl-Books-new = record {
+  loop-left = λ now. (length now.lines + now.left ≡ now.settings.slots) × (length now.limits + now.left ≡ now.settings.slots);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub books-impl-Books-prepare {𝓁} : given.books-impl-Books-prepare-given {𝓁, _}
+books-impl-Books-prepare = record {
+  loop-self = λ now.
+    Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
+      × (now.self.old.settings ≡ now.args.self.old.settings);
+  loop-self-measure = λ now. length now.self.unwanted;
+  loop-slot = λ now.
+    Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
+      × (now.self.old.settings ≡ now.args.self.old.settings) × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub books-impl-Books-end_one {𝓁} : given.books-impl-Books-end_one-given {𝓁, _}
+books-impl-Books-end_one = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.self.waiting - now.at;
+}
+
+abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {𝓁, _}
+books-impl-Books-admit = record {
+  loop-self = λ now.
+    Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
+      × (now.self.old.settings ≡ now.args.self.old.settings);
+  loop-self-measure = λ now. length now.self.waiting;
+}
+
+abbrev pub books-are_enough {𝓁} : given.books-are_enough-given {𝓁, _}
+books-are_enough = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub books-slot_of {𝓁} : given.books-slot_of-given {𝓁, _}
+books-slot_of = record {
+  loop-slot = λ now. now.slot ≤ now.engine.now.memory.count;
+  loop-slot-measure = λ now. now.engine.memory.count - now.slot;
+}
+
+abbrev pub flying-are_alone {𝓁} : given.flying-are_alone-given {𝓁, _}
+flying-are_alone = record {
+  loop-left = λ now. length now.all + now.left ≡ now.count;
+  loop-left-measure = λ now. now.left;
+  loop-forward = λ now. length now.all ≡ now.count;
+}
+
+abbrev pub flying-shapes_of {𝓁} : given.flying-shapes_of-given {𝓁, _}
+flying-shapes_of = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.rows.now; }
+
+abbrev pub flying-asked_for {𝓁} : given.flying-asked_for-given {𝓁, _}
+flying-asked_for = record { loop-at = λ now. length now.all + length now.at-iterator ≡ length now.which.now; }
+
+abbrev pub flying-copy_parts {𝓁} : given.flying-copy_parts-given {𝓁, _}
+flying-copy_parts = record { loop-part = λ now. now.all ++ now.part-iterator ≡ now.parts.now; }

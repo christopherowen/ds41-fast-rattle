@@ -77,7 +77,7 @@ fn main() -> u8
     };
     let mut at = 0;
     let (count, capacity, who) = (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
-    if count > 65536 {
+    if count > 65536 || capacity >= 2147483648 {
         return 2;
     }
     if who == 2 {

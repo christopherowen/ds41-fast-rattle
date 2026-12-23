@@ -87,8 +87,10 @@ impl Engine {
     #[total]
     pub fn new(count: u32, capacity: u32) -> Engine
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (slot : _) → job_of slot result ≡ None }
         ensures empty { (slot : _) → held_by slot result ≡ 0 }
+        ensures size { result.memory.count ≡ count }
     {
         let memory = Memory::new(count, capacity);
         let (mut texts, mut jobs) = (Vec::new(), Vec::new());
@@ -121,7 +123,12 @@ impl Engine {
     #[total]
     pub fn job(&self, slot: u32) -> Option<Job>
         requires { slot < self.now.memory.count }
-        ensures { result ≡ job_of slot self.now }
+        ensures is { result ≡ job_of slot self.now }
+        ensures known {
+            (one : _) → result ≡ Some one
+            → (0 < one.prompt) × (one.prompt ≤ length (text_of slot self.now)) × (length (text_of slot self.now) < one.end)
+                × (one.end < 2 ^ 31)
+        }
     {
         self.jobs[slot as usize]
     }
@@ -147,6 +154,11 @@ impl Engine {
             → Submitted (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
                 prompt choices.now got self.old self.new
         }
+        ensures there {
+            (got : _) → result ≡ Some got
+            → job_of got.slot self.new ≡ Some (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
+        }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
         ensures right {
             (got : _) → result ≡ Some got
@@ -171,6 +183,8 @@ impl Engine {
             (got : _) → result ≡ Some got
             → Submitted (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) text choices.now got self.old self.new
         }
+        ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
         ensures right {
             (got : _) → result ≡ Some got
@@ -311,6 +325,10 @@ impl Engine {
                 × ((job : _) → job_of slot self.old ≡ Some job → length (text_of slot self.old) ≢ job.prompt)
         }
         ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old self.new }
+        ensures there {
+            (got : _) (job : _) → result ≡ Some got → job_of slot self.old ≡ Some job → job_of got.slot self.new ≡ Some job
+        }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running {
             (other : _) (one : _) → other ≢ slot → job_of other self.old ≡ Some one → Runs_on other self.old self.new
         }
