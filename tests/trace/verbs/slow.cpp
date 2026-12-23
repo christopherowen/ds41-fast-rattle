@@ -8,7 +8,8 @@
 extern "C" int clock_gettime(clockid_t which, timespec* now) noexcept {
     using Read = int (*)(clockid_t, timespec*);
     static const Read real = reinterpret_cast<Read>(dlsym(RTLD_NEXT, "clock_gettime"));
-    static const uint64_t slower = [] { const char* it = getenv("RING_SLOW"); return it ? strtoull(it, nullptr, 10) : 1; }();
+    static const char* const told = getenv("RING_SLOW");
+    static const uint64_t slower = told ? strtoull(told, nullptr, 10) : 1;
     const int result = real(which, now);
     if (result == 0 && which == CLOCK_MONOTONIC && slower > 1) {
         const uint64_t all = (uint64_t(now->tv_sec) * 1000000000 + uint64_t(now->tv_nsec)) / slower;

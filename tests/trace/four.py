@@ -201,7 +201,8 @@ elif kind == 'misfit':
     # Messages go only if all ranks can send them to all others.
     result = four(change=told(2, put(2, lambda _: 0)))
     judge('one way for messages is missing', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
-    for what, rails in [('a card that is not there', {'one': 'mlx5_9'}), ('an address that is not there', {'index': 77})]:
+    for what, rails in [('a card that is not there', {'one': 'mlx5_9'}),
+                        ('an address that is not there', {'index': 77})]:
         result = four(rails={2: rails})
         judge(what, result[0] == ('stop', [(2, WHY[0])]) and result[2] == [1] * 4, result)
 elif kind == 'broken':

@@ -1,7 +1,7 @@
 #!/bin/bash
 # In the container: four.sh PROGRAMS CARDS_RUN FOLDER fills the folder for `four.py`: the stand-ins for CUDA, whose
-# kernels can really run, and for libibverbs, four packs, and `mover` and `ringed` from PROGRAMS. CARDS_RUN is what bazel
-# builds from `tests/cards_run`.
+# kernels can really run, and for libibverbs, four packs, and `mover` and `ringed` from PROGRAMS. CARDS_RUN is what
+# bazel builds from `tests/cards_run`.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); programs=$1; cards=$2; folder=$3
 mkdir -p "$folder/pack" "$folder/verbs"
