@@ -29,6 +29,8 @@ function states what it does, and the build fails unless a proof shows that it d
 | `engram` | The rows that two layers look up in a table on the disks of the four ranks: which ones, who has them and where, what stays in memory, and what is sent to whom. Each rank gets exactly the rows that it asks for, each once. No byte is read outside of a file's rows, and the memory never gives one row for another | Proved. What moves the rows is in Rust, in `mover-engram` |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
+| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved. Reading `tokenizer.json` is missing |
+| `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
 | `shelf` | Where parked conversations lie on the disk, and each step that changes it. It may crash after any step, and each write that wasn't synced may be there, or not, or torn. Still every record that is found afterwards has all of its own data, every stored one is found unless it was dropped, and no block with data is forgotten. That holds whatever is asked for in between and whichever step fails | Proved, if no torn entry has the right SHA-256 |
 | `label` | The bytes of that file: what is written is read again as it was, and an entry that is accepted has only blocks that exist, none of them twice | Proved |
 | `recall` | Which stored conversation a prompt gets back: the one that leaves the fewest rows. What to read into which place, so that nothing is overwritten that the GPU still copies, and when to give up. How fast to write, which slot is stored next, and that all ranks use the same record or none does | Proved |
@@ -77,6 +79,8 @@ research preview that its authors say isn't maintained or audited.
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `engram` | `ExactHash`, `BalancedShardHeaderV2`, `EngramCoalescingPlan`, `SessionEngramReplayCache`, `compute_safe_engram_cache_mib`, and copies of the lines that share rows out | 46,000 questions, with 75,000 tokens hashed and 780,000 looks into the cache, all the same. `mover-engram` was asked the same |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
+| `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
+| `chat` | `encoding1214.rs` of the server | 302,000 conversations, as they are and with their messages in order, those that it refuses too, all the same |
 | `shelf` and `label` | `nvme_kv::Store` and `Writer`, with real files | 42,000 calls and 16,000 records. The file is the same byte by byte, also after 3,400 starts with 970 damaged entries, but for [what differs on purpose](docs/port.md#where-it-differs-from-the-c-on-purpose). The C++'s `nvme_kv_ctl.py` reads it too. Then 2,200 power cuts, which kept, lost or tore any write that wasn't synced: each record that was found had all of its data, and none was missing |
 | `recall` | `Index`, `rows_left`, `stored_len`, the chains, `SegmentList`, `Reader` with real files, and copies of `Writer::pace` and `nvme_kv_spill_one_locked` | 200,000 questions of one record, 21,000 searches, 10,000 payloads, 1,200 records read and 1.1 million other steps, all the same but for what differs on purpose: 755 searches gave a better answer |
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
@@ -124,6 +128,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `pace` | 30 of 30 | |
 | `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
+| `tokens` | 26 of 26 | |
+| `chat` | 27 of 27 | |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |

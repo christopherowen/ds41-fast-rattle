@@ -1,0 +1,46 @@
+-- What the model said has no special tokens but those for places in images.
+
+mod Own where
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.chat.specs.Content use content_from, grounding, starts_with, token_at, with_token
+from Rattle.chat.specs.Marks use all_of, is_one_of, marks
+from Rattle.chat.specs.Parts use special
+from Rattle.tokens.specs.Vocabulary use same
+from native.List use length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+start-is : (token text : List ℕ) → starts_with token text ≡ true → same token (take (length token) text) ≡ true
+start-is [] text is = refl
+start-is (c ∷ token) [] is = grind (is)
+start-is (c ∷ token) (d ∷ text) is = grind (is, start-is token text)
+
+found-one : (tokens : List (List ℕ)) (text : List ℕ) (more : ℕ) → token_at tokens text ≡ suc more
+    → is_one_of tokens (take (suc more) text) ≡ true
+found-one [] text more is = absurd (omega only (is))
+found-one (token ∷ others) text more is = by_case (starts_with token text) refl (found-one others text more)
+  where
+    by_case : (starts : Bool) → starts_with token text ≡ starts
+        → (token_at others text ≡ suc more → is_one_of others (take (suc more) text) ≡ true)
+        → is_one_of (token ∷ others) (take (suc more) text) ≡ true
+    by_case true here later =
+        let long : length token ≡ suc more = grind only (is, here) in
+        let same : same token (take (suc more) text) ≡ true =
+            ap (λ count. same token (take count text)) (sym long) ∙ start-is token text here in
+        grind only (same)
+    by_case false here later =
+        let there : token_at others text ≡ suc more = grind only (is, here) in
+        grind only (later there)
+
+pub own : (skip : ℕ) (text : List ℕ) → all_of grounding (marks (content_from skip text)) ≡ true
+own skip [] = refl
+own (suc skip) (c ∷ rest) = own skip rest
+own zero (c ∷ rest) = by_case (token_at grounding (c ∷ rest)) refl (λ skip. own skip rest)
+  where
+    by_case : (token : ℕ) → token_at grounding (c ∷ rest) ≡ token
+        → ((skip : ℕ) → all_of grounding (marks (content_from skip rest)) ≡ true)
+        → all_of grounding (marks (with_token token c rest (λ skip. content_from skip rest))) ≡ true
+    by_case zero is after = after 0
+    by_case (suc more) is after = ap (λ one. one && all_of grounding (marks (content_from more rest)))
+      (found-one grounding (c ∷ rest) more is) ∙ after more

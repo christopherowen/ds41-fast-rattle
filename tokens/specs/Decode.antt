@@ -1,0 +1,49 @@
+-- The text of tokens. Each character says if it is from a control token.
+
+from Prim.Native.Nat use ℕ
+from Rattle.tokens.specs.Utf8 use ended, nothing, read_from
+from Rattle.tokens.specs.Vocabulary use known, same
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.tokens.types use
+    Free, Special, Text, decode-Letter as Letter, utf8-Started as Started, vocabulary-Name as Name
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- `｜DSML｜`
+abbrev pub dsml : List ℕ
+dsml = [ 0xff5c, 68, 83, 77, 76, 0xff5c ]
+
+-- `</think>`
+abbrev pub think_end : List ℕ
+think_end = [ 60, 47, 116, 104, 105, 110, 107, 62 ]
+
+abbrev pub is_control : (text : List ℕ) → Bool
+is_control text = same text dsml || same text think_end
+
+abbrev pub marked : (control : Bool) (codes : List ℕ) → List Letter
+marked control [] = []
+marked control (code ∷ rest) = record { code = code; control = control; } ∷ marked control rest
+
+abbrev pub ended_letters : Started → List Letter
+ended_letters now = marked false (ended now)
+
+-- What a token adds, and which character it leaves started.
+abbrev pub said_one : Name → Started → List Letter × Started
+said_one Free now = ([], now)
+said_one (Text bytes) now = (marked false (read_from now bytes).0, (read_from now bytes).1)
+said_one (Special text) now = (ended_letters now ++ marked (is_control text) text, nothing)
+
+abbrev pub said_from : Vocabulary → Started → (tokens : List ℕ) → List Letter × Started
+said_from vocabulary now [] = ([], now)
+said_from vocabulary now (token ∷ later) =
+    let one = said_one (known vocabulary.names token) now in
+    (one.0 ++ (said_from vocabulary one.1 later).0, (said_from vocabulary one.1 later).1)
+
+-- The whole text.
+abbrev pub said : Vocabulary → (tokens : List ℕ) → List Letter
+said vocabulary tokens =
+    (said_from vocabulary nothing tokens).0 ++ ended_letters (said_from vocabulary nothing tokens).1
+
+abbrev pub all_tokens : (steps : List (List ℕ)) → List ℕ
+all_tokens [] = []
+all_tokens (step ∷ later) = step ++ all_tokens later
