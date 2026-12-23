@@ -46,6 +46,12 @@ abbrev pub is_reading : Stage → Bool
 is_reading (Reads _ _) = true
 is_reading _ = false
 
+-- The engine is asked, and the client has no whole answer.
+abbrev pub works : Stage → Bool
+works (Asks _) = true
+works (Runs _ _) = true
+works _ = false
+
 abbrev pub looks : Stage → Option Draft
 looks (Looks draft) = Some draft
 looks _ = None
