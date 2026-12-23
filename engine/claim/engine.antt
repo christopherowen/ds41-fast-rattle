@@ -1,0 +1,19 @@
+-- What `engine` claims: on every run, it does only what its source allows. So it uses no memory that it doesn't have, each
+-- of its system calls is one that Rattle allows, with buffers of its own, and it never panics. What it says to the movers,
+-- the other ranks and the clients is in the contracts of `ranks`, `links`, `drive` and `desk`, which the claim doesn't
+-- name.
+
+from RattleGuarantees.Guarantee use Claim
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use false, true
+from std.Option use none
+
+abbrev pub claim : Inputs → Claim {0, 0}
+claim _ = record {
+  always = λ _. Unit;
+  ensures = λ _ _. Unit;
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}

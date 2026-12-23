@@ -118,7 +118,7 @@ These orders depend on others before them:
 | `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
 | The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
 
-Orders for images, masks and the ring's set-up aren't there yet. `mover/README.md` has the numbers that are kept for them.
+Orders for images and masks aren't there yet. `mover/README.md` has the numbers that are kept for them.
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
