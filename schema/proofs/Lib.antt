@@ -11,6 +11,7 @@ pub mod Figures
 pub mod Reads
 pub mod Adding
 pub mod Compiling
+pub mod Formats
 
 pub ruleset default_tactic =
     (auto, append-nil, append_assoc, drop_next, drop_of_length-le, json-Entry-list-view-back, json-Json-list-view-back, tree-Property-list-view-back)

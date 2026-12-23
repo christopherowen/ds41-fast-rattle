@@ -5,6 +5,7 @@ pub mod Words
 pub mod Read
 pub mod Tree
 pub mod Allow
+pub mod Format
 pub mod Table
 pub mod Lemmas
 pub from Size use *
@@ -13,4 +14,5 @@ pub from Words use *
 pub from Read use *
 pub from Tree use *
 pub from Allow use *
+pub from Format use *
 pub from Table use *

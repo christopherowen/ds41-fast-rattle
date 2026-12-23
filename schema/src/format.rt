@@ -1,0 +1,174 @@
+//! Which schema a request asks for.
+
+ghost { from Rattle.grammar.specs use Accepts, GoodGrammar };
+ghost {
+    from Rattle.schema.specs use
+        Allows, NoFormat, any_object, chat_format, fields_fine, find_last, inline_format, is_flag, is_null, is_words, may_have, only, text_of, wrapped
+};
+
+use crate::compile::compile;
+use crate::json::{Entry, Json};
+use crate::words::{copy, is};
+use grammar::node::Grammar;
+use std::vec::Vec;
+
+/// The value under a name. The last one counts.
+#[total]
+fn find_last<'a>(entries: &'a [Entry], name: &[u8]) -> Option<&'a Json>
+    ensures { elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ find_last name.now entries.now }
+{
+    let mut at = entries.len();
+    while at > 0 {
+        at -= 1;
+        if is(&entries[at].key, name) {
+            return Some(&entries[at].value);
+        }
+    }
+    None
+}
+
+#[total]
+fn is_null(value: &Json) -> bool
+    ensures { result ≡ is_null value.now }
+{
+    match value {
+        Json::Null => true,
+        _ => false,
+    }
+}
+
+/// An object with any names.
+#[total]
+fn any_object() -> Json
+    ensures { result ≡ any_object }
+{
+    let mut entries = Vec::new();
+    entries.push(Entry { key: copy(b"type"), value: Json::Str(copy(b"object")) });
+    Json::Obj(entries)
+}
+
+/// The bytes of a text, or nothing if there is none.
+#[total]
+fn text_of<'a>(value: Option<&'a Json>) -> &'a [u8]
+    ensures { result.now ≡ text_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Str(text)) => text,
+        _ => b"",
+    }
+}
+
+/// Whether nothing else is said than the type, and the schema if there may be one. `null` says nothing.
+#[total]
+fn only(entries: &[Entry], with_schema: bool) -> bool
+    ensures { result ≡ only with_schema entries.now }
+{
+    for entry in entries {
+        if !(is_null(&entry.value) || is(&entry.key, b"type") || (with_schema && is(&entry.key, b"json_schema"))) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn may_have(inline: bool, key: &[u8]) -> bool
+    ensures { result ≡ may_have inline key.now }
+{
+    is(key, b"name") || is(key, b"schema") || is(key, b"strict") || is(key, b"description") || (inline && is(key, b"type"))
+}
+
+#[total]
+fn fields_fine(entries: &[Entry], inline: bool) -> bool
+    ensures { result ≡ fields_fine inline entries.now }
+{
+    for entry in entries {
+        if !(is_null(&entry.value) || may_have(inline, &entry.key)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether it is a boolean, or nothing is said.
+#[total]
+fn is_flag(value: Option<&Json>) -> bool
+    ensures { result ≡ is_flag (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        None | Some(Json::Null) | Some(Json::Bool(_)) => true,
+        _ => false,
+    }
+}
+
+/// Whether it is a text, or nothing is said.
+#[total]
+fn is_words(value: Option<&Json>) -> bool
+    ensures { result ≡ is_words (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        None | Some(Json::Null) | Some(Json::Str(_)) => true,
+        _ => false,
+    }
+}
+
+/// The schema with its name, if everything else that is said is right. `compile_json_schema_wrapper`
+#[total]
+fn wrapped<'a>(entries: &'a [Entry], inline: bool) -> Option<&'a Json>
+    ensures { elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ wrapped inline entries.now }
+{
+    let is_right = fields_fine(entries, inline) && !text_of(find_last(entries, b"name")).is_empty()
+        && is_flag(find_last(entries, b"strict")) && is_words(find_last(entries, b"description"));
+    if is_right { find_last(entries, b"schema") } else { None }
+}
+
+/// The grammar for `response_format` of a chat. There is nothing if it is wrong, and no grammar if any text is right.
+/// `compile_chat_response_format`
+#[total]
+pub fn for_chat(format: &Json) -> Option<Option<Grammar>>
+    ensures refused { result ≡ None ↔ NoFormat (chat_format format.now) }
+    ensures text { result ≡ Some None ↔ chat_format format.now ≡ Some None }
+    ensures right {
+        (g : _) → result ≡ Some (Some g)
+            → GoodGrammar g × (schema : _) × (chat_format format.now ≡ Some (Some schema)) × ((text : _) → Accepts g text ↔ Allows schema text)
+    }
+{
+    let Json::Obj(entries) = format else { return None };
+    let kind = text_of(find_last(entries, b"type"));
+    if is(kind, b"text") {
+        return if only(entries, false) { Some(None) } else { None };
+    }
+    if is(kind, b"json_object") {
+        return if only(entries, false) { Some(Some(compile(&any_object())?)) } else { None };
+    }
+    if !is(kind, b"json_schema") || !only(entries, true) {
+        return None;
+    }
+    let Some(Json::Obj(inside)) = find_last(entries, b"json_schema") else { return None };
+    Some(Some(compile(wrapped(inside, false)?)?))
+}
+
+/// The grammar for `text.format` of a response, where the schema and its name stand beside the type.
+/// `compile_responses_text_format`
+#[total]
+pub fn for_response(format: &Json) -> Option<Option<Grammar>>
+    ensures refused { result ≡ None ↔ NoFormat (inline_format format.now) }
+    ensures text { result ≡ Some None ↔ inline_format format.now ≡ Some None }
+    ensures right {
+        (g : _) → result ≡ Some (Some g)
+            → GoodGrammar g × (schema : _) × (inline_format format.now ≡ Some (Some schema)) × ((text : _) → Accepts g text ↔ Allows schema text)
+    }
+{
+    let Json::Obj(entries) = format else { return None };
+    let kind = text_of(find_last(entries, b"type"));
+    if is(kind, b"text") {
+        return if only(entries, false) { Some(None) } else { None };
+    }
+    if is(kind, b"json_object") {
+        return if only(entries, false) { Some(Some(compile(&any_object())?)) } else { None };
+    }
+    if !is(kind, b"json_schema") {
+        return None;
+    }
+    Some(Some(compile(wrapped(entries, true)?)?))
+}

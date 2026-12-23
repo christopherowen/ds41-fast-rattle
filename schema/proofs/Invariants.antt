@@ -152,3 +152,15 @@ table-add_all = record {
         × (length now.nodes.old + specs.count_values left ≡ length old + specs.count_values all)
         × (specs.size_properties left ≤ specs.size_properties all);
 }
+
+abbrev pub format-find_last {𝓁} : given.format-find_last-given {𝓁, _}
+format-find_last = record {
+  loop-at = λ now. (now.at ≤ length now.entries.now) × (specs.find_last now.name.now (drop now.at now.entries.now) ≡ none);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub format-only {𝓁} : given.format-only-given {𝓁, _}
+format-only = record { loop-entry = λ now. specs.only now.with_schema now.entry-iterator ≡ specs.only now.with_schema now.entries.now; }
+
+abbrev pub format-fields_fine {𝓁} : given.format-fields_fine-given {𝓁, _}
+format-fields_fine = record { loop-entry = λ now. specs.fields_fine now.inline now.entry-iterator ≡ specs.fields_fine now.inline now.entries.now; }
