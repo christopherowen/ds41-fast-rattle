@@ -259,8 +259,9 @@ store say that it has no rows, and leaves the Engram out then. Here a rank witho
 
 `Disk` in `engram/disk.rs` is that store. The crate [mover-engram](../mover-engram) brings the rows, as bytes, into
 memory that the GPU can copy from. `Disk` has that memory, copies the rows to the GPU, and starts the kernel that makes
-numbers of them. It needs the ring's `Mesh`, since the ranks exchange rows over the same links. No binary makes a `Disk`
-yet: `main.rs` has no ring, so it has no store either. So `Disk` was compiled, and it never ran.
+numbers of them. It needs the ring's `Mesh`, since the ranks exchange rows over the same links. `main.rs` makes no `Disk`
+yet, since it has no ring either. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the network:
+[mover-engram](../mover-engram/README.md#how-it-was-checked) says how, and it never ran on a GPU.
 
 In `bin/traced.rs` the ring's stand-in is the store too, with the lines of `hooks.hpp`.
 

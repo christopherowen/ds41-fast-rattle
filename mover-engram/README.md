@@ -24,7 +24,8 @@ makes numbers of the rows.
 - `fetch` waits for them, and then the ranks exchange the rows. A prompt's first fetch in a layer exchanges the rows of
   the whole pass, and the next ones find them in place. Any other fetch is a decode pass.
 - All exchanges are made by the thread that calls `fetch`. All ranks make the same calls, so they make the same
-  exchanges in the same order.
+  exchanges in the same order. An exchange waits 5 s for the others, as in ds41-fast, so the ranks should have loaded
+  before the first one. In that one they also compare their files.
 
 Each row travels with its number in the pass. Every rank computes which numbers come from whom, and compares them with
 what comes. So a row that is missing, comes twice, or belongs elsewhere stops the mover.
@@ -50,7 +51,9 @@ switch is done in another way here. `DS41_ENGRAM_DIR` is gone too: whoever makes
   stand-in for `io_uring` of `tests/trace/disk`. Every byte that a rank gets is compared with what ds41-fast's own hash,
   header and places find in the same files. `run.py broken` lets a rank die, files be too short, wrong or cut off, and
   the disk fail.
+- `run.py mover` does the same as `right` with `mover/src/engram/disk.rs`, by way of `engram_disk` in `mover`. The
+  stand-in for the driver copies the rows, and does what the kernel does with ds41-fast's own functions for the CPU. The
+  numbers that a layer finds in its place are compared, and that nothing else was written there.
 - Unit tests: `cargo test`.
 
-Not checked: real tables, a real disk with `io_uring`, a real network, a GPU, and any speed. `disk.rs` was compiled and
-never run.
+Not checked: real tables, a real disk with `io_uring`, a real network, the kernel on a GPU, and any speed.
