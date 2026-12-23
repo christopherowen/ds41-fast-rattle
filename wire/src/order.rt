@@ -7,8 +7,8 @@ ghost { from native.Bool use ltb };
 ghost { from RattleGenerated.Prelude use leb };
 ghost {
     from Rattle.wire.specs.Order use
-        after_mark, after_message, answered, is_behind, is_short, most_bytes, next_count, plan, send,
-        sent_over_rdma, sent_over_tcp, step, upto
+        after_mark, after_message, answered, are_apart, is_behind, is_short, most_bytes, next_count, place_of,
+        plan, send, sent_over_rdma, sent_over_tcp, step, upto
 };
 
 use std::collections::VecDeque;
@@ -35,6 +35,23 @@ pub fn most_bytes(ring: Ring) -> usize
         Ring::Own => 327_664,
         Ring::Sparknet => 4_080,
     }
+}
+
+/// `kRdmaCtrlSlotBytes`: a message and 16 bytes more.
+const PLACE: usize = 327_680;
+
+/// `rdma_ctrl_slot_offset`: where in the engine's own ring a message goes, if so many were sent before it, modulo 2³².
+#[total]
+pub fn place_of(count: u32) -> usize
+    ensures value { result ≡ place_of count }
+    ensures inside { result + 327680 ≤ 64 * 327680 }
+    /// It overwrites none of the 63 messages before it. So with `WINDOW` it overwrites none that is unread.
+    ensures apart {
+        (later : ℕ) → 0 < later → later < 64
+        → are_apart 327680 result (place_of ((count + later) % 4294967296)) ≡ true
+    }
+{
+    (count % 64) as usize * PLACE
 }
 
 /// `seq_is_behind`. The counts wrap at 2³².

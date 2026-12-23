@@ -1,0 +1,133 @@
+-- Waiting for several at once.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Wait {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use one_more, timely_later, timely_then
+from Rattle.links.crate.proofs.Talk {𝓁} use left, seen
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Talk use IsLate, IsQuick, IsWait, Looks, Timely, looks_at_clock, nothing_yet, quick, time_in, waited, waits
+use Rattle.links.specs.Wait as wait
+from Rattle.links.specs.Wait use Readies, answers, entries, too_late, written
+from Rattle.links.types use wait-Interest as Interest
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.std.specs.System.Linux use AreUnanswered, Appends
+from RattleSpecs.SystemCalls use next_entry, no_entries
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop, get_or, length, take
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+eight : (those : List Interest) → length (entries those) ≡ length those * 8
+eight [] = refl
+eight (_ ∷ rest) = grind (eight rest)
+
+unanswered : (those : List Interest) → AreUnanswered (entries those)
+unanswered [] = no_entries
+unanswered (_ ∷ rest) = next_entry (unanswered rest)
+
+each_answer : (those : List Interest) (raw : List ℕ) → length raw ≡ length those * 8 → length (answers raw) ≡ length those
+each_answer [] [] _ = refl
+each_answer [] (_ ∷ _) long = absurd (omega only long)
+each_answer (_ ∷ rest) (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ raw) long = ap suc (each_answer rest raw (omega only long))
+each_answer (_ ∷ _) [] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _ ] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _, _ ] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _, _, _ ] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _, _, _, _ ] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _, _, _, _, _ ] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _, _, _, _, _, _ ] long = absurd (omega only long)
+each_answer (_ ∷ _) [ _, _, _, _, _, _, _ ] long = absurd (omega only long)
+
+parts : (count : ℕ) (list : List ℕ) → list ≡ take count list ++ drop count list
+parts zero _ = refl
+parts (suc _) [] = refl
+parts (suc count) (one ∷ list) = ap (one ∷◌) (parts count list)
+
+pub wait-ready-now-always : goal.wait-ready-now-always-goal
+wait-ready-now-always it = own_steps λ _. timely_later omega
+
+pub wait-ready-returns-else-now : goal.wait-ready-returns-else-now-goal
+wait-ready-returns-else-now it =
+    let (clock, next, is, known, unknown) = it.now.ensures.io in
+    let raw : it.as_slice.result.now ≡ entries it.args.those.now = it.as_slice.ensures.value ∙ it.entries-all.ensures.value in
+    let found : it.answers.result ≡ answers (entries it.args.those.now) = it.answers.ensures.value ∙ ap answers raw in
+    let late : IsLate it.args.deadline clock =
+      (is, λ now succeeded shows. elim it.not-in-Some.branch [
+        | inl way ↦ absurd (unknown way.in-None.is now succeeded shows)
+        | inr way ↦
+            let (_, shown) = known way.in-Some.field-0 way.in-Some.is in
+            grind only (shown, shows, way.if-now-deadline.is)
+      ]) in
+    record {
+      plain = ap length found ∙ each_answer it.args.those.now (entries it.args.those.now) (eight it.args.those.now);
+      io = subst (Readies it.args.deadline it.args.those.now it.io.old it.now.io) (sym found)
+        (subst (λ now. Readies it.args.deadline it.args.those.now it.io.old now (answers (entries it.args.those.now))) next
+          (too_late clock late));
+    }
+
+pub wait-ready-ppoll-requires : goal.wait-ready-ppoll-requires-goal
+wait-ready-ppoll-requires it =
+    let raw : it.as_mut_slice.result.old ≡ entries it.args.those.now =
+      it.as_mut_slice.ensures.before ∙ it.entries-all.ensures.value in
+    record {
+      plain = record {
+        buffer_1_not_empty = omega only (it.requires.plain, it.len.ensures.value);
+        buffer_1 = ap length raw ∙ eight it.args.those.now ∙ ap (◌* 8) (sym it.len.ensures.value);
+        buffer_1_form = subst AreUnanswered (sym raw) (unanswered it.args.those.now);
+        buffer_3 = it.span-span.range-length;
+        may_pass = refl;
+      };
+      io = tt;
+    }
+
+-- One look at the clock, and then the wait.
+both : {deadline now count : ℕ} {entries span : List ℕ} {before middle after : List Exchange}
+    → Looks (some now) before middle → now + time_in span ≤ deadline → (made : Appends (waits count entries span) middle after)
+    → (clock : Exchange) × (is : IsWait deadline clock made.call) × (is.count ≡ count) × (is.entry ≡ entries)
+      × ((before ++ [ clock ]) ++ [ made.call ] ≡ after)
+both {now = now} {count} {entries} {span} (clock, next, is, known, _) in_time made =
+    let (succeeded, shows) = known now refl in
+    (clock, record {
+      looked = is;
+      succeeded = succeeded;
+      now = now;
+      shows = shows;
+      count = count;
+      entry = entries;
+      span = span;
+      is_wait = made.is_call.0;
+      in_time = in_time;
+    }, refl, refl, ap (◌++ [ made.call ]) next ∙ made.is_next)
+
+pub wait-ready-ppoll-always : goal.wait-ready-ppoll-always-goal
+wait-ready-ppoll-always it =
+    own_steps λ _ made.
+      let (clock, is, _, _, next) = both (seen it.in-Some.is it.now.ensures.io) (left it.span-span.ensures.value it.if-now-deadline.is) made in
+      subst (Timely it.args.deadline it.io.old) next (waited clock made.call (quick clock nothing_yet (subst IsQuick (sym is.looked) looks_at_clock)) is)
+
+pub wait-ready-returns : goal.wait-ready-returns-goal
+wait-ready-returns it =
+    let (made, (_, ((length_same, start), (rest, _)))) = it.ppoll.ensures.io in
+    let (clock, is, count, entry, next) =
+      both (seen it.in-Some.is it.now.ensures.io) (left it.span-span.ensures.value it.if-now-deadline.is) made in
+    let raw : it.as_mut_slice.result.old ≡ entries it.args.those.now =
+      it.as_mut_slice.ensures.before ∙ it.entries-all.ensures.value in
+    let got = get_or made.call.received 0 [] in
+    let new_is : it.borrow.new ≡ written (entries it.args.those.now) got =
+      parts (length got) it.borrow.new ∙ ap (◌++ drop (length got) it.borrow.new) start
+        ∙ ap (got ++◌) (rest ∙ ap (drop (length got)) raw) in
+    let slice_is : it.as_slice-2.result.now ≡ it.borrow.new =
+      it.as_slice-2.ensures.value ∙ it.as_mut_slice.ensures.after ∙ it.end-value in
+    let found : it.answers-2.result ≡ answers (written (entries it.args.those.now) got) =
+      it.answers-2.ensures.value ∙ ap answers (slice_is ∙ new_is) in
+    record {
+      plain = ap length (it.answers-2.ensures.value ∙ ap answers slice_is)
+        ∙ each_answer it.args.those.now it.borrow.new (length_same ∙ ap length raw ∙ eight it.args.those.now);
+      io = subst (Readies it.args.deadline it.args.those.now it.io.old it.ppoll.io) (sym found)
+        (subst (λ now. Readies it.args.deadline it.args.those.now it.io.old now (answers (written (entries it.args.those.now) got))) next
+          (wait.waited clock made.call is (count ∙ it.len.ensures.value, entry ∙ raw)));
+    }

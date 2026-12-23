@@ -31,7 +31,8 @@ function states what it does, and the build fails unless a proof shows that it d
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
 | `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
-| `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
+| `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
+| `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved. Reading `tokenizer.json` is missing |
 | `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
@@ -85,7 +86,8 @@ research preview that its authors say isn't maintained or audited.
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
-| `wire` | The C++ encoders and decoders, and which way a message goes | 3.5 million requests, all the same |
+| `wire` | The C++ encoders and decoders, which way a message goes, and what goes along with it | 4.2 million requests. The same, but `wire` refuses more of the messages with a changed word |
+| `links` | `parse_peers_csv` | 100,000 lists of ranks. 23,000 are the same in both, and the C++ takes 1,150 more |
 | `orders` | The mover's own reader and writer, which are in Rust | 200,000 orders and 200,000 answers, half of them damaged. Both sides take the same ones and refuse the same ones |
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
@@ -121,6 +123,12 @@ entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose,
 message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
 program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
 
+`tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
+halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
+first, with garbage, with silence, or with the greeting of another job, build or rank. In 1,000 clusters with 7,600
+rounds, no two ranks had different results, none said yes if one had voted no, and none started with a wrong one. On a
+busy computer, the latest answer came LATEST s after its deadline.
+
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
 | Part | Refused | The others |
@@ -146,7 +154,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `pace` | 30 of 30 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
-| `wire` | 23 of 23 | |
+| `wire` | 53 of 53 | |
+| `links` | 59 of 59 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
 | `chat` | 27 of 27 | |
@@ -192,11 +201,11 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //passes //links //crew //slabs   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 
-The comparisons with the C++ are `tests/*_diff.*`. Each says at its top how to build and run it. `tests/rust_diff.sh`
+The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
 does both for those with the server, `tests/*_diff.rs`.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:

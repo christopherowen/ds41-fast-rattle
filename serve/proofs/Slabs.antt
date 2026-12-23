@@ -1,0 +1,87 @@
+-- Slabs that get memory, or lose it. Nothing that the engine knows of its slots changes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use Unmoved
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.pool.specs.Cells use Cells, Rows
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use beyond, either, not-none
+from Rattle.serve.specs use Sane
+from Rattle.serve.specs.Right use Right
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_or
+from std.List use List, []
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+still-sane : {before after : Memory} {texts : List (List ℕ)} {jobs : List (Option Job)} → Unmoved before after
+    → Sane before texts jobs → Sane after texts jobs
+still-sane un sane = record {
+  size = rw un.limits.0 sane.size;
+  known = λ slot inside. rw un.entries (sane.known slot (omega only (inside, un.limits.0)));
+  runs = λ slot job has.
+    let runs = sane.runs slot job has in
+    record {
+      inside = omega only (runs.inside, un.limits.0);
+      one = runs.one;
+      active = rw un.lists.0 runs.active;
+      same_end = runs.same_end;
+      waits = rw un.entries runs.waits;
+      prompt = runs.prompt;
+      more = runs.more;
+    };
+  idle = λ slot none. rw un.lists.0 (sane.idle slot none);
+}
+
+still-right : {before after : Engine} {model : _} {rows : Rows ℕ} {cells : Cells ℕ} → Unmoved before.memory after.memory
+    → after.texts ≡ before.texts → after.jobs ≡ before.jobs → Right model rows cells before → Right model rows cells after
+still-right un texts jobs right = record {
+  reads = λ slot inside. rw (un.tables, un.entries, texts) (right.reads slot (omega only (inside, un.limits.0)));
+  made = λ slot job has. rw texts (right.made slot job (sym (ap (λ those. get_or those slot None) jobs) ∙ has));
+}
+
+pub slabs-impl-Engine-add_slab-invariant_of-self : goal.slabs-impl-Engine-add_slab-invariant_of-self-goal
+slabs-impl-Engine-add_slab-invariant_of-self it = record {
+  sane = still-sane it.add_slab.ensures.same it.ranges.self-invariant.sane;
+}
+
+pub slabs-impl-Engine-add_slab-returns-clause-right : goal.slabs-impl-Engine-add_slab-returns-clause-right-goal
+slabs-impl-Engine-add_slab-returns-clause-right it model rows cells right =
+    rw it.end-self (still-right {before = it.args.self.old} it.add_slab.ensures.same refl refl right)
+
+pub slabs-impl-Engine-take_slab-invariant_of-self : goal.slabs-impl-Engine-take_slab-invariant_of-self-goal
+slabs-impl-Engine-take_slab-invariant_of-self it = record {
+  sane = still-sane it.take_slab.ensures.same it.ranges.self-invariant.sane;
+}
+
+pub slabs-impl-Engine-take_slab-returns-clause-right : goal.slabs-impl-Engine-take_slab-returns-clause-right-goal
+slabs-impl-Engine-take_slab-returns-clause-right it model rows cells right =
+    rw it.end-self (still-right {before = it.args.self.old} it.take_slab.ensures.same refl refl right)
+
+-- ## An engine without memory
+
+pub slabs-impl-Engine-bare-invariant_of-engine : goal.slabs-impl-Engine-bare-invariant_of-engine-goal
+slabs-impl-Engine-bare-invariant_of-engine it =
+    let sound = it.bare-memory.range-invariant.sound in
+    let (no_parked, no_active) = it.bare-memory.ensures.nobody in
+    record {
+      sane = record {
+        size = omega only (it.new-engine.range-invariant.sane.size, it.new-engine.ensures.size, it.bare-memory.ensures.size.0);
+        known = λ slot inside. omega only ((sound.unused slot inside (rw (no_parked, no_active) refl)).1);
+        runs = λ slot job has. absurd (not-none (sym has ∙ it.new-engine.ensures.nobody slot));
+        idle = λ _ _. rw no_active refl;
+      };
+    }
+
+pub slabs-impl-Engine-bare-returns-clause-empty : goal.slabs-impl-Engine-bare-returns-clause-empty-goal
+slabs-impl-Engine-bare-returns-clause-empty it slot =
+    let memory = it.bare-memory.result in
+    let sound = it.bare-memory.range-invariant.sound in
+    let (no_parked, no_active) = it.bare-memory.ensures.nobody in
+    elim (either slot memory.count) [
+      | inl inside ↦ (sound.unused slot inside (rw (no_parked, no_active) refl)).1
+      | inr outside ↦ beyond memory.slots.entries (4 * slot + 3) 0 (omega only (outside, sound.size))
+    ]

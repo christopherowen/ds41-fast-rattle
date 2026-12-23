@@ -1,0 +1,73 @@
+-- How much memory is left.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.wire.specs use starts_with
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## `/proc/meminfo`
+
+abbrev pub is_blank : (byte : ℕ) → Bool
+is_blank byte = eqb byte 32 || eqb byte 9
+
+abbrev pub is_digit : (byte : ℕ) → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+-- The digits up to the first other byte. A number has to be below 2^64.
+abbrev pub read_on : (so_far : ℕ) → List ℕ → Option ℕ
+read_on so_far [] = some so_far
+read_on so_far (byte ∷ rest) =
+    cond (is_digit byte)
+      (cond (ltb (so_far * 10 + (byte - 48)) 18446744073709551616) (read_on (so_far * 10 + (byte - 48)) rest) none)
+      (some so_far)
+
+-- After any blanks there has to be a digit.
+abbrev pub number_at : List ℕ → Option ℕ
+number_at [] = none
+number_at (byte ∷ rest) =
+    cond (is_blank byte) (number_at rest) (cond (is_digit byte) (read_on 0 (byte ∷ rest)) none)
+
+abbrev pub goes_on : (rest : List ℕ) → Bool
+goes_on [] = false
+goes_on (byte ∷ _) = not (eqb byte 10)
+
+-- "MemAvailable:", and then something else in the same line.
+abbrev pub is_named : (line : List ℕ) → Bool
+is_named line =
+    starts_with line [ 77, 101, 109, 65, 118, 97, 105, 108, 97, 98, 108, 101, 58 ] && goes_on (drop 13 line)
+
+abbrev pub mib : Option ℕ → Option ℕ
+mib none = none
+mib (some kib) = some (kib / 1024)
+
+-- The first line with that name counts. `starts` says whether a line begins here.
+abbrev pub available_from : (starts : Bool) → List ℕ → Option ℕ
+available_from _ [] = none
+available_from starts (byte ∷ rest) =
+    cond (starts && is_named (byte ∷ rest)) (mib (number_at (drop 13 (byte ∷ rest))))
+      (available_from (eqb byte 10) rest)
+
+abbrev pub available_in : (text : List ℕ) → Option ℕ
+available_in text = available_from true text
+
+-- ## What fits
+
+-- Whole MiB, for the bytes and a twentieth more.
+abbrev pub needed : (bytes : ℕ) → ℕ
+needed bytes =
+    let all = cond (ltb (bytes + bytes / 20) 18446744073709551616) (bytes + bytes / 20) 18446744073709551615 in
+    all / 1048576 + cond (eqb (all % 1048576) 0) 0 1
+
+abbrev pub fits : (available : Option ℕ) → (floor bytes : ℕ) → Bool
+fits none _ bytes = eqb bytes 0
+fits (some free) floor bytes = eqb bytes 0 || (leb floor free && leb (needed bytes) (free - floor))
+
+-- What that promises.
+abbrev pub keeps_free : (available : Option ℕ) → (floor bytes : ℕ) → Type 0
+keeps_free none _ bytes = bytes ≡ 0
+keeps_free (some free) floor bytes = 0 < bytes → floor + needed bytes ≤ free

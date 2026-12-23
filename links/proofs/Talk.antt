@@ -1,0 +1,318 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Talk {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use
+    bytes_came, count_above, ends_late, ends_lost, no_count, one_more, some_count, talk_heard, talk_sends, talk_takes, talk_waits, timely,
+    timely_later, timely_then, waits_timely
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Talk use
+    Ends, EndsLate, EndsLost, IsSome, Looks, Talk, Waits, bytes_of, looks, looks_at_clock, nothing_yet, sends_some, sends, silent, takes, takes_some, time_in, too_late,
+    waits, waits_once
+from Rattle.links.types use talk-Came as Came
+from Rattle.std.specs.System.Io use Exchange, bytes_read, count_of
+from Rattle.std.specs.System.Linux use Appends, IsCall
+from RattleIntegers.Integer use neg_ℤ, negsuc, pos, positive_part, ℤ, ◌<ℤ◌, ◌≤ℤ◌
+from RattleLinuxSignatures.Signatures use named
+from RattleSpecs.SystemCalls use IsAnswer, next_entry, no_entries
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use
+    drop, get_or, length, length-append, length-take, take, take-append-drop, take-append_of_le
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## `wait`
+
+pub talk-wait-now-now-always : goal.talk-wait-now-now-always-goal
+talk-wait-now-now-always it = own_steps λ _. timely_later omega
+
+pub talk-wait-returns-else-now : goal.talk-wait-returns-else-now-goal
+talk-wait-returns-else-now it =
+    let (clock, next, is, _, unknown) = it.now-now.ensures.io in
+    record {
+      plain = tt;
+      io = subst (Waits it.args.deadline it.io.old false) next
+        (too_late clock (is, λ now succeeded shows. absurd (unknown it.in-None.is now succeeded shows)));
+    }
+
+pub talk-wait-returns-then-now-deadline : goal.talk-wait-returns-then-now-deadline-goal
+talk-wait-returns-then-now-deadline it =
+    let (clock, next, is, known, _) = it.now-now.ensures.io in
+    let (_, shows) = known it.in-Some.field-0 it.in-Some.is in
+    record {
+      plain = tt;
+      io = subst (Waits it.args.deadline it.io.old false) next
+        (too_late clock (is, λ now _ too. grind only (shows, too, it.if-now-deadline.is)));
+    }
+
+pub talk-wait-ppoll-requires : goal.talk-wait-ppoll-requires-goal
+talk-wait-ppoll-requires it = record {
+  plain = record {
+    buffer_1_not_empty = omega;
+    buffer_1 = refl;
+    buffer_1_form = next_entry no_entries;
+    buffer_3 = it.span-span.range-length;
+    may_pass = refl;
+  };
+  io = tt;
+}
+
+pub waited_as : {deadline : ℕ} {entry span : List ℕ} {before middle after : List Exchange}
+    → (now : ℕ) (looked_at : Looks (some now) before middle) → now + time_in span ≤ deadline
+    → Appends (waits 1 entry span) middle after
+    → Waits deadline before true after
+waited_as {deadline} {entry} {span} {before} {after} now (clock, next, is, known, _) in_time made =
+    let (succeeded, shows) = known now refl in
+    subst (Waits deadline before true) (ap (◌++ [ made.call ]) next ∙ made.is_next)
+      (waits_once clock made.call is (record {
+        looked = is;
+        succeeded = succeeded;
+        now = now;
+        shows = shows;
+        count = 1;
+        entry = entry;
+        span = span;
+        is_wait = made.is_call.0;
+        in_time = in_time;
+      }))
+
+pub seen : {found : Option ℕ} {now : ℕ} {before after : List Exchange}
+    → found ≡ some now → Looks found before after → Looks (some now) before after
+seen {before} {after} is = subst (λ it. Looks it before after) is
+
+pub left : {deadline now : ℕ} {span : List ℕ} → time_in span ≡ deadline - now → now < deadline → now + time_in span ≤ deadline
+left is early = omega only (is, early)
+
+pub talk-wait-ppoll-always : goal.talk-wait-ppoll-always-goal
+talk-wait-ppoll-always it =
+    own_steps λ _ made. waits_timely (waited_as it.in-Some.field-0 (seen it.in-Some.is it.now-now.ensures.io) (left it.span-span.ensures.value it.if-now-deadline.is) made)
+
+pub talk-wait-returns : goal.talk-wait-returns-goal
+talk-wait-returns it =
+    record {
+      plain = tt;
+      io = waited_as it.in-Some.field-0 (seen it.in-Some.is it.now-now.ensures.io)
+        (left it.span-span.ensures.value it.if-now-deadline.is) it.ppoll.ensures.io.0;
+    }
+
+-- ## `take`
+
+pub talk-take-loop-answer-init : goal.talk-take-loop-answer-init-goal
+talk-take-loop-answer-init _ = silent
+
+pub talk-take-recvfrom_no_address-answer-always : goal.talk-take-recvfrom_no_address-answer-always-goal
+talk-take-recvfrom_no_address-answer-always it = own_steps λ _. one_more (timely it.loop-answer.invariant) takes_some
+
+-- A count of bytes that came, as a prefix of the buffer.
+pub few_came : {call : Exchange} {socket size : ℕ} {result : ℤ} {old room rest : List ℕ}
+    → IsCall (takes socket size) call → result ≡ call.result → pos 0 <ℤ result → length old ≡ size → length room ≡ length old
+    → take (length (get_or call.received 0 [])) room ≡ get_or call.received 0 []
+    → (take (positive_part result) (room ++ rest) ≡ bytes_read call) × (positive_part result ≤ size)
+      × (length (bytes_read call) ≡ positive_part result)
+few_came {call} {size} {result} {old} {room} {rest} is same large size_is length_is start =
+    let got = get_or call.received 0 [] in
+    let counts : count_of call ≡ positive_part result =
+      ap count_in (sym same) ∙ some_count result large in
+    let few : count_of call ≤ length got = fits call.result is.1 in
+    let short : length got ≤ size = omega only (size_is, length_is, ap length start, length-take (length got) room) in
+    (sym (ap (λ count. take count (room ++ rest)) counts)
+        ∙ take-append_of_le (count_of call) room rest (omega only (few, short, size_is, length_is))
+        ∙ shorter (count_of call) (length got) room (subst (λ it. count_of call ≤ length it) (sym start) few) ∙ ap (take (count_of call)) start,
+      omega only (counts, few, short), omega only (counts, few, length-take (count_of call) got))
+  where
+    count_in : ℤ → ℕ
+    count_in result = elim result [ pos count ↦ count | _ ↦ 0 ]
+
+    fits : (result : ℤ) → IsAnswer (named "recvfrom_no_address") call result
+        → count_in result ≤ length (get_or call.received 0 [])
+    fits (pos _) answer = answer.0
+    fits (negsuc _) _ = omega
+
+    shorter : (few many : ℕ) (list : List ℕ) → few ≤ length (take many list)
+        → take few list ≡ take few (take many list)
+    shorter few many list less =
+        ap (take few) (sym (take-append-drop many list)) ∙ take-append_of_le few (take many list) (drop many list) less
+
+pub talk-take-returns-then-answer-gt0 : goal.talk-take-returns-then-answer-gt0-goal
+talk-take-returns-then-answer-gt0 it =
+    let (made, (same, ((length_same, start), _))) = it.recvfrom_no_address-answer.ensures.io in
+    let small : (it.if-most-lt4096.size ≤ 4096) × (it.if-most-lt4096.size ≤ it.args.most) =
+      elim it.if-most-lt4096.branch [
+        | inl way ↦ (omega only (way.if-most-lt4096.is, way.size-is), omega only way.size-is)
+        | inr way ↦ (omega only way.size-is, omega only (way.if-most-lt4096.is, way.size-is))
+      ] in
+    let size_is : length it.split_at_mut.result.0.old ≡ it.if-most-lt4096.size =
+      omega only (ap length it.split_at_mut.ensures.front, length-take it.if-most-lt4096.size it.loop-answer.buffer,
+        it.ranges-loop-answer.buffer-length, small.0) in
+    let (is, few, count) = few_came {call = made.call} {rest = it.split_at_mut.result.1.new} made.is_call same it.if-answer-gt0.is refl length_same start in
+    let bytes_are : it.borrow-extend_from_copies.new ≡ bytes_read made.call =
+      it.extend_from_copies.ensures.value ∙ ap (◌++ it.split_at.result.0.now) it.new-bytes.ensures.value
+        ∙ it.split_at.ensures.front ∙ ap (take (positive_part it.recvfrom_no_address-answer.result))
+          (it.split_at_mut.ensures.writes_back ∙ ap (◌++ it.split_at_mut.result.1.new) it.end-value.0) ∙ is in
+    let long = count_above it.recvfrom_no_address-answer.result it.if-answer-gt0.is in
+    record {
+      plain = record { some_bytes = (omega only (ap length bytes_are, count, long),
+          omega only (ap length bytes_are, count, few, size_is, small.1)) };
+      io = (subst (λ those. Talk it.args.socket it.args.deadline it.io.old [] those it.recvfrom_no_address-answer.io)
+          (sym bytes_are) (talk_takes it.loop-answer.invariant made), tt);
+    }
+
+nothing_came : {socket deadline size : ℕ} {result : ℤ} {before now after : List Exchange}
+    → result ≤ℤ pos 0 → (made : Appends (takes socket size) now after) → result ≡ made.call.result
+    → Talk socket deadline before [] [] now → Talk socket deadline before [] [] after
+nothing_came {socket} {deadline} {before} {after} small made same earlier =
+    let none_came : bytes_read made.call ≡ [] =
+      ap (λ count. take count (get_or made.call.received 0 []))
+        (no_count made.call.result (subst (◌≤ℤ pos 0) same small)) in
+    subst (λ those. Talk socket deadline before [] those after) none_came (talk_takes earlier made)
+
+pub talk-take-returns-then-answer-ne : goal.talk-take-returns-then-answer-ne-goal
+talk-take-returns-then-answer-ne it =
+    let (made, gave) = it.recvfrom_no_address-answer.ensures.io in
+    record {
+      plain = record { some_bytes = tt };
+      io = (nothing_came it.if-answer-gt0.is made gave.0 it.loop-answer.invariant,
+          ends_lost made gave.0 it.if-answer-gt0.is it.if-answer-ne.is it.if-answer-ne-then-answer-ne.is);
+    }
+
+pub talk-take-wait-always : goal.talk-take-wait-always-goal
+talk-take-wait-always it =
+    let (made, _) = it.recvfrom_no_address-answer.ensures.io in
+    own_steps λ _. timely_then (one_more (timely it.loop-answer.invariant) takes_some made)
+
+pub talk-take-returns-then-not-wait : goal.talk-take-returns-then-not-wait-goal
+talk-take-returns-then-not-wait it =
+    let (made, gave) = it.recvfrom_no_address-answer.ensures.io in
+    let waited = it.wait.ensures.io in
+    record {
+      plain = record { some_bytes = tt };
+      io = (talk_waits (nothing_came it.if-answer-gt0.is made gave.0 it.loop-answer.invariant) waited,
+          ends_late waited it.if-not-wait.is);
+    }
+
+pub talk-take-loop-answer-preserved : goal.talk-take-loop-answer-preserved-goal
+talk-take-loop-answer-preserved it =
+    let (made, gave) = it.recvfrom_no_address-answer.ensures.io in
+    talk_waits (nothing_came it.if-answer-gt0.is made gave.0 it.loop-answer.invariant) it.wait.ensures.io
+
+-- ## `send`
+
+pub talk-send-loop-rest-init : goal.talk-send-loop-rest-init-goal
+talk-send-loop-rest-init _ = ([], silent, refl)
+
+pub talk-send-sendto-answer-always : goal.talk-send-sendto-answer-always-goal
+talk-send-sendto-answer-always it = own_steps λ _. one_more (timely it.loop-rest.invariant.1) sends_some
+
+nothing_went : {socket deadline : ℕ} {result : ℤ} {went bytes : List ℕ} {before now after : List Exchange}
+    → result ≤ℤ pos 0 → (made : Appends (sends socket bytes) now after) → result ≡ made.call.result
+    → Talk socket deadline before went [] now → Talk socket deadline before went [] after
+nothing_went {socket} {deadline} {went} {bytes} {before} {after} small made same earlier =
+    let none_went : went ++ take (count_of made.call) bytes ≡ went =
+      ap (λ count. went ++ take count bytes) (no_count made.call.result (subst (◌≤ℤ pos 0) same small)) ∙ append-nil went in
+    subst (λ those. Talk socket deadline before those [] after) none_went (talk_sends earlier made)
+
+pub talk-send-returns-then-answer-ne : goal.talk-send-returns-then-answer-ne-goal
+talk-send-returns-then-answer-ne it =
+    let (went, talk, all) = it.loop-rest.invariant in
+    let (made, gave) = it.sendto-answer.ensures.io in
+    record {
+      plain = tt;
+      io = (went, it.loop-rest.rest.now, nothing_went it.if-answer-gt0.is made gave.0 talk, all,
+          inr (ends_lost made gave.0 it.if-answer-gt0.is it.if-answer-ne.is it.if-answer-ne-then-answer-ne.is));
+    }
+
+pub talk-send-wait-always : goal.talk-send-wait-always-goal
+talk-send-wait-always it =
+    let (made, _) = it.sendto-answer.ensures.io in
+    own_steps λ _. timely_then (one_more (timely it.loop-rest.invariant.1) sends_some made)
+
+pub talk-send-returns-then-not-wait : goal.talk-send-returns-then-not-wait-goal
+talk-send-returns-then-not-wait it =
+    let (went, talk, all) = it.loop-rest.invariant in
+    let (made, gave) = it.sendto-answer.ensures.io in
+    let waited = it.wait.ensures.io in
+    record {
+      plain = tt;
+      io = (went, it.loop-rest.rest.now, talk_waits (nothing_went it.if-answer-gt0.is made gave.0 talk) waited, all,
+          inl (ends_late waited it.if-not-wait.is));
+    }
+
+gone_out : {bytes : List ℕ} {result : ℤ} (went : List ℕ) (call : Exchange)
+    → result ≡ call.result → pos 0 <ℤ result
+    → (count_of call ≡ positive_part result)
+      × ((went ++ take (count_of call) bytes) ++ drop (positive_part result) bytes ≡ went ++ bytes)
+gone_out {bytes} {result} went call same large =
+    let count : count_of call ≡ positive_part result =
+      ap (λ result. elim result as (λ _. ℕ) [ pos count ↦ count | _ ↦ 0 ]) (sym same) ∙ some_count result large in
+    (count, ap (λ those. (went ++ take those bytes) ++ drop (positive_part result) bytes) count
+      ∙ append_assoc went _ _ ∙ ap (went ++◌) (take-append-drop (positive_part result) bytes))
+
+none_left : (list : List ℕ) → length list ≤ 0 → list ≡ []
+none_left [] _ = refl
+none_left (_ ∷ _) few = absurd (omega only few)
+
+pub talk-send-loop-rest-preserved : goal.talk-send-loop-rest-preserved-goal
+talk-send-loop-rest-preserved it =
+    let (went, talk, all) = it.loop-rest.invariant in
+    let (made, gave) = it.sendto-answer.ensures.io in
+    elim it.if-answer-gt0.branch [
+      | inl way ↦
+          let (sent, left) = gone_out {bytes = it.loop-rest.rest.now} went made.call gave.0 way.if-answer-gt0.is in
+          (went ++ take (count_of made.call) it.loop-rest.rest.now,
+            subst (Talk it.args.socket it.args.deadline it.io.old _ []) (sym way.io-is) (talk_sends talk made),
+            ap ((went ++ take (count_of made.call) it.loop-rest.rest.now) ++◌)
+                (ap (λ it. it.now) way.rest-is ∙ way.split_at-rest.ensures.rest) ∙ left ∙ all)
+      | inr way ↦
+          let more = talk_waits (nothing_went way.if-answer-gt0.is made gave.0 talk) way.wait.ensures.io in
+          (went, subst (Talk it.args.socket it.args.deadline it.io.old went []) (sym way.io-is) more,
+            ap (λ it. went ++ it.now) way.rest-is ∙ all)
+    ]
+
+pub talk-send-returns : goal.talk-send-returns-goal
+talk-send-returns it =
+    let (went, talk, all) = it.loop-rest.invariant in
+    record { plain = tt; io = (went, it.loop-rest.rest.now, talk, all, none_left it.loop-rest.rest.now (omega only (it.len.ensures.value, it.loop-rest-test.is))); }
+
+-- ## `fill`
+
+pub talk-fill-loop-bytes-init : goal.talk-fill-loop-bytes-init-goal
+talk-fill-loop-bytes-init it = ([], silent, sym (append-nil _), it.requires.plain)
+
+pub talk-fill-take-more-always : goal.talk-fill-take-more-always-goal
+talk-fill-take-more-always it = own_steps λ _. timely_then (timely it.loop-bytes.invariant.1)
+
+nothing_more : {socket deadline : ℕ} {before now : List Exchange} {came : Came}
+    → (record { is : came ≡ Came.Late } ⊎ record { is : came ≡ Came.Gone })
+    → Talk socket deadline before [] (bytes_of came) now → Ends deadline came now
+    → Talk socket deadline before [] [] now × (EndsLate deadline now ⊎ EndsLost now)
+nothing_more {socket} {deadline} {before} {now} (inl late) talk ends =
+    (subst (λ came. Talk socket deadline before [] (bytes_of came) now) late.is talk,
+      inl (subst (λ came. Ends deadline came now) late.is ends))
+nothing_more {socket} {deadline} {before} {now} (inr gone) talk ends =
+    (subst (λ came. Talk socket deadline before [] (bytes_of came) now) gone.is talk,
+      inr (subst (λ came. Ends deadline came now) gone.is ends))
+
+pub talk-fill-returns-else-take : goal.talk-fill-returns-else-take-goal
+talk-fill-returns-else-take it =
+    let (came, talk, all, few) = it.loop-bytes.invariant in
+    let (more, why) = nothing_more it.in_default.is it.take-more.ensures.io.0 it.take-more.ensures.io.1 in
+    record {
+      plain = record { at_most = omega only (ap length it.end-bytes, few) };
+      io = (came, subst (λ those. Talk it.args.socket it.args.deadline it.io.old [] those it.take-more.io) (append-nil came)
+            (talk_heard talk more),
+          it.end-bytes ∙ all, inr why);
+    }
+
+pub talk-fill-loop-bytes-preserved : goal.talk-fill-loop-bytes-preserved-goal
+talk-fill-loop-bytes-preserved it =
+    let (came, talk, all, few) = it.loop-bytes.invariant in
+    let more = bytes_came it.in-Bytes.is it.take-more.ensures.io.0 in
+    let some_more = subst (IsSome (it.args.size - it.len-2.result)) it.in-Bytes.is it.take-more.ensures.plain.some_bytes in
+    let bytes_are : it.borrow-extend_from_copies.new ≡ it.loop-bytes.bytes ++ it.in-Bytes.field-0 =
+      it.extend_from_copies.ensures.value ∙ ap (it.loop-bytes.bytes ++◌) it.as_slice.ensures.value in
+    (came ++ it.in-Bytes.field-0, talk_heard talk more,
+      bytes_are ∙ ap (◌++ it.in-Bytes.field-0) all ∙ append_assoc _ came it.in-Bytes.field-0,
+      omega only (ap length bytes_are, length-append it.loop-bytes.bytes it.in-Bytes.field-0, some_more.1, it.loop-bytes-test.is,
+        it.len.ensures.value, it.len-2.ensures.value))
