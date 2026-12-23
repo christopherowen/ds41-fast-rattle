@@ -43,7 +43,10 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 28 | [A search for keys can read a counter too late](#28-a-search-for-keys-can-read-a-counter-too-late) | A row looks at the wrong keys, without an error | Confirmed: the race detector reports it, and one order of the threads gives wrong keys. Nobody has seen it on a GPU | Yes, when one pass has rows of several prompts | Open |
 | 29 | [The merge of a split search counts wrong](#29-the-merge-of-a-split-search-counts-wrong) | As in 28 | Confirmed in an interpreter: wrong keys | Only with `DS41_LONGCTX_OPT=0` | Open |
 | 30 | [The same broken call is failed or incomplete](#30-the-same-broken-call-is-failed-or-incomplete) | `/v1/responses` gives another status and another error | Confirmed | Yes | Open |
-| 31 | [Small ones](#31-small-ones) | Little | Read | Some, see there | One fixed, the others open |
+| 31 | [A small JPEG stops the server](#31-a-small-jpeg-stops-the-server) | The process ends, with all its requests | Confirmed | Yes, for anybody who may send an image | Open |
+| 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Open |
+| 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
+| 34 | [Small ones](#34-small-ones) | Little | Read | Some, see there | One fixed, the others open |
 
 ## 1. Some long continuations are refused
 
@@ -373,7 +376,31 @@ malformed tool call`. How many tokens come at once depends on the drafts and on 
 Found by the comparison of `answers`, which cuts the same answers into different batches. A fix: say `failed` for a broken call in both
 cases, or look at the tokens one by one.
 
-## 31. Small ones
+## 31. A small JPEG stops the server
+
+`front/img/vendor/stb_image.h:2148`, `stbi__jpeg_huff_decode`. The fast table marks a code that it doesn't know with 255. In a Huffman
+table with 256 codes that all have at most 9 bits, 255 is also the place of the last code. The decoder takes that one for an unknown code,
+searches among the longer ones, finds a wrong place, and its assertion fails. `front/build.rs:15` compiles it without `NDEBUG`, so
+`abort` ends the whole process.
+
+A JPEG of about 700 bytes does it (exit code 134). No real encoder writes such a table, but anybody who may send an image can. It is
+the most urgent one of this list. A fix: `-DNDEBUG` in `front/build.rs`, and `return -1` where the assertion is. The port refuses such a
+table, and decodes in a process of its own.
+
+## 32. Some images are decoded with old memory
+
+`front/img/vendor/stb_image.h:5109`, `stbi__parse_png_file`. `palette[1024]` is on the stack and isn't cleared. If a PNG has a color whose number is past
+the end of its palette, `stbi__expand_png_palette` (`:4985`) takes what was there before. Two runs gave different pixels, with
+addresses of the stack among them. So the same image can give different answers. A fix: `palette[1024] = {0}`. The port takes black.
+
+## 33. A PNG can keep a decoder busy for minutes
+
+`front/img/vendor/stb_image.h:4526`, `stbi__parse_zlib`. For each block with fixed codes it makes the same two tables again, also if the
+block is empty. A PNG of 18 MiB, the largest that is accepted, has room for 15 million of those. It took 127.6 s on a busy host, and 0.36 s in
+the port, which makes the tables once. Meanwhile it holds one of the two permits to decode (`front/src/vision.rs:23`), so two such images
+hold up all others.
+
+## 34. Small ones
 
 Most of these were found by reading. None of them makes an answer wrong with the default settings.
 
