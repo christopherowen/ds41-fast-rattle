@@ -81,7 +81,7 @@ fn meet(settings: &Settings) -> Option<Links>
 
 /// What a rank other than 0 does.
 fn follow_all(settings: &Settings, links: Links) -> u8
-    requires worker { links.old.rank ≡ 0 → ⊥ }
+    requires worker { links.rank ≡ 0 → ⊥ }
     always io { ⊤ }
 {
     let mut links = links;

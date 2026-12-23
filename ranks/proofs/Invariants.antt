@@ -17,7 +17,7 @@ follow-run = record {
 
 abbrev pub ring-connect {𝓁} : given.ring-connect-given {𝓁, _}
 ring-connect = record {
-  loop-pipes = λ now.
+  loop-links = λ now.
     (now.links.old.rank ≡ now.args.links.old.rank) × (now.links.old.ranks ≡ now.args.links.old.ranks);
 }
 

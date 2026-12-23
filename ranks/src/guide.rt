@@ -4,7 +4,6 @@
 //! until `due` at most, and tells `hears` which are ready.
 
 ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, went_well };
-ghost { from Rattle.core.types use result-Result as Result };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from RattleGenerated.Prelude use cond };
 ghost { from native.List use length };
@@ -83,7 +82,7 @@ impl Guide {
     #[never_panics]
     pub fn connect(self, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<(Guide, bool), Apart>
         ensures same {
-            (guide : _) (messages : _) → result ≡ Result.Ok (guide, messages) → Stays self guide × (guide.root ≡ self.root)
+            (guide : _) (messages : _) → result ≡ Ok (guide, messages) → Stays self guide × (guide.root ≡ self.root)
         }
         always io { ⊤ }
     {
