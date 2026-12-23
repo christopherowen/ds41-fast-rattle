@@ -1,0 +1,114 @@
+        carry = sum / LIMB;
+    }
+    if carry != 0 {
+        out.push(carry as u32);
+    }
+    out
+}
+
+#[total]
+fn limb_at
+=>
+        carry = sum / LIMB;
+    }
+    out
+}
+
+#[total]
+fn limb_at
+----
+    if borrow == 0 { Some(out) } else { None }
+=>
+    Some(out)
+----
+        carry = sum / LIMB;
+        at += 1;
+=>
+        carry = 0;
+        at += 1;
+----
+    let mut more = left;
+=>
+    let mut more = 0;
+----
+    let digits = times_long(den, format.hidden + bits % format.hidden);
+=>
+    let digits = times_long(den, bits % format.hidden);
+----
+    shifted(&digits, (bits / format.hidden - 1) as usize)
+=>
+    shifted(&digits, (bits / format.hidden) as usize)
+----
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+=>
+    let up = at_most(&both, &twice);
+----
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+=>
+    let up = !at_most(&twice, &both);
+----
+    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
+=>
+    let up = false;
+----
+    let mut high = format.ones * format.hidden;
+=>
+    let mut high = format.ones * format.hidden - 1;
+----
+low: 1074,
+=>
+low: 1075,
+----
+ones: 255 }
+=>
+ones: 254 }
+----
+        value = value * 10 + digit.saturating_sub(48) as u64;
+        if value > MOST {
+            value = MOST;
+        }
+=>
+        value = (value * 10 + digit.saturating_sub(48) as u64) % MOST;
+----
+    let first = if falls || is_at(text, sign, b'+') { sign + 1 } else { sign };
+=>
+    let first = if falls { sign + 1 } else { sign };
+----
+    if end == first || end != text.len() {
+=>
+    if end == first {
+----
+    read_exponent(text, end, negative, digits, end - first)
+=>
+    read_exponent(text, end, negative, digits, 0)
+----
+        (0, number.places as u64 + number.exponent)
+=>
+        (0, number.exponent)
+----
+    if rise >= 310 {
+=>
+    if rise >= 290 {
+----
+    if fall >= count as u64 + 330 {
+=>
+    if fall >= 330 {
+----
+    if count > MOST_DIGITS {
+        return None;
+    }
+
+=>
+
+----
+    Some(if number.negative { 2_147_483_648 + size } else { size })
+=>
+    Some(size)
+----
+    if n <= most { Some(n) } else { None }
+=>
+    if n < most { Some(n) } else { None }
+----
+    if n >= least && n <= most { Some(n) } else { None }
+=>
+    if n <= most { Some(n) } else { None }
