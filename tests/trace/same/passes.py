@@ -26,10 +26,6 @@ same.covers(DECODES, r'^([|>] )?launch rt_(embed_mhc_init|mhc_pre_mix_rmsnorm|mh
 for side in 'cpp', 'rust':
     same.only(side, r'^captured graph', "the graphs don't have all launches yet, so their lengths differ")
 
-# Package 2 takes this out.
-same.only('rust', r'^launch (project_16|balance_mixes|update_mix_project|update_streams) ',
-          "nothing turns the streams in the layers before the last one yet",
-          '.*_(600|[1-9]\\d{3,}|sliced)|resume|image')
 for side in 'cpp', 'rust':
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')
 same.only('cpp', '^finish stream', "nothing has gone to these buffers that would still be on its way",
