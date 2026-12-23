@@ -813,6 +813,7 @@ private:
             const Page &old = page(of, "copy");
             Page &next = page(to, "copy to");
             ++copies;
+            if (breaker_) breaker_->reads(to, ~0u);  // nobody has read what was missing there
             if (breaker_ && breaker_->now("copy")) {
                 breaker_->page = to;
                 continue;
@@ -966,6 +967,7 @@ private:
                     if (begins && (others.empty() || others.back() != old.by)) others.push_back(old.by);
                     if (old.bad) bad_from = std::min(bad_from, at);
                 } else {
+                    if (breaker_) breaker_->reads(table[number / kPage], ~0u);
                     value = entry_from(wait, hidden[at], source);
                     Entry entry;
                     entry.value = value;
