@@ -234,7 +234,7 @@ mod kernels {
                 let high = (bits >> 28) as u32;
                 let (mut low, mut most) = (LOWEST, f32::INFINITY);
                 if open && finite && high < 0xFF_0000 {
-                    let term = logit * by as f32;
+                    let term = float::mul_rn_f32(logit, by as f32); // ptxas doesn't fuse it with the sums in the original
                     let above = noise!(high + 1) + 0.05;
                     most = term + above + 1e-4 * (term.abs() + above.abs()) + 0.05;
                     if high > 0 {

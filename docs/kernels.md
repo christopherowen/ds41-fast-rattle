@@ -62,10 +62,14 @@ Things that differ from C++:
   `cuda_device::convert`, `to_bits` and `from_bits`. `u128` and `Quad` load and store 16 bytes at once.
 - A pointer that may be null becomes a slice that may be empty. An enum for a type becomes a kernel for each.
 - An instruction that `cuda_device` lacks goes into `ptx_asm!`. Search its `src/generated` first.
-- `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: nvcc fuses `a * b + c` by default, and Rust
-  doesn't, so write `mul_add` where the C++ PTX has `fma`. The first bytes that differ are often this.
+- `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: nvcc fuses `a * b + c` by default, and in Rust
+  LLVM does so only in places, so write `mul_add` where the C++ PTX has `fma`. The first bytes that differ are often this.
 - Both compilers leave some pairs to `ptxas`, as `mul.f32` and `add.f32` without `.rn`. The test runs them fused as well. Where
   the C++ has `.rn`, use `ptx_asm!` for it. Where it leaves `a * b - c * d` open, `difference!` in `kernels/common` does too.
+  `ptxas` can still fuse such a pair in one kernel and not in the other. `tests/ptx/pairs.py CRATE` says for each kernel whether
+  it does the same in both. If not, leave the pair open in the Rust as well, so that the test still compares both ways, and
+  change the code around it. What helped so far: a product and its sum in the same block, and a product of its own for each sum.
+  A product that `ptxas` leaves apart can also be `float::mul_rn_f32`, if the test still passes.
 - `convert::bf16_to_f32` shifts the bits. The C++ mostly has `cvt.f32.bf16`, which makes a signalling NaN quiet.
 - `powf`, `expf` and the like: compare with what the C++ PTX has, and write the same steps.
 
@@ -75,6 +79,7 @@ Things that differ from C++:
 cargo oxide build --arch sm_121a                # in kernels/<crate>, with cuda-oxide as Cargo.toml says
 tests/ptx/original.sh DS41 FOLDER               # compiles the PTX of ds41-fast into FOLDER, about 8 minutes
 CPP=FOLDER RUST=kernels python3 tests/ptx/moe.py [NAME...]
+CPP=FOLDER RUST=kernels python3 tests/ptx/pairs.py CRATE [NAME...]   # after the test. Needs ptxas
 CPP=FOLDER RUST=kernels python3 tests/ptx/params.py runtime rt_linear_bf16_mma_smallm_kernel
 ```
 

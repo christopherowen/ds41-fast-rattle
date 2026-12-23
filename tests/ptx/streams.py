@@ -31,7 +31,7 @@ def _(rng, bias, rows=3, columns=600):
         Call('cast_add_bias', blocks(rows * columns), 256, [Slice('x'), part('bias', bias), Slice('to'), columns])
 
 
-@test('patch_angles', module='vision')
+@test('patch_angles', module='vision', pairs='the base is 10000 in ds41-fast (`kRopeTheta`), so there are only 16 powers of it, and all of them are the same')
 def _(rng, high=5, wide=7):
     n = high * wide; return dict(cos=junk(rng, (n, 32), np.float32), sin=junk(rng, (n, 32), np.float32)), Call('rope_cos_sin_2d_1214_kernel', blocks(n, 8), 256, ['cos', 'sin', high, wide, 10000.0]), Call('patch_angles', blocks(n, 8), 256, [Slice('cos'), Slice('sin'), wide, 10000.0])
 
@@ -75,14 +75,15 @@ def _(rng, bias, rows=3, width=1024):
     return b, Call('add_f32_bias_residual_rmsnorm_bf16_kernel', rows, 256, ['x', 'branch', some('bias', bias), 'norm', 'out', rows, width, 1e-6]), Call('add_and_norm', rows, 256, [Slice('x'), Slice('branch'), part('bias', bias), Slice('norm'), Slice('out'), 1e-6])
 
 
-@test('split_heads', module='vision', cases=[dict(kernel=k, heads=h, bias=b) for k, h, b in (('1214', 16, True), ('1214', 16, False), ('sharded', 4, True), ('sharded', 16, False), ('parts_sharded', 4, True), ('parts_sharded', 4, False))])
+@test('split_heads', module='vision', cases=[dict(kernel=k, heads=h, bias=b) for k, h, b in (('1214', 16, True), ('1214', 16, False), ('sharded', 4, True), ('sharded', 16, False), ('parts_sharded', 4, True), ('parts_sharded', 4, False), ('parts_sharded', 12, 'q'), ('parts_sharded', 12, 'qk'), ('parts_sharded', 12, 'qv'))],
+      pairs='the C++ has a turn of the loop by itself for an odd number of them, and 16 heads take two')
 def _(rng, kernel, heads, bias, n=3):
     width = heads * 64; angle = rng.uniform(-3, 3, (n, 32)); apart = kernel.startswith('parts')
     b = dict(q=bf16(rng, (n, width)), k=bf16(rng, (n, width)), v=bf16(rng, (n, width)), qkv=bf16(rng, (n, 3 * width)), qb=bf16(rng, width), kb=bf16(rng, width), vb=bf16(rng, width), bias=bf16(rng, 3 * width),
              cos=np.cos(angle).astype(np.float32), sin=np.sin(angle).astype(np.float32), qh=junk(rng, (heads, n, 64), np.uint16), kh=junk(rng, (heads, n, 64), np.uint16), vh=junk(rng, (heads, n, 64), np.uint16))
     tail = ['cos', 'sin', 'qh', 'kh', 'vh', n] + ([] if kernel == '1214' else [heads])
-    cpp = ['q', 'k', 'v'] + [some(k, bias) for k in ('qb', 'kb', 'vb')] + tail if apart else ['qkv', some('bias', bias)] + tail
-    mine = [Slice(k) for k in ('q', 'k', 'v')] + [part(k, bias) for k in ('qb', 'kb', 'vb')] if apart else [Slice('qkv'), part('bias', bias)]
+    cpp = ['q', 'k', 'v'] + [some(k, bias is True or k[0] in (bias or '')) for k in ('qb', 'kb', 'vb')] + tail if apart else ['qkv', some('bias', bias)] + tail
+    mine = [Slice(k) for k in ('q', 'k', 'v')] + [part(k, bias is True or k[0] in (bias or '')) for k in ('qb', 'kb', 'vb')] if apart else [Slice('qkv'), part('bias', bias)]
     return b, Call(f'qkv_bias_split_rope_{kernel}_kernel', n, 256, cpp), Call('split_heads_parts' if apart else 'split_heads', n, 256, mine + [Slice(k) for k in ('cos', 'sin', 'qh', 'kh', 'vh')] + [n, heads])
 
 
