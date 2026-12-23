@@ -1,0 +1,229 @@
+//! Conversations: `/v1/chat/completions`, `/v1/messages` and `/v1/messages/count_tokens`.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.ask.types use Fault, Params };
+ghost { from Rattle.intake.types use Go };
+ghost {
+    from Rattle.intake.specs use
+        IsOpen, IsOther, Thinks, chars_of, chat_draft, count_draft, count_said, message_draft, room, settled
+};
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
+ghost { from native.List use length };
+
+use crate::refuse::{fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
+use crate::turns::messages_of;
+use crate::{Aim, Asking, Draft, Reads, Task};
+use ask::message::talk_of;
+use ask::params::{effort_in, open_params, options_of, other_options, other_params};
+use ask::stops::{open_stops, other_stops};
+use ask::tool::has_tools_on;
+use ask::Options;
+use chat::prompt::{encode, opens_thinking};
+use job::shape::Kind;
+use job::Wish;
+use json::message::push_number;
+use json::Json;
+use std::vec::Vec;
+use tokens::decode::Decoder;
+use tokens::prompt::{Part, WithImages};
+use tokens::utf8::characters;
+use tokens::vocabulary::Vocabulary;
+
+/// The prompt of a conversation, and the pictures that belong in it.
+#[derive(Drop)]
+struct Written {
+    parts: Vec<Part>,
+    pictures: Vec<Vec<u8>>,
+    shown: Vec<usize>,
+}
+
+/// A field that is on.
+#[total]
+pub fn is_set(root: &Json, name: &[u8]) -> bool
+    ensures { result ≡ specs.is_set root.now name.now }
+{
+    match root.get(name) {
+        Some(Json::Bool(is)) => *is,
+        _ => false,
+    }
+}
+
+/// So many tokens can follow a prompt of `size` tokens. `most` is what the engine has room for in all.
+#[total]
+pub fn room(most: u32, size: usize, wanted: u32) -> Option<u32>
+    ensures { result ≡ room most size wanted }
+    ensures fits { elim result [ Some count ↦ size + count ≤ most | None ↦ ⊤ ] }
+{
+    if size >= most as usize {
+        return None;
+    }
+    let left = most - size as u32;
+    Some(if wanted < left { wanted } else { left })
+}
+
+/// The characters of the texts that end an answer.
+#[total]
+pub fn chars_of(texts: Vec<Vec<u8>>) -> Vec<Vec<char>>
+    ensures { result ≡ chars_of texts }
+{
+    let mut out = Vec::new();
+    for text in texts {
+        out.push(characters(&text));
+    }
+    out
+}
+
+/// The prompt that the messages of a request make, or what is wrong with them.
+#[total]
+fn write(root: &Json, sees: bool, effort: u32) -> Result<Written, Vec<u8>>
+    ensures { result ≡ specs.write root.now sees effort }
+{
+    let talk = talk_of(sees, root)?;
+    let messages = messages_of(talk.messages);
+    match encode(&messages, effort > 0, effort) {
+        Ok(parts) => Ok(Written { parts, pictures: talk.pictures, shown: talk.shown }),
+        Err(wrong) => Err(wrong_said(wrong, &messages)),
+    }
+}
+
+/// What a request to `/v1/chat/completions` wants: `serve_parsed_openai_chat_live` up to the prompt's tokens.
+///
+/// `params` are those that `open_params` gives.
+#[total]
+pub fn chat(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
+    ensures { (params : Result Params Fault) × IsOpen root.now params × (result ≡ chat_draft root.now sees params) }
+{
+    let params = open_params(root);
+    let stops = open(open_stops(root))?;
+    let options = open(options_of(root))?;
+    let params = open(params)?;
+    let written = match write(root, sees, params.effort) {
+        Ok(written) => written,
+        Err(message) => return Err(open_wrong(&message)),
+    };
+    let Written { parts, pictures, shown } = written;
+    let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
+    let aim = Some(Aim { params, options, streams, tools, stops });
+    Ok(Draft { kind: Kind::Chat, parts, pictures, shown, aim })
+}
+
+/// What a request to `/v1/messages` wants: `serve_parsed_anthropic_messages_live` up to the prompt's tokens.
+#[total]
+pub fn message(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
+    ensures { (params : Result Params Fault) × IsOther root.now params × (result ≡ message_draft root.now sees params) }
+{
+    let params = other_params(root);
+    let stops = other(other_stops(root))?;
+    if let Some(fault) = other_options(root) {
+        return other(Err(fault));
+    }
+    let params = other(params)?;
+    let written = match write(root, sees, params.effort) {
+        Ok(written) => written,
+        Err(message) => return Err(other_wrong(&message)),
+    };
+    let Written { parts, pictures, shown } = written;
+    let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
+    let aim = Some(Aim { params, options: Options { salt: None, ignore_eos: false }, streams, tools, stops });
+    Ok(Draft { kind: Kind::Message, parts, pictures, shown, aim })
+}
+
+/// What a request to `/v1/messages/count_tokens` wants: `handle_parsed_anthropic_count_tokens` up to the prompt's
+/// tokens.
+#[total]
+pub fn count(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
+    ensures { (effort : ℕ) × Thinks root.now effort × (result ≡ count_draft root.now sees effort) }
+{
+    match write(root, sees, effort_in(root)) {
+        Ok(Written { parts, pictures, shown }) => Ok(Draft { kind: Kind::Message, parts, pictures, shown, aim: None }),
+        Err(message) => Err(other_wrong(&message)),
+    }
+}
+
+/// What is wrong with a conversation, as its interface says it.
+#[total]
+fn wrong_in(kind: Kind, message: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.wrong_in kind message.now }
+{
+    match kind {
+        Kind::Message => other_wrong(message),
+        _ => open_wrong(message),
+    }
+}
+
+/// The answer when a prompt leaves no room for a token.
+#[total]
+fn full(kind: Kind) -> Vec<u8>
+    ensures { result ≡ specs.full kind }
+{
+    match kind {
+        Kind::Chat => refusal(b"messages", b"No context left for completion", b"context_length_exceeded"),
+        Kind::Message => other_wrong(b"prompt exceeds max_model_len"),
+        Kind::Text => refusal(b"prompt", b"No context left for completion", b"context_length_exceeded"),
+    }
+}
+
+/// `{"input_tokens":COUNT}`
+#[total]
+fn count_said(count: usize) -> Vec<u8>
+    ensures { result ≡ count_said count }
+{
+    let mut body = Vec::new();
+    body.extend_from_copies(b"{\"input_tokens\":");
+    push_number(&mut body, count as u64);
+    body.push(b'}');
+    fine(&body)
+}
+
+/// The option that a request with pictures can't have.
+#[total]
+fn unfit(options: &Options, pictures: usize) -> Option<&'static [u8]>
+    ensures { elim result [ Some name ↦ Some name.now | None ↦ None ] ≡ specs.unfit options.now pictures }
+{
+    if pictures == 0 {
+        return None;
+    }
+    if options.salt.is_some() {
+        return Some(b"cache_salt");
+    }
+    if options.ignore_eos { Some(b"ignore_eos") } else { None }
+}
+
+/// The request for the engine, if the prompt leaves room for an answer. `most` is what the engine has room for.
+#[total]
+pub fn ask_for(kind: Kind, prompt: Vec<u32>, starts: Vec<usize>, aim: Aim, reads: Reads, most: u32) -> Task
+    ensures { result ≡ specs.ask_for kind prompt starts aim reads most }
+    ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
+{
+    let Aim { params, options, streams, tools, stops } = aim;
+    let Reads { thinks, usage, echo, decoder } = reads;
+    let Some(count) = room(most, prompt.len(), params.max_tokens) else {
+        return Task::Say(full(kind));
+    };
+    let wish = Wish { kind, streams, thinks, tools, stops, usage, echo, decoder };
+    Task::Go(Asking { prompt, starts, most: count, params, options, wish })
+}
+
+impl Draft {
+    /// The request for the engine. `sizes` says how many tokens each picture needs, in the order of `shown`.
+    #[total]
+    pub fn settle(self, vocabulary: &Vocabulary, sizes: &[u32], most: u32) -> Task
+        ensures { result ≡ settled vocabulary.now self sizes.now most }
+        ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
+    {
+        let Draft { kind, parts, aim, .. } = self;
+        let WithImages { tokens, starts } = match vocabulary.encode_with_images(&parts, sizes) {
+            Ok(made) => made,
+            Err(misfit) => return Task::Say(wrong_in(kind, &misfit_said(misfit, sizes.len()))),
+        };
+        let Some(aim) = aim else {
+            return Task::Say(count_said(tokens.len()));
+        };
+        if let Some(name) = unfit(&aim.options, sizes.len()) {
+            let message = b"cache_salt and ignore_eos are not supported on multimodal requests";
+            return Task::Say(refusal(name, message, b"invalid_parameter"));
+        }
+        let reads = Reads { thinks: opens_thinking(&parts), usage: false, echo: Vec::new(), decoder: Decoder::new() };
+        ask_for(kind, tokens, starts, aim, reads, most)
+    }
+}

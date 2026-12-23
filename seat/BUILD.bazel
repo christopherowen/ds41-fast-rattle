@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# One connection, from its first byte to its last.
+rattle_library(
+    name = "seat",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//http",
+        "//intake",
+        "//job",
+        "//json",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

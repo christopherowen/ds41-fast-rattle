@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.job.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs.Hearing use told-few
+from Rattle.answers.types use Head, seen-Seen as Seen
+from Rattle.calls.types use Reader
+from Rattle.job.crate.proofs.Right use frames-more, read-few, stream-right, whole-right
+from Rattle.job.specs use client, job_for
+from Rattle.job.types use Job, Way, Wish, text-Text as Text
+from RattleGenerated.Prelude use Option, Some
+from std.List use append_assoc
+from std.Path use subst, ◌≡◌
+
+-- What `new` makes is what `job_for` says.
+abbrev made-of : Head → Wish → ℕ → Text → Option Reader → Seen → Way → Job
+made-of head wish prompt text reader seen way = record {
+  head = head; kind = wish.kind; text = text; reader = reader; seen = seen; way = way; echo = wish.echo;
+  prompt = prompt; cached = 0; size = 0;
+}
+
+pub impl-Job-new-returns-clause-whole : goal.impl-Job-new-returns-clause-whole-goal
+impl-Job-new-returns-clause-whole it vocabulary cached steps last code out whole is =
+    let result = made-of it.args.head it.args.wish it.args.prompt it.new-text.result it.match-kind.reader
+          it.new-2.result it.if-streams.way
+    in
+    let made : result ≡ job_for it.args.head it.args.wish it.args.prompt = grind in
+    whole-right vocabulary it.args.head it.args.wish it.args.prompt cached steps last code out whole
+      (subst (λ job. client vocabulary (record job { cached = cached }) steps last code ≡ Some out) made is)
+
+pub impl-Job-new-returns-clause-streamed : goal.impl-Job-new-returns-clause-streamed-goal
+impl-Job-new-returns-clause-streamed it vocabulary cached steps last code out streams is =
+    let result = made-of it.args.head it.args.wish it.args.prompt it.new-text.result it.match-kind.reader
+          it.new-2.result it.if-streams.way
+    in
+    let made : result ≡ job_for it.args.head it.args.wish it.args.prompt = grind in
+    stream-right vocabulary it.args.head it.args.wish it.args.prompt cached steps last code out streams
+      (subst (λ job. client vocabulary (record job { cached = cached }) steps last code ≡ Some out) made is)
+
+pub text-impl-Text-take-step-requires : goal.text-impl-Text-take-step-requires-goal
+text-impl-Text-take-step-requires it =
+    grind (read-few it.args.vocabulary.now it.args.self.old.decoder.started it.args.tokens.now it.args.done)
+
+pub text-impl-Text-take-returns-clause-used : goal.text-impl-Text-take-returns-clause-used-goal
+text-impl-Text-take-returns-clause-used it =
+    grind (read-few it.args.vocabulary.now it.args.self.old.decoder.started it.args.tokens.now it.args.done)
+
+pub shape-impl-Voice-push_all-loop-delta-preserved : goal.shape-impl-Voice-push_all-loop-delta-preserved-goal
+shape-impl-Voice-push_all-loop-delta-preserved it = grind (frames-more, append_assoc)
+
+pub shape-impl-Voice-finish-returns : goal.shape-impl-Voice-finish-returns-goal
+shape-impl-Voice-finish-returns it = grind (frames-more, append_assoc)
+
+pub impl-Job-tell-invariant_of-self : goal.impl-Job-tell-invariant_of-self-goal
+impl-Job-tell-invariant_of-self it = grind (told-few)
