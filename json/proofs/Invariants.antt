@@ -1,0 +1,72 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.json.crate.given as given
+use Rattle.json.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.types use Entries, Items
+from RattleGenerated.Prelude use Ok
+from native.List use drop, length
+from RattleOwnership.References use RefValue
+from std.List use List, []
+from std.Path use ◌≡◌
+
+abbrev pub Json-impl-Drop-drop-size {𝓁} : given.Json-impl-Drop-drop-size-type {𝓁}
+Json-impl-Drop-drop-size = specs.size
+abbrev pub Entry-impl-Drop-drop-size {𝓁} : given.Entry-impl-Drop-drop-size-type {𝓁}
+Entry-impl-Drop-drop-size = specs.size_entry
+
+abbrev pub number-digits {𝓁} : given.number-digits-given {𝓁, _}
+number-digits = record {
+  loop-after = λ now. (now.at < now.after) × (now.after ≤ length now.text.now)
+      × (specs.some_digits (drop now.at now.text.now) ≡ Ok (specs.drop_digits (drop now.after now.text.now)));
+  loop-after-measure = λ now. length now.text - now.after;
+}
+
+abbrev pub string-read_string {𝓁} : given.string-read_string-given {𝓁, _}
+string-read_string = record {
+  loop-now = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.string (length (drop now.now now.text.now)) now.found (drop now.now now.text.now)
+        ≡ specs.string (length (drop now.at now.text.now)) [] (drop now.at now.text.now));
+  loop-now-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub read-skip_blanks {𝓁} : given.read-skip_blanks-given {𝓁, _}
+read-skip_blanks = record {
+  loop-now = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.skip (drop now.now now.text.now) ≡ specs.skip (drop now.at now.text.now));
+  loop-now-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub read-read_literal {𝓁} : given.read-read_literal-given {𝓁, _}
+read-read_literal = record {
+  loop-same = λ now. (now.same ≤ length now.word.now) × (now.at + length now.word.now ≤ length now.text.now)
+      × (specs.starts (drop now.same now.word.now) (drop (now.at + now.same) now.text.now) ≡ specs.starts now.word.now (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.word - now.same;
+}
+
+abbrev pub read-read_value-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_value-size _ _ levels = 4 * levels
+abbrev pub read-read_begun-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_begun-size _ _ levels = 4 * levels + 3
+abbrev pub read-read_member-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_member-size _ _ levels = 4 * levels + 1
+abbrev pub read-read_array-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_array-size _ _ levels = 4 * levels + 1
+abbrev pub read-read_object-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_object-size _ _ levels = 4 * levels + 2
+
+abbrev pub read-read_array {𝓁} : given.read-read_array-given {𝓁, _}
+read-read_array = record {
+  items = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.many (specs.value now.levels) 93 Items (suc (length (drop now.now now.text.now))) now.items (drop now.now now.text.now)
+        ≡ specs.list (specs.value now.levels) 93 Items (drop now.at now.text.now));
+  items-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub read-read_object {𝓁} : given.read-read_object-given {𝓁, _}
+read-read_object = record {
+  entries = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.many (specs.member (specs.value now.levels)) 125 Entries (suc (length (drop now.now now.text.now))) now.entries (drop now.now now.text.now)
+        ≡ specs.list (specs.member (specs.value now.levels)) 125 Entries (drop now.at now.text.now));
+  entries-measure = λ now. length now.text - now.now;
+}

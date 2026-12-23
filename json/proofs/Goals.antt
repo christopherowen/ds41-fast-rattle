@@ -1,0 +1,72 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.json.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from Rattle.json.crate.proofs.Shorter use literal-said, many-on, member-shorter, number-said, short-is-other, string-on-escape, string-on-plain, value-shorter
+from Rattle.json.specs use ended, member, skip, starts, value
+from Rattle.json.types use Entries, Items, Json, Trailing
+from RattleGenerated.Prelude use Err, Ok, inl, inr
+from native.List use drop, drop-take, drop_of_length-le, length, length-drop, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌, ap, refl, sym, ◌∙◌
+
+not-text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
+not-text bytes isnt = go (is_utf8 bytes) refl
+  where
+    go : (says : Bool) → is_utf8 bytes ≡ says → says ≡ false
+    go true is = absurd (isnt (test_out bytes is))
+    go false _ = refl
+
+pub string-is_text-returns : goal.string-is_text-returns-goal
+string-is_text-returns it = elim it.match-from_utf8.branch [
+  | inl way ↦ grind (test_in, way)
+  | inr way ↦ grind (not-text, way)
+]
+
+pub read-read_literal-returns-then-len-len : goal.read-read_literal-returns-then-len-len-goal
+read-read_literal-returns-then-len-len it =
+    let other = short-is-other it.args.word.now (drop it.args.at it.args.text.now)
+      (omega only (length-drop it.args.at it.args.text.now, it.len.ensures.value, it.len-2.ensures.value, it.if-len-len.is, it.requires)) in
+    grind only (other)
+
+pub read-read_literal-returns : goal.read-read_literal-returns-goal
+read-read_literal-returns it = 
+    let end : it.loop-same.same ≡ length it.args.word.now
+          = omega only (it.loop-same.invariant.0, it.loop-same-test.is, it.len-3.ensures.value) in
+    let same : starts it.args.word.now (drop it.args.at it.args.text.now) ≡ true
+          = sym it.loop-same.invariant.2
+            ∙ ap (λ rest. starts rest (drop (it.args.at + it.loop-same.same) it.args.text.now))
+                (drop_of_length-le it.args.word.now (omega only (end))) in
+    grind (literal-said it.args.word.now it.args.means it.args.text.now it.args.at same)
+
+pub string-read_string-loop-now-preserved : goal.string-read_string-loop-now-preserved-goal
+string-read_string-loop-now-preserved it = elim it.if-c-eq92.branch [
+  | inl way ↦ grind (string-on-escape it.args.text.now it.loop-now.now it.loop-now.found)
+  | inr way ↦ grind (string-on-plain it.args.text.now it.loop-now.now it.loop-now.found it.element-text.value)
+]
+
+pub read-read_number-returns : goal.read-read_number-returns-goal
+read-read_number-returns it = grind (number-said it.args.text.now it.args.at it.in_ok-after.field-0,
+    drop-take it.args.at it.in_ok-after.field-0 it.args.text.now)
+
+pub read-read_array-items-preserved : goal.read-read_array-items-preserved-goal
+read-read_array-items-preserved it =
+    grind (many-on (value it.args.levels) (value-shorter it.args.levels) 93 Items it.args.text.now it.items.now it.items.items
+      it.in_ok-item.field-0.0 it.in_ok-item.field-0.1 it.skip_blanks-now-2.result)
+
+pub read-read_object-entries-preserved : goal.read-read_object-entries-preserved-goal
+read-read_object-entries-preserved it =
+    grind (many-on (member (value it.args.levels)) (member-shorter (value it.args.levels) (value-shorter it.args.levels)) 125 Entries
+      it.args.text.now it.entries.now it.entries.entries it.in_ok-entry.field-0.0 it.in_ok-entry.field-0.1 it.skip_blanks-now-2.result)
+
+pub read-parse_json-returns-then-skip_blanks-len : goal.read-parse_json-returns-then-skip_blanks-len-goal
+read-parse_json-returns-then-skip_blanks-len it =
+    grind (more-left (skip (drop it.in_ok-value.field-0.1 it.args.text.now)), length-drop it.skip_blanks.result it.args.text.now)
+  where
+    more-left : (rest : List ℕ) → 0 < length rest → (found : Json) → ended rest found ≡ Err Trailing
+    more-left [] never _ = absurd (omega only never)
+    more-left (_ ∷ _) _ _ = refl

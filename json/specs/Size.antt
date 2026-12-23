@@ -1,0 +1,19 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.json.types use Arr, Bool, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num, Obj, Str, make
+
+abbrev mutual
+  pub size : Json → ℕ
+  size (Arr items) = suc (size_items items)
+  size (Obj entries) = suc (size_entries entries)
+  size _ = 1
+
+  pub size_items : Json-list → ℕ
+  size_items Json-list-nil = 0
+  size_items (Json-list-cons first rest) = suc (size first + size_items rest)
+
+  pub size_entry : Entry → ℕ
+  size_entry (make _ value) = suc (size value)
+
+  pub size_entries : Entry-list → ℕ
+  size_entries Entry-list-nil = 0
+  size_entries (Entry-list-cons first rest) = suc (size_entry first + size_entries rest)

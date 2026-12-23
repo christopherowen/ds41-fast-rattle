@@ -1,0 +1,324 @@
+-- What is left after something was found is shorter. So the fuel of `string` and `many` is always enough.
+from RattleGenerated.Prelude use ThisTarget
+mod Shorter where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use
+    Answer, after_exponent, after_fraction, after_number, after_whole, and_then, array, begun, char_after, colon, drop_digits, drop_one,
+    is_digit, is_sign, list, literal, low_after, many, member, number, object, quad, quoted, skip, some_digits, starts, string, then_after,
+    unit_after, value
+from Rattle.json.types use Bool as Truth, Entries, Entry, Items, Json, Literal, Null, Num, Str, Wrong
+from RattleGenerated.Prelude use Bool, Err, Ok, Result, Some, cond, false, inl, inr, true, ◌⊎◌
+from native.Bool use eqb
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop, drop-drop, get_elem?, length, length-drop, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub and_then-ok : {A B : Type 0} (answer : Answer A) (next : A → List ℕ → Answer B) {done : B × List ℕ} → and_then answer next ≡ Ok done
+    → (first : A × List ℕ) × (answer ≡ Ok first) × (next first.0 first.1 ≡ Ok done)
+and_then-ok (Ok first) _ is = (first, refl, is)
+and_then-ok (Err _) _ is = absurd (grind only is)
+
+-- ---- Strings
+
+quad-shorter : (text : List ℕ) {done : ℕ × List ℕ} → quad text ≡ Ok done → length done.1 ≤ length text
+quad-shorter [] is = absurd (grind only is)
+quad-shorter (_ ∷ []) is = absurd (grind only is)
+quad-shorter (_ ∷ _ ∷ []) is = absurd (grind only is)
+quad-shorter (_ ∷ _ ∷ _ ∷ []) is = absurd (grind only is)
+quad-shorter (_ ∷ _ ∷ _ ∷ _ ∷ rest) is = grind only is
+
+low-shorter : (high : ℕ) (text : List ℕ) {done : ℕ × List ℕ} → low_after high text ≡ Ok done → length done.1 ≤ length text
+low-shorter _ [] is = absurd (grind only is)
+low-shorter _ (_ ∷ []) is = absurd (grind only is)
+low-shorter high (a ∷ b ∷ rest) is = grind (quad-shorter rest)
+
+unit-shorter : (text : List ℕ) {done : ℕ × List ℕ} → unit_after text ≡ Ok done → length done.1 ≤ length text
+unit-shorter text is =
+    let first = and_then-ok (quad text) _ is in
+    grind (quad-shorter text first.1, low-shorter first.0.0 first.0.1)
+
+pub char-shorter : (text : List ℕ) {done : ℕ × List ℕ} → char_after text ≡ Ok done → length done.1 ≤ length text
+char-shorter [] is = absurd (grind only is)
+char-shorter (c ∷ rest) is = grind (unit-shorter rest)
+
+pub string-shorter : (fuel : ℕ) (found text : List ℕ) {done : List ℕ × List ℕ} → string fuel found text ≡ Ok done
+    → length done.1 ≤ length text
+string-shorter zero _ _ is = absurd (grind only is)
+string-shorter (suc _) _ [] is = absurd (grind only is)
+string-shorter (suc fuel) found (c ∷ rest) {done = done} is =
+    by-escape fuel found c rest done (char_after rest) refl
+      (λ more after. string-shorter fuel more after {done = done}) is
+  where
+    by-escape : (fuel : ℕ) (found : List ℕ) (c : ℕ) (rest : List ℕ) (done : List ℕ × List ℕ) (escape : Answer ℕ) → char_after rest ≡ escape
+        → ((more after : List ℕ) → string fuel more after ≡ Ok done → length done.1 ≤ length after)
+        → string (suc fuel) found (c ∷ rest) ≡ Ok done → length done.1 ≤ length (c ∷ rest)
+    by-escape fuel found c rest done (Ok (means, after)) here later is =
+        grind (char-shorter rest here, later (found ++ encode means) after, later (found ++ [ c ]) rest)
+    by-escape fuel found c rest done (Err _) here later is = grind (later (found ++ [ c ]) rest)
+
+enough-by-escape : (one other : ℕ) (found : List ℕ) (c : ℕ) (rest : List ℕ) (escape : Answer ℕ) → char_after rest ≡ escape
+    → ((more after : List ℕ) → length after ≤ length rest → string one more after ≡ string other more after)
+    → string (suc one) found (c ∷ rest) ≡ string (suc other) found (c ∷ rest)
+enough-by-escape one other found c rest (Ok (means, after)) here later =
+    grind (later (found ++ encode means) after (char-shorter rest here), later (found ++ [ c ]) rest (omega only))
+enough-by-escape one other found c rest (Err _) here later = grind (later (found ++ [ c ]) rest (omega only))
+
+pub string-enough : (one other : ℕ) (found text : List ℕ) → length text ≤ one → length text ≤ other
+    → string one found text ≡ string other found text
+string-enough zero zero _ _ _ _ = refl
+string-enough zero (suc _) _ [] _ _ = refl
+string-enough zero (suc _) _ (_ ∷ _) never _ = absurd (omega only never)
+string-enough (suc _) zero _ [] _ _ = refl
+string-enough (suc _) zero _ (_ ∷ _) _ never = absurd (omega only never)
+string-enough (suc _) (suc _) _ [] _ _ = refl
+string-enough (suc one) (suc other) found (c ∷ rest) fits also =
+    enough-by-escape one other found c rest (char_after rest) refl
+      λ more after shorter. string-enough one other more after (omega only (shorter, fits)) (omega only (shorter, also))
+
+-- ---- Values
+
+pub skip-shorter : (text : List ℕ) → length (skip text) ≤ length text
+skip-shorter [] = omega only
+skip-shorter (c ∷ rest) = grind (skip-shorter rest)
+
+digits-shorter : (text : List ℕ) → length (drop_digits text) ≤ length text
+digits-shorter [] = omega only
+digits-shorter (c ∷ rest) = grind (digits-shorter rest)
+
+some-shorter : (text : List ℕ) {rest : List ℕ} → some_digits text ≡ Ok rest → length rest < length text
+some-shorter [] is = absurd (grind only is)
+some-shorter (c ∷ after) is = grind (digits-shorter after)
+
+one-shorter : (is : ℕ → Bool) (text : List ℕ) → length (drop_one is text) ≤ length text
+one-shorter _ [] = omega only
+one-shorter is (c ∷ rest) = grind
+
+whole-shorter : (text : List ℕ) {rest : List ℕ} → after_whole text ≡ Ok rest → length rest < length text
+whole-shorter [] is = absurd (grind only is)
+whole-shorter (c ∷ after) is = grind (some-shorter (c ∷ after))
+
+fraction-shorter : (text : List ℕ) {rest : List ℕ} → after_fraction text ≡ Ok rest → length rest ≤ length text
+fraction-shorter [] is = grind only is
+fraction-shorter (c ∷ after) is = grind (some-shorter after)
+
+exponent-shorter : (text : List ℕ) {rest : List ℕ} → after_exponent text ≡ Ok rest → length rest ≤ length text
+exponent-shorter [] is = grind only is
+exponent-shorter (c ∷ after) is = grind (some-shorter (drop_one is_sign after), one-shorter is_sign after)
+
+pub then-ok : (first : Result (List ℕ) Wrong) (next : List ℕ → Result (List ℕ) Wrong) {rest : List ℕ} → then_after first next ≡ Ok rest
+    → (middle : List ℕ) × (first ≡ Ok middle) × (next middle ≡ Ok rest)
+then-ok (Ok middle) _ is = (middle, refl, is)
+then-ok (Err _) _ is = absurd (grind only is)
+
+pub number-end-shorter : (text : List ℕ) {rest : List ℕ} → after_number text ≡ Ok rest → length rest < length text
+number-end-shorter text is =
+    let unsigned = drop_one (λ c. eqb c 45) text in
+    let last = then-ok (then_after (after_whole unsigned) after_fraction) after_exponent is in
+    let middle = then-ok (after_whole unsigned) after_fraction last.1 in
+    omega only (one-shorter (λ c. eqb c 45) text, whole-shorter unsigned middle.1, fraction-shorter middle.0 middle.2,
+      exponent-shorter last.0 last.2)
+
+abbrev pub Shortens : {A : Type 0} (one : List ℕ → Answer A) → Type 0
+Shortens {A} one = (text : List ℕ) (done : A × List ℕ) → one text ≡ Ok done → length done.1 < length text
+
+pub number-shorter : Shortens number
+number-shorter text done is = go (after_number text) refl is
+  where
+    go : (end : Result (List ℕ) Wrong) → after_number text ≡ end → number text ≡ Ok done → length done.1 < length text
+    go (Ok rest) here is = grind (number-end-shorter text here)
+    go (Err _) here is = absurd (grind only (here, is))
+
+pub short-is-other : (word text : List ℕ) → length text < length word → starts word text ≡ false
+short-is-other [] _ never = absurd (omega only never)
+short-is-other (_ ∷ _) [] _ = refl
+short-is-other (one ∷ word) (c ∷ text) less = grind (short-is-other word text (omega only less))
+
+literal-shorter : (word : List ℕ) (means : Json) → 0 < length word → Shortens (literal word means)
+literal-shorter word means some text done is = elim (short-or-long (length text) (length word)) [
+  | inl less ↦ absurd (grind only (short-is-other word text less, is))
+  | inr long ↦ grind (length-drop (length word) text)
+]
+  where
+    short-or-long : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    short-or-long a b = omega
+
+mod _ {A : Type 0} (one : List ℕ → Answer A) (shorter : Shortens one) (close : ℕ) (wrong : Wrong) where
+  -- What `many` does after an item.
+  abbrev after-item : (fuel : ℕ) (found : List A) → List ℕ → Answer (List A)
+  after-item _ _ [] = Err wrong
+  after-item fuel found (c ∷ rest) = cond (eqb c close) (Ok (found, rest)) (cond (eqb c 44) (many one close wrong fuel found rest) (Err wrong))
+
+  many-once : (fuel : ℕ) (found : List A) (text : List ℕ)
+      → many one close wrong (suc fuel) found text ≡ and_then (one text) λ item rest. after-item fuel (found ++ [ item ]) (skip rest)
+  many-once fuel found text = go (one text)
+    where
+      by-rest : (item : A) (rest : List ℕ) → elim rest [
+          | [] ↦ Err wrong
+          | c ∷ rest ↦ cond (eqb c close) (Ok (found ++ [ item ], rest))
+              (cond (eqb c 44) (many one close wrong fuel (found ++ [ item ]) rest) (Err wrong))
+        ] ≡ after-item fuel (found ++ [ item ]) rest
+      by-rest _ [] = refl
+      by-rest _ (_ ∷ _) = refl
+      go : (first : Answer A) → and_then first (λ item rest. elim (skip rest) [
+          | [] ↦ Err wrong
+          | c ∷ rest ↦ cond (eqb c close) (Ok (found ++ [ item ], rest))
+              (cond (eqb c 44) (many one close wrong fuel (found ++ [ item ]) rest) (Err wrong))
+        ]) ≡ and_then first λ item rest. after-item fuel (found ++ [ item ]) (skip rest)
+      go (Ok (item, rest)) = by-rest item (skip rest)
+      go (Err _) = refl
+
+  after-same : (a b : ℕ) (found : List A) (text : List ℕ)
+      → ((rest : List ℕ) → length rest < length text → many one close wrong a found rest ≡ many one close wrong b found rest)
+      → after-item a found text ≡ after-item b found text
+  after-same _ _ _ [] _ = refl
+  after-same a b found (c ∷ rest) same = ap (λ later. cond (eqb c close) (Ok (found, rest)) (cond (eqb c 44) later (Err wrong))) (same rest (omega only))
+
+  pub many-enough : (a b : ℕ) (found : List A) (text : List ℕ) → length text < a → length text < b
+      → many one close wrong a found text ≡ many one close wrong b found text
+  many-enough zero _ _ _ never _ = absurd (omega only never)
+  many-enough (suc _) zero _ _ _ never = absurd (omega only never)
+  many-enough (suc a) (suc b) found text fits also =
+      many-once a found text ∙ by-first a b found text (one text) refl
+        (λ more rest less. many-enough a b more rest (omega only (less, fits)) (omega only (less, also))) ∙ sym (many-once b found text)
+    where
+      by-first : (a b : ℕ) (found : List A) (text : List ℕ) (first : Answer A) → one text ≡ first
+          → ((more : List A) (rest : List ℕ) → length rest < length text → many one close wrong a more rest ≡ many one close wrong b more rest)
+          → and_then first (λ item rest. after-item a (found ++ [ item ]) (skip rest))
+            ≡ and_then first (λ item rest. after-item b (found ++ [ item ]) (skip rest))
+      by-first a b found text (Ok (item, rest)) is later = after-same a b (found ++ [ item ]) (skip rest)
+          λ less-text less. later (found ++ [ item ]) less-text (omega only (less, skip-shorter rest, shorter text (item, rest) is))
+      by-first _ _ _ _ (Err _) _ _ = refl
+
+  many-shorter : (fuel : ℕ) (found : List A) → Shortens (many one close wrong fuel found)
+  many-shorter zero _ _ _ is = absurd (grind only is)
+  many-shorter (suc fuel) found text done is =
+      let first = and_then-ok (one text) _ (sym (many-once fuel found text) ∙ is) in
+      by-rest fuel (found ++ [ first.0.0 ]) text (skip first.0.1) done (many-shorter fuel (found ++ [ first.0.0 ]))
+        (omega only (skip-shorter first.0.1, shorter text first.0 first.1)) first.2
+    where
+      by-rest : (fuel : ℕ) (found : List A) (text rest : List ℕ) (done : List A × List ℕ) → Shortens (many one close wrong fuel found)
+          → length rest < length text → after-item fuel found rest ≡ Ok done → length done.1 < length text
+      by-rest _ _ _ [] _ _ _ is = absurd (grind only is)
+      by-rest fuel found text (c ∷ rest) done later less is = grind (later rest done)
+
+  pub list-shorter : (text : List ℕ) (done : List A × List ℕ) → list one close wrong text ≡ Ok done → length done.1 ≤ length text
+  list-shorter text done is = go (skip text) (skip-shorter text) is
+    where
+      go : (after : List ℕ) → length after ≤ length text → elim after [
+          | [] ↦ many one close wrong 1 [] []
+          | c ∷ rest ↦ cond (eqb c close) (Ok ([], rest)) (many one close wrong (suc (length (c ∷ rest))) [] (c ∷ rest))
+        ] ≡ Ok done → length done.1 ≤ length text
+      go [] _ is = absurd (omega only (many-shorter 1 [] [] done is))
+      go (c ∷ rest) less is = grind (many-shorter (suc (length (c ∷ rest))) [] (c ∷ rest) done)
+
+string-all : (text : List ℕ) (done : List ℕ × List ℕ) → string (length text) [] text ≡ Ok done → length done.1 ≤ length text
+string-all text _ is = string-shorter (length text) [] text is
+
+quoted-shorter : Shortens quoted
+quoted-shorter [] _ is = absurd (grind only is)
+quoted-shorter (c ∷ rest) done is = grind (string-all rest done)
+
+mod _ (inner : List ℕ → Answer Json) (shorter : Shortens inner) where
+  colon-shorter : Shortens (colon inner)
+  colon-shorter [] _ is = absurd (grind only is)
+  colon-shorter (c ∷ rest) done is = grind only is
+
+  pub member-shorter : Shortens (member inner)
+  member-shorter text done is =
+      let key = and_then-ok (quoted (skip text)) _ is in
+      let sign = and_then-ok (colon inner (skip key.0.1)) _ key.2 in
+      let value = and_then-ok (inner sign.0.1) _ sign.2 in
+      let whole : value.0.1 ≡ done.1 = grind only value.2 in
+      let less : length value.0.1 < length text = omega only (skip-shorter text, quoted-shorter (skip text) key.0 key.1, skip-shorter key.0.1,
+        colon-shorter (skip key.0.1) sign.0 sign.1, shorter sign.0.1 value.0 value.1) in
+      grind only (whole, less)
+
+  array-shorter : (text : List ℕ) (done : Json × List ℕ) → array inner text ≡ Ok done → length done.1 ≤ length text
+  array-shorter text done is =
+      let items = and_then-ok (list inner 93 Items text) _ is in
+      let whole : items.0.1 ≡ done.1 = grind only items.2 in
+      grind only (whole, list-shorter inner shorter 93 Items text items.0 items.1)
+
+  object-shorter : (text : List ℕ) (done : Json × List ℕ) → object inner text ≡ Ok done → length done.1 ≤ length text
+  object-shorter text done is =
+      let entries = and_then-ok (list (member inner) 125 Entries text) _ is in
+      let whole : entries.0.1 ≡ done.1 = grind only entries.2 in
+      grind only (whole, list-shorter (member inner) member-shorter 125 Entries text entries.0 entries.1)
+
+  begun-shorter : Shortens (begun inner)
+  begun-shorter [] _ is = absurd (grind only is)
+  begun-shorter (c ∷ rest) done is = grind (text-shorter, object-shorter rest done, array-shorter rest done,
+      literal-shorter [ 116, 114, 117, 101 ] (Truth true) (omega only) (c ∷ rest) done,
+      literal-shorter [ 102, 97, 108, 115, 101 ] (Truth false) (omega only) (c ∷ rest) done,
+      literal-shorter [ 110, 117, 108, 108 ] Null (omega only) (c ∷ rest) done, number-shorter (c ∷ rest) done)
+    where
+      text-shorter : (and_then (string (length rest) [] rest) λ found rest. Ok (Str found, rest)) ≡ Ok done → length done.1 < length (c ∷ rest)
+      text-shorter is =
+          let first = and_then-ok (string (length rest) [] rest) _ is in
+          let whole : first.0.1 ≡ done.1 = grind only first.2 in
+          grind only (whole, string-all rest first.0 first.1)
+
+pub value-shorter : (levels : ℕ) → Shortens (value levels)
+value-shorter zero _ _ is = absurd (grind only is)
+value-shorter (suc levels) text done is =
+    omega only (skip-shorter text, begun-shorter (value levels) (value-shorter levels) (skip text) done is)
+
+-- ---- One step of each loop, at a place in the whole text
+
+front : (text : List ℕ) (at : ℕ) {c : ℕ} → get_elem? text at ≡ Some c → drop at text ≡ c ∷ drop (at + 1) text
+front text at found = drop_next text at found
+
+pub literal-said : (word : List ℕ) (means : Json) (text : List ℕ) (at : ℕ) → starts word (drop at text) ≡ true
+    → literal word means (drop at text) ≡ Ok (means, drop (at + length word) text)
+literal-said word means text at is =
+    ap (λ says. cond says (Ok (means, drop (length word) (drop at text))) (Err Literal)) is
+    ∙ ap (λ rest. Ok (means, rest)) (drop-drop (length word) at text)
+
+string-escape : (fuel : ℕ) (found : List ℕ) (rest : List ℕ) (means : ℕ) (after : List ℕ) → char_after rest ≡ Ok (means, after)
+    → string (suc fuel) found (92 ∷ rest) ≡ string fuel (found ++ encode means) after
+string-escape fuel found rest means after is = ap (λ escape. and_then escape λ means rest. string fuel (found ++ encode means) rest) is
+
+pub string-on-escape : (text : List ℕ) (at : ℕ) (found : List ℕ) → get_elem? text at ≡ Some 92
+    → (means after : ℕ) → char_after (drop (at + 1) text) ≡ Ok (means, drop after text)
+    → string (length (drop at text)) found (drop at text) ≡ string (length (drop after text)) (found ++ encode means) (drop after text)
+string-on-escape text at found here means after is =
+    ap (λ all. string (length all) found all) (front text at here)
+    ∙ string-escape (length (drop (at + 1) text)) found (drop (at + 1) text) means (drop after text) is
+    ∙ string-enough (length (drop (at + 1) text)) (length (drop after text)) (found ++ encode means) (drop after text)
+        (char-shorter (drop (at + 1) text) is) (omega only)
+
+pub string-on-plain : (text : List ℕ) (at : ℕ) (found : List ℕ) (c : ℕ) → get_elem? text at ≡ Some c → ¬ (c ≡ 34) → ¬ (c ≡ 92) → 32 ≤ c
+    → string (length (drop at text)) found (drop at text) ≡ string (length (drop (at + 1) text)) (found ++ [ c ]) (drop (at + 1) text)
+string-on-plain text at found c here quote slash plain = ap (λ all. string (length all) found all) (front text at here) ∙ grind only (quote, slash, plain)
+
+pub number-said : (text : List ℕ) (at after : ℕ) → at ≤ length text → after ≤ length text → after_number (drop at text) ≡ Ok (drop after text)
+    → number (drop at text) ≡ Ok (Num (take (after - at) (drop at text)), drop after text)
+number-said text at after inside also is =
+    let count : length (drop at text) - length (drop after text) ≡ after - at
+          = omega only (length-drop at text, length-drop after text, inside, also, number-end-shorter (drop at text) is) in
+    let said : number (drop at text) ≡ Ok (Num (take (length (drop at text) - length (drop after text)) (drop at text)), drop after text)
+          = grind only (is) in
+    said ∙ ap (λ count. Ok (Num (take count (drop at text)), drop after text)) count
+
+mod _ {A : Type 0} (one : List ℕ → Answer A) (shorter : Shortens one) (close : ℕ) (wrong : Wrong) where
+  -- After an item and a comma the list goes on.
+  pub many-on : (text : List ℕ) (at : ℕ) (found : List A) (item : A) (after comma : ℕ) → one (drop at text) ≡ Ok (item, drop after text)
+      → drop comma text ≡ skip (drop after text) → get_elem? text comma ≡ Some 44 → ¬ (44 ≡ close)
+      → many one close wrong (suc (length (drop at text))) found (drop at text)
+        ≡ many one close wrong (suc (length (drop (comma + 1) text))) (found ++ [ item ]) (drop (comma + 1) text)
+  many-on text at found item after comma is blanks here other =
+      let rest = drop (comma + 1) text in
+      let begins : skip (drop after text) ≡ 44 ∷ rest = sym blanks ∙ front text comma here in
+      let less : length rest < length (drop at text)
+            = omega only (shorter (drop at text) (item, drop after text) is, skip-shorter (drop after text), ap length begins) in
+      many-once one shorter close wrong (length (drop at text)) found (drop at text)
+      ∙ ap (λ first. and_then first λ item rest. after-item one shorter close wrong (length (drop at text)) (found ++ [ item ]) (skip rest)) is
+      ∙ ap (λ rest. after-item one shorter close wrong (length (drop at text)) (found ++ [ item ]) rest) begins
+      ∙ on-comma (length (drop at text)) (found ++ [ item ]) rest other
+      ∙ many-enough one shorter close wrong (length (drop at text)) (suc (length rest)) (found ++ [ item ]) rest less (omega only)
+    where
+      on-comma : (fuel : ℕ) (found : List A) (rest : List ℕ) → ¬ (44 ≡ close)
+          → after-item one shorter close wrong fuel found (44 ∷ rest) ≡ many one close wrong fuel found rest
+      on-comma fuel found rest other = grind only (other)
