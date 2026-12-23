@@ -92,7 +92,7 @@ fn scale_for(most: f32) -> u32 {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_quant_mk_head_bf16_to_i8_kernel` (:121): makes int8 of the rank's rows of the Markov head, each with a

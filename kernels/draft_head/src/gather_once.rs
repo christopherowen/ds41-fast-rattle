@@ -8,7 +8,7 @@
 use crate::candidates::{Candidates, NONE, Rest, inverse};
 use crate::values::{dot, from_int8, of_bf16, times_less};
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// Values of a row of the Markov head.
 const WIDE: usize = 256;
@@ -79,14 +79,14 @@ macro_rules! sort {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `select_tiles` (:12): the keys of the 64 best logits of a tile of the vocabulary, sorted.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
-    pub fn best_of_tile(logits: &[f32], mut out: DisjointSlice<u64>, vocabulary: u32) {
+    pub fn best_of_tile(logits: &[f32], mut out: DisjointSlice<u64, Grid>, vocabulary: u32) {
         static mut KEYS: SharedArray<u64, TILE> = SharedArray::UNINIT;
         let _ = launch;
         let (tile, depth) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);

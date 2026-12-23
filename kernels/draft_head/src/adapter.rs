@@ -3,14 +3,14 @@
 
 use crate::values::of_bf16;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// Values of a hidden state, and of what the adapter makes of it.
 const HIDDEN: usize = 5120;
 const CONTEXT: usize = 16;
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `project` (:234): the tanh of a hidden state times the adapter's sixteen rows. A block takes a row of the matrix
@@ -18,7 +18,7 @@ mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
-    pub fn context_of(matrix: &[u16], hidden: &[u16], mut out: DisjointSlice<f32>) {
+    pub fn context_of(matrix: &[u16], hidden: &[u16], mut out: DisjointSlice<f32, Grid>) {
         static mut SUMS: SharedArray<f32, 8> = SharedArray::UNINIT;
         let _ = launch;
         let (column, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);

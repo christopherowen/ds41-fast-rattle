@@ -11,7 +11,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 /// The most rows of a block that a slot learns from.
 const DEPTHS: usize = 8;
@@ -142,7 +142,7 @@ fn surprise(accepted: bool, log_p: f64, log_q: f64, mass: f64, low: f32, high: f
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_hfd_reset_slot_kernel` (include/ds41_hfd_fastweights_cuda.cuh:135): zeros for a slot's weights and biases.
@@ -240,7 +240,7 @@ macro_rules! fast_weights {
                 weights.len() == $parts * biases.len(), keys.len() == $rank * slots.len(),
             ))]
             pub fn $recall(
-                weights: &[u128], biases: &[u16], slots: &[u32], keys: &[f32], mut logits: DisjointSlice<f32>,
+                weights: &[u128], biases: &[u16], slots: &[u32], keys: &[f32], mut logits: DisjointSlice<f32, Grid>,
                 vocabulary: u32, depths: u32, depth: u32, most: f32,
             ) {
                 static mut KEY: SharedArray<f32, $rank> = SharedArray::UNINIT;
@@ -302,10 +302,11 @@ macro_rules! fast_weights {
                 found.len() == slots.len(), verdicts.len() == slots.len(),
             ))]
             pub fn $learn(
-                mut weights: DisjointSlice<u128>, mut biases: DisjointSlice<u16>, slots: &[u32], target_rows: &[i32],
-                draft_rows: &[i32], target_heat: &[f64], draft_heat: &[f64], target: &[f32], draft: &[f32],
-                found: &[Found], verdicts: &[Verdict], keys: &[f32], limits: &[i32], vocabulary: u32, by_bias: f32,
-                by_weight: f32, keep_bias: f32, keep_weight: f32, most_bias: f32, most_weight: f32, low: f32, high: f32,
+                mut weights: DisjointSlice<u128, Grid>, mut biases: DisjointSlice<u16, Grid>, slots: &[u32],
+                target_rows: &[i32], draft_rows: &[i32], target_heat: &[f64], draft_heat: &[f64], target: &[f32],
+                draft: &[f32], found: &[Found], verdicts: &[Verdict], keys: &[f32], limits: &[i32], vocabulary: u32,
+                by_bias: f32, by_weight: f32, keep_bias: f32, keep_weight: f32, most_bias: f32, most_weight: f32,
+                low: f32, high: f32,
             ) {
                 static mut HEAT: SharedArray<f64, 2> = SharedArray::UNINIT;
                 static mut LOG_P: SharedArray<f64, DEPTHS> = SharedArray::UNINIT;

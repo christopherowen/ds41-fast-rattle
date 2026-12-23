@@ -12,7 +12,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32, BlockAtomicU3
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 /// The value `k` of eight, for each of 32 lanes. A lane reads the eight without a conflict of banks.
 type Lanes = [[f32; 32]; 8];
@@ -190,7 +190,7 @@ macro_rules! best {
         $name:ident, $m:literal, $warps:literal, $wide:literal, $chunks:literal, $int8:literal, $threads:literal
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -201,11 +201,11 @@ macro_rules! best {
             ))]
             pub fn $name(
                 logits: &[f32], previous: &[i32], embedding: &[Quad], head: &[u128], int8: &[u64], int8_scales: &[f32],
-                seeds: &[u64], positions: &[u64], temperatures: &[f32], base_scales: &[f32], scales: &[f32],
-                u: &[u128], h: &[f32], by: &[f32], mut scores: DisjointSlice<f64>, mut tokens: DisjointSlice<i32>,
-                mut mixed: DisjointSlice<f32>, mut added: DisjointSlice<u16>, noise: f64, base_scale: f32, scale: f32,
-                drafts: u32, depths: u32, depth: u32, stride: u32, base_depth: u32, vocabulary: u32, first_token: u32,
-                parts: u32,
+                seeds: &[u64], positions: &[u64], temperatures: &[f32], base_scales: &[f32], scales: &[f32], u: &[u128],
+                h: &[f32], by: &[f32], mut scores: DisjointSlice<f64, Grid>, mut tokens: DisjointSlice<i32, Grid>,
+                mut mixed: DisjointSlice<f32, Grid>, mut added: DisjointSlice<u16, Grid>, noise: f64, base_scale: f32,
+                scale: f32, drafts: u32, depths: u32, depth: u32, stride: u32, base_depth: u32, vocabulary: u32,
+                first_token: u32, parts: u32,
             ) {
                 static mut EMBEDDINGS: SharedArray<Lanes, { $m * $chunks }> = SharedArray::UNINIT;
                 static mut SUMS: SharedArray<[f32; $wide + 1], { $warps * $m }> = SharedArray::UNINIT;
@@ -498,7 +498,7 @@ macro_rules! several {
         $threads:literal
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -510,9 +510,9 @@ macro_rules! several {
             pub fn $name(
                 logits: &[f32], previous: &[i32], embedding: &[Quad], head: &[u128], int8: &[u64], int8_scales: &[f32],
                 temperatures: &[f32], base_scales: &[f32], u: &[u128], h: &[f32], by: &[f32],
-                mut out: DisjointSlice<Candidates>, mut mixed: DisjointSlice<f32>, base_scale: f32, scale: f32,
-                drafts: u32, depths: u32, depth: u32, stride: u32, base_depth: u32, vocabulary: u32, first_token: u32,
-                parts: u32, count: u32,
+                mut out: DisjointSlice<Candidates, Grid>, mut mixed: DisjointSlice<f32, Grid>, base_scale: f32,
+                scale: f32, drafts: u32, depths: u32, depth: u32, stride: u32, base_depth: u32, vocabulary: u32,
+                first_token: u32, parts: u32, count: u32,
             ) {
                 static mut EMBEDDINGS: SharedArray<Lanes, { $m * $chunks }> = SharedArray::UNINIT;
                 static mut SUMS: SharedArray<[f32; $wide + 1], { $warps * $m }> = SharedArray::UNINIT;

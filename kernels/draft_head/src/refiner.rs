@@ -10,7 +10,7 @@ use core::f32::consts::LOG2_E;
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, float, kernel, launch_bounds, launch_contract, prmt, ptx_asm, thread, warp,
 };
-use ds41_common::{put, take};
+use ds41_common::{Grid, put, take};
 
 /// Values of a hidden state of the model.
 const HIDDEN: usize = 5120;
@@ -161,7 +161,7 @@ fn quad(words: &[u32], at: usize) -> u128 {
 macro_rules! shorten {
     ($original:literal, $name:ident, $module:ident, $value:ty, $load:expr) => {
         #[cuda_module]
-        mod $module {
+        pub mod $module {
             use super::*;
 
             #[doc = $original]
@@ -229,7 +229,7 @@ shorten!(
 macro_rules! project_one {
     ($name:ident, $module:ident, $int8:literal) => {
         #[cuda_module]
-        mod $module {
+        pub mod $module {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -287,15 +287,15 @@ project_one!(project1_bf16, one_bf16, false);
 macro_rules! project {
     ($name:ident, $module:ident, $m:literal, $int8:literal) => {
         #[cuda_module]
-        mod $module {
+        pub mod $module {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
             pub fn $name(
-                table: &[u128], tokens: &[i32], matrix: &[u128], scales: &[f32], mut out: DisjointSlice<f32>, all: u32,
-                rows: u32,
+                table: &[u128], tokens: &[i32], matrix: &[u128], scales: &[f32], mut out: DisjointSlice<f32, Grid>,
+                all: u32, rows: u32,
             ) {
                 static mut X: SharedArray<[u128; 128], $m, 16> = SharedArray::UNINIT;
                 static mut FROM: SharedArray<i32, $m> = SharedArray::UNINIT;
@@ -402,7 +402,7 @@ macro_rules! step {
     ($module:ident, $m:literal, $int8:literal,
      $fuse:ident, $gate:ident, $update:ident, $widen:ident, $narrow:ident, $query:ident) => {
         #[cuda_module]
-        mod $module {
+        pub mod $module {
             use super::*;
 
             /// The drafts of the block's tile: the first, how many, and what a thread needs of its place. A block of a
@@ -496,7 +496,7 @@ macro_rules! step {
             pub fn $fuse(
                 hidden: &[f32], slots: &[f32], places: &[f32], tokens: &[i32], markov: &[u128], short: &[f32],
                 markov_in: &[u32], markov_scales: &[f32], short_in: &[u32], short_scales: &[f32],
-                mut out: DisjointSlice<f32>, drafts: u32, depth: u32,
+                mut out: DisjointSlice<f32, Grid>, drafts: u32, depth: u32,
             ) {
                 static mut TOKEN: SharedArray<[f32; MARKOV], $m, 16> = SharedArray::UNINIT;
                 static mut WORD: SharedArray<[f32; SHORT], $m, 16> = SharedArray::UNINIT;
@@ -606,8 +606,8 @@ macro_rules! step {
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
             pub fn $gate(
                 input: &[f32], norm: &[f32], state: &[f32], matrix: &[u128], scales: &[f32], bias: &[f32],
-                mut even: DisjointSlice<f32>, mut renew: DisjointSlice<f32>, mut seen: DisjointSlice<f32>, drafts: u32,
-                fresh: u32,
+                mut even: DisjointSlice<f32, Grid>, mut renew: DisjointSlice<f32, Grid>,
+                mut seen: DisjointSlice<f32, Grid>, drafts: u32, fresh: u32,
             ) {
                 static mut X: States<$m> = SharedArray::UNINIT;
                 static mut OLD: States<$m> = SharedArray::UNINIT;
@@ -669,7 +669,7 @@ macro_rules! step {
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
             pub fn $update(
                 even: &[f32], seen: &[f32], renew: &[f32], matrix: &[u128], scales: &[f32], bias: &[f32],
-                mut state: DisjointSlice<f32>, mut out: DisjointSlice<f32>, drafts: u32, fresh: u32,
+                mut state: DisjointSlice<f32, Grid>, mut out: DisjointSlice<f32, Grid>, drafts: u32, fresh: u32,
             ) {
                 static mut X: States<$m> = SharedArray::UNINIT;
                 static mut OLD: States<$m> = SharedArray::UNINIT;
@@ -718,7 +718,7 @@ macro_rules! step {
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
             pub fn $widen(
                 from: &[f32], norm: &[f32], gate: &[u128], gate_scales: &[f32], up: &[u128], up_scales: &[f32],
-                mut out: DisjointSlice<f32>, drafts: u32,
+                mut out: DisjointSlice<f32, Grid>, drafts: u32,
             ) {
                 static mut X: States<$m> = SharedArray::UNINIT;
                 static mut SQUARES: SharedArray<[f32; 8], $m> = SharedArray::UNINIT;
@@ -756,7 +756,7 @@ macro_rules! step {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
             pub fn $narrow(
-                from: &[f32], matrix: &[u128], scales: &[f32], mut out: DisjointSlice<f32>, drafts: u32,
+                from: &[f32], matrix: &[u128], scales: &[f32], mut out: DisjointSlice<f32, Grid>, drafts: u32,
             ) {
                 static mut LOW: States<$m> = SharedArray::UNINIT;
                 static mut HIGH: States<$m> = SharedArray::UNINIT;
@@ -798,8 +798,9 @@ macro_rules! step {
             pub fn $query(
                 from: &[f32], norm: &[f32], matrix: &[u128], scales: &[f32], bias: &[f32], markov_scales: &[f32],
                 logit_scales: &[f32], scale_weights: &[f32], scale_bias: &[f32], sure_weights: &[f32],
-                sure_bias: &[f32], tokens: &[i32], markov: &[u16], mut out: DisjointSlice<u16>,
-                mut logit_scale: DisjointSlice<f32>, mut sure: DisjointSlice<f32>, drafts: u32, depth: u32, scale: f32,
+                sure_bias: &[f32], tokens: &[i32], markov: &[u16], mut out: DisjointSlice<u16, Grid>,
+                mut logit_scale: DisjointSlice<f32, Grid>, mut sure: DisjointSlice<f32, Grid>, drafts: u32, depth: u32,
+                scale: f32,
             ) {
                 static mut X: States<$m> = SharedArray::UNINIT;
                 static mut SQUARES: SharedArray<[f32; 8], $m> = SharedArray::UNINIT;

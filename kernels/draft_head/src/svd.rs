@@ -12,7 +12,7 @@ use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, dotprod, kernel, launch_bounds, launch_contract, ptx_asm, thread,
     warp, wmma,
 };
-use ds41_common::{NOTHING, Quad, put, take};
+use ds41_common::{Grid, NOTHING, Quad, put, take};
 
 /// The words of a hidden state in bf16.
 const HIDDEN: usize = 640;
@@ -72,13 +72,13 @@ fn add_eight(sum: f32, x: Quad, of: [(f32, f32); 4]) -> f32 {
 macro_rules! factor {
     ($name:ident, $m:literal, $any:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(64, 8)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 2, 1))]
-            pub fn $name(x: &[Quad], vt: &[u128], mut z: DisjointSlice<f32>, m: u32, rank: u32) {
+            pub fn $name(x: &[Quad], vt: &[u128], mut z: DisjointSlice<f32, Grid>, m: u32, rank: u32) {
                 let _ = launch;
                 let (m, rank) = (m as usize, rank as usize);
                 let lane = thread::threadIdx_x() as usize;
@@ -132,15 +132,15 @@ factor!(factor8, 8, true);
 macro_rules! screen {
     ($name:ident, $m:literal, $any:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1))]
             pub fn $name(
-                z: &[u32], z_scales: &[f32], u: &[u128], scales: &[f32], mut y: DisjointSlice<f32>, m: u32, n: u32,
-                rank: u32,
+                z: &[u32], z_scales: &[f32], u: &[u128], scales: &[f32], mut y: DisjointSlice<f32, Grid>, m: u32,
+                n: u32, rank: u32,
             ) {
                 static mut Z: SharedArray<u32, { $m * 64 }> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<f32, $m> = SharedArray::UNINIT;
@@ -239,7 +239,7 @@ macro_rules! tiles {
         $name:ident, $kind:ident, $m_tile:literal, $n_tile:literal, $m_warps:literal, $n_warps:literal, $threads:literal
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// How many tiles of 16 by 8 a warp has.
@@ -250,8 +250,8 @@ macro_rules! tiles {
             #[launch_bounds($threads, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1))]
             pub fn $name(
-                x: &[Quad], x_scales: &[f32], w: &[u128], scales: &[f32], mut y: DisjointSlice<f32>, m: u32, n: u32,
-                wide: u32,
+                x: &[Quad], x_scales: &[f32], w: &[u128], scales: &[f32], mut y: DisjointSlice<f32, Grid>, m: u32,
+                n: u32, wide: u32,
             ) {
                 static mut X: SharedArray<Quad, { 2 * $m_tile * 8 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<Quad, { 2 * $n_tile * 8 }, 16> = SharedArray::UNINIT;
@@ -389,13 +389,13 @@ tiles!(screen_tiles128, screen, 128, 64, 4, 2, 256);
 macro_rules! best_of_share {
     ($name:ident, $each:literal, $own:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1))]
-            pub fn $name(logits: &[f32], mut out: DisjointSlice<i32>, m: u32, n: u32) {
+            pub fn $name(logits: &[f32], mut out: DisjointSlice<i32, Grid>, m: u32, n: u32) {
                 static mut VALUES: SharedArray<f32, { 128 * $own }> = SharedArray::UNINIT;
                 static mut TOKENS: SharedArray<i32, { 128 * $own }> = SharedArray::UNINIT;
                 static mut BEST: SharedArray<f32, 128> = SharedArray::UNINIT;
@@ -535,15 +535,15 @@ macro_rules! exact {
 macro_rules! rescore {
     ($by_draft:ident, $by_token:ident, $form:ident, $word:ty, $words:literal) => {
         #[cuda_module]
-        mod $by_draft {
+        pub mod $by_draft {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1))]
             pub fn $by_draft(
-                x: &[Quad], listed: &[i32], w: &[$word], low: &[u64], scales: &[f32], mut y: DisjointSlice<f32>, m: u32,
-                n: u32, each: u32,
+                x: &[Quad], listed: &[i32], w: &[$word], low: &[u64], scales: &[f32], mut y: DisjointSlice<f32, Grid>,
+                m: u32, n: u32, each: u32,
             ) {
                 let _ = launch;
                 let _ = low;
@@ -576,7 +576,7 @@ macro_rules! rescore {
         }
 
         #[cuda_module]
-        mod $by_token {
+        pub mod $by_token {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -584,7 +584,7 @@ macro_rules! rescore {
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1))]
             pub fn $by_token(
                 x: &[Quad], heads: &[i32], next: &[i32], w: &[$word], low: &[u64], scales: &[f32],
-                mut y: DisjointSlice<f32>, m: u32, n: u32, shift: u32,
+                mut y: DisjointSlice<f32, Grid>, m: u32, n: u32, shift: u32,
             ) {
                 let _ = launch;
                 let _ = low;
@@ -671,7 +671,7 @@ rescore!(rescore_split, rescore_split_once, split, u64, 320);
 rescore!(rescore_bf16, rescore_bf16_once, bf16, u128, 640);
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_svd_quantize_z_kernel` (:591): a state's values as int8, with a scale for the greatest one.

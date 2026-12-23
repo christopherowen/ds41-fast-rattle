@@ -10,7 +10,7 @@ use cuda_device::shared::cvta_generic_to_shared_u32;
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract};
 use cuda_device::{ptx_asm, thread, threadfence, warp};
-use ds41_common::{Quad, inverse, put};
+use ds41_common::{Grid, Quad, inverse, put};
 
 /// The ring's operation that gives each rank all ranks' bf16.
 const GATHER_BF16: u32 = 7;
@@ -336,7 +336,7 @@ macro_rules! close_ring {
         $thread:ident
     ) => {{
         thread::sync_threads();
-        let blocks = thread::gridDim_x() * thread::gridDim_y() * thread::gridDim_z();
+        let blocks = thread::gridDim_x() * thread::gridDim_y();
         if $thread == 0 && $arrived[0].fetch_add(1, AcqRel) + 1 == blocks {
             $arrived[0].store(0, Relaxed);
             $state[0].signal(&$control[0], $op, $flags, $count as u64, $width);
@@ -351,7 +351,7 @@ macro_rules! close_ring {
 macro_rules! halves {
     ($name:ident, $rows:literal, $threads:literal threads, $step:literal in $steps:tt, $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -360,7 +360,7 @@ macro_rules! halves {
                 a.len() == 2 * a_scales.len(), w.len() == w_scales.len(),
             ))]
             pub fn $name(
-                a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut out: DisjointSlice<u32>, rows: u32,
+                a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut out: DisjointSlice<u32, Grid>, rows: u32,
                 columns: u32, blocks: u32, wide: u32,
             ) {
                 static mut X: SharedArray<u32, { 2 * $rows * 2 * $step * 4 }, 16> = SharedArray::UNINIT;
@@ -411,7 +411,7 @@ macro_rules! sums {
         $blocks:literal
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -420,7 +420,7 @@ macro_rules! sums {
                 a.len() == 2 * a_scales.len(), w.len() == w_scales.len(),
             ))]
             pub fn $name(
-                a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut out: DisjointSlice<f32>,
+                a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut out: DisjointSlice<f32, Grid>,
                 control: &[Control], state: &[State], slab: &[Word<f32>], arrived: &[DeviceAtomicU32], rows: u32,
                 columns: u32, blocks: u32, wide: u32, op: u32, flags: u32,
             ) {
@@ -495,7 +495,7 @@ sums!(narrow_sums64, 64, 256 threads, 6 in [0 1 2 3 4 5], 3, 2);
 macro_rules! turned {
     ($name:ident, $rows:literal, $threads:literal threads) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -505,7 +505,7 @@ macro_rules! turned {
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], positions: &[i32], frequencies: &[f32],
-                mut out: DisjointSlice<u32>, rows: u32, columns: u32, blocks: u32, wide: u32,
+                mut out: DisjointSlice<u32, Grid>, rows: u32, columns: u32, blocks: u32, wide: u32,
             ) {
                 static mut X: SharedArray<u32, { 2 * $rows * 2 * 8 * 4 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<u32, { 2 * 32 * 9 * 4 }, 16> = SharedArray::UNINIT;
@@ -563,21 +563,22 @@ turned!(turned32, 32, 256 threads);
 
 /// `rt_linear_mxfp4_tc_decode_p20a_kernel<true, $rows / 16, 4, $step, 2, 3, 512, false, $rows>` (:217): the first half
 /// of the attention's last layer, whose results leave as e4m3 codes. Each of the layer's groups takes `blocks` blocks
-/// of a row and makes `columns` results. A block of threads has `$rows` rows and 32 columns of a group.
+/// of a row and makes `columns` results. A block of threads has `$rows` rows and 32 columns of a group. The groups are
+/// next to each other in the grid, where the C++ has its third dimension.
 macro_rules! grouped {
     ($name:ident, $rows:literal, $threads:literal threads, $step:literal in $steps:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 2)]
-            #[launch_contract(domain = 3, coordinates = u32, block = ($threads, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 a.len() == 2 * a_scales.len(), w.len() == w_scales.len(), codes.len() == 8 * code_scales.len(),
             ))]
             pub fn $name(
-                a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut codes: DisjointSlice<u32>,
-                mut code_scales: DisjointSlice<u8>, rows: u32, columns: u32, blocks: u32, wide: u32, groups: u32,
+                a: &[Quad], a_scales: &[u8], w: &[Quad], w_scales: &[u8], mut codes: DisjointSlice<u32, Grid>,
+                mut code_scales: DisjointSlice<u8, Grid>, rows: u32, columns: u32, blocks: u32, wide: u32, groups: u32,
             ) {
                 // The codes of the rows, and then the results.
                 static mut X: SharedArray<u32, { 2 * $rows * 2 * $step * 4 }, 16> = SharedArray::UNINIT;
@@ -586,12 +587,13 @@ macro_rules! grouped {
                 static mut W_SCALES: SharedArray<u8, { 2 * 32 * $step }> = SharedArray::UNINIT;
                 let _ = launch;
                 let (rows, columns, groups) = (rows as usize, columns as usize, groups as usize);
+                let (block, tiles) = (thread::blockIdx_x() as usize, columns.div_ceil(32).max(1));
                 let (blocks, wide) = (blocks as usize, wide as usize);
-                let group = thread::blockIdx_z() as usize;
+                let (group, tile) = (block / tiles, block % tiles);
                 let first_row = thread::blockIdx_y() as usize * $rows;
-                let first = thread::blockIdx_x() as usize * 32;
+                let first = tile * 32;
                 let count = rows.saturating_sub(first_row).min($rows);
-                if count == 0 || first >= columns || group >= groups {
+                if count == 0 || group >= groups {
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -642,7 +644,7 @@ grouped!(grouped32, 32, 256 threads, 8 in [0 1 2 3 4 5 6 7]);
 macro_rules! shared_rows {
     ($name:ident, $rows:literal, $busy:literal busy, $step:literal in $steps:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -652,7 +654,7 @@ macro_rules! shared_rows {
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], q: &[Quad], q_scales: &[u8], kv: &[Quad], kv_scales: &[u8],
-                mut out: DisjointSlice<u32>, control: &[Control], state: &[State], slab: &[Word<u32>],
+                mut out: DisjointSlice<u32, Grid>, control: &[Control], state: &[State], slab: &[Word<u32>],
                 arrived: &[DeviceAtomicU32], rows: u32, q_columns: u32, kv_columns: u32, blocks: u32, flags: u32,
             ) {
                 static mut X: SharedArray<u32, { 2 * $rows * 2 * $step * 4 }, 16> = SharedArray::UNINIT;
@@ -728,7 +730,7 @@ shared_rows!(shared_rows32, 32, 2 busy, 8 in [0 1 2 3 4 5 6 7]);
 macro_rules! gated {
     ($name:ident, $rows:literal, $busy:literal busy) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -739,8 +741,8 @@ macro_rules! gated {
             ))]
             pub fn $name(
                 a: &[Quad], a_scales: &[u8], gate: &[Quad], gate_scales: &[u8], up: &[Quad], up_scales: &[u8],
-                sums: &[Word<f32>], arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>,
-                mut code_scales: DisjointSlice<u8>, rows: u32, columns: u32, blocks: u32,
+                sums: &[Word<f32>], arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8, Grid>,
+                mut code_scales: DisjointSlice<u8, Grid>, rows: u32, columns: u32, blocks: u32,
             ) {
                 static mut X: SharedArray<u32, { 2 * $rows * 2 * 16 * 4 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<u32, { 2 * 8 * 17 * 4 }, 16> = SharedArray::UNINIT;

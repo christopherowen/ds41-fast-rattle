@@ -14,7 +14,7 @@ use cuda_device::bf16x2::{mul_bf16x2, sub_bf16x2};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, prmt, thread, warp, wmma,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 /// `Tile` (include/ds41_dspark_packed_head.hpp:47), for 512 values of the packed matrix: which of the 32 lanes have a
 /// value that seven bits don't hold, and where the corrections start.
@@ -135,7 +135,7 @@ macro_rules! value {
 macro_rules! build_int4 {
     ($name:ident, $of:ident, $bytes:literal, $low:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -181,7 +181,7 @@ macro_rules! rows {
     // `dspark_int8_head_gemv_kernel<M, EXACT_M, 0>` (:1112), for int8. It may add the adapter's part.
     (int8, $name:ident, $m:literal, $exact:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -190,8 +190,8 @@ macro_rules! rows {
                 m <= $m, x.len() == 640 * m, w.len() == 320 * n, scales.len() == n, y.len() == m * n,
             ))]
             pub fn $name(
-                x: &[Quad], w: &[u128], scales: &[f32], mut y: DisjointSlice<f32>, u: &[u128], h: &[f32], by: &[f32],
-                m: u32, n: u32,
+                x: &[Quad], w: &[u128], scales: &[f32], mut y: DisjointSlice<f32, Grid>, u: &[u128], h: &[f32],
+                by: &[f32], m: u32, n: u32,
             ) {
                 let _ = launch;
                 let (lane, m, n) = (thread::threadIdx_x() as usize, m as usize, n as usize);
@@ -241,7 +241,7 @@ macro_rules! rows {
     // `dspark_int8_head_gemv_kernel<M, true, 5>` (:1112), for the draft matrix.
     (draft, $name:ident, $m:literal, $exact:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -249,7 +249,7 @@ macro_rules! rows {
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
                 x.len() == 640 * $m, tiles.len() == 10 * n, scales.len() == n, y.len() == $m * n,
             ))]
-            pub fn $name(x: &[Quad], tiles: &[Draft5], scales: &[f32], mut y: DisjointSlice<f32>, n: u32) {
+            pub fn $name(x: &[Quad], tiles: &[Draft5], scales: &[f32], mut y: DisjointSlice<f32, Grid>, n: u32) {
                 let _ = launch;
                 let (lane, n) = (thread::threadIdx_x() as usize, n as usize);
                 let row = thread::blockIdx_x() as usize * 4 + thread::threadIdx_y() as usize;
@@ -287,7 +287,7 @@ macro_rules! rows {
     // `dspark_int8_head_gemv_kernel<M, true, 7>` (:1112), for the packed matrix.
     (packed, $name:ident, $m:literal, $exact:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -297,7 +297,7 @@ macro_rules! rows {
             ))]
             pub fn $name(
                 x: &[Quad], tiles: &[Tile], low: &[u32], seventh: &[u16], patches: &[u16], scales: &[f32],
-                mut y: DisjointSlice<f32>, n: u32,
+                mut y: DisjointSlice<f32, Grid>, n: u32,
             ) {
                 let _ = launch;
                 let (lane, n) = (thread::threadIdx_x() as usize, n as usize);
@@ -364,7 +364,7 @@ rows!(int8, int8_rows7, 7, true);
 rows!(int8, int8_rows8, 8, false);
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_int8_head_gemv_kernel<1, true, 7, true>` (:1112): finds the best four of each 256 draft logits, and puts
@@ -377,7 +377,7 @@ mod kernels {
     ))]
     pub fn refine_best(
         x: &[Quad], tiles: &[Tile], low: &[u32], seventh: &[u16], patches: &[u16], scales: &[f32],
-        mut y: DisjointSlice<f32>, m: u32, n: u32,
+        mut y: DisjointSlice<f32, Grid>, m: u32, n: u32,
     ) {
         static mut CHOSEN: SharedArray<i32, 4> = SharedArray::UNINIT;
         let _ = launch;
@@ -469,7 +469,7 @@ mod kernels {
         x.len() == 640, w.len() == 160 * n, groups.len() == 160 * n, scales.len() == n, y.len() == n,
     ))]
     pub fn int4_rows1(
-        x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32>, n: u32,
+        x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32, Grid>, n: u32,
     ) {
         let _ = launch;
         let lane = thread::threadIdx_x() as usize;
@@ -651,7 +651,7 @@ macro_rules! tiles {
         $stages:literal, $threads:literal, $blocks:literal
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// How many tiles of 16 by 8 a warp has.
@@ -670,8 +670,8 @@ macro_rules! tiles {
                 x.len() == 640 * m, scales.len() == n, y.len() == m * n,
             ))]
             pub fn $name(
-                x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32>, u: &[u128], h: &[f32],
-                by: &[f32], m: u32, n: u32,
+                x: &[Quad], w: &[u128], groups: &[u8], scales: &[f32], mut y: DisjointSlice<f32, Grid>, u: &[u128],
+                h: &[f32], by: &[f32], m: u32, n: u32,
             ) {
                 static mut X: SharedArray<Quad, { $stages * $m_tile * 8 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<Quad, { $stages * $n_tile * 8 }, 16> = SharedArray::UNINIT;

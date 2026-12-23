@@ -16,7 +16,7 @@ macro_rules! choice {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_argmax_final_pack_kernel` (:2588): the best of the `parts` blocks' tokens for each draft. The C++ halves

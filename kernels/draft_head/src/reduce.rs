@@ -195,7 +195,7 @@ fn log_of_sum(logs: &SharedArray<f64, POOL>, count: usize) -> f64 {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_reduce_asym_top16_lse_pack_kernel` (include/ds41_dspark_int8_head.cuh:5007): chooses a token for each

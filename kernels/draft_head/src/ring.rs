@@ -157,13 +157,7 @@ impl Control {
     /// Stops the ring.
     #[inline(always)]
     fn fail(&self, why: u32) {
-        let _seen: u32;
-        // SAFETY: the address is that of an atomic word. cuda-oxide's own `fetch_or` leaves out the `.sys`, and then
-        // the CPU's writes to this word could be lost.
-        unsafe {
-            ptx_asm!("atom.global.sys.or.b32 %0, [%1], %2;", out("=r") _seen, in("l") &raw const self.fault,
-                in("r") why, clobber("memory"));
-        }
+        self.fault.fetch_or(why, Relaxed);
         fence::threadfence_system();
     }
 }

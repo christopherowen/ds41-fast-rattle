@@ -9,7 +9,7 @@ use crate::values::{finite, finite64, share, times, to_bf16};
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::SystemAtomicU32;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// `ShardEntropyStats` (include/ds41_propcal.hpp:279): the greatest of the scaled logits x of a rank, and the sums of
 /// exp(x - most) and of (x - most) * exp(x - most).
@@ -251,7 +251,7 @@ macro_rules! sum_of_block {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_p19c_base_entropy_kernel` (:5655): what the entropy of each row of this rank's logits is made of, for
@@ -368,7 +368,7 @@ mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
     pub fn scale_rows(
-        mut logits: DisjointSlice<f32>, scales: &[f32], drafts: u32, depths: u32, depth: u32, vocabulary: u32,
+        mut logits: DisjointSlice<f32, Grid>, scales: &[f32], drafts: u32, depths: u32, depth: u32, vocabulary: u32,
     ) {
         let _ = launch;
         let draft = thread::blockIdx_y() as usize;

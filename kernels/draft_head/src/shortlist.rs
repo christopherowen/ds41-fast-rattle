@@ -5,6 +5,7 @@
 //! A choice (`DsparkStepOut`) is sixteen bytes: a score in f64, a token, and how sure the drafter is.
 
 use crate::values::{dot, from_int8, of_bf16};
+use cuda_core::DeviceCopy;
 use cuda_device::atomic::SystemAtomicU32;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::put;
@@ -15,14 +16,14 @@ const LISTED: usize = 128;
 const WIDE: usize = 256;
 
 /// `ShortlistCandI8` (include/ds41_dspark_diet.hpp:224): a token, its logit, and its row of the Markov head in int8.
-#[derive(Clone, Copy)]
 #[repr(C, align(16))]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Listed {
-    token: i32,
-    logit: f32,
-    scale: f32,
-    unused: f32,
-    row: [i8; WIDE],
+    pub token: i32,
+    pub logit: f32,
+    pub scale: f32,
+    pub unused: f32,
+    pub row: [i8; WIDE],
 }
 
 /// `sl_cand_better` (:1211): whether the first of two tokens is the better one.
@@ -32,7 +33,7 @@ fn better(value: f32, token: i32, other: f32, its_token: i32) -> bool {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_shortlist_extract_top128_i8_kernel` (:1219): the 128 best logits of a depth, with what the Markov head

@@ -8,7 +8,7 @@ use crate::noise::random_bits;
 use crate::values::finite;
 use cuda_core::DeviceCopy;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, float, kernel, launch_bounds, launch_contract, thread};
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// `RankTop12LseCand` (:1472). Places that no token has are -inf and -1.
 #[repr(C, align(16))]
@@ -174,7 +174,7 @@ pub fn luck(value: f32, by: f32, seed: u64, position: u64, token: i32) -> f32 {
 const LUCKY: usize = 4;
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_asym_lse_final_pack_kernel` (include/ds41_dspark_int8_head.cuh:4709): joins what the `parts` blocks of
@@ -227,8 +227,9 @@ mod kernels {
         count >= 1, count <= 12, clean <= 8,
     ))]
     pub fn best_of_rank(
-        logits: &[f32], temperatures: &[f32], seeds: &[u64], positions: &[u64], mut out: DisjointSlice<Candidates>,
-        drafts: u32, depths: u32, depth: u32, vocabulary: u32, first_token: u32, first: u32, count: u32, clean: u32,
+        logits: &[f32], temperatures: &[f32], seeds: &[u64], positions: &[u64],
+        mut out: DisjointSlice<Candidates, Grid>, drafts: u32, depths: u32, depth: u32, vocabulary: u32,
+        first_token: u32, first: u32, count: u32, clean: u32,
     ) {
         static mut LISTS: SharedArray<Candidates, 256> = SharedArray::UNINIT;
         static mut SCORES: SharedArray<[f32; LUCKY], 256> = SharedArray::UNINIT;

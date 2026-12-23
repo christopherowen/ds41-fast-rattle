@@ -740,7 +740,7 @@ for tile in (8, 16, 32):
     @test(f'grouped{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=32, groups=3), dict(rows=tile + 5 if tile == 32 else 2, blocks=32)])
     def _(rng, tile=tile, rows=None, columns=64, blocks=16, groups=2, **how):
         rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 16 if tile < 32 else 8, 3, True, rows, columns, blocks, groups=groups, **how); b['a'][0, :blocks * 32] = 0
-        return b, cpp, Call(f'grouped{tile}', grid, cpp.block, [*port, Slice('codes', rows * columns * groups // 4), Slice('code_scales'), rows, columns, blocks, wide, groups])
+        return b, cpp, Call(f'grouped{tile}', (grid[0] * grid[2], grid[1]), cpp.block, [*port, Slice('codes', rows * columns * groups // 4), Slice('code_scales'), rows, columns, blocks, wide, groups])
 
     def two(rng, tile=tile, rows=None, blocks=32, q=16, kv=8, rank=1, way=None, more=0):
         rows = rows or tile; warps, step = max(tile // 16, 1), 16 if tile < 32 else 8; a, a_scales = codes(rng, rows, blocks); wq, wq_scales = fp4(rng, (rank + 1) * q, blocks); wkv, wkv_scales = fp4(rng, (rank + 1) * kv, blocks)
