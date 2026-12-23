@@ -647,6 +647,12 @@ memory-impl-Memory-admit-returns-then-fits-clause-admitted it = λ got is.
     rw (same, sym start-is) (it.loop-self.self, it.loop-self.invariant.0, it.usable.ensures.yes it.if-usable.is,
       it.fits.ensures.yes it.if-fits.is, it.grant-slot.ensures.value)
 
+pub memory-impl-Memory-admit-returns-then-fits-clause-same : goal.memory-impl-Memory-admit-returns-then-fits-clause-same-goal
+memory-impl-Memory-admit-returns-then-fits-clause-same it =
+    let granted = it.grant-slot.ensures.value.same in
+    let evicted = it.loop-self.invariant.3 in
+    (granted.0 ∙ evicted.0, granted.1 ∙ evicted.1, granted.2 ∙ evicted.2, granted.3 ∙ evicted.3)
+
 pub memory-impl-Memory-admit-evict-requires-clause-there : goal.memory-impl-Memory-admit-evict-requires-clause-there-goal
 memory-impl-Memory-admit-evict-requires-clause-there it =
     parked-one it.loop-self.self.parked it.in-Some.field-0

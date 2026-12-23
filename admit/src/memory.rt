@@ -185,6 +185,7 @@ impl Memory {
                 × Usable (start_at choices.now got.choice) end last × Fits (start_at choices.now got.choice) end last
                 × Granted (start_at choices.now got.choice) end got.slot got.copies last self.new
         }
+        ensures same { Same self.old self.new }
     {
         if self.refuses(end) {
             return None;
