@@ -1,12 +1,17 @@
 -- What holds between the parts of `Drive`.
 
-from Prim.Native.Nat use ℕ, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.drive.types use Doing, books-Books as Books, request-Line as Line
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.accept.types use Reason
+from Rattle.begin.specs.Faults use origin_at
+from Rattle.begin.types use Way, faults-Origin as Origin
+from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, request-Line as Line, request-Request as Request
+from Rattle.orders.specs use tokens_fit
 from Rattle.orders.types use Asked
 from Rattle.serve.specs use job_of
-from Rattle.serve.types use Engine, Part
+from Rattle.serve.types use Answer, Engine, Part
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use eqb
+from std.Bool use true
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
 from std.Option use Option
@@ -43,7 +48,28 @@ Asks engine lines kind parts (at ∷ rest) all =
     (first : Asked) × (later : List Asked) × (all ≡ first ∷ later) × (asked_at engine lines kind parts at ≡ Some first)
     × Asks engine lines kind parts rest later
 
+-- How many tokens of its prompt a request doesn't have to run.
+abbrev pub cached_by : Option Way → ℕ
+cached_by None = 0
+cached_by (Some (Way.Wait _ _ _)) = 0
+cached_by (Some (Way.Replay _ from _ _)) = from
+cached_by (Some (Way.Share _ tokens _ _)) = tokens
+cached_by (Some (Way.Adopt _ tokens _ _)) = tokens
+
+-- Nobody may use the slot of any of the first `count` parts whose request had a fault.
+abbrev pub Blamed : (count : ℕ) → List Part → List Answer → List Origin → Type 0
+Blamed count parts answers slots = (at : ℕ) (part : Part) (answer : Answer) → at < count
+    → get_elem? parts at ≡ Some part → get_elem? answers at ≡ Some answer → answer.reason ≡ Some Reason.Fault
+    → part.slot < length slots → (origin_at part.slot slots).bad ≡ true
+
+-- What a request needs so that it can run at all, if nobody else runs.
+abbrev pub CanRun : Settings → Request → Type 0
+CanRun settings request = (0 < length request.prompt) × (0 < request.most)
+    × (length request.prompt + request.most ≤ settings.longest) × (length request.prompt + request.most ≤ settings.pages)
+    × (length request.prompt + request.most ≤ 1048576) × (tokens_fit request.prompt ≡ true)
+
 -- What is in the books for each slot, and that the sizes are possible ones.
 abbrev pub Whole : Books → Type 0
 Whole books = (length books.pasts.slots ≡ books.settings.slots)
     × ((books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31))
+    × (length books.limits ≡ books.settings.slots)

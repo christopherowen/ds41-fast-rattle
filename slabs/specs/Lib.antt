@@ -1,0 +1,105 @@
+-- Which slabs get memory, and which lose it. Start at `wanted_in` and `spare_in`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.pool.specs use AddsSlab, TakesSlab, pages_in
+from Rattle.pool.types use Backing, Pool
+from Rattle.slabs.types use Refused, Slabs
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
+from native.Bool use ltb
+from native.List use drop, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## More memory
+
+-- The lowest slabs without memory: as many as have `left` pages together, and then `more`. The list says which slabs
+-- from `slab` on have memory, and a slab has `size` pages, but the last may have fewer.
+abbrev pub choose : (size pages : ℕ) → (mapped : List Bool) → (slab left more : ℕ) → List ℕ
+choose _ _ [] _ _ _ = []
+choose size pages (true ∷ rest) slab left more = choose size pages rest (suc slab) left more
+choose _ _ (false ∷ _) _ zero zero = []
+choose size pages (false ∷ rest) slab zero (suc more) = slab ∷ choose size pages rest (suc slab) zero more
+choose size pages (false ∷ rest) slab (suc left) more =
+    slab ∷ choose size pages rest (suc slab) (suc left - pages_in slab size pages) more
+
+-- After so many slabs were refused, only fewer may work, or the same if a rank has more memory now.
+abbrev pub allows : Option Refused → (slabs free : ℕ) → Bool
+allows None _ _ = true
+allows (Some last) slabs free = ltb slabs last.slabs || ltb last.free free
+
+abbrev pub if_allowed : Option Refused → (free : ℕ) → (slabs others : List ℕ) → List ℕ
+if_allowed refused free slabs others = cond (allows refused (length slabs) free) slabs others
+
+abbrev pub wanted_in : Slabs → Backing → (pages lacks free : ℕ) → List ℕ
+wanted_in _ _ _ zero _ = []
+wanted_in slabs backing pages (suc lacks) free =
+    let chosen : ℕ → List ℕ = choose backing.slab pages backing.mapped 0 (suc lacks) in
+    if_allowed slabs.refused free (chosen slabs.config.more) (if_allowed slabs.refused free (chosen 0) [])
+
+-- ## Less memory
+
+abbrev pub mapped_slabs : List Bool → ℕ
+mapped_slabs [] = 0
+mapped_slabs (one ∷ rest) = cond one 1 0 + mapped_slabs rest
+
+-- What isn't said of a slab is that it is empty.
+abbrev pub is_empty : (mapped : Bool) → (used : List Bool) → Bool
+is_empty mapped used = mapped && not (get_or used 0 false)
+
+abbrev pub empty_slabs : (mapped used : List Bool) → ℕ
+empty_slabs [] _ = 0
+empty_slabs (one ∷ rest) used = cond (is_empty one used) 1 0 + empty_slabs rest (drop 1 used)
+
+abbrev pub is_recent : Option ℕ → (pause now : ℕ) → Bool
+is_recent None _ _ = false
+is_recent (Some grown) pause now = ltb now grown || ltb (now - grown) pause
+
+-- The empty slabs from `slab` on, but for the first `stay`.
+abbrev pub spare_slabs : (mapped used : List Bool) → (slab stay : ℕ) → List ℕ
+spare_slabs [] _ _ _ = []
+spare_slabs (one ∷ rest) used slab stay = cond (is_empty one used)
+    (cond (ltb 0 stay) (spare_slabs rest (drop 1 used) (suc slab) (stay - 1))
+      (slab ∷ spare_slabs rest (drop 1 used) (suc slab) 0))
+    (spare_slabs rest (drop 1 used) (suc slab) stay)
+
+-- All the empty slabs but for the lowest go, if `keep` empty ones are to stay, and `least` in all.
+abbrev pub all_but : (keep least : ℕ) → (mapped used : List Bool) → List ℕ
+all_but keep least mapped used =
+    let empty = empty_slabs mapped used in
+    spare_slabs mapped used 0 (empty - min (empty - keep) (mapped_slabs mapped - least))
+
+abbrev pub spare_in : Slabs → Backing → (used : List Bool) → (idle : Bool) → (free now : ℕ) → List ℕ
+spare_in slabs backing used idle free now =
+    let config = slabs.config in
+    let keep = cond idle 0 config.more in
+    cond (ltb free config.short) (all_but 0 1 backing.mapped used)
+      (cond (is_recent slabs.grown config.pause now || leb (empty_slabs backing.mapped used) (keep + config.slack)) []
+        (all_but keep config.least backing.mapped used))
+
+-- ## What the pool has afterwards
+
+-- How many pages these slabs have together.
+abbrev pub pages_of : (size pages : ℕ) → List ℕ → ℕ
+pages_of _ _ [] = 0
+pages_of size pages (slab ∷ rest) = pages_in slab size pages + pages_of size pages rest
+
+-- Each is above the one before it, and the first isn't below `least`.
+abbrev pub Rising : (least : ℕ) → List ℕ → Type 0
+Rising _ [] = ⊤
+Rising least (slab ∷ rest) = (least ≤ slab) × Rising (suc slab) rest
+
+-- What each of a list has.
+abbrev pub Each : (P : ℕ → Type 0) → List ℕ → Type 0
+Each _ [] = ⊤
+Each P (slab ∷ rest) = P slab × Each P rest
+
+-- The pool, after these slabs got memory.
+abbrev pub Added : List ℕ → (before after : Pool) → Type 0
+Added [] before after = after ≡ before
+Added (slab ∷ rest) before after = (next : Pool) × AddsSlab slab before next × Added rest next after
+
+-- The pool, after it let go of these slabs.
+abbrev pub Taken : List ℕ → (before after : Pool) → Type 0
+Taken [] before after = after ≡ before
+Taken (slab ∷ rest) before after = (next : Pool) × TakesSlab slab before next × Taken rest next after

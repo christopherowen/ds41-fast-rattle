@@ -19,8 +19,8 @@ prompts begin anew after that.
 ## One order at a time
 
 Rank 0 decides, and says it as an order (`orders`). It sends every other rank the very words that it gives its own mover.
-So all four movers get the same orders in the same sequence, but for the first one, `Load`, which names the rank and its
-pack. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
+So all four movers get the same orders in the same sequence, but for two. The first one, `Load`, names the rank and its
+pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
 and decides alike, and much of its protocol checks that they still agree.
 
 - Rank 0 writes the order to the links and to its own mover, and goes on serving HTTP.
@@ -35,8 +35,8 @@ and decides alike, and much of its protocol checks that they still agree.
   is available there.
 
 `crew` decides this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
-them hasn't got yet, but for `Load`, and for each `Map` that one of them had no memory for, with its `Unmap`. After those two
-all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the others. Their
+them hasn't got yet, but for `Load`, `Experts`, and each `Map` that one of them had no memory for, with its `Unmap`. After
+those two all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the others. Their
 contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders that `crew` gives
 it. `pipes` has the calls for that.
 
@@ -99,7 +99,20 @@ from slots that write. `forwards` splits it, and puts the answers together again
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
 `stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take the order, the engine
-ends and says so, before any rank has begun it.
+ends and says so, before any rank has begun it. The same holds for orders that the mover would take although the result
+would be wrong, such as a draft from a slot whose last drafts nobody has judged. Its comments name each of them.
+`mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
+
+These orders depend on others before them:
+
+| Order | When |
+| :--- | :--- |
+| `Fork` | The slot has no open drafts. The next pass has the slot, with the drafts before each branch, and all rows of all branches. `Join` comes after it, or instead of it |
+| `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
+| `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
+| The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
+
+Orders for images, masks and the ring's set-up aren't there yet. `mover/README.md` has the numbers that are kept for them.
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
@@ -114,23 +127,48 @@ says. So `drive` has to show four things, and these are its contract:
 
 ## What a request begins with
 
-`begin` holds what the engine remembers of each slot beside its text and pages: its checkpoints, what is known of the
-kernels that computed its entries (`resume::known_after`), its images and its salt. For a prompt it lists the choices, the
-best first. (Written, and its proofs are open.)
+`begin` holds what the engine remembers of each slot beside its text and pages: its checkpoint, what is known of the
+kernels that computed its entries (`resume::known_after`), and its salt. For a prompt it lists the choices, the best
+first. `begin/specs/Mover.antt` has what the mover has of each slot, and `Fits` in `begin/specs/Lib.antt` says that this
+is always what a slot with this text and salt has to have.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
-| The whole prompt is there | A parked slot with a checkpoint at the prompt's end | `Restore`, then `Sample` instead of a pass |
+| The whole prompt is there | A parked slot with a checkpoint at the prompt's end | `Restore`, then `Choose` instead of a pass. If that token doesn't end the request, it begins with this token too, as in the next rows |
 | Its start is there, up to a checkpoint | The same, if `resume::go_on` allows it | A new slot that shares the pages: `Reset`, `Restore`. Or the parked slot itself: `Restore` |
 | Its start is there, without a checkpoint | A parked slot, or one that runs (`resume::plan`, `resume::donor`) | `Reset`, `Replay` |
 | It will be there soon | A slot that runs | It waits (`turn::Hold`), and then begins anew |
 | Nothing | | `Reset` |
 
-A checkpoint is made where the prompt ends, before the first token is run, and where a request ends. `Keep` copies it.
-`Forget` goes out when its slot is evicted or starts over. A new use of a parked slot makes it the last one to be evicted.
+What `drive` calls, in this order:
+
+1. For a new request, `Pasts::whole`. If it gives something, its orders and a `Choose` go out, and the token that comes
+   back is the first of the answer.
+2. `Pasts::ways`, then `Engine::submit_text` or `Engine::submit` with `starts` of them, and `Pasts::begins` with the
+   choice that it got. For one whose wait is over, the same with `Engine::restart`.
+3. Before a pass, `Pasts::firsts` has the most tokens that a slot's next chunk may add. After `Engine::plan`,
+   `Pasts::rows` has the parts as the mover has to run them, with the rows that run again. After `Plan::take`,
+   `Pasts::ran` has the orders that follow: a checkpoint is made where the prompt ends.
+4. After requests have ended, for each of them in the order of the parts: if it ended with `Reason::Fault`,
+   `Pasts::fault` with the `Pasts::family` of its slot. Then `Pasts::spoiled`, and `Engine::evict` for each slot that it
+   gives. Then `Pasts::crowd` for the slot, and `Engine::evict` for each slot that this gives. In the end `Pasts::ended`
+   once. It gives the `Forget` for all checkpoints that nobody can use any more. A cancelled request ends in the same
+   way. `begin::limits` makes the limits from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
+
+If the first token that `whole` leads to isn't a number, the request ends without a slot. Then `Pasts::fault` with the
+`family` of what `whole` gave, `Pasts::spoiled` with its evictions, and `Pasts::ended`.
+
+All slots with entries in common have the same `family`. After a fault, the whole family is marked, and `ways` and
+`whole` never lead to a marked slot. This is the clause `good`: whoever began with whose pages, the slot has no entry of
+a request that had a fault, or of one whose entries that request had. A slot is good again when a request begins there
+with nothing, or with pages of a good one.
+
+If a request has images, the caller has to say `alone = false` to `ran` for chunks of up to 1024 rows. And it leaves
+out each `Share` and `Adopt` after which so few rows are left. The original does that in `checkpoint_gate`.
 
 Off by default in ds41-fast, and not in the engine: the KV files (`shelf`, `recall`) and Layer-20 checkpoints (`store`).
-Both are ported, and `begin` is where they would come in.
+Both are ported, and `begin` is where they would come in. Then a record of a slot has to carry its `family`, and be
+dropped with it after a fault. And a slot that begins with a record has to get the family of that.
 
 ## The memory of the pages
 

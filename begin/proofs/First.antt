@@ -343,7 +343,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
   waits-well (Some (Way.Share _ _ _ _)) _ = _
   waits-well (Some (Way.Adopt _ _ _ _)) _ = _
   waits-well (Some (Way.Wait slot donor kept)) sound =
-      let (_, less, _, (other, runs, id, _), _) = sound (Way.Wait slot donor kept) refl in
+      let (_, less, _, (other, runs, id, _), _, _) = sound (Way.Wait slot donor kept) refl in
       let apart : slot ≢ got.slot = λ same.
         not-none (sym runs ∙ ap (λ slot. job_of slot before) same ∙ sub.was_free) in
       let stays = sub.elsewhere slot apart in

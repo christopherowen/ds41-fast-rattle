@@ -1,0 +1,81 @@
+//! Which slabs of pages have memory, for the tables of the slots. See `Pool`.
+
+ghost {
+    from Rattle.pool.specs use
+        AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, has_memory, slabs_of
+};
+ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty };
+ghost { from native.List use get_or, length };
+
+use super::{no_entries, Slots};
+use crate::{Backing, Pool};
+
+impl Slots {
+    /// A pool of so many pages in slabs of `slab`, without memory yet, for this many slots, all empty.
+    #[total]
+    pub fn bare(pages: u32, slab: u32, slots: usize) -> Slots
+        requires few { 4 * slots < 2 ^ 32 }
+        requires some { 0 < slab }
+        ensures empty { (slot : _) → IsEmpty slot result.pool.tables × Holds 0 slot result.entries }
+        ensures size { length result.entries ≡ 4 * slots }
+        ensures has_pages { length result.pool.holders ≡ pages }
+        ensures none_mapped {
+            (result.pool.free ≡ []) × (result.pool.backing.slab ≡ slab)
+            × (result.pool.backing.mapped ≡ all_away (slabs_of pages slab))
+        }
+        ensures away { length result.pool.backing.away ≡ pages }
+    {
+        Slots { pool: Pool::bare(pages, slab, 4 * slots), entries: no_entries(4 * slots) }
+    }
+
+    /// As `Pool::backing`.
+    #[total]
+    pub fn backing(&self) -> &Backing
+        ensures is { result.now ≡ self.now.pool.backing }
+        ensures have_memory {
+            (page table : _) → 0 < count page (get_or self.now.pool.tables table [])
+            → has_memory page self.now.pool.backing ≡ true
+        }
+        ensures free_have_memory {
+            (page : _) → 0 < count page self.now.pool.free → has_memory page self.now.pool.backing ≡ true
+        }
+    {
+        self.pool.backing()
+    }
+
+    /// As `Pool::pages`.
+    #[total]
+    pub fn pages(&self) -> usize
+        ensures { result + length self.now.pool.backing.away ≡ length self.now.pool.holders }
+    {
+        self.pool.pages()
+    }
+
+    /// As `Pool::in_use`.
+    #[total]
+    pub fn in_use(&self, slab: u32) -> bool
+        ensures { UsedSlab result slab self.now.pool }
+    {
+        self.pool.in_use(slab)
+    }
+
+    /// As `Pool::add_slab`.
+    #[total]
+    pub fn add_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.pool }
+        ensures added { result ≡ true → AddsSlab slab self.old.pool self.new.pool }
+        ensures same { self.new.entries ≡ self.old.entries }
+    {
+        self.pool.add_slab(slab)
+    }
+
+    /// As `Pool::take_slab`.
+    #[total]
+    pub fn take_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotTake slab self.old.pool }
+        ensures taken { result ≡ true → TakesSlab slab self.old.pool self.new.pool }
+        ensures same { self.new.entries ≡ self.old.entries }
+    {
+        self.pool.take_slab(slab)
+    }
+}

@@ -1,0 +1,192 @@
+//! Which parked slots go so that they stay within two limits: how many of one conversation there are, and how much
+//! memory all checkpoints take.
+//!
+//! A port of `enforce_parked_limits_locked` in `src/engine/10_step_common.cuh`, with
+//! `ParkedSlotPrefixManager::lineage_cap_victims` in `include/ds41_spec.hpp`.
+
+ghost {
+    from Rattle.admit.specs.Crowd use
+        All_go, Crowd, Enough, Has, Line, before, cleared, place_of, placed, too_many, trues, without_all
+};
+ghost { from Rattle.admit.specs.Memory use parked_slots };
+ghost { from Rattle.pool.specs use count };
+ghost { from native.List use length, set, take };
+ghost { from std.List use [] };
+
+use crate::memory::without;
+use crate::parked::{groups, victim, Parked};
+use std::vec::Vec;
+
+#[derive(Copy, Clone)]
+pub struct Limits {
+    /// How many parked slots of one conversation there may be: `DS41_PREFIX_CHAIN_MAX`. 0 is no limit.
+    pub line: u32,
+    /// How many checkpoints there may be, also of slots that run: `DS41_PREFIX_CKPT_HOST_MIB`, by the size of one.
+    pub checkpoints: u32,
+}
+
+/// The parked slots that have to go, in this order, once `kept` was parked. `points` says which slots have a
+/// checkpoint.
+///
+/// First, of the slots that belong together with `kept` all but the newest go. Then the slots go that admission would
+/// take, until there are few enough checkpoints. `kept` stays. Slots that were parked after it don't count: if several
+/// requests end at once, this is asked for each, in the order in which they were parked.
+#[total]
+pub fn crowd(parked: &[Parked], kept: u32, points: &[bool], limits: Limits) -> Vec<u32>
+    ensures not_there { place_of parked.now kept (length parked.now) ≡ None → result ≡ [] }
+    ensures there {
+        (one : _) → place_of parked.now kept (length parked.now) ≡ Some one
+        → Crowd (take (one + 1) parked.now) one limits points.now result
+    }
+    ensures enough {
+        (one : _) → place_of parked.now kept (length parked.now) ≡ Some one
+        → Enough (take (one + 1) parked.now) kept limits.checkpoints points.now result
+    }
+    ensures can_go {
+        ((slot : _) → count slot (parked_slots parked.now) ≤ 1) → All_go kept parked.now result
+    }
+{
+    let Some(one) = place_of(parked, kept) else { return Vec::new() };
+    let all = parked.split_at(one + 1).0;
+    let mut gone = too_many(all, one, limits.line);
+    let mut left = without_all(all, gone.as_slice());
+    let mut has = cleared(points, gone.as_slice());
+    while trues(has.as_slice()) > limits.checkpoints as usize {
+        let Some(at) = victim(left.as_slice(), Some(kept)) else { break };
+        let slot = left[at].slot;
+        gone.push(slot);
+        left = without(left.as_slice(), slot);
+        has = clear(has.as_slice(), slot);
+    }
+    gone
+}
+
+#[total]
+fn place_of(all: &[Parked], slot: u32) -> Option<usize>
+    ensures is { result ≡ place_of all.now slot (length all.now) }
+    ensures small { (at : ℕ) → result ≡ Some at → at + 1 < 2 ^ 64 }
+{
+    let mut before = all.len();
+    while before > 0 {
+        before -= 1;
+        if all[before].slot == slot {
+            return Some(before);
+        }
+    }
+    None
+}
+
+/// The slots that belong together with `one`, but for the `most` that were of use last, and without `one` itself.
+#[total]
+fn too_many(all: &[Parked], one: usize, most: u32) -> Vec<u32>
+    requires { one < length all.now }
+    ensures { (members : _) × Line all.now one members × (result ≡ too_many all.now one most members) }
+{
+    let members = line(all, one);
+    let (mut gone, mut at) = (Vec::new(), 0);
+    let many = if most == 0 || members.len() <= most as usize { 0 } else { members.len() - most as usize };
+    while at < members.len() && gone.len() < many {
+        if members[at] != one {
+            gone.push(all[members[at]].slot);
+        }
+        at += 1;
+    }
+    gone
+}
+
+/// All that belong together with `one`. Those that weren't of use for the longest time come first.
+#[total]
+fn line(all: &[Parked], one: usize) -> Vec<usize>
+    requires { one < length all.now }
+    ensures { Line all.now one result }
+{
+    let (roots, _) = groups(all);
+    let (mut members, mut at) = (Vec::new(), 0);
+    while at < all.len() {
+        if roots[at] == roots[one] {
+            members = placed(all, at, members.as_slice());
+        }
+        at += 1;
+    }
+    members
+}
+
+#[total]
+fn placed(all: &[Parked], one: usize, line: &[usize]) -> Vec<usize>
+    requires here { one < length all.now }
+    requires inside { (other : _) → Has other line.now → other < length all.now }
+    ensures { result ≡ placed all.now one line.now }
+{
+    let (mut longer, mut at, mut is_in) = (Vec::new(), 0, false);
+    while at < line.len() {
+        if !is_in && before(&all[one], &all[line[at]]) {
+            longer.push(one);
+            is_in = true;
+        }
+        longer.push(line[at]);
+        at += 1;
+    }
+    if !is_in {
+        longer.push(one);
+    }
+    longer
+}
+
+#[total]
+fn before(one: &Parked, other: &Parked) -> bool
+    ensures { result ≡ before one.now other.now }
+{
+    one.time < other.time || one.time == other.time && !(other.slot < one.slot)
+}
+
+#[total]
+fn trues(has: &[bool]) -> usize
+    ensures { result ≡ trues has.now }
+{
+    let (mut sum, mut at) = (0, 0);
+    while at < has.len() {
+        if has[at] {
+            sum += 1;
+        }
+        at += 1;
+    }
+    sum
+}
+
+#[total]
+fn without_all(all: &[Parked], gone: &[u32]) -> Vec<Parked>
+    ensures { result ≡ without_all gone.now all.now }
+{
+    let (mut left, mut at) = (Vec::new(), 0);
+    left.extend_from_copies(all);
+    while at < gone.len() {
+        left = without(left.as_slice(), gone[at]);
+        at += 1;
+    }
+    left
+}
+
+#[total]
+fn cleared(has: &[bool], gone: &[u32]) -> Vec<bool>
+    ensures { result ≡ cleared gone.now has.now }
+{
+    let (mut left, mut at) = (Vec::new(), 0);
+    left.extend_from_copies(has);
+    while at < gone.len() {
+        left = clear(left.as_slice(), gone[at]);
+        at += 1;
+    }
+    left
+}
+
+#[total]
+fn clear(has: &[bool], slot: u32) -> Vec<bool>
+    ensures { result ≡ set has.now slot false }
+{
+    let mut left = Vec::new();
+    left.extend_from_copies(has);
+    if (slot as usize) < left.len() {
+        left[slot as usize] = false;
+    }
+    left
+}

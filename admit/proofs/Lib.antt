@@ -1,10 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Changes
+pub mod Crowd
+pub mod Limits
 pub mod Goals
 pub mod Grants
 pub mod Groups
 pub mod Lists
 pub mod Loops
+pub mod Slabs
 pub mod Stays
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

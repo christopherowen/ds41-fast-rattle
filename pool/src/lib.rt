@@ -3,11 +3,15 @@
 //! A port of the bookkeeping in `Ds41KvPool` (`src/runtime/21_kv_pool.cuh`). A slot has a table for each
 //! of its four sources, and a table lists pages in order. Slots may share the pages of a common prefix.
 //! The invariant is that every page is either free, and then once, or in as many tables as are counted.
+//!
+//! The device maps memory behind whole slabs of pages, and not behind all of them at all times (`slabs`). A page of a
+//! slab without memory is never free, and in no table. So whoever gets a page can use it.
 
 #![targets("x86_64-linux")]
 
-ghost { from native.List use drop, get_or, set, take };
+ghost { from native.List use drop, get_or, length, set, take };
 
+mod slabs;
 mod slots;
 
 pub use slots::{Slots, fork_pages};
@@ -31,22 +35,38 @@ pub enum Own {
     Copy { from: u32, to: u32 },
 }
 
+/// Which pages have memory.
+#[derive(Drop)]
+pub struct Backing {
+    /// How many pages a slab has. The last slab may have fewer.
+    pub slab: u32,
+    /// Which slabs have memory.
+    pub mapped: Vec<bool>,
+    /// The pages of the other slabs.
+    pub away: Vec<u32>,
+    ghost some: { 0 < slab },
+    ghost few: { length mapped < 2 ^ 32 },
+}
+
 #[derive(Drop)]
 pub struct Pool {
     free: Vec<u32>,
     holders: Vec<u32>,
     tables: Vec<Vec<u32>>,
-    ghost accounts: { specs.Accounts free holders tables },
+    backing: Backing,
+    ghost accounts: { specs.Accounts (backing.away ++ free) holders tables },
+    ghost apart: { specs.Apart backing (length holders) },
 }
 
 impl Pool {
-    /// Every page is free, and the first to go out is number 0.
+    /// Every page has memory and is free, and the first to go out is number 0. They are all in one slab.
     #[total]
     pub fn new(pages: u32, tables: usize) -> Pool
         requires few { tables < 2 ^ 32 }
         ensures all_free { length result.free ≡ pages }
         ensures counted { length result.holders ≡ pages }
         ensures empty { result.tables ≡ specs.empties tables }
+        ensures all_there { (result.backing.away ≡ []) × (result.backing.mapped ≡ [ true ]) }
     {
         let (mut free, mut holders, mut all) = (Vec::new(), Vec::new(), Vec::new());
         let mut left = pages;
@@ -60,13 +80,18 @@ impl Pool {
             all.push(Vec::new());
             count += 1;
         }
-        Pool { free, holders, tables: all }
+        let mut mapped = Vec::new();
+        mapped.push(true);
+        let backing = Backing { slab: u32::MAX, mapped, away: Vec::new() };
+        Pool { free, holders, tables: all, backing }
     }
 
     #[total]
     pub fn free_pages(&self) -> usize
         ensures counts { result ≡ length self.now.free }
-        ensures others_held { length self.now.holders ≤ result + specs.held self.now.tables }
+        ensures others_held {
+            length self.now.holders ≤ result + length self.now.backing.away + specs.held self.now.tables
+        }
     {
         self.free.len()
     }
@@ -96,6 +121,7 @@ impl Pool {
         ensures refused { result ≡ false → (self.new.tables ≡ self.old.tables) × (length self.old.free + length (get_or self.old.tables table []) < pages) }
         ensures takes { result ≡ true → length self.new.free + (pages - length (get_or self.old.tables table [])) ≡ length self.old.free }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         let has = self.tables[table].len();
         if has >= pages {
@@ -121,6 +147,7 @@ impl Pool {
             length self.new.free ≡ length self.old.free + specs.lone (drop keep (get_or self.old.tables table [])) self.old.tables
         }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         let mut has = self.tables[table].len();
         while has > keep {
@@ -138,6 +165,7 @@ impl Pool {
         ensures shares { self.new.tables ≡ set self.old.tables to (take pages (get_or self.old.tables from [])) }
         ensures uses_none { self.new.free ≡ self.old.free }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         let mut at = 0;
         while at < pages {
@@ -158,6 +186,7 @@ impl Pool {
         ensures refused { result ≡ false → (self.new.tables ≡ self.old.tables) × (length self.old.free + shared < needed) }
         ensures takes { result ≡ true → length self.new.free + (needed - shared) ≡ length self.old.free }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         if self.free.len() < needed - shared {
             return false;
@@ -175,6 +204,7 @@ impl Pool {
         ensures owns { specs.Owned result table self.old.tables self.new.tables }
         ensures takes { specs.OwnedFree result (length self.old.free) (length self.new.free) }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         let last = self.tables[table].len() - 1;
         let from = self.tables[table][last];
@@ -197,6 +227,7 @@ impl Pool {
         ensures adds { specs.Adds result table self.old.tables self.new.tables × (specs.uses result self.old.tables ≡ 0) }
         ensures uses_one { length self.new.free + 1 ≡ length self.old.free }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         match self.free.pop() {
             Some(page) => {
@@ -219,6 +250,7 @@ impl Pool {
                 + specs.lone (drop (length (get_or self.old.tables table []) - 1) (get_or self.old.tables table [])) self.old.tables
         }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         if let Some(page) = self.tables[table].pop() {
             let left = self.holders[page as usize] - 1;
@@ -238,6 +270,7 @@ impl Pool {
         ensures shares { self.new.tables ≡ set self.old.tables to (take (at + 1) (get_or self.old.tables from [])) }
         ensures uses_none { self.new.free ≡ self.old.free }
         ensures no_page_lost { length self.new.holders ≡ length self.old.holders }
+        ensures backing { self.new.backing ≡ self.old.backing }
     {
         let page = self.tables[from][at];
         self.holders[page as usize] += 1;

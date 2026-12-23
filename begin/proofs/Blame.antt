@@ -1,0 +1,381 @@
+-- Which slots have entries in common, and which ones nobody may use: the goals of `faults`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Blame {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.begin.crate.needs {𝓁} as goal
+from Rattle.begin.crate.proofs.Lists use
+    all-same, append-more, append-nil, beyond, drop-found, long-append, long-set, no-more, read, same-some,
+    set-beside, set-here
+from Rattle.begin.specs.Faults use
+    Sources, Traced, allowed, began, gets, given_by, marked, next_family, no_origin, origin_at, origin_from
+from Rattle.begin.types use faults-Origin as Origin, faults-Origins as Origins
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## A request gets a slot
+
+began-here : (slots : List Origin) (last slot : ℕ) (donor : Option ℕ) (place : ℕ) → slot < length slots → place ≡ slot
+    → origin_at place (began slots last slot donor) ≡ origin_from slots last donor
+began-here slots last slot donor _ inside same =
+    ap (λ place. origin_at place (began slots last slot donor)) same
+      ∙ set-here slots slot (origin_from slots last donor) no_origin inside
+
+began-beside : (slots : List Origin) (last slot : ℕ) (donor : Option ℕ) (place : ℕ) → place ≢ slot
+    → origin_at place (began slots last slot donor) ≡ origin_at place slots
+began-beside slots last slot donor place differs =
+    set-beside slots slot place (origin_from slots last donor) no_origin differs
+
+-- What `gets` says, in cases.
+abbrev Got : Sources → (slot : ℕ) → (donor : Option ℕ) → (request place source : ℕ) → Type 0
+Got has slot donor request place source =
+    ((place ≡ slot) × ((source ≡ request) ⊎ (given_by has donor source ≡ true)))
+      ⊎ ((place ≢ slot) × (has place source ≡ true))
+
+got : (has : Sources) (slot : ℕ) (donor : Option ℕ) (request place source : ℕ)
+    → gets has slot donor request place source ≡ true → Got has slot donor request place source
+got has slot donor request place source is = on (eqb place slot) refl is
+  where
+    own : (test : Bool) → eqb source request ≡ test → (test || given_by has donor source) ≡ true
+        → (source ≡ request) ⊎ (given_by has donor source ≡ true)
+    own true same _ = inl (grind only same)
+    own false _ gave = inr gave
+    on : (test : Bool) → eqb place slot ≡ test
+        → cond test (eqb source request || given_by has donor source) (has place source) ≡ true
+        → Got has slot donor request place source
+    on true same is = inl (grind only same, own (eqb source request) refl is)
+    on false differs is = inr (grind only differs, is)
+
+not-both : {test : Bool} → test ≡ false → test ≡ true → ⊥
+not-both no-one yes-one = absurd (grind only (no-one, yes-one))
+
+-- It has the family of all whose entries it gets.
+joins : {slots : List Origin} {has : Sources} {faulty : ℕ → Bool} (last : ℕ) (donor : Option ℕ) (request : ℕ)
+    → Traced slots has faulty → (other source : ℕ) → has other request ≡ false → (source ≡ request) ⊎ (given_by has donor source ≡ true) → has other source ≡ true
+    → (origin_from slots last donor).family ≡ (origin_at other slots).family
+joins {has} _ _ _ _ other source new (inl own) had =
+    absurd (not-both new (subst (λ source. has other source ≡ true) own had))
+joins _ None _ _ _ _ _ (inr never) _ = absurd (grind only never)
+joins _ (Some donor) _ traced other source _ (inr gave) had = traced.family donor other source gave had
+
+pub began-traced : {slots : List Origin} {has : Sources} {faulty : ℕ → Bool} (last slot : ℕ) (donor : Option ℕ)
+    (request : ℕ) → Traced slots has faulty → slot < length slots
+    → ((other : ℕ) → other ≢ slot → has other request ≡ false)
+    → faulty request ≡ false → Traced (began slots last slot donor) (gets has slot donor request) faulty
+began-traced {slots} {has} {faulty} last slot donor request traced inside new fine = record {
+  inside = λ place source had. is-inside place source (got has slot donor request place source had);
+  family = λ one other source had had'.
+      alike one other source (got has slot donor request one source had) (got has slot donor request other source had');
+  bad = λ place source fault had. spoils place source fault (got has slot donor request place source had);
+}
+  where
+    long : length (began slots last slot donor) ≡ length slots
+    long = long-set slots slot (origin_from slots last donor)
+
+    is-inside : (place source : ℕ) → Got has slot donor request place source
+        → place < length (began slots last slot donor)
+    is-inside place _ (inl (here, _)) = omega only (inside, here, long)
+    is-inside place source (inr (_, had)) = omega only (traced.inside place source had, long)
+
+    alike : (one other source : ℕ) → Got has slot donor request one source → Got has slot donor request other source
+        → (origin_at one (began slots last slot donor)).family ≡ (origin_at other (began slots last slot donor)).family
+    alike one other source (inl (here, _)) (inl (there, _)) = ap (λ it. it.family)
+        (began-here slots last slot donor one inside here ∙ sym (began-here slots last slot donor other inside there))
+    alike one other source (inl (here, gave)) (inr (differs, had)) =
+        ap (λ it. it.family) (began-here slots last slot donor one inside here)
+          ∙ joins last donor request traced other source (new other differs) gave had
+          ∙ sym (ap (λ it. it.family) (began-beside slots last slot donor other differs))
+    alike one other source (inr (differs, had)) (inl (there, gave)) =
+        ap (λ it. it.family) (began-beside slots last slot donor one differs)
+          ∙ sym (joins last donor request traced one source (new one differs) gave had)
+          ∙ sym (ap (λ it. it.family) (began-here slots last slot donor other inside there))
+    alike one other source (inr (differs, had)) (inr (differs', had')) =
+        ap (λ it. it.family) (began-beside slots last slot donor one differs)
+          ∙ traced.family one other source had had'
+          ∙ sym (ap (λ it. it.family) (began-beside slots last slot donor other differs'))
+
+    from-bad : (which : Option ℕ) (source : ℕ) → faulty source ≡ true → given_by has which source ≡ true
+        → (origin_from slots last which).bad ≡ true
+    from-bad None _ _ never = absurd (grind only never)
+    from-bad (Some one) source fault had = traced.bad one source fault had
+
+    spoils : (place source : ℕ) → faulty source ≡ true → Got has slot donor request place source
+        → (origin_at place (began slots last slot donor)).bad ≡ true
+    spoils place source fault (inl (here, inl own)) =
+        absurd (not-both fine (subst (λ source. faulty source ≡ true) own fault))
+    spoils place source fault (inl (here, inr gave)) =
+        ap (λ it. it.bad) (began-here slots last slot donor place inside here) ∙ from-bad donor source fault gave
+    spoils place source fault (inr (differs, had)) =
+        ap (λ it. it.bad) (began-beside slots last slot donor place differs) ∙ traced.bad place source fault had
+
+-- ## A request had a fault
+
+long-marked : (family : ℕ) (slots : List Origin) → length (marked family slots) ≡ length slots
+long-marked _ [] = refl
+long-marked family (_ ∷ slots) = ap suc (long-marked family slots)
+
+same-family : (family : ℕ) (slots : List Origin) (place : ℕ)
+    → (origin_at place (marked family slots)).family ≡ (origin_at place slots).family
+same-family _ [] _ = refl
+same-family _ (_ ∷ _) zero = refl
+same-family family (_ ∷ slots) (suc place) = same-family family slots place
+
+or-left : (a b : Bool) → a ≡ true → (a || b) ≡ true
+or-left true _ _ = refl
+or-left false _ never = absurd (grind only never)
+
+or-right : (a b : Bool) → b ≡ true → (a || b) ≡ true
+or-right true _ _ = refl
+or-right false _ is = is
+
+still-bad : (family : ℕ) (slots : List Origin) (place : ℕ) → (origin_at place slots).bad ≡ true
+    → (origin_at place (marked family slots)).bad ≡ true
+still-bad _ [] _ is = is
+still-bad family (one ∷ _) zero is = or-left one.bad (eqb one.family family) is
+still-bad family (_ ∷ slots) (suc place) is = still-bad family slots place is
+
+now-bad : (family : ℕ) (slots : List Origin) (place : ℕ) → place < length slots
+    → (origin_at place slots).family ≡ family → (origin_at place (marked family slots)).bad ≡ true
+now-bad _ [] _ never _ = absurd (omega only never)
+now-bad family (one ∷ _) zero _ is = or-right one.bad (eqb one.family family) (grind only is)
+now-bad family (_ ∷ slots) (suc place) inside is = now-bad family slots place (omega only inside) is
+
+pub marked-traced : {slots : List Origin} {has : Sources} {faulty : ℕ → Bool} (family slot : ℕ)
+    → Traced slots has faulty → (origin_at slot slots).family ≡ family
+    → Traced (marked family slots) has (λ source. faulty source || has slot source)
+marked-traced {slots} {has} {faulty} family slot traced is = record {
+  inside = λ place source had. omega only (traced.inside place source had, long-marked family slots);
+  family = λ one other source had had'. same-family family slots one ∙ traced.family one other source had had'
+      ∙ sym (same-family family slots other);
+  bad = λ place source. spoils place source (faulty source) refl;
+}
+  where
+    spoils : (place source : ℕ) (test : Bool) → faulty source ≡ test → (test || has slot source) ≡ true
+        → has place source ≡ true → (origin_at place (marked family slots)).bad ≡ true
+    spoils place source true fault _ had = still-bad family slots place (traced.bad place source fault had)
+    spoils place source false _ blamed had = now-bad family slots place (traced.inside place source had)
+        (traced.family place slot source had blamed ∙ is)
+
+-- ## How much may be used
+
+pub allowed-at : (slots : List Origin) (limits : List ℕ) (slot : ℕ)
+    → get_or (allowed slots limits) slot 0 ≡ cond (origin_at slot slots).bad 0 (get_or limits slot 0)
+allowed-at [] _ _ = refl
+allowed-at (one ∷ slots) [] slot = sym (on (origin_at slot (one ∷ slots)).bad)
+  where
+    on : (test : Bool) → ◌≡◌ {A = ℕ} (cond test 0 (get_or [] slot 0)) 0
+    on true = refl
+    on false = refl
+allowed-at (_ ∷ _) (_ ∷ _) zero = refl
+allowed-at (_ ∷ slots) (_ ∷ limits) (suc slot) = allowed-at slots limits slot
+
+pub good-if : (slots : List Origin) (limits : List ℕ) (slot : ℕ) → 0 < get_or (allowed slots limits) slot 0
+    → (origin_at slot slots).bad ≡ false
+good-if slots limits slot some = on (origin_at slot slots).bad refl
+  where
+    on : (test : Bool) → (origin_at slot slots).bad ≡ test → test ≡ false
+    on false _ = refl
+    on true is = absurd (omega only (some, allowed-at slots limits slot
+        ∙ ap (λ test. cond test 0 (get_or limits slot 0)) is))
+
+allowed-none : (slots : List Origin) → allowed slots [] ≡ []
+allowed-none [] = refl
+allowed-none (_ ∷ _) = refl
+
+-- ## The goals
+
+pub faults-impl-Origins-new-loop-left-preserved : goal.faults-impl-Origins-new-loop-left-preserved-goal
+faults-impl-Origins-new-loop-left-preserved it =
+    let (long, same) = it.loop-left.invariant in
+    let pushed = it.push.ensures.value ∙ ap (λ one. it.loop-left.slots ++ [ one ]) it.unknown.ensures.value in
+    (subst (λ those. length those + it.left.result ≡ it.args.count) (sym pushed)
+        (omega only (long, it.left.is, it.loop-left-test.is, long-append it.loop-left.slots [ no_origin ])),
+      λ slot. ap (λ those. get_or those slot no_origin) pushed ∙ all-same it.loop-left.slots no_origin same slot)
+
+pub faults-impl-Origins-of-returns : goal.faults-impl-Origins-of-returns-goal
+faults-impl-Origins-of-returns it = elim it.if-slot-len.branch [
+  | inl way ↦ way.value-is ∙ read no_origin way.deref.ensures.value refl way.element-value.is
+  | inr way ↦ way.value-is ∙ way.unknown.ensures.value
+      ∙ sym (beyond it.args.self.now.slots it.args.slot no_origin (omega only (way.if-slot-len.is, it.len.ensures.value)))
+]
+
+long-is : {A : Type 0} {all : List A} {count at at' : ℕ} → at < count → count ≡ length all → at' ≡ at + 1
+    → at' ≤ length all
+long-is less is next = omega only (less, is, next)
+
+-- The list with one more origin, and what is left.
+one-more : (family at : ℕ) {slots all all' : List Origin} {one : Origin} (bad : Bool)
+    → get_elem? slots at ≡ Some one → bad ≡ (one.bad || eqb one.family family)
+    → all' ≡ all ++ [ record one { bad = bad } ] → all ++ marked family (drop at slots) ≡ marked family slots
+    → all' ++ marked family (drop (at + 1) slots) ≡ marked family slots
+one-more family at {slots} {all} {one} bad found is pushed so_far =
+    ap (λ all. all ++ marked family (drop (at + 1) slots))
+        (pushed ∙ ap (λ bad. all ++ [ record one { bad = bad } ]) is)
+      ∙ append-more all [ record one { bad = one.bad || eqb one.family family } ] (marked family (drop (at + 1) slots))
+      ∙ ap (λ rest. all ++ marked family rest) (sym (drop-found slots at found))
+      ∙ so_far
+
+pub faults-impl-Origins-spoil-loop-at-preserved : goal.faults-impl-Origins-spoil-loop-at-preserved-goal
+faults-impl-Origins-spoil-loop-at-preserved it =
+    let slots = it.args.self.old.slots in
+    let (_, so_far) = it.loop-at.invariant in
+    let one = it.element-value.value in
+    let found = ap (λ all. get_elem? all it.loop-at.at) (sym it.deref-one.ensures.value) ∙ it.element-value.is in
+    let bad : it.after-if-bad.value ≡ (one.bad || eqb one.family it.args.family) = elim it.after-if-bad.branch [
+        | inl way ↦ way.value-is ∙ sym (elim way.after-if-bad-2.branch [
+            | inl way ↦ or-left one.bad (eqb one.family it.args.family) way.if-bad.is
+            | inr way ↦ or-right one.bad (eqb one.family it.args.family) (grind only way.if-family-family.is)
+          ])
+        | inr way ↦ way.value-is ∙ sym (ap (λ bad. bad || eqb one.family it.args.family) way.if-bad.is
+            ∙ grind only way.if-family-family.is)
+      ] in
+    (long-is {all = slots} it.loop-at-test.is it.len.ensures.value it.at.is,
+      ap (λ at. it.borrow-push.new ++ marked it.args.family (drop at slots)) it.at.is
+        ∙ one-more it.args.family it.loop-at.at {all = it.loop-at.all} {one = one} it.after-if-bad.value found bad
+            it.push.ensures.value so_far)
+
+pub faults-impl-Origins-spoil-returns-clause-slots : goal.faults-impl-Origins-spoil-returns-clause-slots-goal
+faults-impl-Origins-spoil-returns-clause-slots it =
+    let slots = it.args.self.old.slots in
+    ap (λ (self : Origins). self.slots) it.end-self
+      ∙ sym (append-nil it.loop-at.all)
+      ∙ ap (λ rest. it.loop-at.all ++ marked it.args.family rest)
+          (sym (no-more slots {at = it.loop-at.at} (omega only (it.loop-at-test.is, it.len.ensures.value))))
+      ∙ it.loop-at.invariant.1
+
+pub faults-impl-Origins-spoil-returns-clause-traced : goal.faults-impl-Origins-spoil-returns-clause-traced-goal
+faults-impl-Origins-spoil-returns-clause-traced it has faulty slot traced is =
+    subst (λ slots. Traced slots has (λ source. faulty source || has slot source))
+      (sym (faults-impl-Origins-spoil-returns-clause-slots it)) (marked-traced it.args.family slot traced is)
+
+set-outside : {A : Type 0} (all : List A) (at : ℕ) (one : A) → length all ≤ at → set all at one ≡ all
+set-outside [] _ _ _ = refl
+set-outside (_ ∷ _) zero _ short = absurd (omega only short)
+set-outside (first ∷ rest) (suc at) one short = ap (first ∷◌) (set-outside rest at one (omega only short))
+
+next-is : (last now : ℕ) → ((last < 18446744073709551615) × (now ≡ last + 1)) ⊎ ((18446744073709551615 ≤ last) × (now ≡ last))
+    → now ≡ next_family last
+next-is last now (inl (less, is)) =
+    let test : ltb last 18446744073709551615 ≡ true = grind only less in
+    is ∙ sym (ap (λ test. cond test (last + 1) last) test)
+next-is last now (inr (more, is)) =
+    let test : ltb last 18446744073709551615 ≡ false = grind only more in
+    is ∙ sym (ap (λ test. cond test (last + 1) last) test)
+
+pub faults-impl-Origins-begins-returns-clause-slots : goal.faults-impl-Origins-begins-returns-clause-slots-goal
+faults-impl-Origins-begins-returns-clause-slots it =
+    let slots = it.args.self.old.slots in
+    let last = it.args.self.old.last in
+    let slot = it.args.slot in
+    let own : it.match-donor.own ≡ origin_from slots last it.args.donor = elim it.match-donor.branch [
+        | inl way ↦ way.own-is ∙ way.of-own.ensures.value ∙ sym (ap (origin_from slots last) way.in-Some.is)
+        | inr way ↦ way.own-is
+            ∙ ap (λ family. record { family = family; bad = false })
+                (next-is last way.if-last-lt18446744073709551615.self-last
+                  (elim way.if-last-lt18446744073709551615.branch [
+                    | inl way ↦ inl (way.if-last-lt18446744073709551615.is, way.self-last-is)
+                    | inr way ↦ inr (way.if-last-lt18446744073709551615.is, way.self-last-is)
+                  ]))
+            ∙ sym (ap (origin_from slots last) way.in-None.is)
+      ] in
+    ap (λ (self : Origins). self.slots) it.end-self ∙ elim it.if-slot-len.branch [
+      | inl way ↦ way.self-slots-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+          ∙ ap (λ all. set all slot it.match-donor.own) way.deref_mut.ensures.before
+          ∙ ap (set slots slot) own
+      | inr way ↦ way.self-slots-is
+          ∙ sym (set-outside slots slot (origin_from slots last it.args.donor)
+              (omega only (way.if-slot-len.is, it.len.ensures.value)))
+    ]
+
+pub faults-impl-Origins-begins-returns-clause-traced : goal.faults-impl-Origins-begins-returns-clause-traced-goal
+faults-impl-Origins-begins-returns-clause-traced it has faulty request traced inside new fine =
+    subst (λ slots. Traced slots (gets has it.args.slot it.args.donor request) faulty)
+      (sym (faults-impl-Origins-begins-returns-clause-slots it))
+      (began-traced it.args.self.old.last it.args.slot it.args.donor request traced inside new fine)
+
+-- One more limit. `bad` is said of the slot at this place, if there is one.
+one-allowed : (at : ℕ) (slots : List Origin) (limits all : List ℕ) {all' : List ℕ} {limit value : ℕ} (bad : Bool)
+    → get_elem? limits at ≡ Some limit → bad ≡ (origin_at at slots).bad → value ≡ cond bad 0 limit
+    → all' ≡ all ++ [ value ] → all ++ allowed (drop at slots) (drop at limits) ≡ allowed slots limits
+    → all' ++ allowed (drop (at + 1) slots) (drop (at + 1) limits) ≡ allowed slots limits
+one-allowed at slots limits all {all'} {limit} {value} bad found is value-is pushed so_far =
+    ap (λ all. all ++ allowed (drop (at + 1) slots) (drop (at + 1) limits)) pushed
+      ∙ append-more all [ value ] (allowed (drop (at + 1) slots) (drop (at + 1) limits))
+      ∙ ap (all ++◌) (step (here-or-past slots at))
+      ∙ so_far
+  where
+    here-or-past : (all : List Origin) (at : ℕ)
+        → ((one : Origin) × (drop at all ≡ one ∷ drop (at + 1) all) × (one ≡ origin_at at all)) ⊎ (length all ≤ at)
+    here-or-past [] _ = inr omega
+    here-or-past (one ∷ _) zero = inl (one, refl, refl)
+    here-or-past (first ∷ rest) (suc at) = elim (here-or-past rest at) [
+      | inl (one, is, same) ↦
+          let next : suc (at + 1) ≡ suc at + 1 = omega in
+          inl (one, is ∙ ap (λ at. one ∷ drop at (first ∷ rest)) next, same)
+      | inr short ↦ inr (omega only short)
+    ]
+    ap2 : {a b : List Origin} {c d : List ℕ} → a ≡ b → c ≡ d → allowed a c ≡ allowed b d
+    ap2 {b} {c} one other = ap (λ a. allowed a c) one ∙ ap (allowed b) other
+    step : ((one : Origin) × (drop at slots ≡ one ∷ drop (at + 1) slots) × (one ≡ origin_at at slots))
+          ⊎ (length slots ≤ at)
+        → value ∷ allowed (drop (at + 1) slots) (drop (at + 1) limits) ≡ allowed (drop at slots) (drop at limits)
+    step (inl (one, rest, same)) =
+        ap (◌∷ allowed (drop (at + 1) slots) (drop (at + 1) limits))
+            (value-is ∙ ap (λ bad. cond bad 0 limit) (is ∙ ap (λ (one : Origin). one.bad) (sym same)))
+          ∙ ap2 (sym rest) (sym (drop-found limits at found))
+    step (inr short) =
+        ap (◌∷ allowed (drop (at + 1) slots) (drop (at + 1) limits))
+            (value-is ∙ ap (λ bad. cond bad 0 limit)
+              (is ∙ ap (λ (one : Origin). one.bad) (beyond slots at no_origin short)))
+          ∙ ap (λ slots. limit ∷ allowed slots (drop (at + 1) limits)) (no-more slots {at = at + 1} (omega only short))
+          ∙ sym (ap2 (no-more slots {at = at} short) (drop-found limits at found))
+
+pub faults-impl-Origins-allowed-loop-at-preserved : goal.faults-impl-Origins-allowed-loop-at-preserved-goal
+faults-impl-Origins-allowed-loop-at-preserved it =
+    let slots = it.args.self.now.slots in
+    let limits = it.args.limits.now in
+    let at = it.loop-at.at in
+    let (_, so_far) = it.loop-at.invariant in
+    let read-bad : (one : Origin) (all : List Origin) → all ≡ slots → get_elem? all at ≡ Some one
+        → one.bad ≡ (origin_at at slots).bad = λ one all same found.
+          ap (λ (one : Origin). one.bad) (read no_origin same refl found) in
+    let bad : it.after-if-at-len.bad ≡ (origin_at at slots).bad = elim it.after-if-at-len.branch [
+        | inl way ↦ way.bad-is ∙ sym way.if-bad.is
+            ∙ read-bad way.element-value.value way.deref.result.now way.deref.ensures.value way.element-value.is
+        | inr way ↦ way.bad-is ∙ elim way.not-then-at-len.branch [
+            | inl way ↦ ap (λ (one : Origin). one.bad)
+                (sym (beyond slots at no_origin (omega only (way.if-at-len.is, it.len-2.ensures.value))))
+            | inr way ↦ sym way.if-bad.is
+                ∙ read-bad way.element-value.value way.deref.result.now way.deref.ensures.value way.element-value.is
+          ]
+      ] in
+    let (limit, found) = there limits at (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let value : it.if-bad-2.value ≡ cond it.after-if-at-len.bad 0 limit = elim it.if-bad-2.branch [
+        | inl way ↦ way.value-is ∙ sym (ap (λ bad. cond bad 0 limit) way.if-bad-2.is)
+        | inr way ↦ way.value-is ∙ same-some (sym way.element-limits.is ∙ found)
+            ∙ sym (ap (λ bad. cond bad 0 limit) way.if-bad-2.is)
+      ] in
+    (long-is {all = limits} it.loop-at-test.is it.len.ensures.value it.at.is,
+      ap (λ at. it.borrow-push.new ++ allowed (drop at slots) (drop at limits)) it.at.is
+        ∙ one-allowed at slots limits it.loop-at.all it.after-if-at-len.bad found bad value it.push.ensures.value so_far)
+  where
+    there : (all : List ℕ) (at : ℕ) → at < length all → (one : ℕ) × (get_elem? all at ≡ Some one)
+    there [] _ never = absurd (omega only never)
+    there (one ∷ _) zero _ = (one, refl)
+    there (_ ∷ rest) (suc at) inside = there rest at (omega only inside)
+
+pub faults-impl-Origins-allowed-returns : goal.faults-impl-Origins-allowed-returns-goal
+faults-impl-Origins-allowed-returns it =
+    let slots = it.args.self.now.slots in
+    let limits = it.args.limits.now in
+    sym (append-nil it.loop-at.all)
+      ∙ ap (it.loop-at.all ++◌) (sym (allowed-none (drop it.loop-at.at slots)))
+      ∙ ap (λ rest. it.loop-at.all ++ allowed (drop it.loop-at.at slots) rest)
+          (sym (no-more limits {at = it.loop-at.at} (omega only (it.loop-at-test.is, it.len.ensures.value))))
+      ∙ it.loop-at.invariant.1

@@ -38,6 +38,8 @@ pub struct Line {
     pub id: u64,
     pub sample: Sample,
     pub salt: u64,
+    /// How many tokens of its prompt didn't have to run.
+    pub cached: u32,
 }
 
 /// Why a request has all that it gets.
@@ -61,4 +63,7 @@ pub struct News {
     pub id: u64,
     pub tokens: Vec<u32>,
     pub end: Option<End>,
+    /// How many tokens of its prompt didn't have to run, because another request had left them. This is 0 if it was
+    /// cancelled.
+    pub cached: u32,
 }

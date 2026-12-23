@@ -1,5 +1,6 @@
 -- What the contracts of admission mean.
 
+pub mod Crowd
 pub mod Memory
 from Rattle.admit.types use parked-Parked as Parked
 from RattleGenerated.Prelude use

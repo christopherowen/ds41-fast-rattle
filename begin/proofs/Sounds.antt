@@ -610,7 +610,7 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
         on None _ (_, _, never) = absurd (omega only never)
         on (Some job) is (_, reads, some) =
             let inside = runs_inside job is in
-            let (waits, same_salt, _) = lends-some (past_at slot pasts) (get_or limits slot 0) _ refl some in
+            let (waits, same_salt, limit) = lends-some (past_at slot pasts) (get_or limits slot 0) _ refl some in
             let used = ap (λ job. has_job job || is_kept slot engine) is in
             let of = (fits.slots slot inside).used used in
             let short = take-most job.prompt (text_of slot engine) in
@@ -619,7 +619,8 @@ mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List 
                     ap (λ test. cond test (held_by slot engine) (past_at slot pasts).again) none)
                 | inr isnt ↦ still_reads (world.places slot) (of.place job is).0 (λ none. grind only (isnt, none))
               ] in
-            (inside, omega only (is-max plan.kept (held_by slot engine + 1)), same_salt, (job, is, refl, less), waits)
+            (inside, omega only (is-max plan.kept (held_by slot engine + 1)), same_salt, (job, is, refl, less), waits,
+              omega only (some, limit))
 
     pub running-sound : {parked : Baseline} {choice : Choice}
         → Picked pasts.rules asked parked (donors_of pasts engine salt limits engine.memory.active) choice

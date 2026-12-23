@@ -117,6 +117,7 @@ enum Kind { LOAD = 1, MAP, UNMAP, WARM, FORGET = 12, RESET = 13, CHOOSE = 15, ST
 
 struct Rank {
     std::vector<Words> given;         // What its mover got.
+    std::vector<bool> said_full;      // Whether it said to that one that there is no memory.
     std::set<uint32_t> slabs;
     std::deque<Words> coming;         // Orders on the link.
     std::deque<Words> replies;        // Replies on the link.
@@ -186,6 +187,7 @@ struct Run {
         expect(rank.busy.empty(), "a mover got an order before it answered the last one", order);
         rank.given.push_back(order), rank.busy = order, rank.full = false;
         answers(rank);
+        rank.said_full.push_back(rank.full);
     }
 
     void goes_out(const Words& order, bool own) {
@@ -353,21 +355,39 @@ struct Run {
         ended = true;
     }
 
-    // Each mover was given all orders, but for those that it had no memory for.
+    // Each mover was given all orders in turn, up to some point, but for each `Map` that its rank had no memory for,
+    // together with the `Unmap` after it. If the mover itself said `Full`, it was given the `Map`, but not the `Unmap`.
+    // That is `Deals` in crew/specs/History.antt. The same `Map` may come twice, so all ways to skip some are tried.
     void check_given() const {
         for (size_t who = 0; who < ranks.size(); ++who) {
-            size_t at = 0;
             const std::vector<Words>& given = ranks[who].given;
-            for (size_t i = 0; i < sent.size() && at < given.size(); ++i) {
-                Words own = sent[i];
+            // How many of the given ones the first `i` orders can account for.
+            std::vector<std::set<size_t>> found(sent.size() + 1);
+            found[0].insert(0);
+            bool all = given.empty();
+            for (size_t i = 0; i < sent.size(); ++i) {
+                Words own = sent[i], undo = sent[i];
                 if (own[0] == LOAD && who > 0) own[2] = uint32_t(who), own.back() = uint32_t('/' | 'p' << 8 | ('0' + who) << 16);
-                if (given[at] == own) { ++at; continue; }
-                Words undo = sent[i];
                 undo[0] = UNMAP;
-                expect(sent[i][0] == MAP || (sent[i][0] == UNMAP && i > 0 && sent[i - 1][0] == MAP), "one is missing", sent[i]);
-                if (sent[i][0] == MAP && i + 1 < sent.size()) expect(sent[i + 1] == undo, "a Map is missing", sent[i]);
+                const bool undone = sent[i][0] == MAP && i + 1 < sent.size() && sent[i + 1] == undo;
+                for (const size_t at : found[i]) {
+                    if (undone) found[i + 2].insert(at);
+                    if (at == given.size() || given[at] != own) continue;
+                    all = all || at + 1 == given.size();
+                    if (!ranks[who].said_full[at]) found[i + 1].insert(at + 1);
+                    else if (undone) found[i + 2].insert(at + 1);
+                }
             }
-            expect(at == given.size(), "a mover got something else on rank " + std::to_string(who));
+            if (all) continue;
+            const auto show = [](const char* what, const std::vector<Words>& orders) {
+                for (const Words& order : orders) {
+                    std::printf("%s", what);
+                    for (const uint32_t word : order) std::printf(" %u", word);
+                    std::printf("\n");
+                }
+            };
+            show("sent", sent), show("given", given);
+            expect(all, "a mover got something else on rank " + std::to_string(who));
         }
     }
 

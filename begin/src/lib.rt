@@ -10,17 +10,20 @@
 
 #![targets("x86_64-linux")]
 
+pub mod faults;
 pub mod parked;
 
 ghost {
     from Rattle.begin.specs use
         Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
         Sound, Swept, Unused, adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
-        forget, from_checkpoint, from_pages, from_running, goes_on_from, has_all, has_job, hold_for, least_of,
-        left_over, lender, max_of, offered, orders_after, past_after, past_at, plan_of, saves_more, start_of, stays,
-        still_full, way_at, way_end, whole_for, widened
+        forget, from_checkpoint, from_pages, from_running, giver, goes_on_from, has_all, has_job, hold_for, least_of,
+        left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
+        saves_more, slot_in, spoiled_of, start_of, stays, still_full, way_at, way_end, whole_for, widened
 };
+ghost { from Rattle.begin.specs.Faults use Sources, Traced, Untouched, allowed, began, gets, marked, origin_at };
 ghost { from Rattle.begin.specs.Mover use Obeys, Passes, Place, Takes, World, after };
+ghost { from Rattle.admit.specs.Crowd use All_go, Crowd, Enough, place_of };
 ghost { from Rattle.admit.specs.Memory use is_parked };
 ghost { from Rattle.serve.specs use IsPart, Passed, Planned, Restarted, Submitted, job_of, text_of };
 ghost { from Rattle.orders.types use Order };
@@ -29,7 +32,8 @@ ghost { from Rattle.resume.types use Later, Now };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.List use [] };
 
-use admit::{Admitted, Start};
+use admit::{Admitted, Limits, Start};
+use faults::Origins;
 use orders::Order;
 use parked::{best_checkpoint, best_replay, Offer};
 use resume::donor::{choose, Choice, Donor, Entries, Parked};
@@ -42,6 +46,22 @@ use turn::Hold;
 pub const LEAST: u32 = 256;
 /// A request that still runs makes a checkpoint only of a prompt with so many tokens.
 pub const LEAST_RUNNING: u32 = 512;
+
+/// What a checkpoint takes in the memory of each rank. It has the last 128 rows of 40 layers and of the drafter's 3, of
+/// 512 numbers each, and 4 rows of 5120, all with two bytes a number. The first halves of 3 pairs take the rest.
+/// `snapshot_host_bytes`.
+pub const CHECKPOINT: u64 = 5689356;
+
+/// The limits on parked slots, from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`. Without these settings
+/// they are 4 and 256. `chain_max_from_env` and `ckpt_host_budget_from_env`.
+#[total]
+pub fn limits(chain: u32, mib: u32) -> Limits
+    ensures { result ≡ limits_of chain mib }
+{
+    let line = if chain < 64 { chain } else { 64 };
+    let room = if mib > 16 { mib as u64 } else { 16 };
+    Limits { line, checkpoints: (room * 1048576 / CHECKPOINT) as u32 }
+}
 
 /// What is remembered of a slot.
 #[derive(Clone, Copy)]
@@ -70,6 +90,8 @@ pub struct Pasts {
     pub rules: Rules,
     /// One for each slot.
     pub slots: Vec<Past>,
+    /// Which slots have entries in common, and which ones nobody may use.
+    pub origins: Origins,
     ghost chunk: { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) },
 }
 
@@ -100,6 +122,8 @@ pub struct Begun {
 pub struct Whole {
     pub slot: u32,
     pub orders: Vec<Order>,
+    /// For `fault`, if the token isn't a number.
+    pub family: u64,
 }
 
 /// What is remembered of a slot that nobody has.
@@ -189,6 +213,8 @@ impl Pasts {
         ensures new {
             (result.rules ≡ rules) × (length result.slots ≡ count) × ((slot : ℕ) → past_at slot result ≡ specs.nobody)
         }
+        ensures origins { length result.origins.slots ≡ count }
+        ensures traced { Traced result.origins.slots (λ _ _. false) (λ _. false) }
         ensures right {
             (engine : _) (world : World) → engine.memory.count ≡ count → Unused engine world → Fits result engine world
         }
@@ -199,7 +225,7 @@ impl Pasts {
             slots.push(nobody());
             left -= 1;
         }
-        Pasts { rules, slots }
+        Pasts { rules, slots, origins: Origins::new(count) }
     }
 
     #[total]
@@ -211,17 +237,24 @@ impl Pasts {
 
     /// The parked slot whose checkpoint has the whole prompt, and what the mover has to do first. Then the first token
     /// comes from `Choose` for this slot and the prompt's last position, and not from a pass. If that token doesn't end
-    /// the request, `ways` says what it begins with. The original lets it have a slot first.
+    /// the request, `ways` says what it begins with. If the token isn't a number, `fault` has to know. The original lets
+    /// the request have a slot first.
     #[total]
     pub fn whole(&self, engine: &Engine, prompt: &[u32], salt: u64, limits: &[u32]) -> Option<Whole>
         requires fits { (0 < length prompt.now) × (length prompt.now < 2 ^ 31) }
         ensures best {
             (best : _)
             × Best_of
-              (Offers_checkpoint self.now engine.now prompt.now salt limits.now (max_of 256 (length prompt.now))
-                (length prompt.now))
+              (Offers_checkpoint self.now engine.now prompt.now salt (allowed self.now.origins.slots limits.now)
+                (max_of 256 (length prompt.now)) (length prompt.now))
               engine.now.memory.parked (length engine.now.memory.parked) best
-            × (result ≡ whole_for (length prompt.now) best)
+            × (result ≡ whole_for self.now.origins.slots (length prompt.now) best)
+        }
+        // It has no entry of a request that had a fault, or whose entries one with a fault had.
+        ensures good {
+            (it : _) → result ≡ Some it
+            → ((origin_at it.slot self.now.origins.slots).bad ≡ false)
+                × ((has : Sources) (faulty : _) → Traced self.now.origins.slots has faulty → Untouched has faulty it.slot)
         }
         ensures right {
             (it : _) → result ≡ Some it
@@ -232,10 +265,11 @@ impl Pasts {
     {
         let count = prompt.len() as u32;
         let least = if count > LEAST { count } else { LEAST };
-        let best = best_checkpoint(self, engine, prompt, salt, limits, least, count)?;
+        let limits = self.origins.allowed(limits);
+        let best = best_checkpoint(self, engine, prompt, salt, limits.as_slice(), least, count)?;
         let mut orders = Vec::new();
         orders.push(Order::Restore { slot: best.slot, length: count, number: best.slot });
-        Some(Whole { slot: best.slot, orders })
+        Some(Whole { slot: best.slot, orders, family: self.family(best.slot) })
     }
 
     /// What a request can begin with, the best first. `text` is its prompt, and then the tokens that it has already.
@@ -245,6 +279,33 @@ impl Pasts {
     /// choices out: what is said of each choice doesn't depend on the others.
     #[total]
     pub fn ways(&self, engine: &Engine, text: &[u32], prompt: u32, salt: u64, limits: &[u32]) -> Vec<Way>
+        requires some { (0 < prompt) × (prompt ≤ length text.now) }
+        requires fits { (length text.now < 2 ^ 31) × (engine.now.memory.capacity < 2 ^ 31) }
+        ensures lists {
+            Lists self.now engine.now prompt text.now salt (allowed self.now.origins.slots limits.now) result
+        }
+        ensures sound {
+            (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
+            → (at : ℕ) (way : _) → get_elem? result at ≡ Some way
+            → Sound self.now engine.now prompt text.now salt (allowed self.now.origins.slots limits.now) way
+        }
+        // No way leads to an entry of a request that had a fault, or whose entries one with a fault had. `has` says who
+        // has whose entries. It begins with `new`, and goes on with `begins` and `fault`.
+        ensures good {
+            (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
+            → (at : ℕ) (way : _) → get_elem? result at ≡ Some way
+            → ((origin_at (slot_in way) self.now.origins.slots).bad ≡ false)
+                × ((has : Sources) (faulty : _) → Traced self.now.origins.slots has faulty
+                  → Untouched has faulty (slot_in way))
+        }
+        ensures ends { (at : ℕ) (way : _) → get_elem? result at ≡ Some way → way_end way < 2 ^ 32 }
+    {
+        self.within(engine, text, prompt, salt, self.origins.allowed(limits).as_slice())
+    }
+
+    /// The same, if these are the limits.
+    #[total]
+    fn within(&self, engine: &Engine, text: &[u32], prompt: u32, salt: u64, limits: &[u32]) -> Vec<Way>
         requires some { (0 < prompt) × (prompt ≤ length text.now) }
         requires fits { (length text.now < 2 ^ 31) × (engine.now.memory.capacity < 2 ^ 31) }
         ensures lists { Lists self.now engine.now prompt text.now salt limits.now result }
@@ -348,6 +409,18 @@ impl Pasts {
             → Begins_well self.new engine.now got.now ways.now salt result world
         }
         ensures clean { Is_clean self.new engine.now }
+        ensures origins {
+            self.new.origins.slots
+            ≡ began self.old.origins.slots self.old.origins.last got.now.slot (giver (way_at ways.now got.now.choice))
+        }
+        // `request` is one that hasn't computed anything yet, or only waited in this slot.
+        ensures traced {
+            (has : Sources) (faulty : ℕ → Bool) (request : ℕ) → Traced self.old.origins.slots has faulty
+            → got.now.slot < length self.old.origins.slots
+            → ((other : ℕ) → other ≢ got.now.slot → has other request ≡ false)
+            → (faulty request ≡ false) → Traced self.new.origins.slots
+                (gets has got.now.slot (giver (way_at ways.now got.now.choice)) request) faulty
+        }
     {
         let slot = got.slot;
         let Some(job) = engine.job(slot) else {
@@ -358,6 +431,7 @@ impl Pasts {
         let mut orders = self.sweep(engine, if adopts(&way) { None } else { Some(slot) });
         self.slots[slot as usize] = begun(&way, job.prompt, salt, known, &own);
         push_first(&mut orders, &way, slot, job.prompt, engine.text(slot));
+        self.origins.begins(slot, giver(&way));
         Begun { orders, hold: hold_for(&way, job.id) }
     }
 
@@ -375,8 +449,85 @@ impl Pasts {
             → Obeys result world' × Fits self.new engine.now (after result world')
         }
         ensures clean { Is_clean self.new engine.now }
+        ensures origins { self.new.origins ≡ self.old.origins }
     {
         self.sweep(engine, None)
+    }
+
+    /// The number that a slot has in common with all slots that have any of its entries, for `fault`.
+    #[total]
+    pub fn family(&self, slot: u32) -> u64
+        ensures { result ≡ (origin_at slot self.now.origins.slots).family }
+    {
+        self.origins.of(slot).family
+    }
+
+    /// A request needed a number that wasn't any. Then nobody gets anything any more from its slot, or from any slot that
+    /// has entries in common with it, whether it had them from there or they from it. The caller asks for the `family`
+    /// of its slot before another request has that. If the first token from a checkpoint isn't a number, the family is
+    /// `Whole::family`. Records of these slots in KV files mustn't be used either.
+    ///
+    /// Requests that run in such slots go on. `spoiled` says which parked slots go.
+    #[total]
+    pub fn fault(&mut self, family: u64)
+        ensures same { (self.new.rules ≡ self.old.rules) × (self.new.slots ≡ self.old.slots) }
+        ensures origins { self.new.origins.slots ≡ marked family self.old.origins.slots }
+        // All requests that computed something in the slot may be to blame.
+        ensures traced {
+            (has : Sources) (faulty : ℕ → Bool) (slot : ℕ) → Traced self.old.origins.slots has faulty
+            → (origin_at slot self.old.origins.slots).family ≡ family
+            → Traced self.new.origins.slots has (λ source. faulty source || has slot source)
+        }
+        ensures right { (engine : _) (world : World) → Fits self.old engine world → Fits self.new engine world }
+        ensures clean { (engine : _) → Is_clean self.old engine → Is_clean self.new engine }
+    {
+        self.origins.spoil(family);
+    }
+
+    /// The parked slots that nobody may use after a fault. The caller asks for them after each request that has ended,
+    /// also after a fault of its own, and empties them. Then it asks `crowd`, and calls `ended` in the end.
+    #[total]
+    pub fn spoiled(&self, engine: &Engine) -> Vec<u32>
+        ensures is { result ≡ spoiled_of self.now engine.now engine.now.memory.count }
+    {
+        let (count, mut slot, mut all) = (engine.memory().count(), 0, Vec::new());
+        while slot < count {
+            if self.origins.of(slot).bad && engine.memory().is_parked(slot) {
+                all.push(slot);
+            }
+            slot += 1;
+        }
+        all
+    }
+
+    /// The parked slots that have to go, in this order, after a request has ended and its slot `kept` was parked. So a
+    /// conversation doesn't take all slots, and the checkpoints don't take more memory than they may:
+    /// `enforce_parked_limits_locked`. The caller empties these slots, and calls `ended` then. If several requests end
+    /// at once, it asks for each of their slots, in the order in which they were parked, and empties what goes before
+    /// it asks for the next one.
+    #[total]
+    pub fn crowd(&self, engine: &Engine, kept: u32, limits: Limits) -> Vec<u32>
+        ensures not_there {
+            place_of engine.now.memory.parked kept (length engine.now.memory.parked) ≡ None → result ≡ []
+        }
+        ensures there {
+            (one : _) → place_of engine.now.memory.parked kept (length engine.now.memory.parked) ≡ Some one
+            → Crowd (take (one + 1) engine.now.memory.parked) one limits
+              (points_of self.now engine.now engine.now.memory.count) result
+        }
+        ensures enough {
+            (one : _) → place_of engine.now.memory.parked kept (length engine.now.memory.parked) ≡ Some one
+            → Enough (take (one + 1) engine.now.memory.parked) kept limits.checkpoints
+              (points_of self.now engine.now engine.now.memory.count) result
+        }
+        ensures can_go { All_go kept engine.now.memory.parked result }
+    {
+        let (count, mut slot, mut points) = (engine.memory().count(), 0, Vec::new());
+        while slot < count {
+            points.push(stays(None, slot, engine) && self.past(slot).kept > 0);
+            slot += 1;
+        }
+        admit::crowd(engine.memory().parked(), kept, points.as_slice(), limits)
     }
 
     /// How many tokens the next chunk of each slot may add at most, for `Stepper::next`.
@@ -440,6 +591,7 @@ impl Pasts {
             → Obeys result world' × Fits self.new engine.now (after result world')
         }
         ensures clean { Is_clean self.new engine.now }
+        ensures origins { self.new.origins ≡ self.old.origins }
     {
         let (mut orders, mut at) = (Vec::new(), 0);
         while at < parts.len() {
@@ -460,6 +612,7 @@ impl Pasts {
     fn sweep(&mut self, engine: &Engine, new: Option<u32>) -> Vec<Order>
         requires size { length self.old.slots ≡ engine.now.memory.count }
         ensures rules { self.new.rules ≡ self.old.rules }
+        ensures origins { self.new.origins ≡ self.old.origins }
         ensures sweeps { Swept self.old.slots engine.now new self.new.slots }
         ensures orders { result ≡ forget (left_over self.old.slots engine.now new engine.now.memory.count) }
         ensures ended {
@@ -610,6 +763,19 @@ fn lender(way: &Option<Way>, slot: u32) -> u32
         Some(Way::Share { slot, .. }) => *slot,
         Some(Way::Adopt { slot, .. }) => *slot,
         _ => slot,
+    }
+}
+
+/// The slot whose pages it gets, if it gets any. That may be its own.
+#[total]
+fn giver(way: &Option<Way>) -> Option<u32>
+    ensures { result ≡ giver way.now }
+{
+    match way {
+        Some(Way::Replay { slot, .. }) => Some(*slot),
+        Some(Way::Share { slot, .. }) => Some(*slot),
+        Some(Way::Adopt { slot, .. }) => Some(*slot),
+        _ => None,
     }
 }
 

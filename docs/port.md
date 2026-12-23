@@ -48,8 +48,8 @@ The runtime has to keep the rows themselves, as they are between two layers.
 A request may wait until another one has computed the start that they share. In the C++ it keeps its slot meanwhile, and
 the pages are attached to that later. Here it keeps its slot too, with nothing in it, and then `restart` admits it again,
 so what is proved of admission holds for it as well. It can't be refused: its own end left the room. `turn::stays` says
-how long it waits: until the other one is there, ends, or waits itself. `resume` says whom to wait for, and `resume` or
-the choices of `restart` say what it goes on from.
+how long it waits: until the other one is there, ends, or waits itself. `resume` says whom to wait for, and `begin`
+says what it goes on from.
 
 Not in it yet:
 
@@ -64,6 +64,7 @@ Not in it yet:
 - Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
   and gets `DS41_SPARKNET_MAP`, which is off by default. The port has only what goes through a switch: `mover-ring` calls
   the verbs itself, and expects that each rank reaches every other one. Until that is added, it can't run on such a ring.
+- The other ranks. `links` brings a message to them, but nothing calls it from the step loop yet.
 
 ## Where it differs from the C++ on purpose
 
@@ -84,6 +85,26 @@ Not in it yet:
 - **`resume`, strict plans.** `DS41_PREFIX_RESUME=1` reuses an entry only if the very same chunk would compute it
   again. That setting isn't here. With the default, 2, the C++ tries such a plan too, but it is never better than the
   other one. Commit 087b19a proves that, and the next one removes it, with the bookkeeping that only it needed.
+- **`begin`, checkpoints.** Each slot has one at most, with the slot's number, and a new request gets a copy of it. The
+  C++ has places for more. It also makes one where a request ends after its prompt, but its own gate refuses that one
+  each time, since these rows came from passes for single tokens. So that one isn't made here.
+- **`begin`, a prompt that a checkpoint has as a whole.** Its first token is chosen before it has a slot. If that token
+  ends the request, it never gets one. It also finds the checkpoint of a request that ended with its prompt, and it does
+  so with chunks of 1024 rows or fewer. The C++ doesn't use checkpoints with such small chunks.
+- **`begin`, how much a new slot has to compute.** After rows that run again, its first chunk has at least 128 tokens of
+  its own. Where the C++ has fewer, it takes a page less from the other slot, or doesn't take this choice.
+- **`begin`, a request whose wait is over.** It chooses as a new one does, so it may also go on from a checkpoint. The
+  C++ then looks at pages only. It counts as admitted at this moment.
+- **`begin`, how long it waits.** If the other slot has rows to run again, its next chunk has to be over too.
+- **`begin`, a slot that is cancelled while its prompt is read.** If it began with a checkpoint of another slot, it
+  doesn't offer that one too. The other slot still has it.
+- **`begin`, the memory of checkpoints.** All have the same size, so it counts them. The memory of one that is forgotten
+  is used for the next one, and not given back.
+- **`begin`, after a numerical fault.** Nobody goes on any more from any slot that has entries in common with the
+  request, whether it had them from there or gave them, directly or through others. Those that are parked go at once, and
+  those that run finish and go then. The C++ does this only with the slot that the request had its pages from. So if A
+  had the fault, and B and C had begun with its pages, C could go on from B.
+- **`begin`, what it leaves out.** Layer-20 checkpoints and the KV files, which are off by default.
 - **`store`, what is in use.** A block is in use while a slot refers to it. The C++ counts references and keeps a map of
   blocks. Both find the lowest free place, so the addresses are the same.
 - **`store`, one writing at a time.** A new chunk gives up what an earlier one had begun to write. A slot that starts

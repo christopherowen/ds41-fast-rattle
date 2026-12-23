@@ -1,0 +1,491 @@
+-- Lemmas on which parked slots go: the line of a conversation, and what goes for the memory of the checkpoints.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Crowd ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.crate.proofs.Lists use which
+from Rattle.admit.specs use IsVictim, Kin, is, nobody, parked_at
+from Rattle.admit.specs.Crowd use
+    All_go, Crowd, Enough, Goes, Has, In_order, Line, alone, before, cleared, enough, next, others, place_of, placed,
+    too_many, trues, without_all
+from Rattle.admit.specs.Memory use is_parked, parked_slots, without
+from Rattle.admit.types use crowd-Limits as Limits, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, get_or-take, length, length-take, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which one was of use before
+
+abbrev Sooner : Parked → Parked → Type 0
+Sooner one other = (one.time < other.time) ⊎ ((one.time ≡ other.time) × (one.slot ≤ other.slot))
+
+parts : (less same above : Bool) → (less || (same && not above)) ≡ true
+    → (less ≡ true) ⊎ ((same ≡ true) × (above ≡ false))
+parts true _ _ _ = inl refl
+parts false true false _ = inr (refl, refl)
+parts false true true never = absurd (grind only never)
+parts false false _ never = absurd (grind only never)
+
+whole : (less same above : Bool) → (less ≡ true) ⊎ ((same ≡ true) × (above ≡ false))
+    → (less || (same && not above)) ≡ true
+whole true _ _ _ = refl
+whole false true false _ = refl
+whole false true true (inl never) = absurd (grind only never)
+whole false true true (inr (_, never)) = absurd (grind only never)
+whole false false _ (inl never) = absurd (grind only never)
+whole false false _ (inr (never, _)) = absurd (grind only never)
+
+sooner : (one other : Parked) → before one other ≡ true → Sooner one other
+sooner one other is =
+    elim (parts (ltb one.time other.time) (eqb one.time other.time) (ltb other.slot one.slot) is) [
+      | inl less ↦ inl (grind only less)
+      | inr (same, above) ↦ inr (grind only same, grind only above)
+    ]
+
+is-before : (one other : Parked) → Sooner one other → before one other ≡ true
+is-before one other (inl less) =
+    whole (ltb one.time other.time) (eqb one.time other.time) (ltb other.slot one.slot) (inl (grind only less))
+is-before one other (inr (same, above)) =
+    whole (ltb one.time other.time) (eqb one.time other.time) (ltb other.slot one.slot)
+      (inr (grind only same, grind only above))
+
+pub turned : (one other : Parked) → before one other ≡ false → before other one ≡ true
+turned one other not_before = elim (which (ltb other.time one.time)) [
+      | inl less ↦ is-before other one (inl (grind only less))
+      | inr not_less ↦ elim (which (ltb one.time other.time)) [
+          | inl less ↦ absurd (never (inl (grind only less)))
+          | inr not_more ↦
+              let least : one.time ≤ other.time = grind only not_less in
+              let most : other.time ≤ one.time = grind only not_more in
+              let same : one.time ≡ other.time = omega only (least, most) in
+              elim (which (ltb one.slot other.slot)) [
+                | inl less ↦
+                    let below : one.slot < other.slot = grind only less in
+                    absurd (never (inr (same, omega only below)))
+                | inr above ↦ is-before other one (inr (sym same, grind only above))
+              ]
+        ]
+    ]
+  where
+    never : Sooner one other → ⊥
+    never is = grind only (not_before, is-before one other is)
+
+pub onward : (one two three : Parked) → before one two ≡ true → before two three ≡ true → before one three ≡ true
+onward one two three first second = is-before one three (both (sooner one two first) (sooner two three second))
+  where
+    both : Sooner one two → Sooner two three → Sooner one three
+    both (inl a) (inl b) = inl (omega only (a, b))
+    both (inl a) (inr (b, _)) = inl (omega only (a, b))
+    both (inr (a, _)) (inl b) = inl (omega only (a, b))
+    both (inr (a, below)) (inr (b, above)) = inr (a ∙ b, omega only (below, above))
+
+-- ## One more in the line
+
+pub from-placed : (all : List Parked) (one : ℕ) (line : List ℕ) {other : ℕ} → Has other (placed all one line)
+    → (other ≡ one) ⊎ Has other line
+from-placed _ _ [] (inl is) = inl (sym is)
+from-placed _ _ [] (inr never) = absurd never
+from-placed all one (first ∷ rest) {other} has =
+    on (before (parked_at all one) (parked_at all first)) (from-placed all one rest) has
+  where
+    on : (test : Bool) → (Has other (placed all one rest) → (other ≡ one) ⊎ Has other rest)
+        → Has other (cond test (one ∷ first ∷ rest) (first ∷ placed all one rest))
+        → (other ≡ one) ⊎ Has other (first ∷ rest)
+    on true _ (inl is) = inl (sym is)
+    on true _ (inr later) = inr later
+    on false _ (inl is) = inr (inl is)
+    on false more (inr later) = elim (more later) [ inl is ↦ inl is | inr there ↦ inr (inr there) ]
+
+pub to-placed : (all : List Parked) (one : ℕ) (line : List ℕ) {other : ℕ} → (other ≡ one) ⊎ Has other line
+    → Has other (placed all one line)
+to-placed _ _ [] (inl is) = inl (sym is)
+to-placed _ _ [] (inr never) = absurd never
+to-placed all one (first ∷ rest) {other} has =
+    on (before (parked_at all one) (parked_at all first)) (to-placed all one rest) has
+  where
+    on : (test : Bool) → ((other ≡ one) ⊎ Has other rest → Has other (placed all one rest))
+        → (other ≡ one) ⊎ Has other (first ∷ rest)
+        → Has other (cond test (one ∷ first ∷ rest) (first ∷ placed all one rest))
+    on true _ (inl is) = inl (sym is)
+    on true _ (inr later) = inr later
+    on false more (inl is) = inr (more (inl is))
+    on false _ (inr (inl is)) = inl is
+    on false more (inr (inr there)) = inr (more (inr there))
+
+pub placed-in_order : (all : List Parked) (one : ℕ) (line : List ℕ) → (Has one line → ⊥) → In_order all line
+    → In_order all (placed all one line)
+placed-in_order _ _ [] _ _ = ((λ _ never. absurd never), tt)
+placed-in_order all one (first ∷ rest) new (heads, sorted) =
+    on (before (parked_at all one) (parked_at all first)) refl
+      (placed-in_order all one rest (λ there. new (inr there)) sorted)
+  where
+    on : (test : Bool) → before (parked_at all one) (parked_at all first) ≡ test → In_order all (placed all one rest)
+        → In_order all (cond test (one ∷ first ∷ rest) (first ∷ placed all one rest))
+    on true is _ =
+        ((λ other there. elim there [
+            | inl same ↦
+                ((λ self. new (inl (same ∙ sym self))),
+                  subst (λ n. before (parked_at all one) (parked_at all n) ≡ true) same is)
+            | inr later ↦
+                ((λ self. new (inr (subst (λ n. Has n rest) (sym self) later))),
+                  onward (parked_at all one) (parked_at all first) (parked_at all other) is (heads other later).1)
+          ]), (heads, sorted))
+    on false is more =
+        ((λ other there. elim (from-placed all one rest there) [
+            | inl same ↦
+                ((λ self. new (inl (self ∙ same))),
+                  subst (λ n. before (parked_at all first) (parked_at all n) ≡ true) (sym same)
+                    (turned (parked_at all one) (parked_at all first) is))
+            | inr later ↦ heads other later
+          ]), more)
+
+-- The line, as far as the search has come.
+pub record Line_to (all : List Parked) (roots : List ℕ) (one count : ℕ) (members : List ℕ) : Type 0 where
+  pub linked : (other : ℕ) → Has other members → (other < count) × (get_or roots other 0 ≡ get_or roots one 0)
+  pub whole : (other : ℕ) → other < count → get_or roots other 0 ≡ get_or roots one 0 → Has other members
+  pub in_order : In_order all members
+
+pub line-none : (all : List Parked) (roots : List ℕ) (one : ℕ) → Line_to all roots one 0 []
+line-none all roots one = record {
+  linked = λ _ never. absurd never;
+  whole = λ _ never _. absurd (omega only never);
+  in_order = tt;
+}
+
+pub line-more : {all : List Parked} {roots members : List ℕ} {one at : ℕ} → get_or roots at 0 ≡ get_or roots one 0
+    → Line_to all roots one at members → Line_to all roots one (at + 1) (placed all at members)
+line-more {all} {roots} {members} {one} {at} same line = record {
+  linked = λ other there. elim (from-placed all at members there) [
+    | inl is ↦ (omega only is, ap (λ n. get_or roots n 0) is ∙ same)
+    | inr before' ↦ let (inside, linked) = line.linked other before' in (omega only inside, linked)
+  ];
+  whole = λ other inside linked. to-placed all at members (elim (same_or_not other at) [
+    | inl is ↦ inl is
+    | inr differs ↦ inr (line.whole other (omega only (inside, differs)) linked)
+  ]);
+  in_order = placed-in_order all at members (λ there. omega only (line.linked at there).0) line.in_order;
+}
+
+pub line-same : {all : List Parked} {roots members : List ℕ} {one at : ℕ}
+    → (get_or roots at 0 ≡ get_or roots one 0 → ⊥) → Line_to all roots one at members
+    → Line_to all roots one (at + 1) members
+line-same {roots} {one} {at} differs line = record {
+  linked = λ other there. let (inside, linked) = line.linked other there in (omega only inside, linked);
+  whole = λ other inside linked. elim (same_or_not other at) [
+    | inl is ↦ absurd (differs (ap (λ n. get_or roots n 0) (sym is) ∙ linked))
+    | inr not_at ↦ line.whole other (omega only (inside, not_at)) linked
+  ];
+  in_order = line.in_order;
+}
+
+abbrev pub Joined : List Parked → List ℕ → Type 0
+Joined all roots = (one other : ℕ) → one < length all → other < length all
+    → (get_or roots one 0 ≡ get_or roots other 0 → Kin all one other)
+      × (Kin all one other → get_or roots one 0 ≡ get_or roots other 0)
+
+pub line-done : {all : List Parked} {roots members : List ℕ} {one : ℕ} → one < length all → Joined all roots
+    → Line_to all roots one (length all) members → Line all one members
+line-done {one} here joined line = record {
+  linked = λ other there.
+      let (inside, linked) = line.linked other there in
+      (inside, (joined one other here inside).0 (sym linked));
+  whole = λ other inside kin. line.whole other inside (sym ((joined one other here inside).1 kin));
+  in_order = line.in_order;
+}
+
+-- ## What goes for the memory
+
+-- What goes from here on makes up, with what has gone, all that goes from the start.
+abbrev pub Leads : (kept most : ℕ) → (start : List Parked) → (has : List Bool) → (first : List ℕ)
+    → (left : List Parked) → (has' : List Bool) → (gone : List ℕ) → Type 0
+Leads kept most start has first left has' gone = (rest : List ℕ) → Goes kept most left has' rest
+    → (more : List ℕ) × Goes kept most start has more × (gone ++ rest ≡ first ++ more)
+
+pub leads-first : {kept most : ℕ} {start : List Parked} {has : List Bool} {first : List ℕ}
+    → Leads kept most start has first start has first
+leads-first rest goes = (rest, goes, refl)
+
+pub leads-next : {kept most at slot : ℕ} {start left : List Parked} {has has' : List Bool} {first gone : List ℕ}
+    → Leads kept most start has first left has' gone → most < trues has' → IsVictim (Some at) (Some kept) left
+    → slot ≡ (parked_at left at).slot
+    → Leads kept most start has first (without slot left) (set has' slot false) (gone ++ [ slot ])
+leads-next {kept} {most} {at} {slot} {left} {has'} {gone} leads over victim is rest goes =
+    let goes' = subst (λ s. Goes kept most (without s left) (set has' s false) rest) is goes in
+    let whole' : Goes kept most left has' (slot ∷ rest) =
+      subst (λ s. Goes kept most left has' (s ∷ rest)) (sym is) (next over victim goes') in
+    let (more, all, same) = leads (slot ∷ rest) whole' in
+    (more, all, append_assoc gone [ slot ] rest ∙ same)
+
+-- ## What follows from it
+
+still-parked : (slot gone : ℕ) (all : List Parked) → slot ≢ gone → is_parked slot all ≡ true
+    → is_parked slot (without gone all) ≡ true
+still-parked _ _ [] _ never = never
+still-parked slot gone (one ∷ rest) differs there = grind (still-parked slot gone rest differs, differs, there)
+
+was-parked : (slot gone : ℕ) (all : List Parked) → is_parked slot (without gone all) ≡ true
+    → (slot ≢ gone) × (is_parked slot all ≡ true)
+was-parked _ _ [] never = absurd (grind only never)
+was-parked slot gone (one ∷ rest) there = on (eqb one.slot gone) refl (was-parked slot gone rest) there
+  where
+    later : is_parked slot rest ≡ true → is_parked slot (one ∷ rest) ≡ true
+    later was = grind only was
+    on : (test : Bool) → eqb one.slot gone ≡ test
+        → (is_parked slot (without gone rest) ≡ true → (slot ≢ gone) × (is_parked slot rest ≡ true))
+        → is_parked slot (cond test (without gone rest) (one ∷ without gone rest)) ≡ true
+        → (slot ≢ gone) × (is_parked slot (one ∷ rest) ≡ true)
+    on true _ before' there' = let (differs, was) = before' there' in (differs, later was)
+    on false is before' there' = elim (which (eqb one.slot slot)) [
+      | inl same ↦
+          let one_is : one.slot ≡ slot = grind only same in
+          ((λ self. grind only (is, one_is, self)),
+            ap (λ test. cond test true (is_parked slot rest)) same)
+      | inr other ↦
+          let (differs, was) =
+            before' (sym (ap (λ test. cond test true (is_parked slot (without gone rest))) other) ∙ there') in
+          (differs, later was)
+    ]
+
+place-in : (slot : ℕ) (all : List Parked) → is_parked slot all ≡ true
+    → (at : ℕ) × (at < length all) × ((parked_at all at).slot ≡ slot)
+place-in _ [] never = absurd (grind only never)
+place-in slot (one ∷ rest) there = on (which (eqb one.slot slot)) (place-in slot rest)
+  where
+    on : (eqb one.slot slot ≡ true) ⊎ (eqb one.slot slot ≡ false)
+        → (is_parked slot rest ≡ true → (at : ℕ) × (at < length rest) × ((parked_at rest at).slot ≡ slot))
+        → (at : ℕ) × (at < length (one ∷ rest)) × ((parked_at (one ∷ rest) at).slot ≡ slot)
+    on (inl same) _ = (0, omega, grind only same)
+    on (inr other) more =
+        let (at, inside, is) = more (sym (ap (λ test. cond test true (is_parked slot rest)) other) ∙ there) in
+        (suc at, omega only inside, is)
+
+pub parked-at : (all : List Parked) (at : ℕ) → at < length all → is_parked (parked_at all at).slot all ≡ true
+parked-at [] _ never = absurd (omega only never)
+parked-at (one ∷ rest) zero _ = grind
+parked-at (one ∷ rest) (suc at) inside =
+    let there = parked-at rest at (omega only inside) in
+    grind only there
+
+taken-parked : (slot few : ℕ) (all : List Parked) → is_parked slot (take few all) ≡ true → is_parked slot all ≡ true
+taken-parked slot few all there =
+    let (at, inside, is) = place-in slot (take few all) there in
+    let within : at < few = omega only (inside, length-take few all) in
+    let there' : at < length all = omega only (inside, length-take few all) in
+    subst (λ s. is_parked s all ≡ true) (ap (λ it. it.slot) (sym (get_or-take few all at nobody within)) ∙ is)
+      (parked-at all at there')
+
+still-all : (slot : ℕ) (gone : List ℕ) (all : List Parked) → is_parked slot all ≡ true
+    → Has slot gone ⊎ (is_parked slot (without_all gone all) ≡ true)
+still-all _ [] _ there = inr there
+still-all slot (one ∷ rest) all there = elim (same_or_not slot one) [
+      | inl is ↦ inl (inl (sym is))
+      | inr differs ↦ elim (still-all slot rest (without one all) (still-parked slot one all differs there)) [
+          | inl later ↦ inl (inr later)
+          | inr left ↦ inr left
+        ]
+    ]
+
+-- What is left of fewer slots is left of more of them.
+without-both : (gone : List ℕ) (few many : List Parked)
+    → ((slot : ℕ) → is_parked slot few ≡ true → is_parked slot many ≡ true)
+    → (slot : ℕ) → is_parked slot (without_all gone few) ≡ true → is_parked slot (without_all gone many) ≡ true
+without-both [] _ _ within = within
+without-both (one ∷ rest) few many within =
+    without-both rest (without one few) (without one many) (λ slot there.
+      let (differs, was) = was-parked slot one few there in
+      still-parked slot one many differs (within slot was))
+
+cleared-both : (first rest : List ℕ) (has : List Bool) → cleared (first ++ rest) has ≡ cleared rest (cleared first has)
+cleared-both [] _ _ = refl
+cleared-both (one ∷ first) rest has = cleared-both first rest (set has one false)
+
+has-first : {slot : ℕ} (first : List ℕ) {rest : List ℕ} → Has slot first → Has slot (first ++ rest)
+has-first [] never = absurd never
+has-first (_ ∷ first) (inl is) = inl is
+has-first (_ ∷ first) (inr later) = inr (has-first first later)
+
+has-rest : {slot : ℕ} (first : List ℕ) {rest : List ℕ} → Has slot rest → Has slot (first ++ rest)
+has-rest [] there = there
+has-rest (_ ∷ first) there = inr (has-rest first there)
+
+left-or-gone : {kept most : ℕ} {left : List Parked} {has : List Bool} {rest : List ℕ} → Goes kept most left has rest
+    → (trues (cleared rest has) ≤ most) ⊎ ((slot : ℕ) → is_parked slot left ≡ true → Has slot (kept ∷ rest))
+left-or-gone (enough few) = inl few
+left-or-gone {kept} (alone {left} _ stay) = inr (λ slot there.
+    let (at, inside, is_slot) = place-in slot left there in
+    let stays : is (Some kept) (parked_at left at).slot ≡ true = stay at inside in
+    let same : kept ≡ (parked_at left at).slot = grind only stays in
+    inl (same ∙ is_slot))
+left-or-gone {kept} (next {left} {at} {rest} _ _ goes) =
+    let gone = (parked_at left at).slot in
+    elim (left-or-gone goes) [
+      | inl few ↦ inl few
+      | inr all ↦ inr (λ slot there. elim (same_or_not slot gone) [
+          | inl is_gone ↦ inr (inl (sym is_gone))
+          | inr differs ↦ elim (all slot (still-parked slot gone left differs there)) [
+              | inl is_kept ↦ inl is_kept
+              | inr later ↦ inr (inr later)
+            ]
+        ])
+    ]
+
+pub enough-of : {all : List Parked} {one : ℕ} {limits : Limits} {has : List Bool} {gone : List ℕ}
+    → Crowd all one limits has gone → Enough all (parked_at all one).slot limits.checkpoints has gone
+enough-of {all} {one} {limits} {has} crowd =
+    let first = too_many all one limits.line crowd.members in
+    subst (Enough all (parked_at all one).slot limits.checkpoints has) (sym crowd.both)
+      (elim (left-or-gone crowd.for_room) [
+        | inl few ↦
+            inl (subst (λ those. trues those ≤ limits.checkpoints) (sym (cleared-both first crowd.rest has)) few)
+        | inr gone ↦ inr (λ at inside.
+            elim (still-all (parked_at all at).slot first all (parked-at all at inside)) [
+              | inl there ↦ inr (has-first first there)
+              | inr left ↦ elim (gone (parked_at all at).slot left) [
+                  | inl is_kept ↦ inl is_kept
+                  | inr later ↦ inr (has-rest first later)
+                ]
+            ])
+      ])
+
+-- ## Each of them can go
+
+abbrev Distinct : List ℕ → Type 0
+Distinct [] = ⊤
+Distinct (one ∷ rest) = (Has one rest → ⊥) × Distinct rest
+
+go-first : (kept : ℕ) (parked : List Parked) (gone : List ℕ) → Distinct gone
+    → ((slot : ℕ) → Has slot gone → (is_parked slot parked ≡ true) × (slot ≢ kept)) → All_go kept parked gone
+go-first _ _ [] _ _ = tt
+go-first kept parked (one ∷ rest) (new, more) each =
+    ((each one (inl refl)).0, (each one (inl refl)).1,
+      go-first kept (without one parked) rest more (λ slot there.
+        let (was, not_kept) = each slot (inr there) in
+        (still-parked slot one parked (λ same. new (subst (λ s. Has s rest) same there)) was, not_kept)))
+
+go-rest : {kept most : ℕ} {left : List Parked} {has : List Bool} {rest : List ℕ} (parked : List Parked)
+    → Goes kept most left has rest → ((slot : ℕ) → is_parked slot left ≡ true → is_parked slot parked ≡ true)
+    → All_go kept parked rest
+go-rest _ (enough _) _ = tt
+go-rest _ (alone _ _) _ = tt
+go-rest {kept} parked (next {left} {at} _ (inside, leaves, _) goes) within =
+    let gone = (parked_at left at).slot in
+    let differs : is (Some kept) gone ≡ false = leaves in
+    (within gone (parked-at left at inside), (λ same. grind only (same, differs)),
+      go-rest (without gone parked) goes (λ slot there.
+        let (not_gone, was) = was-parked slot gone left there in
+        still-parked slot gone parked not_gone (within slot was)))
+
+go-both : (kept : ℕ) (parked : List Parked) (first rest : List ℕ) → All_go kept parked first
+    → All_go kept (without_all first parked) rest → All_go kept parked (first ++ rest)
+go-both _ _ [] _ _ later = later
+go-both kept parked (one ∷ first) rest (there, differs, more) later =
+    (there, differs, go-both kept (without one parked) first rest more later)
+
+others-has : (all : List Parked) (one : ℕ) (members : List ℕ) {slot : ℕ} → Has slot (others all one members)
+    → (at : ℕ) × Has at members × (at ≢ one) × ((parked_at all at).slot ≡ slot)
+others-has _ _ [] never = absurd never
+others-has all one (first ∷ rest) {slot} there = on (eqb first one) refl (others-has all one rest) there
+  where
+    on : (test : Bool) → eqb first one ≡ test
+        → (Has slot (others all one rest) → (at : ℕ) × Has at rest × (at ≢ one) × ((parked_at all at).slot ≡ slot))
+        → Has slot (cond test (others all one rest) ((parked_at all first).slot ∷ others all one rest))
+        → (at : ℕ) × Has at (first ∷ rest) × (at ≢ one) × ((parked_at all at).slot ≡ slot)
+    on true _ more there' = let (at, inside, differs, is_slot) = more there' in (at, inr inside, differs, is_slot)
+    on false differs _ (inl is_slot) = (first, inl refl, (λ same. grind only (differs, same)), is_slot)
+    on false _ more (inr later) =
+        let (at, inside, differs, is_slot) = more later in (at, inr inside, differs, is_slot)
+
+abbrev Apart : List Parked → Type 0
+Apart all = (a b : ℕ) → a < length all → b < length all → (parked_at all a).slot ≡ (parked_at all b).slot → a ≡ b
+
+others-distinct : (all : List Parked) (one : ℕ) (members : List ℕ) → Apart all
+    → ((at : ℕ) → Has at members → at < length all) → In_order all members → Distinct (others all one members)
+others-distinct _ _ [] _ _ _ = tt
+others-distinct all one (first ∷ rest) apart inside (heads, sorted) =
+    on (eqb first one) (others-distinct all one rest apart (λ at there. inside at (inr there)) sorted)
+  where
+    on : (test : Bool) → Distinct (others all one rest)
+        → Distinct (cond test (others all one rest) ((parked_at all first).slot ∷ others all one rest))
+    on true more = more
+    on false more =
+        ((λ there.
+            let (at, later, _, is_slot) = others-has all one rest there in
+            (heads at later).0 (apart first at (inside first (inl refl)) (inside at (inr later)) (sym is_slot))),
+          more)
+
+take-has : {slot : ℕ} (few : ℕ) (all : List ℕ) → Has slot (take few all) → Has slot all
+take-has zero _ never = absurd never
+take-has (suc _) [] never = absurd never
+take-has (suc _) (_ ∷ _) (inl same) = inl same
+take-has (suc few) (_ ∷ rest) (inr later) = inr (take-has few rest later)
+
+take-distinct : (few : ℕ) (all : List ℕ) → Distinct all → Distinct (take few all)
+take-distinct zero _ _ = tt
+take-distinct (suc _) [] _ = tt
+take-distinct (suc few) (_ ∷ rest) (new, more) =
+    ((λ there. new (take-has few rest there)), take-distinct few rest more)
+
+-- No slot is there twice.
+some-count : (all : List Parked) (at : ℕ) → at < length all → 0 < count (parked_at all at).slot (parked_slots all)
+some-count [] _ never = absurd (omega only never)
+some-count (one ∷ rest) zero _ = grind
+some-count (one ∷ rest) (suc at) inside = omega only (some-count rest at (omega only inside))
+
+apart-of : (all : List Parked) → ((slot : ℕ) → count slot (parked_slots all) ≤ 1) → Apart all
+apart-of [] _ _ _ never _ _ = absurd (omega only never)
+apart-of (one ∷ rest) once zero zero _ _ _ = refl
+apart-of (one ∷ rest) once zero (suc b) _ inside same =
+    let twice = subst (λ s. 0 < count s (parked_slots rest)) (sym same) (some-count rest b (omega only inside)) in
+    let self : ◌≡◌ {A = ℕ} (cond (eqb one.slot one.slot) 1 0) 1 = grind in
+    absurd (omega only (once one.slot, twice, self))
+apart-of (one ∷ rest) once (suc a) zero inside _ same =
+    let twice = subst (λ s. 0 < count s (parked_slots rest)) same (some-count rest a (omega only inside)) in
+    let self : ◌≡◌ {A = ℕ} (cond (eqb one.slot one.slot) 1 0) 1 = grind in
+    absurd (omega only (once one.slot, twice, self))
+apart-of (one ∷ rest) once (suc a) (suc b) inside_a inside_b same =
+    ap suc (apart-of rest (λ slot. omega only (once slot)) a b (omega only inside_a) (omega only inside_b) same)
+
+apart-taken : (few : ℕ) (all : List Parked) → Apart all → Apart (take few all)
+apart-taken few all apart a b inside_a inside_b same =
+    let few_a : a < few = omega only (inside_a, length-take few all) in
+    let few_b : b < few = omega only (inside_b, length-take few all) in
+    apart a b (omega only (inside_a, length-take few all)) (omega only (inside_b, length-take few all))
+      (ap (λ it. it.slot) (sym (get_or-take few all a nobody few_a)) ∙ same
+        ∙ ap (λ it. it.slot) (get_or-take few all b nobody few_b))
+
+pub go-of : {parked : List Parked} {few one : ℕ} {limits : Limits} {has : List Bool} {gone : List ℕ}
+    → ((slot : ℕ) → count slot (parked_slots parked) ≤ 1) → one < length (take few parked)
+    → Crowd (take few parked) one limits has gone → All_go (parked_at (take few parked) one).slot parked gone
+go-of {parked} {few} {one} {limits} once here crowd =
+    let all = take few parked in
+    let kept = (parked_at all one).slot in
+    let apart = apart-taken few parked (apart-of parked once) in
+    let first = too_many all one limits.line crowd.members in
+    let inside : (at : ℕ) → Has at crowd.members → at < length all = λ at there. (crowd.line.linked at there).0 in
+    let those = others all one crowd.members in
+    let each : (slot : ℕ) → Has slot those → (is_parked slot parked ≡ true) × (slot ≢ kept) =
+      λ slot there.
+        let (at, member, differs, is_slot) = others-has all one crowd.members there in
+        (taken-parked slot few parked
+            (subst (λ s. is_parked s all ≡ true) is_slot (parked-at all at (inside at member))),
+          (λ same. differs (apart at one (inside at member) here (is_slot ∙ same)))) in
+    let distinct = others-distinct all one crowd.members apart inside crowd.line.in_order in
+    let many = length crowd.members - limits.line in
+    let part : All_go kept parked (take many those) =
+      go-first kept parked (take many those) (take-distinct many those distinct)
+        (λ slot there. each slot (take-has many those there)) in
+    subst (All_go kept parked) (sym crowd.both)
+      (go-both kept parked first crowd.rest (all-of (eqb limits.line 0) part)
+        (go-rest (without_all first parked) crowd.for_room
+          (without-both first all parked (λ slot. taken-parked slot few parked))))
+  where
+    all-of : {kept' : ℕ} {parked' : List Parked} {those : List ℕ} (test : Bool) → All_go kept' parked' those
+        → All_go kept' parked' (cond test [] those)
+    all-of true _ = tt
+    all-of false part = part

@@ -24,7 +24,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
-| `stage` | What the mover knows of its slots and pages. An order that it would refuse never leaves the engine, and neither does one that it would take although the result would be wrong | Proved. Orders for branches are missing |
+| `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
 | `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For plain text; drafts, branches, grammars and images are missing |
 | `orders` | What the engine tells its mover, the process that drives the GPU. Each order's message means that order and no other, and only orders that the mover takes can be written. Of an answer the engine knows at each moment if it is whole, how many bytes are missing, or that it is none | Proved |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
@@ -133,7 +133,7 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
 first, with garbage, with silence, or with the greeting of another job, build or rank. In 1,000 clusters with 7,600
 rounds, no two ranks had different results, none said yes if one had voted no, and none started with a wrong one. On a
-busy computer, the latest answer came LATEST s after its deadline.
+busy computer, 521 of 79,000 answers came after their deadline, the latest by 0.25 s.
 
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
@@ -145,8 +145,8 @@ busy computer, the latest answer came LATEST s after its deadline.
 | `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
 | `serve` | 59 of 59 | |
-| `turn` | 40 of 40 | |
-| `weave` | 21 of 21 | |
+| `turn` | 43 of 43 | |
+| `weave` | 22 of 22 | |
 | `cut` | 73 of 73 | |
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
@@ -162,6 +162,8 @@ busy computer, the latest answer came LATEST s after its deadline.
 | `pace` | 30 of 30 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
+| `wire` | 53 of 53 | |
+| `links` | 59 of 59 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
 | `chat` | 27 of 27 | |
@@ -207,11 +209,11 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //links //crew //pipes //ranks //settings //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //cards //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //links //crew //pipes //ranks //settings //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //cards //slabs //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 
-The comparisons with the C++ are `tests/*_diff.*`. Each says at its top how to build and run it. `tests/rust_diff.sh`
+The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
 does both for those with the server, `tests/*_diff.rs`.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
