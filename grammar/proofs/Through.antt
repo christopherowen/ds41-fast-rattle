@@ -37,6 +37,15 @@ pub mapped-of : {A : Type 0} (F : (A → Lang) → Lang) → ThroughOf F → {K 
     → ((a : A) (rest : List ℕ) → K a rest → L a rest) → (text : List ℕ) → F K text → F L text
 mapped-of F through {K} {L} more text it = let (a, rest, k, f) = through K text it in f L (more a rest k)
 
+pub swapped : (F : Lang → Lang) → Through F → {K L : Lang} → ((rest : List ℕ) → K rest ↔ L rest)
+    → (text : List ℕ) → F K text ↔ F L text
+swapped F through same text = (mapped F through (λ rest. (same rest).0) text, mapped F through (λ rest. (same rest).1) text)
+
+pub swapped-of : {A : Type 0} (F : (A → Lang) → Lang) → ThroughOf F → {K L : A → Lang}
+    → ((a : A) (rest : List ℕ) → K a rest ↔ L a rest) → (text : List ℕ) → F K text ↔ F L text
+swapped-of F through same text =
+    (mapped-of F through (λ a rest. (same a rest).0) text, mapped-of F through (λ a rest. (same a rest).1) text)
+
 -- If something is said to exist, it may as well be said later.
 pub later : (F : Lang → Lang) → Through F → (K : ℕ → Lang) (text : List ℕ)
     → F (λ rest. (n : ℕ) × K n rest) text ↔ ((n : ℕ) × F (K n) text)

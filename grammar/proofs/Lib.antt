@@ -9,6 +9,7 @@ pub mod Search
 pub mod Through
 pub mod States
 pub mod Empty
+pub mod Related
 pub mod Reading
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

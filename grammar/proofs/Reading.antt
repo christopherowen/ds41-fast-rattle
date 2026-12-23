@@ -1,12 +1,18 @@
 -- A byte is read as `At` says.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.States use After, At, Goes, Held, Means, MeansOf, More, MoreValues, Rest, takes_spaces
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
+from Rattle.grammar.crate.proofs.Empty use empty, member-inside
+from Rattle.grammar.crate.proofs.Related use Unknown, unknown-inside, unknown-letters
+from Rattle.grammar.crate.proofs.Search use found, nowhere
+from Rattle.grammar.crate.proofs.States use After, AnyNameRests, At, WithOthers, Goes, Held, Means, MeansOf, More, MoreValues, Rest, takes_spaces
 from Rattle.grammar.crate.proofs.Through use
-    Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, then-of, value, values
+    Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, swapped, swapped-of, then-of,
+    value, values
 from Rattle.grammar.specs use
-    AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
-    Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, at, below, ended, has, letter, look, room_in, skip, spaced,
+    AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, GoodNodes, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
+    Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, after_item, after_name, after_open, all_there, any_left, at, below, closes, ended, first_of, in_list,
+    in_object, is_left, is_some, more_names, next_count, first_name, step_after, after_number, quote, step_next, step_object, step_colon, has, letter, look, room_in, skip, spaced,
     unused, with, word_length, is_space
 from Rattle.grammar.types use
     chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
@@ -14,7 +20,7 @@ from Rattle.grammar.types use
     state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, length, length-reverse, take
+from native.List use drop, get_elem?, length, length-append, length-reverse, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], reverse, reverse-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
@@ -75,6 +81,26 @@ mod _ (nodes : List Node) where
           rw (takes) (λ it. two.1 (one.0 it), λ it. one.1 (two.0 it))
 
   -- ## The stack
+
+  last-of : (stack : List Open) → (stack ≡ []) ⊎ ((front : List Open) × (it : Open) × (stack ≡ front ++ [ it ]))
+  last-of [] = inl refl
+  last-of (it ∷ rest) = elim (last-of rest) [
+    | inl is ↦ inr ([], it, ap (λ rest. it ∷ rest) is)
+    | inr (front, last, is) ↦ inr (it ∷ front, last, ap (λ rest. it ∷ rest) is)
+  ]
+
+  front-size : (front : List Open) (it : Open) → length (front ++ [ it ]) - 1 ≡ length front
+  front-size front it = omega only (length-append front [ it ])
+
+  popped : (front : List Open) (it : Open) → take (length (front ++ [ it ]) - 1) (front ++ [ it ]) ≡ front
+  popped front it = rw (front-size front it) (go front)
+    where
+      go : (front : List Open) → take (length front) (front ++ [ it ]) ≡ front
+      go [] = refl
+      go (other ∷ front) = ap (λ rest. other ∷ rest) (go front)
+
+  last-one : (front : List Open) (it : Open) → get_elem? (front ++ [ it ]) (length (front ++ [ it ]) - 1) ≡ some it
+  last-one front it = rw (front-size front it) (at_end front it)
 
   pub ended-means : (stack : List Open) (rest : List ℕ) → MeansOf nodes (ended stack) rest ↔ Held nodes (reverse stack) rest
   ended-means stack rest = go (reverse stack) (length-reverse stack) rest
@@ -149,9 +175,460 @@ mod _ (nodes : List Node) where
           let (count, m) = (later F through (λ count. Values V count list (suc there) K) text).0 it in (suc count, (may, m))
 
   not-a-space : (c b : ℕ) → is_space b ≡ false → c ≡ b → is_space c ≡ false
-  not-a-space c b no is = grind_qf only (no, is)
+  not-a-space c b other is = grind_qf only (other, is)
 
   no-space-after : (outer : List Open) → NoSpace (After nodes outer)
   no-space-after [] c rest never = absurd never
-  no-space-after (Open.Object which used ∷ outer) c rest it = ?object
-  no-space-after (Open.List which count ∷ outer) c rest it = ?list
+  no-space-after (Open.Object which used ∷ outer) c rest it = go (look nodes which).object it
+    where
+      go : (object : Option Object)
+          → InObject object (λ object. More nodes (11 - length outer) object (Held nodes outer) used) (c ∷ rest) → is_space c ≡ false
+      go none never = absurd never
+      go (some object) it = elim ((more-unrolled (11 - length outer) object (Held nodes outer) used (c ∷ rest)).0 it) [
+        | inl (_, (is, _)) ↦ not-a-space c 125 refl is
+        | inr (is, _) ↦ not-a-space c 44 refl is
+      ]
+  no-space-after (Open.List which count ∷ outer) c rest it = go (look nodes which).list it
+    where
+      go : (list : Option Items)
+          → InList list (λ list. MoreValues nodes (11 - length outer) list count (Held nodes outer)) (c ∷ rest) → is_space c ≡ false
+      go none never = absurd never
+      go (some list) it = elim ((values-unrolled (11 - length outer) list count (Held nodes outer) (c ∷ rest)).0 it) [
+        | inl (_, (is, _)) ↦ not-a-space c 93 refl is
+        | inr (_, (is, _)) ↦ not-a-space c 44 refl is
+      ]
+
+  -- Closing an object or a list.
+  closes-means : (stack : List Open) (may : Bool) (rest : List ℕ)
+      → Goes nodes (cond may (some (ended stack)) none) rest ↔ ((may ≡ true) × Held nodes (reverse stack) rest)
+  closes-means stack true rest =
+      let same = ended-means stack rest in (λ it. (refl, same.0 it), λ it. same.1 (it.1))
+  closes-means stack false rest = (λ never. absurd never, λ it. absurd (grind_qf only (it.0)))
+
+  -- If no name is left, no name may come.
+  no-name-left : (good : GoodNodes nodes) (names : List Name) (used : Used) (room : ℕ) (K : Used → Lang) (text : List ℕ)
+      → any_left nodes names used room ≡ false → Member (Value nodes room) names none used K text → ⊥
+  no-name-left good names used room K text nothing_left m =
+      elim (member-inside (Value nodes room) (value nodes room) names none used K text m) [
+        | inl (i, name, is, free, rest, v) ↦
+            let taken = nowhere (is_left nodes used room) names (is-nothing (first_of (is_left nodes used room) 0 names) nothing_left) i name is in
+            empty nodes good room name.value (λ fits. grind_qf only (taken, free, fits)) (Gap 8 (K (with used i))) rest v
+        | inr (_, never, _, _) ↦ absurd (grind_qf only never)
+      ]
+    where
+      is-nothing : (found : Option ℕ) → is_some found ≡ false → found ≡ none
+      is-nothing none _ = refl
+      is-nothing (some _) never = absurd (grind_qf only never)
+
+  after-name-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (used : Used) (c : ℕ) (rest : List ℕ)
+      → (look nodes which).object ≡ some object
+      → Goes nodes (after_name nodes stack which object used c) rest
+        ↔ More nodes (11 - length (reverse stack)) object (Held nodes (reverse stack)) used (c ∷ rest)
+  after-name-means good stack which object used c rest is =
+      let both-ways = more-unrolled room object K used (c ∷ rest) in
+      let one = go (eqb c 125) refl (eqb c 44) refl (more_names nodes object used (room_in stack)) refl in
+      (λ it. both-ways.1 (one.0 it), λ it. one.1 (both-ways.0 it))
+    where
+      room : ℕ
+      room = 11 - length (reverse stack)
+
+      K : Lang
+      K = Held nodes (reverse stack)
+
+      Names : Lang
+      Names = Member (Value nodes room) object.names object.others used (More nodes room object K)
+
+      Out : Type 0
+      Out = ((all_there object.names used ≡ true) × ((c ≡ 125) × K rest)) ⊎ ((c ≡ 44) × Gap 8 Names rest)
+
+      none-left : (others : Option ℕ) → object.others ≡ others → more_names nodes object used (room_in stack) ≡ false
+          → (text : List ℕ) → Member (Value nodes room) object.names others used (More nodes room object K) text → ⊥
+      none-left none others nothing_left text m =
+          no-name-left good object.names used room (More nodes room object K) text
+            (grind_qf only (others, nothing_left, room-is stack)) m
+      none-left (some _) others nothing_left _ _ = grind_qf only (others, nothing_left)
+
+      go : (closing : Bool) → closing ≡ eqb c 125 → (comma : Bool) → comma ≡ eqb c 44 → (left : Bool)
+          → left ≡ more_names nodes object used (room_in stack)
+          → Goes nodes (cond closing (closes stack object.names used) (cond (comma && left) (some (at stack (Place.Next which used))) none))
+              rest ↔ Out
+      go true closing _ _ _ _ =
+          let one = closes-means stack (all_there object.names used) rest in
+          let brace : c ≡ 125 = grind_qf only closing in (
+            λ it. let (all, held) = one.0 it in inl (all, (brace, held)),
+            λ it. elim it [ inl (all, (_, held)) ↦ one.1 (all, held) | inr (comma, _) ↦ absurd (omega only (comma, brace)) ]
+          )
+      go false closing true comma true left =
+          let is-comma : c ≡ 44 = grind_qf only comma in (
+            λ it. inr (is-comma, subst (λ it. Gap 8 (InObject it λ object. Member (Value nodes room) object.names object.others used
+              (More nodes room object K)) rest) is it),
+            λ it. elim it [
+              | inl (_, (brace, _)) ↦ absurd (omega only (brace, is-comma))
+              | inr (_, names) ↦ subst (λ it. Gap 8 (InObject it λ object. Member (Value nodes room) object.names object.others used
+                  (More nodes room object K)) rest) (sym is) names
+            ]
+          )
+      go false closing true comma false left = (
+        λ never. absurd never,
+        λ it. elim it [
+          | inl (_, (brace, _)) ↦ absurd (grind_qf only (brace, closing))
+          | inr (_, names) ↦ let (text, m, _) = gap 8 Names rest names in absurd (none-left object.others refl (sym left) text m)
+        ]
+      )
+      go false closing false comma _ _ = (
+        λ never. absurd never,
+        λ it. elim it [
+          | inl (_, (brace, _)) ↦ absurd (grind_qf only (brace, closing))
+          | inr (is, _) ↦ absurd (grind_qf only (is, comma))
+        ]
+      )
+
+  room-less : (n : ℕ) → 12 - suc n ≡ 11 - n
+  room-less n = omega
+
+  -- A value in a list.
+  pushed-list : (stack : List Open) (which : ℕ) (list : Items) (count items : ℕ) (rest : List ℕ) → (look nodes which).list ≡ some list
+      → Goes nodes (some (at (stack ++ [ Open.List which count ]) (Place.Value items))) rest
+        ↔ Gap 8 (Value nodes (11 - length (reverse stack)) items
+            (Gap 8 (MoreValues nodes (11 - length (reverse stack)) list count (Held nodes (reverse stack))))) rest
+  pushed-list stack which list count items rest is =
+      rw (pushed stack (Open.List which count), room-less (length (reverse stack)), is) (λ it. it, λ it. it)
+
+  -- If any count is enough and may be there, it doesn't matter how many there are.
+  same-count : (V : ℕ → Lang → Lang) (value : (which : ℕ) → Through (V which)) (count : ℕ) (list : Items) (one other : ℕ)
+      → list.most ≡ none → list.least ≤ one → list.least ≤ other → (K : Lang) (text : List ℕ) → Values V count list one K text
+      → Values V count list other K text
+  same-count V value zero list one other _ _ enough K text (_, it) = (enough, it)
+  same-count V value (suc count) list one other any first enough K text (_, it) =
+      let F = λ (K : Lang). Byte 44 (Gap 8 (V list.items (Gap 8 K))) in
+      (grind_qf only any, mapped F
+        (both (λ K. Byte 44 (Gap 8 K)) (λ K. V list.items (Gap 8 K)) (both (Byte 44) (Gap 8) (byte 44) (gap 8))
+          (both (V list.items) (Gap 8) (value list.items) (gap 8)))
+        (λ rest it. same-count V value count list (suc one) (suc other) any (omega only first) (omega only enough) K rest it) text it)
+
+  counted : (room : ℕ) (list : Items) (there : ℕ) (K : Lang) (text : List ℕ) → below list.most there ≡ true
+      → MoreValues nodes room list (next_count list.least list.most there) K text ↔ MoreValues nodes room list (suc there) K text
+  counted room list there K text may = go list.most refl
+    where
+      go : (most : Option ℕ) → most ≡ list.most
+          → MoreValues nodes room list (next_count list.least most there) K text ↔ MoreValues nodes room list (suc there) K text
+      go none any = far (ltb there list.least) refl
+        where
+          far : (below_least : Bool) → below_least ≡ ltb there list.least
+              → MoreValues nodes room list (cond below_least (there + 1) there) K text ↔ MoreValues nodes room list (suc there) K text
+          far true _ = let same : there + 1 ≡ suc there = omega in rw (same) (λ it. it, λ it. it)
+          far false is =
+              let enough : list.least ≤ there = grind_qf only is in (
+                λ (count, it). (count, same-count (Value nodes room) (value nodes room) count list there (suc there) (sym any) enough
+                  (omega only enough) K text it),
+                λ (count, it). (count, same-count (Value nodes room) (value nodes room) count list (suc there) there (sym any)
+                  (omega only enough) enough K text it)
+              )
+      go (some most) is =
+          let same : cond (ltb there most) (there + 1) there ≡ suc there = grind_qf only (is, may) in rw (same) (λ it. it, λ it. it)
+
+  after-item-means : (stack : List Open) (which : ℕ) (list : Items) (count c : ℕ) (rest : List ℕ)
+      → (look nodes which).list ≡ some list
+      → Goes nodes (after_item stack which list count c) rest
+        ↔ MoreValues nodes (11 - length (reverse stack)) list count (Held nodes (reverse stack)) (c ∷ rest)
+  after-item-means stack which list count c rest is =
+      let both-ways = values-unrolled room list count K (c ∷ rest) in
+      let one = go (eqb c 93) refl (eqb c 44) refl (below list.most count) refl in
+      (λ it. both-ways.1 (one.0 it), λ it. one.1 (both-ways.0 it))
+    where
+      room : ℕ
+      room = 11 - length (reverse stack)
+
+      K : Lang
+      K = Held nodes (reverse stack)
+
+      Next : Lang
+      Next = Gap 8 (Value nodes room list.items (Gap 8 (MoreValues nodes room list (suc count) K)))
+
+      Out : Type 0
+      Out = ((list.least ≤ count) × ((c ≡ 93) × K rest)) ⊎ ((below list.most count ≡ true) × ((c ≡ 44) × Next rest))
+
+      go : (closing : Bool) → closing ≡ eqb c 93 → (comma : Bool) → comma ≡ eqb c 44 → (may : Bool) → may ≡ below list.most count
+          → Goes nodes (cond closing (cond (leb list.least count) (some (ended stack)) none)
+              (cond (comma && may)
+                (some (at (stack ++ [ Open.List which (next_count list.least list.most count) ]) (Place.Value list.items))) none))
+              rest ↔ Out
+      go true closing _ _ _ _ =
+          let one = closes-means stack (leb list.least count) rest in
+          let bracket : c ≡ 93 = grind_qf only closing in (
+            λ it. let (enough, held) = one.0 it in inl (grind_qf only enough, (bracket, held)),
+            λ it. elim it [
+              | inl (enough, (_, held)) ↦ one.1 (grind_qf only enough, held)
+              | inr (_, (comma, _)) ↦ absurd (omega only (comma, bracket))
+            ]
+          )
+      go false closing true comma true may =
+          let is-comma : c ≡ 44 = grind_qf only comma in
+          let one = pushed-list stack which list (next_count list.least list.most count) list.items rest is in
+          let two = swapped (λ K. Gap 8 (Value nodes room list.items (Gap 8 K)))
+              (both (Gap 8) (λ K. Value nodes room list.items (Gap 8 K)) (gap 8)
+                (both (Value nodes room list.items) (Gap 8) (value nodes room list.items) (gap 8)))
+              (λ text. counted room list count K text (sym may)) rest in (
+            λ it. inr (sym may, (is-comma, two.0 (one.0 it))),
+            λ it. elim it [
+              | inl (_, (bracket, _)) ↦ absurd (omega only (bracket, is-comma))
+              | inr (_, (_, next)) ↦ one.1 (two.1 next)
+            ]
+          )
+      go false closing true comma false may = (
+        λ never. absurd never,
+        λ it. elim it [
+          | inl (_, (bracket, _)) ↦ absurd (grind_qf only (bracket, closing))
+          | inr (is, _) ↦ absurd (grind_qf only (is, may))
+        ]
+      )
+      go false closing false comma _ _ = (
+        λ never. absurd never,
+        λ it. elim it [
+          | inl (_, (bracket, _)) ↦ absurd (grind_qf only (bracket, closing))
+          | inr (_, (is, _)) ↦ absurd (grind_qf only (is, comma))
+        ]
+      )
+
+  after-open-means : (good : GoodNodes nodes) (stack : List Open) (it : Open) (c : ℕ) (rest : List ℕ)
+      → Goes nodes (after_open nodes stack (some it) c) rest ↔ After nodes (it ∷ reverse stack) (c ∷ rest)
+  after-open-means good stack (Open.Object which used) c rest = go (look nodes which).object refl
+    where
+      go : (object : Option Object) → (look nodes which).object ≡ object
+          → Goes nodes (in_object object λ object. after_name nodes stack which object used c) rest
+            ↔ InObject object (λ object. More nodes (11 - length (reverse stack)) object (Held nodes (reverse stack)) used) (c ∷ rest)
+      go none _ = (λ never. absurd never, λ never. absurd never)
+      go (some object) is = after-name-means good stack which object used c rest is
+  after-open-means good stack (Open.List which count) c rest = go (look nodes which).list refl
+    where
+      go : (list : Option Items) → (look nodes which).list ≡ list
+          → Goes nodes (in_list list λ list. after_item stack which list count c) rest
+            ↔ InList list (λ list. MoreValues nodes (11 - length (reverse stack)) list count (Held nodes (reverse stack))) (c ∷ rest)
+      go none _ = (λ never. absurd never, λ never. absurd never)
+      go (some list) is = after-item-means stack which list count c rest is
+
+  after-means : (good : GoodNodes nodes) (stack : List Open) (most c : ℕ) (rest : List ℕ)
+      → Goes nodes (step_after nodes stack most c) rest ↔ Means nodes (reverse stack) Place.After most (c ∷ rest)
+  after-means good stack most c rest =
+      with-spaces stack Place.After most c rest
+        (after_open nodes (take (length stack - 1) stack) (get_elem? stack (length stack - 1)) c) refl (no-space-after (reverse stack))
+        (λ _. go (last-of stack))
+    where
+      go : ((stack ≡ []) ⊎ ((front : List Open) × (it : Open) × (stack ≡ front ++ [ it ])))
+          → Goes nodes (after_open nodes (take (length stack - 1) stack) (get_elem? stack (length stack - 1)) c) rest
+            ↔ After nodes (reverse stack) (c ∷ rest)
+      go (inl is) = rw (is) (λ never. absurd never, λ never. absurd never)
+      go (inr (front, it, is)) = rw (is, popped front it, last-one front it, pushed front it) (after-open-means good front it c rest)
+
+  member-quote : (V : ℕ → Lang → Lang) (names : List Name) (others : Option ℕ) (used : Used) (K : Used → Lang) (c : ℕ) (rest : List ℕ)
+      → Member V names others used K (c ∷ rest) → c ≡ 34
+  member-quote V names none used K c rest (is, _) = is
+  member-quote V names (some _) used K c rest (is, _) = is
+
+  held-gap : (outer : List Open) (it : Open) (more : List Open) → outer ≡ it ∷ more → (text : List ℕ)
+      → Held nodes outer text ↔ Gap 8 (After nodes outer) text
+  held-gap outer it more is text = rw (is) (λ it. it, λ it. it)
+
+  -- An object or a list needs its last byte.
+  pub needs-more : (it : Open) (outer : List Open) → Held nodes (it ∷ outer) [] → ⊥
+  needs-more (Open.Object which used) outer held = go (look nodes which).object held
+    where
+      go : (object : Option Object) → InObject object (λ object. More nodes (11 - length outer) object (Held nodes outer) used) [] → ⊥
+      go none never = never
+      go (some object) (zero, (_, never)) = never
+      go (some object) (suc _, never) = never
+  needs-more (Open.List which count) outer held = go (look nodes which).list held
+    where
+      go : (list : Option Items) → InList list (λ list. MoreValues nodes (11 - length outer) list count (Held nodes outer)) [] → ⊥
+      go none never = never
+      go (some list) (zero, (_, never)) = never
+      go (some list) (suc _, (_, never)) = never
+
+  -- After a number that may be over.
+  after-number-means : (good : GoodNodes nodes) (stack : List Open) (c : ℕ) (rest : List ℕ)
+      → Goes nodes (after_number nodes stack c) rest ↔ AfterNumber (Held nodes (reverse stack)) (c ∷ rest)
+  after-number-means good stack c rest = go (last-of stack)
+    where
+      go : ((stack ≡ []) ⊎ ((front : List Open) × (it : Open) × (stack ≡ front ++ [ it ])))
+          → Goes nodes (after_number nodes stack c) rest ↔ AfterNumber (Held nodes (reverse stack)) (c ∷ rest)
+      go (inl is) = rw (is) (outside (is_space c) refl)
+        where
+          outside : (space : Bool) → space ≡ is_space c
+              → Goes nodes (cond space (some (ended [])) none) rest ↔ (⊥ ⊎ ((is_space c ≡ true) × (rest ≡ []) × End []))
+          outside true space = (λ it. inr (sym space, ended-at rest it, tt), λ it. elim it [ inl never ↦ absurd never | inr (_, last, _) ↦ rw (last) tt ])
+            where
+              ended-at : (rest : List ℕ) → MeansOf nodes (ended []) rest → rest ≡ []
+              ended-at [] _ = refl
+              ended-at (_ ∷ _) never = absurd never
+          outside false space = (λ never. absurd never, λ it. elim it [ inl never ↦ absurd never | inr (is, _, _) ↦ absurd (grind_qf only (is, space)) ])
+      go (inr (front, it, is)) =
+          let long : eqb (length stack) 0 ≡ false = grind_qf only (ap length is, length-append front [ it ]) in
+          let one = after-means good stack 8 c rest in
+          rw (long) (λ g. inl (inside front it is (one.0 g)), λ a. elim a [
+            | inl held ↦ one.1 (outside front it is held)
+            | inr (_, _, never) ↦ absurd (not-at-the-end front it is never)
+          ])
+        where
+          turned : (front : List Open) (it : Open) → stack ≡ front ++ [ it ] → reverse stack ≡ it ∷ reverse front
+          turned front it is = ap reverse is ∙ pushed front it
+
+          inside : (front : List Open) (it : Open) → stack ≡ front ++ [ it ] → Gap 8 (After nodes (reverse stack)) (c ∷ rest)
+              → Held nodes (reverse stack) (c ∷ rest)
+          inside front it is held = (held-gap (reverse stack) it (reverse front) (turned front it is) (c ∷ rest)).1 held
+
+          outside : (front : List Open) (it : Open) → stack ≡ front ++ [ it ] → Held nodes (reverse stack) (c ∷ rest)
+              → Gap 8 (After nodes (reverse stack)) (c ∷ rest)
+          outside front it is held = (held-gap (reverse stack) it (reverse front) (turned front it is) (c ∷ rest)).0 held
+
+          not-at-the-end : (front : List Open) (it : Open) → stack ≡ front ++ [ it ] → Held nodes (reverse stack) [] → ⊥
+          not-at-the-end front it is held = needs-more it (reverse front) (subst (λ outer. Held nodes outer []) (turned front it is) held)
+
+  -- ## Objects
+
+  some-name : (names : List Name) (fits : ℕ → Name → Bool) → is_some (first_of fits 0 names) ≡ true
+      → (first : Name) × (get_elem? names 0 ≡ some first)
+  some-name [] fits never = absurd (grind_qf only never)
+  some-name (name ∷ _) _ _ = (name, refl)
+
+  quote-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (used : Used) (rest : List ℕ)
+      → (look nodes which).object ≡ some object
+      → Goes nodes (quote nodes stack which object used) rest
+        ↔ Member (Value nodes (11 - length (reverse stack))) object.names object.others used
+            (More nodes (11 - length (reverse stack)) object (Held nodes (reverse stack))) (34 ∷ rest)
+  quote-means good stack which object used rest is = go object.others refl
+    where
+      room : ℕ
+      room = 11 - length (reverse stack)
+
+      K : Used → Lang
+      K = More nodes room object (Held nodes (reverse stack))
+
+      go : (others : Option ℕ) → object.others ≡ others
+          → Goes nodes (elim others [
+              | none ↦ cond (any_left nodes object.names used (room_in stack)) (some (at stack (Place.Name which used 0 0))) none
+              | some _ ↦ some (at stack (Place.AnyName which used Char.Between (first_name object.names)))
+            ]) rest ↔ Member (Value nodes room) object.names others used K (34 ∷ rest)
+      go none others = closed (any_left nodes object.names used (room_in stack)) refl
+        where
+          closed : (left : Bool) → left ≡ any_left nodes object.names used (room_in stack)
+              → Goes nodes (cond left (some (at stack (Place.Name which used 0 0))) none) rest
+                ↔ Member (Value nodes room) object.names none used K (34 ∷ rest)
+          closed true left =
+              let (first, there) = some-name object.names (is_left nodes used (room_in stack)) (sym left) in
+              rw (is, there) (
+                λ (i, name, more, there, written, free, it). (refl, (i, name, there, free,
+                  subst (λ word. Begins word (Pair (Value nodes room) name.value (K (with used i))) rest) (sym written) it)),
+                λ (_, (i, name, there, free, it)). (i, name, name.written, there, refl, free, it)
+              )
+          closed false left = (
+            λ never. absurd never,
+            λ m. absurd (no-name-left good object.names used room K (34 ∷ rest) (grind_qf only (left, room-is stack)) m)
+          )
+      go (some other) others = rw (is) (subst (λ it.
+            WithOthers it (λ other. AnyNameRests nodes room object.names other used Char.Between (first_name object.names) K) rest
+              ↔ Member (Value nodes room) object.names (some other) used K (34 ∷ rest)) (sym others) (open_names object.names))
+        where
+          open_names : (names : List Name)
+              → AnyNameRests nodes room names other used Char.Between (first_name names) K rest
+                ↔ Member (Value nodes room) names (some other) used K (34 ∷ rest)
+          open_names [] =
+              let nobody : Unknown [] [] = λ i name more there _. grind_qf only there in (
+                λ (count, it). (refl, (count, (unknown-letters (Value nodes room) [] other used K count [] nobody rest).1 it)),
+                λ (_, (count, it)). (count, (unknown-letters (Value nodes room) [] other used K count [] nobody rest).0 it)
+              )
+          open_names (name ∷ names) = (λ it. (refl, it), λ it. it.1)
+
+  next-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (used : Used) (most c : ℕ) (rest : List ℕ)
+      → (look nodes which).object ≡ some object
+      → Goes nodes (step_next nodes stack which object used most c) rest ↔ Means nodes (reverse stack) (Place.Next which used) most (c ∷ rest)
+  next-means good stack which object used most c rest is =
+      with-spaces stack (Place.Next which used) most c rest (cond (eqb c 34) (quote nodes stack which object used) none) refl
+        (λ c rest. rw (is) (no-space c rest)) (λ _. rw (is) (go (eqb c 34) refl))
+    where
+      M : Lang
+      M = Member (Value nodes (11 - length (reverse stack))) object.names object.others used
+          (More nodes (11 - length (reverse stack)) object (Held nodes (reverse stack)))
+
+      no-space : NoSpace M
+      no-space c rest it = not-a-space c 34 refl (member-quote (Value nodes (11 - length (reverse stack))) object.names object.others used _ c rest it)
+
+      go : (quoted : Bool) → quoted ≡ eqb c 34
+          → Goes nodes (cond quoted (quote nodes stack which object used) none) rest ↔ M (c ∷ rest)
+      go true quoted =
+          let same : 34 ≡ c = grind_qf only quoted in
+          subst (λ c. Goes nodes (quote nodes stack which object used) rest ↔ M (c ∷ rest)) same (quote-means good stack which object used rest is)
+      go false quoted = (
+        λ never. absurd never,
+        λ it. absurd (grind_qf only (quoted, member-quote (Value nodes (11 - length (reverse stack))) object.names object.others used _ c rest it))
+      )
+
+  object-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (most c : ℕ) (rest : List ℕ)
+      → (look nodes which).object ≡ some object
+      → Goes nodes (step_object nodes stack which object most c) rest ↔ Means nodes (reverse stack) (Place.Object which) most (c ∷ rest)
+  object-means good stack which object most c rest is =
+      with-spaces stack (Place.Object which) most c rest
+        (cond (eqb c 125) (closes stack object.names unused) (cond (eqb c 34) (quote nodes stack which object unused) none)) refl
+        (λ c rest. rw (is) (no-space c rest)) (λ _. rw (is) (go (eqb c 125) refl (eqb c 34) refl))
+    where
+      V : ℕ → Lang → Lang
+      V = Value nodes (11 - length (reverse stack))
+
+      K : Used → Lang
+      K = More nodes (11 - length (reverse stack)) object (Held nodes (reverse stack))
+
+      M : Lang
+      M text = Members V zero object unused (Held nodes (reverse stack)) text ⊎ Member V object.names object.others unused K text
+
+      no-space : NoSpace M
+      no-space c rest (inl (_, (brace, _))) = not-a-space c 125 refl brace
+      no-space c rest (inr it) = not-a-space c 34 refl (member-quote V object.names object.others unused K c rest it)
+
+      go : (closing : Bool) → closing ≡ eqb c 125 → (quoted : Bool) → quoted ≡ eqb c 34
+          → Goes nodes (cond closing (closes stack object.names unused) (cond quoted (quote nodes stack which object unused) none)) rest
+            ↔ M (c ∷ rest)
+      go true closing _ _ =
+          let one = closes-means stack (all_there object.names unused) rest in
+          let brace : c ≡ 125 = grind_qf only closing in (
+            λ it. let (all, held) = one.0 it in inl (all, (brace, held)),
+            λ it. elim it [
+              | inl (all, (_, held)) ↦ one.1 (all, held)
+              | inr m ↦ absurd (omega only (brace, member-quote V object.names object.others unused K c rest m))
+            ]
+          )
+      go false closing true quoted =
+          let same : 34 ≡ c = grind_qf only quoted in
+          let one = subst (λ c. Goes nodes (quote nodes stack which object unused) rest ↔ Member V object.names object.others unused K (c ∷ rest)) same
+              (quote-means good stack which object unused rest is) in (
+            λ it. inr (one.0 it),
+            λ it. elim it [ inl (_, (brace, _)) ↦ absurd (omega only (brace, same)) | inr m ↦ one.1 m ]
+          )
+      go false closing false quoted = (
+        λ never. absurd never,
+        λ it. elim it [
+          | inl (_, (brace, _)) ↦ absurd (grind_qf only (brace, closing))
+          | inr m ↦ absurd (grind_qf only (quoted, member-quote V object.names object.others unused K c rest m))
+        ]
+      )
+
+  colon-means : (stack : List Open) (which : ℕ) (used : Used) (value most c : ℕ) (rest : List ℕ) (object : Object)
+      → (look nodes which).object ≡ some object
+      → Goes nodes (step_colon stack which used value most c) rest
+        ↔ Means nodes (reverse stack) (Place.Colon which used value) most (c ∷ rest)
+  colon-means stack which used value most c rest object is =
+      with-spaces stack (Place.Colon which used value) most c rest
+        (cond (eqb c 58) (some (at (stack ++ [ Open.Object which used ]) (Place.Value value))) none) refl
+        (λ c rest. rw (is) (λ (colon, _). not-a-space c 58 refl colon)) (λ _. rw (is) (go (eqb c 58) refl))
+    where
+      room : ℕ
+      room = 11 - length (reverse stack)
+
+      N : Lang
+      N = Gap 8 (Value nodes room value (Gap 8 (More nodes room object (Held nodes (reverse stack)) used)))
+
+      go : (colon : Bool) → colon ≡ eqb c 58
+          → Goes nodes (cond colon (some (at (stack ++ [ Open.Object which used ]) (Place.Value value))) none) rest ↔ ((c ≡ 58) × N rest)
+      go true colon =
+          let one : Goes nodes (some (at (stack ++ [ Open.Object which used ]) (Place.Value value))) rest ↔ N rest =
+              rw (pushed stack (Open.Object which used), room-less (length (reverse stack)), is) (λ it. it, λ it. it) in
+          (λ it. (grind_qf only colon, one.0 it), λ it. one.1 (it.1))
+      go false colon = (λ never. absurd never, λ it. absurd (grind_qf only (colon, it.0)))
