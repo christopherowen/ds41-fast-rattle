@@ -1,0 +1,205 @@
+//! Which experts the rows of a request's tokens went to.
+//!
+//! The rows of a pass take less time if they go to the same experts. A token that comes again goes mostly to those that
+//! it went to before. So this remembers them for the last tokens of a request, for four of the layers.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use std::vec::Vec;
+
+ghost {
+    from Rattle.routes.specs use
+        Marks, Places, Right, empty, expert, find, fresh, is_row, learned, used
+};
+ghost { from native.List use get_or, length };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+
+/// So many tokens are remembered, one for each remainder.
+pub const PLACES: u32 = 64;
+/// Six experts of each of four layers.
+pub const EACH: usize = 24;
+/// The experts of a layer.
+const EXPERTS: u32 = 384;
+/// Where no token is.
+const NOTHING: u32 = 0xffff_ffff;
+
+/// `History`: a place for each remainder of a token's number, and the last token that took it.
+#[derive(Drop)]
+pub struct Routes {
+    tokens: Vec<u32>,
+    /// 24 numbers for each place. An expert of the first layer is its number, one of the second 384 more, and so on.
+    experts: Vec<u32>,
+}
+
+impl Routes {
+    #[total]
+    pub fn new() -> Routes
+        ensures right { Right result }
+        ensures is { result ≡ empty }
+    {
+        let (mut tokens, mut experts) = (Vec::new(), Vec::new());
+        while tokens.len() < PLACES as usize {
+            tokens.push(NOTHING);
+        }
+        while experts.len() < PLACES as usize * EACH {
+            experts.push(0);
+        }
+        Routes { tokens, experts }
+    }
+
+    /// `find`: the place of a token, if its experts are known.
+    #[total]
+    pub fn find(&self, token: u32) -> Option<u32>
+        requires { Right self.now }
+        ensures is { result ≡ find self.now token }
+        ensures inside { (place : _) → result ≡ Some place → place < 64 }
+    {
+        let place = token % PLACES;
+        if token != NOTHING && self.tokens[place as usize] == token { Some(place) } else { None }
+    }
+
+    /// One of the 24 experts of a place. It is below 1536.
+    #[total]
+    pub fn expert(&self, place: u32, at: usize) -> u32
+        requires { Right self.now × place < 64 × at < 24 }
+        ensures is { result ≡ expert self.now place at }
+        ensures few { result < 1536 }
+    {
+        self.experts[place as usize * EACH + at]
+    }
+
+    /// `commit`: the row of `token` is one that stays, and `experts` are the 24 that it went to. A row that lacks one,
+    /// or has one twice in a layer, changes nothing.
+    #[total]
+    pub fn learn(&mut self, token: u32, experts: &[Option<u32>])
+        requires { Right self.old × (length experts.now ≡ 24) }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ learned self.old token experts.now }
+    {
+        if token == NOTHING || !is_row(experts) {
+            return;
+        }
+        let place = (token % PLACES) as usize;
+        self.tokens[place] = token;
+        let mut at = 0;
+        while at < EACH {
+            if let Some(expert) = experts[at] {
+                self.experts[place * EACH + at] = at as u32 / 6 * EXPERTS + expert;
+            }
+            at += 1;
+        }
+    }
+}
+
+/// Whether all 24 are experts, and the six of each layer are different.
+#[total]
+fn is_row(experts: &[Option<u32>]) -> bool
+    requires { length experts.now ≡ 24 }
+    ensures { result ≡ is_row experts.now }
+{
+    let mut at = 0;
+    while at < EACH {
+        let Some(expert) = experts[at] else {
+            return false;
+        };
+        if EXPERTS <= expert {
+            return false;
+        }
+        let mut before = at / 6 * 6;
+        while before < at {
+            if let Some(other) = experts[before] {
+                if other == expert {
+                    return false;
+                }
+            }
+            before += 1;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// `Union`: the experts that some rows go to. The rows are the places of their tokens, the last one first. A row whose
+/// experts aren't known counts as none.
+#[derive(Drop)]
+pub struct Union {
+    marks: Vec<bool>,
+}
+
+impl Union {
+    /// Of no rows.
+    #[total]
+    pub fn new() -> Union
+        ensures is { (routes : _) → Marks result routes [] }
+    {
+        let mut marks = Vec::new();
+        while marks.len() < 1536 {
+            marks.push(false);
+        }
+        Union { marks }
+    }
+
+    /// How many experts one more row adds, if there are also the rows `beside`.
+    #[total]
+    pub fn fresh(&self, routes: &Routes, beside: &[Option<u32>], row: Option<u32>) -> u32
+        requires { Right routes.now × Places beside.now × Places (row ∷ []) × length self.now.marks ≡ 1536 }
+        ensures is {
+            (rows : _) → Marks self.now routes.now rows → result ≡ fresh routes.now (beside.now ++ rows) row
+        }
+        ensures few { result ≤ 24 }
+    {
+        let Some(place) = row else {
+            return 0;
+        };
+        let (mut at, mut found) = (0, 0);
+        while at < EACH {
+            let expert = routes.expert(place, at);
+            if !self.marks[expert as usize] && !among(routes, beside, expert) {
+                found += 1;
+            }
+            at += 1;
+        }
+        found
+    }
+
+    /// Adds a row.
+    #[total]
+    pub fn add(&mut self, routes: &Routes, row: Option<u32>)
+        requires { Right routes.now × Places (row ∷ []) × length self.old.marks ≡ 1536 }
+        ensures sized { length self.new.marks ≡ 1536 }
+        ensures is { (rows : _) → Marks self.old routes.now rows → Marks self.new routes.now (row ∷ rows) }
+    {
+        let Some(place) = row else {
+            return;
+        };
+        let mut at = 0;
+        while at < EACH {
+            let expert = routes.expert(place, at);
+            self.marks[expert as usize] = true;
+            at += 1;
+        }
+    }
+}
+
+/// Whether one of these rows goes to an expert.
+#[total]
+fn among(routes: &Routes, rows: &[Option<u32>], expert: u32) -> bool
+    requires { Right routes.now × Places rows.now }
+    ensures { result ≡ used routes.now rows.now expert }
+{
+    let mut row = 0;
+    while row < rows.len() {
+        if let Some(place) = rows[row] {
+            let mut at = 0;
+            while at < EACH {
+                if routes.expert(place, at) == expert {
+                    return true;
+                }
+                at += 1;
+            }
+        }
+        row += 1;
+    }
+    false
+}

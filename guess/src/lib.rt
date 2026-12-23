@@ -1,0 +1,410 @@
+//! Drafts from what followed the same tokens before, in the text of the same request.
+//!
+//! There are eight tables. In each, the last 1, 2, 3, 5, 8, 13, 21 or 34 tokens lead to an entry, and that says which
+//! token came next, how often it was right, and whether it was worth more than what a shorter text says. The entry of
+//! the longest text counts. If at least four tokens in a row are that certain, the drafter isn't asked.
+//!
+//! Two different texts may lead to the same entry. Then a draft may be wrong, and nothing else: the target checks all.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use std::vec::Vec;
+
+ghost {
+    from Rattle.guess.specs use
+        Inside, Right, add, aged, best, changed, drafts, first_empty, first_unused, is_weak, learned, longest, mix, next,
+        number, places, start, symbol, taught, told, trusted
+};
+ghost { from native.List use get_or, length };
+
+const TABLES: usize = 8;
+/// Of all tables. Each has 32768.
+const ENTRIES: u32 = 262_144;
+/// Nothing older is read.
+const LONGEST: usize = 34;
+/// `kMaxDraftSteps`, and `bypass_min_len`.
+const MOST: usize = 8;
+const LEAST: usize = 4;
+/// `kHistoryLengths`: how many tokens lead to an entry of each table.
+const LENGTHS: [usize; 8] = [1, 2, 3, 5, 8, 13, 21, 34];
+/// `kPolyBase` and `kTableSalt`.
+const BASES: [u64; 8] = [
+    0x9E37_79B9_7F4A_7C15,
+    0xBF58_476D_1CE4_E5B9,
+    0x94D0_49BB_1331_11EB,
+    0xD6E8_FEB8_6659_FD93,
+    0xA076_1D64_78BD_642F,
+    0xE703_7ED1_A0B4_28DB,
+    0x8EBC_6AF0_9C88_C6E3,
+    0x5899_65CC_7537_4CC3,
+];
+const SALTS: [u64; 8] = [
+    0x243F_6A88_85A3_08D3,
+    0x1319_8A2E_0370_7344,
+    0xA409_3822_299F_31D0,
+    0x082E_FA98_EC4E_6C89,
+    0x4528_21E6_38D0_1377,
+    0xBE54_66CF_34E9_0C6C,
+    0xC0AC_29B7_C97C_50DD,
+    0x3F84_D5B5_B547_0917,
+];
+
+/// `TageEntry`: what followed a text.
+#[derive(Clone, Copy)]
+struct Entry {
+    token: u32,
+    /// 16 more bits of the text's number, so that others are noticed. 0 is an empty entry.
+    tag: u16,
+    /// 4 for a new token, up to 7 if it was right, and down to 0 if it was wrong.
+    sure: u8,
+    /// 0 to 3: how often it was right where a shorter text was wrong.
+    used: u8,
+}
+
+const EMPTY: Entry = Entry { token: 0, tag: 0, sure: 4, used: 0 };
+
+/// Where a text leads to in one of the tables, and its tag.
+#[derive(Clone, Copy)]
+struct Place {
+    at: u32,
+    tag: u16,
+}
+
+/// `TageRasPredictor`, for one request.
+#[derive(Drop)]
+pub struct Guess {
+    entries: Vec<Entry>,
+    /// `use_alt_on_na_`: above 8 if new entries were wrong more often than what a shorter text says.
+    trust: u32,
+    /// The entry that gets old next.
+    next: u32,
+}
+
+/// `splitmix64`.
+#[total]
+fn mix(value: u64) -> u64
+    ensures { result ≡ mix value }
+{
+    let one = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let two = (one ^ (one >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let three = (two ^ (two >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    three ^ (three >> 31)
+}
+
+/// `hash_symbol_u64`.
+#[total]
+fn symbol(token: u32) -> u64
+    ensures { result ≡ symbol token }
+{
+    mix(token as u64 ^ 0xA5A5_5A5A_1357_2468)
+}
+
+/// `compute_hashes_from_slice`: the number of the `count` tokens before `end`.
+#[total]
+fn number(text: &[u32], end: usize, count: usize, base: u64) -> u64
+    requires { end ≤ length text.now × count ≤ end }
+    ensures { result ≡ number text.now (end - count) base count }
+{
+    let (mut sum, mut done) = (0, 0);
+    while done < count {
+        sum = (sum as u64).wrapping_mul(base).wrapping_add(symbol(text[end - count + done]));
+        done += 1;
+    }
+    sum
+}
+
+/// `compute_idx_tag`: where the text before `end` leads to, in each table that it is long enough for.
+#[total]
+fn places(text: &[u32], end: usize) -> Vec<Place>
+    requires { end ≤ length text.now }
+    ensures { result ≡ places text.now end }
+{
+    let mut places = Vec::new();
+    let three = if 3 <= end { number(text, end, 3, BASES[2]) } else { 0 };
+    while places.len() < TABLES && LENGTHS[places.len()] <= end {
+        let table = places.len();
+        let own = number(text, end, LENGTHS[table], BASES[table]);
+        // A long text with other last three tokens leads elsewhere.
+        let all = if table < 5 { own } else { own ^ three.wrapping_mul(0xD6E8_FEB8_6659_FD93) };
+        let mixed = mix(all ^ SALTS[table]);
+        let tag = (mixed >> 16) as u16;
+        places.push(Place { at: table as u32 * 32_768 + mixed as u32 % 32_768, tag: if tag == 0 { 1 } else { tag } });
+    }
+    places
+}
+
+/// How sure an entry is after one more token.
+#[total]
+fn told(sure: u8, right: bool) -> u8
+    ensures is { result ≡ told sure right }
+    ensures few { sure ≤ 7 → result ≤ 7 }
+{
+    if right { if sure < 7 { sure + 1 } else { 7 } } else { if 0 < sure { sure - 1 } else { 0 } }
+}
+
+/// The entry that a text led to, after the token that followed. `shorter` says that a shorter text knew it too.
+#[total]
+fn changed(entry: Entry, token: u32, shorter: bool) -> Entry
+    requires { entry.sure ≤ 7 × entry.used ≤ 3 }
+    ensures is { result ≡ changed entry token shorter }
+    ensures few { result.sure ≤ 7 × result.used ≤ 3 }
+{
+    let right = entry.token == token;
+    let used = if right && !shorter {
+        if entry.used < 3 { entry.used + 1 } else { 3 }
+    } else if !right && shorter {
+        if 0 < entry.used { entry.used - 1 } else { 0 }
+    } else if right && entry.sure == 7 && entry.used == 0 {
+        1
+    } else {
+        entry.used
+    };
+    let sure = told(entry.sure, right);
+    if !right && sure < 4 && (used == 0 || sure <= 2) {
+        Entry { token, tag: entry.tag, sure: 4, used: 0 }
+    } else {
+        Entry { token: entry.token, tag: entry.tag, sure, used }
+    }
+}
+
+/// Whether a shorter text's entry counts more: the longer one's is new or was wrong.
+#[total]
+fn is_weak(long: Entry, short: Entry, trust: u32) -> bool
+    ensures { result ≡ is_weak long short trust }
+{
+    5 <= short.sure && (long.sure < 4 || (long.sure == 4 && long.used == 0 && 8 < trust))
+}
+
+impl Guess {
+    /// It knows nothing.
+    #[total]
+    pub fn new() -> Guess
+        ensures right { Right result }
+        ensures is { result ≡ start }
+    {
+        let mut entries = Vec::new();
+        while entries.len() < ENTRIES as usize {
+            entries.push(EMPTY);
+        }
+        Guess { entries, trust: 8, next: 0 }
+    }
+
+    /// The last of the first `count` tables that has an entry of its own for the text.
+    #[total]
+    fn longest(&self, places: &[Place], count: usize) -> Option<usize>
+        requires { Right self.now × count ≤ length places.now × Inside places.now }
+        ensures is { result ≡ longest self.now.entries places.now count }
+        ensures inside { (table : _) → result ≡ Some table → table < count }
+    {
+        let mut left = count;
+        while 0 < left {
+            left -= 1;
+            if self.entries[places[left].at as usize].tag == places[left].tag {
+                return Some(left);
+            }
+        }
+        None
+    }
+
+    /// `lookup_tage_tables`: the entry that counts for a text, and its table.
+    #[total]
+    fn best(&self, places: &[Place]) -> Option<(usize, Entry)>
+        requires { Right self.now × Inside places.now }
+        ensures is { result ≡ best self.now.entries self.now.trust places.now }
+    {
+        let Some(table) = self.longest(places, places.len()) else {
+            return None;
+        };
+        let long = self.entries[places[table].at as usize];
+        if let Some(below) = self.longest(places, table) {
+            let short = self.entries[places[below].at as usize];
+            if is_weak(long, short, self.trust) {
+                return Some((below, short));
+            }
+        }
+        Some((table, long))
+    }
+
+    /// The first table from `start` on whose entry may be taken for a new text.
+    #[total]
+    fn unused(&self, places: &[Place], start: usize) -> Option<usize>
+        requires { Right self.now × Inside places.now × start ≤ length places.now }
+        ensures is { result ≡ first_unused self.now.entries places.now start (length places.now - start) }
+        ensures inside { (table : _) → result ≡ Some table → table < length places.now }
+    {
+        let mut table = start;
+        while table < places.len() {
+            if self.entries[places[table].at as usize].used == 0 {
+                return Some(table);
+            }
+            table += 1;
+        }
+        None
+    }
+
+    /// The first one from `start` on that is empty.
+    #[total]
+    fn empty(&self, places: &[Place], start: usize) -> Option<usize>
+        requires { Right self.now × Inside places.now }
+        ensures is { result ≡ first_empty self.now.entries places.now start (length places.now - start) }
+        ensures inside { (table : _) → result ≡ Some table → table < length places.now }
+    {
+        let mut table = start;
+        while table < places.len() {
+            if self.entries[places[table].at as usize].tag == 0 {
+                return Some(table);
+            }
+            table += 1;
+        }
+        None
+    }
+
+    /// A text that led to a wrong token, or to none, gets a new entry in a table from `start` on, and one more if a
+    /// table two further on, for at least five tokens, has an empty one. If all are in use, they lose some of it.
+    #[total]
+    fn add(&mut self, places: &[Place], start: usize, token: u32)
+        requires { Right self.old × Inside places.now × start ≤ length places.now }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ add self.old places.now start token }
+    {
+        let Some(first) = self.unused(places, start) else {
+            let mut table = start;
+            while table < places.len() {
+                let at = places[table].at as usize;
+                let entry = self.entries[at];
+                self.entries[at] = Entry { used: if 0 < entry.used { entry.used - 1 } else { 0 }, ..entry };
+                table += 1;
+            }
+            return;
+        };
+        let second = self.empty(places, if first < 1 { 3 } else { first + 2 });
+        self.entries[places[first].at as usize] = Entry { token, tag: places[first].tag, sure: 4, used: 0 };
+        if let Some(table) = second {
+            self.entries[places[table].at as usize] = Entry { token, tag: places[table].tag, sure: 4, used: 0 };
+        }
+    }
+
+    /// `update_tage_tables`: after the text before `at` came `text[at]`.
+    #[total]
+    fn teach(&mut self, text: &[u32], at: usize)
+        requires { Right self.old × at < length text.now }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ taught self.old (places text.now at) (get_or text.now at 0) }
+    {
+        let token = text[at];
+        let places = places(text, at);
+        let known = if let Some((_, entry)) = self.best(places.as_slice()) { entry.token == token } else { false };
+        let mut start = 0;
+        if let Some(table) = self.longest(places.as_slice(), places.len()) {
+            let long = self.entries[places[table].at as usize];
+            let mut shorter = false;
+            if let Some(below) = self.longest(places.as_slice(), table) {
+                let short = self.entries[places[below].at as usize];
+                shorter = short.token == token;
+                if is_weak(long, short, self.trust) {
+                    self.entries[places[below].at as usize] = Entry { sure: told(short.sure, shorter), ..short };
+                }
+                self.trust = trusted(self.trust, long, short, token);
+            }
+            self.entries[places[table].at as usize] = changed(long, token, shorter);
+            start = table + 1;
+        }
+        if !known {
+            self.add(places.as_slice(), start, token);
+        }
+    }
+
+    /// `age_entries_amortized`: the next four entries lose half of their use.
+    #[total]
+    fn age(&mut self)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ aged self.old 4 }
+    {
+        let mut left = 4;
+        while 0 < left {
+            let entry = self.entries[self.next as usize];
+            self.entries[self.next as usize] = Entry { used: entry.used / 2, ..entry };
+            self.next = if self.next + 1 < ENTRIES { self.next + 1 } else { 0 };
+            left -= 1;
+        }
+    }
+
+    /// `on_tokens_committed`: the text has new tokens, from `from` on. Each has to be learned once, in their order, and
+    /// also those of the prompt.
+    #[total]
+    pub fn learn(&mut self, text: &[u32], from: usize)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ learned self.old text.now from (length text.now - from) }
+    {
+        let mut at = from;
+        while at < text.len() {
+            self.teach(text, at);
+            self.age();
+            at += 1;
+        }
+    }
+
+    /// The token that follows a text, if that is certain enough: `skip_dspark_eligible`. At least five tokens lead to
+    /// it, and it was right at least three times.
+    #[total]
+    fn next(&self, text: &[u32]) -> Option<u32>
+        requires { Right self.now }
+        ensures { result ≡ next self.now text.now }
+    {
+        let places = places(text, text.len());
+        if let Some((table, entry)) = self.best(places.as_slice()) {
+            if 3 <= table && entry.sure == 7 && 0 < entry.used {
+                return Some(entry.token);
+            }
+        }
+        None
+    }
+
+    /// `query_draft`: up to `most` drafts after a text, and never more than eight. Either there are at least four, and
+    /// the drafter isn't needed, or none.
+    #[total]
+    pub fn drafts(&self, text: &[u32], most: usize) -> Vec<u32>
+        requires { Right self.now }
+        ensures is { result ≡ drafts self.now text.now most }
+        ensures few { length result ≤ most × length result ≤ 8 × (length result ≡ 0 ⊎ 4 ≤ length result) }
+    {
+        // What was guessed so far is a part of the text too.
+        let mut recent = Vec::new();
+        let mut at = if text.len() < LONGEST { 0 } else { text.len() - LONGEST };
+        while at < text.len() {
+            recent.push(text[at]);
+            at += 1;
+        }
+        let end = if most < MOST { most } else { MOST };
+        let mut drafts = Vec::new();
+        while drafts.len() < end {
+            let Some(token) = self.next(recent.as_slice()) else {
+                break;
+            };
+            recent.push(token);
+            drafts.push(token);
+        }
+        if drafts.len() < LEAST { Vec::new() } else { drafts }
+    }
+}
+
+/// `use_alt_on_na_` after a new entry and one of a shorter text said different tokens, and one was right.
+#[total]
+fn trusted(trust: u32, long: Entry, short: Entry, token: u32) -> u32
+    requires { trust ≤ 15 }
+    ensures is { result ≡ trusted trust long short token }
+    ensures few { result ≤ 15 }
+{
+    if long.sure != 4 || long.used != 0 || long.token == short.token {
+        trust
+    } else if short.token == token {
+        if trust < 15 { trust + 1 } else { 15 }
+    } else if long.token == token {
+        if 0 < trust { trust - 1 } else { 0 }
+    } else {
+        trust
+    }
+}

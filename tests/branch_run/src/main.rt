@@ -1,0 +1,144 @@
+//! Plans the sampled drafts of requests that decode alone, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. Each request has the number of rows seen before,
+//! and for each its token and its 24 experts. Then come the last token, how many drafts count, `free`, `alone`,
+//! `tested`, `hurdle`, `extra`, `ready`, two tokens for `followed` with their chances, and the number of drafts. For
+//! each draft there are its token, its chance, and the second and the third token with theirs. The answer has the plan
+//! of `best`, the answer of `ask`, the plan of `followed`, and that of `or_eight`.
+
+#![targets("x86_64-linux")]
+
+use branch::{Drafted, Plan};
+use chances::read;
+use misses::{Guess, Miss};
+use routes::Routes;
+use std::io;
+use std::vec::Vec;
+
+ghost { from Rattle.routes.specs use Right };
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let routes = remembered(&input, &mut at);
+        let (last, most, free) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+        let (alone, tested) = (next(&input, &mut at), next(&input, &mut at));
+        let (hurdle, extra, ready) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+        let after = [next(&input, &mut at), next(&input, &mut at)];
+        let hits = [next(&input, &mut at), next(&input, &mut at)];
+        let mut left = next(&input, &mut at);
+        let mut guesses = Vec::new();
+        while 0 < left && at < input.len() / 4 {
+            let (token, one) = (next(&input, &mut at), chance(next(&input, &mut at)));
+            let (second, two) = (there(next(&input, &mut at)), chance(next(&input, &mut at)));
+            let (third, three) = (there(next(&input, &mut at)), chance(next(&input, &mut at)));
+            guesses.push(Guess { token, second, third, one, two, three });
+            left -= 1;
+        }
+        if 8 < guesses.len() || 268_435_456 < hurdle || 999_920 < extra {
+            return 1;
+        }
+        // Nothing was missed, so this changes no chance.
+        let guesses = Miss::new().raise(0, guesses.as_slice(), true);
+        let drafted = Drafted::new(last, guesses.as_slice(), most as usize, &routes);
+        let mut plan = drafted.best(&routes, free != 0, hurdle, extra);
+        put(&mut output, plan);
+        let asked = if free != 0 { drafted.ask(&routes, hurdle, extra, ready, plan) } else { None };
+        if let Some((before, more)) = asked {
+            output.extend_from_copies(&(1 + 4 * before + more).to_le_bytes());
+            let (tokens, seens) = (after.split_at(more as usize).0, hits.split_at(more as usize).0);
+            let order = 0 < before || ready < more;
+            plan = drafted.followed(&routes, before, tokens, seens, hurdle, extra, order, plan);
+        } else {
+            output.extend_from_copies(&0u32.to_le_bytes());
+        }
+        put(&mut output, plan);
+        put(&mut output, if alone != 0 { drafted.or_eight(extra, tested != 0, plan) } else { plan });
+    }
+    write_output(output.as_slice())
+}
+
+// The rows that the request had before.
+fn remembered(input: &Vec<u8>, at: &mut usize) -> Routes
+    ensures { Right result }
+{
+    let mut routes = Routes::new();
+    let mut left = next(input, at);
+    while 0 < left && *at < input.len() / 4 {
+        let token = next(input, at);
+        let mut experts = Vec::new();
+        let mut each = 0;
+        while each < 24 {
+            experts.push(there(next(input, at)));
+            each += 1;
+        }
+        if experts.len() == 24 {
+            routes.learn(token, experts.as_slice());
+        }
+        left -= 1;
+    }
+    routes
+}
+
+// A number, or none.
+fn there(word: u32) -> Option<u32> {
+    if word == 0xffff_ffff { None } else { Some(word) }
+}
+
+fn chance(bits: u32) -> u32 {
+    if let Some(chance) = read(bits) { chance } else { 0 }
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, plan: Plan) {
+    output.extend_from_copies(&plan.tree.depth.to_le_bytes());
+    let mut word = 0;
+    if let Some(branch) = plan.tree.branch {
+        if branch.before < 8 && branch.after < 8 {
+            word = 1 + 2 * branch.before + if branch.third { 16 } else { 0 } + 32 * branch.after;
+        }
+    }
+    output.extend_from_copies(&word.to_le_bytes());
+    output.extend_from_copies(&plan.time.to_le_bytes());
+    output.extend_from_copies(&plan.tokens.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

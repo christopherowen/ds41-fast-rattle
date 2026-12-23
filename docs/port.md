@@ -119,6 +119,20 @@ Not in it yet:
   that far off itself, as a float has few digits near 0 and 1.
 - **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
   rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`tree`, `earns` and `branch`, whole numbers.** Chances are parts of 2^30, times are whole microseconds, and what a
+  microsecond is worth is in parts of 2^40 of a token. The C++ counts in doubles. Where two trees are as good as each
+  other up to rounding, the two may choose differently.
+- **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then. A float only gets there by
+  rounding.
+- **`tree`, `earns` and `branch`, what they leave out.** All settings of `TreeCostV2Config`, `routing::Config` and
+  `kOptTreeWeights` have their default here. So there is at most one branch, and prices are never measured.
+- **`tree` and `branch`, the pages of a branch.** They only say which one is worth it, and that it is no longer than the
+  drafts. `serve` finds the slot and the pages, and leaves the branch out if there are none. The C++ does the same after
+  its plan (4588 to 4850), but it also checks things there that its plan already ensures.
+- **`guess`, brackets that are open.** ds41-fast has code for them (`StructuralRas`, `VocabSyntaxTable`), but nobody
+  tells it the words of the tokens (`init_vocab` is only called by a test). So it never knows of any, and it isn't here.
+- **`guess`, what nobody reads.** The second token of an entry, how sure a draft is, and how long an entry has been right
+  are left out. The number of a text is computed anew for each token, and not from the one before.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that

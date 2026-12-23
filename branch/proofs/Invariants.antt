@@ -1,0 +1,110 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.branch.crate.given as given
+use Rattle.branch.specs as specs
+use Rattle.routes.specs as routes
+use Rattle.tree.specs as tree
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use None
+from native.List use drop, get_or, length
+from std.Bool use false
+from std.List use ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Drafted-new {𝓁} : given.impl-Drafted-new-given {𝓁, _}
+impl-Drafted-new = record {
+  loop-at = λ now.
+      let guesses = now.guesses.now in
+      let known = now.routes.now in
+      (now.at ≤ tree.lesser now.most (length guesses)) × (now.first ≡ specs.firsts_to guesses now.at)
+        × (now.second ≡ specs.seconds_to guesses now.at) × (now.third ≡ specs.thirds_to guesses now.at)
+        × (now.rows ≡ specs.rows_to known now.args.last guesses now.at)
+        × (now.others ≡ specs.others_to known guesses now.at)
+        × (length now.first ≡ now.at) × (length now.second ≡ now.at) × (length now.third ≡ now.at)
+        × (length now.rows ≡ suc now.at) × (length now.others ≡ 2 * now.at)
+        × (tree.Chances now.first × tree.Chances now.second × tree.Chances now.third)
+        × (routes.Places now.rows × routes.Places now.others);
+  loop-at-measure = λ now. tree.lesser now.most (length now.guesses) - now.at;
+}
+
+abbrev pub impl-Drafted-best {𝓁} : given.impl-Drafted-best-given {𝓁, _}
+impl-Drafted-best = record {
+  loop-depth = λ now.
+      let self = now.self.now in
+      let known = now.routes.now in
+      let rows = specs.line_rows self now.depth in
+      (now.depth ≤ now.most) × (now.now ≡ tree.reach self.first now.depth)
+        × (now.sum ≡ tree.tokens self.first now.depth) × routes.Marks now.union known rows
+        × (now.known ≡ specs.known rows) × (now.spread ≡ routes.spread known rows)
+        × (now.best ≡ specs.kept self known now.free now.hurdle now.extra now.depth)
+        × (now.best.tokens ≤ 8589934592) × (now.best.time ≤ 1060000);
+  loop-depth-measure = λ now. now.most - now.depth;
+}
+
+abbrev pub impl-Drafted-beside {𝓁} : given.impl-Drafted-beside-given {𝓁, _}
+impl-Drafted-beside = record {
+  loop-before = λ now.
+      let self = now.self.now in
+      (now.before ≤ now.line.tree.depth) × (now.reach ≡ tree.reach self.first now.before)
+        × (now.best
+            ≡ specs.besides self now.routes.now now.hurdle now.extra now.line.tree.depth now.before now.args.best)
+        × (now.best.tokens ≤ 8589934592) × (now.best.time ≤ 1060000);
+  loop-before-measure = λ now. now.line.tree.depth - now.before;
+}
+
+abbrev pub impl-Drafted-follow {𝓁} : given.impl-Drafted-follow-given {𝓁, _}
+impl-Drafted-follow = record {
+  loop-depth = λ now.
+      let self = now.self.now in
+      let known = now.routes.now in
+      let rows = specs.line_rows self now.depth in
+      (now.depth ≤ now.most) × (now.now ≡ tree.reach self.first now.depth)
+        × (now.sum ≡ tree.tokens self.first now.depth) × routes.Marks now.union known rows
+        × (now.known ≡ specs.known rows) × (now.spread ≡ routes.spread known rows)
+        × (now.before < now.depth → now.gain ≡ specs.gain self now.before false)
+        × (now.best
+            ≡ specs.follows self known now.hurdle now.extra now.before now.chances.now now.next.now now.depth
+                now.args.best)
+        × (now.best.tokens ≤ 8589934592) × (now.best.time ≤ 1060000);
+  loop-depth-measure = λ now. now.most - now.depth;
+}
+
+abbrev pub impl-Drafted-longer {𝓁} : given.impl-Drafted-longer-given {𝓁, _}
+impl-Drafted-longer = record {
+  loop-after = λ now.
+      let self = now.self.now in
+      let known = now.routes.now in
+      let rows = specs.line_rows self now.line.tree.depth in
+      let chances = now.chances.now in
+      let next = now.next.now in
+      (now.after ≤ now.end) × (now.hit ≡ specs.all_hit self now.before chances now.after)
+        × (now.tokens ≡ tree.tokens self.first now.line.tree.depth + specs.hits self now.before chances now.after)
+        × (now.all ≡ specs.grown known rows next now.after) × (now.both ≡ specs.known_more rows next now.after)
+        × (now.best
+            ≡ specs.longers self known now.hurdle now.extra now.line.tree.depth now.before chances next now.after
+                now.args.best)
+        × (now.best.tokens ≤ 8589934592) × (now.best.time ≤ 1060000);
+  loop-after-measure = λ now. now.end - now.after;
+}
+
+abbrev pub impl-Drafted-ask {𝓁} : given.impl-Drafted-ask-given {𝓁, _}
+impl-Drafted-ask = record {
+  loop-before = λ now.
+      let self = now.self.now in
+      (now.before ≤ now.most - 1) × (now.reach ≡ tree.reach self.first now.before)
+        × (now.best ≡ specs.asks self now.routes.now now.hurdle now.extra now.ready now.before now.args.best)
+        × (now.best.tokens ≤ 8589934592) × (now.best.time ≤ 1060000) × specs.Fits self now.best.tree;
+  loop-before-measure = λ now. now.most - now.before;
+}
+
+abbrev pub impl-Drafted-followed {𝓁} : given.impl-Drafted-followed-given {𝓁, _}
+impl-Drafted-followed = record {
+  loop-at = λ now.
+      let known = now.routes.now in
+      (now.at ≤ length now.tokens.now) × (length now.chances ≡ now.at) × (length now.next ≡ suc now.at)
+        × (now.chances ++ specs.chances_of (drop now.at now.seen.now) ≡ specs.chances_of now.seen.now)
+        × (now.next ++ specs.found known (drop now.at now.tokens.now)
+            ≡ specs.other_row now.self.now now.before false ∷ specs.found known now.tokens.now)
+        × tree.Chances now.chances × routes.Places now.next;
+  loop-at-measure = λ now. length now.tokens - now.at;
+}

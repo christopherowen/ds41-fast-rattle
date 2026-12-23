@@ -1,0 +1,187 @@
+-- One round of each loop.
+from RattleGenerated.Prelude use ThisTarget
+mod Rounds ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.branch.crate.proofs.Best use true_or_not
+from Rattle.branch.crate.proofs.Sizes use chance-found
+from Rattle.branch.specs use
+    asked_at, asked_ready, asks, beside_plan, besides, better, chosen, follows, gain, hoped, kept, line_kept,
+    line_plan, longer_plan, longers, most_of, there, tried, wanted
+from Rattle.branch.types use Drafted, Plan, Tree
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use lesser
+from RattleGenerated.Prelude use Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub plan-is : {tree tree-on : Tree} {tokens tokens-on time time-on : ℕ} → tree ≡ tree-on → tokens ≡ tokens-on
+    → time ≡ time-on
+    → (let old : Plan = record { tree = tree; tokens = tokens; time = time; } in old)
+        ≡ (let new : Plan = record { tree = tree-on; tokens = tokens-on; time = time-on; } in new)
+plan-is trees sums times = grind only (trees, sums, times)
+
+-- The part of a chance that a number of a list is.
+pub part-of : (list : List ℕ) (at : ℕ) {result now old value : ℕ} → result ≡ now * value / 1073741824 → now ≡ old
+    → get_elem? list at ≡ Some value → result ≡ old * get_or list at 0 / 1073741824
+part-of list at {result} {now} {old} {value} is same found =
+    is ∙ ap (λ n. n * value / 1073741824) same ∙ ap (λ n. old * n / 1073741824) (sym (chance-found list at found))
+
+pub choose : (hurdle : ℕ) (old new now : Plan)
+    → ((better new old hurdle ≡ true) × (now ≡ new)) ⊎ ((better new old hurdle ≡ false) × (now ≡ old))
+    → now ≡ chosen hurdle old new
+choose hurdle old new now way = elim way [
+  | inl by ↦ by.1 ∙ sym (ap (λ b. cond b new old) by.0)
+  | inr by ↦ by.1 ∙ sym (ap (λ b. cond b new old) by.0)
+]
+
+-- The first line is taken in any case.
+pub line-next : (drafted : Drafted) (routes : Routes) (hurdle extra depth : ℕ) (old now : Plan)
+    → (((eqb depth 1 ≡ true) ⊎ (better (line_plan drafted routes extra depth) old hurdle ≡ true))
+          × (now ≡ line_plan drafted routes extra depth))
+        ⊎ ((eqb depth 1 ≡ false) × (better (line_plan drafted routes extra depth) old hurdle ≡ false) × (now ≡ old))
+    → now ≡ line_kept drafted routes hurdle extra depth old
+line-next drafted routes hurdle extra depth old now way =
+    let line = line_plan drafted routes extra depth in
+    let Test = λ (b : Bool). cond b line (chosen hurdle old line) in
+    elim (true_or_not (eqb depth 1)) [
+      | inl first ↦ elim way [
+          | inl by ↦ by.1 ∙ sym (ap Test first)
+          | inr by ↦ absurd (grind only (first, by.0))
+        ]
+      | inr later ↦ elim way [
+          | inl by ↦ elim by.0 [
+              | inl never ↦ absurd (grind only (later, never))
+              | inr more ↦ by.1 ∙ sym (ap Test later ∙ ap (λ b. cond b line old) more)
+            ]
+          | inr by ↦ by.2 ∙ sym (ap Test later ∙ ap (λ b. cond b line old) by.1)
+        ]
+    ]
+
+pub kept-next : (drafted : Drafted) (routes : Routes) (free : Bool) (hurdle extra depth : ℕ) (line now : Plan)
+    → line ≡ line_kept drafted routes hurdle extra (suc depth) (kept drafted routes free hurdle extra depth)
+    → ((free ≡ true) × (ltb (suc depth) 7 ≡ true)
+          × (now ≡ besides drafted routes hurdle extra (suc depth) (suc depth) line))
+        ⊎ (((free ≡ false) ⊎ (ltb (suc depth) 7 ≡ false)) × (now ≡ line))
+    → now ≡ kept drafted routes free hurdle extra (suc depth)
+kept-next drafted routes free hurdle extra depth line now line-is way =
+    let old = line_kept drafted routes hurdle extra (suc depth) (kept drafted routes free hurdle extra depth) in
+    let more = besides drafted routes hurdle extra (suc depth) (suc depth) in
+    elim way [
+      | inl by ↦
+          let both : (free && ltb (suc depth) 7) ≡ true = grind only (by.0, by.1) in
+          by.2 ∙ ap more line-is ∙ sym (ap (λ b. cond b (more old) old) both)
+      | inr by ↦
+          let not-both : (free && ltb (suc depth) 7) ≡ false = elim by.0 [
+            | inl one ↦ grind only one
+            | inr one ↦ ap (λ b. free && b) one ∙ never free
+          ] in
+          by.1 ∙ line-is ∙ sym (ap (λ b. cond b (more old) old) not-both)
+    ]
+  where
+    never : (b : Bool) → (b && false) ≡ false
+    never true = refl
+    never false = refl
+
+pub tried-next : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (third : Bool) (old now : Plan)
+    → ((gain drafted before third ≡ 0) × (now ≡ old))
+        ⊎ ((0 < gain drafted before third)
+            × (now ≡ chosen hurdle old (beside_plan drafted routes extra depth before third)))
+    → now ≡ tried drafted routes hurdle extra depth before third old
+tried-next drafted routes hurdle extra depth before third old now way =
+    let new = chosen hurdle old (beside_plan drafted routes extra depth before third) in
+    elim way [
+      | inl by ↦
+          let none : ltb 0 (gain drafted before third) ≡ false = grind only by.0 in
+          by.1 ∙ sym (ap (λ b. cond b new old) none)
+      | inr by ↦
+          let some : ltb 0 (gain drafted before third) ≡ true = grind only by.0 in
+          by.1 ∙ sym (ap (λ b. cond b new old) some)
+    ]
+
+pub follow-next : (drafted : Drafted) (routes : Routes) (hurdle extra before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (depth : ℕ) (start old now : Plan)
+    → old ≡ follows drafted routes hurdle extra before chances next depth start
+    → ((before < suc depth)
+          × (now
+              ≡ longers drafted routes hurdle extra (suc depth) before chances next
+                  (lesser (length chances) (6 - suc depth)) old))
+        ⊎ ((suc depth ≤ before) × (now ≡ old))
+    → now ≡ follows drafted routes hurdle extra before chances next (suc depth) start
+follow-next drafted routes hurdle extra before chances next depth start old now old-is way =
+    let one = follows drafted routes hurdle extra before chances next depth start in
+    let new = longers drafted routes hurdle extra (suc depth) before chances next
+        (lesser (length chances) (6 - suc depth)) in
+    elim way [
+      | inl by ↦
+          let is : ltb before (suc depth) ≡ true = grind only by.0 in
+          by.1 ∙ ap new old-is ∙ sym (ap (λ b. cond b (new one) one) is)
+      | inr by ↦
+          let isnt : ltb before (suc depth) ≡ false = grind only by.0 in
+          by.1 ∙ old-is ∙ sym (ap (λ b. cond b (new one) one) isnt)
+    ]
+
+pub besides-next : (drafted : Drafted) (routes : Routes) (hurdle extra depth count : ℕ) (start old one now : Plan)
+    → old ≡ besides drafted routes hurdle extra depth count start
+    → one ≡ tried drafted routes hurdle extra depth count false old
+    → now ≡ tried drafted routes hurdle extra depth count true one
+    → now ≡ besides drafted routes hurdle extra depth (suc count) start
+besides-next drafted routes hurdle extra depth count start old one now old-is one-is is =
+    is
+      ∙ ap (tried drafted routes hurdle extra depth count true)
+        (one-is ∙ ap (tried drafted routes hurdle extra depth count false) old-is)
+
+pub longer-next : (drafted : Drafted) (routes : Routes) (hurdle extra depth before : ℕ) (chances : List ℕ)
+      (next : List (Option ℕ)) (more : ℕ) (start old now : Plan)
+    → old ≡ longers drafted routes hurdle extra depth before chances next more start
+    → now ≡ chosen hurdle old (longer_plan drafted routes extra depth before chances next (suc more))
+    → now ≡ longers drafted routes hurdle extra depth before chances next (suc more) start
+longer-next drafted routes hurdle extra depth before chances next more start old now old-is is =
+    is ∙ ap (λ p. chosen hurdle p (longer_plan drafted routes extra depth before chances next (suc more))) old-is
+
+-- One more place that may be asked about: what came with the drafts first, and then what an order would bring.
+pub ask-next : (drafted : Drafted) (routes : Routes) (hurdle extra ready before : ℕ) (start old one now : Plan)
+    → old ≡ asks drafted routes hurdle extra ready before start
+    → ((64424508 < gain drafted before false)
+          × (((0 < there before (most_of drafted) ready)
+                × (one ≡ hoped drafted routes hurdle extra before (there before (most_of drafted) ready) old))
+              ⊎ ((there before (most_of drafted) ready ≡ 0) × (one ≡ old)))
+          × (((there before (most_of drafted) ready < wanted before (most_of drafted))
+                × (now ≡ hoped drafted routes hurdle (extra + 80) before (wanted before (most_of drafted)) one))
+              ⊎ ((wanted before (most_of drafted) ≤ there before (most_of drafted) ready) × (now ≡ one))))
+        ⊎ ((gain drafted before false ≤ 64424508) × (now ≡ old))
+    → now ≡ asks drafted routes hurdle extra ready (suc before) start
+ask-next drafted routes hurdle extra ready before start old one now old-is way =
+    let most = most_of drafted in
+    let came = there before most ready in
+    let start-on = asks drafted routes hurdle extra ready before start in
+    let at = asked_at drafted routes hurdle extra ready before in
+    elim way [
+      | inl by ↦
+          let is : ltb 64424508 (gain drafted before false) ≡ true = grind only by.0 in
+          let one-is : one ≡ asked_ready drafted routes hurdle extra ready before old = elim by.1 [
+            | inl some ↦
+                let on : ltb 0 came ≡ true = grind only some.0 in
+                some.1 ∙ sym (ap (λ b. cond b (hoped drafted routes hurdle extra before came old) old) on)
+            | inr none ↦
+                let on : ltb 0 came ≡ false = grind only none.0 in
+                none.1 ∙ sym (ap (λ b. cond b (hoped drafted routes hurdle extra before came old) old) on)
+          ] in
+          let ready-on = asked_ready drafted routes hurdle extra ready before old in
+          let more = hoped drafted routes hurdle (extra + 80) before (wanted before most) in
+          let now-is : now ≡ at old = elim by.2 [
+            | inl some ↦
+                let on : ltb came (wanted before most) ≡ true = grind only some.0 in
+                some.1 ∙ ap more one-is ∙ sym (ap (λ b. cond b (more ready-on) ready-on) on)
+            | inr none ↦
+                let on : ltb came (wanted before most) ≡ false = grind only none.0 in
+                none.1 ∙ one-is ∙ sym (ap (λ b. cond b (more ready-on) ready-on) on)
+          ] in
+          now-is ∙ ap at old-is ∙ sym (ap (λ b. cond b (at start-on) start-on) is)
+      | inr by ↦
+          let isnt : ltb 64424508 (gain drafted before false) ≡ false = grind only by.0 in
+          by.1 ∙ old-is ∙ sym (ap (λ b. cond b (at start-on) start-on) isnt)
+    ]

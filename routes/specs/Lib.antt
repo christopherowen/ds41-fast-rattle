@@ -1,0 +1,113 @@
+-- Which experts the rows of tokens went to. An expert is a number below 1536: 384 for each of four layers. A row of a
+-- pass has six of each layer, and comes as 24 numbers below 384.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.routes.types use Routes, Union
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, replicate, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below end [] = ⊤
+Below end (number ∷ rest) = (number < end) × Below end rest
+
+abbrev pub empty : Routes
+empty = record { tokens = replicate 64 4294967295; experts = replicate 1536 0; }
+
+abbrev pub Right : Routes → Type 0
+Right routes = (length routes.tokens ≡ 64) × (length routes.experts ≡ 1536) × Below 1536 routes.experts
+
+abbrev pub find : Routes → (token : ℕ) → Option ℕ
+find routes token =
+    cond (not (eqb token 4294967295) && eqb (get_or routes.tokens (token % 64) 0) token) (Some (token % 64)) None
+
+abbrev pub expert : Routes → (place at : ℕ) → ℕ
+expert routes place at = get_or routes.experts (place * 24 + at) 0
+
+-- ## The row of a pass
+
+abbrev pub number : Option ℕ → ℕ
+number None = 0
+number (Some expert) = expert
+
+abbrev pub is_expert : Option ℕ → Bool
+is_expert None = false
+is_expert (Some expert) = ltb expert 384
+
+abbrev pub is_same : (expert : ℕ) → Option ℕ → Bool
+is_same expert None = false
+is_same expert (Some other) = eqb other expert
+
+-- None of the `count` numbers from `start` on is this expert.
+abbrev pub differs : (row : List (Option ℕ)) (expert start count : ℕ) → Bool
+differs row expert start zero = true
+differs row expert start (suc count) =
+    differs row expert start count && not (is_same expert (get_or row (start + count) None))
+
+-- It is an expert, and not one of those before it in its layer.
+abbrev pub right_at : (row : List (Option ℕ)) (at : ℕ) → Bool
+right_at row at =
+    is_expert (get_or row at None) && differs row (number (get_or row at None)) (at / 6 * 6) (at % 6)
+
+abbrev pub rows_right : (row : List (Option ℕ)) (count : ℕ) → Bool
+rows_right row zero = true
+rows_right row (suc count) = rows_right row count && right_at row count
+
+abbrev pub is_row : List (Option ℕ) → Bool
+is_row row = rows_right row 24
+
+-- ## What is remembered
+
+abbrev pub put_row : (experts : List ℕ) (place : ℕ) (row : List (Option ℕ)) (count : ℕ) → List ℕ
+put_row experts place row zero = experts
+put_row experts place row (suc count) =
+    set (put_row experts place row count) (place * 24 + count) (count / 6 * 384 + number (get_or row count None))
+
+abbrev pub learned : Routes → (token : ℕ) → List (Option ℕ) → Routes
+learned routes token row =
+    cond (eqb token 4294967295 || not (is_row row)) routes
+      (record {
+        tokens = set routes.tokens (token % 64) token;
+        experts = put_row routes.experts (token % 64) row 24;
+      })
+
+-- ## The experts of several rows
+
+-- A row is the place of its token, or none if its experts aren't known. The last row comes first.
+abbrev pub Places : List (Option ℕ) → Type 0
+Places [] = ⊤
+Places (None ∷ rows) = Places rows
+Places (Some place ∷ rows) = (place < 64) × Places rows
+
+-- Whether one of the first `count` experts of a place is this one.
+abbrev pub goes : Routes → (place wanted count : ℕ) → Bool
+goes routes place wanted zero = false
+goes routes place wanted (suc count) = goes routes place wanted count || eqb (expert routes place count) wanted
+
+abbrev pub used : Routes → (rows : List (Option ℕ)) → (wanted : ℕ) → Bool
+used routes [] wanted = false
+used routes (None ∷ rows) wanted = used routes rows wanted
+used routes (Some place ∷ rows) wanted = goes routes place wanted 24 || used routes rows wanted
+
+-- How many of the first `count` experts of a place no row goes to.
+abbrev pub new_to : Routes → (rows : List (Option ℕ)) → (place count : ℕ) → ℕ
+new_to routes rows place zero = 0
+new_to routes rows place (suc count) =
+    new_to routes rows place count + cond (used routes rows (expert routes place count)) 0 1
+
+abbrev pub fresh : Routes → (rows : List (Option ℕ)) → Option ℕ → ℕ
+fresh routes rows None = 0
+fresh routes rows (Some place) = new_to routes rows place 24
+
+-- How many experts the rows go to together. The six of a layer are different, so none counts twice.
+abbrev pub spread : Routes → (rows : List (Option ℕ)) → ℕ
+spread routes [] = 0
+spread routes (row ∷ rows) = spread routes rows + fresh routes rows row
+
+abbrev pub Marks : Union → Routes → (rows : List (Option ℕ)) → Type 0
+Marks union routes rows =
+    (length union.marks ≡ 1536)
+      × ((wanted : ℕ) → wanted < 1536 → get_or union.marks wanted false ≡ used routes rows wanted)

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "branch",
+    deps = [
+        "//chances",
+        "//misses",
+        "//routes",
+        "//tree",
+        "@rattle//library/std",
+    ],
+)

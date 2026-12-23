@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Plans trees for tests/branch_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "branch_run",
+    deps = [
+        "//branch",
+        "//chances",
+        "//misses",
+        "//routes",
+        "@rattle//library/std",
+    ],
+)

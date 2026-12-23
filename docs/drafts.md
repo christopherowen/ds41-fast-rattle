@@ -41,7 +41,7 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `copies` finds it |
 | A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `copies` finds it |
-| A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens, brackets that are open | |
+| A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess` |
 | The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | |
 | All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | |
 
@@ -54,12 +54,12 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Shares of the slots | 4001–4185, `profiled_budget::plan` | on for 2 to 64 slots | the above, a table of prices | `shares` |
 | Shares by a fixed count of rows | `GlobalScoredPrefixBudget::allocate`, MoE-TETRIS | not reached: `plan` comes first | `DS41_PROFILED_BUDGET=0` | |
 | Cut where both numbers are low | 3535–3560, `dual_conf_prefix_limit` | on for temperatures up to 0.7 | the drafter's two numbers | |
-| The tree of one stream, sampled | 3480–3870, `ds41_c1_routing_tree.hpp` | on, one branch of up to 3 tokens | three candidates for each depth, experts of tokens seen before | |
-| The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | the same without experts | |
-| A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | |
+| The tree of one stream, sampled | 3480–3870, `ds41_c1_routing_tree.hpp` | on, one branch of up to 3 tokens | three candidates for each depth, experts of tokens seen before | `branch`, with `routes` |
+| The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | two candidates for each depth, and no experts | `tree` |
+| A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | `eight` in `tree` |
 | The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | |
 | Going on after the drafts from the text | 4215–4560 | on for 1 or 2 requests, up to 4 tokens | text with the drafts | `copies` finds it |
-| Whether a branch has its pages | 4588–4850 | on | free pages | |
+| Whether a branch has its pages | 4588–4850 | on | free pages | `serve` |
 
 ## After the check
 
@@ -68,8 +68,9 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Score of how long runs are | 5575–5880, `RunScore` | on | |
 | What copies did | the same, `observe_wide`, `observe_narrow` | on | |
 | Depth for one stream | `C1AdaptState` | on | |
-| What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | |
-| Experts of a token | `route_history`, `expert_affinity` | on | |
+| What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | `earns` |
+| Experts of a token | `route_history` | on | `routes` |
+| The same for planners of more streams | `expert_affinity` | on, but the default ones don't read it | |
 | Other token after a miss | `wpr_state` | on | |
 
 ## What the planners read

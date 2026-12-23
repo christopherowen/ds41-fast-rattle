@@ -1,0 +1,551 @@
+//! How many drafts of a single stream are checked, and which branch beside them, at a temperature above 0.
+//!
+//! The drafter gives two more tokens for each place, and says how likely each of the three wins. A pass may check one
+//! of these as a branch, and one or two tokens that would follow it. How long a pass takes depends also on the experts
+//! that its rows go to: the more they share, the less. `routes` remembers where rows with the same token went.
+//!
+//! The best tree is the one that brings the most tokens after its time is paid, as in `tree`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use chances::read;
+use misses::Guess;
+use routes::{Routes, Union};
+use std::vec::Vec;
+use tree::{eight, price};
+
+ghost { from Rattle.misses.specs use Each_within };
+ghost { from Rattle.routes.specs use Marks, Places, Right as Known, find, fresh, spread };
+ghost { from Rattle.tree.specs use Chances, eight, lesser, tokens };
+ghost {
+    from Rattle.branch.specs use
+        Fits, No_better, Right, are_same, ask, beside_plan, besides, best, better, chance_of, chances_of, count,
+        followed, follows, found, gain, is_other, known, later, line_plan, line_rows, longer_plan, longers, most_of,
+        or_eight, other_row, plain_time, read_drafts, row_of, time_of, tried
+};
+ghost { from native.List use get_or, length };
+ghost { from std.List use ◌∷◌ };
+
+/// What is certain.
+pub const SURE: u32 = 1_073_741_824;
+const ONE: u64 = 1_073_741_824;
+/// A pass with a branch has at most 8 rows, and one is the last token's.
+const DEEPEST: usize = 7;
+/// `kDefaultSiblingMs` and `kDefaultContMs`: what the row of a branch takes, and each one after it, in microseconds.
+const BRANCH: u32 = 1_780;
+const AFTER: u32 = 1_890;
+/// `union_size`: the time that the experts of one to eight rows take in the prices, in parts of a million of a
+/// microsecond, and a quarter of it.
+const SHARED: [u64; 8] = [
+    1_129_634_812, 1_917_056_725, 2_564_492_520, 3_141_935_256, 3_666_883_198, 4_104_339_816, 4_541_796_434,
+    4_979_253_052,
+];
+/// The same for one expert of one of the four layers, and for a branch.
+const EXPERT: u64 = 47_068_117;
+const APART: u64 = 445_000_000;
+/// `kDefaultMinTriggerEv`, 0.06: a second token that is less likely right isn't worth a question.
+const WORTH_ASKING: u32 = 64_424_508;
+/// `kDefaultContOverheadMs`: what the question takes, in microseconds.
+const QUESTION: u32 = 80;
+
+/// Another token in the place of a draft.
+#[derive(Clone, Copy)]
+pub struct Branch {
+    /// So many drafts are before it.
+    pub before: u32,
+    /// It is the third token, and not the second.
+    pub third: bool,
+    /// So many tokens after it.
+    pub after: u32,
+}
+
+/// What a pass checks: so many drafts, and perhaps a branch.
+#[derive(Clone, Copy)]
+pub struct Tree {
+    pub depth: u32,
+    pub branch: Option<Branch>,
+}
+
+/// A tree, the tokens that it brings on average, in parts of 2^30, and its time in microseconds.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub tree: Tree,
+    pub tokens: u64,
+    pub time: u32,
+}
+
+/// What is known about the drafts of a slot.
+#[derive(Drop)]
+pub struct Drafted {
+    /// How likely each draft wins, if all before it do, and how likely the second and the third token do. 0 is a token
+    /// that can't be a branch.
+    first: Vec<u32>,
+    second: Vec<u32>,
+    third: Vec<u32>,
+    /// Where `routes` has the experts of the last token's row, and of each draft's.
+    rows: Vec<Option<u32>>,
+    /// The same for the second and the third token of each place.
+    others: Vec<Option<u32>>,
+}
+
+/// The part of `chance` that `of` is.
+#[total]
+fn times(chance: u32, of: u32) -> u32
+    requires { chance ≤ 1073741824 × of ≤ 1073741824 }
+    ensures is { result ≡ chance * of / 1073741824 }
+    ensures few { result ≤ chance × result ≤ of }
+{
+    (chance as u64 * of as u64 / ONE) as u32
+}
+
+/// Whether `new` brings more than `old` after its time is paid.
+#[total]
+fn better(new: Plan, old: Plan, hurdle: u32) -> bool
+    requires {
+        new.tokens ≤ 8589934592 × old.tokens ≤ 8589934592 × new.time ≤ 1100000 × old.time ≤ 1100000
+            × hurdle ≤ 268435456
+    }
+    ensures { result ≡ better new old hurdle }
+{
+    old.tokens * 1024 + hurdle as u64 * (new.time as u64) < new.tokens * 1024 + hurdle as u64 * (old.time as u64)
+}
+
+/// `Union::correction` with `step_us`: the time of a pass. Of its rows, the experts of `known` are known, and these go
+/// to `spread` different ones. `beside` says that one of them is the branch's first.
+#[total]
+fn time_of(tree: Tree, known: u32, beside: bool, spread: u32, extra: u32) -> u32
+    requires {
+        tree.depth ≤ 7 × plain_time tree extra ≤ 1050000 × extra ≤ 1000000 × known ≤ 8
+            × spread ≤ 192
+    }
+    ensures is { result ≡ time_of tree known beside spread extra }
+    ensures few { result ≤ 1060000 }
+{
+    let mut plain = price(tree.depth, extra);
+    if let Some(branch) = tree.branch {
+        plain += BRANCH + branch.after * AFTER;
+    }
+    if known < 2 {
+        return plain;
+    }
+    let less = if beside { SHARED[known as usize - 2] + APART } else { SHARED[known as usize - 1] };
+    ((plain as u64 * 1_000_000 + 500_000 + EXPERT * spread as u64 - less) / 1_000_000) as u32
+}
+
+/// A float as a chance, or 0 if it is none.
+#[total]
+fn chance_of(bits: u32) -> u32
+    ensures is { result ≡ chance_of bits }
+    ensures few { result ≤ 1073741824 }
+{
+    if let Some(chance) = read(bits) { chance } else { 0 }
+}
+
+/// Whether there is a token, and it is another one than the draft.
+#[total]
+fn is_other(there: Option<u32>, token: u32) -> bool
+    ensures { result ≡ is_other there token }
+{
+    if let Some(there) = there { there != token } else { false }
+}
+
+#[total]
+fn are_same(one: Option<u32>, two: Option<u32>) -> bool
+    ensures { result ≡ are_same one two }
+{
+    if let Some(one) = one {
+        if let Some(two) = two { one == two } else { false }
+    } else {
+        false
+    }
+}
+
+/// Where `routes` has the experts of a token that may be there.
+#[total]
+fn row_of(routes: &Routes, token: Option<u32>) -> Option<u32>
+    requires { Known routes.now }
+    ensures is { result ≡ row_of routes.now token }
+    ensures inside { (place : _) → result ≡ Some place → place < 64 }
+{
+    if let Some(token) = token { routes.find(token) } else { None }
+}
+
+/// 1 for a row whose experts are known.
+#[total]
+fn count(row: Option<u32>) -> u32
+    ensures is { result ≡ count row }
+    ensures few { result ≤ 1 }
+{
+    if let Some(_) = row { 1 } else { 0 }
+}
+
+impl Drafted {
+    /// `Planner::prepare`: `guesses` are what the drafter says, as `misses` has raised it, and `last` is the token
+    /// before the drafts. Only the first `most` count: `alone` may cut them.
+    #[total]
+    pub fn new(last: u32, guesses: &[Guess], most: usize, routes: &Routes) -> Drafted
+        requires { length guesses.now ≤ 8 × Each_within guesses.now × Known routes.now }
+        ensures right { Right result }
+        ensures is { result ≡ read_drafts last guesses.now most routes.now }
+    {
+        let (mut first, mut second, mut third) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut rows, mut others) = (Vec::new(), Vec::new());
+        rows.push(routes.find(last));
+        let mut at = 0;
+        while at < most && at < guesses.len() {
+            let guess = guesses[at];
+            let mut two = if is_other(guess.second, guess.token) { guess.two } else { 0 };
+            let apart = is_other(guess.third, guess.token) && !are_same(guess.third, guess.second);
+            let mut three = if apart { guess.three } else { 0 };
+            // The three together are no more than certain.
+            let (sum, rest) = (two as u64 + three as u64, (SURE - guess.one) as u64);
+            if rest < sum {
+                two = (two as u64 * rest / sum) as u32;
+                three = (three as u64 * rest / sum) as u32;
+            }
+            first.push(guess.one);
+            second.push(two);
+            third.push(three);
+            rows.push(routes.find(guess.token));
+            others.push(row_of(routes, guess.second));
+            others.push(row_of(routes, guess.third));
+            at += 1;
+        }
+        Drafted { first, second, third, rows, others }
+    }
+
+    /// `Planner::plan` without tokens after the branch: the best tree with one draft or more, if there is any.
+    #[total]
+    pub fn best(&self, routes: &Routes, free: bool, hurdle: u32, extra: u32) -> Plan
+        requires { Right self.now × Known routes.now × hurdle ≤ 268435456 × extra ≤ 1000000 }
+        ensures is { result ≡ best self.now routes.now free hurdle extra }
+        ensures fits { Fits self.now result.tree }
+        ensures best_line {
+            (depth : _) → depth ≤ most_of self.now → 0 < depth
+                → No_better hurdle (line_plan self.now routes.now extra depth) result
+        }
+        ensures best_beside {
+            (depth before : _) (third : _) → free ≡ true → depth ≤ most_of self.now → depth ≤ 6 → before < depth
+                → 0 < gain self.now before third
+                → No_better hurdle (beside_plan self.now routes.now extra depth before third) result
+        }
+        ensures few { result.tokens ≤ 8589934592 × result.time ≤ 1060000 }
+    {
+        let most = if self.first.len() < DEEPEST { self.first.len() } else { DEEPEST };
+        let mut union = Union::new();
+        let mut spread = union.fresh(routes, &[], self.rows[0]);
+        union.add(routes, self.rows[0]);
+        let mut known = count(self.rows[0]);
+        let (mut depth, mut now, mut sum) = (0, SURE, ONE);
+        let tree = Tree { depth: 0, branch: None };
+        let mut best = Plan { tree, tokens: ONE, time: time_of(tree, known, false, spread, extra) };
+        while depth < most {
+            now = times(now, self.first[depth]);
+            sum += now as u64;
+            depth += 1;
+            spread += union.fresh(routes, &[], self.rows[depth]);
+            union.add(routes, self.rows[depth]);
+            known += count(self.rows[depth]);
+            let tree = Tree { depth: depth as u32, branch: None };
+            let line = Plan { tree, tokens: sum, time: time_of(tree, known, false, spread, extra) };
+            if depth == 1 || better(line, best, hurdle) {
+                best = line;
+            }
+            if free && depth < DEEPEST {
+                best = self.beside(routes, &union, line, known, spread, hurdle, extra, best);
+            }
+        }
+        best
+    }
+
+    /// The best of `best` and the trees with the drafts of `line` and a branch.
+    #[total]
+    fn beside(
+        &self,
+        routes: &Routes,
+        union: &Union,
+        line: Plan,
+        known: u32,
+        spread: u32,
+        hurdle: u32,
+        extra: u32,
+        best: Plan,
+    ) -> Plan
+        requires {
+            Right self.now × Known routes.now × line.tree.depth ≤ most_of self.now × line.tree.depth ≤ 6
+                × (line ≡ line_plan self.now routes.now extra line.tree.depth)
+                × Marks union.now routes.now (line_rows self.now line.tree.depth)
+                × (known ≡ known (line_rows self.now line.tree.depth))
+                × (spread ≡ spread routes.now (line_rows self.now line.tree.depth)) × hurdle ≤ 268435456
+                × extra ≤ 1000000 × best.tokens ≤ 8589934592 × best.time ≤ 1060000
+        }
+        ensures is {
+            result ≡ besides self.now routes.now hurdle extra line.tree.depth line.tree.depth best
+        }
+        ensures few { result.tokens ≤ 8589934592 × result.time ≤ 1060000 }
+    {
+        let (mut best, mut before, mut reach) = (best, 0, SURE);
+        while before < line.tree.depth as usize {
+            let (two, three) = (times(reach, self.second[before]), times(reach, self.third[before]));
+            best = self.tried(routes, union, line, known, spread, hurdle, extra, before, two, false, best);
+            best = self.tried(routes, union, line, known, spread, hurdle, extra, before, three, true, best);
+            reach = times(reach, self.first[before]);
+            before += 1;
+        }
+        best
+    }
+
+    /// The better one of `best` and the drafts of `line` with one branch, that brings `gain`.
+    #[total]
+    fn tried(
+        &self,
+        routes: &Routes,
+        union: &Union,
+        line: Plan,
+        known: u32,
+        spread: u32,
+        hurdle: u32,
+        extra: u32,
+        before: usize,
+        gain: u32,
+        third: bool,
+        best: Plan,
+    ) -> Plan
+        requires {
+            Right self.now × Known routes.now × line.tree.depth ≤ most_of self.now × line.tree.depth ≤ 6
+                × (line ≡ line_plan self.now routes.now extra line.tree.depth)
+                × Marks union.now routes.now (line_rows self.now line.tree.depth)
+                × (known ≡ known (line_rows self.now line.tree.depth))
+                × (spread ≡ spread routes.now (line_rows self.now line.tree.depth)) × hurdle ≤ 268435456
+                × extra ≤ 1000000 × before < line.tree.depth × (gain ≡ gain self.now before third)
+                × best.tokens ≤ 8589934592 × best.time ≤ 1060000
+        }
+        ensures is { result ≡ tried self.now routes.now hurdle extra line.tree.depth before third best }
+        ensures few { result.tokens ≤ 8589934592 × result.time ≤ 1060000 }
+    {
+        if gain == 0 {
+            return best;
+        }
+        let row = self.others[2 * before + if third { 1 } else { 0 }];
+        let branch = Some(Branch { before: before as u32, third, after: 0 });
+        let tree = Tree { depth: line.tree.depth, branch };
+        let all = spread + union.fresh(routes, &[], row);
+        let time = time_of(tree, known + count(row), count(row) == 1, all, extra);
+        let plan = Plan { tree, tokens: line.tokens + gain as u64, time };
+        if better(plan, best, hurdle) { plan } else { best }
+    }
+
+    /// The best of `best` and the trees with the second token of a place and one to `chances.len()` tokens after it.
+    /// `chances` says how likely each of these wins if all before it do. `next` has the row of the branch's first
+    /// token, and then of each of these.
+    #[total]
+    fn follow(
+        &self,
+        routes: &Routes,
+        before: usize,
+        chances: &[u32],
+        next: &[Option<u32>],
+        hurdle: u32,
+        extra: u32,
+        best: Plan,
+    ) -> Plan
+        requires {
+            Right self.now × Known routes.now × Chances chances.now × Places next.now
+                × (length next.now ≡ suc (length chances.now)) × length chances.now ≤ 2
+                × before + length chances.now < most_of self.now × hurdle ≤ 268435456 × extra ≤ 1000000
+                × best.tokens ≤ 8589934592 × best.time ≤ 1060000
+        }
+        ensures is {
+            result ≡ follows self.now routes.now hurdle extra before chances.now next.now (most_of self.now) best
+        }
+        ensures few { result.tokens ≤ 8589934592 × result.time ≤ 1060000 }
+    {
+        let most = if self.first.len() < DEEPEST { self.first.len() } else { DEEPEST };
+        let mut union = Union::new();
+        let mut spread = union.fresh(routes, &[], self.rows[0]);
+        union.add(routes, self.rows[0]);
+        let mut known = count(self.rows[0]);
+        let (mut depth, mut now, mut sum) = (0, SURE, ONE);
+        let (mut best, mut gain) = (best, 0);
+        while depth < most {
+            if depth == before {
+                gain = times(now, self.second[depth]);
+            }
+            now = times(now, self.first[depth]);
+            sum += now as u64;
+            depth += 1;
+            spread += union.fresh(routes, &[], self.rows[depth]);
+            union.add(routes, self.rows[depth]);
+            known += count(self.rows[depth]);
+            if before < depth && depth < 6 {
+                let tree = Tree { depth: depth as u32, branch: None };
+                let line = Plan { tree, tokens: sum, time: 0 };
+                best = self
+                    .longer(routes, &union, line, known, spread, before, gain, chances, next, hurdle, extra, best);
+            }
+        }
+        best
+    }
+
+    /// The best of `best` and the trees with the drafts of `line`, the second token after `before` of them, and one or
+    /// more of the tokens that follow that. `line` has no time.
+    #[total]
+    fn longer(
+        &self,
+        routes: &Routes,
+        union: &Union,
+        line: Plan,
+        known: u32,
+        spread: u32,
+        before: usize,
+        gain: u32,
+        chances: &[u32],
+        next: &[Option<u32>],
+        hurdle: u32,
+        extra: u32,
+        best: Plan,
+    ) -> Plan
+        requires {
+            Right self.now × Known routes.now × line.tree.depth ≤ most_of self.now × line.tree.depth < 6
+                × (line.tokens ≡ tokens self.now.first line.tree.depth)
+                × Marks union.now routes.now (line_rows self.now line.tree.depth)
+                × (known ≡ known (line_rows self.now line.tree.depth))
+                × (spread ≡ spread routes.now (line_rows self.now line.tree.depth)) × before < line.tree.depth
+                × (gain ≡ gain self.now before false) × Chances chances.now × Places next.now
+                × (length next.now ≡ suc (length chances.now)) × length chances.now ≤ 2
+                × hurdle ≤ 268435456 × extra ≤ 1000000 × best.tokens ≤ 8589934592 × best.time ≤ 1060000
+        }
+        ensures is {
+            result ≡ longers self.now routes.now hurdle extra line.tree.depth before chances.now next.now
+              (lesser (length chances.now) (6 - line.tree.depth)) best
+        }
+        ensures few { result.tokens ≤ 8589934592 × result.time ≤ 1060000 }
+    {
+        let room = 6 - line.tree.depth as usize;
+        let end = if chances.len() < room { chances.len() } else { room };
+        let (mut best, mut hit, mut tokens, mut after) = (best, gain, line.tokens + gain as u64, 0);
+        let mut all = spread + union.fresh(routes, &[], next[0]);
+        let mut both = known + count(next[0]);
+        while after < end {
+            hit = times(hit, chances[after]);
+            tokens += hit as u64;
+            after += 1;
+            all += union.fresh(routes, next.split_at(after).0, next[after]);
+            both += count(next[after]);
+            let branch = Some(Branch { before: before as u32, third: false, after: after as u32 });
+            let tree = Tree { depth: line.tree.depth, branch };
+            let plan = Plan { tree, tokens, time: time_of(tree, both, count(next[0]) == 1, all, extra) };
+            if better(plan, best, hurdle) {
+                best = plan;
+            }
+        }
+        best
+    }
+
+    /// `Planner::preflight`: after how many drafts it is worth to know what follows the second token, and how many
+    /// tokens of that. It is if the best tree would have them if they were certain. The first `ready` tokens after the
+    /// first place's are there already, and all others need the order `Follow`, which takes time.
+    #[total]
+    pub fn ask(&self, routes: &Routes, hurdle: u32, extra: u32, ready: u32, best: Plan) -> Option<(u32, u32)>
+        requires {
+            Right self.now × Known routes.now × hurdle ≤ 268435456 × extra ≤ 999920 × best.tokens ≤ 8589934592
+                × best.time ≤ 1060000 × Fits self.now best.tree
+        }
+        ensures is { result ≡ ask self.now routes.now hurdle extra ready best }
+        ensures fits {
+            (before more : _) → result ≡ Some (before, more)
+                → 0 < more × more ≤ 2 × before + more < most_of self.now × 0 < get_or self.now.second before 0
+        }
+    {
+        let most = if self.first.len() < DEEPEST { self.first.len() } else { DEEPEST };
+        let (mut best, mut before, mut reach) = (best, 0, SURE);
+        while before + 1 < most {
+            if WORTH_ASKING < times(reach, self.second[before]) {
+                let count = if before + 2 < most { 2 } else { 1 };
+                let there = if before != 0 { 0 } else if ready < count { ready } else { count };
+                let (certain, next) = ([SURE, SURE], [self.others[2 * before], None, None]);
+                if 0 < there {
+                    let (chances, next) = (certain.split_at(there as usize).0, next.split_at(there as usize + 1).0);
+                    best = self.follow(routes, before, chances, next, hurdle, extra, best);
+                }
+                if there < count {
+                    let (chances, next) = (certain.split_at(count as usize).0, next.split_at(count as usize + 1).0);
+                    best = self.follow(routes, before, chances, next, hurdle, extra + QUESTION, best);
+                }
+            }
+            reach = times(reach, self.first[before]);
+            before += 1;
+        }
+        if let Some(branch) = best.tree.branch {
+            if 0 < branch.after {
+                return Some((branch.before, branch.after));
+            }
+        }
+        None
+    }
+
+    /// The best tree if `tokens` follow the second token after `before` drafts. `seen` has their chances as floats.
+    /// `asked` says that the order `Follow` was needed.
+    #[total]
+    pub fn followed(
+        &self,
+        routes: &Routes,
+        before: u32,
+        tokens: &[u32],
+        seen: &[u32],
+        hurdle: u32,
+        extra: u32,
+        asked: bool,
+        best: Plan,
+    ) -> Plan
+        requires {
+            Right self.now × Known routes.now × (length seen.now ≡ length tokens.now) × length tokens.now ≤ 2
+                × before + length tokens.now < most_of self.now × hurdle ≤ 268435456 × extra ≤ 1000000
+                × best.tokens ≤ 8589934592 × best.time ≤ 1060000 × 0 < get_or self.now.second before 0
+                × Fits self.now best.tree
+        }
+        ensures is {
+            result ≡ followed self.now routes.now before tokens.now seen.now hurdle extra asked best
+        }
+        ensures fits { Fits self.now result.tree }
+        ensures best { No_better hurdle (later asked best) result }
+        ensures best_longer {
+            (depth more : _) → depth ≤ most_of self.now → before < depth → 0 < more → more ≤ length tokens.now
+                → depth + more ≤ 6
+                → No_better hurdle
+                    (later asked
+                      (longer_plan self.now routes.now extra depth before (chances_of seen.now)
+                        (other_row self.now before false ∷ found routes.now tokens.now) more))
+                    result
+        }
+        ensures few { result.tokens ≤ 8589934592 × result.time ≤ 1060080 }
+    {
+        let (mut chances, mut next) = (Vec::new(), Vec::new());
+        next.push(self.others[2 * before as usize]);
+        let mut at = 0;
+        while at < tokens.len() {
+            chances.push(chance_of(seen[at]));
+            next.push(routes.find(tokens[at]));
+            at += 1;
+        }
+        let best = self.follow(routes, before as usize, chances.as_slice(), next.as_slice(), hurdle, extra, best);
+        Plan { tree: best.tree, tokens: best.tokens, time: best.time + if asked { QUESTION } else { 0 } }
+    }
+
+    /// `should_choose_linear_k8`: `best`, or eight drafts if they bring more for the time. As long as there never was a
+    /// pass with eight, it has to be 5% more.
+    #[total]
+    pub fn or_eight(&self, extra: u32, tested: bool, best: Plan) -> Plan
+        requires { Right self.now × best.tokens ≤ 8589934592 × best.time ≤ 2000000 × extra ≤ 1000000 }
+        ensures is {
+            result ≡ or_eight (eight self.now.first best.tokens best.time extra tested) best
+        }
+    {
+        if let Some((tokens, time)) = eight(self.first.as_slice(), best.tokens, best.time, extra, tested) {
+            Plan { tree: Tree { depth: 8, branch: None }, tokens, time }
+        } else {
+            best
+        }
+    }
+}

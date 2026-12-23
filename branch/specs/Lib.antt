@@ -1,0 +1,367 @@
+-- Which drafts of a single stream are checked at a temperature above 0, and which branch. Chances and tokens are in
+-- parts of 2^30, times in microseconds, and what a microsecond is worth in parts of 2^40 of a token.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.branch.types use Branch, Drafted, Plan, Tree
+from Rattle.misses.types use Guess
+from Rattle.routes.specs use Places, find, fresh, spread
+from Rattle.routes.types use Routes
+from Rattle.tree.specs use Chances, chance_of, lesser, one, price, reach, tokens
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## Rows and their experts
+
+abbrev pub count : Option ℕ → ℕ
+count None = 0
+count (Some _) = 1
+
+abbrev pub known : List (Option ℕ) → ℕ
+known [] = 0
+known (row ∷ rows) = known rows + count row
+
+-- The rows of the last token and of the first `depth` drafts, the last one first.
+abbrev pub line_rows : Drafted → (depth : ℕ) → List (Option ℕ)
+line_rows drafted zero = get_or drafted.rows 0 None ∷ []
+line_rows drafted (suc depth) = get_or drafted.rows (suc depth) None ∷ line_rows drafted depth
+
+-- `next` are rows of a branch, its first token's first. The experts of the line's rows, and of so many more of these.
+abbrev pub grown : Routes → (rows next : List (Option ℕ)) → (more : ℕ) → ℕ
+grown routes rows next zero = spread routes rows + fresh routes rows (get_or next 0 None)
+grown routes rows next (suc more) =
+    grown routes rows next more + fresh routes (take (suc more) next ++ rows) (get_or next (suc more) None)
+
+abbrev pub known_more : (rows next : List (Option ℕ)) → (more : ℕ) → ℕ
+known_more rows next zero = known rows + count (get_or next 0 None)
+known_more rows next (suc more) = known_more rows next more + count (get_or next (suc more) None)
+
+-- ## Time
+
+-- What the experts of one to eight rows take in `price`, a quarter of it, in parts of a million of a microsecond.
+unfoldable pub shared : List ℕ
+shared =
+    1129634812 ∷ 1917056725 ∷ 2564492520 ∷ 3141935256 ∷ 3666883198 ∷ 4104339816 ∷ 4541796434 ∷ 4979253052 ∷ []
+
+abbrev pub plain_time : Tree → (extra : ℕ) → ℕ
+plain_time tree extra = price tree.depth extra + of_branch tree.branch
+
+abbrev pub of_branch : Option Branch → ℕ
+of_branch None = 0
+of_branch (Some branch) = 1780 + branch.after * 1890
+
+-- If the experts of two or more rows are known, a quarter of what they differ from the usual counts. `beside` says that
+-- the first row of the branch is one of them. It has a price of its own, a quarter of 1780.
+abbrev pub time_of : Tree → (known : ℕ) → (beside : Bool) → (spread extra : ℕ) → ℕ
+time_of tree known beside spread extra =
+    cond (ltb known 2) (plain_time tree extra)
+      ((plain_time tree extra * 1000000 + 500000 + 47068117 * spread
+          - cond beside (get_or shared (known - 2) 0 + 445000000) (get_or shared (known - 1) 0))
+        / 1000000)
+
+-- ## What a branch brings
+
+abbrev pub other : Drafted → (before : ℕ) → (third : Bool) → ℕ
+other drafted before third = cond third (get_or drafted.third before 0) (get_or drafted.second before 0)
+
+abbrev pub other_row : Drafted → (before : ℕ) → (third : Bool) → Option ℕ
+other_row drafted before third = get_or drafted.others (2 * before + cond third 1 0) None
+
+-- The drafts before it are right, and it wins in the place of the next one.
+abbrev pub gain : Drafted → (before : ℕ) → (third : Bool) → ℕ
+gain drafted before third = reach drafted.first before * other drafted before third / one
+
+-- So do all of the first `more` tokens after it.
+abbrev pub all_hit : Drafted → (before : ℕ) → (chances : List ℕ) → (more : ℕ) → ℕ
+all_hit drafted before chances zero = gain drafted before false
+all_hit drafted before chances (suc more) = all_hit drafted before chances more * get_or chances more 0 / one
+
+abbrev pub hits : Drafted → (before : ℕ) → (chances : List ℕ) → (more : ℕ) → ℕ
+hits drafted before chances zero = gain drafted before false
+hits drafted before chances (suc more) =
+    hits drafted before chances more + all_hit drafted before chances (suc more)
+
+-- ## The trees
+
+abbrev pub line_plan : Drafted → Routes → (extra depth : ℕ) → Plan
+line_plan drafted routes extra depth =
+    record {
+      tree = record { depth = depth; branch = None; };
+      tokens = tokens drafted.first depth;
+      time =
+          time_of (record { depth = depth; branch = None; }) (known (line_rows drafted depth)) false
+            (spread routes (line_rows drafted depth)) extra;
+    }
+
+abbrev pub beside_tree : (depth before : ℕ) → (third : Bool) → (after : ℕ) → Tree
+beside_tree depth before third after =
+    record { depth = depth; branch = Some (record { before = before; third = third; after = after; }); }
+
+abbrev pub beside_plan : Drafted → Routes → (extra depth before : ℕ) → (third : Bool) → Plan
+beside_plan drafted routes extra depth before third =
+    record {
+      tree = beside_tree depth before third 0;
+      tokens = tokens drafted.first depth + gain drafted before third;
+      time =
+          time_of (beside_tree depth before third 0)
+            (known (line_rows drafted depth) + count (other_row drafted before third))
+            (eqb (count (other_row drafted before third)) 1)
+            (spread routes (line_rows drafted depth)
+              + fresh routes (line_rows drafted depth) (other_row drafted before third))
+            extra;
+    }
+
+-- With tokens after the second one of a place. `next` has the rows of the branch.
+abbrev pub longer_plan : Drafted → Routes → (extra depth before : ℕ) → (chances : List ℕ) → (next : List (Option ℕ))
+    → (after : ℕ) → Plan
+longer_plan drafted routes extra depth before chances next after =
+    record {
+      tree = beside_tree depth before false after;
+      tokens = tokens drafted.first depth + hits drafted before chances after;
+      time =
+          time_of (beside_tree depth before false after) (known_more (line_rows drafted depth) next after)
+            (eqb (count (get_or next 0 None)) 1) (grown routes (line_rows drafted depth) next after) extra;
+    }
+
+-- ## The best one
+
+-- After its time is paid, `new` brings more than `old`.
+abbrev pub better : (new old : Plan) → (hurdle : ℕ) → Bool
+better new old hurdle =
+    ltb (old.tokens * 1024 + hurdle * new.time) (new.tokens * 1024 + hurdle * old.time)
+
+abbrev pub No_better : (hurdle : ℕ) → (new old : Plan) → Type 0
+No_better hurdle new old = new.tokens * 1024 + hurdle * old.time ≤ old.tokens * 1024 + hurdle * new.time
+
+abbrev pub chosen : (hurdle : ℕ) → (old new : Plan) → Plan
+chosen hurdle old new = cond (better new old hurdle) new old
+
+-- `old`, or a better tree with one of the first `count` drafts' second or third tokens beside the line.
+abbrev pub tried : Drafted → Routes → (hurdle extra depth before : ℕ) → (third : Bool) → (old : Plan) → Plan
+tried drafted routes hurdle extra depth before third old =
+    cond (ltb 0 (gain drafted before third))
+      (chosen hurdle old (beside_plan drafted routes extra depth before third)) old
+
+abbrev pub besides : Drafted → Routes → (hurdle extra depth count : ℕ) → (old : Plan) → Plan
+besides drafted routes hurdle extra depth zero old = old
+besides drafted routes hurdle extra depth (suc count) old =
+    tried drafted routes hurdle extra depth count true
+      (tried drafted routes hurdle extra depth count false (besides drafted routes hurdle extra depth count old))
+
+-- The best tree up to a depth. If there is a draft, at least one is checked.
+abbrev pub line_kept : Drafted → Routes → (hurdle extra depth : ℕ) → (old : Plan) → Plan
+line_kept drafted routes hurdle extra depth old =
+    cond (eqb depth 1) (line_plan drafted routes extra depth)
+      (chosen hurdle old (line_plan drafted routes extra depth))
+
+abbrev pub kept : Drafted → Routes → (free : Bool) → (hurdle extra depth : ℕ) → Plan
+kept drafted routes free hurdle extra zero = line_plan drafted routes extra 0
+kept drafted routes free hurdle extra (suc depth) =
+    cond (free && ltb (suc depth) 7)
+      (besides drafted routes hurdle extra (suc depth) (suc depth)
+        (line_kept drafted routes hurdle extra (suc depth) (kept drafted routes free hurdle extra depth)))
+      (line_kept drafted routes hurdle extra (suc depth) (kept drafted routes free hurdle extra depth))
+
+abbrev pub best : Drafted → Routes → (free : Bool) → (hurdle extra : ℕ) → Plan
+best drafted routes free hurdle extra =
+    kept drafted routes free hurdle extra (lesser (length drafted.first) 7)
+
+-- ## Tokens after a branch
+
+-- `old`, or a better tree with up to `more` tokens after the second one of a place. A pass has at most eight rows.
+abbrev pub longers : Drafted → Routes → (hurdle extra depth before : ℕ) → (chances : List ℕ) → (next : List (Option ℕ))
+    → (more : ℕ) → (old : Plan) → Plan
+longers drafted routes hurdle extra depth before chances next zero old = old
+longers drafted routes hurdle extra depth before chances next (suc more) old =
+    chosen hurdle (longers drafted routes hurdle extra depth before chances next more old)
+      (longer_plan drafted routes extra depth before chances next (suc more))
+
+abbrev pub follows : Drafted → Routes → (hurdle extra before : ℕ) → (chances : List ℕ) → (next : List (Option ℕ))
+    → (depth : ℕ) → (old : Plan) → Plan
+follows drafted routes hurdle extra before chances next zero old = old
+follows drafted routes hurdle extra before chances next (suc depth) old =
+    cond (ltb before (suc depth))
+      (longers drafted routes hurdle extra (suc depth) before chances next (lesser (length chances) (6 - suc depth))
+        (follows drafted routes hurdle extra before chances next depth old))
+      (follows drafted routes hurdle extra before chances next depth old)
+
+-- ## The question what follows a second token
+
+abbrev pub most_of : Drafted → ℕ
+most_of drafted = lesser (length drafted.first) 7
+
+abbrev pub wanted : (before most : ℕ) → ℕ
+wanted before most = cond (ltb (before + 2) most) 2 1
+
+-- So many of these came with the drafts: only what follows the first draft's second token.
+abbrev pub there : (before most ready : ℕ) → ℕ
+there before most ready = cond (eqb before 0) (cond (ltb ready (wanted before most)) ready (wanted before most)) 0
+
+abbrev pub certain : (more : ℕ) → List ℕ
+certain more = take more (one ∷ one ∷ [])
+
+abbrev pub unknown : Drafted → (before more : ℕ) → List (Option ℕ)
+unknown drafted before more = take (suc more) (other_row drafted before false ∷ None ∷ None ∷ [])
+
+-- The best tree if the tokens after one place's second token were all right.
+abbrev pub hoped : Drafted → Routes → (hurdle extra before more : ℕ) → (old : Plan) → Plan
+hoped drafted routes hurdle extra before more old =
+    follows drafted routes hurdle extra before (certain more) (unknown drafted before more) (most_of drafted) old
+
+abbrev pub asked_ready : Drafted → Routes → (hurdle extra ready before : ℕ) → (old : Plan) → Plan
+asked_ready drafted routes hurdle extra ready before old =
+    cond (ltb 0 (there before (most_of drafted) ready))
+      (hoped drafted routes hurdle extra before (there before (most_of drafted) ready) old) old
+
+abbrev pub asked_at : Drafted → Routes → (hurdle extra ready before : ℕ) → (old : Plan) → Plan
+asked_at drafted routes hurdle extra ready before old =
+    cond (ltb (there before (most_of drafted) ready) (wanted before (most_of drafted)))
+      (hoped drafted routes hurdle (extra + 80) before (wanted before (most_of drafted))
+        (asked_ready drafted routes hurdle extra ready before old))
+      (asked_ready drafted routes hurdle extra ready before old)
+
+-- For the first `count` places, where a second token is likely enough.
+abbrev pub asks : Drafted → Routes → (hurdle extra ready count : ℕ) → (old : Plan) → Plan
+asks drafted routes hurdle extra ready zero old = old
+asks drafted routes hurdle extra ready (suc count) old =
+    cond (ltb 64424508 (gain drafted count false))
+      (asked_at drafted routes hurdle extra ready count (asks drafted routes hurdle extra ready count old))
+      (asks drafted routes hurdle extra ready count old)
+
+abbrev pub question : Option Branch → Option (ℕ × ℕ)
+question None = None
+question (Some branch) = cond (ltb 0 branch.after) (Some (branch.before, branch.after)) None
+
+abbrev pub ask : Drafted → Routes → (hurdle extra ready : ℕ) → (old : Plan) → Option (ℕ × ℕ)
+ask drafted routes hurdle extra ready old =
+    question (asks drafted routes hurdle extra ready (most_of drafted - 1) old).tree.branch
+
+abbrev pub later : (asked : Bool) → Plan → Plan
+later asked plan =
+    record { tree = plan.tree; tokens = plan.tokens; time = plan.time + cond asked 80 0; }
+
+abbrev pub chances_of : List ℕ → List ℕ
+chances_of [] = []
+chances_of (bits ∷ rest) = chance_of bits ∷ chances_of rest
+
+abbrev pub found : Routes → (tokens : List ℕ) → List (Option ℕ)
+found routes [] = []
+found routes (token ∷ rest) = find routes token ∷ found routes rest
+
+abbrev pub followed : Drafted → Routes → (before : ℕ) → (tokens seen : List ℕ) → (hurdle extra : ℕ) → (asked : Bool)
+    → (old : Plan) → Plan
+followed drafted routes before tokens seen hurdle extra asked old =
+    later asked
+      (follows drafted routes hurdle extra before (chances_of seen)
+        (other_row drafted before false ∷ found routes tokens) (most_of drafted) old)
+
+-- ## What a pass can check
+
+-- A branch has a token that may win, in the place of a draft. There are at most eight rows with the last token's, and
+-- nothing is deeper than the drafts. Only a second token has others after it.
+abbrev pub Branch_fits : Drafted → (depth : ℕ) → Option Branch → Type 0
+Branch_fits drafted depth None = ⊤
+Branch_fits drafted depth (Some branch) =
+    (branch.before < depth) × (depth + branch.after ≤ 6) × (branch.after ≤ 2)
+      × (0 < other drafted branch.before branch.third)
+      × (branch.before + branch.after < length drafted.first)
+      × ((branch.after ≡ 0) ⊎ (branch.third ≡ false))
+
+abbrev pub Fits : Drafted → Tree → Type 0
+Fits drafted tree =
+    (tree.depth ≤ length drafted.first) × (tree.depth ≤ 7) × Branch_fits drafted tree.depth tree.branch
+
+-- ## What the drafter says
+
+abbrev pub nothing : Guess
+nothing = record { token = 0; second = None; third = None; one = 0; two = 0; three = 0; }
+
+-- A token that is there, and is another one than the draft.
+abbrev pub is_other : Option ℕ → (token : ℕ) → Bool
+is_other None token = false
+is_other (Some there) token = not (eqb there token)
+
+abbrev pub are_same : (one two : Option ℕ) → Bool
+are_same None two = false
+are_same (Some token) None = false
+are_same (Some token) (Some other) = eqb token other
+
+abbrev pub second_of : Guess → ℕ
+second_of guess = cond (is_other guess.second guess.token) guess.two 0
+
+abbrev pub third_of : Guess → ℕ
+third_of guess =
+    cond (is_other guess.third guess.token && not (are_same guess.third guess.second)) guess.three 0
+
+-- The three together are no more than certain: else the two share what the first one leaves.
+abbrev pub shared_out : (part sum rest : ℕ) → ℕ
+shared_out part sum rest = cond (ltb rest sum) (part * rest / sum) part
+
+abbrev pub both_of : Guess → ℕ
+both_of guess = second_of guess + third_of guess
+
+abbrev pub row_of : Routes → Option ℕ → Option ℕ
+row_of routes None = None
+row_of routes (Some token) = find routes token
+
+-- What `Drafted` has for the first `count` drafts.
+abbrev pub firsts_to : List Guess → (count : ℕ) → List ℕ
+firsts_to guesses zero = []
+firsts_to guesses (suc count) = firsts_to guesses count ++ ((get_or guesses count nothing).one ∷ [])
+
+abbrev pub seconds_to : List Guess → (count : ℕ) → List ℕ
+seconds_to guesses zero = []
+seconds_to guesses (suc count) =
+    seconds_to guesses count
+      ++ (shared_out (second_of (get_or guesses count nothing)) (both_of (get_or guesses count nothing))
+            (one - (get_or guesses count nothing).one) ∷ [])
+
+abbrev pub thirds_to : List Guess → (count : ℕ) → List ℕ
+thirds_to guesses zero = []
+thirds_to guesses (suc count) =
+    thirds_to guesses count
+      ++ (shared_out (third_of (get_or guesses count nothing)) (both_of (get_or guesses count nothing))
+            (one - (get_or guesses count nothing).one) ∷ [])
+
+abbrev pub rows_to : Routes → (last : ℕ) → List Guess → (count : ℕ) → List (Option ℕ)
+rows_to routes last guesses zero = find routes last ∷ []
+rows_to routes last guesses (suc count) =
+    rows_to routes last guesses count ++ (find routes (get_or guesses count nothing).token ∷ [])
+
+abbrev pub others_to : Routes → List Guess → (count : ℕ) → List (Option ℕ)
+others_to routes guesses zero = []
+others_to routes guesses (suc count) =
+    (others_to routes guesses count ++ (row_of routes (get_or guesses count nothing).second ∷ []))
+      ++ (row_of routes (get_or guesses count nothing).third ∷ [])
+
+abbrev pub read_to : (last : ℕ) → List Guess → Routes → (count : ℕ) → Drafted
+read_to last guesses routes count =
+    record {
+      first = firsts_to guesses count;
+      second = seconds_to guesses count;
+      third = thirds_to guesses count;
+      rows = rows_to routes last guesses count;
+      others = others_to routes guesses count;
+    }
+
+abbrev pub read_drafts : (last : ℕ) → List Guess → (most : ℕ) → Routes → Drafted
+read_drafts last guesses most routes = read_to last guesses routes (lesser most (length guesses))
+
+abbrev pub Right : Drafted → Type 0
+Right drafted =
+    (length drafted.first ≤ 8) × (length drafted.second ≡ length drafted.first)
+      × (length drafted.third ≡ length drafted.first) × (length drafted.rows ≡ suc (length drafted.first))
+      × (length drafted.others ≡ 2 * length drafted.first)
+      × (Chances drafted.first × Chances drafted.second × Chances drafted.third)
+      × (Places drafted.rows × Places drafted.others)
+
+-- ## Eight drafts
+
+abbrev pub or_eight : Option (ℕ × ℕ) → Plan → Plan
+or_eight None plan = plan
+or_eight (Some (tokens, time)) plan =
+    record { tree = record { depth = 8; branch = None; }; tokens = tokens; time = time; }

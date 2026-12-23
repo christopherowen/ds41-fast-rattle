@@ -1,0 +1,112 @@
+-- What the parts of a step do together.
+from RattleGenerated.Prelude use ThisTarget
+mod Rounds ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.guess.specs use
+    add, aged, best, best_from, better_of, entry_at, first_empty, first_unused, is_weak, learned, longest, places,
+    says, taught, taught_from, taught_long
+from Rattle.guess.types use Entry, Guess, Place
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌≡◌, ◌∙◌
+
+-- ## Searches from the front
+
+pub unused-found : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → (entry_at entries places table).used ≡ 0 → first_unused entries places table (suc more) ≡ Some table
+unused-found entries places table more is =
+    let on : eqb (entry_at entries places table).used 0 ≡ true = grind only is in
+    ap (λ b. cond b (Some table) (first_unused entries places (suc table) more)) on
+
+pub unused-less : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → eqb (entry_at entries places table).used 0 ≡ false
+    → first_unused entries places table (suc more) ≡ first_unused entries places (suc table) more
+unused-less entries places table more on =
+    ap (λ b. cond b (Some table) (first_unused entries places (suc table) more)) on
+
+pub empty-found : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → (entry_at entries places table).tag ≡ 0 → first_empty entries places table (suc more) ≡ Some table
+empty-found entries places table more is =
+    let on : eqb (entry_at entries places table).tag 0 ≡ true = grind only is in
+    ap (λ b. cond b (Some table) (first_empty entries places (suc table) more)) on
+
+pub empty-less : (entries : List Entry) (places : List Place) (table more : ℕ)
+    → eqb (entry_at entries places table).tag 0 ≡ false
+    → first_empty entries places table (suc more) ≡ first_empty entries places (suc table) more
+empty-less entries places table more on =
+    ap (λ b. cond b (Some table) (first_empty entries places (suc table) more)) on
+
+-- ## A token that is learned
+
+pub taught-none : (guess now : Guess) (places : List Place) (token : ℕ) (known : Bool)
+    → known ≡ says token (best guess.entries guess.trust places)
+    → longest guess.entries places (length places) ≡ None
+    → ((known ≡ true) × (now ≡ guess)) ⊎ ((known ≡ false) × (now ≡ add guess places 0 token))
+    → now ≡ taught guess places token
+taught-none guess now places token known known-is none way =
+    let From = λ (k : Bool) (o : Option ℕ). taught_from guess places token k o in
+    let on : taught guess places token ≡ cond known guess (add guess places 0 token) =
+        ap (From (says token (best guess.entries guess.trust places))) none
+          ∙ ap (λ k. From k None) (sym known-is) in
+    elim way [
+      | inl by ↦ by.1 ∙ sym (on ∙ ap (λ k. cond k guess (add guess places 0 token)) by.0)
+      | inr by ↦ by.1 ∙ sym (on ∙ ap (λ k. cond k guess (add guess places 0 token)) by.0)
+    ]
+
+pub taught-some : (guess middle now : Guess) (places : List Place) (table token : ℕ) (known : Bool)
+    → known ≡ says token (best guess.entries guess.trust places)
+    → longest guess.entries places (length places) ≡ Some table
+    → middle ≡ taught_long guess places table token (longest guess.entries places table)
+    → ((known ≡ true) × (now ≡ middle)) ⊎ ((known ≡ false) × (now ≡ add middle places (suc table) token))
+    → now ≡ taught guess places token
+taught-some guess middle now places table token known known-is some middle-is way =
+    let From = λ (k : Bool) (o : Option ℕ). taught_from guess places token k o in
+    let long = taught_long guess places table token (longest guess.entries places table) in
+    let on : taught guess places token ≡ cond known long (add long places (suc table) token) =
+        ap (From (says token (best guess.entries guess.trust places))) some
+          ∙ ap (λ k. From k (Some table)) (sym known-is) in
+    elim way [
+      | inl by ↦
+          by.1 ∙ middle-is ∙ sym (on ∙ ap (λ k. cond k long (add long places (suc table) token)) by.0)
+      | inr by ↦
+          by.1 ∙ ap (λ g. add g places (suc table) token) middle-is
+            ∙ sym (on ∙ ap (λ k. cond k long (add long places (suc table) token)) by.0)
+    ]
+
+-- ## The entry that counts
+
+pub best-none : (entries : List Entry) (trust : ℕ) (places : List Place)
+    → longest entries places (length places) ≡ None → best entries trust places ≡ None
+best-none entries trust places none = ap (best_from entries trust places) none
+
+pub best-long : (entries : List Entry) (trust : ℕ) (places : List Place) (table : ℕ)
+    → longest entries places (length places) ≡ Some table
+    → best entries trust places ≡ Some (better_of entries trust places table (longest entries places table))
+best-long entries trust places table some = ap (best_from entries trust places) some
+
+pub better-one : (entries : List Entry) (trust : ℕ) (places : List Place) (table : ℕ)
+    → longest entries places table ≡ None
+    → better_of entries trust places table (longest entries places table) ≡ (table, entry_at entries places table)
+better-one entries trust places table none = ap (better_of entries trust places table) none
+
+pub better-weak : (entries : List Entry) (trust : ℕ) (places : List Place) (table below : ℕ) (weak : Bool)
+    → longest entries places table ≡ Some below
+    → is_weak (entry_at entries places table) (entry_at entries places below) trust ≡ weak
+    → better_of entries trust places table (longest entries places table)
+        ≡ cond weak (below, entry_at entries places below) (table, entry_at entries places table)
+better-weak entries trust places table below weak some is =
+    ap (better_of entries trust places table) some
+      ∙ ap (λ b. cond b (below, entry_at entries places below) (table, entry_at entries places table)) is
+
+-- ## Texts
+
+pub learned-next : (guess : Guess) (text : List ℕ) (at : ℕ) → at < length text
+    → learned guess text at (length text - at)
+        ≡ learned (aged (taught guess (places text at) (get_or text at 0)) 4) text (suc at) (length text - suc at)
+learned-next guess text at inside =
+    let one : length text - at ≡ suc (length text - suc at) = omega only inside in
+    ap (learned guess text at) one

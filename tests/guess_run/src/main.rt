@@ -1,0 +1,78 @@
+//! Guesses drafts from the past of texts, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. Each request is the length of its prompt, that of
+//! its text, how many drafts it may have, and the text. The answers are the number of drafts after the prompt and each
+//! further token, and then the drafts.
+
+#![targets("x86_64-linux")]
+
+use guess::Guess;
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let (prompt, all, most) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+        let (mut text, mut guess) = (Vec::new(), Guess::new());
+        while text.len() < all as usize && at < input.len() / 4 {
+            text.push(next(&input, &mut at));
+            if prompt as usize <= text.len() {
+                guess.learn(text.as_slice(), if text.len() == prompt as usize { 0 } else { text.len() - 1 });
+                let drafts = guess.drafts(text.as_slice(), most as usize);
+                put(&mut output, drafts.len() as u32);
+                let mut told = 0;
+                while told < drafts.len() {
+                    put(&mut output, drafts[told]);
+                    told += 1;
+                }
+            }
+        }
+    }
+    write_output(output.as_slice())
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
