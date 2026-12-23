@@ -157,6 +157,7 @@ pub mod split_head {
                     0
                 };
                 put!(codes, token * REST + lane * 32 + I, code as i8);
+                // The product is exact, so that the result is the same whether ptxas fuses the two or not.
                 let miss = values[I] - times_f64(scale as f64, (step as f32 * code as f32) as f64);
                 wrong = miss.mul_add(miss, wrong);
             });
