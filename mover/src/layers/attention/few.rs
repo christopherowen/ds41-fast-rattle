@@ -543,7 +543,7 @@ impl Few {
                     &*stream.read(&own.down.scale, ..)?.of()?,
                     &*stream.read(&own.keys.weight, ..)?.of()?,
                     &*stream.read(&own.keys.scale, ..)?.of()?,
-                    &mut *stream.write(&mut rows.quarter, ..m * (QUERIES + KEYS))?.of()?,
+                    &mut *stream.nothing_mut()?,
                     &*memory.control()?,
                     &*memory.state()?,
                     &*memory.waves()?,
@@ -645,7 +645,7 @@ impl Layer {
         let start = rows.scale.len() * SHARED_JOINED;
         let x = stream.read(&rows.shared, start..start + m * PART)?;
         let x_scale = stream.read(&rows.shared, start + m * PART..start + m * (PART + PART / SCALED))?;
-        let (memory, y) = (ring.memory()?, stream.write(&mut rows.output, ..m * HIDDEN)?);
+        let memory = ring.memory()?;
         let (n, k, way) = (HIDDEN as u32, PART as u32, ring.way(m * HIDDEN)?);
         if m > TIGHT {
             let (k, columns) = ((PART / SCALED) as u32, (JOINED / SCALED) as u32);
@@ -708,7 +708,7 @@ impl Layer {
                     k,
                     1,
                     true,
-                    &mut *y.of()?,
+                    &mut *stream.nothing_mut()?,
                     false,
                     m as u32,
                     n,

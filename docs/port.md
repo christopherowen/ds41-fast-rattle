@@ -112,6 +112,13 @@ Not in it yet:
   the same way. The C++ compares the hash, the kind of the files and their number of rows, and not who has which heads.
 - **`engram`, memory that nobody can count.** If the system doesn't say how much is left, the store doesn't start. The
   C++ takes a fixed size.
+- **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one
+  phase, and the layout of the slab have to be the same on all ranks, or none starts. The C++ takes the most careful value
+  of all ranks, or goes without RDMA from slab to slab, and only says so in the log.
+- **`cards`, a rank without a ring.** All ranks stop, and say which one it is. In the C++ a rank without its slab or its
+  thread only warns, and all ranks then use a slower way through the hosts.
+- **`cards`, the names of the network cards.** Both have to be given, they have to differ, and both use the same index of an
+  address. The C++ uses one card for both rails if only one is given, and ignores a second index.
 - **`rounds`, sums of fewer than 16 numbers.** They are refused. The engine never asks for so few, because its rule
   (`select_ring_direct_mode`) then lets each GPU add up all numbers itself.
 - **`rounds`, operations that nobody asks for.** 2, 5, 9 and 13 are refused, and so are two waves that split the 5,120
@@ -211,11 +218,25 @@ Not in it yet:
 - **`tokens`, marks in a decoded text.** Each character says if it comes from a control token. The server has the text
   and a list of places.
 - **`tokens`, long prompts.** The server cuts them into parts for several threads. Here one thread does it all.
-- **`tokens`, the lists of a vocabulary.** `load` takes them as lists. Reading them from `tokenizer.json` is still to
-  come.
+- **`lists`, how the file is read.** As JSON. The original looks for `"vocab"`, `"merges"` and `"added_tokens"` in the
+  file's text and takes what comes behind the first place with that name, so a part or a text with such a name, or a
+  bracket in an added token, leads it astray.
+- **`lists`, which files it takes.** `added_tokens`, `model`, `model.vocab` and `model.merges` have to be there and of
+  their kind, an ID is a whole number from 0 to 2^32 - 1, and a merge has two texts. The original goes on without
+  `added_tokens` or merges, and with a file that ends too soon or has something behind its end. It reads IDs up to
+  2^31 - 1 only. The message says which part is wrong. It has a place in a list where the original has one in the file.
+- **`lists`, a name that comes twice in `vocab`.** Its last ID counts, as in the original.
+- **`lists`, DeepSeek's file.** It wasn't there for the tests: they have made-up ones only. Before the first start,
+  DeepSeek's own `tokenizer.json` has to be read with `lists` and loaded with `tokens`, and its tokens for some real
+  prompts compared with those of the original. `load` refuses more than the original does, as said above.
 - **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
   nothing here calls itself.
 - **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
+- **`chat`, an image where the prompt has no place for one.** `encode` refuses it: only messages of users have places,
+  and those of tools, which become part of them. The server refuses an image of a system message, a developer or the
+  model when it reads the request. One in a `latest_reminder` gets through there, and the prompt leaves it out. The
+  request then fails after the image was read, since there are fewer places than images. Here a prompt always has
+  exactly as many places as `image_order` has images.
 - **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
   original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
 - **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.

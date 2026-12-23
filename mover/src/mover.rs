@@ -3,6 +3,7 @@
 //! An order whose phase isn't ported yet fails like anything else that goes wrong.
 
 use crate::branches;
+use crate::cards;
 use crate::check;
 use crate::device::{Device, Names, Side, Stream};
 use crate::drafter::{self, Drafter};
@@ -23,8 +24,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 /// Connects the ranks. That needs the GPU, whose memory the network card reads and writes, and it comes after the
-/// weights are there. The Engram's store brings its rows by way of the ring's memory.
-pub type Connect = Box<dyn FnOnce(&Device) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
+/// weights are there. The number is that of this rank. The Engram's store brings its rows by way of the ring's memory.
+pub type Connect = Box<dyn FnOnce(&Device, &Rc<Kernels>, u32) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
 
 /// It waits for the first order with what that needs, or has done it.
 pub enum Mover {
@@ -39,7 +40,7 @@ pub struct Gpu {
     pub stream: Stream,
     pub side: Side,
     pub ring: Rc<dyn Ring>,
-    pub kernels: Kernels,
+    pub kernels: Rc<Kernels>,
 }
 
 /// All that is on the GPU. It is never taken down: when the process ends, the driver takes everything back.
@@ -75,11 +76,11 @@ impl Loaded {
             return Err(Error::new(format!("order {} comes before the one to load", order.kind())));
         };
         let device = Device::new(names)?;
-        let kernels = Kernels::load(&device)?;
+        let kernels = Rc::new(Kernels::load(&device)?);
         let pack = Pack::load(&device, Path::new(&pack), checks)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
         let weights = Weights::bind(&pack, &kernels)?;
-        let (ring, store) = connect(&device)?;
+        let (ring, store) = connect(&device, &kernels, rank)?;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let most = rows as usize;
@@ -88,7 +89,7 @@ impl Loaded {
         let layers = Layers::new(&device, on, &weights, most)?;
         let engram = Engram::new(&device, most, rank as usize, store)?;
         let passes = Passes::new(&device, &kernels, &weights)?;
-        let drafter = Drafter::new(&device, most)?;
+        let drafter = Drafter::new(&device, on, &weights)?;
         device.settle()?;
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
@@ -109,6 +110,9 @@ impl Obey for Mover {
                 return Ok(Answer::Done);
             }
         };
+        if !matches!(order, Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }) {
+            all.drafter.moves_on();
+        }
         let stream = &all.gpu.stream;
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {
@@ -127,6 +131,7 @@ impl Obey for Mover {
                 drafter::catch_up(all)?;
                 return drafter::draft(all, count, &slots);
             }
+            Order::Follow { before, token, wanted } => return drafter::follow(all, before, token, wanted),
             Order::Cut { slots } => return branches::cut(all, &slots),
             Order::Branch { slot, base, branches } => return branches::branch(all, slot, base, branches),
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),
@@ -134,12 +139,18 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 drafter::catch_up(all)?;
                 all.slots.keep(&all.gpu.stream, slot as usize, length, number)?;
+                drafter::keep(all, slot, number);
             }
             Order::Restore { slot, length, number } => {
                 pause::check_whole(all, [slot])?;
-                all.slots.restore(stream, slot as usize, length, number)?;
+                drafter::catch_up(all)?;
+                all.slots.restore(&all.gpu.stream, slot as usize, length, number)?;
+                drafter::restore(all, slot, number)?;
             }
-            Order::Forget { numbers } => numbers.into_iter().try_for_each(|number| all.slots.forget(number))?,
+            Order::Forget { numbers } => {
+                numbers.iter().for_each(|&number| drafter::forget_kept(all, number));
+                numbers.into_iter().try_for_each(|number| all.slots.forget(number))?
+            }
             Order::Reset { slots } => return branches::reset(all, &slots),
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
             Order::Sample { slots } => return passes::sample(all, &slots),
@@ -148,8 +159,18 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 return engram::ahead(all, slot, from, &tokens);
             }
-            Order::Stop => stream.finish()?,
+            Order::Stop => {
+                stream.finish()?;
+                all.gpu.ring.close()?;
+            }
         }
         Ok(Answer::Done)
+    }
+
+    fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
+        match self {
+            Self::Has(all) => all.gpu.ring.meet(order),
+            Self::Waits(_) => Err(Error::new(format!("order {} comes before the one to load", order.kind()))),
+        }
     }
 }

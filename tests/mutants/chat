@@ -125,3 +125,17 @@ Role::Developer => out.push(message),
         if same_text(name, b"developer") {
 =>
         if same_text(name, b"developers") {
+----
+            push_reminder(parts, &message.blocks);
+            no_images(at, &message.blocks)
+=>
+            push_reminder(parts, &message.blocks);
+            None
+----
+            Block::Answer { pieces, .. } => any_image(pieces),
+=>
+            Block::Answer { .. } => false,
+----
+            return Some(Wrong::Image(at));
+=>
+            return Some(Wrong::Blocks(at));

@@ -1,0 +1,105 @@
+    entries_of(file, Part::File)?;
+
+=>
+
+----
+b"added_tokens", Part::Added)?, Part::Added)?)?;
+=>
+b"added_tokens", Part::Model)?, Part::Added)?)?;
+----
+    entries_of(model, Part::Model)?;
+
+=>
+
+----
+    let model = part_of(file, b"model", Part::Model)?;
+=>
+    let model = part_of(file, b"models", Part::Model)?;
+----
+part_of(model, b"vocab", Part::Vocab)
+=>
+part_of(file, b"vocab", Part::Vocab)
+----
+part_of(model, b"merges", Part::Merges)
+=>
+part_of(model, b"merge", Part::Merges)
+----
+    Ok(Lists { texts, specials, merges })
+=>
+    Ok(Lists { texts: specials, specials: texts, merges })
+----
+        None => Err(Wrong::Missing(part)),
+=>
+        None => Err(Wrong::Kind(part)),
+----
+        Json::Arr(items) => Ok(items),
+=>
+        Json::Arr(_) => Ok(&[]),
+----
+            None => return Err(Wrong::Token(out.len())),
+=>
+            None => {}
+----
+    let id = id_of(item.get(b"id")?)?;
+=>
+    let id = id_of(item.get(b"id")?).unwrap_or(0);
+----
+    let text = text_of(item.get(b"content")?)?;
+=>
+    let text = text_of(item.get(b"id")?)?;
+----
+            None => return Err(Wrong::Id(out.len())),
+=>
+            None => return Err(Wrong::Id(entries.len())),
+----
+    let id = natural_in(text, 0xffff_ffff)?;
+=>
+    let id = natural_in(text, 0xffff_fffe)?;
+----
+    if *own == **text { Some(id as u32) } else { None }
+=>
+    Some(id as u32)
+----
+        Json::Str(text) => Some(characters(text)),
+=>
+        Json::Str(_) => Some(Vec::new()),
+----
+            None => return Err(Wrong::Merge(out.len())),
+=>
+            None => return Ok(out),
+----
+        Json::Str(text) => split(characters(text)),
+=>
+        Json::Str(_) => None,
+----
+        Json::Arr(items) => text_pair(items),
+=>
+        Json::Arr(_) => None,
+----
+    if items.len() != 2 {
+=>
+    if items.len() < 2 {
+----
+    let right = text_of(&items[1])?;
+=>
+    let right = text_of(&items[0])?;
+----
+        if code == ' ' {
+=>
+        if code == ' ' && at > 1 {
+----
+            return Some(Pair { left, right: from(&codes, at) });
+=>
+            return Some(Pair { left, right: from(&codes, at - 1) });
+----
+    let mut at = start;
+=>
+    let mut at = start + 1;
+----
+        Part::Vocab => b"model.vocab",
+=>
+        Part::Vocab => b"vocab",
+----
+        Part::Merges => b"a list",
+=>
+        Part::Merges => b"an object",

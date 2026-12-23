@@ -441,6 +441,8 @@ def rotate_heads(l):
     x, positions, speeds, rows, heads, width, back = l.arguments
     m = int(rows)
     name = {'32': 'rotate_head', '32x8': 'rotate_8_heads'}[l.block]
+    # For the drafter's last layer ds41-fast borrows a buffer of the windows.
+    positions = positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos')
     return name, [x, m * int(heads) * int(width) // 2, positions, m, speeds, 32, rows, heads, width, back]
 
 @same.launch('lctx_pack_iq_bf16_to_mxf4_kernel')
@@ -606,16 +608,20 @@ FEW = 192
 
 @same.launch('rt_fused_qkv_shard_mxfp8_p12_kernel')
 def project_queries(l):
-    x, scales, q, q_scale, k, k_scale, out, rows, for_queries, for_keys, width, *starts, to = l.arguments
+    x, scales, q, q_scale, k, k_scale, _, rows, for_queries, for_keys, width, *starts, to = l.arguments
     m, (*_, early, room, load) = int(rows), l.template
     control, state, waves, flags, extra, count, zero, *told = to.strip('{}').split()
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
     word = 8 if is_wide else 1
     assert (for_queries, for_keys, width, zero) == ('320', '128', '5120', '0')
+    # The drafter gives the kernel only this rank's rows of its matrices.
+    parts = 1 if q.startswith('mtp.') else 4
+    # The ring's memory gets the numbers, and nobody reads the buffer that ds41-fast names too.
     return f'project_queries_{room}' + '_wide' * is_wide + '_early' * (early == 'true'), [
-        x, 320 * m, scales, 160 * m // word, q, 1280 * 320, q_scale, 1280 * 5 // word, k, 512 * 320, k_scale,
-        512 * 5 // word, out, 112 * m, control, 1, state, 1, waves, 1, *RING_MEMORY, flags, extra, count,
+        x, 320 * m, scales, 160 * m // word, q, parts * 320 * 320, q_scale, parts * 320 * 5 // word, k,
+        parts * 128 * 320, k_scale, parts * 128 * 5 // word, *no, control, 1, state, 1, waves, 1, *RING_MEMORY,
+        flags, extra, count,
         *((told[0], 1) if extra != '0' else no), m, for_queries, for_keys, 160, *starts]
 
 @same.launch('rt_fused_qkv_post_norms_pdl_p15i_kernel')

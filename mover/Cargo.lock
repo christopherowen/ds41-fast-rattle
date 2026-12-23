@@ -275,6 +275,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds41-draft-head"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
 name = "ds41-head"
 version = "0.1.0"
 dependencies = [
@@ -305,6 +315,7 @@ dependencies = [
  "ds41-common",
  "ds41-core",
  "ds41-draft-body",
+ "ds41-draft-head",
  "ds41-head",
  "ds41-moe",
  "ds41-mover-common",
