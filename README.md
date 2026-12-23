@@ -131,8 +131,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
 | `serve` | 59 of 59 | |
-| `turn` | 40 of 40 | |
-| `weave` | 21 of 21 | |
+| `turn` | 43 of 43 | |
+| `weave` | 22 of 22 | |
 | `cut` | 73 of 73 | |
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
