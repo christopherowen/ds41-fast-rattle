@@ -36,11 +36,14 @@ type Shape = [u32; 7];
 type Prepared<L> = std::result::Result<L, LaunchContractError>;
 
 pub struct Kernels {
+    pub attention: ds41_attention::Programs,
     pub core: ds41_core::Programs,
     pub draft_body: ds41_draft_body::Programs,
     pub head: ds41_head::Programs,
     pub moe: ds41_moe::Programs,
+    pub prefill: ds41_prefill::Programs,
     pub ring: ds41_ring::Programs,
+    pub streams: ds41_streams::Programs,
     /// What isn't ported yet. These stop the GPU.
     pub pending: ds41_pending::Programs,
     /// Preparing a launch asks the driver about a dozen things. The answers don't change.
@@ -51,11 +54,14 @@ impl Kernels {
     pub fn load(device: &Device) -> Result<Self> {
         let context = device.context();
         Ok(Self {
+            attention: ds41_attention::Programs::load(context).during("load the kernels of `attention`")?,
             core: ds41_core::Programs::load(context).during("load the kernels of `core`")?,
             draft_body: ds41_draft_body::Programs::load(context).during("load the kernels of `draft_body`")?,
             head: ds41_head::Programs::load(context).during("load the kernels of `head`")?,
             moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
+            prefill: ds41_prefill::Programs::load(context).during("load the kernels of `prefill`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
+            streams: ds41_streams::Programs::load(context).during("load the kernels of `streams`")?,
             pending: ds41_pending::Programs::load(context).during("load the kernels of `pending`")?,
             prepared: RefCell::default(),
         })

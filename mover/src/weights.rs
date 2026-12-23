@@ -8,7 +8,7 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{During, Result};
 use crate::kernels::Kernels;
-use crate::memory::Fixed;
+use crate::memory::{Fixed, Place, Table};
 use crate::model::{
     CHOOSERS, DRAFT_EXPERTS, DRAFT_LAYERS, ENGRAM_LAYERS, EXPERTS, HEAD_ROWS, HEAD_WIDTH, HEADS, HIDDEN, INNER, LAYERS,
     RANKS, SCALED, SOURCES, VOCABULARY, halves,
@@ -67,12 +67,12 @@ pub struct Shared {
     pub w2: Fp8,
 }
 
-/// One of the three matrices of all experts of a layer, in fp4, as addresses for the kernels.
+/// One of the three matrices of all experts of a layer, in fp4, as tables for the kernels.
 pub struct Matrices {
-    pub weights: Fixed<u64>,
-    pub scales: Fixed<u64>,
-    /// Where each coded row of the scales starts. `None` if they aren't coded.
-    pub rows: Option<Fixed<u64>>,
+    pub weights: Table<u128>,
+    pub scales: Table<u8>,
+    /// Where each coded row of the scales starts. If they aren't coded, there are none.
+    pub rows: Table<u32>,
     /// What the GPU needs to copy tiles of the weights into shared memory.
     pub tiles: Fixed<[u64; 16]>,
 }
@@ -216,11 +216,11 @@ fn feed_forward(pack: &Pack, layer: &str, experts: usize) -> Result<FeedForward>
     })
 }
 
-/// The addresses of one matrix of each expert, while they are collected.
+/// One matrix of each expert, while they are collected.
 #[derive(Default)]
 struct Found {
-    weights: Vec<u64>,
-    scales: Vec<u64>,
+    weights: Vec<Place<u128>>,
+    scales: Vec<Place<u8>>,
     /// Where the rows of all experts start, one expert after the other.
     starts: Vec<u32>,
     coded: usize,
@@ -228,10 +228,10 @@ struct Found {
 
 impl Found {
     fn add(&mut self, pack: &Pack, name: &str, rows: usize, columns: usize) -> Result<()> {
-        self.weights.push(pack.tensor::<u8>(&format!("{name}.weight"), Kind::Fp4, &[rows, columns / 2])?.address());
+        self.weights.push(pack.tensor::<u8>(&format!("{name}.weight"), Kind::Fp4, &[rows, columns / 2])?.place()?);
         let (name, shape) = (format!("{name}.scale"), [rows, columns / SCALED]);
         let (scale, coded) = pack.scales(&name, shape)?;
-        self.scales.push(scale.address());
+        self.scales.push(scale.place()?);
         if coded {
             self.coded += 1;
             let bytes = pack.device().get_now(&scale, ..)?;
@@ -263,21 +263,26 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
             starts.push(device.fixed(&name(format!("s{which}_starts")), &found.starts)?);
         }
     }
-    let mut tables = Vec::new();
-    for (letter, pick) in [("w", (|found| &found.weights) as fn(&Found) -> &Vec<u64>), ("s", |found| &found.scales)] {
-        for (found, (which, ..)) in found.iter().zip(shapes) {
-            tables.push(device.fixed(&name(format!("{letter}{which}_at")), pick(found))?);
-        }
+    let mut weights = Vec::new();
+    for (found, (which, ..)) in found.iter().zip(shapes) {
+        weights.push(device.table(&name(format!("w{which}_at")), &found.weights)?);
+    }
+    let mut scales = Vec::new();
+    for (found, (which, ..)) in found.iter().zip(shapes) {
+        scales.push(device.table(&name(format!("s{which}_at")), &found.scales)?);
     }
     let mut rows_at = Vec::new();
-    for (starts, (which, rows, _)) in starts.iter().zip(shapes) {
-        let at: Vec<u64> = (0..count).map(|expert| starts.address() + (expert * rows * 4) as u64).collect();
-        rows_at.push(Some(device.fixed(&name(format!("s{which}_rows")), &at)?));
+    for (matrix, (which, rows, _)) in shapes.iter().enumerate() {
+        let of = |expert: usize| match starts.get(matrix) {
+            Some(starts) => starts.place()?.part(expert * rows..(expert + 1) * rows),
+            None => Ok(Place::nowhere()),
+        };
+        let places = (0..count).map(of).collect::<Result<Vec<_>>>()?;
+        rows_at.push(device.table(&name(format!("s{which}_rows")), &places)?);
     }
-    rows_at.resize_with(3, || None);
 
     let tiles = |found: &Found, rows: usize, columns: usize, tile: Tile| -> Result<Vec<[u64; 16]>> {
-        found.weights.iter().map(|&address| tile.of(address, rows, columns / 2)).collect()
+        found.weights.iter().map(|place| tile.of(place.address(), rows, columns / 2)).collect()
     };
     let up = Tile { columns: 64, rows: 96, fetch: 128 };
     let (tiles_1, tiles_3) = (tiles(&found[0], INNER, HIDDEN, up)?, tiles(&found[1], INNER, HIDDEN, up)?);
@@ -295,15 +300,16 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
         narrow_tiles = Some(device.fixed(&name("w1_pipe_tiles".into()), &both)?);
     }
 
-    let mut parts = tables.drain(..);
-    let mut next = || parts.next().expect("there are six tables");
-    let (w1, w3, w2, s1, s3, s2) = (next(), next(), next(), next(), next(), next());
-    let mut rows_at = rows_at.into_iter();
-    let mut next = || rows_at.next().flatten();
+    let (mut weights, mut scales, mut rows_at) = (weights.into_iter(), scales.into_iter(), rows_at.into_iter());
+    let mut next = |tiles| {
+        let (weights, scales, rows) = (weights.next(), scales.next(), rows_at.next());
+        let there = "each of the three matrices has its tables";
+        Matrices { weights: weights.expect(there), scales: scales.expect(there), rows: rows.expect(there), tiles }
+    };
     Ok(Experts {
-        w1: Matrices { weights: w1, scales: s1, rows: next(), tiles: tiles_1_to.promise_fixed() },
-        w3: Matrices { weights: w3, scales: s3, rows: next(), tiles: tiles_3_to.promise_fixed() },
-        w2: Matrices { weights: w2, scales: s2, rows: next(), tiles: tiles_2 },
+        w1: next(tiles_1_to.promise_fixed()),
+        w3: next(tiles_3_to.promise_fixed()),
+        w2: next(tiles_2),
         narrow_tiles,
     })
 }
@@ -350,15 +356,18 @@ fn bind_engram(pack: &Pack, kernels: &Kernels, layer: &str) -> Result<Engram> {
     let mut product = device.unwritten(format!("{layer}engram.product"), 4 * HIDDEN)?;
     let mut inexact = device.unwritten::<u32>("inexact", 1)?;
     device.fill_now(&mut inexact, .., 0)?;
-    let program = &kernels.pending.weights;
-    let launch = kernels.one(4, 256, |shape| program.prepare_multiply_engram(shape))?;
-    program.multiply_engram(
+    let program = &kernels.streams.multiply_weights;
+    let launch = kernels.one(4, 256, |shape| program.prepare_multiply_weights(shape))?;
+    // The weights could be f32 too.
+    program.multiply_weights(
         &stream,
         &launch,
+        &*stream.nothing()?,
         &*stream.read(&query, ..)?,
+        &*stream.nothing()?,
         &*stream.read(&key, ..)?,
         &mut *stream.write(&mut product, ..)?,
-        &mut *stream.write(&mut inexact, ..)?,
+        &*stream.write(&mut inexact, ..)?.shared()?,
     )?;
     let inexact = device.get_now(&inexact, ..)?[0];
     check!(inexact == 0, "{inexact} products of the weights of `{layer}engram` don't fit a float");

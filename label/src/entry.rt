@@ -1,0 +1,248 @@
+//! An entry of the directory, which describes one record.
+
+ghost {
+    from Rattle.label.specs.Entry use
+        Describes, IsRecord, are_inside, begins, entry, fits, has_twice, is_in, meta_words, read_sums, sealed,
+        snap_words, sums_words, take_apart
+};
+ghost { from native.List use length };
+ghost { from Rattle.shelf.types use Found, Record };
+
+use crate::parts::{is_same, push_padded};
+use digest::sha256;
+use shelf::{is_whole, Found, Meta, Record, Snap, Sum};
+use std::vec::Vec;
+use wire::words::{after, at, copy, from_bytes, push_wide, starts_with, to_bytes, wide};
+
+/// `kEntryBytes`.
+pub const ENTRY: usize = 32_768;
+/// The words before its hash.
+const BODY: usize = 8184;
+/// `kFormatVersion`.
+pub const VERSION: u32 = 2;
+
+/// "DS41NKVE" as two words.
+const MAGIC: [u32; 2] = [825_512_772, 1_163_283_278];
+
+/// `encode_entry`.
+#[total]
+pub fn entry(record: &Record) -> Vec<u8>
+    requires few { (length record.now.blocks ≤ 1024) × (length record.now.sums ≤ 1024) }
+    ensures { result ≡ entry record.now }
+    ensures long { length result ≡ 32768 }
+{
+    let mut words = Vec::new();
+    words.extend_from_copies(&MAGIC);
+    words.push(VERSION);
+    words.push(ENTRY as u32);
+    push_meta(&mut words, &record.meta, record.blocks.len() as u32);
+    push_padded(&mut words, &record.blocks, 1024);
+    let sums = sums_words(&record.sums);
+    push_padded(&mut words, &sums, 4096);
+    push_padded(&mut words, &[], 3026);
+    seal(&words)
+}
+
+/// The words as bytes, and the hash of these.
+#[total]
+pub fn seal(words: &[u32]) -> Vec<u8>
+    ensures { result ≡ sealed words.now }
+{
+    let mut bytes = to_bytes(words);
+    let hash = sha256(&bytes);
+    bytes.extend_from_copies(&hash);
+    bytes
+}
+
+/// `RecordMeta`.
+#[total]
+fn push_meta(words: &mut Vec<u32>, meta: &Meta, count: u32)
+    ensures { words.new ≡ words.old ++ meta_words count meta.now }
+{
+    push_wide(words, meta.uid);
+    push_wide(words, meta.tokens);
+    push_wide(words, meta.space);
+    push_wide(words, meta.seq);
+    push_wide(words, meta.created);
+    push_wide(words, meta.bytes);
+    push_wide(words, meta.start);
+    words.push(meta.len);
+    words.push(meta.checkpoint);
+    words.push(meta.strict_end);
+    words.push(meta.strict_chunk);
+    words.push(meta.strict_frozen);
+    words.push(meta.relaxed_end);
+    words.push(count);
+    words.push(0);
+    push_snap(words, &meta.snap);
+}
+
+/// `SnapMeta`.
+#[total]
+fn push_snap(words: &mut Vec<u32>, snap: &Snap)
+    ensures { words.new ≡ words.old ++ snap_words snap.now }
+{
+    words.push(snap.layers);
+    words.push(snap.taps);
+    words.extend_from_copies(&snap.held);
+    words.extend_from_copies(&snap.carry);
+    words.push(snap.drafter_layers);
+    words.push(snap.drafter_last);
+    words.push(snap.drafter_valid);
+}
+
+#[total]
+fn sums_words(sums: &[Sum]) -> Vec<u32>
+    ensures { result ≡ sums_words sums.now }
+{
+    let mut words = Vec::new();
+    for sum in sums {
+        words.push(sum.a);
+        words.push(sum.b);
+        words.push(sum.c);
+        words.push(sum.d);
+    }
+    words
+}
+
+/// What the bytes of an entry say, in a file with `count` blocks. One that can't be read is `Broken` too.
+#[total]
+pub fn read(bytes: &[u8], count: u32) -> Found
+    ensures valid { (what : Record) → result ≡ Found.Valid what → (bytes.now ≡ entry what) × Describes count what }
+    ensures again {
+        (what : Record) → IsRecord what → fits count what ≡ true → bytes.now ≡ entry what → result ≡ Found.Valid what
+    }
+    ensures nothing { result ≡ Found.Nothing → begins bytes.now ≡ false }
+{
+    if let Some(record) = read_entry(bytes, count) {
+        return Found::Valid(record);
+    }
+    if begins(bytes) { Found::Broken } else { Found::Nothing }
+}
+
+/// `decode_entry`.
+#[total]
+fn read_entry(bytes: &[u8], count: u32) -> Option<Record>
+    ensures only_these { (what : Record) → result ≡ Some what → (bytes.now ≡ entry what) × (fits count what ≡ true) }
+    ensures all_of_these {
+        (what : Record) → IsRecord what → fits count what ≡ true → bytes.now ≡ entry what → result ≡ Some what
+    }
+{
+    if bytes.len() != ENTRY {
+        return None;
+    }
+    let Some(words) = from_bytes(bytes.split_at(4 * BODY).0) else {
+        return None;
+    };
+    let record = take_apart(&words);
+    if fits(&record, count) && is_same(&entry(&record), bytes) { Some(record) } else { None }
+}
+
+/// Whether the bytes begin as an entry does.
+#[total]
+fn begins(bytes: &[u8]) -> bool
+    ensures { result ≡ begins bytes.now }
+{
+    let [a, b, c, d, e, f, g, h, ..] = bytes else {
+        return false;
+    };
+    u32::from_le_bytes([*a, *b, *c, *d]) == MAGIC[0] && u32::from_le_bytes([*e, *f, *g, *h]) == MAGIC[1]
+}
+
+/// The record that these words describe, if they are an entry.
+#[total]
+fn take_apart(words: &[u32]) -> Record
+    ensures { result ≡ take_apart words.now }
+{
+    let count = at(words, 24);
+    Record {
+        meta: Meta {
+            uid: wide(words, 4),
+            tokens: wide(words, 6),
+            space: wide(words, 8),
+            seq: wide(words, 10),
+            created: wide(words, 12),
+            bytes: wide(words, 14),
+            start: wide(words, 16),
+            len: at(words, 18),
+            checkpoint: at(words, 19),
+            strict_end: at(words, 20),
+            strict_chunk: at(words, 21),
+            strict_frozen: at(words, 22),
+            relaxed_end: at(words, 23),
+            snap: Snap {
+                layers: at(words, 26),
+                taps: at(words, 27),
+                held: [at(words, 28), at(words, 29), at(words, 30), at(words, 31)],
+                carry: [at(words, 32), at(words, 33), at(words, 34)],
+                drafter_layers: at(words, 35),
+                drafter_last: at(words, 36),
+                drafter_valid: at(words, 37),
+            },
+        },
+        blocks: copy(after(words, 38), count as usize),
+        sums: read_sums(after(words, 1062), if count < 1024 { count } else { 1024 }),
+    }
+}
+
+#[total]
+fn read_sums(words: &[u32], count: u32) -> Vec<Sum>
+    ensures { result ≡ read_sums count words.now }
+{
+    let mut sums = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        sums.push(Sum { a: at(rest, 0), b: at(rest, 1), c: at(rest, 2), d: at(rest, 3) });
+        rest = after(rest, 4);
+        left -= 1;
+    }
+    sums
+}
+
+/// Whether a file with `count` blocks may have this record.
+#[total]
+fn fits(record: &Record, count: u32) -> bool
+    ensures { result ≡ fits count record.now }
+{
+    is_whole(record)
+        && (0 < record.meta.len
+            && (record.meta.len < 2_147_483_648 && (are_inside(&record.blocks, count) && !has_twice(&record.blocks))))
+}
+
+#[total]
+fn are_inside(blocks: &[u32], count: u32) -> bool
+    ensures { result ≡ are_inside count blocks.now }
+{
+    for &block in blocks {
+        if block >= count {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn has_twice(blocks: &[u32]) -> bool
+    ensures { result ≡ has_twice blocks.now }
+{
+    let mut rest = blocks;
+    while let [first, later @ ..] = rest {
+        if is_in(*first, later) {
+            return true;
+        }
+        rest = later;
+    }
+    false
+}
+
+#[total]
+fn is_in(block: u32, blocks: &[u32]) -> bool
+    ensures { result ≡ is_in block blocks.now }
+{
+    for &one in blocks {
+        if one == block {
+            return true;
+        }
+    }
+    false
+}

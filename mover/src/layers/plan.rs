@@ -1,9 +1,9 @@
 //! Which rows each layer of a pass works on, where they are, and with which kernels. `forward_tokens` finds this out
 //! layer by layer; here it is decided before anything is launched.
 //!
-//! The upper layers of a prompt only fill the window of the last 128 tokens, and bring the last row to the head. So each
-//! of them needs 127 rows less than the one below it, counted from the end of the prompt. Rows that no layer needs any
-//! more are left out, and in most chunks of a long prompt no layer from 20 on runs at all.
+//! The upper layers of a prompt only fill the window of the last 128 tokens, and bring the last row to the head. So
+//! each of them needs 127 rows less than the one below it, counted from the end of the prompt. Rows that no layer needs
+//! any more are left out, and in most chunks of a long prompt no layer from 20 on runs at all.
 
 use crate::check;
 use crate::error::Result;
@@ -47,6 +47,8 @@ pub enum Form {
 pub struct Halves {
     pub layer: usize,
     pub form: Form,
+    /// Whether the pass is of one prompt.
+    pub alone: bool,
     /// The end of the rows: how many the pass has.
     pub end: usize,
     /// The first row that goes in, since the window needs it. `cur_off`.
@@ -111,8 +113,9 @@ fn tail(layer: usize) -> usize {
     1 + 127 * (LAYERS - layer)
 }
 
-/// The layers of a pass with so many rows. For a prompt that is alone in it, `after` says how many of its tokens come in
-/// later passes. If the layers end before `TRIMS`, that one still compresses all rows, and nothing else is left to do.
+/// The layers of a pass with so many rows. For a prompt that is alone in it, `after` says how many of its tokens come
+/// in later passes. If the layers end before `TRIMS`, that one still compresses all rows, and nothing else is left to
+/// do.
 pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>> {
     check!(rows > 0, "a pass without rows");
     let mut form = match kind {
@@ -157,7 +160,7 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
             before.goes_on = before.form == form && !ENGRAM_LAYERS.contains(&layer) && !compresses;
         }
         let starts = layers.last().is_none_or(|before| !before.goes_on);
-        layers.push(Halves { layer, form, end: rows, from, first, starts, goes_on: false });
+        layers.push(Halves { layer, form, alone: after.is_some(), end: rows, from, first, starts, goes_on: false });
         if first == rows {
             break;
         }

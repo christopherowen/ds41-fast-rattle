@@ -4,7 +4,7 @@
 
 use crate::check;
 use crate::error::Result;
-use crate::layers::plan::first_batch;
+use crate::layers::plan::{Form, first_batch, own};
 use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, RANKS, SCALED};
 use std::ops::Range;
 
@@ -49,6 +49,14 @@ impl Batch {
         Ok([one(0, 0..first, 0)?, one(1, first..rows, first / RANKS)?])
     }
 
+    /// All rows of a pass in one batch.
+    pub fn one(rows: usize, rank: usize) -> Result<Self> {
+        let stride = rows.div_ceil(RANKS);
+        check!(rank < RANKS && 3 * stride < rows, "{rows} rows for each rank to have some");
+        let own = rank * stride..((rank + 1) * stride).min(rows);
+        Ok(Self { which: 0, rank, rows: 0..rows, stride, packed: 0..own.len(), own })
+    }
+
     /// Where the own rows are among those of the batch.
     pub fn at(&self) -> usize {
         self.rank * self.stride
@@ -88,9 +96,10 @@ pub struct Bands {
     /// The columns of a band, and how many tiles of `TILE` that is.
     pub columns: usize,
     pub tiles: usize,
-    /// How many rows each rank gets. Behind those of the last rank are so many that nobody has.
+    /// How many rows each rank gets. The ranks in `short`, a bit for each, have so many fewer.
     pub rows: usize,
     pub missing: usize,
+    pub short: u32,
     /// If it is of both batches, where the rows of the second one start, and how many of either a rank gets.
     pub split: Option<[usize; 3]>,
 }
@@ -101,7 +110,10 @@ impl Bands {
         let (count, tiles) = if rows <= 4608 { (5, 4) } else { (10, 2) };
         let columns = tiles * TILE;
         const { assert!(HIDDEN == 20 * TILE) };
-        Self { count, columns, tiles, rows: part, missing: part * RANKS - rows, split }
+        // Only the last rank has fewer rows.
+        let missing = part * RANKS - rows;
+        let short = if missing > 0 { 1 << (RANKS - 1) } else { 0 };
+        Self { count, columns, tiles, rows: part, missing, short, split }
     }
 
     /// `None` if there are too many rows to take both together. Then each batch has bands of its own.
@@ -112,6 +124,15 @@ impl Bands {
 
     pub fn of(batch: &Batch) -> Self {
         Self::new(batch.rows.len(), batch.stride, None)
+    }
+
+    /// For rows that the ranks take by turns.
+    pub fn of_turns(rows: Range<usize>) -> Self {
+        let part = rows.len().div_ceil(RANKS);
+        let all = Self::new(rows.len(), part, None);
+        let short = |rank: &usize| own(Form::Fourths, *rank, rows.start, rows.end).len() < part;
+        let short = (0..RANKS).filter(short).fold(0, |ranks, rank| ranks | 1 << rank);
+        Self { missing: (short != 0).into(), short, ..all }
     }
 
     /// How many numbers a rank gets of each other one.
@@ -183,6 +204,7 @@ mod tests {
             tiles: 2,
             rows: 1808,
             missing: 0,
+            short: 0,
             split: Some([3584, 896, 912])
         });
         assert_eq!(Bands::of_both(&Batch::both(8193, 0).unwrap()), None);

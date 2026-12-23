@@ -1,13 +1,25 @@
 //! A pass over a chunk of a prompt, or over several short prompts. `forward_tokens` with `is_prefill_chunk`.
 
+use super::head::{self, Suspects};
+use super::{moves, states};
+use crate::check;
 use crate::error::Result;
-use crate::layers::{Form, plan};
+use crate::kernels::On;
+use crate::layers::plan::{self, TRIMS};
+use crate::layers::{Form, Halves, Layers};
 use crate::model::LAYERS;
 use crate::mover::Loaded;
-use crate::not_ported;
 use crate::orders::{Answer, Asked};
-use crate::work::Work;
+use crate::pass::Pass;
+use crate::slots::Slots;
+use crate::weights::Weights;
+use crate::work::{Kind, Work};
 use std::mem::take;
+use std::ops::RangeInclusive;
+
+/// With so many rows, the ranks compare their tokens on the GPU. That is quicker than on the host, and the first token
+/// of a short prompt waits for nothing else. `ring_prompt`.
+const COMPARED: RangeInclusive<usize> = 16..=128;
 
 pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     let rows = work.rows();
@@ -17,24 +29,103 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         _ => None,
     };
     let halves = plan::plan(work.kind()?, rows, after)?;
-    let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
-    let on = gpu.on();
-    if work.from == 0 {
+    let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
+    let (on, rank) = (gpu.on(), weights.rank);
+    let (from, to) = (work.from as usize, work.to as usize);
+    if from == 0 {
         let first = (halves[0].form == Form::Two).then(|| plan::first_batch(rows));
         engram.begin(on, take(&mut slots.fours), halves[0].form, first)?;
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
     }
-    for half in halves.iter().filter(|half| (work.from..work.to).contains(&(half.layer as u32))) {
+    if from == 0 && halves[0].form == Form::Two {
+        check!(to >= TRIMS, "the first {to} layers of a long prompt, whose two batches go on together");
+    }
+    // If no layer from 20 on has anything to do, the entries for later rows are still made.
+    if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
+        compress(on, halves[TRIMS - 1], weights, slots, pass, layers)?;
+    }
+    for half in halves.iter().filter(|half| (from..to).contains(&half.layer)) {
+        if half.form == Form::Two {
+            layers.run(on, *half, weights, slots, pass, engram)?;
+            continue;
+        }
+        if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
+            if half.layer == TRIMS {
+                compress(on, before, weights, slots, pass, layers)?;
+            }
+            moves::follow(on, before, *half, rank, &mut layers.rows, pass)?;
+        }
+        states::keep_means(on, *half, rank, &mut layers.rows, pass, slots)?;
         layers.run(on, *half, weights, slots, pass, engram)?;
     }
-    if layers.long.is_open() {
-        not_ported!("keeping the rows of a prompt that stops between two layers")?;
+    let last = halves.last().filter(|half| to == LAYERS && half.layer + 1 == LAYERS && half.kept() > 0);
+    if let Some(last) = last {
+        if last.form == Form::Blocks {
+            moves::gather_blocks(on, rank, &mut layers.rows, 0..rows, last.first)?;
+        }
+        states::keep_last(on, last.first..last.end, &layers.rows, pass, slots, false)?;
     }
-    all.gpu.stream.finish()?;
-    all.gpu.ring.check()?;
-    if work.to as usize == LAYERS {
-        all.engram.end()?;
+    if last.is_none() || work.kind()? == Kind::Prompt {
+        on.side.join(on.stream)?;
+        on.stream.finish()?;
+        on.ring.check()?;
+        if to == LAYERS {
+            engram.end()?;
+        }
+        return Ok(Answer::Tokens(Vec::new()));
     }
-    Ok(Answer::Tokens(Vec::new()))
+
+    // A token for the last row of each part.
+    let (head, mut end) = (&mut passes.head, 0);
+    let mut wanted = Vec::with_capacity(work.parts.len());
+    let mut samples = Vec::with_capacity(work.parts.len());
+    for (at, (part, asked)) in work.parts.iter().zip(asked).enumerate() {
+        end += part.len();
+        states::norm(on, &weights.norm, &mut layers.rows, end - 1..end, at, false)?;
+        let position = part.from + part.len() as u32 - 1;
+        wanted.push((part.slot as usize, position));
+        samples.push((position, asked.sample));
+    }
+    pass.send_samples(on.stream, &samples)?;
+    head.choose(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false)?;
+    on.side.join(on.stream)?;
+    let compared = wanted.len() == 1 && COMPARED.contains(&rows);
+    let suspects = if compared { Suspects::One(wanted[0].0) } else { Suspects::None };
+    head.pack(on, pass, &slots.faults, wanted.len(), suspects, false)?;
+    if compared {
+        head.gather(on, 1)?;
+        head.send_gathered(on)?;
+    } else {
+        head.send(on, wanted.len())?;
+    }
+    on.stream.finish()?;
+    on.ring.check()?;
+    let tokens = if compared {
+        vec![head::token(&head::best(head.sent_gathered()?, weights.rank))]
+    } else {
+        super::by_host(on, weights, slots, head, &wanted)?
+    };
+    engram.end()?;
+    Ok(Answer::Tokens(tokens))
+}
+
+/// Makes the entries of all rows for the layers from 20 on, as the layer before has left the rows. They come from a norm
+/// of their own in all forms, so that a prompt has the same ones whether it is alone in a pass or not.
+fn compress(
+    on: On<'_>, before: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, layers: &mut Layers,
+) -> Result<()> {
+    let split = if before.form == Form::Two { plan::first_batch(before.end) } else { before.end };
+    for batch in [0..split, split..before.end] {
+        if batch.is_empty() {
+            continue;
+        }
+        let own = plan::own(before.form, weights.rank, batch.start, batch.end);
+        if !own.is_empty() {
+            let to = own.start;
+            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, &mut layers.rows, own, to, false)?;
+        }
+        layers.attention.compress(on, batch, before.form, weights, slots, pass, &mut layers.rows)?;
+    }
+    Ok(())
 }

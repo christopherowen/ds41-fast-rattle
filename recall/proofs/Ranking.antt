@@ -1,0 +1,218 @@
+-- The slot that waits the longest, and what the ranks agree on.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ranking ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.recall.specs.Ranks use
+    Agree, IsNext, Local, after_restore, all_say, begins, heard, is_found, is_none, is_ready, is_same, looked,
+    looked_at, next, says, since_of
+from Rattle.recall.types use ranks-Order as Order, ranks-Parked as Parked, ranks-Seen as Seen, ranks-Then as Then
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take, take-append-drop
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+-- ## The next slot
+
+-- What the search knows after the slots before this one.
+data Found (now delay : ℕ) (all : List (Option Seen)) (slot : ℕ) : Option ℕ → ℕ → Type 0 where
+  Nobody : (least : ℕ) → ((other : ℕ) → other < slot → is_ready now delay (get_or all other none) ≡ false)
+      → Found now delay all slot none least
+  One : (best : ℕ) → is_ready now delay (get_or all best none) ≡ true
+      → ((other : ℕ) → other < slot → is_ready now delay (get_or all other none) ≡ true
+        → since_of (get_or all best none) ≤ since_of (get_or all other none))
+      → Found now delay all slot (some best) (since_of (get_or all best none))
+
+none-ready : (now delay : ℕ) → is_ready now delay none ≡ false
+none-ready _ _ = refl
+
+finds : (now delay : ℕ) (all : List (Option Seen)) (slot : ℕ) (rest : List (Option Seen)) (best : Option ℕ) (least : ℕ)
+    → ((at : ℕ) → get_or all (slot + at) none ≡ get_or rest at none) → Found now delay all slot best least
+    → IsNext now delay all (next now delay slot rest best least)
+finds now delay all slot [] none _ same (Nobody least not) = λ other. on other (before other)
+  where
+    before : (other : ℕ) → (other < slot) ⊎ (slot ≤ other)
+    before other = grind
+    on : (other : ℕ) → (other < slot) ⊎ (slot ≤ other) → is_ready now delay (get_or all other none) ≡ false
+    on other (inl low) = not other low
+    on other (inr high) =
+        ap (λ n. is_ready now delay (get_or all n none)) (the (other ≡ slot + (other - slot)) (omega only high))
+            ∙ ap (is_ready now delay) (same (other - slot))
+finds now delay all slot [] (some _) _ same (One best ready first) = (ready, λ other is. on other is (before other))
+  where
+    before : (other : ℕ) → (other < slot) ⊎ (slot ≤ other)
+    before other = grind
+    on : (other : ℕ) → is_ready now delay (get_or all other none) ≡ true → (other < slot) ⊎ (slot ≤ other)
+        → since_of (get_or all best none) ≤ since_of (get_or all other none)
+    on other is (inl low) = first other low is
+    on other is (inr high) =
+        let nothing : get_or all other none ≡ none =
+            ap (λ n. get_or all n none) (the (other ≡ slot + (other - slot)) (omega only high)) ∙ same (other - slot) in
+        absurd (grind only (sym is ∙ ap (is_ready now delay) nothing))
+finds now delay all slot (seen ∷ rest) best least same found =
+    on (λ best' least' found'. finds now delay all (slot + 1) rest best' least' later found')
+        (is_ready now delay seen && (is_none best || ltb (since_of seen) least)) refl
+  where
+    here : get_or all slot none ≡ seen
+    here = ap (λ n. get_or all n none) (the (slot ≡ slot + 0) (omega only)) ∙ same 0
+    later : (at : ℕ) → get_or all (slot + 1 + at) none ≡ get_or rest at none
+    later at = ap (λ n. get_or all n none) (the (slot + 1 + at ≡ slot + suc at) (omega only)) ∙ same (suc at)
+    before : (other : ℕ) → other < slot + 1 → (other < slot) ⊎ (other ≡ slot)
+    before other low = omega only low
+    takes : (best : Option ℕ) (least : ℕ) → Found now delay all slot best least → is_ready now delay seen ≡ true
+        → (is_none best || ltb (since_of seen) least) ≡ true → Found now delay all (slot + 1) (some slot)
+            (since_of seen)
+    takes best least found ready less =
+        subst (Found now delay all (slot + 1) (some slot)) (ap since_of here)
+          (One slot (ap (is_ready now delay) here ∙ ready)
+              (λ other low is. by best least found less other is (before other low)))
+      where
+        by : (best : Option ℕ) (least : ℕ) → Found now delay all slot best least
+            → (is_none best || ltb (since_of seen) least) ≡ true
+            → (other : ℕ) → is_ready now delay (get_or all other none) ≡ true → (other < slot) ⊎ (other ≡ slot)
+            → since_of (get_or all slot none) ≤ since_of (get_or all other none)
+        by _ _ _ _ other _ (inr equal) = omega only (ap (λ n. since_of (get_or all n none)) equal)
+        by none _ (Nobody _ not) _ other is (inl low) = absurd (grind only (is, not other low))
+        by (some _) _ (One best _ first) less other is (inl low) =
+            let sooner : since_of seen < since_of (get_or all best none) = grind only less in
+            omega only (sooner, first other low is, ap since_of here)
+    passes : (best : Option ℕ) (least : ℕ) → Found now delay all slot best least
+        → (is_ready now delay seen && (is_none best || ltb (since_of seen) least)) ≡ false
+            → Found now delay all (slot + 1) best least
+    passes none _ (Nobody least not) is = Nobody least (λ other low. by other (before other low))
+      where
+        by : (other : ℕ) → (other < slot) ⊎ (other ≡ slot) → is_ready now delay (get_or all other none) ≡ false
+        by other (inl low) = not other low
+        by other (inr equal) = ap (λ n. is_ready now delay (get_or all n none)) equal ∙ ap (is_ready now delay) here
+            ∙ (grind only is)
+    passes (some _) _ (One best ready first) is =
+        One best ready (λ other low ready'. by other ready' (before other low))
+      where
+        by : (other : ℕ) → is_ready now delay (get_or all other none) ≡ true → (other < slot) ⊎ (other ≡ slot)
+            → since_of (get_or all best none) ≤ since_of (get_or all other none)
+        by other ready' (inl low) = first other low ready'
+        by other ready' (inr equal) =
+            let there : get_or all other none ≡ seen = ap (λ n. get_or all n none) equal ∙ here in
+            let is_ready' : is_ready now delay seen ≡ true = sym (ap (is_ready now delay) there) ∙ ready' in
+            let not_sooner : since_of (get_or all best none) ≤ since_of seen = grind only (is, is_ready') in
+            omega only (not_sooner, ap since_of there)
+    on : ((best' : Option ℕ) (least' : ℕ) → Found now delay all (slot + 1) best' least'
+          → IsNext now delay all (next now delay (slot + 1) rest best' least'))
+        → (test : Bool) → (is_ready now delay seen && (is_none best || ltb (since_of seen) least)) ≡ test
+        → IsNext now delay all (cond test (next now delay (slot + 1) rest (some slot) (since_of seen))
+            (next now delay (slot + 1) rest best least))
+    on goes true is = goes (some slot) (since_of seen) (takes best least found (grind only is) (grind only is))
+    on goes false is = goes best least (passes best least found is)
+
+pub is-next : (now delay : ℕ) (all : List (Option Seen)) → IsNext now delay all (next now delay 0 all none 0)
+is-next now delay all =
+    finds now delay all 0 all none 0 (λ at. ap (λ n. get_or all n none) (the (0 + at ≡ at) (omega only)))
+        (Nobody 0 (λ other low. absurd (omega only low)))
+
+-- ## Agreement
+
+same-order : (one other : Order) → is_same one other ≡ true → other ≡ one
+same-order one other is = grind only is
+
+all-said : (order : Order) (ranks : List Local) → all_say order ranks ≡ true → (place : ℕ) (one : Local)
+    → get_elem? ranks place ≡ some one → says order one ≡ true
+all-said order [] _ _ _ there = absurd (grind only there)
+all-said order (first ∷ ranks) say zero one there = grind only (say, there)
+all-said order (first ∷ ranks) say (suc place) one there = all-said order ranks (grind only say) place one there
+
+pub agree : Agree
+agree = record {
+  uses = λ order ranks one is place other there.
+      let said = all-said order ranks (all-true order ranks one is) place other there in
+      (found order other.found (grind only said), grind only said);
+  same = λ order ranks one other here there. grind only (here, there);
+}
+  where
+    all-true : (order : Order) (ranks : List Local) (one : Local) → after_restore (heard order ranks one) ≡ Then.Use
+        → all_say order ranks ≡ true
+    all-true order ranks one is = on one.hears (all_say order ranks) refl is
+      where
+        on : (hears all : Bool) → all_say order ranks ≡ all → after_restore (cond hears (some all) none) ≡ Then.Use
+            → all_say order ranks ≡ true
+        on false _ _ is = absurd (grind only is)
+        on true true all _ = all
+        on true false _ is = absurd (grind only is)
+    found : (order : Order) (one : Option Order) → is_found order one ≡ true → one ≡ some order
+    found order none is = absurd (grind only is)
+    found order (some one) is = ap some (same-order order one is)
+
+-- ## Tokens
+
+pub begins-short : (count : ℕ) (one other : List ℕ) → (length one < count) ⊎ (length other < count)
+    → begins count one other ≡ false
+begins-short zero _ _ (inl never) = absurd (omega only never)
+begins-short zero _ _ (inr never) = absurd (omega only never)
+begins-short (suc _) [] _ _ = refl
+begins-short (suc _) (_ ∷ _) [] _ = refl
+begins-short (suc count) (first ∷ one) (second ∷ other) short =
+    ap (λ b. eqb first second && b) (begins-short count one other (less short)) ∙ none (eqb first second)
+  where
+    less : (suc (length one) < suc count) ⊎ (suc (length other) < suc count)
+        → (length one < count) ⊎ (length other < count)
+    less (inl low) = inl (omega only low)
+    less (inr low) = inr (omega only low)
+    none : (test : Bool) → (test && false) ≡ false
+    none true = refl
+    none false = refl
+
+pub begins-step : (count at : ℕ) (one other : List ℕ) {x y : ℕ} → at < count → get_elem? one at ≡ some x
+    → get_elem? other at ≡ some y
+    → begins (count - at) (drop at one) (drop at other)
+      ≡ (eqb x y && begins (count - (at + 1)) (drop (at + 1) one) (drop (at + 1) other))
+begins-step count at one other {x} {y} less here there =
+    ap (λ n. begins n (drop at one) (drop at other)) (the (count - at ≡ suc (count - (at + 1))) (omega only less))
+      ∙ ap (λ l. begins (suc (count - (at + 1))) l (drop at other)) (drop_next one at here)
+      ∙ ap (begins (suc (count - (at + 1))) (x ∷ drop (at + 1) one)) (drop_next other at there)
+
+-- ## Looking at the slots
+
+abbrev pub Looked : (now slot : ℕ) → List (Option Seen) → List (Option Parked) → List (Option Seen)
+Looked now slot seen parked = looked now (take slot seen) (take slot parked) ++ drop slot seen
+
+pub looked-length : (now slot : ℕ) (seen : List (Option Seen)) (parked : List (Option Parked))
+    → length (Looked now slot seen parked) ≡ length seen
+looked-length _ zero _ _ = refl
+looked-length _ (suc _) [] _ = refl
+looked-length now (suc slot) (one ∷ seen) [] = ap suc (none' slot seen)
+  where
+    none' : (slot : ℕ) (seen : List (Option Seen)) → length (take slot seen ++ drop slot seen) ≡ length seen
+    none' slot seen = ap length (take-append-drop slot seen)
+looked-length now (suc slot) (one ∷ seen) (_ ∷ parked) = ap suc (looked-length now slot seen parked)
+
+pub looked-step : (now slot : ℕ) (seen : List (Option Seen)) (parked : List (Option Parked)) {one : Option Seen}
+    {other : Option Parked} → length seen ≡ length parked → get_elem? (Looked now slot seen parked) slot ≡ some one
+    → get_elem? parked slot ≡ some other
+    → set (Looked now slot seen parked) slot (looked_at now one other) ≡ Looked now (suc slot) seen parked
+looked-step _ _ _ [] _ _ there = absurd (grind only there)
+looked-step _ _ [] (_ ∷ _) long _ _ = absurd (omega only long)
+looked-step now zero (first ∷ seen) (second ∷ parked) _ here there = grind only (here, there)
+looked-step now (suc slot) (first ∷ seen) (second ∷ parked) long here there =
+    ap (λ l. looked_at now first second ∷ l) (looked-step now slot seen parked (omega only long) here there)
+
+pub looked-all : (now slot : ℕ) (seen : List (Option Seen)) (parked : List (Option Parked))
+    → length seen ≡ length parked → slot ≡ length parked → Looked now slot seen parked ≡ looked now seen parked
+looked-all _ zero [] [] _ _ = refl
+looked-all _ zero (_ ∷ _) [] long _ = absurd (omega only long)
+looked-all _ zero _ (_ ∷ _) _ ends = absurd (omega only ends)
+looked-all _ (suc _) _ [] _ ends = absurd (omega only ends)
+looked-all _ (suc _) [] (_ ∷ _) long _ = absurd (omega only long)
+looked-all now (suc slot) (first ∷ seen) (second ∷ parked) long ends =
+    ap (λ l. looked_at now first second ∷ l) (looked-all now slot seen parked (omega only long) (omega only ends))
+
+-- ## Three tests
+
+pub all-hold : (one other last : Bool) → one ≡ true → other ≡ true → last ≡ (one && (other && last))
+all-hold one other last is that = sym (ap (λ t. t && (other && last)) is ∙ ap (λ t. t && last) that)

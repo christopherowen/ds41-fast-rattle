@@ -26,3 +26,8 @@ def fp8(rng, shape):
 def scales(rng, shape, low=117, high=133): return rng.integers(low, high, shape).astype(np.uint8)
 def junk(rng, shape, dtype): return raw(rng, np.prod(shape), dtype).reshape(shape)
 def i32(*it): return np.array(it, np.int32)
+
+
+def tensor_map(rows, columns, box, swizzle=0, stride=None):
+    """A tensor map as `interpret.cpp` reads it, of bytes. Its second word is for the address, which `linked` puts there."""
+    return np.frombuffer(np.array([0x74656E736F72, 0, 2 | 1 << 32, columns | rows << 32, box[0] << 32, box[1], columns if stride is None else stride, 0, swizzle] + [0] * 7, np.uint64).tobytes(), np.uint8)

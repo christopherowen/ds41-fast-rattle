@@ -1,0 +1,180 @@
+//! What a record is made of: one row of bytes that is put together from pieces of memory. The same list says what to
+//! copy when a record is written and when it is read back. `SegmentList` and `nvme_kv_segments`.
+
+ghost {
+    from Rattle.recall.specs.Payload use
+        InMemory, Joined, Pieces, added, added_pages, all_bytes, as_pieces, copied, copies, joined, pages_for, size_of,
+        source
+};
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+/// A record has at most 1024 blocks of 1 MiB.
+pub const MOST_BYTES: u64 = 1_073_741_824;
+
+/// Some memory that is part of the payload.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub address: u64,
+    pub bytes: u64,
+    /// It belongs to the GPU.
+    pub gpu: bool,
+}
+
+/// One copy between a piece of memory and a block. `at` counts from the start of the block.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub address: u64,
+    pub at: u64,
+    pub bytes: u64,
+    pub gpu: bool,
+}
+
+/// Where the pages of the cache are.
+#[derive(Clone, Copy)]
+pub struct Pool {
+    pub keys: u64,
+    pub key_bytes: u64,
+    pub index: u64,
+    pub index_bytes: u64,
+    /// How many pages it has.
+    pub pages: u32,
+}
+
+#[derive(Drop)]
+pub struct Payload {
+    pieces: Vec<Piece>,
+    bytes: u64,
+}
+
+impl Payload {
+    #[total]
+    pub fn new() -> Payload
+        ensures { result ≡ record { pieces = []; bytes = 0; } }
+    {
+        Payload { pieces: Vec::new(), bytes: 0 }
+    }
+
+    #[total]
+    pub fn bytes(&self) -> u64
+        ensures { result ≡ self.now.bytes }
+    {
+        self.bytes
+    }
+
+    /// `add`: more memory at the end. Memory that follows on the last piece makes that one longer. False if it gets too
+    /// much for a record; then nothing changes.
+    #[total]
+    pub fn add(&mut self, address: u64, bytes: u64, gpu: bool) -> bool
+        requires { address + bytes < 18446744073709551616 }
+        requires sound { InMemory self.old }
+        ensures { (self.new, result) ≡ added address bytes gpu self.old }
+        ensures sound { InMemory self.new }
+        ensures keeps { (at : ℕ) → at < self.old.bytes → source at self.new.pieces ≡ source at self.old.pieces }
+        ensures adds {
+            result ≡ true → (at : ℕ) → at < bytes
+                → source (self.old.bytes + at) self.new.pieces ≡ Some (address + at, gpu)
+        }
+    {
+        if bytes > MOST_BYTES || self.bytes > MOST_BYTES - bytes {
+            return false;
+        }
+        if bytes == 0 {
+            return true;
+        }
+        self.join(Piece { address, bytes, gpu });
+        self.bytes += bytes;
+        true
+    }
+
+    #[total]
+    fn join(&mut self, more: Piece)
+        requires fits { (Pieces self.old.pieces) × (all_bytes self.old.pieces + more.bytes ≤ 1073741824) }
+        ensures { self.new ≡ record self.old { pieces = joined more self.old.pieces; } }
+    {
+        let last = self.pieces.len();
+        if last > 0 {
+            let piece = &mut self.pieces[last - 1];
+            if piece.gpu == more.gpu && piece.address + piece.bytes == more.address {
+                piece.bytes += more.bytes;
+                return;
+            }
+        }
+        self.pieces.push(more);
+    }
+
+    /// The pages of a slot for one source: first those with the keys and values, then those with the index. `table`
+    /// says which pages of the pool it has. False if one isn't there.
+    #[total]
+    pub fn add_pages(&mut self, pool: &Pool, table: &[u32], pages: u32) -> bool
+        requires {
+            (pool.now.keys + pool.now.pages * pool.now.key_bytes < 18446744073709551616)
+                × (pool.now.index + pool.now.pages * pool.now.index_bytes < 18446744073709551616)
+        }
+        requires sound { InMemory self.old }
+        ensures { (self.new, result) ≡ added_pages pool.now table.now pages self.old }
+        ensures sound { InMemory self.new }
+    {
+        if pages as usize > table.len() {
+            return false;
+        }
+        let mut place = 0;
+        while place < pages {
+            let page = table[place as usize];
+            if page >= pool.pages || !self.add(pool.keys + page as u64 * pool.key_bytes, pool.key_bytes, true) {
+                return false;
+            }
+            place += 1;
+        }
+        place = 0;
+        while place < pages {
+            let page = table[place as usize];
+            if page >= pool.pages || !self.add(pool.index + page as u64 * pool.index_bytes, pool.index_bytes, true) {
+                return false;
+            }
+            place += 1;
+        }
+        true
+    }
+
+    /// `for_range`: what to copy for the bytes from `from` on, at most `count` of them.
+    #[total]
+    pub fn copies(&self, from: u64, count: u64) -> Vec<Part>
+        requires sound { InMemory self.now }
+        requires few { count ≤ 1073741824 }
+        ensures { result ≡ copies from count 0 self.now.pieces }
+        ensures joined { Joined 0 result }
+        ensures whole { copied result ≡ size_of from count self.now }
+        ensures right {
+            (at : ℕ) → at < size_of from count self.now
+                → source at (as_pieces result) ≡ source (from + at) self.now.pieces
+        }
+    {
+        let (mut skip, mut left, mut at) = (from, count, 0);
+        let mut list = Vec::new();
+        for piece in &self.pieces {
+            if piece.bytes <= skip {
+                skip -= piece.bytes;
+            } else if left > 0 {
+                let rest = piece.bytes - skip;
+                let bytes = if rest < left { rest } else { left };
+                list.push(Part { address: piece.address + skip, at, bytes, gpu: piece.gpu });
+                at += bytes;
+                left -= bytes;
+                skip = 0;
+            }
+        }
+        list
+    }
+}
+
+/// `kv_pages_for_entries`: `ratio` tokens share an entry, and a page has 64 entries.
+#[total]
+pub fn pages_for(length: u32, ratio: u32) -> u32
+    requires { 0 < ratio }
+    ensures { result ≡ pages_for length ratio }
+{
+    let entries = length / ratio;
+    entries / 64 + if entries % 64 == 0 { 0 } else { 1 }
+}

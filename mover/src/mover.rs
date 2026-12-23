@@ -84,9 +84,10 @@ impl Loaded {
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let most = rows as usize;
         let pass = Pass::new(&device, most)?;
-        let layers = Layers::new(&device, most)?;
+        let on = On { kernels: &kernels, stream: &stream, side: &side, ring: &*ring };
+        let layers = Layers::new(&device, on, &weights, most)?;
         let engram = Engram::new(&device, most, rank as usize, store)?;
-        let passes = Passes::new(&device, most)?;
+        let passes = Passes::new(&device)?;
         let drafter = Drafter::new(&device, most)?;
         device.settle()?;
         let tables = Tables::new(pages, most);
