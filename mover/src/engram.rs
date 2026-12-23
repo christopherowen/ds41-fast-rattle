@@ -6,6 +6,7 @@
 //! graph can't have what the host does. So it calls `begin`, and `bring` before each graph, and `run` only does what
 //! goes into the graph.
 
+pub mod disk;
 pub mod early;
 pub mod fours;
 pub mod store;
@@ -186,7 +187,7 @@ impl Engram {
         let (stream, rows, early) = (on.stream, self.few.len(), &mut self.early);
         if first == ENGRAM_LAYERS[0] {
             early.read_table(on, weights, self.rank)?;
-            self.store.fetch(stream, first, &self.few, &mut stream.write(&mut self.looked, ..rows * LOOKED)?)?;
+            self.store.fetch(on, first, &self.few, &mut stream.write(&mut self.looked, ..rows * LOOKED)?)?;
             early.stop();
             // The store may bring the rows of both layers by way of the same memory, so layer 14's have to wait.
             return if rows <= EARLY { early.after(stream) } else { Ok(()) };
@@ -197,7 +198,8 @@ impl Engram {
             return Ok(());
         }
         let to = if rows <= EARLY { early.stream() } else { stream };
-        self.store.fetch(to, first, &self.few, &mut to.write(&mut self.looked_14, ..rows * LOOKED)?)?;
+        let looked = &mut to.write(&mut self.looked_14, ..rows * LOOKED)?;
+        self.store.fetch(On { stream: to, ..on }, first, &self.few, looked)?;
         if rows <= EARLY { early.make(on, weights, &self.looked_14, rows, self.rank) } else { Ok(()) }
     }
 
@@ -232,7 +234,7 @@ impl Engram {
         check!(is_first, "no block begins with row {}", of.start);
         for Block { rows: block, own, alike } in blocks {
             let mut to = stream.write(&mut self.looked, ..block.len() * LOOKED)?;
-            self.store.fetch(stream, layer, &many.fours[block.clone()], &mut to)?;
+            self.store.fetch(on, layer, &many.fours[block.clone()], &mut to)?;
             drop(to);
             if own.is_empty() {
                 continue;

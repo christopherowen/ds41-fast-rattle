@@ -1,0 +1,139 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.engram.crate.given as given
+use Rattle.engram.specs.Cache as cache
+use Rattle.engram.specs.Hash as hash
+use Rattle.engram.specs.Once as once
+use Rattle.engram.specs.Runs as runs
+use Rattle.engram.specs.Share as share
+use Rattle.engram.specs.Table as table
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from RattleGenerated.Prelude use Some
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub hash-are_fine {𝓁} : given.hash-are_fine-given {𝓁, _}
+hash-are_fine = record {
+  loop-head = λ now.
+      (hash.follow now.from now.rows (drop now.head now.keys.now.sizes) (drop now.head now.keys.now.starts)
+        ≡ hash.are_fine now.keys.now now.rows)
+      × (now.head ≤ 24)
+      × (now.from ≤ 4294967296 * now.head);
+  loop-head-measure = λ now. 24 - now.head;
+}
+
+abbrev pub hash-are_names {𝓁} : given.hash-are_names-given {𝓁, _}
+hash-are_names = record {
+  loop-name = λ now.
+      (hash.are_names now.name-iterator now.next now.count ≡ hash.are_names now.names.now 0 now.count)
+      × (now.next + length now.name-iterator ≤ length now.names.now);
+}
+
+abbrev pub hash-names_of {𝓁} : given.hash-names_of-given {𝓁, _}
+hash-names_of = record {
+  loop-token = λ now.
+      (hash.after now.found (hash.names_of now.names.now now.token-iterator) ≡ hash.names_of now.names.now now.four.now)
+      × (length now.found + length now.token-iterator ≡ 4);
+}
+
+abbrev pub hash-rows {𝓁} : given.hash-rows-given {𝓁, _}
+hash-rows = record {
+  loop-head = λ now.
+      (now.found ++ hash.rows_from now.keys.now now.name now.head (24 - now.head)
+        ≡ hash.rows_from now.keys.now now.name 0 24)
+      × (now.mixed ≡ hash.mixed now.keys.now now.name ((now.head + 7) / 8))
+      × (now.head ≤ 24);
+  loop-head-measure = λ now. 24 - now.head;
+}
+
+abbrev pub table-held {𝓁} : given.table-held-given {𝓁, _}
+table-held = record {
+  loop-piece = λ now.
+      (now.sum + table.held now.rank now.piece-iterator ≡ table.held now.rank now.pieces.now)
+      × (now.sum + table.all now.piece-iterator ≤ table.all now.pieces.now);
+}
+
+abbrev pub table-laid {𝓁} : given.table-laid-given {𝓁, _}
+table-laid = record {
+  loop-index = λ now.
+      (table.lay now.found now.from (drop now.index now.owners.now) (drop now.index now.rows.now)
+        ≡ table.laid now.owners.now now.rows.now)
+      × (now.index ≤ length now.rows.now)
+      × table.Laid now.found
+      × (now.from ≡ table.all now.found)
+      × (now.from ≤ 4294967296);
+  loop-index-measure = λ now. length now.rows - now.index;
+}
+
+abbrev pub table-find {𝓁} : given.table-find-given {𝓁, _}
+table-find = record {
+  loop-piece = λ now.
+      (table.find now.piece-iterator now.row ≡ table.find now.pieces.now now.row)
+      × ((from : _) × (used : _) × table.Laid_from from used now.piece-iterator × (from ≤ now.row)
+        × (from + table.all now.piece-iterator ≡ table.all now.pieces.now) × ((rank : ℕ) → used rank ≤ from));
+}
+
+abbrev pub once-place {𝓁} : given.once-place-given {𝓁, _}
+once-place = record {
+  loop-at = λ now.
+      (now.at + once.place (drop now.at now.rows.now) now.row ≡ once.place now.rows.now now.row)
+      × (now.at ≤ length now.rows.now);
+  loop-at-measure = λ now. length now.rows - now.at;
+}
+
+abbrev pub once-once {𝓁} : given.once-once-given {𝓁, _}
+once-once = record {
+  loop-row = λ now.
+      (once.gather now.rows now.row-iterator ≡ once.once now.asked.now)
+      × (now.which ++ once.which (once.once now.asked.now) now.row-iterator
+        ≡ once.which (once.once now.asked.now) now.asked.now)
+      × (length now.rows + length now.row-iterator ≤ length now.asked.now);
+}
+
+abbrev pub runs-is_ordered {𝓁} : given.runs-is_ordered-given {𝓁, _}
+runs-is_ordered = record {
+  loop-page = λ now. runs.in_order now.least now.page-iterator ≡ runs.in_order 0 now.pages.now;
+}
+
+abbrev pub runs-runs {𝓁} : given.runs-runs-given {𝓁, _}
+runs-runs = record {
+  loop-page = λ now.
+      (now.found ++ runs.runs_after now.now now.page-iterator ≡ runs.runs now.pages.now)
+      × runs.Goes now.now now.page-iterator;
+}
+
+abbrev pub cache-place {𝓁} : given.cache-place-given {𝓁, _}
+cache-place = record {
+  loop-at = λ now.
+      (now.at + cache.place now.row (drop now.at now.kept.now) ≡ cache.place now.row now.kept.now)
+      × (now.at ≤ length now.kept.now);
+  loop-at-measure = λ now. length now.kept - now.at;
+}
+
+abbrev pub cache-look_all {𝓁} : given.cache-look_all-given {𝓁, _}
+cache-look_all = record {
+  loop-row = λ now.
+      cache.Fine now.room now.kept.old
+      × (now.slots ++ cache.slots_of now.kept.old now.row-iterator ≡ cache.slots_of now.args.kept.old now.rows.now)
+      × (cache.look_all now.row-iterator now.kept.old ≡ cache.look_all now.rows.now now.args.kept.old);
+}
+
+abbrev pub cache-keep_all {𝓁} : given.cache-keep_all-given {𝓁, _}
+cache-keep_all = record {
+  loop-row = λ now.
+      cache.Fine now.room now.kept.old
+      × (now.slots ++ cache.slots_for now.room now.row-iterator now.kept.old
+        ≡ cache.slots_for now.room now.rows.now now.args.kept.old)
+      × (cache.after_all now.room now.row-iterator now.kept.old
+        ≡ cache.after_all now.room now.rows.now now.args.kept.old)
+      × (length now.row-iterator ≤ now.room);
+}
+
+abbrev pub share-sent {𝓁} : given.share-sent-given {𝓁, _}
+share-sent = record {
+  loop-owner = λ now.
+      (now.found ++ share.sent now.pass.now now.from now.to now.index now.owner-iterator
+        ≡ share.sent now.pass.now now.from now.to 0 now.owners.now)
+      × (now.index + length now.owner-iterator ≡ length now.owners.now);
+}

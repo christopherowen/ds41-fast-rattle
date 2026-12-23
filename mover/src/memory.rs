@@ -537,6 +537,18 @@ impl<'a, T: Plain> Write<'a, T> {
         Ok(Write { view: cast(self.view)?, from: PhantomData })
     }
 
+    /// A part of it, for a launch that writes nothing else.
+    pub fn part(&mut self, range: impl RangeBounds<usize>) -> Result<Write<'_, T>> {
+        let (from, len) = part(range, self.view.len(), "a part of a buffer")?;
+        let start = self.view.cu_deviceptr() + (from * size_of::<T>()) as u64;
+        let bytes = len * size_of::<T>();
+        let whole = Bytes { start, bytes, context: self.view.context().clone() };
+        // SAFETY: the part is inside of what this has, any bytes are a `T`, and nobody can use the rest while the part
+        // borrows it.
+        let view = unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(whole), bytes), len) }?;
+        Ok(Write { view, from: PhantomData })
+    }
+
     /// For a kernel whose threads all write to it, with atomics.
     pub fn shared<U: Shared>(self) -> Result<Read<'a, U>> {
         let bytes = self.view.num_bytes();
