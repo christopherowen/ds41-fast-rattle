@@ -54,7 +54,7 @@ ghost { from native.List use length };
 use accept::Reason;
 use admit::{Admitted, Start};
 use cut::Config;
-use lead::{Others, Span};
+use lead::{add_branches, Others, Span};
 use order::{Order, Shape};
 use pool::Copied;
 use serve::{Answer, Engine, Fork, Part, Try, Want, Won};
@@ -126,7 +126,7 @@ fn main() -> u8
                     write_parts(&mut answer, step.engine(), step.parts());
                     let forks = step.branch(tries.as_slice());
                     write_forks(&mut answer, forks.as_slice());
-                    let Some(told) = say(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts()) else {
+                    let Some(told) = say(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts(), forks.as_slice()) else {
                         return 5;
                     };
                     if !write_message(&answer) || !write_message(&told) {
@@ -195,7 +195,7 @@ fn main() -> u8
                             write_parts(&mut answer, run.engine(), run.parts());
                             let forks = run.branch(tries.as_slice());
                             write_forks(&mut answer, forks.as_slice());
-                            let Some(told) = say(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts()) else {
+                            let Some(told) = say(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts(), forks.as_slice()) else {
                                 return 5;
                             };
                             if !write_message(&answer) || !write_message(&told) {
@@ -272,19 +272,20 @@ fn write_rows(answer: &mut Vec<u32>, parts: &[Rows]) {
 }
 
 /// The message with all that a rank needs to run these parts.
-fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part]) -> Option<Vec<u32>> {
+fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], forks: &[Fork]) -> Option<Vec<u32>> {
     let mut which = Vec::new();
     while which.len() < parts.len() {
         which.push(which.len());
     }
-    let work = others.work(engine, span, parts, which.as_slice())?;
+    let mut work = others.work(engine, span, parts, which.as_slice())?;
+    add_branches(&mut work, forks);
     others.tell(&work)
 }
 
 fn tell_part(others: &mut Others, engine: &Engine, span: &Span, part: Option<Part>) -> Option<Vec<u32>> {
     let mut parts = Vec::new();
     parts.push(part?);
-    say(others, engine, span, parts.as_slice())
+    say(others, engine, span, parts.as_slice(), &[])
 }
 
 // All but the passes. Gives what the other ranks have to know, if there is something.

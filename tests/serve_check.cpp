@@ -210,22 +210,22 @@ static std::vector<u64> run_part(int rank, const Part &part, u32 before, u32 fir
 static u32 entries_of(int source, u32 rows) { return source < 3 ? rows / 2 : rows; }
 
 // Runs the rows of a branch on a rank, after those of its part.
-static std::vector<u64> run_branch(int rank, const Part &own, const Branch &branch) {
+static std::vector<u64> run_branch(int rank, const Part &own, u32 depth, const Part &branch) {
     State state(rank);
-    const u32 rows = own.tokens.size() + branch.depth;
+    const u32 rows = own.tokens.size() + depth;
     for (int source = 0; source < 4; ++source)
         for (u32 i = 0; i < entries_of(source, own.from + rows); ++i)
-            state.sums[source] = mix(state.sums[source], entry(rank, i < entries_of(source, own.from) ? branch.part : own, source, i));
-    u32 before = branch.depth ? own.drafts[branch.depth - 1] : own.tokens.back();
-    List its = branch.part.tokens;
-    its.insert(its.end(), branch.part.drafts.begin(), branch.part.drafts.end());
+            state.sums[source] = mix(state.sums[source], entry(rank, i < entries_of(source, own.from) ? branch : own, source, i));
+    u32 before = depth ? own.drafts[depth - 1] : own.tokens.back();
+    List its = branch.tokens;
+    its.insert(its.end(), branch.drafts.begin(), branch.drafts.end());
     std::vector<u64> given;
     for (u32 row = 0; row < its.size(); ++row) {
         const u32 at = own.from + rows + row;
         u64 entries[4];
         state.add(at, before, its[row], entries);
         for (int source = 0; source < 4; ++source)
-            if (source == 3 || at % 2) entry(rank, branch.part, source, source < 3 ? at / 2 : at) = entries[source];
+            if (source == 3 || at % 2) entry(rank, branch, source, source < 3 ? at / 2 : at) = entries[source];
         before = its[row];
         given.push_back(state.next(before));
     }
@@ -420,8 +420,9 @@ int main(int argc, char **argv) {
             return part;
         };
         // Each other rank gets the message for a pass, copies its pages and finds its parts.
-        auto tell = [&](u32 kind, u32 from, u32 to, const std::vector<Part> &parts) {
+        auto tell = [&](u32 kind, u32 from, u32 to, std::vector<Part> parts, const std::vector<Branch> &branches = {}) {
             const List message = receive();
+            for (const Branch &one : branches) parts.push_back(one.part);
             std::vector<std::vector<Part>> all{parts};
             told += message.size();
             for (int rank = 1; rank < kRanks; ++rank) {
@@ -554,7 +555,11 @@ int main(int argc, char **argv) {
             branch.copies.resize(2 * (size_t)reader.one());
             for (u32 &x : branch.copies) x = reader.one();
         }
-        const auto theirs = tell(what, from, 0, parts);
+        // Rank 0 copies the pages of all branches at once, and the others one by one.
+        std::vector<std::pair<u32, std::array<u64, 64>>> made;
+        for (const Branch &one : branches)
+            for (size_t i = 0; i < one.copies.size(); i += 2) made.push_back({one.copies[i + 1], page(0, one.copies[i])});
+        const auto theirs = tell(what, from, 0, parts, branches);
         if (branches.size()) {
             // Each is one that was asked for, with a slot of its own that nobody uses.
             if (parts.size() != 1 || parts[0].tokens.size() != 1 || branches.size() > 4) { wrong("branches of another pass", passes); break; }
@@ -576,16 +581,10 @@ int main(int argc, char **argv) {
                         && std::equal(one.part.drafts.begin(), one.part.drafts.end(), its.drafts.begin());
                 if (!asked || one.part.drafts.size() > (i ? 0 : 2)) wrong("a branch that nobody asked for", i);
             }
-            // The copies of all of them come first, all at once.
-            for (int rank = 0; rank < kRanks; ++rank) {
-                std::vector<std::pair<u32, std::array<u64, 64>>> made;
-                for (const Branch &one : branches)
-                    for (size_t i = 0; i < one.copies.size(); i += 2) made.push_back({one.copies[i + 1], page(rank, one.copies[i])});
-                for (const auto &[to, those] : made) {
-                    copies += rank == 0;
-                    if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
-                    page(rank, to) = those;
-                }
+            for (const auto &[to, those] : made) {
+                ++copies;
+                if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
+                page(0, to) = those;
             }
             branched += branches.size();
         }
@@ -657,7 +656,7 @@ int main(int argc, char **argv) {
             const Branch &one = branches[i];
             std::vector<u64> sums(1 + one.part.drafts.size());
             for (int rank = 0; rank < kRanks; ++rank) {
-                const std::vector<u64> share = run_branch(rank, theirs[rank][0], one);
+                const std::vector<u64> share = run_branch(rank, theirs[rank][0], one.depth, theirs[rank][parts.size() + i]);
                 for (size_t at = 0; at < sums.size(); ++at) sums[at] += share[at];
             }
             for (u64 sum : sums) forked[i].push_back(sum % words);
@@ -667,7 +666,7 @@ int main(int argc, char **argv) {
             for (int rank = 0; rank < kRanks; ++rank)
                 for (u32 at = one.part.from + good; at < one.part.from + sums.size(); ++at)
                     for (int source = 0; source < 4; ++source)
-                        if (source == 3 || at % 2) entry(rank, one.part, source, source < 3 ? at / 2 : at) = random();
+                        if (source == 3 || at % 2) entry(rank, theirs[rank][parts.size() + i], source, source < 3 ? at / 2 : at) = random();
             for (u32 at = good; at < sums.size(); ++at) forked[i][at] = breaks == "fault" ? (++broken, below(words)) : kNone;
         }
         if (last) begun = false;
@@ -734,7 +733,7 @@ int main(int argc, char **argv) {
                 if (breaks == "join" && below(20) == 0) ++broken, --rows;
                 for (int source = 0; source < 4; ++source)
                     for (u32 at = entries_of(source, its.part.from); at < entries_of(source, its.part.from + rows); ++at)
-                        entry(rank, theirs[rank][0], source, at) = entry(rank, its.part, source, at);
+                        entry(rank, theirs[rank][0], source, at) = entry(rank, theirs[rank][parts.size() + winner], source, at);
             }
         }
         if (passes > 400 * count + 100000) { wrong("it doesn't end", 0); break; }
