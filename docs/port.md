@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. Left: the calls to `io_uring`, the reader's timeouts and its probe of the disk, the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 31 of 744 |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -103,6 +103,10 @@ Not in it yet:
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that
   ran while others made tokens.
+- **`calls`, the end of a broken call.** It is told as soon as the call is known to be broken. The server's Rust waits for
+  the marker after it. What the client gets is the same.
+- **`calls`, control tokens in pieces.** Every character of a control token is marked as such, so the token may be cut
+  anywhere. The Rust marks where the token begins, and finds `</think>` only in one piece.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 
