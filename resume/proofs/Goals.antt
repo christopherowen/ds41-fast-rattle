@@ -9,9 +9,8 @@ from Rattle.resume.crate.proofs.Cone use reuses
 from Rattle.resume.crate.proofs.Donors use
     best-all, best-none, best-step, choice-safe, common-is, common-next, safe
 from Rattle.resume.crate.proofs.Floors use floor-pages
-from Rattle.resume.crate.proofs.Strict use none-too, not-later
 from Rattle.resume.crate.proofs.Votes use agree
-from Rattle.resume.specs use Best, Near, Reuses, Strict as IsStrict, floor
+from Rattle.resume.specs use Reuses, floor
 from Rattle.resume.specs.Checkpoint use IsLong, Long, last_rows
 from Rattle.resume.specs.Donor use OffersLater, OffersNow, Safe, SafeLater
 from Rattle.resume.specs.Layer20 use Down, Latest, lowest, newest
@@ -23,35 +22,10 @@ from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 
-pub plan_near-returns-then-runs_like_full-clause-exact :
-    goal.plan_near-returns-then-runs_like_full-clause-exact-goal
-plan_near-returns-then-runs_like_full-clause-exact it plan same =
+pub plan-returns-then-runs_like_full-clause-exact :
+    goal.plan-returns-then-runs_like_full-clause-exact-goal
+plan-returns-then-runs_like_full-clause-exact it plan same =
     grind only (same, it, reuses)
-
-pub plan_strict-returns-clause-exact : goal.plan_strict-returns-clause-exact-goal
-plan_strict-returns-clause-exact it plan same =
-    let usable = it.is_usable.ensures.value.0 it.if-not-is_usable.is in
-    let pages = floor-pages it.args.engine.now.chunk it.smaller-latest.result usable.whole_pages in
-    reuses _ _ plan (grind only (it, same)) (grind only (it, same, usable)) (grind only (it, same, usable))
-      (grind only (it, same, pages)) (grind only (it, same, usable, pages))
-
-pub plan-returns-clause-near_is_enough : goal.plan-returns-clause-near_is_enough-goal
-plan-returns-clause-near_is_enough it more =
-    let near = it.plan_near-near.ensures.best in
-    let strict = it.plan_strict-strict.ensures.best in
-    let same : it.match.value ≡ it.plan_near-near.result = elim it.match.branch [
-      | inl way ↦ elim way.match-in-Some.branch [
-          | inl both ↦
-              let is = subst (Best (IsStrict it.args.engine.now it.args.case.now)) both.in-Some-2.is strict in
-              grind only (it.match, way, both,
-                not-later it.args.engine.now it.args.case.now it.plan_near-near.result both.in-Some-2.field-0 more near is.0)
-          | inr alone ↦ way.value-is ∙ alone.value-is ∙ sym way.in-Some.is
-        ]
-      | inr way ↦ way.value-is
-          ∙ none-too it.args.engine.now it.args.case.now it.plan_near-near.result it.plan_strict-strict.result more near
-              strict way.in-None-2.is
-    ] in
-    subst (Best (Near it.args.engine.now it.args.case.now)) (sym same) near
 
 -- ## Checkpoints
 
@@ -180,8 +154,8 @@ donor-finish-loop-at-preserved it =
       , length_is
       , as_full
       , it.at.is )
-    , (it.loop-at.proven, adds, it.add.ensures.class, it.add.ensures.chunks, it.add.ensures.stays)
-    , λ history known. it.add.ensures.knows (pieces ++ history) (knows history known) ) )
+    , (it.loop-at.same_class, adds, it.known_after-same_class.ensures.class)
+    , λ history known. it.known_after-same_class.ensures.knows (pieces ++ history) (knows history known) ) )
 
 pub donor-choose-loop-index-init : goal.donor-choose-loop-index-init-goal
 donor-choose-loop-index-init it =

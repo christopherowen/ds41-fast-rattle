@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.resume.crate.given use
-    donor-choose-given, donor-common-given, donor-finish-given, layer20-boundaries-given, layer20-latest-given, layer20-prefill_cost-given, plan_near-given
+    donor-choose-given, donor-common-given, donor-finish-given, layer20-boundaries-given, layer20-latest-given, layer20-prefill_cost-given, plan-given
 from Rattle.resume.crate.proofs.Boundaries use Going
 from Rattle.resume.crate.proofs.Donors use Best
 from Rattle.resume.specs use Knows, Near, floor
@@ -11,8 +11,8 @@ from Rattle.resume.types use Piece
 from RattleGenerated.Prelude use List, length, take, ◌<◌, ◌++◌, ℕ, ◌*◌, ◌^◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌%◌
 
 -- No plan starts later than the one that is tried next.
-abbrev pub plan_near {𝓁} : plan_near-given {𝓁, _}
-plan_near = record {
+abbrev pub plan {𝓁} : plan-given {𝓁, _}
+plan = record {
   loop-start = λ now.
     (now.start % 128 ≡ 0)
       × (now.start + 5100 ≤ now.case.now.prompt)
@@ -68,8 +68,8 @@ donor-finish = record {
         × (now.as_full ≡ next_as_full now.donor.now pieces)
         × (now.taken ≡ next_taken now.donor.now pieces)
         × Ran now.engine.now now.donor.now pieces now.at
-        × Adds now.engine.now pieces now.donor.now.proven now.proven
-        × ((history : List Piece) → Knows now.engine.now now.donor.now.proven history
-            → Knows now.engine.now now.proven (pieces ++ history)));
+        × Adds now.engine.now pieces now.donor.now.same_class now.same_class
+        × ((history : List Piece) → Knows now.engine.now now.donor.now.same_class history
+            → Knows now.engine.now now.same_class (pieces ++ history)));
   loop-at-measure = λ now. now.prompt - now.at;
 }

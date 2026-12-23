@@ -22,43 +22,6 @@
 =>
 
 ----
-    let start = floor_to(latest, chunk);
-=>
-    let start = floor_to(latest, 128);
-----
-    Some(Plan { start, kept: smaller(shared, start + chunk), first: chunk })
-=>
-    Some(Plan { start, kept: shared, first: chunk })
-----
-        (Some(near), Some(strict)) => Some(if strict.start > near.start { strict } else { near }),
-=>
-        (Some(near), Some(strict)) => Some(if strict.start >= near.start { strict } else { near }),
-----
-        (Some(near), None) => Some(near),
-=>
-        (Some(_), None) => None,
-----
-        self.same_class = smaller(self.same_class, length);
-=>
-
-----
-        self.frozen = true;
-=>
-
-----
-        self.same_chunks = known_after(self.same_chunks, piece.start, end, is_whole, is_whole && !self.frozen);
-=>
-        self.same_chunks = known_after(self.same_chunks, piece.start, end, is_full, is_whole && !self.frozen);
-----
-        && piece.prompt - end >= 2560
-=>
-
-----
-    } else if may_grow && start <= before && end > before {
-=>
-    } else if may_grow && end > before {
-
-----
     if engine.chunk <= 1024 || same_class < hit {
 =>
     if engine.chunk <= 1024 {
@@ -150,3 +113,113 @@ let least = if prompt > 2304 { prompt - 2048 } else { 128 };
 let mut at = floor_to(newest - 1, step);
 =>
 let mut at = floor_to(newest, step);
+----
+    smaller(same_class, count)
+=>
+    same_class
+----
+        smaller(same_class, piece.from)
+=>
+        same_class
+----
+    } else if piece.from <= same_class && end > same_class {
+=>
+    } else if end > same_class {
+----
+    } else if piece.from <= same_class && end > same_class {
+=>
+    } else if piece.start <= same_class && end > same_class {
+----
+if later.plan.start as u64 >= now.plan.start as u64 + 4096 {
+=>
+if later.plan.start as u64 > now.plan.start as u64 + 4096 {
+----
+plan.start == best.plan.start && plan.kept > best.plan.kept {
+=>
+plan.start == best.plan.start && plan.kept >= best.plan.kept {
+----
+            if plan.start > best.plan.start || plan.start == best.plan.start && 
+=>
+            if plan.start > best.plan.start || 
+----
+    while at < a.len() && at < b.len() && a[at] == b[at] {
+=>
+    while at < a.len() && at + 1 < b.len() && a[at] == b[at] {
+----
+    if same < donor.most as usize { same as u32 } else { donor.most }
+=>
+    same as u32
+----
+        Entries::Ready(held) => offer(engine, prompt, parked, donor, shared, smaller(shared, held), held, donor.same_class),
+=>
+        Entries::Ready(held) => offer(engine, prompt, parked, donor, shared, shared, held, donor.same_class),
+----
+        Entries::Taken(_) => None,
+=>
+        Entries::Taken(held) => offer(engine, prompt, parked, donor, shared, smaller(shared, held), held, donor.same_class),
+----
+    if donor.done >= length {
+        return None;
+    }
+=>
+
+----
+parked.tokens + 4096 } else { 8192 };
+=>
+parked.tokens + 4095 } else { 8192 };
+----
+    if all < least {
+        return None;
+    }
+=>
+
+----
+plan.kept >= least / 128 * 128 && plan.start > parked.start {
+=>
+plan.kept >= least && plan.start > parked.start {
+----
+plan.kept >= least / 128 * 128 && plan.start > parked.start {
+=>
+plan.kept >= least / 128 * 128 {
+----
+    let mut rows = if donor.next == 0 { engine.chunk } else { smaller(donor.next, engine.chunk) };
+=>
+    let mut rows = engine.chunk;
+----
+        let from = if taken > at { taken } else { at };
+=>
+        let from = at;
+----
+        as_full = false;
+=>
+
+----
+        taken = 0;
+=>
+
+----
+seen.donor != hold.donor || !seen.is_inside && (
+=>
+!seen.is_inside && (
+----
+!seen.is_inside && (seen.is_over || seen.done != hold.done)
+=>
+!seen.is_inside && seen.done != hold.done
+----
+    if hold.kept > done { hold.kept - done } else { 1 }
+=>
+    if hold.kept > done { hold.kept - done } else { 0 }
+----
+        None => First::Stop,
+=>
+        None => First::Reset,
+----
+        Some(false) => First::Reset,
+=>
+        Some(false) => First::Stop,
+----
+        Some(true) => Second::IsReset,
+        _ => Second::Stop,
+=>
+        Some(_) => Second::IsReset,
+        _ => Second::Stop,

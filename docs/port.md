@@ -21,7 +21,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
-| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, and the plans of Layer-20 checkpoints. Left: slots that are still running, the vote of the ranks, and the memory of Layer-20 checkpoints. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
+| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. Left: the memory of Layer-20 checkpoints, and what a request falls back to when a plan can't be used. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 20 of 744 |
@@ -37,6 +37,9 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 - **`resume`, a long continuation whose rest is too small for a chunk of its own.** The first chunk takes half of the
   rest and a whole chunk. The C++ divides all rows by the count of chunks and runs whole ones after that. From five
   chunks of 4096 rows on, or nine of 8192, that can leave too few for the last one, and it refuses the checkpoint.
+- **`resume`, strict plans.** `DS41_PREFIX_RESUME=1` reuses an entry only if the very same chunk would compute it
+  again. That setting isn't here. With the default, 2, the C++ tries such a plan too, but it is never better than the
+  other one. Commit 087b19a proves that, and the next one removes it, with the bookkeeping that only it needed.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 

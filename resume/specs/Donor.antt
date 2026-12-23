@@ -1,9 +1,9 @@
 -- Slots that still run, as donors.
 
 from Prim.Native.Nat use suc, zero
-from Rattle.resume.specs use Chosen, Knows, Reuses, chunks_after, class_after, floor
+from Rattle.resume.specs use Best, Knows, Near, Reuses, class_after, floor
 from Rattle.resume.types use
-    Case, Engine, Later, Neither, Now, Piece, Plan, Proven, Ready, Taken, donor-Choice as Choice, donor-Donor as Donor,
+    Case, Engine, Later, Neither, Now, Piece, Plan, Ready, Taken, donor-Choice as Choice, donor-Donor as Donor,
     donor-Entries as Entries,
     donor-Hold as Hold, donor-Offer as Offer, donor-Parked as Parked, donor-Seen as Seen
 from RattleGenerated.Prelude use
@@ -75,22 +75,19 @@ Ran engine donor (piece ∷ before) at =
     × (piece.small_as_full ≡ next_as_full donor before)
     × (at ≡ piece.start + piece.rows)
 
-abbrev pub Adds : Engine → List Piece → (before after : Proven) → Type 0
+abbrev pub Adds : Engine → List Piece → (before after : ℕ) → Type 0
 Adds _ [] before after = after ≡ before
 Adds engine (piece ∷ earlier) before after =
-    (middle : Proven) × Adds engine earlier before middle
-    × class_after engine piece middle.same_class after.same_class
-    × chunks_after engine piece middle.frozen middle.same_chunks after.same_chunks
-    × (after.frozen ≡ middle.frozen)
+    (middle : ℕ) × Adds engine earlier before middle × class_after engine piece middle after
 
 -- What holds after all of its prompt. It is also true of any history that the donor had.
-abbrev pub Finished : Engine → Donor → Proven → Type 0
-Finished engine donor proven =
+abbrev pub Finished : Engine → Donor → (same_class : ℕ) → Type 0
+Finished engine donor same_class =
     (pieces : List Piece) × (at : ℕ)
     × Ran engine donor pieces at
     × (length donor.tokens ≤ at)
-    × Adds engine pieces donor.proven proven
-    × ((history : List Piece) → Knows engine donor.proven history → Knows engine proven (pieces ++ history))
+    × Adds engine pieces donor.same_class same_class
+    × ((history : List Piece) → Knows engine donor.same_class history → Knows engine same_class (pieces ++ history))
 
 -- ## Which donor
 
@@ -106,25 +103,26 @@ worth parked (Some plan) =
 abbrev pub OffersWith : Engine → Parked → (all : ℕ) → Case → Option Plan → Type 0
 OffersWith engine parked all case result =
     (all < least parked → result ≡ None)
-    × (least parked ≤ all → (best : Option Plan) × Chosen engine case best × (result ≡ worth parked best))
+    × (least parked ≤ all → (best : Option Plan) × Best (Near engine case) best × (result ≡ worth parked best))
 
-abbrev pub case_of : (prompt : List ℕ) → (shared held : ℕ) → Proven → Case
-case_of prompt shared held proven = record { prompt = length prompt; shared = shared; held = held; proven = proven }
+abbrev pub case_of : (prompt : List ℕ) → (shared held same_class : ℕ) → Case
+case_of prompt shared held same_class =
+    record { prompt = length prompt; shared = shared; held = held; same_class = same_class }
 
 abbrev pub OffersNow : Engine → (prompt : List ℕ) → Parked → Donor → Option Plan → Type 0
 OffersNow engine prompt parked donor result =
     ((count : ℕ) → donor.entries ≡ Taken count → result ≡ None)
     × ((held : ℕ) → donor.entries ≡ Ready held
         → OffersWith engine parked (shares prompt donor)
-            (case_of prompt (min (shares prompt donor) held) held donor.proven) result)
+            (case_of prompt (min (shares prompt donor) held) held donor.same_class) result)
 
 abbrev pub OffersLater : Engine → (prompt : List ℕ) → Parked → Donor → Option Plan → Type 0
 OffersLater engine prompt parked donor result =
     (length donor.tokens ≤ donor.done → result ≡ None)
     × (donor.done < length donor.tokens
-        → (proven : Proven) × Finished engine donor proven
+        → (same_class : ℕ) × Finished engine donor same_class
           × OffersWith engine parked (shares prompt donor)
-              (case_of prompt (shares prompt donor) (length donor.tokens) proven) result)
+              (case_of prompt (shares prompt donor) (length donor.tokens) same_class) result)
 
 -- The plan that starts later. If both start at the same place, the one that keeps more, or else the first.
 abbrev pub better : Option Offer → (donor : ℕ) → Option Plan → Option Offer

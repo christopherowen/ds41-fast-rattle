@@ -9,7 +9,7 @@ ghost {
         Finished, OffersLater, OffersNow, OffersWith, Picked, Safe, SafeChoice, SafeLater, StillWaits, better, common, shares
 };
 
-use crate::{plan, smaller, Case, Engine, Piece, Plan, Proven};
+use crate::{known_after, plan, smaller, Case, Engine, Piece, Plan};
 use std::vec::Vec;
 
 #[derive(Clone, Copy, Drop)]
@@ -36,7 +36,8 @@ pub struct Donor {
     /// Whether that chunk runs a full one's kernels although it is small.
     pub next_as_full: bool,
     pub entries: Entries,
-    pub proven: Proven,
+    /// What is known of its entries, as in `Case`.
+    pub same_class: u32,
 }
 
 /// What the parked slots offer for the same prompt.
@@ -142,7 +143,7 @@ fn offer_now(engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, sh
     ensures exact { (plan : _) → result ≡ Some plan → Safe prompt.now donor.now plan }
 {
     match donor.entries {
-        Entries::Ready(held) => offer(engine, prompt, parked, donor, shared, smaller(shared, held), held, &donor.proven),
+        Entries::Ready(held) => offer(engine, prompt, parked, donor, shared, smaller(shared, held), held, donor.same_class),
         Entries::Taken(_) => None,
     }
 }
@@ -160,20 +161,19 @@ fn offer_later(engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, 
     if donor.done >= length {
         return None;
     }
-    let proven = finish(engine, donor);
-    offer(engine, prompt, parked, donor, shared, shared, length, &proven)
+    offer(engine, prompt, parked, donor, shared, shared, length, finish(engine, donor))
 }
 
 #[total]
 fn offer(
-    engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, all: u32, shared: u32, held: u32, proven: &Proven,
+    engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, all: u32, shared: u32, held: u32, same_class: u32,
 ) -> Option<Plan>
     requires fits { (engine.now.chunk < 2 ^ 31) × (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) }
     requires all { all ≡ shares prompt.now donor.now }
     requires shared { shared ≤ all }
     ensures offers {
         OffersWith engine.now parked.now all
-          (record { prompt = length prompt.now; shared = shared; held = held; proven = proven.now }) result
+          (record { prompt = length prompt.now; shared = shared; held = held; same_class = same_class }) result
     }
     ensures exact { (plan : _) → result ≡ Some plan → Safe prompt.now donor.now plan × (0 < donor.now.most) }
 {
@@ -181,8 +181,7 @@ fn offer(
     if all < least {
         return None;
     }
-    let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
-    match plan(engine, &Case { prompt: prompt.len() as u32, shared, held, proven: known }) {
+    match plan(engine, &Case { prompt: prompt.len() as u32, shared, held, same_class }) {
         Some(plan) => if plan.kept >= least / 128 * 128 && plan.start > parked.start { Some(plan) } else { None },
         None => None,
     }
@@ -190,14 +189,13 @@ fn offer(
 
 /// What will be known of the donor's entries when it has computed its prompt: `predict_prompt_provenance`.
 #[total]
-fn finish(engine: &Engine, donor: &Donor) -> Proven
+fn finish(engine: &Engine, donor: &Donor) -> u32
     requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
     requires fits { length donor.now.tokens < 2 ^ 31 }
     ensures finished { Finished engine.now donor.now result }
 {
     let prompt = donor.tokens.len() as u32;
-    let known = &donor.proven;
-    let mut proven = Proven { same_chunks: known.same_chunks, same_class: known.same_class, frozen: known.frozen };
+    let mut same_class = donor.same_class;
     let mut at = donor.done;
     let mut rows = if donor.next == 0 { engine.chunk } else { smaller(donor.next, engine.chunk) };
     let mut as_full = donor.next_as_full;
@@ -205,13 +203,13 @@ fn finish(engine: &Engine, donor: &Donor) -> Proven
     while at < prompt {
         let from = if taken > at { taken } else { at };
         let piece = Piece { start: at, rows: smaller(rows, prompt - at), from, prompt, small_as_full: as_full };
-        proven.add(engine, &piece);
+        same_class = known_after(engine, same_class, &piece);
         at += piece.rows;
         rows = engine.chunk;
         as_full = false;
         taken = 0;
     }
-    proven
+    same_class
 }
 
 /// A prompt that waits for a donor. Until it goes on, nothing of it is computed.

@@ -19,7 +19,7 @@ pub struct Continuation {
     pub as_full: bool,
 }
 
-/// `rows` is how many the prompt has after the checkpoint at `hit`. `same_class` is what `Proven` knows of the slot.
+/// `rows` is how many the prompt has after the checkpoint at `hit`. `same_class` is what is known of the slot, as in `Case`.
 #[total]
 pub fn go_on(engine: &Engine, prompt: u32, hit: u32, same_class: u32) -> Option<Continuation>
     requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }

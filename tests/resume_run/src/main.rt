@@ -22,16 +22,14 @@
 //! - 14: a prompt waits for the donor with number `a`, which was at `b` and has to reach `c`.
 //! - 15: that place now has a request with number `a`, which is at `b`. `c` has a 1 if it is over, a 2 if it is inside
 //!   a chunk, and a 4 if there is none at all.
-//! - 16: the slot is now a new one that goes on at `a` with the entries before `b`, and its first chunk has `c` rows.
-//!   `d` is 1 if it is the very chunk that the kept entries come from.
-//! - 17: it runs that chunk of `b` rows from `a` on, of a prompt of `c` tokens. `d` is what `b` was in 16.
+//! - 16: it runs `b` rows from `a` on, of a prompt of `c` tokens, and writes the entries from `d` on.
 //!
-//! The answer to 0, 1, 2 and 17 is what is known of the slot. To 3 it is the near, the strict and the best plan, and to 4
+//! The answer to 0, 1, 2 and 16 is what is known of the slot. To 3 it is a plan, and to 4
 //! the first chunk. A plan has a 1 before it, and a missing one is only zeros. There is no answer to 5. To 6 it is the
 //! checkpoint, the first row that later layers run again, and the first chunk. To 7 it is two numbers of eight
 //! bytes, and to 8 a list, with its length in eight bytes. To 12 it is 0, 1 to go on or 2 to wait, then the donor
 //! in eight bytes and the plan. To 13 it is 0 to go on, 1 for a reset slot and 2 to stop, and to 15 whether to choose again, and the rows
-//! that are left. There is no answer to 9, 10, 11, 14 and 16. If a precondition doesn't hold, the answer is a 9.
+//! that are left. There is no answer to 9, 10, 11 and 14. If a precondition doesn't hold, the answer is a 9.
 
 #![targets("x86_64-linux")]
 
@@ -41,7 +39,7 @@ use resume::checkpoint::go_on;
 use resume::donor::{choose, must_choose, rows_left, Choice, Donor, Entries, Hold, Parked, Seen};
 use resume::layer20::{boundaries, boundary_cost, latest, prefill_cost, Boundary};
 use resume::vote::{after_first, after_second, First, Second};
-use resume::{plan, plan_near, plan_strict, Case, Engine, Piece, Plan, Proven};
+use resume::{known_after, known_of_first, plan, Case, Engine, Piece, Plan};
 use std::io;
 use std::vec::Vec;
 
@@ -52,7 +50,7 @@ fn main() -> u8 {
     };
     let mut output = Vec::new();
     let mut engine = Engine { chunk: 0, parallel_rows: 0, paired_rows: 0, wide_rows: 0 };
-    let mut proven = Proven::new();
+    let mut known = 0;
     let mut kept: Vec<Boundary> = Vec::new();
     let mut prompt: Vec<u32> = Vec::new();
     let mut donors: Vec<Donor> = Vec::new();
@@ -68,25 +66,21 @@ fn main() -> u8 {
         rest = later;
         if kind == 0 {
             engine = Engine { chunk: a, parallel_rows: b, paired_rows: c, wide_rows: d };
-            proven = Proven::new();
+            known = 0;
             kept = Vec::new();
-            put_proven(&mut output, &proven);
+            put(&mut output, known);
         } else if engine.chunk == 0 || engine.chunk >= 2147483648 {
             put(&mut output, 9);
         } else if kind == 1 {
-            proven.go_on_after(&engine, a);
-            put_proven(&mut output, &proven);
+            known = known_of_first(a, known);
+            put(&mut output, known);
         } else if kind == 2 && b > 0 && a < 2147483648 && b < 2147483648 {
-            proven.add(&engine, &Piece { start: a, rows: b, from: a, prompt: c, small_as_full: d == 1 });
-            put_proven(&mut output, &proven);
+            known = known_after(&engine, known, &Piece { start: a, rows: b, from: a, prompt: c, small_as_full: d == 1 });
+            put(&mut output, known);
         } else if kind == 3 && a < 2147483648 {
-            let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
-            let case = Case { prompt: a, shared: b, held: c, proven: known };
-            put_plan(&mut output, plan_near(&engine, &case));
-            put_plan(&mut output, plan_strict(&engine, &case));
-            put_plan(&mut output, plan(&engine, &case));
+            put_plan(&mut output, plan(&engine, &Case { prompt: a, shared: b, held: c, same_class: known }));
         } else if kind == 4 && a < 2147483648 && 0 < b && b < a {
-            match go_on(&engine, a, b, proven.same_class) {
+            match go_on(&engine, a, b, known) {
                 Some(it) => {
                     put(&mut output, 1);
                     put(&mut output, it.first);
@@ -101,7 +95,7 @@ fn main() -> u8 {
         } else if kind == 5 {
             kept.push(Boundary { at: a, kept_from: b });
         } else if kind == 6 && a < 2147483648 {
-            match latest(&engine, a, b, proven.same_class, kept.as_slice()) {
+            match latest(&engine, a, b, known, kept.as_slice()) {
                 Some(it) => {
                     put(&mut output, 1);
                     put(&mut output, it.at);
@@ -134,9 +128,8 @@ fn main() -> u8 {
         } else if kind == 10 {
             far = (a, b, c, if d % 2 == 1 { Entries::Taken(d / 2) } else { Entries::Ready(d / 2) });
         } else if kind == 11 {
-            let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
             let (most, done, next, entries) = far;
-            donors.push(Donor { tokens: tokens(a, b, c), most, done, next, next_as_full: d == 1, entries, proven: known });
+            donors.push(Donor { tokens: tokens(a, b, c), most, done, next, next_as_full: d == 1, entries, same_class: known });
         } else if kind == 12 && a < 2147483648 && are_short(&prompt, &donors) {
             match choose(&engine, prompt.as_slice(), &Parked { tokens: a, start: b }, donors.as_slice()) {
                 Choice::Neither => {
@@ -171,11 +164,9 @@ fn main() -> u8 {
             let seen = Seen { donor: a as u64, done: b, is_over: c % 2 == 1, is_inside: c / 2 % 2 == 1 };
             put(&mut output, must_choose(&hold, if c < 4 { Some(seen) } else { None }) as u32);
             put(&mut output, rows_left(&hold, b));
-        } else if kind == 16 && a < 2147483648 {
-            proven = proven.reuse(&engine, &Plan { start: a, kept: b, first: c, again: d == 1 });
-        } else if kind == 17 && b > 0 && a < 2147483648 && b < 2147483648 {
-            proven.add(&engine, &Piece { start: a, rows: b, from: d, prompt: c, small_as_full: false });
-            put_proven(&mut output, &proven);
+        } else if kind == 16 && b > 0 && a < 2147483648 && b < 2147483648 {
+            known = known_after(&engine, known, &Piece { start: a, rows: b, from: d, prompt: c, small_as_full: false });
+            put(&mut output, known);
         } else {
             put(&mut output, 9);
         }
@@ -214,22 +205,15 @@ fn heard(word: u32) -> Option<bool> {
     if word == 0 { None } else { Some(word == 2) }
 }
 
-fn put_proven(output: &mut Vec<u8>, proven: &Proven) {
-    put(output, proven.same_chunks);
-    put(output, proven.same_class);
-    put(output, proven.frozen as u32);
-}
-
 fn put_plan(output: &mut Vec<u8>, plan: Option<Plan>) {
     let (found, plan) = match plan {
         Some(plan) => (1, plan),
-        None => (0, Plan { start: 0, kept: 0, first: 0, again: false }),
+        None => (0, Plan { start: 0, kept: 0, first: 0 }),
     };
     put(output, found);
     put(output, plan.start);
     put(output, plan.kept);
     put(output, plan.first);
-    put(output, plan.again as u32);
 }
 
 fn put(output: &mut Vec<u8>, value: u32) {

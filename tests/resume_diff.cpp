@@ -50,7 +50,14 @@ int main(int argc, char** argv) {
         refused.push_back(why);
         asked.push_back(ops.size() - 1);
     };
-    long plans[3] = {}, allowed = 0, small = 0, large_two = 0, restarts = 0, listed = 0, chosen[3] = {}, taken = 0, strict_children = 0;
+    long plans = 0, allowed = 0, small = 0, large_two = 0, restarts = 0, listed = 0, chosen[3] = {}, taken = 0;
+    auto put_plan = [&](const pr::Plan& p) {
+        plans += p.found;
+        put(p.found);
+        put(p.found ? uint32_t(p.replay_start) : 0);
+        put(p.found ? uint32_t(p.keep_len) : 0);
+        put(p.found ? uint32_t(p.first_chunk) : 0);
+    };
     auto put_wide = [&](int64_t v) {
         put(uint32_t(uint64_t(v)));
         put(uint32_t(uint64_t(v) >> 32));
@@ -65,11 +72,7 @@ int main(int argc, char** argv) {
         th.kernel_min_m = below(3) ? 1025 : 1025 + below(6000);
         ops.push_back({0, uint32_t(chunk), uint32_t(th.sp_min_m), uint32_t(th.pp_min_m), uint32_t(th.kernel_min_m)});
         pr::Provenance known;
-        auto put_known = [&] {
-            put(uint32_t(known.strict_end));
-            put(uint32_t(known.relaxed_end));
-            put(known.strict_frozen);
-        };
+        auto put_known = [&] { put(uint32_t(known.relaxed_end)); };
         put_known();
 
         // A prompt in chunks, often as the engine runs it, and sometimes a later one from a checkpoint.
@@ -101,16 +104,7 @@ int main(int argc, char** argv) {
             in.prov = known;
             in.disp = th;
             ops.push_back({3, uint32_t(in.prompt_len), uint32_t(in.lcp), uint32_t(in.donor_len), 0});
-            const pr::Plan answers[3] = {pr::plan_cone(in), pr::plan_strict(in), pr::plan_best(pr::kLevelCone, in)};
-            for (int i = 0; i < 3; ++i) {
-                const pr::Plan& p = answers[i];
-                plans[i] += p.found;
-                put(p.found);
-                put(p.found ? uint32_t(p.replay_start) : 0);
-                put(p.found ? uint32_t(p.keep_len) : 0);
-                put(p.found ? uint32_t(p.first_chunk) : 0);
-                put(p.found && p.level == pr::kLevelStrict);
-            }
+            put_plan(pr::plan_best(pr::kLevelCone, in));
         }
         for (int n = 0; n < 6; ++n) {
             const int32_t hit = below(3) ? place(held, below(2) ? chunk : 128) : held;
@@ -203,9 +197,7 @@ int main(int argc, char** argv) {
                 if (plan.found) {
                     // As resume_child_from_parked_lockstep_locked in src/engine/10_step_common.cuh does it.
                     const int32_t start = plan.replay_start, end = start + plan.first_chunk;
-                    const bool again = plan.level == pr::kLevelStrict;
-                    strict_children += again;
-                    if (again) {
+                    if (plan.level == pr::kLevelStrict) {
                         known.strict_end = end;
                         known.strict_chunk = chunk;
                         known.strict_frozen = false;
@@ -214,7 +206,8 @@ int main(int argc, char** argv) {
                         known.strict_frozen = true;
                     }
                     known.relaxed_end = std::min(known.relaxed_end, plan.keep_len);
-                    ops.push_back({16, uint32_t(start), uint32_t(plan.keep_len), uint32_t(plan.first_chunk), again});
+                    ops.push_back({1, uint32_t(plan.keep_len), 0, 0, 0});
+                    put_known();
                     d.redirect_armed = below(2);
                     if (d.redirect_armed) {
                         d.first_chunk = plan.first_chunk;
@@ -223,7 +216,7 @@ int main(int argc, char** argv) {
                         taken++;
                     } else {
                         known.observe_prefill_chunk(start, plan.first_chunk, d.prompt_len, chunk, th, false);
-                        ops.push_back({17, uint32_t(start), uint32_t(plan.first_chunk), uint32_t(d.prompt_len),
+                        ops.push_back({16, uint32_t(start), uint32_t(plan.first_chunk), uint32_t(d.prompt_len),
                                        uint32_t(plan.keep_len)});
                         put_known();
                         held = end;
@@ -273,11 +266,7 @@ int main(int argc, char** argv) {
                 chosen[int(choice.action)]++;
                 put(uint32_t(choice.action));
                 put_wide(choice.plan.found ? choice.slot_id : 0);
-                put(choice.plan.found);
-                put(choice.plan.found ? uint32_t(choice.plan.replay_start) : 0);
-                put(choice.plan.found ? uint32_t(choice.plan.keep_len) : 0);
-                put(choice.plan.found ? uint32_t(choice.plan.first_chunk) : 0);
-                put(choice.plan.found && choice.plan.level == pr::kLevelStrict);
+                put_plan(choice.plan);
             }
             const uint32_t heard[2] = {uint32_t(below(3)), uint32_t(below(3))};
             int vote = 0;
@@ -347,12 +336,11 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    std::printf("%zu questions agree. Plans: %ld near, %ld strict, %ld best. Checkpoints: %ld allowed, %ld of them with at "
+    std::printf("%zu questions agree. %ld plans. Checkpoints: %ld allowed, %ld of them with at "
                 "most 1024 rows. Of three or more chunks, %ld that only `resume` allows, %ld that both refuse, and %ld of "
                 "%ld with another first chunk. Layer 20: %ld restarts and %ld boundaries. Of the donors that run, %ld are used "
-                "at once, %ld later, and %ld times none. %ld of them had only another slot's entries, "
-                "and %ld began with a chunk that it ran too\n",
-                ops.size(), plans[0], plans[1], plans[2], allowed, small, more, neither, other_first, large_two,
-                restarts, listed, chosen[1], chosen[2], chosen[0], taken, strict_children);
+                "at once, %ld later, and %ld times none. %ld of them had only another slot's entries\n",
+                ops.size(), plans, allowed, small, more, neither, other_first, large_two,
+                restarts, listed, chosen[1], chosen[2], chosen[0], taken);
     return 0;
 }

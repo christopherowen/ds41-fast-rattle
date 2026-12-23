@@ -44,7 +44,7 @@ abbrev pub Alike : Engine → (one other : Piece) → Type 0
 Alike engine one other =
     ((one.start ≡ other.start) × (one.rows ≡ other.rows)) ⊎ (Full engine one × Full engine other)
 
--- What a continuation is for. `Proven` says that a chunk with a full one's kernels wrote each entry before `hit`.
+-- What a continuation is for. `same_class` says that a chunk with a full one's kernels wrote each entry before `hit`.
 abbrev pub all_alike : Engine → (prompt hit : ℕ) → Continuation → Type 0
 all_alike engine prompt hit it =
     ((row : ℕ) → row < hit → Full engine (cold engine prompt row))

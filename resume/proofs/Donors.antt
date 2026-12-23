@@ -8,7 +8,7 @@ from Rattle.resume.specs use Knows, Reuses
 from Rattle.resume.specs.Donor use
     Adds, Each, OfferIs, OffersLater, OffersNow, Ran, Safe, SafeChoice, SafeLater, best_from, better, common, next_as_full, next_rows, shares
 from Rattle.resume.types use
-    Engine, Later, Neither, Now, Piece, Plan, Proven, donor-Choice as Choice, donor-Donor as Donor, donor-Offer as Offer,
+    Engine, Later, Neither, Now, Piece, Plan, donor-Choice as Choice, donor-Donor as Donor, donor-Offer as Offer,
     donor-Parked as Parked
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, length, ltb, take, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
