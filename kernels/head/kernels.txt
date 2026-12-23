@@ -54,3 +54,5 @@ src/runtime/16c_dspark_head_g16.cuh g16d_scan_wide_kernel todo off DS41_DSPARK_H
 src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel todo off DS41_DSPARK_HEAD_G16
 src/runtime/16c_dspark_head_g16.cuh g16d_refine_gemv_kernel todo off DS41_DSPARK_HEAD_G16
 src/runtime/16c_dspark_head_g16.cuh g16d_refine_tc_kernel todo off DS41_DSPARK_HEAD_G16
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_mma_kernel todo 367 lines, 4 variants in the PTX
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_ref_bf16_tc_kernel todo 111 lines, 3 variants in the PTX
