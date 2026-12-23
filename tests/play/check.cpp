@@ -42,7 +42,7 @@ public:
         const u32 memory = rng_.within(slabs_ / 5, slabs_) + 1;
         words_ = rng_.within(2, 30);
         const u32 few = rng_.within(3, 40);
-        ring_.load(8192, slab_ * slabs_, slab_, text("toy %u %u %u", words_, few, memory));
+        ring_.load(Ring::loads(8192, slab_ * slabs_, slab_, text("toy %u %u %u", words_, few, memory)));
         few_ = few;
         obey(message(kWarm, {}));
         texts_.resize(rng_.within(2, 9));

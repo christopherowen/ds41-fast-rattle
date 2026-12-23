@@ -26,13 +26,19 @@ struct Rng {
 struct Ring {
     std::vector<Mover> ranks;
     explicit Ring(Breaker *breaker) { for (int rank = 0; rank < kRanks; ++rank) ranks.emplace_back(breaker); }
-    void load(u32 most, u32 pages, u32 slab, const std::string &pack) {
+    // The first order of each rank.
+    static std::vector<List> loads(u32 most, u32 pages, u32 slab, const std::string &pack) {
+        std::vector<List> all;
         for (u32 rank = 0; rank < kRanks; ++rank) {
             List words{rank, most, pages, slab, 1, (u32)pack.size()};
             words.resize(words.size() + (pack.size() + 3) / 4);
             memcpy(&words[6], pack.data(), pack.size());
-            ranks[rank].obey(message(kLoad, words));
+            all.push_back(message(kLoad, words));
         }
+        return all;
+    }
+    void load(const std::vector<List> &orders) {
+        for (u32 rank = 0; rank < kRanks; ++rank) ranks[rank].obey(orders[rank]);
     }
     // Rank 0's answer.
     List obey(const List &order) {

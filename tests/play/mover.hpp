@@ -374,8 +374,12 @@ private:
         need(rank_ < kRanks && checks <= 1, "a rank or a switch that isn't one");
         need(most_ == 8192 || most_ == 16384, "a pass has up to 8,192 or 16,384 rows");
         PLAY_NEED(slab_ > 0 && count_ > 0 && count_ % slab_ == 0, "%u pages, and %u in a slab", count_, slab_);
-        need(sscanf(pack.c_str(), "toy %u %u %u", &words_, &few_, &memory_) >= 1 && words_ > 0,
-            "no such model: " + pack);
+        // How many tokens there are, how many rows a chunk may have that can't stop, how many slabs have
+        // memory, and how often a row has no numbers.
+        unsigned long long chance = this->chance;
+        need(sscanf(pack.c_str(), "toy %u %u %u %u %llu", &words_, &few_, &memory_, &bad_once, &chance) >= 1
+            && words_ > 0, "no such model: " + pack);
+        this->chance = chance;
         pages_.resize(count_);
         loaded_ = true;
     }

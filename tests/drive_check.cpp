@@ -18,10 +18,13 @@
 // In some schedules a row has numbers that aren't any now and then. No token comes from it, or from what depends on it.
 // The request has to end with an error if it needs such a token, and not otherwise.
 //
+// With the path of `play/process.cpp`'s program in MOVER, four processes get the same orders through pipes, and have to
+// answer the same.
+//
 // The last argument but one breaks a single thing in each schedule, to see whether this notices. Each schedule runs
 // twice for it. The first run counts how often there was something to break, and the second one breaks one of these.
 
-#include "play/ring.hpp"
+#include "play/apart.hpp"
 
 #include <cinttypes>
 #include <cstdlib>
@@ -201,7 +204,15 @@ public:
             "in %u; %u parked of a conversation, %u MiB\n", s.slots, s.pages, s.longest, s.shortest_first, s.max_turns,
                 s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib);
-        ring_.load(s.most, s.all, s.slab, text("toy %u %u", s.words, s.few));
+        const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64, s.words,
+            s.few, ~0u, s.bad_once, seed_));
+        ring_.load(loads);
+        // The same movers once more, as processes that get their orders through pipes.
+        const char *mover = getenv("MOVER");
+        if (mover && breaker_->kind.empty()) {
+            apart_ = std::make_unique<Apart>(mover, text("/tmp/ring-%d-%" PRIu64, (int)getpid(), seed_));
+            apart_->load(loads);
+        }
         Mover &first = ring_.ranks[0];
         first.watch = [this](const Seen &seen) { look(seen); };
         first.told = [this](u32 which, u32 after, u64 sum, bool bad) { hear(which, after, sum, bad); };
@@ -214,11 +225,10 @@ public:
             for (u32 from : {s.parallel, s.paired, s.wide}) alike &= (rows >= from) == (s.chunk >= from);
             return alike;
         };
-        for (Mover &rank : ring_.ranks) { rank.bad_once = s.bad_once; rank.chance = seed_; }
         engine_.send({s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace,
                       s.chunk, s.parallel, s.paired, s.wide, s.most, s.all, s.slab, s.slabs, s.line, s.mib});
-        fail_unless(ring_.obey(engine_.receive())[0] == kDone, "no memory");
+        fail_unless(movers(engine_.receive())[0] == kDone, "no memory");
         const u32 bases = rng_.within(1, 4);
         for (u32 at = 0; at < bases; ++at) bases_.push_back(some_tokens(s.longest));
         hurry_ = rng_.within(1, 12);
@@ -270,6 +280,7 @@ private:
     Program engine_;
     Breaker *breaker_;
     Ring ring_;
+    std::unique_ptr<Apart> apart_;
     Counts &counts_;
     std::vector<List> bases_;
     std::vector<Request> all_;
@@ -415,6 +426,12 @@ private:
         return heard;
     }
 
+    List movers(const List &order) {
+        const List answer = ring_.obey(order);
+        if (apart_) fail_unless(apart_->obey(order) == answer, "the processes answer something else");
+        return answer;
+    }
+
     void begin_slot(u32 slot) {
         begun_[slot] = orders_;
         parked_[slot] = 0;
@@ -484,7 +501,7 @@ private:
         if (order[0] == kRestore && kept_by_.count(order[4])) restored_[order[2]] = kept_by_[order[4]];
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) restored_.erase(order[at]);
         if (order[0] == kChoose && kept_by_.count(order[3])) take_from(order[5], kept_by_[order[3]], orders_);
-        const List answer = ring_.obey(order);
+        const List answer = movers(order);
         if (loud && answer[0] == kTokens && answer[2] > 0) {
             printf("   tokens");
             for (size_t at = 3; at < answer.size(); ++at) printf(" %d", (int)answer[at]);

@@ -1,0 +1,152 @@
+// The stand-in for a mover as a process of its own, for whoever starts the real program without a GPU.
+//
+//     g++ -std=c++17 -O2 tests/play/process.cpp -o mover
+//     ./mover RING
+//
+// As `mover/README.md` says, orders come in through the standard input and answers go out through the standard output.
+// RING is the path of a socket that the four ranks of one engine have in common. It takes the place of the network: what
+// has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is a text and
+// no directory: `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`.
+
+#include "mover.hpp"
+
+#include <cerrno>
+#include <csignal>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+using namespace play;
+
+namespace {
+
+// Another rank is gone, or says nothing for so long.
+constexpr int kDeadline = 60000;
+
+// All of it, or nothing if the other side has gone away before the first byte.
+bool take(int from, void *data, size_t size, bool may_end) {
+    char *to = (char *)data;
+    for (size_t at = 0; at < size;) {
+        const ssize_t count = read(from, to + at, size - at);
+        if (count < 0 && errno == EINTR) continue;
+        if (count == 0 && at == 0 && may_end) return false;
+        need(count > 0, "the other side has gone away in the middle of a message");
+        at += count;
+    }
+    return true;
+}
+void give(int to, const void *data, size_t size) {
+    const char *from = (const char *)data;
+    for (size_t at = 0; at < size;) {
+        const ssize_t count = write(to, from + at, size - at);
+        if (count < 0 && errno == EINTR) continue;
+        need(count > 0, "the other side has gone away");
+        at += count;
+    }
+}
+void wait_for(int one) {
+    pollfd all{one, POLLIN, 0};
+    need(poll(&all, 1, kDeadline) > 0, "another rank says nothing");
+}
+
+class Ring {
+public:
+    explicit Ring(const char *path) : path_(path) {}
+
+    void join(u32 rank) {
+        rank_ = rank;
+        sockaddr_un name{};
+        name.sun_family = AF_UNIX;
+        need(path_.size() < sizeof name.sun_path, "the path of the ring is too long");
+        memcpy(name.sun_path, path_.c_str(), path_.size());
+        if (rank == 0) {
+            const int door = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            need(door >= 0 && bind(door, (sockaddr *)&name, sizeof name) == 0 && listen(door, kRanks) == 0,
+                "no ring at " + path_ + ": " + strerror(errno));
+            for (u32 left = kRanks - 1; left > 0; --left) {
+                wait_for(door);
+                const int one = accept4(door, nullptr, nullptr, SOCK_CLOEXEC);
+                need(one >= 0, "no other rank");
+                u32 other;
+                wait_for(one);
+                take(one, &other, 4, false);
+                need(0 < other && other < kRanks && others_[other] < 0, "two movers have one rank");
+                others_[other] = one;
+            }
+            close(door);
+            unlink(path_.c_str());
+            return;
+        }
+        // Rank 0 may still be on its way.
+        for (int tries = 0;; ++tries) {
+            const int one = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (one >= 0 && connect(one, (sockaddr *)&name, sizeof name) == 0) { others_[0] = one; break; }
+            close(one);
+            need(tries < kDeadline / 10, "no rank 0 at " + path_);
+            usleep(10000);
+        }
+        give(others_[0], &rank, 4);
+    }
+
+    // What all ranks have, added up. It takes a round for each order that has something to add.
+    std::vector<u64> add(std::vector<u64> mine) {
+        const u64 count = mine.size();
+        std::vector<u64> other(count);
+        for (u32 rank = 0; rank < kRanks; ++rank) {
+            if (others_[rank] < 0) continue;
+            if (rank_ != 0) { give(others_[0], &count, 8); give(others_[0], mine.data(), 8 * count); }
+            u64 found;
+            wait_for(others_[rank]);
+            take(others_[rank], &found, 8, false);
+            need(found == count, "two ranks want other sums");
+            take(others_[rank], other.data(), 8 * count, false);
+            if (rank_ != 0) return other;
+            for (size_t at = 0; at < count; ++at) mine[at] += other[at];
+        }
+        for (u32 rank = 1; rank < kRanks; ++rank) {
+            give(others_[rank], &count, 8);
+            give(others_[rank], mine.data(), 8 * count);
+        }
+        return mine;
+    }
+
+private:
+    std::string path_;
+    u32 rank_ = 0;
+    std::array<int, kRanks> others_{-1, -1, -1, -1};
+};
+
+void answer_with(const List &answer) { give(1, answer.data(), 4 * answer.size()); }
+
+void serve(Mover &mover, Ring &ring) {
+    while (!mover.ended()) {
+        List order(2);
+        if (!take(0, order.data(), 8, true)) return;
+        need(order[1] <= 1u << 24, "an order that is too long");
+        order.resize(2 + (size_t)order[1]);
+        if (order[1] > 0) take(0, &order[2], 4 * (size_t)order[1], false);
+        std::vector<u64> shares = mover.obey(order);
+        if (order[0] == kLoad) ring.join(order[2]);
+        while (!shares.empty()) shares = mover.hear(ring.add(shares));
+        answer_with(mover.answer());
+    }
+}
+
+}  // namespace
+
+int main(int count, char **words) {
+    if (count != 2) { fprintf(stderr, "%s RING\n", words[0]); return 2; }
+    signal(SIGPIPE, SIG_IGN);
+    Mover mover;
+    Ring ring(words[1]);
+    try { serve(mover, ring); } catch (const Refused &refused) {
+        fprintf(stderr, "mover: %s\n", refused.why.c_str());
+        List all{(u32)refused.why.size()};
+        all.resize(1 + (refused.why.size() + 3) / 4);
+        memcpy(&all[1], refused.why.data(), refused.why.size());
+        try { answer_with(message(kFailed, all)); } catch (const Refused &) {}
+        return 1;
+    }
+    return 0;
+}
