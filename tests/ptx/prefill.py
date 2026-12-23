@@ -547,6 +547,44 @@ copied('copied_ahead_128', 'rt_prefill_moe_w1w3_p16a_kernel<128, false>', 128, 8
 copied('copied_ahead_64', 'rt_prefill_moe_w1w3_p16a_kernel<64, false>', 64, 61440, [dict(sizes=(33, 5, 70), width=96)], ahead=True)
 
 
+# ---------------------------------------------------------------- slots.rs
+def to_parts(rng, m, n, first, width, tile):
+    """Picks of experts whose outputs from column `first` on go to a place for each pair."""
+    it = Picks(rng, m, n, 0, None, tile); columns = first + width; b = it.b; del b['ends']
+    it.table('w', [raw(rng, (columns, 288)) for _ in it.kinds], 16); it.scales('s', columns, 576)
+    b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)), parts=junk(rng, (m, 6, width), np.float32)); return it, b
+
+
+def table_of(it, *names): return [Slice(f'{k}_of', 384) for k in names]
+
+
+@test('few_rows_to_parts', cases=[dict(m=60, n=7, width=256, blocks=3), dict(m=20, n=9, first=256, width=512, blocks=2)], seeds=1, flips=12)
+def _(rng, m, n, width, blocks, first=0):
+    it, b = to_parts(rng, m, n, first, width, 32); links = it.links; del b['tile_expert'], b['tile_row']; listed = np.flatnonzero(np.diff(b['starts'][:n + 1].astype(np.int64)) >= 0)[::-1].astype(np.int32); b |= dict(listed=np.append(listed, 99).astype(np.int32), count=i32(len(listed)))
+    return b, Call('rt_ced_w2_sparse_slot_p18b_kernel<576, 2, 2>', blocks, 128, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'listed', 'count', 'w_at', 'ss_at', 'so_at', 'parts', 'next', HIDDEN, first, width]), \
+        Call('few_rows_to_parts', blocks, 128, [Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('active'), Slice('listed'), Slice('count'), *table_of(it, 'w', 'ss', 'so'), *quarters(b, 'parts'), Slice('next', 1), first, width]), (), links
+
+
+@test('many_rows_to_parts', cases=[dict(m=150, n=7, width=256), dict(m=40, n=6, first=256, width=512)], seeds=1, flips=12)
+def _(rng, m, n, width, first=0):
+    it, b = to_parts(rng, m, n, first, width, 128); links = it.links; del b['next']; grid = (width // 256 + 1, it.tiles + 2)
+    return b, Call('rt_ced_w2_dense_slot_p18b_kernel<128, 256>', grid, 512, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert', 'tile_row', 'count', 'w_at', 'ss_at', 'so_at', 'parts', HIDDEN, first, width], 65536), \
+        Call('many_rows_to_parts', grid, 512, [Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), *table_of(it, 'w', 'ss', 'so'), *quarters(b, 'parts'), first, width], 65536), (), links
+
+
+for width_, drop_, cases_ in ((256, True, [dict(m=9, ok=(1, 0, 1)), dict(m=7, shared='band', turn=2), dict(m=5, failed=1, shared='all')]), (512, True, [dict(m=6, shared='all')]), (1024, False, [dict(m=5, shared='all', turn=1)]), (256, False, [dict(m=5)])):
+    @test(f'sum_parts_{width_}' + ('' if drop_ else ', kept'), cases=cases_, seeds=1, flips=12)
+    def _(rng, m, shared=None, turn=-1, ok=(1, 1, 1), failed=0, rank=2, which=4, width=width_, drop=drop_):
+        q = -(-m // 4) + (turn > 0); stride = 2 * width; links = {}; first = 3 * width
+        b = dict(parts=floats(rng, (m, 6, width)), own=junk(rng, (q, stride), np.float32), slab=junk(rng, 3 * 3 * q * stride * 4 + 64, np.uint8)); links['ring'] = {}
+        b['ring'] = ring_state(rank, [('slab', 16 * i + i * 3 * q * stride * 4) for i in range(3)], links['ring'], ok); b['ring'][20] = failed
+        if shared: b['shared'] = floats(rng, (m, width if shared == 'band' else HIDDEN))
+        band = shared == 'band'
+        return b, Call(f'rt_ced_w2_slot6_combine_p18b_kernel<true, {str(drop).lower()}>', m + 1, width // 4, ['parts', 'shared' if shared else None, 'own', m, HIDDEN, first, width, stride, first - width, 'ring', which, q, turn, width if band else 0, first if band else 0]), \
+            Call(f'sum_parts_{width}', m + 1, width // 4, flat([*quarters(b, 'parts'), *(quarters(b, 'shared') if shared else NOTHING), width if band else HIDDEN, 0 if band else first, *quarters(b, 'own'), m, stride, width, u32s(q, 0, 0, 0, turn & 0xFFFFFFFF),
+                Slice('ring', 3, 256), which, Slice('ring', 1, 20), Slice('slab', b['slab'].size // 16), drop])), (), links
+
+
 # ---------------------------------------------------------------- window.rs
 @test('keep_window', cases=[dict(rows=5), dict(rows=140)])
 def _(rng, rows, layer=1, layers=3):

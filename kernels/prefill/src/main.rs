@@ -19,6 +19,7 @@ mod halves;
 mod prim;
 mod router;
 mod routes;
+mod slots;
 mod state;
 mod window;
 
