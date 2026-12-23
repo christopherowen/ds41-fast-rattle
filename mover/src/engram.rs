@@ -257,7 +257,7 @@ impl Engram {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
                 multiply(on, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
-            let program = &kernels.pending.engram;
+            let program = &kernels.attention.add_engram;
             program.add_engram(
                 stream,
                 &*kernels.two([4, own.len()], [256, 1], |shape| program.prepare_add_engram(shape))?,
@@ -292,10 +292,10 @@ impl Engram {
             gather(on, count, rows)?;
         }
         let made = if is_early { &self.early.made } else { &rows.shared };
-        let program = &kernels.pending.engram;
-        program.add_engram_by_products(
+        let program = &kernels.streams.add_engram_rows_by_products;
+        program.add_engram_rows_by_products(
             stream,
-            &*kernels.two([4, count], [256, 1], |shape| program.prepare_add_engram_by_products(shape))?,
+            &*kernels.two([4, count], [256, 1], |shape| program.prepare_add_engram_rows_by_products(shape))?,
             &mut *stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?,
             &*stream.read(made, ..count * MADE * size_of::<u16>())?.of()?,
             &*stream.read(&engram.product, ..)?,
@@ -330,7 +330,7 @@ fn quantize_some(
 ) -> Result<usize> {
     let On { kernels, stream, .. } = on;
     let (rows, numbers) = (chosen.len(), chosen.len() * LOOKED);
-    let program = &kernels.pending.engram;
+    let program = &kernels.streams.gather_coded;
     program.gather_coded(
         stream,
         &*kernels.one(numbers / 512, 128, |shape| program.prepare_gather_coded(shape))?,

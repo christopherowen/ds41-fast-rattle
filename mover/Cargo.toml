@@ -21,11 +21,14 @@ path = "src/main.rs"
 cuda-core = { path = "../kernels/target/cuda-rust/cuda-core" }
 cuda-device = { path = "../kernels/target/cuda-rust/cuda-oxide/crates/cuda-device" }
 cuda-host = { path = "../kernels/target/cuda-rust/cuda-oxide/crates/cuda-host" }
+ds41-attention = { path = "../kernels/attention" }
 ds41-common = { path = "../kernels/common" }
 ds41-core = { path = "../kernels/core" }
 ds41-draft-body = { path = "../kernels/draft_body" }
 ds41-head = { path = "../kernels/head" }
 ds41-moe = { path = "../kernels/moe" }
 ds41-pending = { path = "../kernels/pending" }
+ds41-prefill = { path = "../kernels/prefill" }
 ds41-ring = { path = "../kernels/ring" }
+ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

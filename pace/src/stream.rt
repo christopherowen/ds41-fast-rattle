@@ -1,0 +1,143 @@
+//! The tokens of one request on their way to its client.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.pace.specs use due, dry, give, stream_for };
+
+use crate::rule::{Rule, HIDDEN, LAST, MOST};
+use std::vec::Vec;
+
+/// A token that goes out now.
+#[derive(Clone, Copy)]
+pub struct Sent {
+    pub id: u64,
+    pub token: u32,
+}
+
+/// A request: `Tracked`, `Reserve` and the queue of `Pacer`.
+#[derive(Drop)]
+pub struct Stream {
+    id: u64,
+    /// Whether the client gets the tokens as they come.
+    streams: bool,
+    /// Whether its prompt is long and it has no token yet.
+    long: bool,
+    over: bool,
+    /// The tokens that haven't gone out, the oldest first.
+    held: Vec<u32>,
+    /// When the engine made its last token.
+    last_in: Option<u64>,
+    /// When its last token went out.
+    last_out: Option<u64>,
+    ghost early: { specs.is_early last_in last_out ≡ true },
+}
+
+impl Stream {
+    #[total]
+    pub fn new(id: u64, streams: bool, long: bool) -> Stream
+        ensures { result ≡ stream_for id streams long }
+    {
+        Stream { id, streams, long, over: false, held: Vec::new(), last_in: None, last_out: None }
+    }
+
+    #[total]
+    pub fn id(&self) -> u64
+        ensures { result ≡ self.now.id }
+    {
+        self.id
+    }
+
+    #[total]
+    pub fn is_over(&self) -> bool
+        ensures { result ≡ self.now.over }
+    {
+        self.over
+    }
+
+    /// Whether others hold their tokens back for this one.
+    #[total]
+    pub fn is_awaited(&self) -> bool
+        ensures { result ≡ specs.is_awaited self.now }
+    {
+        self.long && !self.over
+    }
+
+    /// `Ledger::committed`: the engine made these tokens.
+    #[total]
+    pub fn add(&mut self, tokens: &[u32], over: bool, now: u64)
+        requires { now ≤ 2 ^ 62 }
+        ensures { self.new ≡ specs.add now tokens.now over self.old }
+    {
+        self.over = self.over || over;
+        if tokens.len() == 0 {
+            return;
+        }
+        self.held.extend_from_copies(tokens);
+        self.long = false;
+        self.last_in = Some(now);
+    }
+
+    /// Whether the tokens go out one after the other. If no long prompt waits, at the end, or if there are too many,
+    /// all go at once.
+    #[total]
+    fn is_paced(&self, waits: bool) -> bool
+        ensures { result ≡ specs.is_paced waits self.now }
+    {
+        waits && self.streams && !self.over && self.held.len() <= MOST
+    }
+
+    /// When the next token goes out. 0 says that it goes at once.
+    #[total]
+    pub fn due(&self, rule: &Rule, waits: bool) -> Option<u64>
+        ensures { result ≡ due rule.now waits self.now }
+    {
+        if self.held.len() == 0 {
+            return None;
+        }
+        if !self.is_paced(waits) {
+            return Some(0);
+        }
+        match self.last_out {
+            None => Some(0),
+            Some(last) => Some(last + rule.interval(self.held.len() as u64)),
+        }
+    }
+
+    /// `Pacer::release`: gives out what has to go now: one token if they are paced, or else all.
+    #[total]
+    pub fn give(&mut self, rule: &Rule, waits: bool, now: u64, out: &mut Vec<Sent>)
+        requires { now ≤ 2 ^ 62 }
+        ensures then { self.new ≡ (give rule.now waits now self.old).1 }
+        ensures sent { out.new ≡ out.old ++ (give rule.now waits now self.old).0 }
+    {
+        let Some(due) = self.due(rule, waits) else { return };
+        if now < due {
+            return;
+        }
+        let paced = self.is_paced(waits);
+        let held = std::mem::replace(&mut self.held, Vec::new());
+        self.last_out = Some(now);
+        let mut rest = held.as_slice();
+        while let [token, after @ ..] = rest {
+            out.push(Sent { id: self.id, token: *token });
+            rest = after;
+            if paced {
+                self.held.extend_from_copies(rest);
+                return;
+            }
+        }
+    }
+
+    /// `Reserve::deadline_us`: when the client would miss its next token, if the engine made nothing more.
+    #[total]
+    pub fn dry(&self, rule: &Rule) -> Option<u64>
+        requires { length self.now.held ≤ 256 }
+        ensures { result ≡ dry rule.now self.now }
+    {
+        if !self.streams {
+            let Some(last) = self.last_in else { return None };
+            return Some(last + HIDDEN);
+        }
+        let Some(last) = self.last_out else { return None };
+        Some(last + rule.covers(self.held.len() as u64) + rule.gap())
+    }
+}

@@ -72,6 +72,7 @@ shared! {
     SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
+    ds41_streams::wire::Waves
     ds41_draft_body::setup::Draft5
 }
 
