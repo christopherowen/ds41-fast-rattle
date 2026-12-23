@@ -118,7 +118,7 @@ enum Spread {
 
 /// For which rows `Attention::found` holds, and where the numbers of these entries are.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Holds {
+pub struct Holds {
     spread: Spread,
     rows: Range<usize>,
     tops: To,
@@ -196,6 +196,16 @@ impl Attention {
             Spread::Fourths => Places::Own { slots: &self.dealt.slots, positions: &self.dealt.positions },
             _ => Places::Pass(pass),
         }
+    }
+
+    /// Which rows have their entries in `found`, for a pass that goes on after others have used it. It has to keep
+    /// what is in the buffers itself.
+    pub fn take_holds(&mut self) -> Option<Holds> {
+        self.holds.take()
+    }
+
+    pub fn put_holds(&mut self, holds: Option<Holds>) {
+        self.holds = holds;
     }
 
     /// Chooses up to 512 entries for each of some rows, and leaves their numbers at `Choosing::tops`.
