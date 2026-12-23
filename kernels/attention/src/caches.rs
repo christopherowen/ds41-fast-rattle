@@ -11,7 +11,7 @@ use crate::{cast, place};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{Quad, put, take};
+use ds41_common::{Quad, difference, put, take};
 
 /// A head's dimensions, and those of an index key.
 const DIM: usize = 512;
@@ -470,11 +470,11 @@ mod write_entries {
             unsafe {
                 let at = DIM - 64 + 2 * thread;
                 let (a, b) = (ENTRY_ROW[at], ENTRY_ROW[at + 1]);
-                ENTRY_ROW[at] = convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine));
+                ENTRY_ROW[at] = convert::bf16_to_f32(convert::f32_to_bf16_rne(difference!(a, cosine, b, sine)));
                 ENTRY_ROW[at + 1] = convert::bf16_to_f32(convert::f32_to_bf16_rne(b.mul_add(cosine, a * sine)));
                 let at = KEY - 64 + 2 * thread;
                 let (a, b) = (KEY_ROW[at], KEY_ROW[at + 1]);
-                KEY_ROW[at] = convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine));
+                KEY_ROW[at] = convert::bf16_to_f32(convert::f32_to_bf16_rne(difference!(a, cosine, b, sine)));
                 KEY_ROW[at + 1] = convert::bf16_to_f32(convert::f32_to_bf16_rne(a.mul_add(sine, b * cosine)));
             }
         }

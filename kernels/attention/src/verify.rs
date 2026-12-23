@@ -354,7 +354,7 @@ fn merge_ranks(shares: &[Share], at: usize, stride: usize, ranks: usize, by: f64
         }
         rank += 1;
     }
-    (log_z, if finite(logit) && finite(log_z) { product(logit, by) - log_z } else { f64::NEG_INFINITY })
+    (log_z, if finite(logit) && finite(log_z) { logit.mul_add(by, -log_z) } else { f64::NEG_INFINITY })
 }
 
 /// Whether a token's score beats the best one. The least token wins between equals.
@@ -601,7 +601,7 @@ mod sum_part {
         if has_most {
             each_logit!(logits, row, from, end, thread, |logit| {
                 if finite_f32(logit) {
-                    let below = product(logit as f64, by) - most;
+                    let below = (logit as f64).mul_add(by, -most);
                     if below > VANISHES {
                         sum += below.exp();
                     }
@@ -775,10 +775,10 @@ mod draw_part {
                     continue;
                 }
                 let draft_logit = draft[draft_start + at];
-                let log_p = product(logit as f64, by) - log_z;
+                let log_p = (logit as f64).mul_add(by, -log_z);
                 let a = log_weight + log_p;
                 let log_q = if finite_f32(draft_logit) {
-                    product(draft_logit as f64, draft_by) - draft_log_z
+                    (draft_logit as f64).mul_add(draft_by, -draft_log_z)
                 } else {
                     f64::NEG_INFINITY
                 };
@@ -1285,7 +1285,7 @@ mod fork_part {
             } else {
                 let logit = draft[draft_start + index];
                 let mut b =
-                    if finite_f32(logit) { product(logit as f64, draft_by) - draft_log_z } else { f64::NEG_INFINITY };
+                    if finite_f32(logit) { (logit as f64).mul_add(draft_by, -draft_log_z) } else { f64::NEG_INFINITY };
                 if mixes {
                     b = mixed(b, log_less, log_share, id == token);
                 }
@@ -1554,7 +1554,7 @@ fn resolve<'a>(
         mass_inside = 0.0;
         let mut at = 0;
         while at < inside {
-            let rest = product(left[at], by) - chances[at];
+            let rest = left[at].mul_add(by, -chances[at]);
             left[at] = if rest > 0.0 { rest } else { 0.0 };
             mass_inside += left[at];
             at += 1;

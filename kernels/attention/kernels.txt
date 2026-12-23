@@ -58,7 +58,7 @@ src/runtime/09_engram_csa2_kv.cuh rt_rebase_batch_win_prev_kernel ported caches:
 src/runtime/09_engram_csa2_kv.cuh rt_repack_index_prefix_kernel ported caches::repack_keys
 src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_q4_tc_kernel ported wide_keys::search_wide_4 off DS41_LONGCTX_OPT
 src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_split_merge_kernel ported wide_keys::join_wide off DS41_LONGCTX_OPT
-src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_tc_kernel ported wide_keys::search_wide off DS41_LONGCTX_OPT
+src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_tc_kernel ported wide_keys::search_wide (by default only for long prompts of several slots together)
 src/runtime/11_csa2_flash_attn.cuh rt_csa2_flash_split_merge_kernel ported flash_tiles::join_tiles off DS41_BATCH_INVARIANT_EXACT and DS41_LONGCTX_OPT
 src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_cqsp_v2_kernel ported flash::attend_16 off DS41_PREFILL_ATTN_OPT
 src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_kernel ported flash_tiles::attend_alone (where a rank's heads aren't a multiple of 16)

@@ -8,7 +8,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{Quad, put, take};
+use ds41_common::{Quad, difference, put, take};
 
 /// The rank of the queries' first matrix.
 const RANK: usize = 1280;
@@ -195,7 +195,7 @@ mod norm_window {
             let d = DIM - 64 + 2 * thread;
             unsafe {
                 let (a, b) = (convert::bf16_to_f32(ROW[d]), convert::bf16_to_f32(ROW[d + 1]));
-                ROW[d] = convert::f32_to_bf16_rne(a * cosine - b * sine);
+                ROW[d] = convert::f32_to_bf16_rne(difference!(a, cosine, b, sine));
                 ROW[d + 1] = convert::f32_to_bf16_rne(a.mul_add(sine, b * cosine));
             }
         }
