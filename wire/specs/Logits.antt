@@ -1,0 +1,75 @@
+-- The words of what rank 0 asks about the logits.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.wire.specs use has
+from Rattle.wire.specs.Parts use read_sample, read_wides, sample_words, wides_words
+from Rattle.wire.types use
+    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Scored as Scored
+from RattleGenerated.Prelude use cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub drafted_fits : Drafted → Bool
+drafted_fits drafted =
+    ltb 0 (length drafted.rows) && leb (length drafted.rows) 64
+      && eqb (length drafted.tokens) (length drafted.rows) && eqb (length drafted.temperatures) (length drafted.rows)
+
+abbrev pub drafted_words : Drafted → List ℕ
+drafted_words drafted = drafted.rows ++ (drafted.tokens ++ wides_words drafted.temperatures)
+
+abbrev pub read_drafted : (count : ℕ) → List ℕ → Drafted
+read_drafted all words =
+    let count = min all 64 in
+    record {
+      rows = take count words;
+      tokens = take count (drop count words);
+      temperatures = read_wides count (drop count (drop count words));
+    }
+
+abbrev pub gathered_fits : Gathered → Bool
+gathered_fits gathered =
+    ltb 0 (length gathered.drafted) && leb (length gathered.drafted) 256
+      && eqb (length gathered.checked) (length gathered.drafted)
+      && eqb (length gathered.tokens) (length gathered.drafted)
+
+abbrev pub gathered_words : Gathered → List ℕ
+gathered_words gathered = gathered.drafted ++ (gathered.checked ++ gathered.tokens)
+
+abbrev pub read_gathered : (count : ℕ) → List ℕ → Gathered
+read_gathered count words = record {
+  drafted = take count words;
+  checked = take count (drop count words);
+  tokens = take count (drop count (drop count words));
+}
+
+abbrev pub continuation_fits : Continuation → Bool
+continuation_fits it =
+    ltb it.base 2147483648 && ltb it.token 2147483648 && ltb it.depth 2147483648 && ltb 0 it.count && leb it.count 2
+
+abbrev pub continuation_words : Continuation → List ℕ
+continuation_words it = sample_words it.sample ++ [ it.base, it.token, it.depth, it.count ]
+
+abbrev pub read_continuation : List ℕ → Continuation
+read_continuation words = record {
+  sample = read_sample words;
+  base = get_or words 6 0;
+  token = get_or words 7 0;
+  depth = get_or words 8 0;
+  count = get_or words 9 0;
+}
+
+abbrev pub scored_fits : Scored → Bool
+scored_fits scored = ltb scored.slot 64 && ltb 0 (length scored.targets) && leb (length scored.targets) 16384
+
+abbrev pub scored_flags : Scored → ℕ
+scored_flags scored = cond scored.samples_last 1 0 + cond scored.scores_last 2 0
+
+abbrev pub read_scored : (count flags slot : ℕ) → List ℕ → Scored
+read_scored count flags slot words = record {
+  slot = slot;
+  samples_last = has 1 flags;
+  scores_last = has 2 flags;
+  targets = take count words;
+}

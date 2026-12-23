@@ -1,0 +1,59 @@
+-- What rank 0 asks about the logits is the same again after it is written and read.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.wire.crate.proofs.Parts use cut, whole, wides_again
+from Rattle.wire.specs use has
+from Rattle.wire.specs.Logits use
+    continuation_words, drafted_fits, drafted_words, gathered_fits, gathered_words, read_continuation, read_drafted,
+    read_gathered, read_scored, scored_flags
+from Rattle.wire.specs.Parts use read_wides, wides_words
+from Rattle.wire.types use
+    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Scored as Scored
+from RattleGenerated.Prelude use min
+from native.List use length
+from std.Bool use false, true
+from std.List use List, append_assoc, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌
+
+pub drafted_again : (drafted : Drafted) (rest : List ℕ)
+    → drafted_fits drafted ≡ true → read_drafted (length drafted.rows) (drafted_words drafted ++ rest) ≡ drafted
+drafted_again drafted rest fits =
+    let count = length drafted.rows in
+    let few : min count 64 ≡ count = grind only fits in
+    let temperatures : length drafted.temperatures ≡ count = grind only fits in
+    let after_tokens = wides_words drafted.temperatures ++ rest in
+    let after_rows = drafted.tokens ++ after_tokens in
+    let opened : drafted_words drafted ++ rest ≡ drafted.rows ++ after_rows = simp append_assoc in
+    let rows = cut count drafted.rows after_rows refl in
+    let tokens = cut count drafted.tokens after_tokens (grind only fits) in
+    let wides : read_wides count after_tokens ≡ drafted.temperatures =
+      rw (← temperatures) (wides_again drafted.temperatures rest) in
+    grind only (few, opened, rows, tokens, wides)
+
+pub gathered_again : (gathered : Gathered) (rest : List ℕ)
+    → gathered_fits gathered ≡ true
+    → read_gathered (length gathered.drafted) (gathered_words gathered ++ rest) ≡ gathered
+gathered_again gathered rest fits =
+    let count = length gathered.drafted in
+    let after_checked = gathered.tokens ++ rest in
+    let after_drafted = gathered.checked ++ after_checked in
+    let opened : gathered_words gathered ++ rest ≡ gathered.drafted ++ after_drafted = simp append_assoc in
+    let drafted = cut count gathered.drafted after_drafted refl in
+    let checked = cut count gathered.checked after_checked (grind only fits) in
+    let tokens = cut count gathered.tokens rest (grind only fits) in
+    grind only (opened, drafted, checked, tokens)
+
+pub continuation_again : (continuation : Continuation) (rest : List ℕ)
+    → read_continuation (continuation_words continuation ++ rest) ≡ continuation
+continuation_again continuation rest = grind (whole continuation.sample.seed)
+
+pub scored_again : (scored : Scored) (rest : List ℕ)
+    → read_scored (length scored.targets) (scored_flags scored) scored.slot (scored.targets ++ rest) ≡ scored
+scored_again record { samples_last = false; scores_last = false; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+scored_again record { samples_last = false; scores_last = true; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+scored_again record { samples_last = true; scores_last = false; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+scored_again record { samples_last = true; scores_last = true; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)

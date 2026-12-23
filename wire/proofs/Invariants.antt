@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.wire.specs use AreWords, are_slots, are_small, bytes, options_words, read_options, starts_with
 from Rattle.wire.specs.Agreement use all_differences, all_faults
 from Rattle.wire.specs.Kept use Good
-from Rattle.wire.specs.Parts use lives_words, read_lives, read_samples, read_wides, samples_words
+from Rattle.wire.specs.Parts use lives_words, read_lives, read_samples, read_wides, samples_words, wides_words
 from Rattle.wire.specs.Trailer use all_fit, items_fit, items_words, read_items
 from native.List use drop, length, take
 from std.List use List, ◌++◌
@@ -90,6 +90,12 @@ abbrev pub parts-read_lives {𝓁} : given.parts-read_lives-given {𝓁, _}
 parts-read_lives = record {
   loop-left = λ now. now.lives ++ read_lives now.left now.rest.now ≡ read_lives now.count now.words.now;
   loop-left-measure = λ now. now.left;
+}
+
+abbrev pub parts-push_wides {𝓁} : given.parts-push_wides-given {𝓁, _}
+parts-push_wides = record {
+  loop-number = λ now.
+      now.words.old ++ wides_words now.number-iterator ≡ now.args.words.old ++ wides_words now.numbers.now;
 }
 
 abbrev pub parts-read_wides {𝓁} : given.parts-read_wides-given {𝓁, _}

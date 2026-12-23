@@ -6,6 +6,7 @@ pub mod Draft
 pub mod Forward
 pub mod Handshake
 pub mod Kept
+pub mod Logits
 pub mod Order
 pub mod Parts
 pub mod Trailer

@@ -6,7 +6,7 @@ from Rattle.wire.specs use are_small, number, options_words, read_options, wide,
 from Rattle.wire.specs.Parts use
     ahead_fits, ahead_words, lives_words, map_fits, map_words, read_ahead, read_lives, read_map, read_samples,
     read_snapshot, read_storage, read_wides, samples_words, snapshot_fits, snapshot_words, storage_fits,
-    storage_words
+    storage_words, wides_words
 from Rattle.wire.types use
     parts-Ahead as Ahead, parts-Live as Live, parts-Map as Map, parts-Sample as Sample, parts-Snapshot as Snapshot,
     parts-Storage as Storage
@@ -48,6 +48,15 @@ options_again (number ∷ numbers) small = grind (options_again numbers, number-
 pub options_long : (numbers : List (Option ℕ)) → length (options_words numbers) ≡ length numbers
 options_long [] = refl
 options_long (_ ∷ numbers) = omega (options_long numbers)
+
+pub wides_again : (numbers : List ℕ) (rest : List ℕ)
+    → read_wides (length numbers) (wides_words numbers ++ rest) ≡ numbers
+wides_again [] _ = refl
+wides_again (number ∷ numbers) rest = grind (wides_again numbers rest, whole number)
+
+pub wides_long : (numbers : List ℕ) → length (wides_words numbers) ≡ 2 * length numbers
+wides_long [] = refl
+wides_long (_ ∷ numbers) = omega (wides_long numbers)
 
 -- ## The others
 

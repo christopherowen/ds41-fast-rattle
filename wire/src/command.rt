@@ -3,21 +3,25 @@
 ghost { from native.List use drop };
 ghost {
     from Rattle.wire.specs.Command use
-        adoption_fits, command_fits, command_words, has_donor, header, read_command, read_sample, resampled_fits,
-        sample_words, truncate_words
+        adoption_fits, command_fits, command_words, has_donor, header, read_command, resampled_fits,
+        truncate_words
 };
 ghost { from Rattle.wire.specs.Trailer use trailer_fits };
 
 use crate::draft::{draft_fits, push_draft, read_draft, Draft};
 use crate::forward::{forward_fits, push_forward, read_forward, Forward};
+use crate::logits::{
+    continuation_fits, drafted_fits, gathered_fits, push_continuation, push_drafted, push_gathered, read_continuation,
+    read_drafted, read_gathered, read_scored, scored_fits, Continuation, Drafted, Gathered, Scored
+};
 use crate::parts::{
-    map_fits, push_map, push_samples, push_snapshot, push_storage, read_map, read_samples, read_snapshot, read_storage,
-    snapshot_fits, storage_fits, Map, Sample, Snapshot, Storage
+    map_fits, push_map, push_sample, push_samples, push_snapshot, push_storage, read_map, read_sample, read_samples,
+    read_snapshot, read_storage, snapshot_fits, storage_fits, Map, Sample, Snapshot, Storage
 };
 use crate::trailer::{
     fork_fits, push_fork, push_items, read_fork, read_items, trailer_fits, Fork, Trailer
 };
-use crate::words::{after, are_slots, at, copy, is_small, number, push_wide, starts_with, wide, word, LIMIT};
+use crate::words::{after, are_slots, at, copy, is_small, number, starts_with, word, LIMIT};
 use std::vec::Vec;
 
 /// `kCtrlMagic`, "DSCM".
@@ -48,7 +52,7 @@ pub struct Donor {
     pub slot: Option<u32>,
 }
 
-/// `StepCmdOp`, without the messages for images, grammars, checks of a block, and logits.
+/// `StepCmdOp`, without the messages for images, grammars and checks of a block.
 #[derive(Drop)]
 pub enum Command {
     Rest,
@@ -73,6 +77,14 @@ pub enum Command {
     Resume { generation: u32, cuts: u32 },
     MapSlabs(Map),
     SampleAll(Resampled),
+    /// How likely the drafter made these tokens.
+    WeighDrafts(Drafted),
+    /// Gathers the likeliest tokens of these rows, for a trace.
+    Gather(Gathered),
+    /// Drafts on from a fork's other token.
+    Continue(Continuation),
+    /// How likely the prompt's own tokens are.
+    Score(Scored),
 }
 
 #[total]
@@ -126,6 +138,10 @@ pub fn command_fits(command: &Command) -> bool
         Command::Resume { generation, cuts } => 0 < *generation && *cuts % 4 == 0 && *cuts < 2_097_152,
         Command::MapSlabs(map) => map_fits(map),
         Command::SampleAll(all) => resampled_fits(all),
+        Command::WeighDrafts(drafted) => drafted_fits(drafted),
+        Command::Gather(gathered) => gathered_fits(gathered),
+        Command::Continue(continuation) => continuation_fits(continuation),
+        Command::Score(scored) => scored_fits(scored),
     }
 }
 
@@ -212,6 +228,28 @@ fn command_words(command: &Command) -> Vec<u32>
             push_samples(&mut words, all.samples.as_slice());
             words
         }
+        Command::WeighDrafts(drafted) => {
+            let mut words = header(15, drafted.rows.len() as u32, 0, 0);
+            push_drafted(&mut words, drafted);
+            words
+        }
+        Command::Gather(gathered) => {
+            let mut words = header(16, gathered.drafted.len() as u32, 0, 0);
+            push_gathered(&mut words, gathered);
+            words
+        }
+        Command::Continue(continuation) => {
+            let mut words = header(17, continuation.count, continuation.depth, 0);
+            push_continuation(&mut words, continuation);
+            words
+        }
+        Command::Score(scored) => {
+            let last: u32 = if scored.samples_last { 1 } else { 0 };
+            let row: u32 = if scored.scores_last { 2 } else { 0 };
+            let mut words = header(23, scored.targets.len() as u32, last + row, scored.slot);
+            words.extend_from_copies(scored.targets.as_slice());
+            words
+        }
     }
 }
 
@@ -232,21 +270,6 @@ fn truncate_words(trailer: &Trailer) -> Vec<u32>
     };
     push_items(&mut words, trailer.items.as_slice());
     words
-}
-
-#[total]
-fn push_sample(words: &mut Vec<u32>, sample: &Sample)
-    ensures { words.new ≡ words.old ++ sample_words sample.now }
-{
-    push_wide(words, sample.seed);
-    words.extend_from_copies(&[sample.temperature, sample.top_p, sample.top_k, sample.depth]);
-}
-
-#[total]
-fn read_sample(words: &[u32]) -> Sample
-    ensures { result ≡ read_sample words.now }
-{
-    Sample { seed: wide(words, 0), temperature: at(words, 2), top_p: at(words, 3), top_k: at(words, 4), depth: at(words, 5) }
 }
 
 #[total]
@@ -283,6 +306,9 @@ fn read_command(words: &[u32]) -> Command
         12 => Command::PrepareFork(read_fork(rest)),
         13 => Command::FinishFork(read_fork(rest)),
         14 => Command::Await { count, wants_answer: flags == 1 },
+        15 => Command::WeighDrafts(read_drafted(rest, count)),
+        16 => Command::Gather(read_gathered(rest, count as usize)),
+        17 => Command::Continue(read_continuation(rest)),
         19 => Command::Store(read_storage(rest)),
         20 => Command::Resume { generation: count, cuts: flags },
         21 => Command::MapSlabs(read_map(rest)),
@@ -293,6 +319,7 @@ fn read_command(words: &[u32]) -> Command
             let (positions, rest) = (copy(rest, rows), after(rest, rows));
             Command::SampleAll(Resampled { slots, positions, samples: read_samples(rest, count) })
         }
+        23 => Command::Score(read_scored(rest, count as usize, flags, total)),
         _ => Command::Rest,
     }
 }
