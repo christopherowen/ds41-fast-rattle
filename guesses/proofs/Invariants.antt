@@ -5,10 +5,11 @@ use Rattle.guesses.specs as specs
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.drafts.specs as drafts-specs
 from Rattle.drafts.types use Request
-from Rattle.guesses.types use Beside
+from Rattle.guesses.types use Beside, Guesses, Writer
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb
 from native.List use drop, get_elem?, length
+from std.Bool use ◌&&◌
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
 
@@ -130,7 +131,7 @@ impl-Guesses-new = record {
 abbrev pub impl-Guesses-serve {𝓁} : given.impl-Guesses-serve-given {𝓁, _}
 impl-Guesses-serve = record {
   loop-slot = λ now.
-      let (old, new) = (now.args.self.old, now.self.old) in
+      let (old, new) : Guesses × Guesses = (now.args.self.old, now.self.old) in
       (now.slot ≤ 64) × specs.Right new
         × ((at : ℕ) (old_request new_request : Request) (old_beside new_beside : Beside) → at < now.slot
           → get_elem? old.requests at ≡ Some old_request → get_elem? new.requests at ≡ Some new_request
@@ -146,7 +147,7 @@ impl-Guesses-serve = record {
 abbrev pub impl-Guesses-ready {𝓁} : given.impl-Guesses-ready-given {𝓁, _}
 impl-Guesses-ready = record {
   loop-slot = λ now.
-      let (self, writers) = (now.self.now, now.writers.now) in
+      let (self, writers) : Guesses × List Writer = (now.self.now, now.writers.now) in
       let free = specs.rows_free self.limits writers in
       (now.slot ≤ 64) × (length now.all ≡ now.slot) × (specs.all_of now.all + now.rows ≤ free)
         × (now.all ++ specs.ready_from self writers now.slot (64 - now.slot) now.rows

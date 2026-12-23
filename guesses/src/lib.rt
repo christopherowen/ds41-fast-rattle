@@ -7,9 +7,10 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from Rattle.drafts.specs use All_there, Each_few, Whole };
+ghost { from Rattle.drafts.specs use All_there, Each_few, Whole, count_of, drafting, is_copy };
 ghost { from Rattle.alone.specs use Right as Alone_right };
 ghost { from Rattle.orders.specs use message_fits };
+ghost { from Rattle.orders.types use Order as OrderOf };
 ghost {
     from Rattle.guesses.specs use
         All_served, Asked_right, Each_inside, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of, counted_of,
@@ -268,6 +269,7 @@ fn plain(sample: Sample) -> bool
 fn first_source(request: &Request, alone: &Alone, sample: Sample, limits: Limits) -> Source
     requires { Whole request.now × Alone_right alone.now }
     ensures is { result ≡ first_source request.now alone.now sample limits }
+    ensures few { count_of result ≤ 8 }
 {
     let most = lesser(DRAFTS, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)));
     let extra = extra_of(request.at());
@@ -575,7 +577,7 @@ fn learn(
 
 #[total]
 fn is_copy(source: Source) -> bool
-    ensures { result ≡ Rattle.drafts.specs.is_copy source }
+    ensures { result ≡ is_copy source }
 {
     if let Source::Copy(_) = source { true } else { false }
 }
@@ -583,7 +585,7 @@ fn is_copy(source: Source) -> bool
 /// How many slots the drafter works for.
 #[total]
 fn drafters(sources: &[Source]) -> usize
-    ensures { result ≡ Rattle.drafts.specs.drafting sources.now }
+    ensures { result ≡ drafting sources.now }
 {
     let (mut count, mut index) = (0, 0);
     while index < sources.len() {
@@ -672,7 +674,7 @@ impl Guesses {
         ensures right { Right self.new }
         ensures served { slots_fit writers.now self.old.limits ≡ true → All_served writers.now self.old self.new }
         ensures is { Plans writers.now held self.old self.new result }
-        ensures fits { (order : Order) → result ≡ Some order → message_fits order ≡ true }
+        ensures fits { (order : OrderOf) → result ≡ Some order → message_fits order ≡ true }
     {
         self.plans = Vec::new();
         self.asked = None;
@@ -739,7 +741,7 @@ impl Guesses {
                 seen,
                 sure,
                 self.limits,
-                self.turn as u32,
+                (self.turn % 4_294_967_296) as u32,
             );
             return Counted { counts, chances, whole: true };
         };

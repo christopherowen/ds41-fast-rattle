@@ -180,8 +180,14 @@ Not in it yet:
   for each millisecond in parts of 2^30. The C++ counts in doubles.
 - **`alone`, what it leaves out.** The trees and the line of eight drafts, other limits than the default ones
   (`DS41_C1_DUAL_CONF_C` and the like), and tails from a corpus.
-- **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005 apart. If the second and
-  the third token are as likely as each other, either may come first.
+- **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005
+  apart. If the second and the third token are as likely as each other, either may come first.
+- **`guesses`, a request that sits out a pass.** What was learnt about it is gone, and it begins anew from its text. In the
+  C++ it stays with the request.
+- **`guesses`, numbers that aren't any.** If the drafter has no token at some place, the slot's drafts end there. If its
+  answer hasn't as many numbers as were asked for, the pass has no drafts.
+- **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
+  was. If either has changed before the pass runs, the slot has none.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that
