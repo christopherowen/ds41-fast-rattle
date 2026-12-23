@@ -1,7 +1,7 @@
 //! What the kernels of the streams share. They are macros, or functions without a branch that LLVM always inlines.
 
 use cuda_device::shared::cvta_generic_to_shared_u32;
-use cuda_device::{convert, ptx_asm};
+use cuda_device::{convert, grid, ptx_asm, warp};
 
 /// The four floats of a word.
 macro_rules! floats {
@@ -325,4 +325,160 @@ pub fn scale_for(most: f32) -> u32 {
         )
     };
     scale & 255
+}
+
+/// The largest of a value among eight neighbours of a warp, which are the lanes in `mask`.
+#[inline(always)]
+pub fn largest_of_eight(mask: u32, value: f32) -> f32 {
+    let most = value.max(warp::shuffle_xor_f32_sync(mask, value, 1));
+    let most = most.max(warp::shuffle_xor_f32_sync(mask, most, 2));
+    most.max(warp::shuffle_xor_f32_sync(mask, most, 4))
+}
+
+/// The ue8m0 scale with which values up to `most` fit into e2m1, as `ue8m0_from_amax_fp4` rounds it up
+/// (include/ds41_cuda_primitives.cuh:134).
+#[inline(always)]
+pub fn scale_for_e2m1(most: f32) -> u32 {
+    let raw = most.max(6.0 * f32::from_bits(1 << 23)) * (1.0 / 6.0);
+    let scale: u32;
+    unsafe {
+        ptx_asm!(
+            "{ .reg .b16 it; cvt.rp.ue8m0x2.f32 it, %1, %1; cvt.u32.u16 %0, it; }",
+            out("=r") scale, in("f") raw, options(register_only),
+        )
+    };
+    scale & 255
+}
+
+/// The nearest value of e2m1, as `quant_fp4_e2m1_scalar` picks it (include/ds41_decode_fused.cuh:412).
+#[inline(always)]
+pub fn to_e2m1(value: f32) -> f32 {
+    let value = value.min(6.0).max(-6.0);
+    let sign = if value < 0.0 { -1.0 } else { 1.0 };
+    let size = value.abs();
+    let near = if size <= 0.25 {
+        0.0
+    } else if size < 0.75 {
+        0.5
+    } else if size <= 1.25 {
+        1.0
+    } else if size < 1.75 {
+        1.5
+    } else if size <= 2.5 {
+        2.0
+    } else if size < 3.5 {
+        3.0
+    } else if size <= 5.0 {
+        4.0
+    } else {
+        6.0
+    };
+    sign * near
+}
+
+/// The value of a ue8m0 scale. 255, which is no number, counts as zero.
+#[inline(always)]
+pub fn value_of(scale: u32) -> f32 {
+    f32::from_bits(if scale == 255 { 0 } else if scale == 0 { 0x0040_0000 } else { scale << 23 })
+}
+
+/// Starts to copy 8 bytes to shared memory, through the first-level cache.
+///
+/// # Safety
+/// As for `cp_async_cg_16`: nobody touches the 8 bytes at `to` until the copy has arrived.
+#[inline(always)]
+pub unsafe fn copy_8(to: *mut u64, from: &u64) {
+    unsafe {
+        ptx_asm!(
+            "cp.async.ca.shared.global [%0], [%1], 8;",
+            in("r") cvta_generic_to_shared_u32(to as *const u8), in("l") from as *const u64 as u64, clobber("memory")
+        );
+    }
+}
+
+/// Waits for the kernel before, if this one was allowed to start early.
+#[inline(always)]
+pub fn wait_for_kernel() {
+    // SAFETY: it only waits.
+    unsafe { grid::dependency::wait() };
+}
+
+/// Lets the next kernel start, if it may start early, once all blocks have come this far. It waits for the end of this
+/// one before it reads what this one writes.
+#[inline(always)]
+pub fn start_next_kernel() {
+    // SAFETY: the next kernel's own wait orders the two.
+    unsafe { grid::dependency::trigger_dependents() };
+}
+
+/// The sine and the cosine, as `sincosf_exact_nostack` has them: the bits of CUDA's `sincosf` without its stack.
+#[inline(always)]
+pub fn sin_cos(x: f32) -> (f32, f32) {
+    let bits = x.to_bits();
+    let size = bits & 0x7FFF_FFFF;
+    let (r, q);
+    if size < 0x47CE_4780 {
+        let turns: i32;
+        unsafe {
+            ptx_asm!("cvt.rni.s32.f32 %0, %1;", out("=r") turns, in("f") x * f32::from_bits(0x3F22_F983),
+                options(register_only))
+        };
+        q = turns;
+        let turns = turns as f32;
+        let rest = turns.mul_add(f32::from_bits(0xBFC9_0FDA), x);
+        let rest = turns.mul_add(f32::from_bits(0xB3A2_2168), rest);
+        r = turns.mul_add(f32::from_bits(0xA7C2_34C5), rest);
+    } else if size >= 0x7F80_0000 {
+        r = x * 0.0;
+        q = 0;
+    } else {
+        // Two over pi has as many digits here as the largest number needs. The exponent picks three words of them.
+        let exponent = bits >> 23 & 0xFF;
+        let first = ((exponent & 224) - 128) >> 5;
+        let shift = exponent & 31;
+        let m = (bits << 8 | 0x8000_0000) as u64;
+        let t = 1011060801u64 * m;
+        let t = 3680671129u64 * m + (t >> 32);
+        let w1 = t as u32;
+        let t = 4113882560u64 * m + (t >> 32);
+        let w2 = t as u32;
+        let t = 4230436817u64 * m + (t >> 32);
+        let w3 = t as u32;
+        let t = 1313084713u64 * m + (t >> 32);
+        let w4 = t as u32;
+        let t = 2734261102u64 * m + (t >> 32);
+        let (w5, w6) = (t as u32, (t >> 32) as u32);
+        let (mut high, mut middle, low) = if first == 0 {
+            (w6, w5, w4)
+        } else if first == 1 {
+            (w5, w4, w3)
+        } else if first == 2 {
+            (w4, w3, w2)
+        } else {
+            (w3, w2, w1)
+        };
+        if shift != 0 {
+            high = high << shift | middle >> (32 - shift);
+            middle = middle << shift | low >> (32 - shift);
+        }
+        let part = high << 2 | middle >> 30;
+        let rest = middle << 2;
+        let quarters = ((part >> 31) + (high >> 30)) as i32;
+        q = if (bits as i32) < 0 { -quarters } else { quarters };
+        let mask = ((part as i32) >> 31) as u32;
+        let size = ((part ^ mask) as u64) << 32 | (rest ^ mask) as u64;
+        let angle = (size as i64 as f64 * f64::from_bits(0x3BF9_21FB_5444_2D19)) as f32;
+        r = if ((part ^ bits) as i32) < 0 { -angle } else { angle };
+    }
+    let r2 = r * r;
+    let c = r2.mul_add(f32::from_bits(0x37CB_AC00), f32::from_bits(0xBAB6_07ED));
+    let c = c.mul_add(r2, f32::from_bits(0x3D2A_AABB));
+    let c = c.mul_add(r2, f32::from_bits(0xBEFF_FFFF));
+    let c = c.mul_add(r2, 1.0);
+    let r3 = r2.mul_add(r, 0.0);
+    let s = r2.mul_add(f32::from_bits(0xB94D_4153), f32::from_bits(0x3C08_85E4));
+    let s = s.mul_add(r2, f32::from_bits(0xBE2A_AAA8));
+    let s = s.mul_add(r3, r);
+    let (sine, cosine) = if q & 1 != 0 { (c, s) } else { (s, c) };
+    (if q & 2 != 0 { -sine } else { sine }, if (q + 1) & 2 != 0 { -cosine } else { cosine })
 }

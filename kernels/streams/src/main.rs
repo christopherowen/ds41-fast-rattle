@@ -2,11 +2,19 @@
 //!
 //! This program only builds the kernels. `tests/ptx/streams.py` compares them with those of ds41-fast.
 
+mod dense;
 mod glp;
 mod next;
 mod project;
+// The ring's own view of its control block and state.
+#[allow(dead_code)]
+#[path = "../../ring/src/state.rs"]
+mod ring;
 mod rows;
 mod single;
+#[allow(dead_code, unused_macros, unused_imports)]
+#[path = "../../ring/src/span.rs"]
+mod span;
 mod tall;
 mod tools;
 mod vision;
