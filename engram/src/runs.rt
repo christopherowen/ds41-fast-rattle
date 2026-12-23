@@ -3,7 +3,7 @@
 //! The pages are in order. A run goes on with the next page if at most one page that nobody needs is between them, and if
 //! the run doesn't get longer than one read may be.
 
-ghost { from Rattle.engram.specs.Runs use Covers, Ordered, runs };
+ghost { from Rattle.engram.specs.Runs use Covers, in_order, runs };
 
 use std::vec::Vec;
 
@@ -19,10 +19,25 @@ pub struct Run {
     pub pages: u64,
 }
 
-/// The runs that have all these pages, which are in order and below 2^32. They begin and end with a page of the list, and no two have the same page.
+/// Whether no page is before the one ahead of it, and all are below 2^32.
+#[total]
+pub fn is_ordered(pages: &[u64]) -> bool
+    ensures { result ≡ in_order 0 pages.now }
+{
+    let mut least: u64 = 0;
+    for page in pages {
+        if *page < least || *page >= 4_294_967_296 {
+            return false;
+        }
+        least = *page;
+    }
+    true
+}
+
+/// The runs that have all these pages. They begin and end with a page of the list, and no two have the same page.
 #[total]
 pub fn runs(pages: &[u64]) -> Vec<Run>
-    requires order { Ordered pages.now }
+    requires order { in_order 0 pages.now ≡ true }
     ensures { result ≡ runs pages.now }
     ensures covers { Covers pages.now result }
 {

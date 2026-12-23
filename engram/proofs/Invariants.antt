@@ -91,6 +91,11 @@ once-once = record {
       × (length now.rows + length now.row-iterator ≤ length now.asked.now);
 }
 
+abbrev pub runs-is_ordered {𝓁} : given.runs-is_ordered-given {𝓁, _}
+runs-is_ordered = record {
+  loop-page = λ now. runs.in_order now.least now.page-iterator ≡ runs.in_order 0 now.pages.now;
+}
+
 abbrev pub runs-runs {𝓁} : given.runs-runs-given {𝓁, _}
 runs-runs = record {
   loop-page = λ now.

@@ -140,3 +140,21 @@ pub table-find-returns-then-row-from-clause-apart : goal.table-find-returns-then
 table-find-returns-then-row-from-clause-apart it =
     own it.args.pieces.now it.args.row (Some (place it.in-Some.field-0.now it.args.row)) it.requires.fine.0
       (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-Some.is, it.if-row-from.is))
+
+small : (pieces : List Piece) (row : ℕ) (it : Option Place) → Found pieces row it → all pieces ≤ 4294967296
+    → (place : Place) → it ≡ Some place → place.local < 4294967296
+small _ _ None _ _ _ never = absurd (grind only never)
+small pieces _ (Some it) (_, here) few place is =
+    let same : it ≡ place = grind only is in
+    omega only (subst (λ it. it.local < held it.owner pieces) same here, held-inside place.owner pieces, few)
+
+pub table-find-returns-then-row-from-clause-small : goal.table-find-returns-then-row-from-clause-small-goal
+table-find-returns-then-row-from-clause-small it =
+    small it.args.pieces.now it.args.row (Some (place it.in-Some.field-0.now it.args.row))
+      (table-find-returns-then-row-from-clause-there it) it.requires.fine.1
+
+pub table-held-returns-clause-few : goal.table-held-returns-clause-few-goal
+table-held-returns-clause-few it =
+    let is : it.loop-piece.sum ≡ held it.args.rank it.args.pieces.now =
+          grind only (it.loop-piece.invariant.0, it.next.ensures.value, it.in-None.is) in
+    omega only (is, held-inside it.args.rank it.args.pieces.now, it.requires.few)

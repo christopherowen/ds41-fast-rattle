@@ -39,6 +39,7 @@ pub struct Place {
 pub fn held(pieces: &[Piece], rank: u32) -> u64
     requires few { all pieces.now ≤ 4294967296 }
     ensures { result ≡ held rank pieces.now }
+    ensures few { result ≤ 4294967296 }
 {
     let mut sum: u64 = 0;
     for piece in pieces {
@@ -98,6 +99,7 @@ pub fn find(pieces: &[Piece], row: u64) -> Option<Place>
     requires fine { Laid pieces.now × (all pieces.now ≤ 4294967296) }
     ensures { result ≡ find pieces.now row }
     ensures there { Found pieces.now row result }
+    ensures small { (place : _) → result ≡ Some place → place.local < 4294967296 }
     ensures apart { Apart pieces.now row result }
 {
     for piece in pieces {

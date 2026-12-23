@@ -3,13 +3,21 @@ mod Runs {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.engram.crate.needs {𝓁} as goal
 from Rattle.engram.specs.Runs use
-    Apart_from, Asked, Covers, Goes, Has, Ordered, Ordered_from, goes_on, longer, run, runs, runs_after
+    Apart_from, Asked, Covers, Goes, Has, Ordered, Ordered_from, goes_on, in_order, longer, run, runs, runs_after
 from Rattle.engram.types use runs-Run as Run
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.List use get_elem?
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+ordered : (least : ℕ) (pages : List ℕ) → in_order least pages ≡ true → Ordered_from least pages
+ordered _ [] _ = tt
+ordered least (page ∷ rest) is = (grind only is, grind only is, ordered page rest (grind only is))
+
+pub runs-runs-loop-page-init : goal.runs-runs-loop-page-init-goal
+runs-runs-loop-page-init it = (grind only (it.into_iter.ensures.value, it.new-found.ensures.value),
+    subst (Goes None) (sym (grind only it.into_iter.ensures.value)) (ordered 0 it.args.pages.now it.requires.order))
 
 -- ## What becomes of a run
 
@@ -167,4 +175,4 @@ runs-runs-returns-clause-covers it =
     let is : it.after-match-now.found ≡ runs it.args.pages.now =
           grind (it.loop-page.invariant.0, it.next.ensures.value, it.in-None-next.is, it.after-match-now.branch,
             append-nil it.loop-page.found) in
-    subst (Covers it.args.pages.now) (sym is) (covers it.args.pages.now it.requires.order)
+    subst (Covers it.args.pages.now) (sym is) (covers it.args.pages.now (ordered 0 it.args.pages.now it.requires.order))

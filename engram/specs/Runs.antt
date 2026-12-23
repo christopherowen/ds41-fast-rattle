@@ -5,7 +5,7 @@ from Rattle.engram.types use runs-Run as Run
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use ltb
 from native.List use get_elem?
-from std.Bool use Bool, ◌&&◌
+from std.Bool use Bool, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
@@ -16,6 +16,10 @@ Ordered_from least (page ∷ rest) = (least ≤ page) × (page < 4294967296) × 
 
 abbrev pub Ordered : List ℕ → Type 0
 Ordered = Ordered_from 0
+
+abbrev pub in_order : (least : ℕ) → List ℕ → Bool
+in_order _ [] = true
+in_order least (page ∷ rest) = leb least page && ltb page 4294967296 && in_order page rest
 
 abbrev pub run : (page pages : ℕ) → Run
 run page pages = record { page = page; pages = pages; }
