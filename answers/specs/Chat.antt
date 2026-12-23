@@ -1,0 +1,38 @@
+-- The answers of `/v1/chat/completions`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs.Reason use chat_reason
+from Rattle.answers.specs.Tools use has_calls, openai_calls
+from Rattle.answers.specs.Usage use openai_usage
+from Rattle.answers.specs.Write use array, ascii, field, object, quoted, word
+from Rattle.answers.types use Head, usage-Counts as Counts
+from Rattle.calls.types use Answer, Call
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.stops.types use End
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub calls_field : (tidied : List ℕ → List ℕ) (id : ℕ) → List Call → List (List ℕ)
+calls_field _ _ [] = []
+calls_field tidied id (call ∷ rest) = [ field "tool_calls" (openai_calls tidied id (call ∷ rest)) ]
+
+unfoldable pub chat_message : (tidied : List ℕ → List ℕ) (id : ℕ) → Answer → List ℕ
+chat_message tidied id answer = object ([
+  field "role" (word "assistant"),
+  field "content" (quoted (encode_all answer.said)),
+  field "reasoning_content" (quoted (encode_all answer.thought))
+] ++ calls_field tidied id answer.calls)
+
+abbrev pub chat_answer : (tidied : List ℕ → List ℕ) → Head → Answer → End → Counts → List ℕ
+chat_answer tidied head answer end counts = object [
+  field "id" (quoted (ascii "chatcmpl-ds41-" ++ of_natural head.id)),
+  field "object" (word "chat.completion"),
+  field "created" (of_natural head.created),
+  field "model" (word "deepseek-v4.1-flash-1214"),
+  field "choices" (array [ object [
+    field "index" (of_natural 0),
+    field "message" (chat_message tidied head.id answer),
+    field "finish_reason" (word (chat_reason end answer.broken (has_calls answer)))
+  ] ]),
+  field "usage" (openai_usage counts)
+]

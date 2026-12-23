@@ -1,0 +1,105 @@
+0x428a2f98, 0x71374491
+=>
+0x428a2f98, 0x71374492
+----
+    c: 0x3c6ef372,
+=>
+    c: 0x3c6ef373,
+----
+x.rotate_right(2) ^ x.rotate_right(13)
+=>
+x.rotate_right(2) ^ x.rotate_right(12)
+----
+x.rotate_right(18) ^ (x >> 3)
+=>
+x.rotate_right(18) ^ x.rotate_right(3)
+----
+(x & y) ^ (!x & z)
+=>
+(x & y) ^ (x & z)
+----
+(x & y) ^ (x & z) ^ (y & z)
+=>
+(x & y) ^ (x & z)
+----
+        d: now.c,
+        e: now.d.wrapping_add(one),
+=>
+        d: now.c,
+        e: now.d.wrapping_add(two),
+----
+        g: now.f,
+        h: now.g,
+
+=>
+        g: now.g,
+        h: now.f,
+
+----
+block[4 * read], block[4 * read + 1]
+=>
+block[4 * read + 1], block[4 * read]
+----
+words[made - 7]
+=>
+words[made - 6]
+----
+while done < 64 {
+=>
+while done < 63 {
+----
+h: before.h.wrapping_add(now.h)
+=>
+h: now.h
+----
+while left.len() >= BLOCK {
+=>
+while left.len() > BLOCK {
+----
+self.count = self.count.wrapping_add(more.len() as u64);
+=>
+self.count = more.len() as u64;
+----
+left.len() < BLOCK - held {
+=>
+left.len() <= BLOCK - held {
+----
+            self.rest.clear();
+
+=>
+
+----
+            left = after;
+        }
+        self.state = all
+=>
+        }
+        self.state = all
+----
+self.rest.extend_from_copies(left.split_at(left.len() / BLOCK * BLOCK).1);
+=>
+self.rest.extend_from_copies(left);
+----
+(119 - last.len() % BLOCK) % BLOCK
+=>
+119 - last.len() % BLOCK
+----
+(119 - last.len() % BLOCK) % BLOCK
+=>
+(120 - last.len() % BLOCK) % BLOCK
+----
+last.push(128);
+=>
+last.push(1);
+----
+&count.wrapping_mul(8).to_be_bytes()
+=>
+&count.wrapping_mul(8).to_le_bytes()
+----
+&count.wrapping_mul(8).to_be_bytes()
+=>
+&count.to_be_bytes()
+----
+        g[0], g[1], g[2], g[3], h[0],
+=>
+        h[0], g[1], g[2], g[3], g[0],

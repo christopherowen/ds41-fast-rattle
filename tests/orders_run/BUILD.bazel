@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads orders and answers for mover/tests/orders.rs. The engine doesn't have it.
+rattle_binary(
+    name = "orders_run",
+    deps = [
+        "//orders",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

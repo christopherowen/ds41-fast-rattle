@@ -1,0 +1,30 @@
+//! `/v1/completions`
+
+use crate::reason::push_text_reason;
+use crate::usage::{push_openai_usage, Counts};
+use crate::write::{push_name, push_number, push_quoted_text};
+use crate::Head;
+use std::vec::Vec;
+use stops::End;
+
+ghost { from Rattle.answers.specs use text_answer };
+
+/// The body of the answer that `serve_parsed_openai_completions_live` gives if it doesn't stream. If the request wants
+/// its prompt back, `text` begins with that.
+#[total]
+pub fn push_answer(out: &mut Vec<u8>, head: Head, text: &[char], end: &End, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ text_answer head text.now end.now counts.now }
+{
+    out.extend_from_copies(b"{\"id\":");
+    push_name(out, b"cmpl-ds41-", head.id);
+    out.extend_from_copies(b",\"object\":\"text_completion\",\"created\":");
+    push_number(out, head.created);
+    out.extend_from_copies(b",\"model\":\"deepseek-v4.1-flash-1214\",\"choices\":[{\"index\":0,\"text\":");
+    push_quoted_text(out, text);
+    out.extend_from_copies(b",\"logprobs\":null,\"finish_reason\":");
+    push_text_reason(out, end);
+    out.extend_from_copies(b"}],\"usage\":");
+    push_openai_usage(out, counts);
+    out.push(b'}');
+}

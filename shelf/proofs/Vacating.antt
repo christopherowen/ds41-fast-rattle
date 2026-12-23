@@ -1,0 +1,286 @@
+-- An entry is given up, or a record gets other times.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Vacating ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.shelf.crate.proofs.Naming use
+    alone-same, is-describing, mark-here, mark-other, named-change, suits-idle, suits-same, working-idle, working-same
+from Rattle.shelf.crate.proofs.Owning use freed-length, inside, owned-less, owned-same, place-here, place-other
+from Rattle.shelf.specs.Calls use
+    aged, aged_place, blocks_of, cancelled, dropped, dropped_at, is_describing, is_old, is_working_on, listed, mark_at,
+    may_cancel, place_at, retained, retained_at, retained_place, retimed, stored, tick, timed, touched, touched_at,
+    vacated, what_of
+from Rattle.shelf.specs.Sane use Sane, Settled, Suits, Working
+from Rattle.shelf.types use
+    Clean, Clearing, Describing, Empty, Entry, Held, Idle, Job, Kept, Live, Mark, Place, Progress, Record, Sealing,
+    Shelf, Stage, Stale, Step, Stored, Writing
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub true-or-not : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+true-or-not true = inl refl
+true-or-not false = inr refl
+
+pub works-on : (one other : ℕ) (stage : Stage) → is_working_on one stage ≡ true → is_working_on other stage ≡ true
+    → one ≡ other
+works-on _ _ Idle never _ = absurd (grind only never)
+works-on _ _ (Clearing _) this that = grind only (this, that)
+works-on _ _ (Writing _) this that = grind only (this, that)
+works-on _ _ (Describing _) this that = grind only (this, that)
+works-on _ _ (Sealing _) this that = grind only (this, that)
+
+-- What a shelf has on the side.
+pub sane-flags : (late tidy : Bool) (clock : ℕ) {shelf : Shelf} → Sane shelf
+    → Sane (record shelf { late = late; tidy = tidy; clock = clock; })
+sane-flags _ _ _ sane = record {
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named =
+      sane.named;
+  settled = sane.settled; working = sane.working; zeroed = sane.zeroed; fresh = sane.fresh; risen = sane.risen;
+  calm = sane.calm; suits = sane.suits;
+}
+
+-- ## An entry is given up
+
+marks-length : (stale : Bool) (entry : ℕ) (marks : List Mark) → length (cond stale (set marks entry Stale) marks)
+    ≡ length marks
+marks-length true entry marks = length-set marks entry Stale
+marks-length false _ _ = refl
+
+pub marked-other : (stale : Bool) (entry other : ℕ) (marks : List Mark) → other ≢ entry
+    → mark_at other (cond stale (set marks entry Stale) marks) ≡ mark_at other marks
+marked-other true entry other marks differs = mark-other marks entry other Stale differs
+marked-other false _ _ _ _ = refl
+
+still-stale : (stale : Bool) (entry other : ℕ) (marks : List Mark) → entry < length marks → mark_at other marks ≡ Stale
+    → mark_at other (cond stale (set marks entry Stale) marks) ≡ Stale
+still-stale stale entry other marks here is = elim (same_or_not other entry) [
+  | inl same ↦ on stale same
+  | inr differs ↦ marked-other stale entry other marks differs ∙ is
+]
+  where
+    on : (stale : Bool) → other ≡ entry → mark_at other (cond stale (set marks entry Stale) marks) ≡ Stale
+    on true same = ap (λ e. mark_at e _) same ∙ mark-here marks entry Stale here
+    on false _ = is
+
+-- The entry of a job stays while it may be on its way to the disk.
+abbrev pub MayGo : (entry : ℕ) → Stage → Option Step → Type 0
+MayGo entry stage doing = (is_describing entry stage ≡ false) ⊎ (doing ≡ none)
+
+no-entry : (entry : ℕ) (doing : Option Step) {places : List Place} {marks : List Mark} {full : List Bool}
+    {bits : Progress}
+    {zeroed : List ℕ} {stage : Stage} → MayGo entry stage doing → is_working_on entry stage ≡ true
+        → Suits doing places marks full bits zeroed stage
+    → (other : ℕ) → doing ≡ some (Entry other) → ⊥
+no-entry entry none _ _ _ _ is = grind only is
+no-entry entry (some step) {places} {marks} {full} {bits} {zeroed} {stage} (inl not_there) works suits other is =
+    let describes : stage ≡ Describing other = subst (λ d. Suits d places marks full bits zeroed stage) is suits in
+    grind only (describes, not_there, works)
+no-entry entry (some step) (inr never) _ _ _ _ = grind only never
+
+pub sane-vacated : (entry : ℕ) (stale : Bool) {shelf : Shelf} → entry < 512 → MayGo entry shelf.stage shelf.doing
+    → Sane shelf → Sane (vacated entry stale shelf)
+sane-vacated entry stale {shelf} here may_go sane = record {
+  entries = length-set shelf.places entry Empty ∙ sane.entries;
+  marked = marks-length stale entry shelf.marks ∙ sane.marked;
+  bitmap = sane.bitmap ∙ sym (freed-length (blocks_of (place_at entry shelf.places)) shelf.owners);
+  few = rw (freed-length (blocks_of (place_at entry shelf.places)) shelf.owners) sane.few;
+  owned = owned-less entry inside_places sane.owned;
+  named = named-change entry Empty inside_places (omega only) (λ _ never. absurd (grind only never))
+      (λ _ never. absurd (grind only never)) sane.named;
+  settled = λ other kept is. elim (same_or_not other entry) [
+    | inl same ↦ absurd
+        (grind only (sym (place-here shelf.places entry Empty inside_places) ∙ ap (λ e. place_at e _) (sym same) ∙ is))
+    | inr differs ↦ marked-other stale entry other shelf.marks differs
+        ∙ sane.settled other kept (sym (place-other shelf.places entry other Empty differs) ∙ is)
+  ];
+  working = elim (true-or-not (is_working_on entry shelf.stage)) [
+    | inl works ↦ rw works working-idle
+    | inr rests ↦ rw rests (working-same (λ other works. (elsewhere rests other works).1) sane.working)
+  ];
+  zeroed = sane.zeroed;
+  fresh = λ other job held. elim (same_or_not other entry) [
+    | inl same ↦ λ _ _. absurd
+        (grind only (sym (place-here shelf.places entry Empty inside_places) ∙ ap (λ e. place_at e _) (sym same)
+        ∙ held))
+    | inr differs ↦
+        let there = sym (place-other shelf.places entry other Empty differs) ∙ held in
+        elim (true-or-not (is_working_on entry shelf.stage)) [
+          | inl works ↦ λ _ _.
+              let rests : is_working_on other shelf.stage ≡ false =
+                  elim (true-or-not (is_working_on other shelf.stage)) [
+                | inl also ↦ absurd (differs (works-on other entry shelf.stage also works))
+                | inr isnt ↦ isnt
+              ] in
+              sane.fresh other job there (λ writes. grind only (writes, rests))
+                  (elim (true-or-not (is_describing other shelf.stage)) [
+                | inl describes ↦ absurd (grind only (is-describing other shelf.stage describes, rests))
+                | inr isnt ↦ isnt
+              ])
+          | inr rests ↦ rw rests (sane.fresh other job there)
+        ]
+  ];
+  risen = sane.risen;
+  calm = elim (true-or-not (is_working_on entry shelf.stage)) [
+    | inl works ↦ rw works (λ busy. absurd (busy refl))
+    | inr rests ↦ rw rests sane.calm
+  ];
+  suits = elim (true-or-not (is_working_on entry shelf.stage)) [
+    | inl works ↦ rw works (suits-idle shelf.doing (no-entry entry shelf.doing may_go works sane.suits)
+        (λ other. still-stale stale entry other shelf.marks inside_marks) sane.suits)
+    | inr rests ↦ rw rests (suits-same shelf.doing (λ other works. (elsewhere rests other works).1.0)
+        (λ other. still-stale stale entry other shelf.marks inside_marks) sane.suits)
+  ];
+}
+  where
+    inside_places : entry < length shelf.places
+    inside_places = omega only (here, sane.entries)
+    inside_marks : entry < length shelf.marks
+    inside_marks = omega only (here, sane.marked)
+    elsewhere : is_working_on entry shelf.stage ≡ false → (other : ℕ) → is_working_on other shelf.stage ≡ true
+        → (other ≢ entry) × ((place_at other (set shelf.places entry Empty) ≡ place_at other shelf.places)
+          × (mark_at other (cond stale (set shelf.marks entry Stale) shelf.marks) ≡ mark_at other shelf.marks))
+    elsewhere rests other works =
+        let differs : other ≢ entry =
+            λ same. absurd (grind only (sym rests ∙ ap (λ e. is_working_on e shelf.stage) (sym same) ∙ works)) in
+        (differs, (place-other shelf.places entry other Empty differs,
+            marked-other stale entry other shelf.marks differs))
+
+-- ## Other times
+
+retimed-what : (used last : ℕ) (place : Place) → what_of (retimed used last place) ≡ what_of place
+retimed-what _ _ Empty = refl
+retimed-what _ _ (Stored _) = refl
+retimed-what _ _ (Held _) = refl
+
+retimed-blocks : (used last : ℕ) (place : Place) → blocks_of (retimed used last place) ≡ blocks_of place
+retimed-blocks _ _ Empty = refl
+retimed-blocks _ _ (Stored _) = refl
+retimed-blocks _ _ (Held _) = refl
+
+pub retimed-stored : (used last : ℕ) (place : Place) {kept : Kept} → retimed used last place ≡ Stored kept
+    → (before : Kept) × (place ≡ Stored before) × (kept.what ≡ before.what)
+retimed-stored _ _ Empty never = absurd (grind only never)
+retimed-stored _ _ (Stored before) is = (before, refl, grind only is)
+retimed-stored _ _ (Held _) never = absurd (grind only never)
+
+retimed-held : (used last : ℕ) (place : Place) {job : Job} → retimed used last place ≡ Held job → place ≡ Held job
+retimed-held _ _ Empty is = is
+retimed-held _ _ (Stored _) never = absurd (grind only never)
+retimed-held _ _ (Held _) is = is
+
+pub sane-timed : (entry used last : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf → Sane (timed entry used last shelf)
+sane-timed entry used last {shelf} here sane = record {
+  entries = length-set shelf.places entry _ ∙ sane.entries;
+  marked = sane.marked; bitmap = sane.bitmap; few = sane.few;
+  owned = owned-same entry _ inside_places (retimed-blocks used last (place_at entry shelf.places)) sane.owned;
+  named = named-change entry _ inside_places (omega only)
+      (λ what is.
+        let there = sym (retimed-what used last (place_at entry shelf.places)) ∙ is in
+        (alone-same entry {what = what} sane.named there refl, sane.named.counted entry what there,
+            sane.named.fits entry what there))
+      (λ kept is.
+        let (before, was, same) = retimed-stored used last (place_at entry shelf.places) is in
+        ap (λ w. length w.sums) same ∙ sane.named.whole entry before was ∙ ap (λ w. length w.blocks) (sym same))
+      sane.named;
+  settled = λ other kept is. elim (same_or_not other entry) [
+    | inl same ↦
+        let (before, was, _) = retimed-stored used last (place_at entry shelf.places)
+            (sym (place-here shelf.places entry _ inside_places) ∙ ap (λ e. place_at e _) (sym same) ∙ is) in
+        ap (λ e. mark_at e shelf.marks) same ∙ sane.settled entry before was
+    | inr differs ↦ sane.settled other kept (sym (place-other shelf.places entry other _ differs) ∙ is)
+  ];
+  working = working-same (λ other works. (still other works, refl)) sane.working;
+  zeroed = sane.zeroed;
+  fresh = λ other job held. sane.fresh other job (elim (same_or_not other entry) [
+    | inl same ↦ ap (λ e. place_at e shelf.places) same ∙ retimed-held used last (place_at entry shelf.places)
+        (sym (place-here shelf.places entry _ inside_places) ∙ ap (λ e. place_at e _) (sym same) ∙ held)
+    | inr differs ↦ sym (place-other shelf.places entry other _ differs) ∙ held
+  ]);
+  risen = sane.risen; calm = sane.calm;
+  suits = suits-same shelf.doing still (λ _ is. is) sane.suits;
+}
+  where
+    inside_places : entry < length shelf.places
+    inside_places = omega only (here, sane.entries)
+    held-still : (place : Place) {job : Job} → place ≡ Held job → retimed used last place ≡ place
+    held-still Empty _ = refl
+    held-still (Stored _) never = absurd (grind only never)
+    held-still (Held _) _ = refl
+    still : (other : ℕ) → is_working_on other shelf.stage ≡ true
+        → place_at other (set shelf.places entry (retimed used last (place_at entry shelf.places)))
+            ≡ place_at other shelf.places
+    still other works = elim (same_or_not other entry) [
+      | inl same ↦
+          let (job, held) = sane.working.job other works in
+          ap (λ e. place_at e (set shelf.places entry (retimed used last (place_at entry shelf.places)))) same
+            ∙ place-here shelf.places entry _ inside_places
+            ∙ held-still (place_at entry shelf.places) (ap (λ e. place_at e shelf.places) (sym same) ∙ held)
+            ∙ ap (λ e. place_at e shelf.places) (sym same)
+      | inr differs ↦ place-other shelf.places entry other _ differs
+    ]
+
+-- ## Records by their names
+
+pub stored-at : (uid entry : ℕ) (places : List Place) {found : ℕ} → stored uid entry places ≡ some found
+    → (at : ℕ) × (kept : Kept) × (found ≡ entry + at) × (place_at at places ≡ Stored kept) × (kept.what.meta.uid ≡ uid)
+stored-at _ _ [] never = absurd (grind only never)
+stored-at uid entry (Empty ∷ rest) is =
+    let (at, kept, sum, there, name) = stored-at uid (suc entry) rest is in (suc at, kept, omega only sum, there, name)
+stored-at uid entry (Held _ ∷ rest) is =
+    let (at, kept, sum, there, name) = stored-at uid (suc entry) rest is in (suc at, kept, omega only sum, there, name)
+stored-at uid entry (Stored first ∷ rest) {found} is =
+    on (true-or-not (eqb first.what.meta.uid uid)) (stored-at uid (suc entry) rest)
+  where
+    on : (eqb first.what.meta.uid uid ≡ true) ⊎ (eqb first.what.meta.uid uid ≡ false)
+        → (stored uid (suc entry) rest ≡ some found
+          → (at : ℕ) × (kept : Kept) × (found ≡ suc entry + at) × (place_at at rest ≡ Stored kept)
+              × (kept.what.meta.uid ≡ uid))
+        → (at : ℕ) × (kept : Kept) × (found ≡ entry + at) × (place_at at (Stored first ∷ rest) ≡ Stored kept)
+          × (kept.what.meta.uid ≡ uid)
+    on (inl same) _ = (0, first, grind only (same, is), refl, grind only same)
+    on (inr differs) later =
+        let (at, kept, sum, there, name) = later (sym (rw differs refl) ∙ is) in
+        (suc at, kept, omega only sum, there, name)
+
+pub stored-inside : {uid found : ℕ} {shelf : Shelf} → length shelf.places ≡ 512 → stored uid 0 shelf.places ≡ some found
+    → (found < 512) × (kept : Kept) × (place_at found shelf.places ≡ Stored kept) × (kept.what.meta.uid ≡ uid)
+stored-inside {uid} {found} {shelf} size is =
+    let (at, kept, sum, there, name) = stored-at uid 0 shelf.places is in
+    let same : at ≡ found = omega only sum in
+    (omega only (inside shelf.places at Empty (λ none_there. absurd (grind only (none_there, there))), size, same),
+      kept, ap (λ e. place_at e shelf.places) (sym same) ∙ there, name)
+
+-- A stored record isn't the job.
+pub stored-rests : (entry : ℕ) {kept : Kept} {shelf : Shelf} → Sane shelf → place_at entry shelf.places ≡ Stored kept
+    → is_describing entry shelf.stage ≡ false
+stored-rests entry {shelf = shelf} sane there = elim (true-or-not (is_describing entry shelf.stage)) [
+  | inl describes ↦
+      let (job, held) = sane.working.job entry (is-describing entry shelf.stage describes) in
+          absurd (grind only (there, held))
+  | inr rests ↦ rests
+]
+
+pub sane-dropped : (uid : ℕ) {shelf : Shelf} → Sane shelf → Sane (dropped uid shelf)
+sane-dropped uid {shelf} sane = on (stored uid 0 shelf.places) refl
+  where
+    on : (found : Option ℕ) → stored uid 0 shelf.places ≡ found → Sane (dropped_at found shelf)
+    on none _ = sane
+    on (some entry) is =
+        let (here, _, there, _) = stored-inside {shelf = shelf} sane.entries is in
+        sane-vacated entry true here (inl (stored-rests entry sane there)) sane
+
+pub sane-touched : (uid now : ℕ) {shelf : Shelf} → Sane shelf → Sane (touched uid now shelf)
+sane-touched uid now {shelf} sane = on (stored uid 0 shelf.places) refl
+  where
+    on : (found : Option ℕ) → stored uid 0 shelf.places ≡ found → Sane (touched_at found now shelf)
+    on none _ = sane
+    on (some entry) is =
+        let (here, _, _, _) = stored-inside {shelf = shelf} sane.entries is in
+        sane-flags true shelf.tidy (tick shelf.clock) (sane-timed entry (tick shelf.clock) now here sane)

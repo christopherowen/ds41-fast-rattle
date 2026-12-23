@@ -4,23 +4,20 @@
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
 use mover::check;
-use mover::device::{Device, Event, Named, Stream};
-use mover::error::{Error, Result};
-use mover::kernels::{Kernels, On};
-use mover::layers::{self, plan::plan};
-use mover::memory::Write;
+use mover::device::{Device, Named, Stream};
+use mover::engram::fours::{Four, IMAGE};
+use mover::engram::store::Store;
+use mover::error::{Error, Result, leave_out_what_is_missing};
+use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
-use mover::orders::{Asked, Branch, Sample};
-use mover::pack::Pack;
-use mover::pass::{Branched, Pass};
+use mover::mover::Mover;
+use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
+use mover::pipe::Obey;
 use mover::ring::{DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
-use mover::slots::Slots;
-use mover::weights::Weights;
-use mover::work::{Kind, Rows, Work};
-use std::collections::BTreeMap;
+use mover::work::{Copied, Kind, Rows, Tables, Work};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::mem::swap;
-use std::path::Path;
+use std::ops::Range;
 use std::rc::Rc;
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
@@ -29,6 +26,7 @@ struct Told {
     memory: Memory,
 }
 
+#[derive(Clone, Copy)]
 enum Given {
     At(u64),
     Number(u64),
@@ -52,7 +50,8 @@ impl Told {
         let (name, on) = (text(&format!("ring {name}")), on.map_or(0, Stream::address));
         // SAFETY: both lists have as many elements as it says, and the recorder copies what it reads.
         unsafe {
-            (self.recorder.call)(on as *const c_void, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), given.len() as i32)
+            let (on, count) = (on as *const c_void, given.len() as i32);
+            (self.recorder.call)(on, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), count)
         };
         Ok(())
     }
@@ -76,6 +75,20 @@ impl Ring for Told {
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_placed(
+        &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        let said = [At(values.cu_deviceptr()), Number(values.len() as u64), Number(halves.into())];
+        self.tell(Some(on), "placed_sum", &said)?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let rows = values.len() / HIDDEN;
+        self.tell(Some(on), "two_waves_sum", &[At(values.cu_deviceptr()), Number(rows as u64)])?;
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
@@ -134,153 +147,317 @@ impl Ring for Told {
         said.extend([once, !heads, heads, true, halves].map(|yes| Number(yes.into())));
         self.tell(Some(on), "sum_mix_draft", &said)
     }
+
+    fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
+        check!(all.len() == 4 * own.len(), "quarters of {} numbers for {}", own.len(), all.len());
+        let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather_bf16", &said)
+    }
+
+    fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
+        let at = At(all.cu_deviceptr());
+        self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+    }
+
+    fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(own.len() <= 4096 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
+        let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather_small", &said)
+    }
+
+    fn wait_placed(&self, on: &Stream, quarter: usize, next: Option<&Read<'_, u8>>) -> Result<()> {
+        let (at, bytes) = next.map_or((0, 0), |next| (next.cu_deviceptr(), next.len()));
+        self.tell(Some(on), "placed_gather_wait", &[Number(quarter as u64), At(at), Number(bytes as u64)])
+    }
+
+    fn gather_placed(&self, on: &Stream, all: &mut Write<'_, u16>) -> Result<()> {
+        let said = [At(all.cu_deviceptr()), Number(all.len() as u64 / 4)];
+        self.tell(Some(on), "placed_gather", &said)
+    }
+
+    fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
+        check!(from.len() == to.len() && from.len().is_multiple_of(4), "{} bytes for {}", from.len(), to.len());
+        let said = [At(from.cu_deviceptr()), At(to.cu_deviceptr()), Number(from.len() as u64 / 4)];
+        self.tell(Some(on), "swap", &said)
+    }
+
+    fn read_ahead(&self, first: &Read<'_, u8>, second: Option<&Read<'_, u8>>) -> Result<()> {
+        let (at, bytes) = second.map_or((0, 0), |second| (second.cu_deviceptr(), second.len()));
+        let said = [At(first.cu_deviceptr()), Number(first.len() as u64), At(at), Number(bytes as u64)];
+        self.tell(None, "prefetch_next", &said)
+    }
+
+    fn read_ahead_too(&self, third: &Read<'_, u8>) -> Result<()> {
+        let bytes = Number(third.len() as u64);
+        self.tell(None, "prefetch_next_third", &[At(third.cu_deviceptr()), Number(1), bytes, bytes])
+    }
+
+    fn read_after(&self, nanoseconds: u32) -> Result<()> {
+        self.tell(None, "prefetch_after", &[Number(nanoseconds.into())])
+    }
+
+    fn wait_for_reads(&self, on: &Stream) -> Result<()> {
+        self.tell(Some(on), "prefetch_after_join", &[])
+    }
+
+    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
+        self.tell(None, "gather_host", &[Number(own.len() as u64)])?;
+        Ok(own.repeat(4))
+    }
+
+    fn vote(&self, yes: bool) -> Result<bool> {
+        self.tell(None, "vote", &[Number(yes.into())])?;
+        Ok(yes)
+    }
+
+    fn check(&self) -> Result<()> {
+        self.tell(None, "check", &[])
+    }
 }
 
-/// How many tokens the drafter guesses at once.
-const DRAFTED: usize = 5;
+impl Store for Told {
+    fn ahead(&self, fours: &[Four]) -> Result<()> {
+        self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
+    }
+
+    fn begin(&self, fours: &[Four], first: Option<usize>, beside: bool) -> Result<()> {
+        let (rows, first) = (fours.len() as u64, first.map(|first| first as u64));
+        self.tell(None, "engram_start", &[Number(rows), Number(first.is_some().into()), Number(first.unwrap_or(0))])?;
+        self.tell(None, "engram_arm", &[Number(beside.into()), Number(1), Number(1)])
+    }
+
+    fn fetch(&self, on: &Stream, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
+        let given = [Number(layer as u64), Number(fours.len() as u64), At(to.cu_deviceptr())];
+        self.tell(Some(on), "engram_rows", &given)
+    }
+
+    fn end(&self) -> Result<()> {
+        self.tell(None, "engram_finish", &[])
+    }
+}
 
 /// As the driver of `original.cu` samples.
-const ASKED: Asked = Asked {
-    prompt: 0,
-    sample: Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 },
-};
+const SAMPLE: Sample = Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 };
+const GREEDY: Sample = Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 };
+/// As many pages as `kv_pool_layout` gives for 20,971,520 tokens and 64 slots, and those of a slab.
+const PAGES: u32 = 819_456;
+const SLAB: u32 = 2048;
+/// The most rows of a pass.
+const ROWS: usize = 16384;
 
-/// Gives out pages, as the engine would.
-#[derive(Default)]
-struct Pages {
+/// The token at a position, as in `original.cu`.
+fn token(at: u32) -> u32 {
+    1000 + at % 5000
+}
+
+/// The engine, for the work that `original.cu` does. It gives the mover real orders, gives out the pages, and knows how
+/// long each slot is.
+struct Engine {
+    recorder: Recorder,
+    mover: Mover,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
+    /// The tables that each slot had in its last pass, as all ranks know them.
+    known: Tables,
+    /// Pages that came back. The lowest one goes first.
+    free: BTreeSet<u32>,
     next: u32,
+    lengths: BTreeMap<u32, usize>,
 }
 
-impl Pages {
-    /// Rows of slots: which slot, from which position on, and how many. The tokens are those of `original.cu`.
+/// How branches end: one of them wins and keeps so many of its rows, or the slot keeps so many of its own.
+enum Ends {
+    With(u32, u32),
+    Without(u32),
+}
+
+impl Engine {
+    fn new(recorder: Recorder, mover: Mover) -> Self {
+        let (tables, free, lengths) = Default::default();
+        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+    }
+
+    fn phase(&self, name: &str) {
+        self.recorder.phase(name);
+    }
+
+    fn order(&mut self, order: Order) -> Result<Answer> {
+        let answer = self.mover.obey(order)?;
+        check!(answer != Answer::Full, "no memory");
+        Ok(answer)
+    }
+
+    fn length(&self, slot: u32) -> usize {
+        self.lengths.get(&slot).copied().unwrap_or(0)
+    }
+
+    /// Rows of slots: which slot, from which position on, and how many.
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
-        let mut parts: Vec<Rows> = Vec::new();
-        for &(slot, from, count) in rows {
-            let mut tokens: Vec<u32> = (from..from + count).map(|at| 1000 + at as u32 % 5000).collect();
-            let drafts = if kind == Kind::Decode { tokens.split_off(1) } else { Vec::new() };
-            let same = self.tables.entry(slot).or_default().each_ref().map(|table| table.len() as u32);
-            parts.push(Rows { slot, from: from as u32, tokens, drafts, tables: Default::default(), same });
-        }
         for source in 0..4 {
-            for &(slot, from, count) in rows.iter().rev() {
-                let entries = if source == 3 { from + count } else { (from + count).div_ceil(2) };
-                let table = &mut self.tables.get_mut(&slot).expect("it was made above")[source];
-                while table.len() < entries.div_ceil(PAGE) {
-                    table.push(self.next);
-                    self.next += 1;
-                }
+            // For prompts ds41-fast has the slots in a map. The last one comes first there, and those that were in it
+            // when it grew are in order again.
+            let grown = if kind == Kind::Decode { rows.len() } else if rows.len() > 13 { 13 } else { 0 };
+            for &(slot, from, count) in rows[grown..].iter().rev().chain(&rows[..grown]) {
+                self.reach(slot, source, entries(source, from + count));
             }
         }
-        for part in &mut parts {
-            part.tables = self.tables[&part.slot].clone();
-        }
-        Work { copies: Vec::new(), kind: kind as u32, from: 0, to: LAYERS as u32, parts }
+        let parts = rows.iter().map(|&(slot, from, count)| Rows {
+            slot,
+            from: from as u32,
+            tokens: (from as u32..(from + count) as u32).map(token).collect(),
+            drafts: Vec::new(),
+            tables: self.tables[&slot].clone(),
+            same: [0; 4],
+        });
+        Work { copies: Vec::new(), kind: kind as u32, from: 0, to: LAYERS as u32, parts: parts.collect() }
     }
-}
 
-/// All that is ported of the layers for a few rows, and the norm in front of the head. `Layers::run` has them in this
-/// order too.
-fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
-    let (stream, numbers) = (on.stream, ..length * HIDDEN);
-    for half in plan(Kind::PromptEnd, length, Some(0))? {
-        let (number, layer) = (half.layer, &weights.layers[half.layer]);
-        if half.is_compressed() {
-            rows.norm(on, &layer.attention_mix.norm, 0, length)?;
-        }
-        if half.starts {
-            rows.start(on, &layer.attention_mix, length, layer.chooser.is_some())?;
-        }
-        let Some(next) = weights.layers.get(number + 1) else {
-            // Only the last row goes on from here.
-            rows.share(on, &layer.attention_mix, length, 1)?;
-            on.ring.sum(stream, &mut stream.write(&mut rows.output, ..HIDDEN)?, None)?;
-            rows.go_on_last(on, &layer.forward_mix, length, 1)?;
-            on.ring.sum(stream, &mut stream.write(&mut rows.output, ..HIDDEN)?, None)?;
-            rows.update(on, length - 1, 1)?;
-            return rows.norm(on, &weights.norm, length - 1, 1);
-        };
-        on.ring.sum(stream, &mut stream.write(&mut rows.output, numbers)?, None)?;
-        rows.share(on, &layer.attention_mix, length, length)?;
-        rows.go_on(on, &layer.forward_mix, length, true)?;
-        on.ring.begin_waves(stream, length, true, false)?;
-        on.ring.sum_waves(stream, &mut stream.write(&mut rows.output, numbers)?, true, None)?;
-        rows.share(on, &layer.forward_mix, length, length)?;
-        if half.goes_on {
-            rows.go_on(on, &next.attention_mix, length, next.chooser.is_some())?;
-        } else {
-            rows.update(on, 0, length)?;
-        }
+    /// The same, where all but the first token of each slot are drafts.
+    fn drafts(&mut self, rows: &[(u32, usize, usize)]) -> Work {
+        let mut work = self.work(Kind::Decode, rows);
+        work.parts.iter_mut().for_each(|part| part.drafts = part.tokens.split_off(1));
+        work
     }
-    Ok(())
-}
 
-/// The sums of a decode pass that mix the streams too, in the graphs that it is cut into. An Engram adds to the streams
-/// before its layer, so the end of the layer before is another kernel.
-fn mix_decode(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, count: usize) -> Result<()> {
-    let sent = Sent::Placed { halves: count > 1 };
-    for part in [0..1, 1..14, 14..LAYERS] {
-        let graph = on.stream.capture(|| {
-            for number in part.clone() {
-                rows.sum_and_go_on(on, &weights.layers[number].forward_mix, count, sent, None)?;
-                if number + 1 < part.end {
-                    rows.sum_and_go_on(on, &weights.layers[number + 1].attention_mix, count, sent, None)?;
-                }
-            }
-            // The last sum of a graph isn't mixed by this kernel, but the streams change places all the same.
-            rows.turn();
-            Ok(())
-        })?;
-        on.stream.run(&graph)?;
-    }
-    Ok(())
-}
-
-/// The sums of the drafter that mix its streams, but for the last one, in a graph with the stream that finds the mixes
-/// meanwhile. Whoever ports the drafter takes this out.
-fn mix_drafts(
-    on: On<'_>, aux: &Stream, [start, done]: [&Event; 2], weights: &Weights, rows: &mut layers::Rows, drafts: usize,
-) -> Result<()> {
-    let (On { stream, ring, .. }, count) = (on, drafts * DRAFTED);
-    let layers = &weights.draft.layers;
-    let mut mixes = layers.iter().flat_map(|layer| [&layer.attention_mix, &layer.forward_mix]).skip(1);
-    let graph = stream.capture(|| {
-        let way = ring.way(count * HIDDEN)?;
-        for number in 0..2 * layers.len() {
-            stream.record(start)?;
-            aux.wait_for(start)?;
-            aux.record(done)?;
-            ring.wait_for_draft(stream, count * HIDDEN, way)?;
-            stream.wait_for(done)?;
-            let Some(mix) = mixes.next() else {
-                break;
-            };
-            let mixing = DraftMixing {
-                streams: stream.read(&rows.streams, ..count * 4 * HIDDEN)?,
-                shares: stream.read(&rows.shares, ..count * 4)?,
-                crossed: stream.read(&rows.crossed, ..count * 16)?,
-                weighed: stream.read(&rows.next_weighed, ..count * 4)?,
-                norm: stream.read(&mix.norm, ..)?,
-                input: stream.write(&mut rows.input, ..count * HIDDEN)?,
-                then: Then::Half {
-                    once: number == 0,
-                    next: stream.write(&mut rows.next, ..count * 4 * HIDDEN)?,
-                    scale: stream.write(&mut rows.scale, ..count)?,
-                    codes: stream.write(&mut rows.codes, ..count * HIDDEN)?,
-                    scales: stream.write(&mut rows.scales, ..count * HIDDEN / 32)?,
-                },
-                drafts,
-                length: DRAFTED,
-            };
-            ring.sum_and_mix_draft(stream, way, mixing)?;
-            swap(&mut rows.streams, &mut rows.next);
-            swap(&mut rows.weighed, &mut rows.next_weighed);
+    /// A pass. `prompt` is how long the whole prompt of each part is, or 0.
+    fn run(&mut self, work: &Work, prompt: usize, sample: Sample) -> Result<Answer> {
+        let words = self.known.write(work);
+        self.known.follow(&words)?;
+        for part in &work.parts {
+            self.lengths.insert(part.slot, part.from as usize + part.len());
         }
-        swap(&mut rows.streams, &mut rows.next);
-        swap(&mut rows.weighed, &mut rows.next_weighed);
+        let asked = vec![Asked { prompt: prompt as u32, sample }; work.parts.len()];
+        let answer = self.order(Order::Run { as_many: false, asked, work: words })?;
+        Ok(answer)
+    }
+
+    fn reset(&mut self, slots: &[u32]) -> Result<()> {
+        for &slot in slots {
+            self.order(Order::Reset { slots: vec![slot] })?;
+            self.go_back(slot, 0);
+        }
         Ok(())
-    })?;
-    stream.run(&graph)
+    }
+
+    /// A whole prompt, in chunks.
+    fn prompt(&mut self, slot: u32, length: usize) -> Result<()> {
+        self.reset(&[slot])?;
+        for from in (0..length).step_by(ROWS) {
+            let count = (length - from).min(ROWS);
+            let kind = if from + count == length { Kind::PromptEnd } else { Kind::Prompt };
+            let work = self.work(kind, &[(slot, from, count)]);
+            self.run(&work, length, SAMPLE)?;
+        }
+        Ok(())
+    }
+
+    /// Several short prompts in one pass.
+    fn prompts(&mut self, slots: Range<u32>, length: usize) -> Result<()> {
+        self.reset(&slots.clone().collect::<Vec<_>>())?;
+        let work = self.work(Kind::PromptEnd, &slots.map(|slot| (slot, 0, length)).collect::<Vec<_>>());
+        self.run(&work, length, SAMPLE)?;
+        Ok(())
+    }
+
+    /// A pass over so many rows, up to six for each slot.
+    fn wide(&mut self, count: usize, sample: Sample) -> Result<()> {
+        let of = |slot: usize| (slot as u32, self.length(slot as u32), (count - slot * 6).min(6));
+        let rows: Vec<_> = (0..count.div_ceil(6)).map(of).collect();
+        let work = self.work(Kind::Decode, &rows);
+        self.run(&work, 0, sample)?;
+        Ok(())
+    }
+
+    /// The drafter guesses so many tokens for each of the slots.
+    fn draft(&mut self, slots: &[u32], count: u32) -> Result<()> {
+        let of = |&slot: &u32| Drafting {
+            slot, token: 1000, position: self.length(slot) as u32 - 1, depth: count, sample: SAMPLE,
+        };
+        let slots = slots.iter().map(of).collect();
+        self.order(Order::Draft { count, slots })?;
+        Ok(())
+    }
+
+    /// Checks so many drafts for each slot, and so many of these stay.
+    fn verify(&mut self, slots: &[u32], drafts: usize, kept: usize) -> Result<()> {
+        let rows: Vec<_> = slots.iter().map(|&slot| (slot, self.length(slot), drafts + 1)).collect();
+        let work = self.drafts(&rows);
+        self.run(&work, 0, SAMPLE)?;
+        let cut = |&(slot, from, _): &(u32, usize, usize)| Cut {
+            slot, length: (from + kept + 1) as u32, rows: kept as u32 + 1,
+        };
+        self.order(Order::Cut { slots: rows.iter().map(cut).collect() })?;
+        rows.into_iter().for_each(|(slot, from, _)| self.go_back(slot, from + kept + 1));
+        Ok(())
+    }
+
+    /// Six rows of slot 9, and branches in slots 40 and 41 after so many drafts, with so many tokens.
+    fn branch(&mut self, given: &[(u32, u32)], ends: Ends) -> Result<()> {
+        let base = self.length(9);
+        let branches: Vec<_> =
+            (40..).zip(given).map(|(slot, &(depth, length))| Branch { slot, depth, length }).collect();
+        let mut copies = Vec::new();
+        let mut rows = vec![(9, base, 6)];
+        for one in &branches {
+            // It has the full pages of the slot, and a copy of the one that isn't.
+            for source in 0..4 {
+                let full = entries(source, base) / PAGE;
+                let from = self.tables[&9][source].clone();
+                self.tables.entry(one.slot).or_default()[source] = from[..full].to_vec();
+                self.reach(one.slot, source, entries(source, base + (one.depth + 1 + one.length) as usize));
+                if let (Some(&from), Some(&to)) = (from.get(full), self.tables[&one.slot][source].get(full)) {
+                    copies.push(Copied { from, to });
+                }
+            }
+            rows.push((one.slot, base + one.depth as usize + 1, one.length as usize));
+        }
+        let mut work = self.drafts(&rows);
+        work.copies = copies;
+        self.order(Order::Branch { slot: 9, base: base as u32, branches: branches.clone() })?;
+        self.run(&work, 0, SAMPLE)?;
+        let length = match ends {
+            Ends::With(slot, kept) => {
+                self.order(Order::Join { slot: 9, winner: Some(slot), kept })?;
+                base + (given[slot as usize - 40].0 + 1 + kept) as usize
+            }
+            Ends::Without(rows) => {
+                self.order(Order::Join { slot: 9, winner: None, kept: 0 })?;
+                let length = base as u32 + rows;
+                self.order(Order::Cut { slots: vec![Cut { slot: 9, length, rows }] })?;
+                length as usize
+            }
+        };
+        self.go_back(9, length);
+        branches.iter().for_each(|one| self.go_back(one.slot, 0));
+        Ok(())
+    }
+
+    fn reach(&mut self, slot: u32, source: usize, entries: usize) {
+        let table = &mut self.tables.entry(slot).or_default()[source];
+        while table.len() < entries.div_ceil(PAGE) {
+            table.push(self.free.pop_first().unwrap_or_else(|| {
+                self.next += 1;
+                self.next - 1
+            }));
+        }
+    }
+
+    /// A slot has only so many tokens left. Its pages after these are free, unless another slot has them too.
+    fn go_back(&mut self, slot: u32, length: usize) {
+        self.lengths.insert(slot, length);
+        for source in 0..4 {
+            let table = &mut self.tables.entry(slot).or_default()[source];
+            let gone = table.split_off(table.len().min(entries(source, length).div_ceil(PAGE)));
+            let held = |page: &u32| self.tables.values().flatten().flatten().any(|other| other == page);
+            let gone: Vec<u32> = gone.into_iter().filter(|page| !held(page)).collect();
+            self.free.extend(gone);
+        }
+    }
+}
+
+/// How many entries of a source so many tokens have.
+fn entries(source: usize, tokens: usize) -> usize {
+    if source == 3 { tokens } else { tokens / 2 }
 }
 
 /// What the stand-in for the driver has beside the driver's own functions: `tests/trace/recorder.hpp`.
@@ -361,82 +538,115 @@ fn text(text: &str) -> CString {
 }
 
 fn run(recorder: Recorder, pack: &str) -> Result<()> {
-    let device = Device::new(Some(Rc::new(move |what, name| recorder.named(what, name))))?;
-    let kernels = Kernels::load(&device)?;
-    recorder.phase("load");
-    let pack = Pack::load(&device, Path::new(pack), false)?;
-    let weights = Weights::bind(&pack, &kernels)?;
+    leave_out_what_is_missing();
+    let names = Rc::new(move |what, name: &str| recorder.named(what, name));
+    let connect = Box::new(move |device: &Device| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+        recorder.phase("start");
+        let told = Rc::new(Told::new(recorder, device)?);
+        Ok((told.clone(), told))
+    });
+    let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
+    all.phase("load");
+    all.order(Order::Load { rank: 0, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
+    all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
+    all.phase("warm");
+    all.order(Order::Warm)?;
 
-    recorder.phase("start");
-    let stream = device.stream("stream", 0, true)?;
-    // As many pages as `kv_pool_layout` gives for 20,971,520 tokens and 64 slots.
-    let mut slots = Slots::new(&device, 819_456, 2048)?;
-    check!(slots.pages.map(&[0, 1, 2, 3], &stream)?, "no memory for the first slabs");
-    let mut pass = Pass::new(&device, 16384)?;
-    let mut streams = layers::Rows::new(&device, 16384)?;
-    let out = device.event("ev_fwd_out")?;
-    let aux = device.stream("s_aux", -5, false)?;
-    let (mixing, mixed) = (device.event("ev_dspark_mhc_start")?, device.event("ev_dspark_mhc_done")?);
-    let ring = Told::new(recorder, &device)?;
-    device.settle()?;
-
-    let on = On { kernels: &kernels, stream: &stream, ring: &ring };
-    let mut pages = Pages::default();
-    for (slot, length) in [(0, 12), (1, 100), (2, 600), (3, 1000), (4, 1500)] {
-        recorder.phase(&format!("prefill_{length}"));
-        let work = pages.work(Kind::PromptEnd, &[(slot, 0, length)]);
-        slots.send(&stream, &work)?;
-        pass.send(&stream, &work, &[ASKED], None)?;
-        if length == 100 {
-            mix_layers(on, &weights, &mut streams, length)?;
-        }
-        pass.send_samples(&stream, &[(length as u32 - 1, ASKED.sample)])?;
-        stream.finish()?;
+    for (slot, length) in (0..).zip([12, 100, 600, 1000, 1500, 2000, 5000, 9000, 16384, 40000]) {
+        all.phase(&format!("prefill_{length}"));
+        all.prompt(slot, length)?;
     }
-    // These phases of `original.cu` aren't here, but they take pages.
-    for (slot, from, count) in
-        [(5, 0, 2000), (6, 0, 5000), (7, 0, 9000), (8, 0, 16384), (9, 0, 16384), (9, 16384, 16384), (9, 32768, 7232)]
-    {
-        pages.work(Kind::Prompt, &[(slot, from, count)]);
+    all.phase("prefill_3x300");
+    all.prompts(10..13, 300)?;
+    all.phase("prefill_24x64");
+    all.prompts(10..34, 64)?;
+    all.phase("prefill_sliced");
+    all.reset(&[9])?;
+    let mut work = all.work(Kind::PromptEnd, &[(9, 0, 9000)]);
+    for (from, to) in [(0, 5), (5, 12), (12, 40)] {
+        (work.from, work.to) = (from, to);
+        all.run(&work, 9000, SAMPLE)?;
     }
-    recorder.phase("prefill_3x300");
-    let work = pages.work(Kind::PromptEnd, &[(10, 0, 300), (11, 0, 300), (12, 0, 300)]);
-    slots.send(&stream, &work)?;
-    pass.send(&stream, &work, &[ASKED; 3], None)?;
-    pass.send_samples(&stream, &[(299, ASKED.sample); 3])?;
-    stream.finish()?;
 
-    let branches = vec![Branch { slot: 40, depth: 1, length: 1 }, Branch { slot: 41, depth: 2, length: 1 }];
-    let branched = Branched { slot: 9, base: 9058, branches };
-    for (name, rows) in [
-        ("decode_1", &[(0, 12, 1)][..]),
-        ("decode_4", &[(0, 13, 1), (1, 100, 1), (2, 600, 1), (3, 1000, 1)]),
-        ("verify_1", &[(9, 9000, 6)]),
-        ("verify_4", &[(0, 14, 6), (1, 101, 6), (2, 601, 6), (3, 1001, 6)]),
-        ("fork", &[(9, 9058, 6), (40, 9060, 1), (41, 9061, 1)]),
+    for again in ["", "_again"] {
+        let named = |name| format!("{name}{again}");
+        all.phase(&named("decode_1"));
+        let rows = [(0, all.length(0), 1)];
+        let work = all.work(Kind::Decode, &rows);
+        all.run(&work, 0, SAMPLE)?;
+        all.phase(&named("decode_4"));
+        let rows = [0, 1, 2, 3].map(|slot| (slot, all.length(slot), 1));
+        let work = all.work(Kind::Decode, &rows);
+        all.run(&work, 0, SAMPLE)?;
+        all.phase(&named("draft_1"));
+        all.draft(&[9], 5)?;
+        all.phase(&named("verify_1"));
+        all.verify(&[9], 5, 2)?;
+        all.phase(&named("draft_4"));
+        all.draft(&[0, 1, 2, 3], 5)?;
+        all.phase(&named("verify_4"));
+        all.verify(&[0, 1, 2, 3], 5, 5)?;
+        all.phase(&named("draft_1_deep"));
+        all.draft(&[9], 7)?;
+        all.phase(&named("verify_1_deep"));
+        all.verify(&[9], 7, 7)?;
+    }
+    for count in [2, 3, 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192] {
+        all.phase(&format!("decode_{count}_rows"));
+        all.wide(count, SAMPLE)?;
+    }
+    for count in [2, 8, 16, 32] {
+        all.phase(&format!("draft_{count}"));
+        all.draft(&(0..count).collect::<Vec<_>>(), 5)?;
+    }
+    all.phase("decode_greedy");
+    all.wide(6, GREEDY)?;
+    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`.
+    all.phase("decode_logits");
+    all.wide(6, SAMPLE)?;
+
+    all.phase("fork");
+    all.branch(&[(1, 1), (2, 1)], Ends::With(40, 1))?;
+    let length = all.length(9) as u32;
+    all.phase("checkpoint");
+    all.order(Order::Keep { slot: 9, length, number: 1 })?;
+    all.phase("restore");
+    all.order(Order::Restore { slot: 9, length, number: 1 })?;
+    all.phase("sample");
+    all.order(Order::Sample { slots: vec![Sampling { slot: 9, position: length - 1, sample: SAMPLE }] })?;
+
+    // A request that shares 4,096 tokens with slot 9. Its pages come with its first pass.
+    all.phase("resume");
+    all.reset(&[8])?;
+    let shared = all.tables[&9].clone();
+    for (source, (table, pages)) in all.tables.entry(8).or_default().iter_mut().zip(shared).enumerate() {
+        *table = pages[..entries(source, 4096) / PAGE].to_vec();
+    }
+    all.order(Order::Replay { slot: 8, from: 4096 - 256, kept: 4096 })?;
+    // The Engram needs the last ones before the rows that run.
+    let tokens = (4096 - 256 - 3..4096).map(token).collect();
+    all.order(Order::Ahead { slot: 8, from: 4096 - 256 - 3, tokens })?;
+    let work = all.work(Kind::PromptEnd, &[(8, 4096 - 256, 256 + 40)]);
+    all.run(&work, 4096 + 40, SAMPLE)?;
+    all.phase("image");
+    // There is no order yet that says what is in the image. These tokens say which rows it fills.
+    all.reset(&[7])?;
+    let mut work = all.work(Kind::PromptEnd, &[(7, 0, 1200)]);
+    work.parts[0].tokens[100..500].fill(IMAGE);
+    all.run(&work, 1200, SAMPLE)?;
+
+    for (name, branches, ends) in [
+        ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),
+        ("fork_whole", &[(0, 3), (4, 1)], Ends::With(40, 3)),
+        ("fork_second", &[(1, 1), (3, 1)], Ends::With(41, 1)),
+        ("fork_nothing", &[(2, 2)], Ends::Without(2)),
     ] {
-        let count = rows.len();
-        recorder.phase(name);
-        let work = pages.work(Kind::Decode, rows);
-        pass.send(&stream, &work, &vec![ASKED; rows.len()], (name == "fork").then_some(&branched))?;
-        if name.starts_with("decode") {
-            mix_decode(on, &weights, &mut streams, count)?;
-            stream.finish()?;
-            recorder.phase(&name.replace("decode", "draft"));
-            mix_drafts(on, &aux, [&mixing, &mixed], &weights, &mut streams, count)?;
-            device.settle()?;
-        } else {
-            stream.record(&out)?;
-            device.reach(&out)?;
-        }
+        all.phase(name);
+        all.branch(branches, ends)?;
     }
-
-    recorder.phase("checkpoint");
-    slots.keep(&stream, 9, 100, 1)?;
-    recorder.phase("restore");
-    slots.restore(&stream, 9, 100, 1)?;
-    recorder.phase("end");
-    stream.finish()
+    all.phase("stop");
+    all.order(Order::Stop)?;
+    Ok(())
 }
 
 fn main() {

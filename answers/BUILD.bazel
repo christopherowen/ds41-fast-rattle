@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "answers",
+    deps = [
+        "//calls",
+        "//stops",
+        "@rattle//library/std",
+    ],
+)

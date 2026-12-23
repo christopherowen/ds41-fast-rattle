@@ -1,0 +1,296 @@
+-- The blocks that a job gets: enough of them, all free, and none twice.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Choosing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take
+from Rattle.shelf.crate.proofs.Owning use Distinct
+from Rattle.shelf.crate.proofs.Vacating use true-or-not
+from Rattle.shelf.specs.Calls use
+    after_block, all_from, chosen, free_blocks, is_full, is_none, owner_of, picked, taken, turn
+from Rattle.shelf.types use Owner, Shelf
+from RattleGenerated.Prelude use cond
+from native.Bool use ltb
+from native.List use
+    drop, drop-eq-get_or-cons, drop-length, get_elem?, get_or, length, length-append, length-take, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## In turn
+
+after-block : (block count : ℕ) → block < count
+    → ((block + 1 < count) × (after_block block count ≡ suc block))
+        ⊎ ((block + 1 ≡ count) × (after_block block count ≡ 0))
+after-block block count here = grind only here
+
+turn-at : (left block count index : ℕ) {found : ℕ} → block < count → left ≤ count
+    → get_elem? (turn left block count) index ≡ some found
+    → (index < left) × (found < count) × ((found ≡ block + index) ⊎ (found + count ≡ block + index))
+turn-at zero _ _ _ _ _ never = absurd (grind only never)
+turn-at (suc left) block count zero here _ is = (omega only, grind only (is, here), inl (grind only is))
+turn-at (suc left) block count (suc index) {found} here few is = elim (after-block block count here) [
+  | inl (more, next) ↦
+      let (inside, small, where_is) = turn-at left (suc block) count index (omega only more) (omega only few)
+          (subst (λ b. get_elem? (turn left b count) index ≡ some found) next is) in
+      (omega only inside, small, elim where_is [ | inl there ↦ inl (omega only there) | inr there ↦ inr
+          (omega only there) ])
+  | inr (last, next) ↦
+      let (inside, small, where_is) = turn-at left 0 count index (omega only here) (omega only few)
+          (subst (λ b. get_elem? (turn left b count) index ≡ some found) next is) in
+      (omega only inside, small,
+        elim where_is [ | inl there ↦ inr (omega only (there, last)) | inr never ↦ absurd
+            (omega only (never, inside, few, small)) ])
+]
+
+turn-distinct : (left block count : ℕ) → block < count → left ≤ count → Distinct (turn left block count)
+turn-distinct left block count here few one other found this that =
+    let (first, _, one_is) = turn-at left block count one here few this in
+    let (second, _, other_is) = turn-at left block count other here few that in
+    elim one_is [
+      | inl this ↦ elim other_is [ | inl that ↦ omega only (this, that) | inr that ↦ omega only
+          (this, that, first, second, few) ]
+      | inr this ↦ elim other_is [ | inl that ↦ omega only (this, that, first, second, few) | inr that ↦ omega only
+          (this, that) ]
+    ]
+
+-- ## Those that are free
+
+is-none : (owner : Option Owner) → is_none owner ≡ true → owner ≡ none
+is-none none _ = refl
+is-none (some _) never = absurd (grind only never)
+
+pub chosen-was : (flag : Bool) (list : List ℕ) (shelf : Shelf) (index : ℕ) {block : ℕ}
+    → get_elem? (chosen flag list shelf) index ≡ some block
+    → (at : ℕ) × (get_elem? list at ≡ some block) × (owner_of block shelf.owners ≡ none)
+        × (is_full block shelf.full ≡ flag)
+chosen-was _ [] _ _ never = absurd (grind only never)
+chosen-was flag (one ∷ rest) shelf index {block} is =
+    on (owner_of one shelf.owners) refl (is_full one shelf.full) refl flag refl index is
+        (λ at. chosen-was flag rest shelf at)
+  where
+    Found : Type 0
+    Found = (at : ℕ) × (get_elem? (one ∷ rest) at ≡ some block) × (owner_of block shelf.owners ≡ none)
+        × (is_full block shelf.full ≡ flag)
+    later : ((at : ℕ) × (get_elem? rest at ≡ some block) × (owner_of block shelf.owners ≡ none)
+        × (is_full block shelf.full ≡ flag)) → Found
+    later (at, there, free, same) = (suc at, there, free, same)
+    here : owner_of one shelf.owners ≡ none → is_full one shelf.full ≡ flag → one ≡ block → Found
+    here free same is = (0, ap some is, ap (λ b. owner_of b shelf.owners) (sym is) ∙ free,
+        ap (λ b. is_full b shelf.full) (sym is) ∙ same)
+    on : (owner : Option Owner) → owner_of one shelf.owners ≡ owner → (full : Bool) → is_full one shelf.full ≡ full
+        → (wanted : Bool)
+        → flag ≡ wanted → (index : ℕ)
+        → get_elem? (cond (is_none owner && cond wanted full (not full)) (one ∷ chosen flag rest shelf)
+            (chosen flag rest shelf)) index ≡ some block
+        → ((at : ℕ) → get_elem? (chosen flag rest shelf) at ≡ some block
+          → (at : ℕ) × (get_elem? rest at ≡ some block) × (owner_of block shelf.owners ≡ none)
+              × (is_full block shelf.full ≡ flag))
+        → Found
+    on none free true full true same zero is _ = here free (full ∙ sym same) (grind only is)
+    on none _ true _ true _ (suc index) is more = later (more index is)
+    on none free false full false same zero is _ = here free (full ∙ sym same) (grind only is)
+    on none _ false _ false _ (suc index) is more = later (more index is)
+    on none _ true _ false _ index is more = later (more index is)
+    on none _ false _ true _ index is more = later (more index is)
+    on (some _) _ _ _ _ _ index is more = later (more index is)
+
+distinct-cons : (one : ℕ) {rest : List ℕ} → ((index : ℕ) → get_elem? rest index ≢ some one) → Distinct rest
+    → Distinct (one ∷ rest)
+distinct-cons _ _ _ zero zero _ _ _ = refl
+distinct-cons one others _ zero (suc other) block this that = absurd (others other (that ∙ sym this))
+distinct-cons one others _ (suc index) zero block this that = absurd (others index (this ∙ sym that))
+distinct-cons _ _ distinct (suc one) (suc other) block this that = ap suc (distinct one other block this that)
+
+first-only : {one : ℕ} {rest : List ℕ} → Distinct (one ∷ rest) → (index : ℕ) → get_elem? rest index ≢ some one
+first-only {one} distinct index there =
+    let same : 0 ≡ suc index = distinct 0 (suc index) one refl there in absurd (omega only same)
+
+rest-distinct : {one : ℕ} {rest : List ℕ} → Distinct (one ∷ rest) → Distinct rest
+rest-distinct distinct one other block this that =
+    let same : suc one ≡ suc other = distinct (suc one) (suc other) block this that in omega only same
+
+pub chosen-distinct : (flag : Bool) (list : List ℕ) (shelf : Shelf) → Distinct list → Distinct (chosen flag list shelf)
+chosen-distinct _ [] _ _ = λ _ _ _ never _. absurd (grind only never)
+chosen-distinct flag (one ∷ rest) shelf distinct =
+    on (is_none (owner_of one shelf.owners) && cond flag (is_full one shelf.full) (not (is_full one shelf.full)))
+      (chosen-distinct flag rest shelf (rest-distinct distinct))
+      (λ index there. let (at, that, _, _) = chosen-was flag rest shelf index there in first-only distinct at that)
+  where
+    on : (test : Bool) → Distinct (chosen flag rest shelf)
+        → ((index : ℕ) → get_elem? (chosen flag rest shelf) index ≢ some one)
+        → Distinct (cond test (one ∷ chosen flag rest shelf) (chosen flag rest shelf))
+    on true more others = distinct-cons one others more
+    on false more _ = more
+
+take-was : (count : ℕ) (list : List ℕ) (index : ℕ) {block : ℕ} → get_elem? (take count list) index ≡ some block
+    → get_elem? list index ≡ some block
+take-was count list index is =
+    let inside : index < min count (length list) = rw (sym (length-take count list))
+        (at_bound (take count list) index is) in
+    sym (at_take list count index (omega only inside)) ∙ is
+
+append-was : (one other : List ℕ) (index : ℕ) {block : ℕ} → get_elem? (one ++ other) index ≡ some block
+    → ((index < length one) × (get_elem? one index ≡ some block))
+      ⊎ ((at : ℕ) × (index ≡ length one + at) × (get_elem? other at ≡ some block))
+append-was [] _ index is = inr (index, omega only, is)
+append-was (_ ∷ _) _ zero is = inl (omega only, is)
+append-was (_ ∷ rest) other (suc index) is = elim (append-was rest other index is) [
+  | inl (inside, there) ↦ inl (omega only inside, there)
+  | inr (at, sum, there) ↦ inr (at, omega only sum, there)
+]
+
+-- ## The blocks of a job
+
+start-of : (next count : ℕ) → 0 < count → cond (ltb next count) next 0 < count
+start-of next count more = grind only more
+
+pub picked-was : (need : ℕ) (shelf : Shelf) (index : ℕ) {block : ℕ} → 0 < length shelf.owners
+    → get_elem? (picked need shelf) index ≡ some block
+    → (block < length shelf.owners) × (owner_of block shelf.owners ≡ none)
+picked-was need shelf index some_blocks is = elim (append-was (taken true need shelf) _ index is) [
+  | inl (_, there) ↦ from true (take-was need _ index there)
+  | inr (at, _, there) ↦ from false (take-was (need - length (taken true need shelf)) _ at there)
+]
+  where
+    count : ℕ
+    count = length shelf.owners
+    from : (flag : Bool) {at block : ℕ} → get_elem? (chosen flag (all_from shelf.next count) shelf) at ≡ some block
+        → (block < length shelf.owners) × (owner_of block shelf.owners ≡ none)
+    from flag {at} there =
+        let (that, is, free, _) = chosen-was flag (all_from shelf.next count) shelf at there in
+        let (_, small, _) = turn-at count (cond (ltb shelf.next count) shelf.next 0) count that
+            (start-of shelf.next count some_blocks) (omega only) is in
+        (small, free)
+
+pub picked-distinct : (need : ℕ) (shelf : Shelf) → 0 < length shelf.owners → Distinct (picked need shelf)
+picked-distinct need shelf some_blocks one other block this that =
+    elim (append-was (taken true need shelf) _ one this) [
+      | inl (first, here) ↦ elim (append-was (taken true need shelf) _ other that) [
+          | inl (_, there) ↦ chosen-distinct true all shelf distinct one other block (take-was need _ one here)
+              (take-was need _ other there)
+          | inr (at, _, there) ↦ absurd
+              (grind only (flag-of true one (take-was need _ one here), flag-of false at (take-was _ _ at there)))
+        ]
+      | inr (at, sum, here) ↦ elim (append-was (taken true need shelf) _ other that) [
+          | inl (_, there) ↦ absurd
+              (grind only (flag-of false at (take-was _ _ at here), flag-of true other (take-was need _ other there)))
+          | inr (there, sum', that) ↦
+              let same = chosen-distinct false all shelf distinct at there block (take-was _ _ at here)
+                  (take-was _ _ there that) in
+              omega only (sum, sum', same)
+        ]
+    ]
+  where
+    all : List ℕ
+    all = all_from shelf.next (length shelf.owners)
+    distinct : Distinct (all_from shelf.next (length shelf.owners))
+    distinct = turn-distinct (length shelf.owners) _ (length shelf.owners)
+        (start-of shelf.next (length shelf.owners) some_blocks) (omega only)
+    flag-of : (flag : Bool) (at : ℕ) → get_elem? (chosen flag (all_from shelf.next (length shelf.owners)) shelf) at
+        ≡ some block
+        → is_full block shelf.full ≡ flag
+    flag-of flag at there = let (_, _, _, is) =
+        chosen-was flag (all_from shelf.next (length shelf.owners)) shelf at there in is
+
+-- ## There are enough
+
+abbrev free-one : Option Owner → ℕ
+free-one none = 1
+free-one (some _) = 0
+
+abbrev free-in : List ℕ → List (Option Owner) → ℕ
+free-in [] _ = 0
+free-in (block ∷ rest) owners = free-one (owner_of block owners) + free-in rest owners
+
+chosen-count : (list : List ℕ) (shelf : Shelf)
+    → length (chosen true list shelf) + length (chosen false list shelf) ≡ free-in list shelf.owners
+chosen-count [] _ = refl
+chosen-count (one ∷ rest) shelf = on (owner_of one shelf.owners) (is_full one shelf.full) (chosen-count rest shelf)
+  where
+    on : (owner : Option Owner) (full : Bool)
+        → length (chosen true rest shelf) + length (chosen false rest shelf) ≡ free-in rest shelf.owners
+        → length (cond (is_none owner && full) (one ∷ chosen true rest shelf) (chosen true rest shelf))
+          + length (cond (is_none owner && not full) (one ∷ chosen false rest shelf) (chosen false rest shelf))
+          ≡ free-one owner + free-in rest shelf.owners
+    on none true more = omega only more
+    on none false more = omega only more
+    on (some _) _ more = omega only more
+
+free-from : (owners : List (Option Owner)) (block : ℕ) → block < length owners
+    → free_blocks (drop block owners) ≡ free-one (owner_of block owners) + free_blocks (drop (suc block) owners)
+free-from owners block here = ap free_blocks (drop-eq-get_or-cons owners block none here)
+    ∙ first (owner_of block owners) _
+  where
+    first : (owner : Option Owner) (rest : List (Option Owner)) → free_blocks (owner ∷ rest)
+        ≡ free-one owner + free_blocks rest
+    first none rest = omega only
+    first (some _) rest = omega only
+
+-- Until the end of the list, and when it starts again.
+free-turn : (left block : ℕ) (owners : List (Option Owner)) → block + left ≤ length owners → block < length owners
+    → free-in (turn left block (length owners)) owners + free_blocks (drop (block + left) owners) ≡ free_blocks
+        (drop block owners)
+free-turn zero block owners _ _ = omega only (ap (λ n. free_blocks (drop n owners)) (plain block))
+  where
+    plain : (block : ℕ) → block + 0 ≡ block
+    plain _ = omega only
+free-turn (suc left) block owners inside here = elim (after-block block (length owners) here) [
+  | inl (more, next) ↦
+      let rest = free-turn left (suc block) owners (omega only inside) (omega only more) in
+      rw next (omega only (free-from owners block here, rest, ap (λ n. free_blocks (drop n owners)) (sum block left)))
+  | inr (last, next) ↦
+      let nothing : left ≡ 0 = omega only (last, inside) in
+      rw nothing (omega only (free-from owners block here, ap (λ n. free_blocks (drop n owners)) (one-more block)))
+]
+  where
+    sum : (block left : ℕ) → suc block + left ≡ block + suc left
+    sum _ _ = omega only
+    one-more : (block : ℕ) → suc block ≡ block + 1
+    one-more _ = omega only
+
+free-around : (left block : ℕ) (owners : List (Option Owner)) → block < length owners → length owners ≤ block + left
+    → left ≤ length owners
+    → free-in (turn left block (length owners)) owners + free_blocks (drop (block + left - length owners) owners)
+      ≡ free_blocks (drop block owners) + free_blocks owners
+free-around zero block owners here past _ = absurd (omega only (here, past))
+free-around (suc left) block owners here past few = elim (after-block block (length owners) here) [
+  | inl (more, next) ↦
+      let rest = free-around left (suc block) owners (omega only more) (omega only past) (omega only few) in
+      rw next (omega only (free-from owners block here, rest, ap (λ n. free_blocks (drop n owners))
+          (sum block left (length owners))))
+  | inr (last, next) ↦
+      let rest = free-turn left 0 owners (omega only few) (omega only here) in
+      rw next (omega only (free-from owners block here, rest, ap (λ n. free_blocks (drop n owners)) (start left last),
+        ap (λ n. free_blocks (drop n owners)) (end-of last) ∙ ap free_blocks (drop-length owners)))
+]
+  where
+    sum : (block left count : ℕ) → suc block + left - count ≡ block + suc left - count
+    sum _ _ _ = omega only
+    start : (left : ℕ) → block + 1 ≡ length owners → 0 + left ≡ block + suc left - length owners
+    start _ last = omega only last
+    end-of : block + 1 ≡ length owners → suc block ≡ length owners
+    end-of last = omega only last
+
+free-all : (next : ℕ) (owners : List (Option Owner)) → 0 < length owners → free-in
+    (all_from next (length owners)) owners ≡ free_blocks owners
+free-all next owners some_blocks =
+    let start = cond (ltb next (length owners)) next 0 in
+    let here = start-of next (length owners) some_blocks in
+    let around = free-around (length owners) start owners here (omega only) (omega only) in
+    omega only (around, ap (λ n. free_blocks (drop n owners)) (same start (length owners)))
+  where
+    same : (start count : ℕ) → start + count - count ≡ start
+    same _ _ = omega only
+
+pub picked-length : (need : ℕ) (shelf : Shelf) → 0 < length shelf.owners → need ≤ free_blocks shelf.owners
+    → length (picked need shelf) ≡ need
+picked-length need shelf some_blocks enough =
+    let all = all_from shelf.next (length shelf.owners) in
+    let one = chosen true all shelf in
+    let other = chosen false all shelf in
+    omega only (length-append (taken true need shelf) (taken false (need - length (taken true need shelf)) shelf),
+      length-take need one, length-take (need - length (taken true need shelf)) other,
+      chosen-count all shelf, free-all shelf.next shelf.owners some_blocks, enough)
