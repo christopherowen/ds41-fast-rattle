@@ -1,0 +1,141 @@
+let (mut low, mut high) = (0, 32769);
+=>
+let (mut low, mut high) = (0, 32768);
+----
+        if below(middle, chance, degree) {
+=>
+        if !below(middle, chance, degree) {
+----
+        one * one * one <= chance * 32768
+=>
+        one * one * one < chance * 32768
+----
+        one * one * (one * one) <= chance * ONE
+=>
+        one * one * one <= chance * 32768
+----
+Runs { mean: 1_610_612_736 }
+=>
+Runs { mean: 1_073_741_824 }
+----
+self.mean = (4 * self.mean + run(chances, checked, accepted)) / 5;
+=>
+self.mean = (3 * self.mean + run(chances, checked, accepted)) / 5;
+----
+self.mean = (4 * self.mean + run(chances, checked, accepted)) / 5;
+=>
+self.mean = (4 * self.mean + run(chances, accepted, checked)) / 5;
+----
+    let shown = lesser(checked, drafted);
+=>
+    let shown = lesser(checked, 8);
+----
+    let right = lesser(accepted, shown);
+=>
+    let right = lesser(accepted, drafted);
+----
+    if right < shown || RUN <= shown {
+=>
+    if right <= shown || RUN <= shown {
+----
+        return lesser(right, RUN) as u64 * ONE;
+=>
+        return right as u64 * ONE;
+----
+root(lesser(chances[drafted as usize - 1], SURE), drafted)
+=>
+root(lesser(chances[drafted as usize - 1], SURE), 1)
+----
+            lesser(last, chances[at as usize])
+=>
+            chances[at as usize]
+----
+        run += last as u64 * ONE / base as u64;
+=>
+        run += last as u64;
+----
+        let count = lesser(count, 64);
+=>
+        let count = lesser(count, 63);
+----
+accepted: lesser(accepted, count) };
+=>
+accepted };
+----
+        if self.outcomes.len() < self.room {
+=>
+        if self.outcomes.len() <= self.room {
+----
+        self.next = if self.next + 1 == self.room { 0 }
+=>
+        self.next = if self.next + 1 == self.room { 1 }
+----
+if self.next == 0 { self.room - 1 } else { self.next - 1 }
+=>
+if self.next == 0 { self.room - 1 } else { self.next }
+----
+        last.count <= last.accepted
+=>
+        last.count < last.accepted
+----
+count as u64 <= outcome.accepted as u64 + 1 {
+=>
+count as u64 <= outcome.accepted as u64 {
+----
+                if outcome.accepted < count {
+=>
+                if outcome.accepted <= count {
+----
+if risked == 0 { before }
+=>
+if risked == 0 { 0 }
+----
+(before as u64 * (risked - failed) / risked) as u32
+=>
+(before as u64 * failed / risked) as u32
+----
+((2 * prior as u64 + count * survives as u64) / (2 + count)) as u32
+=>
+((prior as u64 + count * survives as u64) / (1 + count)) as u32
+----
+        self.copies.add(count, accepted);
+        self.passes = 0;
+=>
+        self.copies.add(count, accepted);
+        self.passes = 1;
+----
+        self.passes = lesser(self.passes + 1, 8);
+=>
+        self.passes = lesser(self.passes + 1, 7);
+----
+((4 * self.rate as u64 + now) / 5) as u32
+=>
+((self.rate as u64 + 4 * now) / 5) as u32
+----
+        8 <= self.passes || self.copies.all_right()
+=>
+        8 <= self.passes && self.copies.all_right()
+----
+            if 2 <= count && tokens * next < expected * time {
+=>
+            if tokens * next < expected * time {
+----
+            if 2 <= count && tokens * next < expected * time {
+=>
+            if 2 <= count && tokens * time < expected * next {
+----
+        if 21 * time * (self.rate as u64) < tokens * 61_440_000 { best }
+=>
+        if 20 * time * (self.rate as u64) < tokens * 61_440_000 { best }
+----
+            last = lesser(last, self.copies.blend(prior, survives));
+=>
+            last = self.copies.blend(prior, survives);
+----
+    } else if count <= 4 {
+=>
+    } else if count < 4 {
+----
+if at <= 2048 { 0 } else { lesser(at - 2048, 30720) }
+=>
+if at <= 2048 { 0 } else { lesser(at - 2048, 30721) }

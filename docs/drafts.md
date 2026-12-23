@@ -40,7 +40,7 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Fewer drafts for a slot that is ahead | `compute_straggler_slot_caps` | off: `DS41_B18_LEAD_CUTOFF` is 0 | | |
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `copies` finds it |
-| A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `copies` finds it |
+| A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `copies` finds it, `habits` says how long |
 | A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens, brackets that are open | |
 | The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | |
 | All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | |
@@ -50,7 +50,7 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Decision | Where | By default | From what | Ported |
 |---|---|---|---|---|
 | How likely a draft is accepted | `accept_probability` in `ds41_profiled_budget.hpp` | on for 2 to 64 slots | the drafter's two numbers for it, temperature | `chances` |
-| How likely a copy is accepted | `copy_survival` in `ds41_dspark_adapt_blk.hpp` | on for 8 to 64 slots, else 0.99 for each token | match, what copies did before | |
+| How likely a copy is accepted | `copy_survival` in `ds41_dspark_adapt_blk.hpp` | on for 8 to 64 slots, else 0.99 for each token | match, what copies did before | `habits` |
 | Shares of the slots | 4001–4185, `profiled_budget::plan` | on for 2 to 64 slots | the above, a table of prices | `shares` |
 | Shares by a fixed count of rows | `GlobalScoredPrefixBudget::allocate`, MoE-TETRIS | not reached: `plan` comes first | `DS41_PROFILED_BUDGET=0` | |
 | Cut where both numbers are low | 3535–3560, `dual_conf_prefix_limit` | on for temperatures up to 0.7 | the drafter's two numbers | |
@@ -65,8 +65,8 @@ in the lines 4925 to 4955 and belongs to the grammars.
 
 | What is learnt | Where | By default | Ported |
 |---|---|---|---|
-| Score of how long runs are | 5575–5880, `RunScore` | on | |
-| What copies did | the same, `observe_wide`, `observe_narrow` | on | |
+| Score of how long runs are | 5575–5880, `RunScore` | on | `habits` |
+| What copies did | the same, `observe_wide`, `observe_narrow` | on | `habits` |
 | Depth for one stream | `C1AdaptState` | on | |
 | What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | |
 | Experts of a token | `route_history`, `expert_affinity` | on | |

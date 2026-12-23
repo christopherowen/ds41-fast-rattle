@@ -7,6 +7,7 @@ the proofs also name the code's steps, so read the goal that failed.
 """
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -29,9 +30,14 @@ try:
         said = [line.strip() for line in (run.stdout + run.stderr).splitlines() if line.startswith(("error", "    goal"))]
         # Only a trial that ran and refused the proofs counts, and not one that couldn't start.
         source.write_text(text)
-        found = run.returncode != 0 and bool(said)
+        # Nor one where the proofs only miss a step that the bug took away: write that bug so that its steps keep their names.
+        said = [line for line in said if line not in ("error", "errors")]
+        errors = [line for line in said if line.startswith("error")]
+        real = [line for line in errors if not re.search("has no field|has no `|is not a field of", line)]
+        found = run.returncode != 0 and bool(real)
         caught += found
-        print("caught" if found else "MISSED", "|", new.strip().replace("\n", " / ")[:70], "|", said[0][:110] if said else "")
+        print("caught" if found else "NAMES " if errors else "MISSED", "|", new.strip().replace("\n", " / ")[:70], "|",
+              (real or said or [""])[0][:110], flush=True)
 finally:
     if source:
         source.write_text(text)

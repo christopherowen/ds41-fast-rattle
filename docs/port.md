@@ -119,6 +119,9 @@ Not in it yet:
   that far off itself, as a float has few digits near 0 and 1.
 - **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
   rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
+  32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
+  and in 300,000 questions each copy is as long as in the C++.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that

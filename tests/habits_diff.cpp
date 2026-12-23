@@ -2,9 +2,9 @@
 // at the commit in upstreams.json.
 //   g++ -std=c++17 -O2 -I$DS41/include tests/habits_diff.cpp -o habits_diff && ./habits_diff COUNT SEED ./habits_run
 //
-// `RunScore`, `AdaptiveWideCopyPolicy` and `copy_survival` are the C++ itself. They count in floats, and `habits` in whole
-// numbers. A length of a copy may differ where two are as good as each other: that is counted, and it is wrong if they
-// differ by more than 2e-6.
+// `RunScore`, `AdaptiveWideCopyPolicy` and `copy_survival` are the C++ itself. They count in floats, and `habits` in
+// whole numbers. A length of a copy may differ where two are as good as each other: that is counted, and it is wrong if
+// they differ by more than 2e-6.
 #include "ds41_dspark_adapt_blk.hpp"
 #include "ds41_spec.hpp"
 
@@ -141,8 +141,8 @@ int main(int argc, char** argv) {
             std::printf("kind %d (%d, %d, %d): the C++ has %g, off by %g\n", want.kind, want.there, want.most, want.at,
                         want.value, off);
     }
-    std::printf("%zu requests; %zu means, off by %.1e at most; %zu lengths, %zu of them not 0, %zu different, by %.1e at "
-                "most; %zu chances, off by %.1e at most; exit %d: %zu wrong\n", requests, learnt, mean_off, choices, copies,
-                others, rate_off, chances, chance_off, status, wrong);
+    std::printf("%zu requests; %zu means, off by %.1e at most; %zu lengths, %zu of them not 0, %zu different, by %.1e "
+                "at most; %zu chances, off by %.1e at most; exit %d: %zu wrong\n", requests, learnt, mean_off, choices,
+                copies, others, rate_off, chances, chance_off, status, wrong);
     return wrong != 0;
 }
