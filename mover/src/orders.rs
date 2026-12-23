@@ -115,6 +115,9 @@ pub enum Order {
     Ahead { slot: u32, from: u32, tokens: Vec<u32> },
     /// The last order.
     Stop,
+    /// Which experts the rows of the last pass got. Only for rank 0, after a decode pass of up to 64 rows. The planner of
+    /// branches goes by it. `get_last_tetris_row_eids`.
+    Experts,
 }
 
 /// What the mover says to an order.
@@ -128,6 +131,9 @@ pub enum Answer {
     Tokens(Vec<Option<u32>>),
     /// To `Draft`: `count` tokens for each slot, and for each the bits of the float that says how sure the drafter is.
     Drafts { tokens: Vec<u32>, sure: Vec<u32> },
+    /// To `Experts`: twelve words for each row of the last pass, in its order. They have six experts for layer 8, and
+    /// then as many for layers 16, 24 and 36, two in a word with the first one in the low half.
+    Experts(Vec<u32>),
     /// The last answer. The mover ends, and what the GPU has is lost.
     Failed(String),
 }
@@ -189,6 +195,7 @@ impl Order {
             Self::Sample { .. } => 15,
             Self::Ahead { .. } => 16,
             Self::Stop => 17,
+            Self::Experts => 32,
         }
     }
 
@@ -201,7 +208,7 @@ impl Order {
                 put_text(to, pack);
             }
             Self::Map { slabs } | Self::Unmap { slabs } => put_list(to, slabs),
-            Self::Warm | Self::Stop => {}
+            Self::Warm | Self::Stop | Self::Experts => {}
             Self::Run { as_many, asked, work } => {
                 to.push(u32::from(*as_many));
                 put_each(to, asked, |to, asked| {
@@ -297,6 +304,7 @@ impl Order {
             },
             16 => Self::Ahead { slot: from.word(), from: from.word(), tokens: from.list() },
             17 => Self::Stop,
+            32 => Self::Experts,
             _ => return Err(Error::new(format!("there is no order {kind}"))),
         };
         check!(order.words() == words, "order {kind} has {} words that nobody writes", words.len());
@@ -362,7 +370,7 @@ impl Order {
                 check!(*from as usize + tokens.len() <= LONGEST as usize, "tokens past the end");
                 check!(tokens.iter().all(|&token| (token as usize) < crate::model::VOCABULARY), "a token isn't one");
             }
-            Self::Warm | Self::Forget { .. } | Self::Stop => {}
+            Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
         }
         Ok(())
     }
@@ -376,6 +384,7 @@ impl Answer {
             Self::Tokens(_) => 3,
             Self::Drafts { .. } => 4,
             Self::Failed(_) => 5,
+            Self::Experts(_) => 32,
         }
     }
 
@@ -391,6 +400,7 @@ impl Answer {
                 put_list(&mut words, sure);
             }
             Self::Failed(why) => put_text(&mut words, why),
+            Self::Experts(of) => put_list(&mut words, of),
         }
         words
     }
@@ -404,6 +414,7 @@ impl Answer {
             3 => Self::Tokens(from.each(Reader::small)),
             4 => Self::Drafts { tokens: from.list(), sure: from.list() },
             5 => Self::Failed(from.text()),
+            32 => Self::Experts(from.list()),
             _ => return Err(Error::new(format!("there is no answer {kind}"))),
         };
         check!(answer.words() == words, "answer {kind} has {} words that nobody writes", words.len());
@@ -439,6 +450,7 @@ pub(crate) mod tests {
             Order::Replay { slot: 4, from: 128, kept: 256 },
             Order::Sample { slots: vec![Sampling { slot: 1, position: 105, sample }] },
             Order::Ahead { slot: 1, from: 105, tokens: vec![4, 5] },
+            Order::Experts,
             Order::Stop,
         ]
     }
@@ -454,6 +466,7 @@ pub(crate) mod tests {
             Answer::Tokens(vec![Some(5), None]),
             Answer::Drafts { tokens: vec![1, 2], sure: vec![3, 4] },
             Answer::Failed("no memory".into()),
+            Answer::Experts(vec![7 << 16 | 5; 12]),
         ];
         for answer in answers {
             assert_eq!(Answer::read(answer.kind(), &answer.words()), Ok(answer));

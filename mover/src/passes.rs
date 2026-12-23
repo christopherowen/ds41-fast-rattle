@@ -13,9 +13,9 @@ mod states;
 use crate::check;
 use crate::device::{Device, Event};
 use crate::drafter;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
-use crate::layers::Layers;
+use crate::layers::{Layers, ROUTED, ROUTES};
 use crate::memory::Pinned;
 use crate::model::{HIDDEN, RANKS, VOCABULARY};
 use crate::mover::Loaded;
@@ -41,6 +41,9 @@ pub struct Passes {
     paused: Option<Paused>,
     /// For each slot the weights 1, 0, 0 and 0.
     first: Pinned<f32>,
+    /// `Rows::routes` of the last decode pass, and of how many rows. `h_tetris_eids`.
+    routes: Pinned<u16>,
+    routed: Option<usize>,
 }
 
 impl Passes {
@@ -49,7 +52,9 @@ impl Passes {
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
         let (graphs, head, ended) = (Graphs::default(), Head::new(device)?, device.event("ev_fwd_out")?);
         let draft_head = DraftHead::new(device, kernels, &weights.head)?;
-        Ok(Self { graphs, head, draft_head, ended, paused: None, first })
+        let mut routes = device.pinned("h_tetris_eids", ROUTED.len() * ROUTES * 6)?;
+        routes.values_mut(..)?.fill(u16::MAX);
+        Ok(Self { graphs, head, draft_head, ended, paused: None, first, routes, routed: None })
     }
 }
 
@@ -59,6 +64,7 @@ pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> R
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
     drafter::catch_up(all)?;
     pause::follow(all, &work)?;
+    all.passes.routed = None;
     let on = all.gpu.on();
     all.slots.save(on, &work)?;
     all.slots.send(on.stream, &work)?;
@@ -88,6 +94,22 @@ fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Res
         VOCABULARY as u32,
     )?;
     Ok(())
+}
+
+/// `Order::Experts`. `get_last_tetris_row_eids`, for all rows at once.
+pub fn experts(all: &Loaded) -> Result<Answer> {
+    let Some(rows) = all.passes.routed else {
+        return Err(Error::new("the last pass has left no experts here"));
+    };
+    let ids = all.passes.routes.values(..)?;
+    let mut words = Vec::with_capacity(rows * ROUTED.len() * 3);
+    for row in 0..rows {
+        for layer in 0..ROUTED.len() {
+            let six = &ids[(layer * ROUTES + row) * 6..][..6];
+            words.extend(six.chunks_exact(2).map(|two| u32::from(two[0]) | u32::from(two[1]) << 16));
+        }
+    }
+    Ok(Answer::Experts(words))
 }
 
 /// `Order::Warm`: all ranks are ready, and will launch the same for the same work. `prewarm_prefill_cluster_agreed`.

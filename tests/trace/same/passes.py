@@ -13,6 +13,8 @@ def embed_tokens(l):
 PARTS = 'dec_meta_slab|slot_ids|positions|token_ids|tap_slot_dst|batch_win_prev|sample_(seeds|pos|temps)'
 BOTH = rf'^copy-async h2d d_({PARTS})\b|^finish stream$|^ring check |^launch rt_embed_mhc_init_kernel'
 
+same.covers('(decode|verify)_.*|fork.*', '^copy-async d2h h_tetris_eids ')
+
 # What passes do as long as the packages of `mover/README.md` aren't there. Each of these adds its lines, in its file.
 same.covers('prefill_.*|resume|image', BOTH)
 DECODES = '(decode|verify)_.*|fork.*'
