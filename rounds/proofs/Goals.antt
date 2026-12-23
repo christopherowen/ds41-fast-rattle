@@ -76,7 +76,7 @@ pub chunk-returns-clause-all_of_it : goal.chunk-returns-clause-all_of_it-goal
 chunk-returns-clause-all_of_it it = all-chunks it.args.all it.args.most it.requires.some
 
 pub may_overlap-returns-clause-safe : goal.may_overlap-returns-clause-safe-goal
-may_overlap-returns-clause-safe it = is-safe _
+may_overlap-returns-clause-safe it = is-safe
 
 pub hop-returns-clause-back : goal.hop-returns-clause-back-goal
 hop-returns-clause-back it =

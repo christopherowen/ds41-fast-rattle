@@ -233,17 +233,18 @@ pub data Event : Type 0 where
   -- What a rank sends to another one lands.
   lands : (from to op : ℕ) → Event
 
--- What surely comes before what. With `overlap`, a GPU asks for an operation once it has read the last but one, and all
--- operations go in phases. Without, it asks once it has read the last one.
-pub data Before_in (overlap : Bool) : Event → Event → Type 0 where
-  then : {one next last : Event} → Before_in overlap one next → Before_in overlap next last → Before_in overlap one last
-  asked : (rank op : ℕ) → Before_in overlap (has_read rank op) (asks rank (cond overlap 2 1 + op))
-  begun : (rank op : ℕ) → Before_in overlap (asks rank op) (begins rank op)
-  sent : (from to op : ℕ) → Before_in overlap (begins from op) (lands from to op)
-  waited : (from to op : ℕ) → Before_in overlap (lands from to op) (has_read to op)
-  begun_first : (rank op : ℕ) → Before_in overlap (begins rank op) (ends rank op)
-  in_turn : (rank op : ℕ) → Before_in overlap (ends rank op) (begins rank (1 + op))
-  in_phases : overlap ≡ true → (one other op : ℕ) → Before_in overlap (begins one op) (ends other op)
+-- What surely comes before what, if these operations go in phases. A GPU always asks for an operation after it has read the
+-- last but one. If the last one doesn't go in phases, then it has read that one too.
+pub data Before_in (phased : ℕ → Bool) : Event → Event → Type 0 where
+  then : {one next last : Event} → Before_in phased one next → Before_in phased next last → Before_in phased one last
+  asked : (rank op : ℕ) → Before_in phased (has_read rank op) (asks rank (2 + op))
+  asked_next : (rank op : ℕ) → phased op ≡ false → Before_in phased (has_read rank op) (asks rank (1 + op))
+  begun : (rank op : ℕ) → Before_in phased (asks rank op) (begins rank op)
+  sent : (from to op : ℕ) → Before_in phased (begins from op) (lands from to op)
+  waited : (from to op : ℕ) → Before_in phased (lands from to op) (has_read to op)
+  begun_first : (rank op : ℕ) → Before_in phased (begins rank op) (ends rank op)
+  in_turn : (rank op : ℕ) → Before_in phased (ends rank op) (begins rank (1 + op))
+  in_phases : (one other op : ℕ) → phased op ≡ true → Before_in phased (begins one op) (ends other op)
 
 -- ## Among the CPUs
 

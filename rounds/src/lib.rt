@@ -291,17 +291,19 @@ pub fn chunk(all: u64, most: u64, nth: u64) -> Option<(u64, u64)>
     Some((from, if all - from < most { all - from } else { most }))
 }
 
-/// Whether a GPU may ask for the next chunk before it has read the last one. `most` is the size of a piece of a whole chunk.
+/// Whether a GPU may ask for the next operation before it has read this one, whose pieces have `len` bytes.
 ///
-/// Rank `r` may write a slot's areas at rank `s` only once `s` has read what was there three operations ago. A slot that
-/// goes in phases ends only when all ranks have begun it, and a rank begins it when its GPU asks for it. If the GPU asks
-/// only after it has read the last slot but one, that is enough. Without phases it has to read each before it asks again.
+/// A slot is used again three operations later, so rank `from` may write to rank `to` only once `to` has read what was there.
+/// An operation in phases ends only when all ranks have begun it, so whoever is done with it knows that all others have asked
+/// for it, and have read the last but one. After an operation without phases, a GPU has to read it before it asks again.
 #[total]
-pub fn may_overlap(most: u64) -> bool
-    ensures { result ≡ ltb 524288 most }
-    ensures safe { (from to op : ℕ) → specs.Before_in result (specs.has_read to op) (specs.lands from to (3 + op)) }
+pub fn may_overlap(len: u64) -> bool
+    ensures { result ≡ ltb 524288 len }
+    ensures safe {
+        (phased : ℕ → Bool) → (from to op : ℕ) → specs.Before_in phased (specs.has_read to op) (specs.lands from to (3 + op))
+    }
 {
-    most > ONE_PHASE
+    len > ONE_PHASE
 }
 
 /// Whom a rank exchanges with in the first step and in the second, when each passes on what it has: `hypercube_*`.
