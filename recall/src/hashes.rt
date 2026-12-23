@@ -1,0 +1,76 @@
+//! Hashes of the starts of a conversation. They only find candidates: a hit still compares the tokens.
+
+ghost { from Rattle.recall.specs.Hashes use chain_from, chain_of, common, hash, mix, seed };
+ghost { from native.List use drop, length, take };
+
+use std::vec::Vec;
+
+/// `kTokenHashSeed`.
+pub const SEED: u64 = 11_400_714_819_323_198_485;
+/// `kChainStep`: a chain has a hash for each 128 tokens.
+pub const STEP: usize = 128;
+
+#[total]
+fn mix(hash: u64, token: u32) -> u64
+    ensures { result ≡ mix hash token }
+{
+    let mixed = (hash ^ token as u64).wrapping_mul(15_485_907_386_658_061_715);
+    mixed ^ (mixed / 4_294_967_296)
+}
+
+/// `token_hash`: goes on from the hash of what is before these tokens.
+#[total]
+pub fn hash(before: u64, tokens: &[u32]) -> u64
+    ensures { result ≡ hash before tokens.now }
+{
+    let mut now = before;
+    for &token in tokens {
+        now = mix(now, token);
+    }
+    now
+}
+
+/// `token_chain`: the hash of the first 128 tokens, of the first 256, and so on.
+#[total]
+pub fn chain(tokens: &[u32]) -> Vec<u64>
+    ensures { result ≡ chain_of tokens.now }
+    ensures long { length result ≡ length tokens.now / 128 }
+{
+    let mut all = Vec::new();
+    let (mut now, mut rest) = (SEED, tokens);
+    while rest.len() >= STEP {
+        let (some, later) = rest.split_at(STEP);
+        now = hash(now, some);
+        all.push(now);
+        rest = later;
+    }
+    all
+}
+
+/// `chain_lcp` in steps: how many hashes are the same from the start on.
+#[total]
+pub fn common(one: &[u64], other: &[u64]) -> usize
+    ensures { result ≡ common one.now other.now }
+    ensures within { (result ≤ length one.now) × (result ≤ length other.now) }
+{
+    let mut at = 0;
+    while at < one.len() && at < other.len() && one[at] == other[at] {
+        at += 1;
+    }
+    at
+}
+
+/// `prefix_hash`: the hash of the first `count` tokens, with the help of their chain.
+#[total]
+pub fn hash_of_first(chain: &[u64], tokens: &[u32], count: usize) -> u64
+    requires { chain.now ≡ chain_of tokens.now }
+    requires fits { count ≤ length tokens.now }
+    ensures { result ≡ hash seed (take count tokens.now) }
+{
+    let steps = count / STEP;
+    if steps == 0 {
+        return hash(SEED, tokens.split_at(count).0);
+    }
+    let from = steps * STEP;
+    hash(chain[steps - 1], tokens.split_at(count).0.split_at(from).1)
+}

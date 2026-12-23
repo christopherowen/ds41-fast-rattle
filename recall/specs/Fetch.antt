@@ -1,0 +1,236 @@
+-- Reading a record. Start at `World` and `IsRight`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.types use
+    fetch-Act as Act, fetch-Fetch as Fetch, fetch-Spot as Spot, fetch-Why as Why
+from RattleGenerated.Prelude use Err, Ok, Result, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## What the code does
+
+abbrev pub many_free : (count : ℕ) → List Spot
+many_free zero = []
+many_free (suc count) = Spot.Free ∷ many_free count
+
+abbrev pub begun : (count : ℕ) → Fetch
+begun count = record {
+  count = count; asked = 0; came = 0; given = 0; first = false; second = false; spots = many_free 32; wrong = none;
+}
+
+abbrev pub is_none : {A : Type 0} → Option A → Bool
+is_none none = true
+is_none (some _) = false
+
+abbrev pub blamed : Why → Fetch → Fetch
+blamed why fetch = cond (is_none fetch.wrong) (record fetch { wrong = some why; }) fetch
+
+abbrev pub is_copying : (half : ℕ) → Fetch → Bool
+is_copying half fetch = cond (eqb half 0) fetch.first fetch.second
+
+abbrev pub set_copying : (half : ℕ) → Bool → Fetch → Fetch
+set_copying half does fetch = cond (eqb half 0) (record fetch { first = does; }) (record fetch { second = does; })
+
+abbrev pub is_here : Option Spot → Bool
+is_here none = false
+is_here (some Spot.Free) = false
+is_here (some Spot.Asked) = false
+is_here (some Spot.Here) = true
+
+abbrev pub is_free : Option Spot → Bool
+is_free none = false
+is_free (some Spot.Free) = true
+is_free (some Spot.Asked) = false
+is_free (some Spot.Here) = false
+
+abbrev pub is_asked : Option Spot → Bool
+is_asked none = false
+is_asked (some Spot.Free) = false
+is_asked (some Spot.Asked) = true
+is_asked (some Spot.Here) = false
+
+abbrev pub are_here : (left at : ℕ) → List Spot → Bool
+are_here zero _ _ = true
+are_here (suc left) at spots = is_here (get_elem? spots (at % 32)) && are_here left (at + 1) spots
+
+abbrev pub emptied : (left at : ℕ) → List Spot → List Spot
+emptied zero _ spots = spots
+emptied (suc left) at spots = emptied left (at + 1) (set spots at Spot.Free)
+
+abbrev pub has_asked : List Spot → Bool
+has_asked [] = false
+has_asked (Spot.Free ∷ rest) = has_asked rest
+has_asked (Spot.Asked ∷ _) = true
+has_asked (Spot.Here ∷ rest) = has_asked rest
+
+abbrev pub is_quiet : Fetch → Bool
+is_quiet fetch = not fetch.first && not fetch.second && not (has_asked fetch.spots)
+
+abbrev pub windows : (count : ℕ) → ℕ
+windows count = (count + 15) / 16
+
+-- How many blocks a window has.
+abbrev pub size : (count window : ℕ) → ℕ
+size count window = cond (ltb (count - window * 16) 16) (count - window * 16) 16
+
+abbrev pub timed : (late : Bool) → Fetch → Fetch
+timed late fetch = cond (late && ltb fetch.came fetch.count) (blamed Why.Late fetch) fetch
+
+abbrev pub is_ready : Fetch → Bool
+is_ready fetch =
+    ltb fetch.given (windows fetch.count)
+      && (not (is_copying (fetch.given % 2) fetch) && are_here (size fetch.count fetch.given)
+          (fetch.given * 16) fetch.spots)
+
+abbrev pub may_read : Fetch → Bool
+may_read fetch = ltb fetch.asked fetch.count && is_free (get_elem? fetch.spots (fetch.asked % 32))
+
+abbrev pub is_done : Fetch → Bool
+is_done fetch = eqb fetch.given (windows fetch.count) && not fetch.first && not fetch.second
+
+abbrev pub go_on : (wrong : Option Why) → Fetch → Fetch × Act
+go_on (some why) fetch = (fetch, cond (fetch.first || fetch.second) Act.Wait (Act.Stop why))
+go_on none fetch =
+    cond (is_ready fetch)
+      (record (set_copying (fetch.given % 2) true fetch) { given = fetch.given + 1; },
+        Act.Copy (fetch.given % 2) (fetch.given * 16) (size fetch.count fetch.given))
+      (cond (may_read fetch)
+        (record fetch { spots = set fetch.spots (fetch.asked % 32) Spot.Asked; asked = fetch.asked + 1; },
+          Act.Read fetch.asked (fetch.asked % 32))
+        (fetch, cond (is_done fetch) Act.Done Act.Wait))
+
+abbrev pub next : (late : Bool) → Fetch → Fetch × Act
+next late fetch = go_on (timed late fetch).wrong (timed late fetch)
+
+abbrev pub came_as : (place : ℕ) → Result ⊤ Why → Fetch → Fetch
+came_as place (Ok _) fetch = record fetch { spots = set fetch.spots place Spot.Here; came = fetch.came + 1; }
+came_as place (Err why) fetch = blamed why (record fetch { spots = set fetch.spots place Spot.Free; })
+
+abbrev pub came : (place : ℕ) → Result ⊤ Why → Fetch → Fetch
+came place how fetch = cond (is_asked (get_elem? fetch.spots place)) (came_as place how fetch) fetch
+
+abbrev pub landed_now : (half : ℕ) → (worked : Bool) → Fetch → Fetch
+landed_now half worked fetch =
+    let empty = set_copying half false fetch in
+    let after = record empty { spots = emptied 16 (half * 16) empty.spots; } in
+    cond worked after (blamed Why.NotCopied after)
+
+abbrev pub landed : (half : ℕ) → (worked : Bool) → Fetch → Fetch
+landed half worked fetch = cond (ltb half 2 && is_copying half fetch) (landed_now half worked fetch) fetch
+
+-- ## What happens in memory
+
+-- What a place in memory has.
+pub data Memory : Type 0 where
+  Nothing : Memory
+  -- The disk writes this block to it.
+  Coming : (index : ℕ) → Memory
+  Block : (index : ℕ) → Memory
+
+pub record World : Type 0 where
+  pub places : ℕ → Memory
+  -- Which window the GPU copies from each half.
+  pub gpu : ℕ → Option ℕ
+  -- All windows before this one were given to the GPU.
+  pub given : ℕ
+
+-- The GPU copies nothing, and the disk writes nothing. What a place still has of another record counts as nothing.
+abbrev pub nothing_yet : World → Type 0
+nothing_yet world =
+    ((place : ℕ) → world.places place ≡ Nothing) × ((half : ℕ) → world.gpu half ≡ none) × (world.given ≡ 0)
+
+abbrev pub at : {V : Type 0} → (place : ℕ) → V → (ℕ → V) → ℕ → V
+at place what before other = cond (eqb other place) what (before other)
+
+abbrev pub asks : Act → World → World
+asks (Act.Read index place) world = record world { places = at place (Coming index) world.places; }
+asks (Act.Copy half first _) world = record world { gpu = at half (some (first / 16)) world.gpu; given =
+    world.given + 1; }
+asks Act.Wait world = world
+asks Act.Done world = world
+asks (Act.Stop _) world = world
+
+abbrev pub arrived : Result ⊤ Why → Memory → Memory
+arrived (Ok _) (Coming index) = Block index
+arrived (Err _) (Coming _) = Nothing
+arrived _ Nothing = Nothing
+arrived _ (Block index) = Block index
+
+abbrev pub arrives : (place : ℕ) → Result ⊤ Why → World → World
+arrives place how world = record world { places = at place (arrived how (world.places place)) world.places; }
+
+abbrev pub leaves : (half : ℕ) → World → World
+leaves half world = record world { gpu = at half none world.gpu; }
+
+-- What each act may count on. `count` is of the record's blocks.
+abbrev pub IsRight : (count : ℕ) → Act → World → Type 0
+IsRight count (Act.Read index place) world =
+    (index < count) × (place ≡ index % 32) × ((other : ℕ) → world.places place ≢ Coming other)
+      × (world.gpu (place / 16) ≡ none)
+      -- What was there isn't needed any more.
+      × ((other : ℕ) → world.places place ≡ Block other → other / 16 < world.given)
+IsRight count (Act.Copy half first many) world =
+    -- The windows come one after the other, each once.
+    (first ≡ world.given * 16) × (many ≡ size count world.given) × (0 < many) × (half ≡ world.given % 2)
+      × (world.gpu half ≡ none)
+      × ((index : ℕ) → first ≤ index → index < first + many → world.places (index % 32) ≡ Block index)
+IsRight _ Act.Wait _ = ⊤
+IsRight count Act.Done world = (world.given ≡ windows count) × ((half : ℕ) → world.gpu half ≡ none)
+IsRight _ (Act.Stop _) world = (half : ℕ) → world.gpu half ≡ none
+
+-- ## What the code knows of the memory
+
+abbrev pub spot_at : (place : ℕ) → List Spot → Spot
+spot_at place spots = get_or spots place Spot.Free
+
+-- Block `index` was asked for, and it belongs to this place. The GPU still needs it, or it is still to be given to it.
+abbrev pub Belongs : (index place : ℕ) → Fetch → World → Type 0
+Belongs index place fetch world =
+    (index % 32 ≡ place) × (index < fetch.asked)
+        × ((fetch.given * 16 ≤ index) ⊎ (world.gpu (place / 16) ≡ some (index / 16)))
+
+abbrev pub count_asked : List Spot → ℕ
+count_asked [] = 0
+count_asked (Spot.Free ∷ rest) = count_asked rest
+count_asked (Spot.Asked ∷ rest) = 1 + count_asked rest
+count_asked (Spot.Here ∷ rest) = count_asked rest
+
+pub record Fits (fetch : Fetch) (world : World) : Type 0 where
+  pub spots : length fetch.spots ≡ 32
+  pub some_blocks : 0 < fetch.count
+  pub few_blocks : fetch.count ≤ 1024
+  pub given : world.given ≡ fetch.given
+  pub all_given : fetch.given ≤ windows fetch.count
+  pub all_asked : fetch.asked ≤ fetch.count
+  pub all_came : fetch.came + count_asked fetch.spots ≤ fetch.asked
+  -- Not more than two windows are there at a time.
+  pub ahead : fetch.asked ≤ fetch.given * 16 + 32
+  pub behind : (fetch.given * 16 ≤ fetch.asked) ⊎ (fetch.asked ≡ fetch.count)
+  pub free : (place index : ℕ) → spot_at place fetch.spots ≡ Spot.Free → world.places place ≢ Coming index
+  pub comes : (place : ℕ) → spot_at place fetch.spots ≡ Spot.Asked
+      → (index : ℕ) × Belongs index place fetch world × (world.places place ≡ Coming index)
+  pub here : (place : ℕ) → spot_at place fetch.spots ≡ Spot.Here
+      → (index : ℕ) × Belongs index place fetch world × (world.places place ≡ Block index)
+  -- What isn't needed any more.
+  pub old : (place index : ℕ) → world.places place ≡ Block index → (spot_at place fetch.spots ≡ Spot.Here)
+      ⊎ (index / 16 < fetch.given)
+  -- Nothing that was asked for gets lost, unless something is wrong.
+  pub kept : (index : ℕ) → index < fetch.asked → fetch.given * 16 ≤ index → fetch.wrong ≡ none
+      → ((spot_at (index % 32) fetch.spots ≡ Spot.Asked) × (world.places (index % 32) ≡ Coming index))
+        ⊎ ((spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index))
+  pub copies : (half : ℕ) → half < 2 → is_copying half fetch ≡ true → (window : ℕ) × (world.gpu half ≡ some window)
+  pub gpu : (half window : ℕ) → world.gpu half ≡ some window
+      → (half < 2) × (is_copying half fetch ≡ true) × (window % 2 ≡ half) × (window < fetch.given)
+          × (fetch.given ≤ window + 2)
+  -- The blocks that the GPU reads stay as they are.
+  pub still : (half window index : ℕ) → world.gpu half ≡ some window → index / 16 ≡ window → index < fetch.count
+      → (spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index)
+
+-- The state is one that `new` and calls can lead to.
+abbrev pub Sound : Fetch → Type 0
+Sound fetch = (world : World) × Fits fetch world

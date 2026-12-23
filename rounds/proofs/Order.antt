@@ -1,0 +1,25 @@
+-- Why no rank writes over what a GPU still reads.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Order ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.rounds.specs use Before_in, asked, asked_next, asks, begins, begun, ends, has_read, in_phases, in_turn,
+  lands, sent, then, waited
+from std.Bool use Bool, false, true
+from std.Path use refl, subst, ◌≡◌
+
+-- If the operation before goes in phases, then `from` has ended it, so `to` has begun it. If not, then `from` has read
+-- it, so `to` has sent it. Either way `to` had read the last but two.
+by-kind : (phased : ℕ → Bool) (from to op : ℕ) (kind : Bool) → phased (2 + op) ≡ kind
+    → Before_in phased (has_read to op) (begins from (1 + (2 + op)))
+by-kind phased from to op true is =
+    then (asked to op) (then (begun to (2 + op)) (then (in_phases to from (2 + op) is) (in_turn from (2 + op))))
+by-kind phased from to op false is =
+    then (asked to op) (then (begun to (2 + op)) (then (sent to from (2 + op)) (then (waited to from (2 + op))
+      (then (asked_next from (2 + op) is) (begun from (1 + (2 + op)))))))
+
+pub is-safe : (phased : ℕ → Bool) (from to op : ℕ) → Before_in phased (has_read to op) (lands from to (3 + op))
+is-safe phased from to op =
+    let three : 1 + (2 + op) ≡ 3 + op = omega only in
+    subst (λ op'. Before_in phased (has_read to op) (lands from to op')) three
+      (then (by-kind phased from to op (phased (2 + op)) refl) (sent from to (1 + (2 + op))))

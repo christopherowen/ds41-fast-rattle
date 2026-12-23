@@ -1,0 +1,13 @@
+//! What is written on the file with parked conversations, apart from their data.
+//!
+//! Byte for byte as in `include/ds41_nvme_kv_store.hpp`, so `scripts/nvme_kv_ctl.py` works on the file. To read an
+//! entry, it is taken apart without looking for mistakes. Then it is written again, and it is accepted only if that
+//! gives the same bytes. So whatever is accepted is what was written.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod entry;
+pub mod parts;
+pub mod places;
+pub mod tables;

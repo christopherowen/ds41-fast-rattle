@@ -1,0 +1,110 @@
+-- The bitmap.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bits ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.label.specs.Tables use bit, bit_of, bitmap_length, bits_from, byte_at, bytes_from, is_set, is_set_in, unit
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub bit-small : (at : ℕ) (full : List Bool) → bit at full ≤ 1
+bit-small at full = of_option (get_elem? full at)
+  where
+    of_option : (found : Option Bool) → bit_of found ≤ 1
+    of_option none = omega only
+    of_option (some true) = omega only
+    of_option (some false) = omega only
+
+there : (left from at : ℕ) (full : List Bool) → at < left → get_elem? (bytes_from left from full) at ≡ some
+    (byte_at (from + at) full)
+there zero _ _ _ never = absurd (omega only never)
+there (suc left) from zero full _ = ap (λ n. some (byte_at n full)) (same from)
+  where
+    same : (from : ℕ) → from ≡ from + 0
+    same _ = omega only
+there (suc left) from (suc at) full less =
+    there left (from + 1) at full (omega only less) ∙ ap (λ n. some (byte_at n full)) (same from at)
+  where
+    same : (from at : ℕ) → from + 1 + at ≡ from + suc at
+    same _ _ = omega only
+
+-- The bits of a byte come out as they went in.
+one-of : (at : ℕ) (full : List Bool) (place : ℕ) → place < 8
+    → eqb (byte_at at full / unit place % 2) 1 ≡ eqb (bit (8 * at + place) full) 1
+one-of at full place less = of_place place less
+  where
+    Small : Type 0
+    Small = (bit (8 * at) full ≤ 1) × (bit (8 * at + 1) full ≤ 1) × (bit (8 * at + 2) full ≤ 1)
+        × (bit (8 * at + 3) full ≤ 1)
+        × (bit (8 * at + 4) full ≤ 1) × (bit (8 * at + 5) full ≤ 1) × (bit (8 * at + 6) full ≤ 1)
+            × (bit (8 * at + 7) full ≤ 1)
+    small : (n : ℕ) → bit (8 * at + n) full ≤ 1
+    small n = bit-small (8 * at + n) full
+    none_added : bit (8 * at + 0) full ≡ bit (8 * at) full
+    none_added = ap (λ n. bit n full) (same (8 * at))
+      where
+        same : (n : ℕ) → n + 0 ≡ n
+        same _ = omega only
+    facts : Small
+    facts = (bit-small (8 * at) full, small 1, small 2, small 3, small 4, small 5, small 6, small 7)
+    of_place : (place : ℕ) → place < 8 → eqb (byte_at at full / unit place % 2) 1 ≡ eqb (bit (8 * at + place) full) 1
+    of_place zero _ = ap (λ n. eqb n 1) (omega only (facts, none_added))
+    of_place (suc zero) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc zero)) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc (suc zero))) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc (suc (suc zero)))) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc (suc (suc (suc zero))))) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc (suc (suc (suc (suc zero)))))) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = ap (λ n. eqb n 1) (omega only facts)
+    of_place (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) never = absurd (omega only never)
+
+pub set-is : (block : ℕ) (full : List Bool) → block < length full
+    → is_set block (bytes_from (bitmap_length (length full)) 0 full) ≡ get_or full block false
+set-is block full less =
+    ap (λ found. is_set_in found (block % 8)) (there (bitmap_length (length full)) 0 (block / 8) full (omega only less))
+      ∙ ap (λ n. eqb (byte_at n full / unit (block % 8) % 2) 1) (same (block / 8))
+      ∙ one-of (block / 8) full (block % 8) (omega only)
+      ∙ ap (λ n. eqb (bit n full) 1) (split block)
+      ∙ value full block less
+  where
+    same : (n : ℕ) → 0 + n ≡ n
+    same _ = omega only
+    split : (n : ℕ) → 8 * (n / 8) + n % 8 ≡ n
+    split _ = omega only
+    value : (full : List Bool) (block : ℕ) → block < length full → eqb (bit block full) 1 ≡ get_or full block false
+    value [] _ never = absurd (omega only never)
+    value (true ∷ _) zero _ = refl
+    value (false ∷ _) zero _ = refl
+    value (_ ∷ rest) (suc block) less = value rest block (omega only less)
+
+pub length-bits : (left at : ℕ) (all : List ℕ) → length (bits_from left at all) ≡ left
+length-bits zero _ _ = refl
+length-bits (suc left) at all = grind (length-bits left (at + 1) all)
+
+-- What was written is read again.
+pub bits-again : (full : List Bool) → bits_from (length full) 0 (bytes_from (bitmap_length (length full)) 0 full) ≡ full
+bits-again full =
+    go full 0 (λ n less. ap (λ m. is_set m all) (from_zero n) ∙ set-is n full less)
+  where
+    all : List ℕ
+    all = bytes_from (bitmap_length (length full)) 0 full
+    from_zero : (n : ℕ) → 0 + n ≡ n
+    from_zero _ = omega only
+    go : (rest : List Bool) (at : ℕ) → ((n : ℕ) → n < length rest → is_set (at + n) all ≡ get_or rest n false)
+        → bits_from (length rest) at all ≡ rest
+    go [] _ _ = refl
+    go (here ∷ rest) at each =
+        let first : is_set at all ≡ here = ap (λ n. is_set n all) (none_added at) ∙ each 0 (omega only) in
+        let others : bits_from (length rest) (at + 1) all ≡ rest =
+            go rest (at + 1) (λ n less. ap (λ m. is_set m all) (one_more at n) ∙ each (suc n) (omega only less)) in
+        ap (◌∷ bits_from (length rest) (at + 1) all) first ∙ ap (here ∷◌) others
+      where
+        none_added : (n : ℕ) → n ≡ n + 0
+        none_added _ = omega only
+        one_more : (at n : ℕ) → at + 1 + n ≡ at + suc n
+        one_more _ _ = omega only
