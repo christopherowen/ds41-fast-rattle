@@ -262,12 +262,14 @@ Notes for them:
 - 3 owns the graphs. `Stream::capture` records what a stream is given. Another stream joins when it waits for an event
   that was recorded in the graph, and from then on its work is in the graph too. In the end the first stream has to
   have waited for all of that. What would go wrong is refused: work on a stream that isn't in the graph, a wait in the
-  graph for an event outside of it, and a wait outside for an event of the graph.  Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
-- `Rows::sum_and_go_on` is the end of a half in decode passes, for 1 and 2. The drafter's own, `sum_mix_draft` and
-  `sum_mix_draft_wait` in the trace, isn't in `Ring` yet (4).
-- Many kernels of 1, 2 and 4 read the ring's own memory, `ring_control` and `ring_state` in the trace. The ported ones
-  take it as slices of `Control` and `State` of `kernels/ring`, and its slots as one more slice. `Ring` has to give
-  these out as buffers. 1 adds that first.
+  graph for an event outside of it, and a wait outside for an event of the graph. `mix_drafts` in `bin/traced.rs` shows
+  how it is done. Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
+- `Rows::sum_and_go_on` is the end of a half in decode passes, for 1 and 2. The drafter has its own, in two calls:
+  `Ring::wait_for_draft`, and `Ring::sum_and_mix_draft` after the stream has waited for the mixes (4).
+- Many kernels of 1, 2 and 4 read the ring's own memory. `on.ring.memory()?` lends it: `control`, `state`, `waves`, and
+  `slab` for the control block and all slots. Say which type the kernel has for it, as in `&*memory.control()?`. A
+  crate with types of its own for these adds them to `shared!` in `memory.rs`. A kernel that puts rows into a slot also
+  takes `op` and `flags`, which `Ring::way` gives.
 - Only `rt_moe_decode_w1w3_lpt_redasync_kernel` signals an event while it runs. cuda-core has no launch for that. A
   plain event after it is right, but it waits longer (2).
 - `embed_tokens` of `kernels/core` doesn't clear `d_comp_topk_n` and `d_cand_count`, and `rt_embed_mhc_init_kernel`
