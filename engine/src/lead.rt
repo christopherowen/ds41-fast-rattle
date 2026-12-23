@@ -7,9 +7,8 @@
 
 ghost { from Rattle.settings.specs use Fits };
 
-use cards::Rails;
 use crate::log::{copy, digit, say};
-use crate::{shown, tell, usual, CARDS, MESSAGE, PIPES};
+use crate::{files, net_of, shown, tell, usual, CARDS, MESSAGE, PIPES};
 use desk::Hall;
 use door::{Asked, Door};
 use drive::{Drive, Fault, Next};
@@ -22,7 +21,6 @@ use orders::{Answer, Order};
 use ranks::guide::{Gave, Guide, Now};
 use ranks::start::SLAB_BYTES;
 use settings::Settings;
-use std::fs;
 use std::vec::Vec;
 use step::Times;
 use tokens::vocabulary::Vocabulary;
@@ -58,8 +56,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     if !does(&mut guide, load, LOADING, LOADING, STOP) {
         return 1;
     }
-    let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
-    let guide = match guide.connect(&rails, settings.cpu, CARDS) {
+    let guide = match guide.connect(&net_of(settings), settings.cpu, CARDS) {
         Ok((guide, _)) => guide,
         Err(apart) => {
             tell(&apart);
@@ -91,7 +88,7 @@ const NOBODY: u32 = 4_294_967_295;
 fn vocabulary_of(settings: &Settings) -> Option<Vocabulary>
     always io { ⊤ }
 {
-    let Ok(text) = fs::read(settings.tokenizer.as_slice()) else {
+    let Some(text) = files::read(settings.tokenizer.as_slice()) else {
         say(&[b"can't read the tokenizer"]);
         return None;
     };
@@ -117,9 +114,9 @@ fn rows_for(settings: &Settings) -> u32
     ensures { (result ≡ 16384) ⊎ (result ≡ 8192) }
     always io { ⊤ }
 {
-    let weights = match fs::metadata(settings.pack.as_slice()) {
-        Ok(about) => about.len() / 1_048_576,
-        Err(_) => 0,
+    let weights = match files::size(settings.pack.as_slice()) {
+        Some(size) => size / 1_048_576,
+        None => 0,
     };
     let needs = (settings.floor as u64).saturating_add(usual::ROOM).saturating_add(weights);
     match pipes::available() {

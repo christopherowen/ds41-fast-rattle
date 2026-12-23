@@ -9,6 +9,12 @@
 #   DS41_HOSTS           four SSH targets, rank 0 first          ("spark-01 spark-02 spark-03 spark-04")
 #   DS41_PEERS           their IPv4:port, in the same order. Only rank 0's is used: the others connect to it
 #   DS41_VERBS           both network cards, with the same index (rocep1s0f0:3,roceP2p1s0f0:3)
+#   DS41_SPARKNET_MAP    if cables connect the Sparks in a ring, without a switch: the file on each node that says which
+#                        card leads where. Then DS41_VERBS isn't used, and DS41_PEERS has to be on another network, since
+#                        rank 2 has no cable to rank 0          (none)
+#   DS41_SPARKNET_LIB_DIR       where libsparknet_roce.so is     (~/ds41-run)
+#   DS41_SPARKNET_PROXY_CPU     the CPU of that library's thread (fast)
+#   DS41_SPARKNET_QP_TIMEOUT    how long a card waits, 2^n       (10)
 #   DS41_ENGINE          the engine on each node                 (~/ds41-run/engine)
 #   DS41_MOVER           the mover on each node                  (~/ds41-run/mover)
 #   DS41_PACK_DIR        has rank0.ds41 to rank3.ds41            (~/models/ds41-pack-tp4)
@@ -53,6 +59,10 @@ done
 
 DS41_PEERS="${DS41_PEERS:-198.51.100.11:29610,198.51.100.12:29610,198.51.100.13:29610,198.51.100.14:29610}"
 DS41_VERBS="${DS41_VERBS:-rocep1s0f0:3,roceP2p1s0f0:3}"
+DS41_SPARKNET_MAP="${DS41_SPARKNET_MAP:-none}"
+DS41_SPARKNET_LIB_DIR="${DS41_SPARKNET_LIB_DIR:-~/ds41-run}"
+DS41_SPARKNET_PROXY_CPU="${DS41_SPARKNET_PROXY_CPU:-fast}"
+DS41_SPARKNET_QP_TIMEOUT="${DS41_SPARKNET_QP_TIMEOUT:-10}"
 DS41_ENGINE="${DS41_ENGINE:-~/ds41-run/engine}"
 DS41_MOVER="${DS41_MOVER:-~/ds41-run/mover}"
 DS41_PACK_DIR="${DS41_PACK_DIR:-~/models/ds41-pack-tp4}"
@@ -85,7 +95,10 @@ between DS41_PREFIX_CHAIN_MAX 0 4294967295
 between DS41_PREFIX_CKPT_HOST_MIB 0 4294967295
 between DS41_PREBOOT_COMPACT 0 1
 between DS41_HEALTH_TIMEOUT 1 86400
-for name in DS41_ENGINE DS41_MOVER DS41_PACK_DIR DS41_PACK_MANIFEST DS41_TOKENIZER DS41_CUDA_LIB_DIR DS41_RUN_DIR; do
+between DS41_SPARKNET_QP_TIMEOUT 1 31
+[[ "$DS41_SPARKNET_PROXY_CPU" =~ ^[A-Za-z0-9,-]+$ ]] || die "DS41_SPARKNET_PROXY_CPU has to be a word like fast, or a CPU"
+[[ "$DS41_SPARKNET_MAP" == none || "$DS41_SPARKNET_MAP" == /* || "$DS41_SPARKNET_MAP" == "~/"* ]] || die "DS41_SPARKNET_MAP has to be a whole path"
+for name in DS41_SPARKNET_MAP DS41_SPARKNET_LIB_DIR DS41_ENGINE DS41_MOVER DS41_PACK_DIR DS41_PACK_MANIFEST DS41_TOKENIZER DS41_CUDA_LIB_DIR DS41_RUN_DIR; do
   [[ "${!name}" != *$'\n'* ]] || die "$name has more than one line"
 done
 
@@ -109,11 +122,13 @@ SAME=(--job "$JOB" --leader "$LEADER" --card "$CARD" --other-card "$OTHER_CARD" 
   --port "$DS41_PORT" --slots "$DS41_MAX_SLOTS" --kv-tokens "$DS41_KV_TOKENS" --max-model-len "$DS41_MAX_MODEL_LEN"
   --floor-mib "$DS41_KV_FLOOR_MIB" --chain "$DS41_PREFIX_CHAIN_MAX" --checkpoints-mib "$DS41_PREFIX_CKPT_HOST_MIB")
 
-echo "slots $DS41_MAX_SLOTS, tokens $DS41_KV_TOKENS, up to $DS41_MAX_MODEL_LEN in a text, http://127.0.0.1:$DS41_PORT on ${HOSTS[0]}"
+WAY="through a switch"
+[[ "$DS41_SPARKNET_MAP" == none ]] || WAY="by cables in a ring"
+echo "$WAY, slots $DS41_MAX_SLOTS, tokens $DS41_KV_TOKENS, up to $DS41_MAX_MODEL_LEN in a text, http://127.0.0.1:$DS41_PORT on ${HOSTS[0]}"
 if [[ "$DRY" == 1 ]]; then
   echo "nothing is started. Each rank would run:"
   for rank in $RANKS; do
-    echo "$(label "$rank"): $DS41_ENGINE --rank $rank --pack $DS41_PACK_DIR/rank$rank.ds41 --tokenizer $DS41_TOKENIZER" \
+    echo "$(label "$rank"): $DS41_ENGINE --rank $rank --pack $DS41_PACK_DIR/rank$rank.ds41 --tokenizer $DS41_TOKENIZER --map $DS41_SPARKNET_MAP" \
       "--build (of both programs) --weights (of $DS41_PACK_MANIFEST) --table (of engram_hash_meta_1214.bin) ${SAME[*]}"
   done
   exit 0
@@ -126,9 +141,10 @@ trap 'rm -rf "$WORK"' EXIT
 
 # ## Before the start
 
-CHECK='RUN_DIR_IN="$1"; RANK="$2"; ENGINE="$3"; MOVER="$4"; PACKS="$5"; MANIFEST="$6"; TOKENIZER="$7"; LEAST="$8"; COMPACT="$9"
+CHECK='RUN_DIR_IN="$1"; RANK="$2"; ENGINE="$3"; MOVER="$4"; PACKS="$5"; MANIFEST="$6"; TOKENIZER="$7"; LEAST="$8"; COMPACT="$9"; MAP="${10}"; LIBRARY="${11}"
 '"$NODE"'
 ENGINE="$(expand "$ENGINE")"; MOVER="$(expand "$MOVER")"; PACKS="$(expand "$PACKS")"; MANIFEST="$(expand "$MANIFEST")"; TOKENIZER="$(expand "$TOKENIZER")"
+MAP="$(expand "$MAP")"; LIBRARY="$(expand "$LIBRARY")"
 for tool in sha256sum setsid flock mkfifo; do command -v $tool >/dev/null || fail "$tool is missing"; done
 [ "$RANK" != 0 ] || command -v curl >/dev/null || fail "curl is missing"
 for file in "$ENGINE" "$MOVER"; do [ -f "$file" ] && [ -x "$file" ] || fail "$file is no program"; done
@@ -136,6 +152,10 @@ TABLE="$PACKS/engram_hash_meta_1214.bin"
 for file in "$MANIFEST" "$TOKENIZER" "$TABLE" "$PACKS/rank$RANK.ds41" "$PACKS/engram_L1_rank$RANK.bin" "$PACKS/engram_L14_rank$RANK.bin"; do
   [ -f "$file" ] && [ -r "$file" ] && [ -s "$file" ] || fail "$file is missing or empty"
 done
+if [ "$MAP" != none ]; then
+  [ -f "$MAP" ] && [ -r "$MAP" ] && [ -s "$MAP" ] || fail "$MAP is missing or empty"
+  [ -f "$LIBRARY/libsparknet_roce.so" ] || fail "$LIBRARY has no libsparknet_roce.so"
+fi
 private_dir
 lock 0
 look
@@ -153,7 +173,7 @@ fi 2>/dev/null
 FREE="$(available)"
 [ -n "$FREE" ] && [ "$FREE" -ge "$LEAST" ] || fail "only ${FREE:-0} MiB of memory are free, and $LEAST have to be"
 echo "FREE $FREE MiB, compaction $SPACE"
-echo "SUMS $(sha256sum <"$ENGINE" | cut -c1-64) $(sha256sum <"$MOVER" | cut -c1-64) $(sha256sum <"$MANIFEST" | cut -c1-64) $(sha256sum <"$TOKENIZER" | cut -c1-64) $(sha256sum <"$TABLE" | cut -c1-64)"
+echo "SUMS $(sha256sum <"$ENGINE" | cut -c1-64) $(sha256sum <"$MOVER" | cut -c1-64) $(sha256sum <"$MANIFEST" | cut -c1-64) $(sha256sum <"$TOKENIZER" | cut -c1-64) $(sha256sum <"$TABLE" | cut -c1-64) $(if [ "$MAP" = none ]; then echo none; else cat "$MAP" "$LIBRARY/libsparknet_roce.so"; fi | sha256sum | cut -c1-64)"
 '
 
 # ## The process that has a rank's engine and mover
@@ -164,7 +184,7 @@ echo "SUMS $(sha256sum <"$ENGINE" | cut -c1-64) $(sha256sum <"$MOVER" | cut -c1-
 #
 # A third pipe is the engine's standard input. When that ends, rank 0 lets its clients finish and then stops all ranks.
 # The others pay no attention to it. So it also ends if this process is killed.
-KEEPER='MOVER="$1"; LEAST="$2"; GRACE="$3"; RUN_DIR="$4"; OVER="$5"; shift 5
+KEEPER='MOVER="$1"; LEAST="$2"; GRACE="$3"; RUN_DIR="$4"; OVER="$5"; TABLE="$6"; PACKS="$7"; shift 7
 say() { echo "keeper: $*" >&2; }
 # Two descriptors, the first for what goes into the second. The file is gone again before anybody has them.
 pipe() {
@@ -175,7 +195,8 @@ pipe() {
 pipe ORDERS_OUT ORDERS_IN && pipe ANSWERS_OUT ANSWERS_IN && pipe STOP_OUT STOP_IN || { say "no pipes"; exit 1; }
 # Whoever writes to one that is gone gets an error, and can say so. Both inherit this.
 trap "" PIPE
-"$MOVER" <&$ORDERS_OUT >&$ANSWERS_IN \
+# The mover opens the tables of the Engram itself: what they were made with, and the folder with those of its rank.
+"$MOVER" "$TABLE" "$PACKS" <&$ORDERS_OUT >&$ANSWERS_IN \
   {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&- {STOP_IN}>&- &
 MOVER_PID=$!
 "$@" 3>&$ORDERS_IN 4<&$ANSWERS_OUT <&$STOP_OUT \
@@ -208,10 +229,12 @@ say "$(date -Iseconds) the mover ended with $MOVER_END, the engine with $ENGINE_
 [ $MOVER_END = 0 ] && [ $ENGINE_END = 0 ]
 '
 
-LAUNCH='RUN_DIR_IN="$1"; RANK="$2"; OURS="$3"; ENGINE="$4"; MOVER="$5"; PACKS="$6"; MANIFEST="$7"; TOKENIZER="$8"; LEAST="$9"; GRACE="${10}"; CUDA="${11}"; shift 11
+LAUNCH='RUN_DIR_IN="$1"; RANK="$2"; OURS="$3"; ENGINE="$4"; MOVER="$5"; PACKS="$6"; MANIFEST="$7"; TOKENIZER="$8"; LEAST="$9"; GRACE="${10}"; CUDA="${11}"; MAP="${12}"; LIBRARY="${13}"; export SPARKNET_ROCE_PROXY_CPU="${14}" SPARKNET_ROCE_QP_TIMEOUT="${15}"; shift 15
 '"$NODE"'
 '"KEEPER=$(printf '%q' "$KEEPER")"'
 ENGINE="$(expand "$ENGINE")"; MOVER="$(expand "$MOVER")"; PACKS="$(expand "$PACKS")"; MANIFEST="$(expand "$MANIFEST")"; TOKENIZER="$(expand "$TOKENIZER")"; CUDA="$(expand "$CUDA")"
+MAP="$(expand "$MAP")"
+[ "$MAP" = none ] || CUDA="$CUDA:$(expand "$LIBRARY")"
 # The first 64 bits of a checksum, as a decimal number.
 number() { printf "%u\n" "0x$(sha256sum | cut -c1-16)"; }
 private_dir
@@ -224,8 +247,8 @@ esac
 BUILD="$(cat "$ENGINE" "$MOVER" | number)"; WEIGHTS="$(number <"$MANIFEST")"; TABLE="$(number <"$PACKS/engram_hash_meta_1214.bin")"
 [ ! -s "$LOG" ] || mv -f "$LOG" "$LOG.before"
 rm -f "$OVER"
-LD_LIBRARY_PATH="$CUDA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" setsid bash -c "$KEEPER" "$TAG" "$MOVER" "$LEAST" "$GRACE" "$RUN_DIR" "$OVER" \
-  "$ENGINE" --rank "$RANK" --pack "$PACKS/rank$RANK.ds41" --tokenizer "$TOKENIZER" --build "$BUILD" --weights "$WEIGHTS" --table "$TABLE" "$@" \
+LD_LIBRARY_PATH="$CUDA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" setsid bash -c "$KEEPER" "$TAG" "$MOVER" "$LEAST" "$GRACE" "$RUN_DIR" "$OVER" "$PACKS/engram_hash_meta_1214.bin" "$PACKS" \
+  "$ENGINE" --rank "$RANK" --pack "$PACKS/rank$RANK.ds41" --tokenizer "$TOKENIZER" --map "$MAP" --build "$BUILD" --weights "$WEIGHTS" --table "$TABLE" "$@" \
   >"$LOG" 2>&1 </dev/null 9>&- &
 PID=$!
 for ((i = 0; i < 100; i++)); do
@@ -250,11 +273,12 @@ READY='curl -s -o /dev/null -w "%{http_code}\n" --max-time "$2" "http://127.0.0.
 NAME="start-$JOB"
 check() {
   remote "${HOSTS[$1]}" "$CHECK" "$DS41_RUN_DIR" "$1" "$DS41_ENGINE" "$DS41_MOVER" "$DS41_PACK_DIR" "$DS41_PACK_MANIFEST" \
-    "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_PREBOOT_COMPACT"
+    "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_PREBOOT_COMPACT" "$DS41_SPARKNET_MAP" "$DS41_SPARKNET_LIB_DIR"
 }
 launch() {
   remote "${HOSTS[$1]}" "$LAUNCH" "$DS41_RUN_DIR" "$1" "$NAME" "$DS41_ENGINE" "$DS41_MOVER" "$DS41_PACK_DIR" "$DS41_PACK_MANIFEST" \
-    "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_STOP_TIMEOUT" "$DS41_CUDA_LIB_DIR" "${SAME[@]}"
+    "$DS41_TOKENIZER" "$DS41_MIN_FREE_MIB" "$DS41_STOP_TIMEOUT" "$DS41_CUDA_LIB_DIR" \
+    "$DS41_SPARKNET_MAP" "$DS41_SPARKNET_LIB_DIR" "$DS41_SPARKNET_PROXY_CPU" "$DS41_SPARKNET_QP_TIMEOUT" "${SAME[@]}"
 }
 alive() { remote "${HOSTS[$1]}" "$ALIVE" "$DS41_RUN_DIR" "$1" "$NAME"; }
 
@@ -271,11 +295,11 @@ everywhere check
 bad=0 first=""
 for rank in $RANKS; do
   sums="$(sed -n 's/^SUMS //p' "$WORK/check.$rank" | tail -n 1)"
-  if [[ "${STATUS[$rank]}" != 0 || ! "$sums" =~ ^([0-9a-f]{64}\ ){4}[0-9a-f]{64}$ ]]; then show check "$rank"; bad=1; continue; fi
+  if [[ "${STATUS[$rank]}" != 0 || ! "$sums" =~ ^([0-9a-f]{64}\ ){5}[0-9a-f]{64}$ ]]; then show check "$rank"; bad=1; continue; fi
   echo "$(label "$rank"): $(sed -n 's/^FREE //p' "$WORK/check.$rank")"
   first="${first:-$sums}"
   if [[ "$sums" != "$first" ]]; then
-    echo "$(label "$rank"): the engine, the mover, the manifest, the tokenizer or the Engram's table isn't the same as elsewhere" >&2
+    echo "$(label "$rank"): the engine, the mover, the manifest, the tokenizer, the Engram's table, or the map of the cables and its library isn't the same as elsewhere" >&2
     printf '  %s\n  %s\n' "$first" "$sums" >&2
     bad=1
   fi

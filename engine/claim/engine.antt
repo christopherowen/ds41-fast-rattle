@@ -3,15 +3,21 @@
 -- the other ranks and the clients is in the contracts of `ranks`, `links`, `drive` and `desk`, which the claim doesn't
 -- name.
 
-from RattleGuarantees.Guarantee use Claim
+from RattleDescriptions.Io.Sessions use AlwaysInSessions, Log
+from RattleDescriptions.Program use EndsInSessions
+from RattleGenerated.Logic.Special use Both
+from RattleGuarantees.Guarantee use AfterEachCall, Claim, OfCalls
 from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use false, true
 from std.Option use none
 
+abbrev Always : Log → Type 0
+Always _ = Unit {0}
+
 abbrev pub claim : Inputs → Claim {0, 0}
 claim _ = record {
-  always = λ _. Unit;
-  ensures = λ _ _. Unit;
+  always = AfterEachCall (AlwaysInSessions Always);
+  ensures = OfCalls (EndsInSessions Always λ _ _. Both {0, _, _} (Unit {0}) (Unit {0}));
   may_panic = false;
   total = none;
   detaches = true;
