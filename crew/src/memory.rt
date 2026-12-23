@@ -1,0 +1,120 @@
+//! How much memory is left: the parser and the test of `include/ds41_kv_vmm.hpp`.
+//!
+//! The GPU and Linux share one memory. If too little is left, Linux ends some process. So each rank looks before it takes
+//! more.
+
+ghost { from Rattle.crew.specs.Memory use available_in, fits, is_named, needed, number_at };
+ghost { from Rattle.wire.specs use starts_with };
+ghost { from native.List use length };
+
+/// What the line begins with.
+const NAME: [u8; 13] = *b"MemAvailable:";
+
+/// `MemAvailable` in MiB, from the text of `/proc/meminfo`, which has it in KiB: `parse_memavailable_mib_from_buf`.
+#[total]
+pub fn available_in(text: &[u8]) -> Option<u64>
+    ensures { result ≡ available_in text.now }
+{
+    let (mut rest, mut starts) = (text, true);
+    while let [first, later @ ..] = rest {
+        if starts && is_named(rest) {
+            return match number_at(rest.split_at(NAME.len()).1) {
+                Some(kib) => Some(kib / 1024),
+                None => None,
+            };
+        }
+        starts = *first == b'\n';
+        rest = later;
+    }
+    None
+}
+
+/// Whether this line has the name, and then something else.
+#[total]
+fn is_named(line: &[u8]) -> bool
+    ensures { result ≡ is_named line.now }
+    ensures long { result ≡ true → 13 ≤ length line.now }
+{
+    if line.len() < 13 || !starts_with(line, &NAME) {
+        return false;
+    }
+    match line.split_at(13).1 {
+        [next, ..] => *next != b'\n',
+        _ => false,
+    }
+}
+
+#[total]
+fn starts_with(line: &[u8], start: &[u8]) -> bool
+    ensures { result ≡ starts_with line.now start.now }
+{
+    let (mut rest, mut left) = (line, start);
+    while let [wanted, others @ ..] = left {
+        let [first, later @ ..] = rest else {
+            return false;
+        };
+        if *first != *wanted {
+            return false;
+        }
+        rest = later;
+        left = others;
+    }
+    true
+}
+
+/// The number that comes next in this line, or nothing if it is none, or too large.
+#[total]
+fn number_at(text: &[u8]) -> Option<u64>
+    ensures { result ≡ number_at text.now }
+{
+    let mut rest = text;
+    while let [first, later @ ..] = rest {
+        if *first != b' ' && *first != b'\t' {
+            break;
+        }
+        rest = later;
+    }
+    let [first, ..] = rest else {
+        return None;
+    };
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let mut number: u64 = 0;
+    while let [first, later @ ..] = rest {
+        if *first < b'0' || *first > b'9' {
+            break;
+        }
+        let digit = (*first - b'0') as u64;
+        if number > (u64::MAX - digit) / 10 {
+            return None;
+        }
+        number = number * 10 + digit;
+        rest = later;
+    }
+    Some(number)
+}
+
+/// How many MiB so many bytes take, with a twentieth more for the tables of Linux: `estimate_required_mem_mib`.
+#[total]
+pub fn needed(bytes: u64) -> u64
+    ensures { result ≡ needed bytes }
+{
+    let all = bytes.saturating_add(bytes / 20);
+    all / 1_048_576 + if all % 1_048_576 == 0 { 0 } else { 1 }
+}
+
+/// Whether at least `floor` MiB stay free if so many bytes are taken: `fits_mem_floor`. If nobody knows how much is free,
+/// then nothing fits.
+#[total]
+pub fn fits(available: Option<u64>, floor: u64, bytes: u64) -> bool
+    ensures { result ≡ fits available floor bytes }
+{
+    if bytes == 0 {
+        return true;
+    }
+    match available {
+        Some(free) => free >= floor && free - floor >= needed(bytes),
+        None => false,
+    }
+}

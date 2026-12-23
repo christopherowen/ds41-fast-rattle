@@ -12,6 +12,9 @@
 //   another job, build or rank. The cluster has to start anyway.
 // - One rank has another job, build, count of ranks or rank number, and no rank starts. Or it has another agreement, and
 //   all four name it.
+// - Nobody says anything for a while, and then a rank is killed, or its computer is gone: a proxy lets the kernel drop
+//   all that arrives, so nothing is answered any more. The ranks that wait for it have to notice, at once in the first
+//   case, and within 10 seconds or so in the second.
 //
 // Before that it compares the reader of the list of ranks with `parse_peers_csv`.
 
@@ -24,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <map>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -352,12 +356,24 @@ static pid_t stranger_as_root(const Home &right, u32 worker, u32 ms) {
 
 enum class Harm { None, Cut, Garbage };
 
+// From now on the kernel drops each packet that arrives at this socket, and answers none, as if the computer were gone.
+static void go_silent(int fd) {
+    sock_filter drop = BPF_STMT(BPF_RET | BPF_K, 0);
+    sock_fprog all{1, &drop};
+    if (setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &all, sizeof all)) _exit(3);
+}
+
+static volatile sig_atomic_t is_silent = 0;
+
 static pid_t proxy(u32 port, Harm harm, u32 after) {
     int listener = listen_at(2, port);
     if (listener < 0) fail("no listener for the proxy");
     pid_t pid = fork();
     if (pid) return close(listener), pid;
     rng.seed(rng() ^ getpid());
+    struct sigaction action{};
+    action.sa_handler = [](int) { is_silent = 1; };
+    sigaction(SIGUSR1, &action, nullptr);
     for (;;) {
         int worker = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
         if (worker < 0) continue;
@@ -373,7 +389,12 @@ static pid_t proxy(u32 port, Harm harm, u32 after) {
         bool open = true;
         while (open) {
             pollfd entries[2] = {{worker, POLLIN, 0}, {root, POLLIN, 0}};
-            poll(entries, 2, -1);
+            if (poll(entries, 2, -1) < 0) {
+                if (!is_silent) continue;
+                go_silent(worker);
+                go_silent(root);
+                for (;;) pause();
+            }
             for (int side = 0; side < 2 && open; ++side) {
                 if (!entries[side].revents) continue;
                 char bytes[4096];
@@ -402,6 +423,8 @@ static pid_t proxy(u32 port, Harm harm, u32 after) {
 
 // ---- Rounds
 
+static u64 passed_on = 0;
+static double noticed_kill = 0, noticed_gone = 0;
 static u64 votes_yes = 0, votes_no = 0, broken = 0, rounds = 0;
 
 static const u32 kTime = 20000;
@@ -439,8 +462,29 @@ static List random_command() {
 static void good_round(Cluster &c, u32 most_delay) {
     ++rounds;
     auto pause = [&] { if (one_in(3) && most_delay) rest_ms(below(most_delay)); };
-    u32 kind = below(5);
-    if (kind <= 1) {
+    u32 kind = below(8);
+    if (kind >= 5) {
+        // Rank 0 passes words on, and each worker replies something else.
+        bool with_ready = one_in(2);
+        List words = random_words(one_in(30) ? below(300000) : below(60)), all{1};
+        for (int rank : c.order()) {
+            pause();
+            ask(c.ranks[rank], rank ? with_ready ? List{14, kTime} : List{11, kTime, kTime} : join({10, kTime}, words), kTime);
+        }
+        for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? join({1}, words) : List{1}, "words");
+        std::vector<List> own(1);
+        for (int rank = 1; rank < kRanks; ++rank) {
+            own.push_back(random_words(one_in(30) ? below(100000) : below(8)));
+            all.push_back((u32)own.back().size());
+            all = join(all, own.back());
+        }
+        for (int rank : c.order()) {
+            pause();
+            ask(c.ranks[rank], rank ? join({12, kTime}, own[rank]) : List{with_ready ? 14u : 13u, kTime}, kTime);
+        }
+        for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? List{1} : all, "the replies");
+        ++passed_on;
+    } else if (kind <= 1) {
         List votes;
         bool all_yes = true;
         for (int rank = 0; rank < kRanks; ++rank) votes.push_back(one_in(8) ? 2 : 1), all_yes &= votes.back() == 1;
@@ -463,7 +507,10 @@ static void good_round(Cluster &c, u32 most_delay) {
         for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? join({1}, command) : List{1}, "a command");
     } else {
         // Nothing comes, so the workers look for a while. Then they answer something.
-        for (int rank = 1; rank < kRanks; ++rank) ask(c.ranks[rank], {6, below(5), kTime}, 5);
+        for (int rank = 1; rank < kRanks; ++rank) {
+            u32 time = below(5), how = below(3);
+            ask(c.ranks[rank], how == 0 ? List{6, time, kTime} : how == 1 ? List{11, time, kTime} : List{14, time}, 5);
+        }
         for (int rank = 1; rank < kRanks; ++rank) expect(c.ranks[rank], {2}, "a look");
         u32 count = below(30);
         List all{1};
@@ -694,6 +741,61 @@ static void other_home() {
     }
 }
 
+// The connections of this cluster, as Linux lists them, and those of them that it watches.
+static void see_timers(u32 port) {
+    FILE *file = fopen("/proc/net/tcp", "r");
+    char line[512];
+    u32 all = 0;
+    while (file && fgets(line, sizeof line, file)) {
+        unsigned from = 0, to = 0, state = 0, timer = 0;
+        unsigned long when = 0;
+        if (sscanf(line, " %*d: %*8x:%4x %*8x:%4x %2x %*8x:%*8x %2x:%8lx", &from, &to, &state, &timer, &when) != 5) continue;
+        if (state != 1 || ((from < port + 101 || from > port + 103) && (to < port + 101 || to > port + 103))) continue;
+        ++all;
+        if (timer != 2 || when > 510) fail("a connection without a timer: " + std::string(line));
+    }
+    if (file) fclose(file);
+    if (all != 6) fail("there are " + std::to_string(all) + " connections");
+}
+
+// All wait for each other, and nobody says anything. Then a rank is gone.
+static void quiet(bool is_computer) {
+    doing = is_computer ? "a computer is gone" : "a rank is killed while all are quiet";
+    Cluster c;
+    int victim = below(kRanks);
+    if (is_computer) {
+        victim = 1 + below(kRanks - 1);
+        c.helpers.push_back(proxy(c.homes[victim].port + 100 + victim, Harm::None, 0));
+        c.homes[victim].address = 2;
+    }
+    c.all_start(10000, 10);
+    for (u32 round = below(4); round > 0; --round) good_round(c, 2);
+    bool is_sending = is_computer && one_in(2);
+    const u32 long_time = 60000;
+    for (int rank = 0; rank < kRanks; ++rank)
+        if (rank || !is_sending) ask(c.ranks[rank], {14, long_time}, long_time);
+    rest_ms(150);
+    if (!is_computer) see_timers(c.homes[0].port);
+    double begin = now_ms();
+    kill(is_computer ? c.helpers[0] : c.ranks[victim].pid, is_computer ? SIGUSR1 : SIGKILL);
+    if (is_sending) {
+        // More than the sockets hold.
+        rest_ms(50);
+        ask(c.ranks[0], join({10, long_time}, random_words(3000000)), long_time);
+    }
+    // Once rank 0 has noticed, it closes the links of the others.
+    for (int rank = 0; rank < kRanks; ++rank) {
+        if (!is_computer && rank == victim) continue;
+        auto got = answer(c.ranks[rank]);
+        bool may_have_come = is_sending && rank && rank != victim;
+        if (!got || got->empty() || ((*got)[0] != 0 && !may_have_come)) fail("rank " + std::to_string(rank) + " got " + (got ? show(*got) : "nothing"));
+        double took = now_ms() - begin;
+        double &most = is_computer ? noticed_gone : noticed_kill;
+        most = std::max(most, took);
+        if (took > (is_computer ? 16000 : 2000)) fail("rank " + std::to_string(rank) + " noticed after " + std::to_string(took) + " ms");
+    }
+}
+
 static void other_agreement() {
     doing = "a rank with another agreement";
     Cluster c;
@@ -765,9 +867,9 @@ int main(int count_of_args, char **args) {
     setpgid(0, 0);
     signal(SIGPIPE, SIG_IGN);
     compare_lists((u32)count * 100);
-    u64 done[10] = {};
+    u64 done[11] = {};
     for (cluster = 0; cluster < count; ++cluster) {
-        u32 what = (u32)(cluster % 10);
+        u32 what = (u32)(cluster % 11);
         ++done[what];
         switch (what) {
         case 0: whole(); break;
@@ -779,11 +881,14 @@ int main(int count_of_args, char **args) {
         case 6: strangers(); break;
         case 7: other_home(); break;
         case 8: harmed(one_in(2) ? Harm::Cut : Harm::Garbage); break;
+        case 9: quiet(done[9] % 8 == 1); break;
         default: other_agreement(); break;
         }
     }
     printf("%lu clusters, %lu rounds: %lu ranks heard yes, %lu no, and %lu broke\n", (unsigned long)count,
            (unsigned long)rounds, (unsigned long)votes_yes, (unsigned long)votes_no, (unsigned long)broken);
+    printf("%lu times words were passed on. A killed rank was noticed after %.0f ms at most, and a computer that was gone after %.0f\n",
+           (unsigned long)passed_on, noticed_kill, noticed_gone);
     std::sort(lateness.begin(), lateness.end());
     size_t late = lateness.end() - std::upper_bound(lateness.begin(), lateness.end(), 0.0);
     printf("%zu answers, of which %zu came after their deadline: by %.1f ms at most, and all but 1 in 100 by %.1f ms\n[PASS]\n",

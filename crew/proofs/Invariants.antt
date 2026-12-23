@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.crew.crate.given as given
+from Rattle.crew.specs.Memory use available_from, number_at, read_on
+from Rattle.wire.specs use starts_with
+from native.List use length
+from std.Bool use true
+from std.Path use ◌≡◌
+
+abbrev pub memory-available_in {𝓁} : given.memory-available_in-given {𝓁, _}
+memory-available_in = record {
+  loop-rest = λ now. available_from true now.text.now ≡ available_from now.starts now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub memory-starts_with {𝓁} : given.memory-starts_with-given {𝓁, _}
+memory-starts_with = record {
+  loop-left = λ now. starts_with now.line.now now.start.now ≡ starts_with now.rest.now now.left.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub memory-number_at {𝓁} : given.memory-number_at-given {𝓁, _}
+memory-number_at = record {
+  loop-rest = λ now. number_at now.text.now ≡ number_at now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+  loop-rest-2 = λ now. number_at now.text.now ≡ read_on now.number now.rest.now;
+  loop-rest-2-measure = λ now. length now.rest;
+}

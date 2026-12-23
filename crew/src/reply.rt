@@ -1,0 +1,69 @@
+//! What a rank tells rank 0 of an order: two words. Tokens stay where they are, since only rank 0's are used.
+
+ghost { from Rattle.crew.specs.Reply use in_mib, is_reply, reply_words };
+
+use wire::words::{number, word, ABSENT};
+
+/// How an order went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Did {
+    /// The mover did it, and its answer suits the order.
+    Done,
+    /// There was no memory for these slabs, and nothing has changed.
+    Full,
+    /// The mover failed, or its answer makes no sense. The rank ends.
+    Failed,
+}
+
+#[derive(Clone, Copy)]
+pub struct Reply {
+    pub did: Did,
+    /// How much memory is available on this rank, in MiB, if it knows.
+    pub available: Option<u32>,
+}
+
+/// The largest that a reply can have is 2^32 - 2.
+#[total]
+pub fn in_mib(available: Option<u64>) -> Option<u32>
+    ensures { result ≡ in_mib available }
+{
+    match available {
+        Some(mib) if mib < ABSENT as u64 => Some(mib as u32),
+        Some(_) => Some(ABSENT - 1),
+        None => None,
+    }
+}
+
+/// The kind is the same number as in the mover's answers.
+#[total]
+pub fn encode(reply: Reply) -> [u32; 2]
+    ensures { result ≡ reply_words reply }
+{
+    let kind = match reply.did {
+        Did::Done => 1,
+        Did::Full => 2,
+        Did::Failed => 5,
+    };
+    [kind, word(reply.available)]
+}
+
+#[total]
+pub fn decode(words: &[u32]) -> Option<Reply>
+    ensures only_these {
+        (reply : _) → result ≡ Some reply → (is_reply reply ≡ true) × (words.now ≡ reply_words reply)
+    }
+    ensures all_of_these {
+        (reply : _) → is_reply reply ≡ true → words.now ≡ reply_words reply → result ≡ Some reply
+    }
+{
+    let [kind, mib] = words else {
+        return None;
+    };
+    let did = match *kind {
+        1 => Did::Done,
+        2 => Did::Full,
+        5 => Did::Failed,
+        _ => return None,
+    };
+    Some(Reply { did, available: number(*mib) })
+}

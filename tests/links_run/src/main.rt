@@ -13,6 +13,11 @@
 //! 6, two times: 1 and the command that came, 2 if none did, or 0.
 //! 7, a time, words: 1 if rank 0 got them. 8, a time, a count: 1 and the words of all workers, or 0.
 //! 9, a time: 1, and the links are closed.
+//! 10, a time, words: 1 if rank 0 passed them on, 2 if they are too many, 0 if the links are broken.
+//! 11, two times: 1 and the words that came, 2 if none did, or 0.
+//! 12, a time, words: 1 if this worker replied that, or 0. 13, a time: 1 and for each worker how many words it replied,
+//! and these, or 0.
+//! 14, a time: the same as 11 and 13, but the rank waits with `ready`, and takes what is there: 2 if not all came.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -22,8 +27,10 @@ use links::clock;
 use links::commands::{Polled, Told};
 use links::meet::{self, Home, Started};
 use links::peers;
+use links::relay::Next;
 use links::star::Links;
 use links::votes::{Verdict, Vote};
+use links::wait::{self, Interest, READABLE};
 use std::io;
 use std::vec::Vec;
 use wire::agreement;
@@ -214,8 +221,132 @@ fn work(links: &mut Links, kind: u32, message: &Vec<u32>) -> Vec<u32>
         }
         return with(links.answers(count, deadline));
     }
+    if kind == 10 {
+        return match links.pass_on(rest(message, 2).as_slice(), deadline) {
+            Told::Yes => one(1),
+            Told::NoSuch => one(2),
+            Told::Broken => one(0),
+        };
+    }
+    if kind == 11 {
+        let last = after(next(message, &mut at));
+        if links.rank() == 0 || deadline > last {
+            return one(4);
+        }
+        return words_of_next(links.next(deadline, last));
+    }
+    if kind == 12 {
+        let body = rest(message, 2);
+        if body.len() > 16_777_216 || links.rank() == 0 {
+            return one(4);
+        }
+        return one(if links.reply(body.as_slice(), deadline) { 1 } else { 0 });
+    }
+    if kind == 13 {
+        if links.rank() != 0 {
+            return one(4);
+        }
+        let Some(lists) = links.heard(deadline) else {
+            return one(0);
+        };
+        let mut answer = one(1);
+        for list in lists.as_slice() {
+            answer.push((list.len() % 4_294_967_296) as u32);
+            answer.extend_from_copies(list.as_slice());
+        }
+        return answer;
+    }
+    if kind == 14 {
+        return if links.rank() == 0 { replies(links, deadline) } else { order(links, deadline) };
+    }
     links.stop(deadline);
     one(1)
+}
+
+fn words_of_next(next: Next) -> Vec<u32> {
+    match next {
+        Next::Got(words) => with(Some(words)),
+        Next::Nothing => one(2),
+        Next::Broken => one(0),
+    }
+}
+
+/// Which links are ready, once some are. None at the deadline.
+fn which(links: &Links, deadline: u64) -> Vec<bool>
+    always io { ⊤ }
+{
+    let mut those = Vec::new();
+    for &file in links.descriptors() {
+        those.push(Interest { file, events: READABLE });
+    }
+    if those.len() == 0 || those.len() > 65_536 {
+        return Vec::new();
+    }
+    wait::ready(those.as_slice(), deadline)
+}
+
+/// A second for the rest of a message that has begun.
+fn order(links: &mut Links, deadline: u64) -> Vec<u32>
+    always io { ⊤ }
+{
+    if !links.works() || links.rank() == 0 {
+        return one(0);
+    }
+    for &is_ready in which(links, deadline).as_slice() {
+        if is_ready {
+            return words_of_next(links.next(0, after(1000)));
+        }
+    }
+    one(2)
+}
+
+fn replies(links: &mut Links, deadline: u64) -> Vec<u32>
+    always io { ⊤ }
+{
+    let mut lists: Vec<Option<Vec<u32>>> = Vec::new();
+    for _ in links.descriptors() {
+        lists.push(None);
+    }
+    loop {
+        if !links.works() {
+            return one(0);
+        }
+        let found = which(links, deadline);
+        let (mut place, mut any) = (0, false);
+        while place < found.len() && place < lists.len() {
+            if found[place] && place < 64 {
+                any = true;
+                let rank = place as u32 + 1;
+                if links.rank() != 0 || rank >= links.ranks() {
+                    return one(4);
+                }
+                match links.heard_from(rank, 0, after(1000)) {
+                    Next::Got(words) => lists[place] = Some(words),
+                    Next::Nothing => {}
+                    Next::Broken => return one(0),
+                }
+            }
+            place += 1;
+        }
+        let mut answer = one(1);
+        let mut all = true;
+        for list in lists.as_slice() {
+            match list {
+                Some(words) => {
+                    answer.push((words.len() % 4_294_967_296) as u32);
+                    answer.extend_from_copies(words.as_slice());
+                }
+                None => all = false,
+            }
+        }
+        if all {
+            links.all_heard();
+            return answer;
+        }
+        if !any {
+            return one(2);
+        }
+    }
 }
 
 fn with(words: Option<Vec<u32>>) -> Vec<u32> {
@@ -234,9 +365,11 @@ fn read_message() -> Option<Vec<u32>>
 {
     let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
     loop {
-        let words = words_of(&input);
-        if words.len() > 0 && words.len() - 1 >= words[0] as usize {
-            return Some(rest(&words, 1));
+        if input.len() >= 4 {
+            let count = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
+            if input.len() / 4 - 1 >= count as usize {
+                return Some(rest(&words_of(&input), 1));
+            }
         }
         let Ok(count) = io::read(0, &mut buffer) else {
             return None;
