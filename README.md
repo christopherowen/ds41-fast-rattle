@@ -28,10 +28,17 @@ function states what it does, and the build fails unless a proof shows that it d
 | `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For plain text; drafts, branches, grammars and images are missing |
 | `orders` | What the engine tells its mover, the process that drives the GPU. Each order's message means that order and no other, and only orders that the mover takes can be written. Of an answer the engine knows at each moment if it is whole, how many bytes are missing, or that it is none | Proved |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
+| `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
+| `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
+| `crew` | One order at a time, the same on all ranks: what rank 0 sends, what each other rank gives its mover, and when an order is done. The movers of any two ranks were given the same, but for `Load`, and for slabs that one of them had no memory for | Proved |
+| `ranks` | The loops around `crew`: rank 0's, which passes each order on and gathers the answers, and that of the other ranks. At every moment, what is in the pipe to a mover is a front of the orders that `crew` gives it. Before that, how the ranks meet and connect their network cards | The loops are proved. Not stated: that these are the words that rank 0 sent, which `links` says for each message, and anything about the start but that it ends without a panic |
+| `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Written for ranks 1 to 3. It never panics. Rank 0's part is missing |
+| `pipes` | The two pipes between an engine and its mover, and how much memory Linux has left | Proved |
+| `settings` | What an engine is started with. Each setting is there once, with a value that it can have, or the engine says which one is wrong and doesn't start | Proved |
+| `cards` | How the four movers find each other: what each one gets and answers until their network cards are connected. All ranks hear the same words and take the same step, so if one can't go on, or has other settings, all stop and say why. Messages between the CPUs go by RDMA only if each rank can reach each other one | Proved |
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
 | `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
-| `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
 | `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. It has a place for each image, and no others. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
@@ -88,7 +95,8 @@ research preview that its authors say isn't maintained or audited.
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
-| `wire` | The C++ encoders and decoders, and which way a message goes | 3.5 million requests, all the same |
+| `wire` | The C++ encoders and decoders, which way a message goes, and what goes along with it | 4.2 million requests. The same, but `wire` refuses more of the messages with a changed word |
+| `links` | `parse_peers_csv` | 100,000 lists of ranks. 23,000 are the same in both, and the C++ takes 1,150 more |
 | `orders` | The mover's own reader and writer, which are in Rust | 200,000 orders and 200,000 answers, half of them damaged. Both sides take the same ones and refuse the same ones |
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
@@ -126,6 +134,12 @@ entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose,
 message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
 program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
 
+`tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
+halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
+first, with garbage, with silence, or with the greeting of another job, build or rank. In 1,000 clusters with 7,600
+rounds, no two ranks had different results, none said yes if one had voted no, and none started with a wrong one. On a
+busy computer, the latest answer came LATEST s after its deadline.
+
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
 | Part | Refused | The others |
@@ -147,11 +161,12 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
+| `wire` | 53 of 53 | |
+| `links` | 59 of 59 | |
 | `rounds` | 30 of 30 | |
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
 | `gauges` | 22 of 22 | |
-| `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
@@ -199,7 +214,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //tokens //lists //chat //calls //stops //answers //pace //replies //gauges //passes //begin //forwards //stage //drive //images //gallery //ask   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //tokens //lists //chat //calls //stops //answers //pace //replies //gauges //passes //begin //forwards //stage //drive //images //gallery //ask //links //crew //pipes //ranks //settings //cards   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

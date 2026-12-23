@@ -22,9 +22,9 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
 | 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. `begin` chooses from all that the slots have, and says what each order for the mover has to be. `crowd`, in `admit` and `begin`, limits what stays parked. After a numerical fault, `begin` lets nobody go on from any slot that has entries in common with the request. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
-| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
-| 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
-| 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 577 of the 612 that ds41-fast can reach. What is left is 34 of the MoE's, and one of the drafter's that does nothing. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
+| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, and `links` the TCP connections: the start, votes, gathers and commands. Left: the same over RDMA |
+| 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the calls to `io_uring`, the Engram reader's timeouts and its probe of the disk, the process that moves the data of the KV files, and the whole ring |
+| 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 251 of the 614 that ds41-fast launches: all of the ring's, the LM head's, the vision's, the drafter's body's and those of a slot's state, and a part of the streams'. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. Left: see below |
 
 ## What `serve` ties together, and what it assumes
@@ -61,7 +61,9 @@ Not in it yet:
   has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
-- How a message gets to the other ranks. `wire` has the formats and the order, and the sockets are left.
+- Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
+  and gets `DS41_SPARKNET_MAP`, which is off by default. The port has only what goes through a switch: `mover-ring` calls
+  the verbs itself, and expects that each rank reaches every other one. Until that is added, it can't run on such a ring.
 
 ## Where it differs from the C++ on purpose
 
@@ -116,6 +118,13 @@ Not in it yet:
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
+- **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one
+  phase, and the layout of the slab have to be the same on all ranks, or none starts. The C++ takes the most careful value
+  of all ranks, or goes without RDMA from slab to slab, and only says so in the log.
+- **`cards`, a rank without a ring.** All ranks stop, and say which one it is. In the C++ a rank without its slab or its
+  thread only warns, and all ranks then use a slower way through the hosts.
+- **`cards`, the names of the network cards.** Both have to be given, they have to differ, and both use the same index of an
+  address. The C++ uses one card for both rails if only one is given, and ignores a second index.
 - **`rounds`, sums of fewer than 16 numbers.** They are refused. The engine never asks for so few, because its rule
   (`select_ring_direct_mode`) then lets each GPU add up all numbers itself.
 - **`rounds`, operations that nobody asks for.** 2, 5, 9 and 13 are refused, and so are two waves that split the 5,120
@@ -210,6 +219,29 @@ Not in it yet:
   first, so with very large counts, or halfway between two, its last digits can be others.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
+- **`wire`, a grammar's masks.** Each row has a byte that says whether it has a mask, and the first mask starts at the
+  next whole word. In the C++ it starts right after those bytes.
+- **`wire`, a block to check.** Places without a draft, and bytes that only align a field, are zero. The C++ sends what
+  was in memory there. A fork's depth has to be one of the slot's drafts, and each other choice has to be the token at
+  its place in the list.
+- **`wire`, questions about logits.** Rank 0 can't encode more than 64 rows for an evaluation, or 256 for a trace. The
+  C++ sends them, and the workers stop.
+- **`links`, how all ranks tell each other something.** Each has one TCP connection, to rank 0, which hears from all and
+  then tells them. The C++ does votes and small gathers over RDMA, where each rank talks to two others.
+- **`links`, what is before each message.** Its length, its turn and its kind. The C++ sends most messages bare, so a
+  rank that is one message behind takes the next one for its own.
+- **`links`, whose words they are.** Rank 0 sends all votes back, and not only the result. A rank whose own words come
+  back changed breaks its links. Each rank compares all agreements itself. In the C++ rank 0 does, and tells the result.
+- **`links`, the first words.** They also have the number of the job, which all ranks of a cluster share, and a worker
+  checks that it talks to rank 0. The C++ has neither.
+- **`links`, a stranger at the start.** Whoever says something else is closed, and rank 0 goes on listening. It has five
+  seconds for its first words. The C++ takes the first who comes, and closes the port. A worker with another build
+  gets no answer here, so the start ends at its deadline and not at once.
+- **`links`, deadlines.** Every wait has one, also at the start, and all of a round share it. After it, the links are
+  closed and stay so. The C++ waits without end at some places of the start.
+- **`links`, who comes first.** Rank 0 lets the workers in in the order of their ranks. The C++ takes them as they come.
+- **`links`, the list of ranks.** It has to be as it would be printed: no blanks, no comma at the end, and nothing after
+  a port. The C++ accepts these.
 - **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,
   without a token for each byte, or with a merge whose parts or result aren't plain tokens. The server takes them all.
   It then drops bytes, or which token it means depends on the order in a hash map.

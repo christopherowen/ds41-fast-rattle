@@ -1,0 +1,245 @@
+//! Rank 0 without requests, for `tests/ranks_check.py`: it gives all ranks the orders that it is told. It has the
+//! arguments of `engine`, and its mover is behind files 3 and 4 too.
+//!
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. At first
+//! this program says 1 if all ranks are there, or 0.
+//!
+//! 1, a time in milliseconds, the words of an order: it goes to all ranks, which may need that time after rank 0's own
+//! mover. The answer is 9 if these words are no order, 1 if rank 0 has no memory for it, 2 if it can't come now, 3 if a
+//! rank is gone, or what becomes of it: 10 and the words of the mover's answer, 11 if a rank has no memory for it, 12 and
+//! the rank that failed, 13 if one is gone, or 14 and all that are late.
+//! 2, a time: the movers connect. The answer is 20 and whether messages can be sent, 21 if a rank is gone, or 22 and all
+//! ranks that have troubles.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use cards::Rails;
+use links::clock;
+use links::meet::Started;
+use links::wait;
+use orders::{order_of, Answer};
+use pipes::Pipes;
+use ranks::guide::{Gave, Guide, Now};
+use ranks::ring::Apart;
+use ranks::start;
+use settings::Settings;
+use std::env;
+use std::io;
+use std::vec::Vec;
+
+const PIPES: Pipes = Pipes { orders: 3, answers: 4 };
+
+fn main() -> u8
+    always io { ⊤ }
+{
+    let mut all = env::args();
+    let _ = all.next_bytes();
+    let mut args = Vec::new();
+    while let Some(text) = all.next_bytes() {
+        args.push(copy(text));
+    }
+    let Ok(settings) = settings::read(args.as_slice()) else {
+        return 2;
+    };
+    let Started::Ready(links) = start::meet(&settings, after(20_000)) else {
+        let _ = write_message(&one(0));
+        return 1;
+    };
+    if links.rank() != 0 {
+        return 2;
+    }
+    let mut guide = Guide::new(links, PIPES, start::SLAB_BYTES, settings.floor as u64, 2_000_000_000);
+    if !write_message(&one(1)) {
+        return 1;
+    }
+    while let Some(message) = read_message() {
+        let mut at = 0;
+        let kind = next(&message, &mut at);
+        let time = next(&message, &mut at);
+        let answer = if kind == 2 {
+            let (after, answer) = connect(guide, &settings, time);
+            let Some(connected) = after else {
+                let _ = write_message(&answer);
+                return 1;
+            };
+            guide = connected;
+            answer
+        } else {
+            order(&mut guide, &rest(&message, at), time)
+        };
+        if !write_message(&answer) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn connect(guide: Guide, settings: &Settings, time: u32) -> (Option<Guide>, Vec<u32>)
+    always io { ⊤ }
+{
+    let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
+    match guide.connect(&rails, settings.cpu, time as u64 * 1_000_000) {
+        Ok((guide, messages)) => (Some(guide), two(20, messages as u32)),
+        Err(Apart::Trouble(troubles)) => {
+            let mut all = one(22);
+            for trouble in troubles.as_slice() {
+                all.push(trouble.rank);
+            }
+            (None, all)
+        }
+        Err(_) => (None, one(21)),
+    }
+}
+
+fn order(guide: &mut Guide, words: &Vec<u32>, time: u32) -> Vec<u32>
+    always io { ⊤ }
+{
+    let Some(order) = order_of(words.as_slice()) else {
+        return one(9);
+    };
+    match guide.give(order, time as u64 * 1_000_000) {
+        Gave::Yes => (),
+        Gave::Full => return one(1),
+        Gave::Wrong => return one(2),
+        Gave::Broken => return one(3),
+    }
+    loop {
+        let those = guide.interests();
+        if those.len() > 64 {
+            return one(9);
+        }
+        let there = wait::ready(those.as_slice(), guide.due());
+        if !any(there.as_slice()) {
+            let mut all = one(14);
+            for &rank in guide.late().as_slice() {
+                all.push((rank % 64) as u32);
+            }
+            return all;
+        }
+        match guide.hears(there.as_slice()) {
+            Now::Wait => (),
+            Now::Done(answer) => {
+                let mut all = one(10);
+                match answer {
+                    Answer::Done => all.push(1),
+                    Answer::Full => all.push(2),
+                    Answer::Tokens { tokens } => {
+                        all.push(3);
+                        for &token in tokens.as_slice() {
+                            all.push(match token {
+                                Some(token) => token,
+                                None => 4_294_967_295,
+                            });
+                        }
+                    }
+                    _ => all.push(4),
+                }
+                return all;
+            }
+            Now::Full => return one(11),
+            Now::Failed(rank) => return two(12, rank),
+            Now::Broken => return one(13),
+        }
+    }
+}
+
+fn any(there: &[bool]) -> bool {
+    for &one in there {
+        if one {
+            return true;
+        }
+    }
+    false
+}
+
+fn next(message: &Vec<u32>, at: &mut usize) -> u32 {
+    let word = if *at < message.len() { message[*at] } else { 0 };
+    *at = at.wrapping_add(1);
+    word
+}
+
+fn rest(message: &Vec<u32>, from: usize) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), from);
+    while at < message.len() {
+        words.push(message[at]);
+        at += 1;
+    }
+    words
+}
+
+fn one(word: u32) -> Vec<u32> {
+    let mut all = Vec::new();
+    all.push(word);
+    all
+}
+
+fn two(word: u32, other: u32) -> Vec<u32> {
+    let mut all = one(word);
+    all.push(other);
+    all
+}
+
+fn copy(text: &[u8]) -> Vec<u8> {
+    let mut all = Vec::new();
+    all.extend_from_copies(text);
+    all
+}
+
+fn after(time: u32) -> u64
+    always io { ⊤ }
+{
+    match clock::now() {
+        Some(now) => now.saturating_add(time as u64 * 1_000_000),
+        None => 0,
+    }
+}
+fn read_message() -> Option<Vec<u32>>
+    always io { ⊤ }
+{
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        if input.len() >= 4 {
+            let count = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
+            if input.len() / 4 - 1 >= count as usize {
+                return Some(rest(&words_of(&input), 1));
+            }
+        }
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return None;
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+fn words_of(input: &Vec<u8>) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), 0);
+    while at < input.len() / 4 {
+        words.push(u32::from_le_bytes([input[4 * at], input[4 * at + 1], input[4 * at + 2], input[4 * at + 3]]));
+        at += 1;
+    }
+    words
+}
+
+fn write_message(message: &Vec<u32>) -> bool
+    always io { ⊤ }
+{
+    let mut output = Vec::new();
+    output.extend_from_copies(&((message.len() % 4_294_967_296) as u32).to_le_bytes());
+    let mut at = 0;
+    while at < message.len() {
+        output.extend_from_copies(&message[at].to_le_bytes());
+        at += 1;
+    }
+    let mut rest = output.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}

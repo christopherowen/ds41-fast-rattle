@@ -1,0 +1,63 @@
+-- What a rank's calls leave in the bytes of its mover's pipe.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.links.specs.Silent use Silent, silent_call, silent_then
+from Rattle.pipes.specs use Asking, Reading, Took, closed, has_read, not_yet, opened
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing, read_adds_no_output, take-drop, write_adds_output
+from Rattle.std.specs.System.Io use Exchange, Reads, WritesOn, bytes_out, count_of, joined, no_write_yet, one_more_write, output_of
+from Rattle.wire.specs use bytes
+from native.List use drop, take
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What writes nothing into any file
+
+silent_named : (before : List Exchange) (call : Exchange) (name : String) → call.request.name ≡ name
+    → ((file : ℕ) → output_of file (record call { request = record call.request { name = name } }) ≡ [])
+    → Silent before (before ++ [ call ])
+silent_named before call name is nothing =
+    silent_call before call λ file. ap (λ name. output_of file (record call { request = record call.request { name = name } })) is ∙ nothing file
+
+pub nothing_done : (before : List Exchange) → Silent before before
+nothing_done _ = record { same = λ _. refl }
+
+pub reads_is_silent : {file size : ℕ} {before after : List Exchange} → Reads file size before after → Silent before after
+reads_is_silent it = record { same = λ other. read_adds_no_output it other ∙ append_nothing _ }
+
+pub asking_is_silent : {before now : List Exchange} → Asking before now → Silent before now
+asking_is_silent {before} not_yet = nothing_done before
+asking_is_silent (opened call earlier is) = silent_then (asking_is_silent earlier) (silent_named _ call "open" is (λ _. refl))
+asking_is_silent (has_read _ _ earlier it) = silent_then (asking_is_silent earlier) (reads_is_silent it)
+asking_is_silent (closed call earlier is) = silent_then (asking_is_silent earlier) (silent_named _ call "close" is (λ _. refl))
+
+pub reading_is_silent : {file : ℕ} {before now : List Exchange} → Reading file before now → Silent before now
+reading_is_silent {before = before} (inl same) = subst (Silent before) same (nothing_done before)
+reading_is_silent (inr it) = reads_is_silent it
+
+pub took_is_silent : {file : ℕ} {before after : List Exchange} (got : Option (List ℕ)) → Took file before after got → Silent before after
+took_is_silent (some _) (it, _) = reads_is_silent it
+took_is_silent none it = reads_is_silent it
+
+-- ## What is written
+
+-- What went out, and what is left, are the bytes that had to go.
+pub wrote : {file : ℕ} {those : List ℕ} {before after : List Exchange} {left : List ℕ}
+    → WritesOn file those before after left → bytes_out file after ++ left ≡ bytes_out file before ++ those
+wrote no_write_yet = refl
+wrote {file} (one_more_write middle _ left earlier it) =
+    let count = count_of it.call in
+    ap (◌++ drop count left) (write_adds_output it) ∙ append_assoc (bytes_out file middle) (take count left) (drop count left)
+      ∙ ap (bytes_out file middle ++◌) (take-drop count left) ∙ wrote earlier
+
+-- ## Lists
+
+pub list_assoc : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+list_assoc [] _ _ = refl
+list_assoc (first ∷ a) b c = ap (first ∷◌) (list_assoc a b c)
+
+pub bytes_joined : (one other : List (List ℕ)) → joined (map bytes (one ++ other)) ≡ joined (map bytes one) ++ joined (map bytes other)
+bytes_joined [] _ = refl
+bytes_joined (first ∷ one) other = ap (bytes first ++◌) (bytes_joined one other) ∙ sym (append_assoc (bytes first) _ _)

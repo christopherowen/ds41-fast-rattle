@@ -1,0 +1,205 @@
+-- Reading and writing the list of ranks.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.links.specs.Peers use
+    ArePeers, IsPeer, address_text, are_peers, decimal, digit_if, number_from, peer_text, peers_text
+from Rattle.links.types use peers-Peer as Peer
+from RattleGenerated.Prelude use ThisTarget, leb
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+mod Peers {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.links.crate.needs {𝓁} as goal
+
+-- ## A number reads as it was written
+
+one_digit : (value digit : ℕ) (more : List ℕ) → digit < 10 → value ≤ 65535
+    → number_from value ((48 + digit) ∷ more) ≡ number_from (value * 10 + digit) more
+one_digit value digit more small low = grind only (small, low)
+
+digit_read : (value : ℕ) (shown : Bool) (digit : ℕ) (more : List ℕ) → digit < 10 → value ≤ 65535
+    → (shown ≡ false → value * 10 + digit ≡ value)
+    → number_from value (digit_if shown digit ++ more) ≡ number_from (value * 10 + digit) more
+digit_read value true digit more small low _ = one_digit value digit more small low
+digit_read value false _ more _ _ same = ap (λ value. number_from value more) (sym (same refl))
+
+no_digit : (least number value digit : ℕ) → (number < least → value * 10 + digit ≡ value)
+    → leb least number ≡ false → value * 10 + digit ≡ value
+no_digit least number value digit same hidden = same (grind only hidden)
+
+decimal_then : (number : ℕ) (more : List ℕ) → decimal number ++ more
+    ≡ digit_if (leb 10000 number) (number / 10000)
+      ++ (digit_if (leb 1000 number) (number / 1000 % 10)
+      ++ (digit_if (leb 100 number) (number / 100 % 10)
+      ++ (digit_if (leb 10 number) (number / 10 % 10) ++ (48 + number % 10) ∷ more)))
+decimal_then number more =
+    let a = digit_if (leb 10000 number) (number / 10000) in
+    let b = digit_if (leb 1000 number) (number / 1000 % 10) in
+    let c = digit_if (leb 100 number) (number / 100 % 10) in
+    let d = digit_if (leb 10 number) (number / 10 % 10) in
+    let last = [ 48 + number % 10 ] in
+    append_assoc (a ++ b ++ c ++ d) last more ∙ append_assoc (a ++ b ++ c) d (last ++ more)
+      ∙ append_assoc (a ++ b) c (d ++ (last ++ more)) ∙ append_assoc a b (c ++ (d ++ (last ++ more)))
+
+-- What comes after the number begins with a letter that ends it.
+number_read : (number : ℕ) (more : List ℕ) → number < 65536 → number_from 0 (decimal number ++ more) ≡ number_from number more
+number_read number more small =
+    ap (number_from 0) (decimal_then number more)
+      ∙ digit_read 0 (leb 10000 number) (number / 10000) _ (omega only small) omega
+        (no_digit 10000 number 0 (number / 10000) λ few. omega only few)
+      ∙ digit_read (0 * 10 + number / 10000) (leb 1000 number) (number / 1000 % 10) _ omega (omega only small)
+        (no_digit 1000 number _ _ λ few. omega only few)
+      ∙ digit_read ((0 * 10 + number / 10000) * 10 + number / 1000 % 10) (leb 100 number) (number / 100 % 10) _ omega
+        (omega only small) (no_digit 100 number _ _ λ few. omega only few)
+      ∙ digit_read (((0 * 10 + number / 10000) * 10 + number / 1000 % 10) * 10 + number / 100 % 10) (leb 10 number)
+        (number / 10 % 10) _ omega (omega only small) (no_digit 10 number _ _ λ few. omega only few)
+      ∙ one_digit _ (number % 10) more omega (omega only small)
+      ∙ ap (λ value. number_from value more) (whole number)
+  where
+    whole : (number : ℕ)
+        → ((((0 * 10 + number / 10000) * 10 + number / 1000 % 10) * 10 + number / 100 % 10) * 10 + number / 10 % 10) * 10
+          + number % 10 ≡ number
+    whole number = omega
+
+-- ## A rank's address and port read as they were written
+
+-- The parts of a rank's text, each with all that comes after it.
+abbrev from_port : (port : ℕ) (more : List ℕ) → List ℕ
+from_port port more = decimal port ++ (44 ∷ more)
+
+abbrev from_address : (a b c d : ℕ) (more : List ℕ) → List ℕ
+from_address a b c d more = decimal a ++ (46 ∷ (decimal b ++ (46 ∷ (decimal c ++ (46 ∷ (decimal d ++ (58 ∷ more)))))))
+
+peer_then : (peer : Peer) (a b c d : ℕ) (more : List ℕ) → peer.address ≡ [ a, b, c, d ]
+    → peer_text peer ++ more ≡ from_address a b c d (from_port peer.port more)
+peer_then peer a b c d more is =
+    let dot = [ 46 ] in
+    let port = decimal peer.port in
+    let ip = decimal a ++ dot ++ decimal b ++ dot ++ decimal c ++ dot ++ decimal d in
+    let last = 58 ∷ (port ++ (44 ∷ more)) in
+    let of_d = decimal d ++ last in
+    let of_c = decimal c ++ (46 ∷ of_d) in
+    let of_b = decimal b ++ (46 ∷ of_c) in
+    ap (λ address. (address_text address ++ [ 58 ] ++ port ++ [ 44 ]) ++ more) is
+      ∙ append_assoc (ip ++ [ 58 ] ++ port) [ 44 ] more ∙ append_assoc (ip ++ [ 58 ]) port (44 ∷ more)
+      ∙ append_assoc ip [ 58 ] (port ++ (44 ∷ more))
+      ∙ append_assoc (decimal a ++ dot ++ decimal b ++ dot ++ decimal c ++ dot) (decimal d) last
+      ∙ append_assoc (decimal a ++ dot ++ decimal b ++ dot ++ decimal c) dot of_d
+      ∙ append_assoc (decimal a ++ dot ++ decimal b ++ dot) (decimal c) (46 ∷ of_d)
+      ∙ append_assoc (decimal a ++ dot ++ decimal b) dot of_c ∙ append_assoc (decimal a ++ dot) (decimal b) (46 ∷ of_c)
+      ∙ append_assoc (decimal a) dot of_b
+
+-- What `next` gives for the text that begins with a number.
+part_read : (number : ℕ) (text more : List ℕ) {value : ℕ} {rest : List ℕ} (stop : ℕ) → number < 65536
+    → ((value : ℕ) → number_from value (stop ∷ more) ≡ (value, more))
+    → text ≡ decimal number ++ (stop ∷ more) → value ≡ (number_from 0 text).0 → rest ≡ (number_from 0 text).1
+    → (value ≡ number) × (rest ≡ more)
+part_read number text more stop small ends is value_is rest_is =
+    let read = ap (number_from 0) is ∙ number_read number (stop ∷ more) small ∙ ends number in
+    (value_is ∙ ap (λ pair. pair.0) read, rest_is ∙ ap (λ pair. pair.1) read)
+
+no_text : (peers : List Peer) → length (peers_text peers) ≤ 0 → peers ≡ []
+no_text [] _ = refl
+no_text (peer ∷ rest) short =
+    let whole : length (peers_text (peer ∷ rest)) ≡ length (peer_text peer) + length (peers_text rest) =
+      length-append (peer_text peer) (peers_text rest) in
+    let one : length (peer_text peer) ≡ length (address_text peer.address ++ [ 58 ] ++ decimal peer.port) + 1 =
+      length-append (address_text peer.address ++ [ 58 ] ++ decimal peer.port) [ 44 ] in
+    absurd (omega only (short, whole, one))
+
+-- ## Goals
+
+same_places : (text other : List ℕ) → length text ≡ length other
+    → ((place : ℕ) → place < length text → get_elem? text place ≡ get_elem? other place) → text ≡ other
+same_places [] [] _ _ = refl
+same_places [] (_ ∷ _) long _ = absurd (omega only long)
+same_places (_ ∷ _) [] long _ = absurd (omega only long)
+same_places (one ∷ text) (first ∷ other) long each =
+    let same : one ≡ first = grind only (each 0 omega) in
+    ap (◌∷ text) same
+      ∙ ap (first ∷◌) (same_places text other (omega only long) λ place below. each (suc place) (omega only below))
+
+pub peers-are_same-returns : goal.peers-are_same-returns-goal
+peers-are_same-returns it =
+    let (long, each) = it.loop-index.invariant in
+    (λ _. same_places it.args.text.now it.args.other.now long
+        λ place below. each place (omega only (below, it.loop-index-test.is, it.len-3.ensures.value)),
+      λ _. refl)
+
+-- One more rank was read, and it is the next one of the list that the text is from.
+one_read : {a b c d : ℕ} {rest_a rest_b rest_c rest_d rest_port : List ℕ} {port : ℕ} (peer : Peer) (left : List Peer) (text : List ℕ)
+    → IsPeer peer → text ≡ peers_text (peer ∷ left)
+    → a ≡ (number_from 0 text).0 → rest_a ≡ (number_from 0 text).1
+    → b ≡ (number_from 0 rest_a).0 → rest_b ≡ (number_from 0 rest_a).1
+    → c ≡ (number_from 0 rest_b).0 → rest_c ≡ (number_from 0 rest_b).1
+    → d ≡ (number_from 0 rest_c).0 → rest_d ≡ (number_from 0 rest_c).1
+    → port ≡ (number_from 0 rest_d).0 → rest_port ≡ (number_from 0 rest_d).1
+    → (peer.address ≡ [ a % 256, b % 256, c % 256, d % 256 ]) × (peer.port ≡ port % 65536) × (rest_port ≡ peers_text left)
+one_read {rest_a = rest_a} {rest_b} {rest_c} {rest_d} peer left text (a, b, c, d, address, a_small, b_small, c_small, d_small, port_small) is
+    a_is a_rest b_is b_rest c_is c_rest d_is d_rest port_is port_rest =
+    let more = peers_text left in
+    let after_d = from_port peer.port more in
+    let after_c = decimal d ++ (58 ∷ after_d) in
+    let after_b = decimal c ++ (46 ∷ after_c) in
+    let after_a = decimal b ++ (46 ∷ after_b) in
+    let whole = is ∙ peer_then peer a b c d more address in
+    let (one, then_b) = part_read a text after_a 46 (omega only a_small) (λ _. refl) whole a_is a_rest in
+    let (two, then_c) = part_read b rest_a after_b 46 (omega only b_small) (λ _. refl) then_b b_is b_rest in
+    let (three, then_d) = part_read c rest_b after_c 46 (omega only c_small) (λ _. refl) then_c c_is c_rest in
+    let (four, then_port) = part_read d rest_c after_d 58 (omega only d_small) (λ _. refl) then_d d_is d_rest in
+    let (five, then_more) = part_read peer.port rest_d more 44 port_small (λ _. refl) then_port port_is port_rest in
+    (address
+        ∙ ap (λ a. [ a, b, c, d ]) (low_is a_small one) ∙ ap (λ b. [ _, b, c, d ]) (low_is b_small two)
+        ∙ ap (λ c. [ _, _, c, d ]) (low_is c_small three) ∙ ap (λ d. [ _, _, _, d ]) (low_is d_small four),
+      omega only (port_small, five), then_more)
+  where
+    low_is : {byte number : ℕ} → byte < 256 → number ≡ byte → byte ≡ number % 256
+    low_is small is = omega only (small, is)
+
+same_peer : (peer : Peer) {address : List ℕ} {port : ℕ} → peer.address ≡ address → peer.port ≡ port
+    → peer ≡ record { address = address; port = port; }
+same_peer peer address port =
+    ap (λ address. record { address = address; port = peer.port; }) address ∙ ap (λ port. record { address = _; port = port; }) port
+
+pub peers-parse-loop-rest-preserved : goal.peers-parse-loop-rest-preserved-goal
+peers-parse-loop-rest-preserved it peers right is =
+    let (left, those_left, all, rest_is) = it.loop-rest.invariant peers right is in
+    of_left left those_left all rest_is
+  where
+    lows : [ it.next-a.result.0 % 256, it.next-b.result.0 % 256, it.next-c.result.0 % 256, it.next-d.result.0 % 256 ]
+        ≡ [ it.low.result, it.low-2.result, it.low-3.result, it.low-4.result ]
+    lows = grind only (it.low.ensures.value, it.low-2.ensures.value, it.low-3.ensures.value, it.low-4.ensures.value)
+
+    of_left : (left : List Peer) → ArePeers left → peers ≡ it.loop-rest.found ++ left → it.loop-rest.rest.now ≡ peers_text left
+        → (after : List Peer) × ArePeers after × (peers ≡ it.borrow-push-2.new ++ after) × (it.next-port.result.1.now ≡ peers_text after)
+    of_left [] _ _ rest_is = absurd (omega only (ap length rest_is, it.loop-rest-test.is, it.len.ensures.value))
+    of_left (peer ∷ left) (one, those) all rest_is =
+        let (address, port, more) = one_read peer left it.loop-rest.rest.now one rest_is it.next-a.ensures.number it.next-a.ensures.rest
+          it.next-b.ensures.number it.next-b.ensures.rest it.next-c.ensures.number it.next-c.ensures.rest
+          it.next-d.ensures.number it.next-d.ensures.rest it.next-port.ensures.number it.next-port.ensures.rest in
+        (left, those,
+          all ∙ ap (λ one. it.loop-rest.found ++ one ∷ left) (same_peer peer (address ∙ lows) port)
+            ∙ sym (append_assoc it.loop-rest.found _ left) ∙ ap (◌++ left) (sym it.push-2.ensures.value), more)
+
+pub peers-parse-returns-clause-all_of_these : goal.peers-parse-returns-clause-all_of_these-goal
+peers-parse-returns-clause-all_of_these it peers right are is =
+    let whole : it.borrow-push.new ≡ peers_text peers =
+      it.push.ensures.value ∙ ap (◌++ [ 44 ]) (it.extend_from_copies.ensures.value ∙ ap (◌++ it.args.text.now) it.new-whole.ensures.value)
+        ∙ is in
+    let (left, _, all, rest_is) = it.loop-rest.invariant peers right whole in
+    let none_left = no_text left (omega only (sym (ap length rest_is), it.loop-rest-test.is, it.len.ensures.value)) in
+    let found : it.loop-rest.found ≡ peers =
+      sym (all ∙ ap (it.loop-rest.found ++◌) none_left ∙ append-nil it.loop-rest.found) in
+    elim it.after-if-are_peers.branch [
+      | inl way ↦ way.value-is ∙ ap some found
+      | inr way ↦ elim way.not-then-are_peers.branch [
+        | inl bad ↦ absurd (grind only (bad.if-are_peers.is, it.are_peers.ensures.value, it.as_slice.ensures.value, found, are))
+        | inr bad ↦ absurd (grind only (bad.if-are_same.is, bad.are_same.ensures.value.1
+            (bad.as_slice-then-are_peers-2.ensures.value ∙ bad.text_of.ensures.value
+              ∙ ap peers_text (bad.as_slice-then-are_peers.ensures.value ∙ found) ∙ sym whole
+              ∙ sym bad.as_slice-then-are_peers-3.ensures.value)))
+      ]
+    ]

@@ -1,0 +1,113 @@
+-- A block to check is the same again after it is written and read.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.wire.crate.proofs.Parts use are_bytes, cut, padded_again, padded_wides_again, read_packed_again, whole
+from Rattle.wire.crate.proofs.Trips use number-word
+from Rattle.wire.specs use has, is_small, number, read_packed, word
+from Rattle.wire.specs.Parts use read_wides
+from Rattle.wire.specs.Verify use
+    are_kinds, block_body, block_fits, block_flags, check_fits, check_words, checks_fit, checks_words, is_below,
+    read_block, read_check, read_checks, read_support, support_fits, support_part, support_words
+from Rattle.wire.types use
+    verify-Block as Block, verify-Check as Check, verify-Sibling as Sibling, verify-Support as Support
+from RattleGenerated.Prelude use cond, min
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+below_is_small : (limit : ℕ) (n : Option ℕ) → limit ≤ 2147483648 → is_below limit n ≡ true → is_small n ≡ true
+below_is_small _ none _ _ = refl
+below_is_small limit (some n) low below = grind
+
+kinds_small : (kinds : List ℕ) → are_kinds kinds ≡ true → are_bytes kinds ≡ true
+kinds_small [] _ = refl
+kinds_small (kind ∷ kinds) are = grind (kinds_small kinds)
+
+pub check_again : (check : Check) (rest : List ℕ)
+    → check_fits check ≡ true → read_check (check_words check ++ rest) ≡ check
+check_again check rest fits =
+    let words = check_words check ++ rest in
+    let count = length check.drafts in
+    let few : count ≤ 8 = grind only fits in
+    let least : min count 8 ≡ count = grind only fits in
+    let kinds_long : length check.kinds ≡ count = grind only fits in
+    let copies_long : length check.copies ≡ count = grind only fits in
+    let shares_long : length check.shares ≡ count = grind only fits in
+    let drafts : take count (drop 20 words) ≡ check.drafts = padded_again 8 0 check.drafts (drop 28 words) few in
+    let kinds : read_packed count (drop 28 words) ≡ check.kinds =
+      rw (← kinds_long)
+        (read_packed_again 2 check.kinds (drop 30 words) (omega only (few, kinds_long))
+          (kinds_small check.kinds (grind only fits))) in
+    let copies : take count (drop 30 words) ≡ check.copies =
+      rw (← copies_long) (padded_again 8 0 check.copies (drop 38 words) (omega only (few, copies_long))) in
+    let shares : read_wides count (drop 38 words) ≡ check.shares =
+      rw (← shares_long) (padded_wides_again 8 check.shares (drop 54 words) (omega only (few, shares_long))) in
+    let learner = number-word check.learner (below_is_small 64 check.learner omega (grind only fits)) in
+    let slot = number-word check.slot (below_is_small 64 check.slot omega (grind only fits)) in
+    let first_slot = number-word check.first_slot (below_is_small 64 check.first_slot omega (grind only fits)) in
+    let second_slot = number-word check.second_slot (below_is_small 64 check.second_slot omega (grind only fits)) in
+    let depth = number-word check.depth (below_is_small count check.depth (omega only few) (grind only fits)) in
+    let drafted = number-word check.drafted (grind only fits) in
+    let first_row = number-word check.first_row (grind only fits) in
+    let second_row = number-word check.second_row (grind only fits) in
+    let token = number-word check.token (grind only fits) in
+    grind (least, drafts, kinds, copies, shares, learner, slot, first_slot, second_slot, depth, drafted, first_row,
+      second_row, token, whole check.seed, whole check.start, whole check.draft_temperature)
+
+pub checks_again : (checks : List Check) (rest : List ℕ)
+    → checks_fit checks ≡ true → read_checks (length checks) (checks_words checks ++ rest) ≡ checks
+checks_again [] _ _ = refl
+checks_again (check ∷ checks) rest fits =
+    let opened : checks_words (check ∷ checks) ++ rest ≡ check_words check ++ (checks_words checks ++ rest) =
+      append_assoc (check_words check) (checks_words checks) rest in
+    let left : drop 56 (check_words check ++ (checks_words checks ++ rest)) ≡ checks_words checks ++ rest = refl in
+    let first = check_again check (checks_words checks ++ rest) (grind only fits) in
+    let others = checks_again checks rest (grind only fits) in
+    grind only (opened, left, first, others)
+
+pub checks_long : (checks : List Check) → length (checks_words checks) ≡ 56 * length checks
+checks_long [] = refl
+checks_long (check ∷ checks) = omega (checks_long checks)
+
+pub support_again : (support : Support) (rest : List ℕ)
+    → support_fits support ≡ true → read_support (support_words support ++ rest) ≡ support
+support_again record { token = token; tokens = tokens; first = first; second = none; .. } rest fits =
+    let count = length tokens in
+    let few : count ≤ 32 = grind only fits in
+    let least : min count 32 ≡ count = grind only fits in
+    let first_long : length first.weights ≡ count = grind only fits in
+    grind only (least, number-word token (grind only fits), padded_again 32 4294967295 tokens,
+      padded_wides_again 32 first.weights, first_long, few)
+support_again record { token = token; tokens = tokens; first = first; second = some second; .. } rest fits =
+    let count = length tokens in
+    let few : count ≤ 32 = grind only fits in
+    let least : min count 32 ≡ count = grind only fits in
+    let first_long : length first.weights ≡ count = grind only fits in
+    let second_long : length second.weights ≡ count = grind only fits in
+    grind only (least, number-word token (grind only fits), padded_again 32 4294967295 tokens,
+      padded_wides_again 32 first.weights, first_long, padded_wides_again 32 second.weights, second_long, few)
+
+pub block_again : (block : Block) (rest : List ℕ)
+    → block_fits block ≡ true
+    → read_block (length block.checks) (block_flags block) (block_body block ++ rest) ≡ block
+block_again record { mode = mode; checks = checks; support = none } rest fits =
+    let few : min (length checks) 64 ≡ length checks = grind only fits in
+    let low : mode ≤ 2 = grind only fits in
+    let same : mode % 256 ≡ mode = omega only low in
+    let is_off : has 256 mode ≡ false = grind in
+    let again = checks_again checks rest (grind only fits) in
+    grind (few, same, is_off, again, append-nil (checks_words checks))
+block_again record { mode = mode; checks = checks; support = some support } rest fits =
+    let few : min (length checks) 64 ≡ length checks = grind only fits in
+    let low : mode ≤ 2 = grind only fits in
+    let same : (mode + 256) % 256 ≡ mode = omega only low in
+    let is_on : has 256 (mode + 256) ≡ true = grind in
+    let last = support_words support ++ rest in
+    let opened : (checks_words checks ++ support_words support) ++ rest ≡ checks_words checks ++ last =
+      append_assoc (checks_words checks) (support_words support) rest in
+    let again = checks_again checks last (grind only fits) in
+    let left = cut (56 * length checks) (checks_words checks) last (checks_long checks) in
+    grind only (few, same, is_on, opened, again, left, support_again support rest (grind only fits))

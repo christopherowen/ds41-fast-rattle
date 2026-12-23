@@ -1,0 +1,73 @@
+//! How the movers of all ranks connect: each opens its network cards, hears of the others' and starts the ring.
+//!
+//! `cards` decides, and `links` carries what each mover says to all ranks. Every rank does the same here, after `Load` is
+//! done on all of them.
+
+
+use cards::{self, Front, Meeting, Rails, Step, Trouble};
+use crate::after;
+use links::star::Links;
+use links::wait;
+use pipes::Pipes;
+use std::vec::Vec;
+
+/// Why there is no ring.
+#[derive(Drop)]
+pub enum Apart {
+    /// No network cards have such names.
+    Names,
+    /// Some rank is gone.
+    NoLinks,
+    /// These ranks have these troubles. All ranks have the same list.
+    Trouble(Vec<Trouble>),
+}
+
+/// Connects this rank's mover with the others. It says whether all ranks can send messages to all others. A mover has `limit`
+/// nanoseconds for each answer. If it gives none, all ranks hear that, and stop.
+#[partial]
+#[never_panics]
+pub fn connect(links: &mut Links, pipes: Pipes, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<bool, Apart>
+    ensures those {
+        (messages : _) → result ≡ Ok messages
+        → (links.new.rank ≡ links.old.rank) × (links.new.ranks ≡ links.old.ranks)
+    }
+    always io { ⊤ }
+{
+    let Some(first) = cards::open(rails) else {
+        return Err(Apart::Names);
+    };
+    let (mut meeting, mut order) = (Meeting::new(cpu), first);
+    loop {
+        let answer = if pipes::give(pipes, order.as_slice()) { answer(pipes, after(limit)) } else { Vec::new() };
+        // The others may have begun this step later, by as much as a mover may need.
+        let Some(all) = links.gather(meeting.tell(answer.as_slice()).as_slice(), after(limit.saturating_add(limit))) else {
+            return Err(Apart::NoLinks);
+        };
+        match meeting.hear(all.as_slice()) {
+            Step::Give(words) => order = words,
+            Step::Ready { messages } => return Ok(messages),
+            Step::Stop(troubles) => return Err(Apart::Trouble(troubles)),
+        }
+    }
+}
+
+/// The words of the mover's next answer, or none if it doesn't come in time, or if anything else comes after it.
+#[partial]
+#[never_panics]
+fn answer(pipes: Pipes, deadline: u64) -> Vec<u32>
+    always io { ⊤ }
+{
+    let mut bytes = Vec::new();
+    while wait::ready(&[wait::Interest { file: pipes.answers, events: wait::READABLE }], deadline)[0] {
+        let Some(mut piece) = pipes::take(pipes) else {
+            return Vec::new();
+        };
+        bytes.append(&mut piece);
+        match cards::front(bytes.as_slice()) {
+            Front::Whole(words, count) => return if count == bytes.len() { words } else { Vec::new() },
+            Front::More(_) => (),
+            Front::Wrong => return Vec::new(),
+        }
+    }
+    Vec::new()
+}

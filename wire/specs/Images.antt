@@ -1,0 +1,116 @@
+-- The words of the messages for images.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.wire.types use
+    images-Ack as Ack, images-Content as Content, images-Encoding as Encoding, images-Picture as Picture
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Where the numbers are
+
+-- The numbers have `size` words, or four times as many bytes.
+abbrev pub content_fits : (size : ℕ) → Content → Bool
+content_fits size (Content.Here numbers) = eqb (length numbers) size
+content_fits size (Content.Ring piece) = ltb 0 piece && leb piece 12582912 && leb (4 * size) (64 * piece)
+
+abbrev pub ring_words : (bytes piece : ℕ) → List ℕ
+ring_words bytes piece = [ 1448231729, bytes, piece, (bytes + piece - 1) / piece ]
+
+-- ## States
+
+abbrev pub picture_fits : Picture → Bool
+picture_fits picture =
+    ltb 0 picture.generation && ltb 0 (length picture.positions) && leb (length picture.positions) 16384
+      && content_fits (2560 * length picture.positions) picture.states
+
+abbrev pub with_states : (positions : List ℕ) → Content → List ℕ
+with_states positions (Content.Here states) = positions ++ states
+with_states positions (Content.Ring piece) = ring_words (10240 * length positions) piece ++ positions
+
+abbrev pub picture_words : Picture → List ℕ
+picture_words picture = with_states picture.positions picture.states
+
+-- The header's last word.
+abbrev pub states_mark : Content → ℕ
+states_mark (Content.Here _) = 0
+states_mark (Content.Ring _) = 1448231729
+
+abbrev pub read_picture : (count generation : ℕ) (is_here : Bool) → List ℕ → Picture
+read_picture count generation is_here words =
+    cond is_here
+      (record {
+        generation = generation;
+        positions = take count words;
+        states = Content.Here (take (2560 * count) (drop count words));
+      })
+      (record {
+        generation = generation;
+        positions = take count (drop 4 words);
+        states = Content.Ring (get_or words 2 0);
+      })
+
+-- ## Patches
+
+abbrev pub grid_fits : (height width : ℕ) → Bool
+grid_fits height width =
+    ltb 0 height && leb height 3072 && ltb 0 width && leb width 3072 && leb (height * width) 16384
+      && leb ((height + 2) / 3 * ((width + 2) / 3 + 1) + 2) 1024
+
+abbrev pub encoding_fits : Encoding → Bool
+encoding_fits encoding =
+    grid_fits encoding.height encoding.width && ltb 0 encoding.generation
+      && content_fits (294 * (encoding.height * encoding.width)) encoding.patches
+
+abbrev pub patches_mark : Content → ℕ
+patches_mark (Content.Here _) = 0
+patches_mark (Content.Ring _) = 1
+
+abbrev pub patches_words : (bytes : ℕ) → Content → List ℕ
+patches_words _ (Content.Here patches) = patches
+patches_words bytes (Content.Ring piece) = ring_words bytes piece
+
+abbrev pub encoding_bytes : Encoding → ℕ
+encoding_bytes encoding = 1176 * (encoding.height * encoding.width)
+
+abbrev pub encoding_words : Encoding → List ℕ
+encoding_words encoding =
+    [
+      1448366129, encoding.generation, encoding.height, encoding.width, encoding_bytes encoding,
+      patches_mark encoding.patches
+    ] ++ patches_words (encoding_bytes encoding) encoding.patches
+
+abbrev pub read_encoding : List ℕ → Encoding
+read_encoding words = record {
+  generation = get_or words 1 0;
+  height = get_or words 2 0;
+  width = get_or words 3 0;
+  patches =
+      cond (eqb (get_or words 5 0) 0)
+        (Content.Here (take (get_or words 4 0 / 4) (drop 6 words)))
+        (Content.Ring (get_or (drop 6 words) 2 0));
+}
+
+-- ## Acknowledgements
+
+abbrev pub ack_words : Ack → List ℕ
+ack_words ack = [ 1448362289, ack.rank, ack.generation, ack.height, ack.width, cond ack.is_fine 1 0 ]
+
+abbrev pub read_ack : List ℕ → Option Ack
+read_ack words =
+    cond (not (eqb (length words) 6)) none
+      (cond (not (eqb (get_or words 0 0) 1448362289) || ltb 1 (get_or words 5 0)) none
+        (some (record {
+          rank = get_or words 1 0;
+          generation = get_or words 2 0;
+          height = get_or words 3 0;
+          width = get_or words 4 0;
+          is_fine = eqb (get_or words 5 0) 1;
+        })))
+
+abbrev pub finished : (rank generation height width : ℕ) → Ack
+finished rank generation height width =
+    record { rank = rank; generation = generation; height = height; width = width; is_fine = true; }

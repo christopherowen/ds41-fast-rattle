@@ -1,0 +1,293 @@
+//! What rank 0 does: it gives the engine's orders to its own mover and to the other ranks, and gathers what they say.
+//!
+//! The engine has one thread, and rests in one `ppoll` for all: it waits for `interests` together with its own sockets,
+//! until `due` at most, and tells `hears` which are ready.
+
+ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, went_well };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from RattleGenerated.Prelude use cond };
+ghost { from native.List use length };
+
+use crate::ring::{self, Apart};
+use crate::{after, NEVER};
+use cards::Rails;
+use crew::inbox::{Fed, Inbox};
+use crew::reply::decode;
+use crew::root::{News, Root, Sent};
+use links::commands::Told;
+use links::relay::Next;
+use links::star::Links;
+use links::wait::{Interest, READABLE};
+use orders::{Answer, Order};
+use pipes::Pipes;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Guide {
+    links: Links,
+    pipes: Pipes,
+    root: Root,
+    inbox: Inbox,
+    /// How many nanoseconds the rest of a message may take once it has begun.
+    limit: u64,
+    /// How many the other ranks may need for the last order after its own mover has done it.
+    grace: u64,
+    /// When they have to be ready.
+    due: u64,
+    ghost leads: { links.rank ≡ 0 },
+    ghost all: { length root.replies + 1 ≡ links.ranks },
+}
+
+/// What becomes of a new order.
+#[derive(Clone, Copy, Drop)]
+pub enum Gave {
+    /// All ranks have it. `hears` says when it is done.
+    Yes,
+    /// Rank 0 has no memory for its slabs. Nobody has heard of it.
+    Full,
+    /// It is no order that can come now. Nobody has heard of it.
+    Wrong,
+    /// A rank or its own mover is gone. The engine has to end.
+    Broken,
+}
+
+#[derive(Drop)]
+pub enum Now {
+    /// Nothing that the engine has to know.
+    Wait,
+    /// All ranks have done the order, and this is what rank 0's own mover said.
+    Done(Answer),
+    /// A rank had no memory for the order's slabs. No rank has them now, and all go on.
+    Full,
+    /// This rank is gone, or it failed. The engine has to end.
+    Failed(u32),
+    /// Some rank is gone. The engine has to end.
+    Broken,
+}
+
+impl Guide {
+    /// `slab` is how many bytes a slab has, and `floor` how many MiB have to be left on each rank.
+    #[total]
+    pub fn new(links: Links, pipes: Pipes, slab: u64, floor: u64, limit: u64) -> Guide
+        requires root { links.rank ≡ 0 }
+        ensures { result.pipes ≡ pipes }
+    {
+        let root = Root::new(links.ranks() as usize - 1, slab, floor);
+        Guide { links, pipes, root, inbox: Inbox::new(), limit, grace: limit, due: NEVER }
+    }
+
+    /// Connects its own mover with those of the other ranks. They do that after the first order, before any other. A mover
+    /// has `limit` nanoseconds for each answer.
+    #[partial]
+    #[never_panics]
+    pub fn connect(self, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<(Guide, bool), Apart>
+        ensures same {
+            (guide : _) (messages : _) → result ≡ Ok (guide, messages) → Stays self guide × (guide.root ≡ self.root)
+        }
+        always io { ⊤ }
+    {
+        let Guide { links, pipes, root, inbox, limit: message, grace, due } = self;
+        let mut links = links;
+        match ring::connect(&mut links, pipes, rails, cpu, limit) {
+            Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message, grace, due }, messages)),
+            Err(apart) => Err(apart),
+        }
+    }
+
+    /// Gives all ranks a new order. That needs an answer to the last one. `grace` is how many nanoseconds the other
+    /// ranks may need after rank 0's own mover.
+    #[partial]
+    #[never_panics]
+    pub fn give(&mut self, order: Order, grace: u64) -> Gave
+        ensures same { Stays self.old self.new }
+        always io { Own (Led self.old.pipes.orders self.old.root io.old) io.log }
+        ensures io {
+            (left : List ℕ) × (went_well result ≡ true → left ≡ [])
+            × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+        }
+    {
+        let available = match &order {
+            Order::Map { .. } => pipes::available(),
+            _ => None,
+        };
+        match self.root.give(order, available) {
+            Sent::Words(words) => {
+                self.grace = grace;
+                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Broken }
+            }
+            Sent::Full => Gave::Full,
+            Sent::Wrong => Gave::Wrong,
+        }
+    }
+
+    /// What to wait for: its own mover first, and then each other rank, rank 1 first.
+    #[total]
+    pub fn interests(&self) -> Vec<Interest>
+        ensures { (0 < length result) × (length result ≤ self.now.links.ranks) }
+    {
+        let mut those = Vec::new();
+        those.push(Interest { file: self.pipes.answers, events: READABLE });
+        for &file in self.links.descriptors() {
+            those.push(Interest { file, events: READABLE });
+        }
+        those
+    }
+
+    /// Until when to wait. After that, `late` says which ranks aren't ready.
+    #[total]
+    pub fn due(&self) -> u64
+        ensures { result ≡ self.now.due }
+    {
+        self.due
+    }
+
+    /// Takes what has come from those of `interests` that are ready, until there is news. What comes after that is still
+    /// ready the next time.
+    #[partial]
+    #[never_panics]
+    pub fn hears(&mut self, there: &[bool]) -> Now
+        requires { length there.now ≤ self.old.links.ranks }
+        ensures same { Stays self.old self.new }
+        always io { Own (Led self.old.pipes.orders self.old.root io.old) io.log }
+        ensures io {
+            (left : List ℕ) × (breaks result ≡ false → left ≡ [])
+            × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+        }
+    {
+        let mut rank = 0;
+        while rank < there.len() {
+            if there[rank] {
+                let now = if rank == 0 { self.from_mover() } else { self.from_rank(rank as u32) };
+                match now {
+                    Now::Wait => (),
+                    _ => return now,
+                }
+            }
+            rank += 1;
+        }
+        Now::Wait
+    }
+
+    /// The ranks that aren't ready in time. The engine has to end.
+    #[total]
+    pub fn late(&mut self) -> Vec<usize>
+        ensures same { Stays self.old self.new }
+    {
+        self.root.silent()
+    }
+
+    /// The least memory that any other rank said it has, in MiB.
+    #[total]
+    pub fn least(&self) -> Option<u32> {
+        self.root.least()
+    }
+
+    /// Whether a new order can come.
+    #[total]
+    pub fn is_idle(&self) -> bool {
+        self.root.is_idle()
+    }
+
+    /// Its own mover has written something, or it is gone.
+    #[partial]
+    #[never_panics]
+    fn from_mover(&mut self) -> Now
+        ensures same { Stays self.old self.new }
+        always io { Own (Led self.old.pipes.orders self.old.root io.old) io.log }
+        ensures io {
+            (left : List ℕ) × (breaks result ≡ false → left ≡ [])
+            × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+        }
+    {
+        let Some(piece) = pipes::take(self.pipes) else {
+            return Now::Failed(0);
+        };
+        let answer = match self.inbox.feed(piece.as_slice()) {
+            Fed::Answer(answer) => answer,
+            Fed::More => return Now::Wait,
+            Fed::Wrong => return Now::Failed(0),
+        };
+        let news = self.root.own_answer(answer);
+        self.goes_on(news)
+    }
+
+    /// Another rank has begun to say something, or it is gone.
+    #[partial]
+    #[never_panics]
+    fn from_rank(&mut self, rank: u32) -> Now
+        requires other { (0 < rank) × (rank < self.old.links.ranks) }
+        ensures same { Stays self.old self.new }
+        always io { Own (Led self.old.pipes.orders self.old.root io.old) io.log }
+        ensures io {
+            (left : List ℕ) × (breaks result ≡ false → left ≡ [])
+            × Leads self.old.pipes.orders self.old.root self.new.root io.old io.new left
+        }
+    {
+        let words = match self.links.heard_from(rank, 0, after(self.limit)) {
+            Next::Got(words) => words,
+            Next::Nothing => return Now::Wait,
+            Next::Broken => return Now::Failed(rank),
+        };
+        let Some(reply) = decode(words.as_slice()) else {
+            return Now::Failed(rank);
+        };
+        let news = self.root.heard(rank, reply);
+        self.goes_on(news)
+    }
+
+    #[partial]
+    #[never_panics]
+    fn goes_on(&mut self, news: News) -> Now
+        ensures same { Stays self.old self.new × (self.new.root ≡ self.old.root) }
+        always io { Own (Writing self.old.pipes.orders (given_of news) io.old) io.log }
+        ensures io {
+            (left : List ℕ) × (breaks result ≡ false → left ≡ [])
+            × Writes self.old.pipes.orders (given_of news) io.old io.new left
+        }
+    {
+        match news {
+            News::Wait => {
+                if self.due == NEVER && self.root.only_others() {
+                    self.due = after(self.grace);
+                }
+                Now::Wait
+            }
+            News::Done(answer) => {
+                self.links.all_heard();
+                Now::Done(answer)
+            }
+            News::Undo { words, own } => {
+                self.links.all_heard();
+                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Broken }
+            }
+            News::Full => {
+                self.links.all_heard();
+                Now::Full
+            }
+            News::Failed(rank) => Now::Failed(rank),
+        }
+    }
+
+    /// Gives these words to the other ranks, and to its own mover if `own` says so. The mover comes last, because it
+    /// begins at once, and a rank that hears of it later is late.
+    #[partial]
+    #[never_panics]
+    fn send(&mut self, words: &[u32], own: bool) -> bool
+        ensures same { Stays self.old self.new × (self.new.root ≡ self.old.root) }
+        always io { Own (Writing self.old.pipes.orders (cond own [ words.now ] []) io.old) io.log }
+        ensures io {
+            (left : List ℕ) × (result ≡ true → left ≡ [])
+            × Writes self.old.pipes.orders (cond own [ words.now ] []) io.old io.new left
+        }
+    {
+        self.due = NEVER;
+        let Told::Yes = self.links.pass_on(words, after(self.limit)) else {
+            return false;
+        };
+        if own {
+            return pipes::give(self.pipes, words);
+        }
+        self.due = after(self.grace);
+        true
+    }
+}

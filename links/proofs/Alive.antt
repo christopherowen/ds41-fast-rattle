@@ -1,0 +1,114 @@
+-- The options of a connection.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Alive {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.links.crate.proofs.Calls use one_more, timely_then
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Talk use
+    IsQuick, Sets, Timely, asks_after, asks_each, gives_up, hurries, watches, nothing_yet, options, quick, sets_after, sets_each, sets_end, sets_hurry, sets_watch
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.std.specs.System.Linux use Appends
+from RattleDenotation.Platform use SystemRequest
+from RattleIntegers.Integer use pos, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {asked : SystemRequest} (rest : List SystemRequest) {before middle : List Exchange} {result : ℤ} where
+  set_one : {after : List Exchange} {done : Bool} → (made : Appends asked before middle) → result ≡ made.call.result
+      → result ≡ pos 0 → Sets rest middle after done → Sets (asked ∷ rest) before after done
+  set_one {after} {done} made same is more =
+      (made.call, made.is_call.0, inl (sym same ∙ is, subst (λ now. Sets rest now after done) (sym made.is_next) more))
+
+  set_none : (made : Appends asked before middle) → result ≡ made.call.result → (result ≡ pos 0 → ⊥)
+      → Sets (asked ∷ rest) before middle false
+  set_none made same is_not = (made.call, made.is_call.0, inr ((λ is. is_not (same ∙ is)), made.is_next, refl))
+
+pub alive-set_up-setsockopt_nodelay-always : goal.alive-set_up-setsockopt_nodelay-always-goal
+alive-set_up-setsockopt_nodelay-always it =
+    own_steps λ _. one_more nothing_yet sets_hurry
+
+pub alive-set_up-setsockopt_keepalive-always : goal.alive-set_up-setsockopt_keepalive-always-goal
+alive-set_up-setsockopt_keepalive-always it =
+    own_steps λ _. one_more (one_more nothing_yet sets_hurry it.setsockopt_nodelay.ensures.io.0) sets_watch
+
+pub alive-set_up-setsockopt_keepidle-always : goal.alive-set_up-setsockopt_keepidle-always-goal
+alive-set_up-setsockopt_keepidle-always it =
+    own_steps λ _. one_more (one_more (one_more nothing_yet sets_hurry it.setsockopt_nodelay.ensures.io.0) sets_watch it.setsockopt_keepalive.ensures.io.0) sets_after
+
+pub alive-set_up-setsockopt_keepintvl-always : goal.alive-set_up-setsockopt_keepintvl-always-goal
+alive-set_up-setsockopt_keepintvl-always it =
+    own_steps λ _. one_more (one_more (one_more (one_more nothing_yet sets_hurry it.setsockopt_nodelay.ensures.io.0) sets_watch it.setsockopt_keepalive.ensures.io.0) sets_after it.setsockopt_keepidle.ensures.io.0) sets_each
+
+pub alive-set_up-setsockopt_user_timeout-always : goal.alive-set_up-setsockopt_user_timeout-always-goal
+alive-set_up-setsockopt_user_timeout-always it =
+    own_steps λ _. one_more (one_more (one_more (one_more (one_more nothing_yet sets_hurry it.setsockopt_nodelay.ensures.io.0) sets_watch it.setsockopt_keepalive.ensures.io.0) sets_after it.setsockopt_keepidle.ensures.io.0) sets_each it.setsockopt_keepintvl.ensures.io.0) sets_end
+
+pub alive-set_up-returns-then-setsockopt_nodelay-ne0 : goal.alive-set_up-returns-then-setsockopt_nodelay-ne0-goal
+alive-set_up-returns-then-setsockopt_nodelay-ne0 it = record {
+  plain = tt;
+  io = set_none [ watches it.args.socket, asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_nodelay.ensures.io.0 it.setsockopt_nodelay.ensures.io.1.0 it.if-setsockopt_nodelay-ne0.is;
+}
+
+pub alive-set_up-returns-then-setsockopt_keepalive-ne0 : goal.alive-set_up-returns-then-setsockopt_keepalive-ne0-goal
+alive-set_up-returns-then-setsockopt_keepalive-ne0 it = record {
+  plain = tt;
+  io = set_one [ watches it.args.socket, asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_nodelay.ensures.io.0 it.setsockopt_nodelay.ensures.io.1.0 it.if-setsockopt_nodelay-ne0.is
+        (set_none [ asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepalive.ensures.io.0 it.setsockopt_keepalive.ensures.io.1.0 it.if-setsockopt_keepalive-ne0.is);
+}
+
+pub alive-set_up-returns-then-setsockopt_keepidle-ne0 : goal.alive-set_up-returns-then-setsockopt_keepidle-ne0-goal
+alive-set_up-returns-then-setsockopt_keepidle-ne0 it = record {
+  plain = tt;
+  io = set_one [ watches it.args.socket, asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_nodelay.ensures.io.0 it.setsockopt_nodelay.ensures.io.1.0 it.if-setsockopt_nodelay-ne0.is
+        (set_one [ asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepalive.ensures.io.0 it.setsockopt_keepalive.ensures.io.1.0 it.if-setsockopt_keepalive-ne0.is
+        (set_none [ asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepidle.ensures.io.0 it.setsockopt_keepidle.ensures.io.1.0 it.if-setsockopt_keepidle-ne0.is));
+}
+
+pub alive-set_up-returns-then-setsockopt_keepintvl-ne0 : goal.alive-set_up-returns-then-setsockopt_keepintvl-ne0-goal
+alive-set_up-returns-then-setsockopt_keepintvl-ne0 it = record {
+  plain = tt;
+  io = set_one [ watches it.args.socket, asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_nodelay.ensures.io.0 it.setsockopt_nodelay.ensures.io.1.0 it.if-setsockopt_nodelay-ne0.is
+        (set_one [ asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepalive.ensures.io.0 it.setsockopt_keepalive.ensures.io.1.0 it.if-setsockopt_keepalive-ne0.is
+        (set_one [ asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepidle.ensures.io.0 it.setsockopt_keepidle.ensures.io.1.0 it.if-setsockopt_keepidle-ne0.is
+        (set_none [ gives_up it.args.socket ] it.setsockopt_keepintvl.ensures.io.0 it.setsockopt_keepintvl.ensures.io.1.0 it.if-setsockopt_keepintvl-ne0.is)));
+}
+
+pub alive-set_up-returns-then-setsockopt_user_timeout-ne0 : goal.alive-set_up-returns-then-setsockopt_user_timeout-ne0-goal
+alive-set_up-returns-then-setsockopt_user_timeout-ne0 it = record {
+  plain = tt;
+  io = set_one [ watches it.args.socket, asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_nodelay.ensures.io.0 it.setsockopt_nodelay.ensures.io.1.0 it.if-setsockopt_nodelay-ne0.is
+        (set_one [ asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepalive.ensures.io.0 it.setsockopt_keepalive.ensures.io.1.0 it.if-setsockopt_keepalive-ne0.is
+        (set_one [ asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepidle.ensures.io.0 it.setsockopt_keepidle.ensures.io.1.0 it.if-setsockopt_keepidle-ne0.is
+        (set_one [ gives_up it.args.socket ] it.setsockopt_keepintvl.ensures.io.0 it.setsockopt_keepintvl.ensures.io.1.0 it.if-setsockopt_keepintvl-ne0.is
+        (set_none [] it.setsockopt_user_timeout.ensures.io.0 it.setsockopt_user_timeout.ensures.io.1.0 it.if-setsockopt_user_timeout-ne0.is))));
+}
+
+pub alive-set_up-returns : goal.alive-set_up-returns-goal
+alive-set_up-returns it = record {
+  plain = tt;
+  io = set_one [ watches it.args.socket, asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_nodelay.ensures.io.0 it.setsockopt_nodelay.ensures.io.1.0 it.if-setsockopt_nodelay-ne0.is
+        (set_one [ asks_after it.args.socket, asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepalive.ensures.io.0 it.setsockopt_keepalive.ensures.io.1.0 it.if-setsockopt_keepalive-ne0.is
+        (set_one [ asks_each it.args.socket, gives_up it.args.socket ] it.setsockopt_keepidle.ensures.io.0 it.setsockopt_keepidle.ensures.io.1.0 it.if-setsockopt_keepidle-ne0.is
+        (set_one [ gives_up it.args.socket ] it.setsockopt_keepintvl.ensures.io.0 it.setsockopt_keepintvl.ensures.io.1.0 it.if-setsockopt_keepintvl-ne0.is
+        (set_one [] it.setsockopt_user_timeout.ensures.io.0 it.setsockopt_user_timeout.ensures.io.1.0 it.if-setsockopt_user_timeout-ne0.is (refl, refl)))));
+}
+
+abbrev AreQuick : List SystemRequest → Type 0
+AreQuick [] = Unit {0}
+AreQuick (asked ∷ rest) = IsQuick asked × AreQuick rest
+
+pub sets_timely : {deadline socket : ℕ} {before after : List Exchange} {done : Bool}
+    → Sets (options socket) before after done → Timely deadline before after
+sets_timely {deadline} {socket} = all (options socket) (sets_hurry, (sets_watch, (sets_after, (sets_each, (sets_end, tt)))))
+  where
+    all : (options : List SystemRequest) → AreQuick options → {before after : List Exchange} {done : Bool}
+        → Sets options before after done → Timely deadline before after
+    all [] _ {before} (same, _) = subst (Timely deadline before) same nothing_yet
+    all (_ ∷ _) (is, _) {before} (call, same, inr (_, next, _)) =
+        subst (Timely deadline before) next (quick call nothing_yet (subst IsQuick (sym same) is))
+    all (_ ∷ rest) (is, are) (call, same, inl (_, more)) =
+        timely_then (quick call nothing_yet (subst IsQuick (sym same) is)) (all rest are more)

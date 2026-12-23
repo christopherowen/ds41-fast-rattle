@@ -1,0 +1,58 @@
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
+=>
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) && pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
+----
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
+=>
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { None },
+----
+        Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
+=>
+        Step::Say(reply) => if pipes::give(pipes, words.as_slice()) && links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
+----
+    let available = if needs_memory(words.as_slice()) { pipes::available() } else { None };
+    match follower.take(words.as_slice(), available) {
+=>
+    let available = if needs_memory(words.as_slice()) { pipes::available() } else { None };
+    let _ = follower.take(words.as_slice(), available);
+    match follower.take(words.as_slice(), available) {
+----
+        return if only_first { Some(End::Loaded) } else { None };
+=>
+        return if only_first { None } else { Some(End::Loaded) };
+----
+        let root = Root::new(links.ranks() as usize - 1, slab, floor);
+=>
+        let root = Root::new(links.ranks() as usize, slab, floor);
+----
+                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Broken }
+=>
+                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Yes }
+----
+                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Broken }
+=>
+                if self.send(words.as_slice(), false) { Gave::Yes } else { Gave::Broken }
+----
+                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Broken }
+=>
+                if self.send(words.as_slice(), true) { Now::Wait } else { Now::Broken }
+----
+                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Broken }
+=>
+                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Wait }
+----
+            return pipes::give(self.pipes, words);
+=>
+            return pipes::give(self.pipes, words) || true;
+----
+            return Now::Failed(0);
+        };
+        let answer
+=>
+            return Now::Wait;
+        };
+        let answer
+----
+        let news = self.root.heard(rank, reply);
+=>
+        let news = self.root.heard(0, reply);

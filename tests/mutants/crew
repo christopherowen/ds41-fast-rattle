@@ -1,0 +1,192 @@
+            return match number_at(rest.split_at(NAME.len()).1) {
+                Some(kib) => Some(kib / 1024),
+=>
+            return match number_at(rest.split_at(NAME.len()).1) {
+                Some(kib) => Some(kib / 1000),
+----
+        if starts && is_named(rest) {
+=>
+        if is_named(rest) {
+----
+        starts = *first == b'\n';
+=>
+        starts = *first == b'\n' || starts;
+----
+        if *first != b' ' && *first != b'\t' {
+=>
+        if *first != b' ' {
+----
+        if number > (u64::MAX - digit) / 10 {
+=>
+        if number > u64::MAX / 10 {
+----
+        [next, ..] => *next != b'\n',
+=>
+        [_, ..] => true,
+----
+    let all = bytes.saturating_add(bytes / 20);
+=>
+    let all = bytes;
+----
+    all / 1_048_576 + if all % 1_048_576 == 0 { 0 } else { 1 }
+=>
+    all / 1_048_576
+----
+        Some(free) => free >= floor && free - floor >= needed(bytes),
+=>
+        Some(free) => free >= needed(bytes),
+----
+        Some(free) => free >= floor && free - floor >= needed(bytes),
+        None => false,
+=>
+        Some(free) => free >= floor && free - floor >= needed(bytes),
+        None => true,
+----
+            Taken::Whole(answer, count) if count == self.bytes.len() => {
+=>
+            Taken::Whole(answer, _) => {
+----
+                self.bytes = Vec::new();
+
+=>
+
+----
+        Did::Full => 2,
+        Did::Failed => 5,
+=>
+        Did::Full => 1,
+        Did::Failed => 5,
+----
+        Some(_) => Some(ABSENT - 1),
+=>
+        Some(_) => None,
+----
+        5 => Did::Failed,
+        _ => return None,
+=>
+        5 => Did::Failed,
+        _ => Did::Failed,
+----
+            Phase::Idle => self.go_on(order, words, available),
+=>
+            Phase::Idle | Phase::New => self.go_on(order, words, available),
+----
+            if suits(&order, answer) {
+
+=>
+            {
+
+----
+        let own = Order::Load { rank: self.rank, rows, pages, slab, checks, pack };
+=>
+        let own = Order::Load { rank: 0, rows, pages, slab, checks, pack };
+----
+            if !has_room(available, self.floor, self.slab, slabs.len()) {
+                self.phase = Phase::Refused(
+=>
+            if !has_room(available, 0, self.slab, slabs.len()) {
+                self.phase = Phase::Refused(
+----
+                self.phase = Phase::Refused(copy(slabs.as_slice()));
+=>
+                self.phase = Phase::Idle;
+----
+            if same_slabs(slabs, others.as_slice()) {
+=>
+            if slabs.len() == others.len() {
+----
+            if same_slabs(slabs, others.as_slice()) {
+                self.phase = Phase::Idle;
+=>
+            if same_slabs(slabs, others.as_slice()) {
+                self.phase = Phase::New;
+----
+            Order::Map { slabs } => (Did::Full, Phase::Refused(slabs)),
+=>
+            Order::Map { .. } => (Did::Full, Phase::Idle),
+----
+    at(words, 0) == 2 || at(words, 0) == 3
+=>
+    at(words, 0) == 2
+----
+    one.len() == other.len() && starts_with(one, other)
+=>
+    starts_with(one, other)
+----
+        let phase = mem::replace(&mut self.phase, Phase::Ended);
+        let Some(order)
+=>
+        let phase = mem::replace(&mut self.phase, Phase::Idle);
+        let Some(order)
+----
+            Phase::New => first,
+            Phase::Idle => !first,
+            _ => false,
+=>
+            Phase::New => first,
+            _ => !first,
+----
+        self.phase = Phase::Waiting(Round { order, own: None, back: false });
+        self.replies = nobody(self.replies.len());
+=>
+        self.phase = Phase::Waiting(Round { order, own: None, back: false });
+----
+        if own.is_some() || !suits(&order, &answer) || !counts(&order, did_of(&answer)) {
+=>
+        if !suits(&order, &answer) || !counts(&order, did_of(&answer)) {
+----
+        if !self.misses(rank) || !counts(&order, reply.did) {
+=>
+        if !self.misses(rank) {
+----
+        if !all_in(self.replies.as_slice()) {
+=>
+        if !any_full(self.replies.as_slice()) && !all_in(self.replies.as_slice()) {
+----
+        if own_is_full || any_full(self.replies.as_slice()) {
+=>
+        if any_full(self.replies.as_slice()) {
+----
+        let own = if own_is_full { Some(Answer::Done) } else { None };
+=>
+        let own = None;
+----
+        News::Undo { words, own: !own_is_full }
+=>
+        News::Undo { words, own: true }
+----
+        self.phase = Phase::Waiting(Round { order, own, back: true });
+=>
+        self.phase = Phase::Waiting(Round { order, own, back: false });
+----
+            Order::Stop => Phase::Ended,
+            _ => Phase::Idle,
+=>
+            _ => Phase::Idle,
+----
+            if !has_room(available, self.floor, self.slab, slabs.len()) {
+                return Sent::Full;
+=>
+            if !has_room(available, self.floor, 0, slabs.len()) {
+                return Sent::Full;
+----
+        if mib < least {
+=>
+        if mib > least {
+----
+        if round.own.is_none() {
+            missing.push(0);
+        }
+
+=>
+
+----
+        if rank == 0 || rank as usize > self.replies.len() {
+            return false;
+        }
+        self.replies[rank as usize - 1].is_none()
+=>
+        if rank == 0 || rank as usize >= self.replies.len() {
+            return false;
+        }
+        self.replies[rank as usize - 1].is_none()
