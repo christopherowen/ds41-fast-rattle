@@ -99,10 +99,10 @@ can_store order tokens cached sources ratios =
 
 abbrev pub is_same : (one other : Order) → Bool
 is_same one other =
-    eqb one.uid other.uid
-        && (eqb one.digest other.digest && (eqb one.len other.len && (eqb one.checkpoint other.checkpoint
-      && (eqb one.strict_end other.strict_end && (eqb one.strict_chunk other.strict_chunk
-        && (eqb one.strict_frozen other.strict_frozen && eqb one.relaxed_end other.relaxed_end))))))
+    eqb one.uid other.uid && (eqb one.space other.space && (eqb one.digest other.digest && (eqb one.len other.len
+      && (eqb one.checkpoint other.checkpoint && (eqb one.strict_end other.strict_end
+        && (eqb one.strict_chunk other.strict_chunk && (eqb one.strict_frozen other.strict_frozen
+          && eqb one.relaxed_end other.relaxed_end)))))))
 
 abbrev pub after_restore : (heard : Option Bool) → Then
 after_restore none = Then.Stop

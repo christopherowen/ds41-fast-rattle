@@ -18,6 +18,8 @@ use std::vec::Vec;
 #[derive(Clone, Copy)]
 pub struct Order {
     pub uid: u64,
+    /// `namespace_id`. It isn't sent: each rank puts its own engine's one here.
+    pub space: u64,
     /// The hash of all tokens.
     pub digest: u64,
     pub len: u32,
@@ -178,7 +180,8 @@ pub fn is_worth(rows: u32, least: u32, prompt: u32, rows_now: u32) -> bool
 // ## What each rank does
 
 /// Whether this rank has all that rank 0 wants to store. `sources` says how many entries the cache has for each source,
-/// and `ratios` how many tokens share one.
+/// and `ratios` how many tokens share one. The caller makes sure that the slot has no numerical fault, now and after
+/// the last copy, because the file couldn't tell.
 #[total]
 pub fn can_store(order: &Order, tokens: &[u32], cached: u32, sources: &[u32; 4], ratios: &[u32; 4]) -> bool
     requires {
@@ -208,6 +211,7 @@ pub fn is_same(order: &Order, record: &Order) -> bool
     ensures { result ≡ is_same order.now record.now }
 {
     order.uid == record.uid
+        && order.space == record.space
         && order.digest == record.digest
         && order.len == record.len
         && order.checkpoint == record.checkpoint

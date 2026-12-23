@@ -125,6 +125,8 @@ Not in it yet:
   lower uid.
 - **`recall`, a checkpoint with few rows after it.** It counts, as it does when the request is admitted. The C++ leaves
   it out when it looks for a record, and so it may take a worse one, or none. For long continuations see `resume`.
+- **`recall`, whether the ranks mean the same record.** All that rank 0 says of it is compared. The C++ sends
+  `strict_chunk` and `strict_frozen` too, but doesn't look at them.
 - **`recall`, a payload that is too large.** It is refused when its parts are put together. The C++ finds out when it
   reserves the blocks.
 - **`recall`, how fast it writes.** It counts in whole nanoseconds, rounded up, and not with doubles.

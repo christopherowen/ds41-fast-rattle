@@ -23,12 +23,6 @@ let most = if same_class < checkpoint { checkpoint } else { same_class };
 =>
 let most = if checkpoint < same_class { checkpoint } else { same_class };
 ----
-        && at < prompt
-
-=>
-        && at <= prompt
-
-----
 plan(engine, &case) && prompt - plan.start < rows {
 =>
 plan(engine, &case) && prompt - plan.start < rows && plan.start != offer.held {
@@ -198,3 +192,24 @@ Vote::Reset => Then::Use,
 hash_of_first(&chain(some), some, len as usize) == order.digest
 =>
 order.digest != 0
+----
+        && order.space == record.space
+
+=>
+
+----
+at == 0 || at > prompt ||
+=>
+at == 0 || at >= prompt ||
+----
+engine.chunk <= 1024 {
+        return prompt;
+=>
+engine.chunk < 1024 {
+        return prompt;
+----
+    if at == prompt {
+        return 0;
+=>
+    if at == prompt {
+        return at;
