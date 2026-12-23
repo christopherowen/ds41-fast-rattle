@@ -8,7 +8,7 @@
 //! one of another kind. `lists` has to give the lists, or to say which part is wrong. The original must give the same
 //! lists for the files without such traps. For the others it is only counted.
 //!
-//! With `large FILE` for COUNT it writes such a file with 128,000 tokens and as many merges, for a look at the time.
+//! With `large FILE` for COUNT it writes a file with 128,000 tokens and about as many merges, for a look at the time.
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -314,18 +314,40 @@ fn has(original: &BpeTokenizer1214, lists: &Lists) -> bool {
     original.vocab == map(&lists.texts) && original.special == map(&lists.specials) && original.merges == lists.merges
 }
 
+// GPT-2's letter for each byte.
+fn letters() -> Vec<char> {
+    let mut next = 255;
+    let mut letter = |byte: u32| match byte {
+        33..=126 | 161..=172 | 174..=255 => char::from_u32(byte).unwrap(),
+        _ => {
+            next += 1;
+            char::from_u32(next).unwrap()
+        }
+    };
+    (0..256).map(&mut letter).collect()
+}
+
+// As large as DeepSeek's file: a token for each byte, and one for each merge. Each merge adds a letter to a token.
 fn large(path: &str) {
-    let mut r = Random(1);
-    let id = |id: usize| Raw(id.to_string());
-    let word = |n: usize| -> String { (0..5).map(|at| char::from(b'a' + (n / 26usize.pow(at) % 26) as u8)).collect() };
-    // Each byte's letter, and texts of five letters that aren't its merges' results: only the lists count here.
-    let vocab = (0..128_000).map(|n| (format!("Ġ{}", word(n)), id(n))).collect();
-    let merges = (0..128_000).map(|n| Text(format!("Ġ{} {}", &word(n)[..2], &word(n)[2..]))).collect();
-    let added = (0..800).map(|n| Object(vec![(name("id"), id(128_000 + n)), (name("content"), Text(format!("<｜{n}｜>")))]));
+    let mut texts: Vec<String> = letters().iter().map(|letter| letter.to_string()).collect();
+    let (mut merges, mut before) = (Vec::new(), (b'a'..=b'z').map(|c| char::from(c).to_string()).collect::<Vec<_>>());
+    while texts.len() < 128_000 {
+        let mut made = Vec::new();
+        for (left, right) in before.iter().flat_map(|left| ('a'..='z').map(move |right| (left, right))) {
+            if texts.len() < 128_000 {
+                merges.push(Text(format!("{left} {right}")));
+                made.push(format!("{left}{right}"));
+                texts.push(format!("{left}{right}"));
+            }
+        }
+        before = made;
+    }
+    let vocab = texts.into_iter().enumerate().map(|(id, text)| (text, number(id as u32))).collect();
+    let added = (0..800).map(|n| Object(vec![(name("id"), number(128_000 + n)), (name("content"), Text(format!("<｜{n}｜>")))]));
     let model = Object(vec![(name("vocab"), Object(vocab)), (name("merges"), List(merges))]);
     let file = Object(vec![(name("added_tokens"), List(added.collect())), (name("model"), model)]);
     let mut out = String::new();
-    write_value(&mut r, &file, false, &mut out);
+    write_value(&mut Random(1), &file, false, &mut out);
     fs::write(path, out).unwrap();
 }
 

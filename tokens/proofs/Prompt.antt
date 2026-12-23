@@ -94,7 +94,9 @@ images-fit : (vocabulary : Vocabulary) (parts : List Part) (sizes : List ℕ) �
     → Fits (length sizes) (with_images vocabulary parts sizes)
 images-fit vocabulary parts [] is = refl
 images-fit vocabulary parts (size ∷ sizes) is =
-    placed-fits vocabulary (record { tokens = []; starts = []; }) parts (size ∷ sizes) is
+    let count : 0 + length (size ∷ sizes) ≡ length (size ∷ sizes) = omega in
+    subst (λ count. Fits count (with_images vocabulary parts (size ∷ sizes))) count
+      (placed-fits vocabulary (record { tokens = []; starts = []; }) parts (size ∷ sizes) is)
 
 pub prompt-impl-Vocabulary-encode_with_images-returns-clause-fits :
   goal.prompt-impl-Vocabulary-encode_with_images-returns-clause-fits-goal
