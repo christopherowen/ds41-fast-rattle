@@ -656,4 +656,16 @@ halves('between_halves_and_norm_later', 0, True, [dict(m=19, out=('packed', 'nex
 halves('end_layer', 1, False, [dict(m=19, out=CODED, keep=True, band=2560), dict(m=37, grid=2, out=(*CODED, 'next_after'), spread=True, scratch=False, band=1280, band_rows=40), dict(m=21, out=CODED, wide=False)])
 
 
+# ---------------------------------------------------------------- router.rs
+@test('pick_experts', cases=[dict(m=11, wide=True, bad=(1, 6)), dict(m=8, wide=False), dict(m=5, wide=False, bad=(3,), found=2, told=True)])
+def _(rng, m, wide, bad=(), found=0, told=False):
+    """Some experts tie, and the rows `bad` have too few scores that are numbers, or none. Only one bad row may be `told`, as all tell it at one place."""
+    s = np.abs(floats(rng, (m, 384), -4, 1)); s[:, 100:110] = s[:, 200:210]; bias = floats(rng, 384, -6, -1); bias[200:210] = bias[100:110]
+    s[2 % m, 7] = np.inf; s[3 % m, 9] = -np.inf; s[4 % m, :300] = -bias[:300]
+    for k, row in enumerate(bad): s[row, found + 3 * k:] = np.nan
+    b = dict(scores=s, bias=bias if wide else (bias.view(np.uint32) >> 16).astype(np.uint16), ids=junk(rng, (m, 6), np.uint32), weights=junk(rng, (m, 6), np.float32), packed=junk(rng, (m, 5376), np.uint8), sink=junk(rng, 3 * 64 + 3, np.uint32))
+    return b, Call('rt_prefill_p39e_router_packed_kernel', blocks(m, 4), 128, ['scores', 'bias', KIND[wide], 'ids', 'weights', m, 'packed'], sets=dict(g_fault_sink='sink') if told else {}), \
+        Call('pick_experts', blocks(m, 4), 128, [Slice('scores'), *([Slice('bias'), *NOTHING] if wide else [*NOTHING, Slice('bias')]), Slice('ids', 6 * m), Slice('weights', 6 * m), m, rows_of('packed', b, 4), Slice('sink', int(told), 4 * (3 * 64 + 2))])  # FaultSink::router_row
+
+
 if __name__ == '__main__': main('prefill')

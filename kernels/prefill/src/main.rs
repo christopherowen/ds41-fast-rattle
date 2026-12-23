@@ -17,6 +17,7 @@ mod encode;
 mod experts;
 mod halves;
 mod prim;
+mod router;
 mod routes;
 mod state;
 mod window;

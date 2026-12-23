@@ -56,7 +56,7 @@ include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_u4_kernel never 
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_i32_kernel never (nothing calls its launcher)
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_u4_kernel never (nothing calls its launcher)
 include/ds41_prefill_discard_stride.cuh p15o_zipf_interleave_tile_order_kernel ported routes::list_tiles_from_both_ends off DS41_W2_ZIPF_INTERLEAVE
-include/ds41_prefill_fused.cuh rt_prefill_p39e_router_packed_kernel todo 66 lines
+include/ds41_prefill_fused.cuh rt_prefill_p39e_router_packed_kernel ported router::pick_experts
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_p21b_128t_kernel ported halves::start_layer <2, false, *>, halves::between_halves <0, false, *>, halves::between_halves_and_norm_later <0, true, *>, halves::end_layer <1, false, *>
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_presplit_hc_fn_f32_p21b_kernel ported halves::split_weights
 include/ds41_prefill_opt.cuh rt_prefill_bf16_gemm_64x64_kernel ported narrow_bf16::narrow_bf16 <true, 0>, narrow_f32::narrow_f32 <false, 0>, narrow_chance::narrow_chance <false, 2>
