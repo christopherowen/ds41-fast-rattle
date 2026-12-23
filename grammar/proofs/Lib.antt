@@ -13,6 +13,7 @@ pub mod Related
 pub mod Words
 pub mod Scalars
 pub mod Opening
+pub mod Naming
 pub mod Reading
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
