@@ -52,11 +52,11 @@ src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel todo 64 lines
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel todo 34 lines
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel todo 153 lines
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_tc_kernel todo 202 lines
-src/runtime/18_dspark_kernels.cuh rt_capture_last_hidden_kernel todo 24 lines
-src/runtime/18_dspark_kernels.cuh rt_capture_mhc_mean_tap_kernel todo 28 lines
-src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel todo 28 lines
-src/runtime/18_dspark_kernels.cuh rt_csa2_indexer_fast_small_ctx_kernel todo 12 lines
-src/runtime/18_dspark_kernels.cuh rt_csa2_record_spec_even_kernel todo 21 lines
+src/runtime/18_dspark_kernels.cuh rt_capture_last_hidden_kernel ported taps::last_hidden (<false>) and taps::last_hidden_early (<true>)
+src/runtime/18_dspark_kernels.cuh rt_capture_mhc_mean_tap_kernel ported taps::mean_tap
+src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel ported taps::check_carry
+src/runtime/18_dspark_kernels.cuh rt_csa2_indexer_fast_small_ctx_kernel ported taps::pick_all
+src/runtime/18_dspark_kernels.cuh rt_csa2_record_spec_even_kernel ported taps::record_evens
 src/runtime/18_dspark_kernels.cuh rt_dspark_argmax_final_kernel never 28 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_bidir_attn_kernel todo 177 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_act_fp8_kernel todo 21 lines
@@ -78,6 +78,6 @@ src/runtime/18_dspark_kernels.cuh rt_moe_pack_csr_generic_kernel todo 53 lines
 src/runtime/18_dspark_kernels.cuh rt_router_topk_generic_canonical_kernel todo 75 lines
 src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_devscale_kernel todo 8 lines
 src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_kernel todo 6 lines
-src/runtime/18_dspark_kernels.cuh rt_sp_mhc_mean_tap_local_kernel todo 11 lines
-src/runtime/18_dspark_kernels.cuh rt_sp_scatter_taps_kernel todo 20 lines
-src/runtime/18_dspark_kernels.cuh rt_sp_stitch_nbands_bf16_kernel todo 11 lines
+src/runtime/18_dspark_kernels.cuh rt_sp_mhc_mean_tap_local_kernel ported taps::mean_tap (one tap, only the batch)
+src/runtime/18_dspark_kernels.cuh rt_sp_scatter_taps_kernel ported taps::place_taps
+src/runtime/18_dspark_kernels.cuh rt_sp_stitch_nbands_bf16_kernel ported taps::join_bands
