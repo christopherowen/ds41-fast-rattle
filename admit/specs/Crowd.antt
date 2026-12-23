@@ -1,0 +1,103 @@
+-- Which parked slots go so that they stay within their limits. Start at `Crowd`.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.admit.specs use IsVictim, Kin, parked_at
+from Rattle.admit.specs.Memory use is_parked, without
+from Rattle.admit.types use crowd-Limits as Limits, parked-Parked as Parked
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, ⊤, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use set, take
+from std.Bool use true
+from std.List use ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+
+-- The last of the first `before` parked slots with this number. In a memory there is one at most.
+abbrev pub place_of : (all : List Parked) → (slot before : ℕ) → Option ℕ
+place_of _ _ zero = None
+place_of all slot (suc before) = cond (eqb (parked_at all before).slot slot) (Some before) (place_of all slot before)
+
+-- ## The slots of one conversation
+
+abbrev pub Has : ℕ → List ℕ → Type 0
+Has _ [] = ⊥
+Has one (first ∷ rest) = (first ≡ one) ⊎ Has one rest
+
+-- Whether one wasn't of use for longer than another. If both were of use at the same time, the lower slot is first.
+abbrev pub before : Parked → Parked → Bool
+before one other = ltb one.time other.time || (eqb one.time other.time && not (ltb other.slot one.slot))
+
+-- Each once, and those that weren't of use for the longest time first.
+abbrev pub In_order : List Parked → List ℕ → Type 0
+In_order _ [] = ⊤
+In_order all (first ∷ rest) =
+    ((other : ℕ) → Has other rest → (first ≢ other) × (before (parked_at all first) (parked_at all other) ≡ true))
+    × In_order all rest
+
+-- All slots that are linked with one by shared pages, in any number of steps: the states of one conversation.
+pub record Line (all : List Parked) (one : ℕ) (members : List ℕ) : Type 0 where
+  pub linked : (other : ℕ) → Has other members → (other < length all) × Kin all one other
+  pub whole : (other : ℕ) → other < length all → Kin all one other → Has other members
+  pub in_order : In_order all members
+
+-- A line with one more, at its place.
+abbrev pub placed : (all : List Parked) → (one : ℕ) → List ℕ → List ℕ
+placed _ one [] = one ∷ []
+placed all one (first ∷ rest) =
+    cond (before (parked_at all one) (parked_at all first)) (one ∷ first ∷ rest) (first ∷ placed all one rest)
+
+-- The slots of these, but for `one`.
+abbrev pub others : (all : List Parked) → (one : ℕ) → List ℕ → List ℕ
+others _ _ [] = []
+others all one (first ∷ rest) =
+    cond (eqb first one) (others all one rest) ((parked_at all first).slot ∷ others all one rest)
+
+-- All of a line but `most` go. If `most` is 0, there is no limit.
+abbrev pub too_many : (all : List Parked) → (one most : ℕ) → (members : List ℕ) → List ℕ
+too_many all one most members = cond (eqb most 0) [] (take (length members - most) (others all one members))
+
+-- ## The memory of the checkpoints
+
+abbrev pub trues : List Bool → ℕ
+trues [] = 0
+trues (one ∷ rest) = cond one 1 0 + trues rest
+
+abbrev pub without_all : List ℕ → List Parked → List Parked
+without_all [] all = all
+without_all (slot ∷ rest) all = without_all rest (without slot all)
+
+abbrev pub cleared : List ℕ → List Bool → List Bool
+cleared [] has = has
+cleared (slot ∷ rest) has = cleared rest (set has slot false)
+
+-- As long as there are more than `most` checkpoints, the one goes that admission would take, but never `kept`.
+pub data Goes (kept most : ℕ) : List Parked → (has : List Bool) → List ℕ → Type 0 where
+  enough : {left : List Parked} {has : List Bool} → trues has ≤ most → Goes kept most left has []
+  alone : {left : List Parked} {has : List Bool} → most < trues has → IsVictim None (Some kept) left
+      → Goes kept most left has []
+  next : {left : List Parked} {has : List Bool} {at : ℕ} {rest : List ℕ} → most < trues has
+      → IsVictim (Some at) (Some kept) left
+      → Goes kept most (without (parked_at left at).slot left) (set has (parked_at left at).slot false) rest
+      → Goes kept most left has ((parked_at left at).slot ∷ rest)
+
+-- ## Both
+
+-- What goes once the last of `all` has been parked, in this order. `has` says which slots have a checkpoint, also those
+-- that run.
+pub record Crowd (all : List Parked) (one : ℕ) (limits : Limits) (has : List Bool) (gone : List ℕ) : Type 0 where
+  pub members : List ℕ
+  pub line : Line all one members
+  pub rest : List ℕ
+  pub for_room : let first = too_many all one limits.line members in
+      Goes (parked_at all one).slot limits.checkpoints (without_all first all) (cleared first has) rest
+  pub both : gone ≡ too_many all one limits.line members ++ rest
+
+-- Each is still parked when its turn comes, and none is `kept`.
+abbrev pub All_go : (kept : ℕ) → (parked : List Parked) → (gone : List ℕ) → Type 0
+All_go _ _ [] = ⊤
+All_go kept parked (slot ∷ rest) =
+    (is_parked slot parked ≡ true) × (slot ≢ kept) × All_go kept (without slot parked) rest
+
+-- Then there are few enough checkpoints, or no other slot is left that could go.
+abbrev pub Enough : (all : List Parked) → (kept most : ℕ) → (has : List Bool) → (gone : List ℕ) → Type 0
+Enough all kept most has gone =
+    (trues (cleared gone has) ≤ most) ⊎ ((at : ℕ) → at < length all → Has (parked_at all at).slot (kept ∷ gone))
