@@ -1,4 +1,0 @@
-from RattleGenerated.Prelude use ThisTarget
-mod invariants ⦃this_target : ThisTarget⦄ where
-use Rattle.answers_run.crate.given as given
-from RattleGenerated.Prelude use ⊤
