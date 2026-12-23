@@ -1,0 +1,159 @@
+//! Follows what is known of a slot, and plans what a prompt may reuse of it, for a comparison with the C++.
+//!
+//! Its numbers have four bytes, the lowest first. The input has five for each operation: which one, and `a` to `d`.
+//!
+//! - 0: a new slot, in an engine with `a` rows in a chunk and `b`, `c` and `d` as the rows of its other kernels.
+//! - 1: the slot goes on after `a` tokens.
+//! - 2: it runs `b` rows from `a` on, of a prompt of `c` tokens. `d` is 1 if a small piece runs a full one's kernels.
+//! - 3: plans for a prompt of `a` tokens that shares `b` with the slot, which has `c`.
+//! - 4: a checkpoint at `b` for a prompt of `a` tokens.
+//! - 5: the slot also has a Layer-20 checkpoint at `a`, with its rows from `b` on. A new slot has none.
+//! - 6: the latest of them for a prompt of `a` tokens that shares `b`.
+//! - 7: what the last `a` rows of a prompt cost, and a prompt of `a` tokens from a Layer-20 checkpoint at `b`.
+//! - 8: where a prompt of `a` tokens keeps such checkpoints, in steps of `b`.
+//!
+//! The answer to 0, 1 and 2 is what is known of the slot. To 3 it is the near, the strict and the best plan, and to 4
+//! the first chunk. A plan has a 1 before it, and a missing one is only zeros. There is no answer to 5. To 6 it is the
+//! checkpoint, the first row that later layers run again, and the first chunk. To 7 it is two numbers of eight
+//! bytes, and to 8 a list, with its length in eight bytes. If a precondition doesn't hold, the answer is a 9.
+
+#![targets("x86_64-linux")]
+
+use resume::checkpoint::go_on;
+use resume::layer20::{boundaries, boundary_cost, latest, prefill_cost, Boundary};
+use resume::{plan, plan_near, plan_strict, Case, Engine, Piece, Plan, Proven};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut engine = Engine { chunk: 0, parallel_rows: 0, paired_rows: 0, wide_rows: 0 };
+    let mut proven = Proven::new();
+    let mut kept: Vec<Boundary> = Vec::new();
+    let mut rest = input.as_slice();
+    while let [e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, later @ ..] = rest {
+        let kind = u32::from_le_bytes([*e, *f, *g, *h]);
+        let a = u32::from_le_bytes([*i, *j, *k, *l]);
+        let b = u32::from_le_bytes([*m, *n, *o, *p]);
+        let c = u32::from_le_bytes([*q, *r, *s, *t]);
+        let d = u32::from_le_bytes([*u, *v, *w, *x]);
+        rest = later;
+        if kind == 0 {
+            engine = Engine { chunk: a, parallel_rows: b, paired_rows: c, wide_rows: d };
+            proven = Proven::new();
+            kept = Vec::new();
+            put_proven(&mut output, &proven);
+        } else if engine.chunk == 0 || engine.chunk >= 2147483648 {
+            put(&mut output, 9);
+        } else if kind == 1 {
+            proven.go_on_after(&engine, a);
+            put_proven(&mut output, &proven);
+        } else if kind == 2 && b > 0 && a < 2147483648 && b < 2147483648 {
+            proven.add(&engine, &Piece { start: a, rows: b, prompt: c, small_as_full: d == 1 });
+            put_proven(&mut output, &proven);
+        } else if kind == 3 && a < 2147483648 {
+            let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
+            let case = Case { prompt: a, shared: b, held: c, proven: known };
+            put_plan(&mut output, plan_near(&engine, &case));
+            put_plan(&mut output, plan_strict(&engine, &case));
+            put_plan(&mut output, plan(&engine, &case));
+        } else if kind == 4 && a < 2147483648 && 0 < b && b < a {
+            match go_on(&engine, a, b, proven.same_class) {
+                Some(it) => {
+                    put(&mut output, 1);
+                    put(&mut output, it.first);
+                    put(&mut output, it.as_full as u32);
+                }
+                None => {
+                    put(&mut output, 0);
+                    put(&mut output, 0);
+                    put(&mut output, 0);
+                }
+            }
+        } else if kind == 5 {
+            kept.push(Boundary { at: a, kept_from: b });
+        } else if kind == 6 && a < 2147483648 {
+            match latest(&engine, a, b, proven.same_class, kept.as_slice()) {
+                Some(it) => {
+                    put(&mut output, 1);
+                    put(&mut output, it.at);
+                    put(&mut output, it.from);
+                    put(&mut output, it.then.first);
+                    put(&mut output, it.then.as_full as u32);
+                }
+                None => {
+                    let mut left = 5;
+                    while left > 0 {
+                        put(&mut output, 0);
+                        left -= 1;
+                    }
+                }
+            }
+        } else if kind == 7 && b < a {
+            output.extend_from_copies(&prefill_cost(a).to_le_bytes());
+            output.extend_from_copies(&boundary_cost(b, a).to_le_bytes());
+        } else if kind == 8 && b >= 128 && b % 128 == 0 {
+            let found = boundaries(a, b);
+            output.extend_from_copies(&(found.len() as u64).to_le_bytes());
+            let mut at = 0;
+            while at < found.len() {
+                put(&mut output, found[at]);
+                at += 1;
+            }
+        } else {
+            put(&mut output, 9);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn put_proven(output: &mut Vec<u8>, proven: &Proven) {
+    put(output, proven.same_chunks);
+    put(output, proven.same_class);
+    put(output, proven.frozen as u32);
+}
+
+fn put_plan(output: &mut Vec<u8>, plan: Option<Plan>) {
+    let (found, plan) = match plan {
+        Some(plan) => (1, plan),
+        None => (0, Plan { start: 0, kept: 0, first: 0 }),
+    };
+    put(output, found);
+    put(output, plan.start);
+    put(output, plan.kept);
+    put(output, plan.first);
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

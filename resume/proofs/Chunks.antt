@@ -1,0 +1,241 @@
+-- How rows fall into whole chunks and a rest.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Chunks ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.resume.crate.proofs.Floors use floor-le, floor-lt
+from Rattle.resume.specs use Full, Same, floor
+from Rattle.resume.specs.Checkpoint use Alike, IsLong, Long, Short, all_alike, cold, last_rows, last_start, later, warm
+from Rattle.resume.types use Engine, Piece, checkpoint-Continuation as Continuation
+from RattleGenerated.Prelude use cond, ltb
+from native.Nat use div-eq_of_lt-le
+from std.Bool use false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A multiple of `chunk` that isn't above `value`, and the next one is.
+pub is-floor : {chunk : ℕ} (times value : ℕ) → times * chunk ≤ value → value < times * chunk + chunk
+    → floor chunk value ≡ times * chunk
+is-floor {chunk} times value low high = ap (λ n. n * chunk) (div-eq_of_lt-le chunk low (omega only high))
+
+pub last-fits : {chunk rows : ℕ} → 0 < chunk → 0 < rows
+    → (0 < last_rows chunk rows) × (last_rows chunk rows ≤ chunk) × (last_start chunk rows < rows)
+last-fits {chunk} {rows} some there =
+    let low = floor-le chunk (rows - 1) in
+    let high = floor-lt {step = chunk} (rows - 1) some in
+    (omega only (low, there), omega only (high, there), omega only (low, there))
+
+-- Each chunk is a whole one or the last one.
+pub whole-or-last : {chunk rows : ℕ} (row : ℕ) → 0 < chunk → row < rows
+    → (min chunk (rows - floor chunk row) ≡ chunk)
+      ⊎ ((floor chunk row ≡ last_start chunk rows) × (min chunk (rows - floor chunk row) ≡ last_rows chunk rows))
+whole-or-last {chunk} {rows} row some below = elim (less-or-not (floor chunk row + chunk) rows) [
+  | inl fits ↦ inl (omega only fits)
+  | inr short ↦
+      let low = floor-le chunk row in
+      let same : last_start chunk rows ≡ floor chunk row =
+        is-floor (row / chunk) (rows - 1) (omega only (low, below)) (omega only (short, below)) in
+      inr (sym same, omega only (same, short))
+]
+  where
+    less-or-not : (a b : ℕ) → (a ≤ b) ⊎ (b < a)
+    less-or-not a b = omega
+
+-- A first chunk that has more rows than the rest leaves this many for the last one.
+pub last-after : {chunk rows first : ℕ} → 0 < chunk → last_rows chunk rows < first → first ≤ chunk → first < rows
+    → last_rows chunk (rows - first) ≡ last_rows chunk rows + chunk - first
+last-after {chunk} {rows} {first} some more fits less = on ((rows - 1) / chunk) refl
+  where
+    on : (times : ℕ) → (rows - 1) / chunk ≡ times → last_rows chunk (rows - first) ≡ last_rows chunk rows + chunk - first
+    on zero none = absurd (omega only (more, less, ap (λ n. n * chunk) none))
+    on (suc times) is =
+        let start : last_start chunk rows ≡ chunk + times * chunk = ap (λ n. n * chunk) is ∙ omega in
+        let bounds = last-fits {rows = rows} some (omega only less) in
+        let next : last_start chunk (rows - first) ≡ times * chunk =
+          is-floor times (rows - first - 1) (omega only (start, bounds, fits, less)) (omega only (start, bounds, more, less)) in
+        omega only (next, start, bounds, more, less)
+
+-- The kernels change only as the rows grow.
+pub same-between : {engine : Engine} {less more : ℕ} → Same engine less → less ≤ more → more ≤ engine.chunk
+    → Same engine more
+same-between same above below = grind only (same, above, below)
+
+pub long-between : {engine : Engine} {less more : ℕ} → IsLong engine less → less ≤ more → more ≤ engine.chunk
+    → IsLong engine more
+long-between {engine} (large, same) above below = (omega only (large, above), same-between {engine = engine} same above below)
+
+-- ## Every row is computed alike
+
+is-below : (a b : ℕ) → a < b → ltb a b ≡ true
+is-below a b below = grind only (below)
+
+not-below : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+not-below a b above = grind only (above)
+
+abbrev first-chunk : Engine → (prompt hit : ℕ) → Continuation → Piece
+first-chunk _ prompt hit it = record { start = hit; rows = it.first; prompt = prompt; small_as_full = it.as_full }
+
+abbrev later-chunk : Engine → (prompt from row : ℕ) → Piece
+later-chunk engine prompt from row = record {
+  start = later engine from row;
+  rows = min engine.chunk (prompt - later engine from row);
+  prompt = prompt;
+  small_as_full = true;
+}
+
+is-first : {engine : Engine} {prompt hit : ℕ} {it : Continuation} (row : ℕ) → row < hit + it.first
+    → warm engine prompt hit it row ≡ first-chunk engine prompt hit it
+is-first {engine} {prompt} {hit} {it} row below =
+    ap (λ test. cond test (first-chunk engine prompt hit it) (later-chunk engine prompt (hit + it.first) row))
+      (is-below row (hit + it.first) below)
+
+is-later : {engine : Engine} {prompt hit : ℕ} {it : Continuation} (row : ℕ) → hit + it.first ≤ row
+    → warm engine prompt hit it row ≡ later-chunk engine prompt (hit + it.first) row
+is-later {engine} {prompt} {hit} {it} row above =
+    ap (λ test. cond test (first-chunk engine prompt hit it) (later-chunk engine prompt (hit + it.first) row))
+      (not-below row (hit + it.first) above)
+
+cold-full : {engine : Engine} {prompt : ℕ} (row : ℕ) → 1024 < engine.chunk → row < prompt
+    → (floor engine.chunk row ≡ last_start engine.chunk prompt → 1024 < last_rows engine.chunk prompt
+        → Same engine (last_rows engine.chunk prompt))
+    → Full engine (cold engine prompt row)
+cold-full {engine} {prompt} row large below last = elim (whole-or-last {rows = prompt} row (omega only large) below) [
+  | inl whole ↦ inl (omega only (whole, large), subst (Same engine) (sym whole) refl)
+  | inr (at_last, is) ↦ elim (small-or-not (last_rows engine.chunk prompt)) [
+      | inl small ↦ inr (omega only (is, small), refl)
+      | inr big ↦ inl (omega only (is, big), subst (Same engine) (sym is) (last at_last big))
+    ]
+]
+  where
+    small-or-not : (rows : ℕ) → (rows ≤ 1024) ⊎ (1024 < rows)
+    small-or-not rows = omega
+
+pub short-alike : {engine : Engine} {prompt hit : ℕ} {it : Continuation} → 1024 < engine.chunk → hit < prompt
+    → prompt - hit ≤ 1024 → Short engine prompt hit it → all_alike engine prompt hit it
+short-alike {engine} {prompt} {hit} {it} large inside few short =
+    let start = last_start engine.chunk prompt in
+    let bounds = last-fits {chunk = engine.chunk} {rows = prompt} (omega only large) (omega only inside) in
+    (λ row before. cold-full row large (omega only (before, inside)) (λ at_last. short.same (
+        omega only (at_last, before, floor-le engine.chunk row))),
+      λ row after below. elim (compare hit start) [
+        | inl before ↦ elim (compare row start) [
+            -- The rest of a whole chunk.
+            | inl early ↦
+                let first = short.first_before before in
+                inr (cold-full row large below (λ at_last. absurd (omega only (at_last, early, floor-le engine.chunk row))),
+                  rw (is-first row (omega only (first, early, before))) (inr (omega only (first, few, bounds), short.told.1 (omega only before))))
+            -- The very chunk that is the last one when nothing is reused.
+            | inr late ↦
+                let first = short.first_before before in
+                let from : hit + it.first ≡ start = omega only (first, before) in
+                let cold_start : floor engine.chunk row ≡ start =
+                  is-floor ((prompt - 1) / engine.chunk) row late (omega only (below, floor-lt {step = engine.chunk} (prompt - 1) (omega only large))) in
+                let warm_start : later engine (hit + it.first) row ≡ start =
+                  omega only (from, is-floor {chunk = engine.chunk} 0 (row - (hit + it.first)) (omega only) (
+                    omega only (from, late, below, bounds))) in
+                rw (is-later row (omega only (from, late))) (inl (cold_start ∙ sym warm_start,
+                  ap (λ at. min engine.chunk (prompt - at)) (cold_start ∙ sym warm_start)))
+          ]
+        | inr beyond ↦
+            let first = short.first_after beyond in
+            rw (is-first row (omega only (first, below, after))) (elim (same_or_not hit start) [
+              | inl same ↦
+                  let cold_start : floor engine.chunk row ≡ start =
+                    is-floor ((prompt - 1) / engine.chunk) row (omega only (after, same)) (omega only (below, floor-lt {step = engine.chunk} (prompt - 1) (omega only large))) in
+                  inl (cold_start ∙ sym same, omega only (cold_start, same, first, bounds))
+              | inr differs ↦
+                  inr (cold-full row large below (λ _. short.same (omega only (beyond, differs))),
+                    inr (omega only (first, few), short.told.1 differs))
+            ])
+      ])
+  where
+    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    compare a b = omega
+
+pub long-alike : {engine : Engine} {prompt hit : ℕ} {it : Continuation} → 1024 < engine.chunk → hit < prompt
+    → Long engine prompt (prompt - hit) it → all_alike engine prompt hit it
+long-alike {engine} {prompt} {hit} {it} large inside long =
+    (λ row before. cold-full row large (omega only (before, inside)) (λ _ _. long.cold_last.1),
+      λ row _ below. inr (cold-full row large below (λ _ _. long.cold_last.1),
+        elim (compare row (hit + it.first)) [
+          | inl early ↦ rw (is-first row early) (inl long.first)
+          | inr late ↦
+              let from = hit + it.first in
+              let left : prompt - from ≡ prompt - hit - it.first = omega in
+              let there : row - from < prompt - from = omega only (late, below) in
+              let same : prompt - later engine from row ≡ prompt - from - floor engine.chunk (row - from) = omega in
+              rw (is-later row late) (inl (elim (whole-or-last {rows = prompt - from} (row - from) (omega only large) there) [
+                | inl whole ↦ subst (IsLong engine) (sym (ap (min engine.chunk) same ∙ whole)) (large, refl)
+                | inr (_, is) ↦
+                    subst (IsLong engine) (sym (ap (min engine.chunk) same ∙ is ∙ ap (last_rows engine.chunk) left))
+                      (long.last (omega only (late, below)))
+              ]))
+        ]))
+  where
+    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    compare a b = omega
+
+-- ## Two chunks that aren't whole
+
+-- The rest, and a whole chunk's rows with it, in two halves.
+pub halves-long : {engine : Engine} {prompt rows : ℕ} → 1024 < engine.chunk → engine.chunk ≤ rows
+    → IsLong engine (last_rows engine.chunk prompt)
+    → (IsLong engine (last_rows engine.chunk rows) → ⊥)
+    → (both : ℕ) → both ≡ engine.chunk + last_rows engine.chunk rows
+    → IsLong engine (both / 2)
+    → Long engine prompt rows (record { first = both - both / 2; as_full = false })
+halves-long {engine} {prompt} {rows} large enough cold_last not_alone both is_both half =
+    let some : 0 < engine.chunk = omega only large in
+    let bounds = last-fits {rows = rows} some (omega only (large, enough)) in
+    let small : last_rows engine.chunk rows < both / 2 =
+      elim (compare (last_rows engine.chunk rows) (both / 2)) [
+        | inl less ↦ less
+        | inr more ↦ absurd (not_alone (long-between {engine = engine} half more (omega only bounds)))
+      ] in
+    let fits : both - both / 2 ≤ engine.chunk = omega only (is_both, small, bounds) in
+    record {
+      cold_last = cold_last;
+      first = long-between {engine = engine} half (omega only) fits;
+      first_fits = (fits, omega only (fits, enough));
+      last = λ less. subst (IsLong engine)
+        (sym (last-after some (omega only small) fits less ∙ omega only (is_both, small, bounds))) half;
+      few = omega only (small, bounds);
+      not_told = refl;
+    }
+  where
+    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    compare a b = omega
+
+pub no-halves : {engine : Engine} {prompt rows : ℕ} {it : Continuation} → 1024 < engine.chunk → engine.chunk ≤ rows
+    → (IsLong engine (last_rows engine.chunk rows) → ⊥)
+    → (both : ℕ) → both ≡ engine.chunk + last_rows engine.chunk rows
+    → (IsLong engine (both / 2) → ⊥)
+    → Long engine prompt rows it → ⊥
+no-halves {engine} {prompt} {rows} {it} large enough not_alone both is_both not_half long =
+    let some : 0 < engine.chunk = omega only large in
+    let bounds = last-fits {rows = rows} some (omega only (large, enough)) in
+    let half_fits : both / 2 ≤ engine.chunk = omega only (is_both, bounds) in
+    elim (same_or_not it.first (last_rows engine.chunk rows)) [
+      | inl alone ↦ not_alone (subst (IsLong engine) alone long.first)
+      | inr differs ↦
+          let more : last_rows engine.chunk rows < it.first = omega only (differs, long.few, bounds) in
+          elim (compare it.first rows) [
+            | inl less ↦
+                let is_last = last-after some more long.first_fits.0 less in
+                elim (compare (both / 2) it.first) [
+                  | inl high ↦
+                      not_half (long-between {engine = engine} (long.last less) (omega only (is_last, high, is_both)) half_fits)
+                  | inr low ↦ not_half (long-between {engine = engine} long.first low half_fits)
+                ]
+            | inr all ↦
+                -- All rows are in one chunk, which is a whole one.
+                let whole : rows ≡ engine.chunk = omega only (all, long.first_fits, enough) in
+                let none : last_start engine.chunk rows ≡ 0 =
+                  is-floor {chunk = engine.chunk} 0 (rows - 1) (omega only) (omega only (whole, large)) ∙ omega in
+                differs (omega only (none, all, long.first_fits))
+          ]
+    ]
+  where
+    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    compare a b = omega

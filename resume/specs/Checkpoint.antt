@@ -1,0 +1,85 @@
+-- When a slot may go on from a checkpoint, and why its rows are then those of a prompt that reuses nothing.
+-- Start at `all_alike`.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.resume.specs use Full, Same, floor
+from Rattle.resume.types use Engine, Piece, checkpoint-Continuation as Continuation
+from RattleGenerated.Prelude use
+    Bool, cond, false, ltb, min, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌%◌, ◌≡◌, ◌≤◌
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
+
+-- ## The chunk that computes a row
+
+-- When nothing is reused: whole chunks from the first row on, and the last one has the rest. A small chunk of text
+-- runs a full one's kernels.
+abbrev pub cold : Engine → (prompt row : ℕ) → Piece
+cold engine prompt row = record {
+  start = floor engine.chunk row;
+  rows = min engine.chunk (prompt - floor engine.chunk row);
+  prompt = prompt;
+  small_as_full = true;
+}
+
+-- Where the chunks after the first one start.
+abbrev pub later : Engine → (from row : ℕ) → ℕ
+later engine from row = from + floor engine.chunk (row - from)
+
+-- After a checkpoint: a first chunk, and then whole ones, and the last one has the rest.
+abbrev pub warm : Engine → (prompt hit : ℕ) → Continuation → (row : ℕ) → Piece
+warm engine prompt hit it row =
+    let from = hit + it.first in
+    cond (ltb row from)
+      (record { start = hit; rows = it.first; prompt = prompt; small_as_full = it.as_full })
+      (record {
+        start = later engine from row;
+        rows = min engine.chunk (prompt - later engine from row);
+        prompt = prompt;
+        small_as_full = true;
+      })
+
+-- It is the same chunk, or both run a full chunk's kernels, which compute a row alike whatever the others are.
+abbrev pub Alike : Engine → (one other : Piece) → Type 0
+Alike engine one other =
+    ((one.start ≡ other.start) × (one.rows ≡ other.rows)) ⊎ (Full engine one × Full engine other)
+
+-- What a continuation is for. `Proven` says that a chunk with a full one's kernels wrote each entry before `hit`.
+abbrev pub all_alike : Engine → (prompt hit : ℕ) → Continuation → Type 0
+all_alike engine prompt hit it =
+    ((row : ℕ) → row < hit → Full engine (cold engine prompt row))
+    × ((row : ℕ) → hit ≤ row → row < prompt → Alike engine (cold engine prompt row) (warm engine prompt hit it row))
+
+-- ## The rule
+
+-- Where the last chunk starts, and its rows.
+abbrev pub last_start : (chunk rows : ℕ) → ℕ
+last_start chunk rows = floor chunk (rows - 1)
+
+abbrev pub last_rows : (chunk rows : ℕ) → ℕ
+last_rows chunk rows = rows - last_start chunk rows
+
+abbrev pub IsLong : Engine → (rows : ℕ) → Type 0
+IsLong engine rows = (1024 < rows) × Same engine rows
+
+-- At most 1024 rows. Up to where the last chunk starts when nothing is reused, or else to the end.
+pub record Short (engine : Engine) (prompt hit : ℕ) (it : Continuation) : Type 0 where
+  pub same : last_start engine.chunk prompt < hit → 1024 < last_rows engine.chunk prompt
+      → Same engine (last_rows engine.chunk prompt)
+  pub first_before : hit < last_start engine.chunk prompt → it.first ≡ last_start engine.chunk prompt - hit
+  pub first_after : last_start engine.chunk prompt ≤ hit → it.first ≡ prompt - hit
+  pub told : it.as_full ≡ true ↔ hit ≢ last_start engine.chunk prompt
+
+-- More rows than that, in chunks of more rows than that.
+pub record Long (engine : Engine) (prompt rows : ℕ) (it : Continuation) : Type 0 where
+  pub cold_last : IsLong engine (last_rows engine.chunk prompt)
+  pub first : IsLong engine it.first
+  pub first_fits : (it.first ≤ engine.chunk) × (it.first ≤ rows)
+  pub last : it.first < rows → IsLong engine (last_rows engine.chunk (rows - it.first))
+  -- As few chunks as there can be.
+  pub few : rows ≤ it.first + last_start engine.chunk rows
+  pub not_told : it.as_full ≡ false
+
+pub record Goes (engine : Engine) (prompt hit same_class : ℕ) (it : Continuation) : Type 0 where
+  pub chunk : 1024 < engine.chunk
+  pub known : hit ≤ same_class
+  pub short : prompt - hit ≤ 1024 → Short engine prompt hit it
+  pub long : 1024 < prompt - hit → Long engine prompt (prompt - hit) it

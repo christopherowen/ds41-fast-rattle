@@ -1,6 +1,8 @@
 -- When a prompt may go on from pages that another one computed, and why its entries are then those that it
 -- would have computed itself. Start at `Reuses`.
 
+pub mod Checkpoint
+pub mod Layer20
 from Prim.Native.Nat use suc
 from Rattle.resume.types use Case, Engine, Piece, Plan, Proven
 from RattleGenerated.Prelude use

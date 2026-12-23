@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about prefix reuse for tests/resume_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "resume_run",
+    deps = [
+        "//resume",
+        "@rattle//library/std",
+    ],
+)

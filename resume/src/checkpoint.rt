@@ -1,0 +1,90 @@
+//! Whether a slot may go on from a checkpoint, and in which chunks, so that its rows are those of a prompt that
+//! reuses nothing. Ports of `checkpoint_gate` and `micro_continuation_gate` in `include/ds41_prefix_resume.hpp`.
+//!
+//! A row may differ if a chunk with other kernels computes it. `specs.Checkpoint.Alike` says when it can't, and
+//! each answer is proved to give that for every row.
+
+ghost {
+    from Rattle.resume.specs.Checkpoint use Goes, Long, Short, all_alike
+};
+ghost { from Rattle.resume.specs use Full, Same };
+
+use crate::{floor_to, runs_like_full, smaller, Engine};
+
+/// After a checkpoint, a slot runs a chunk of `first` rows, then whole ones, and then the rest.
+#[derive(Drop)]
+pub struct Continuation {
+    pub first: u32,
+    /// Whether the first chunk, which is small, has to run a full one's kernels.
+    pub as_full: bool,
+}
+
+/// `rows` is how many the prompt has after the checkpoint at `hit`. `same_class` is what `Proven` knows of the slot.
+#[total]
+pub fn go_on(engine: &Engine, prompt: u32, hit: u32, same_class: u32) -> Option<Continuation>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    requires inside { (0 < hit) × (hit < prompt) }
+    ensures only_if { (it : _) → result ≡ Some it → Goes engine.now prompt hit same_class it }
+    ensures if_any { result ≡ None → (it : _) → Goes engine.now prompt hit same_class it → ⊥ }
+    ensures alike { (it : _) → result ≡ Some it → all_alike engine.now prompt hit it }
+{
+    if engine.chunk <= 1024 || same_class < hit {
+        return None;
+    }
+    let rows = prompt - hit;
+    if rows <= 1024 { go_on_short(engine, prompt, hit, rows) } else { go_on_long(engine, prompt, rows) }
+}
+
+/// The rows after the checkpoint are few, and the first chunk runs a full one's kernels.
+#[total]
+fn go_on_short(engine: &Engine, prompt: u32, hit: u32, rows: u32) -> Option<Continuation>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    requires inside { (0 < hit) × (hit < prompt) }
+    requires small { (1024 < engine.now.chunk) × (rows ≡ prompt - hit) × (rows ≤ 1024) }
+    ensures only_if { (it : _) → result ≡ Some it → Short engine.now prompt hit it }
+    ensures if_any { result ≡ None → (it : _) → Short engine.now prompt hit it → ⊥ }
+{
+    // Where the last chunk starts when nothing is reused, and its rows. The C++ also tests that the checkpoint is after
+    // that start. It is, if there are more than 1024 of them.
+    let start = floor_to(prompt - 1, engine.chunk);
+    let last = prompt - start;
+    if last > 1024 && !runs_like_full(engine, last) {
+        return None;
+    }
+    Some(Continuation { first: if hit < start { start - hit } else { rows }, as_full: hit != start })
+}
+
+/// All chunks have more than 1024 rows, and so has the last one when nothing is reused.
+#[total]
+fn go_on_long(engine: &Engine, prompt: u32, rows: u32) -> Option<Continuation>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    requires large { (1024 < engine.now.chunk) × (1024 < rows) × (rows < prompt) }
+    ensures only_if { (it : _) → result ≡ Some it → Long engine.now prompt rows it }
+    ensures if_any { result ≡ None → (it : _) → Long engine.now prompt rows it → ⊥ }
+{
+    let chunk = engine.chunk;
+    if !is_long(engine, prompt - floor_to(prompt - 1, chunk)) {
+        return None;
+    }
+    // Only one chunk may be smaller than the others. It goes first, if it isn't too small.
+    let rest = rows - floor_to(rows - 1, chunk);
+    if is_long(engine, rest) {
+        return Some(Continuation { first: rest, as_full: false });
+    }
+    if rows < chunk {
+        return None;
+    }
+    // Else it shares its rows with a whole one, and they go first and last.
+    let both = chunk + rest;
+    if !is_long(engine, both / 2) {
+        return None;
+    }
+    Some(Continuation { first: both - both / 2, as_full: false })
+}
+
+#[total]
+fn is_long(engine: &Engine, rows: u32) -> bool
+    ensures { result ≡ true ↔ (1024 < rows) × Same engine.now rows }
+{
+    rows > 1024 && runs_like_full(engine, rows)
+}

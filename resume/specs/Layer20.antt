@@ -1,0 +1,67 @@
+-- Checkpoints near the end of a prompt.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.resume.specs use floor
+from Rattle.resume.specs.Checkpoint use Goes
+from Rattle.resume.types use Engine, layer20-Boundary as Boundary, layer20-Restart as Restart
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, ltb, max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌%◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from std.Logic use ◌⊎◌
+
+-- How many of a prompt's last rows Layer 20 computes. Each later layer has 127 fewer.
+abbrev pub trapezoid : ℕ
+trapezoid = 2541
+
+-- How a prompt starts from this boundary.
+pub record Restarts (engine : Engine) (prompt shared same_class : ℕ) (boundary : Boundary) (it : Restart) : Type 0 where
+  pub at : it.at ≡ boundary.at
+  -- Whole pages, and all tokens before it are the same.
+  pub whole : (128 ≤ boundary.at) × (boundary.at % 128 ≡ 0)
+  pub same : boundary.at ≤ shared
+  pub before : boundary.at < prompt
+  -- The rows that the later layers compute before the boundary when nothing is reused.
+  pub from : it.from ≡ min boundary.at (prompt - trapezoid)
+  pub kept : it.from < it.at → boundary.kept_from ≤ it.from
+  pub one_pass : it.at - it.from ≤ engine.chunk
+  -- And then it is a checkpoint like any other.
+  pub goes : Goes engine prompt boundary.at same_class it.then
+
+abbrev pub Latest : Engine → (prompt shared same_class : ℕ) → List Boundary → Option Restart → Type 0
+Latest engine prompt shared same_class boundaries None =
+    (place : ℕ) (boundary : Boundary) (it : Restart) → get_elem? boundaries place ≡ Some boundary
+    → Restarts engine prompt shared same_class boundary it → ⊥
+Latest engine prompt shared same_class boundaries (Some it) =
+    ((place : ℕ) × (boundary : Boundary) × (get_elem? boundaries place ≡ Some boundary)
+      × Restarts engine prompt shared same_class boundary it)
+    × ((place : ℕ) (boundary : Boundary) (other : Restart) → get_elem? boundaries place ≡ Some boundary
+      → Restarts engine prompt shared same_class boundary other → other.at ≤ it.at)
+
+abbrev pub later : Option Restart → Option Restart → Option Restart
+later None other = other
+later (Some one) None = Some one
+later (Some one) (Some other) = Some (cond (ltb one.at other.at) other one)
+
+-- The last `layers` layers compute this many rows, of the last `rows` of a prompt.
+abbrev pub decoder_rows : (rows layers : ℕ) → ℕ
+decoder_rows _ zero = 0
+decoder_rows rows (suc layers) = decoder_rows rows layers + min rows (128 + 127 * layers)
+
+abbrev pub prefill_cost : ℕ → ℕ
+prefill_cost rows = 20 * rows + decoder_rows rows 20
+
+-- The first 20 layers compute only what comes after the boundary. The others compute what they do when nothing is
+-- reused, or all rows after the boundary if those are more.
+abbrev pub boundary_cost : (at prompt : ℕ) → ℕ
+boundary_cost at prompt = 20 * (prompt - at) + decoder_rows (max (prompt - at) (min prompt trapezoid)) 20
+
+abbrev pub lowest : ℕ → ℕ
+lowest prompt = max 128 (prompt - 2176)
+
+abbrev pub newest : ℕ → ℕ
+newest prompt = floor 128 (prompt - 1)
+
+-- From `at` down, in steps, until there is no more room or the next one is too low.
+abbrev pub Down : (step low room at : ℕ) → List ℕ → Type 0
+Down _ low room at [] = (room ≡ 0) ⊎ (at < low)
+Down step low room at (one ∷ rest) = (0 < room) × (low ≤ at) × (one ≡ at) × Down step low (room - 1) (at - step) rest

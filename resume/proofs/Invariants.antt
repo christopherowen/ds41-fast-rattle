@@ -1,8 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.resume.crate.given use plan_near-given
-from Rattle.resume.specs use Near
-from RattleGenerated.Prelude use ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌%◌
+from Rattle.resume.crate.given use
+    layer20-boundaries-given, layer20-latest-given, layer20-prefill_cost-given, plan_near-given
+from Rattle.resume.crate.proofs.Boundaries use Going
+from Rattle.resume.specs use Near, floor
+from Rattle.resume.specs.Layer20 use Latest, decoder_rows, lowest, newest
+from RattleGenerated.Prelude use length, take, ℕ, ◌*◌, ◌^◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌%◌
 
 -- No plan starts later than the one that is tried next.
 abbrev pub plan_near {𝓁} : plan_near-given {𝓁, _}
@@ -12,4 +15,26 @@ plan_near = record {
       × (now.start + 5100 ≤ now.case.now.prompt)
       × ((plan : _) → Near now.engine.now now.case.now plan → plan.start ≤ now.start);
   loop-start-measure = λ now. now.start;
+}
+
+abbrev pub layer20-latest {𝓁} : layer20-latest-given {𝓁, _}
+layer20-latest = record {
+  loop-index = λ now.
+    (now.index ≤ length now.boundaries.now)
+      × Latest now.engine.now now.prompt now.shared now.same_class (take now.index now.boundaries.now) now.best;
+  loop-index-measure = λ now. length now.boundaries - now.index;
+}
+
+abbrev pub layer20-prefill_cost {𝓁} : layer20-prefill_cost-given {𝓁, _}
+layer20-prefill_cost = record {
+  loop-layers = λ now. (now.layers ≤ 20) × (now.sum ≡ 20 * now.rows + decoder_rows now.rows now.layers)
+      × (now.sum ≤ (20 + now.layers) * 2 ^ 32);
+  loop-layers-measure = λ now. 20 - now.layers;
+}
+
+abbrev pub layer20-boundaries {𝓁} : layer20-boundaries-given {𝓁, _}
+layer20-boundaries = record {
+  loop-room = λ now.
+    Going now.step now.least (newest now.prompt) (floor now.step (newest now.prompt - 1)) now.found now.room now.at;
+  loop-room-measure = λ now. now.room;
 }

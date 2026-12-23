@@ -57,3 +57,96 @@
     } else if may_grow && start <= before && end > before {
 =>
     } else if may_grow && end > before {
+
+----
+    if engine.chunk <= 1024 || same_class < hit {
+=>
+    if engine.chunk <= 1024 {
+----
+    if rows <= 1024 { go_on_short
+=>
+    if rows <= 1025 { go_on_short
+----
+    if last > 1024 && !runs_like_full(engine, last) {
+=>
+    if last > 1025 && !runs_like_full(engine, last) {
+----
+first: if hit < start { start - hit } else { rows }
+=>
+first: rows
+----
+as_full: hit != start })
+=>
+as_full: hit < start })
+----
+    if !is_long(engine, prompt - floor_to(prompt - 1, chunk)) {
+=>
+    if !is_long(engine, prompt - floor_to(prompt, chunk)) {
+----
+    let rest = rows - floor_to(rows - 1, chunk);
+=>
+    let rest = rows - floor_to(rows, chunk);
+----
+    if rows < chunk {
+=>
+    if rows <= chunk {
+----
+    if !is_long(engine, both / 2) {
+=>
+    if !is_long(engine, both - both / 2) {
+----
+first: both - both / 2, as_full: false
+=>
+first: both / 2, as_full: false
+----
+    rows > 1024 && runs_like_full(engine, rows)
+=>
+    runs_like_full(engine, rows)
+----
+(Some(one), Some(other)) => Some(if other.at > one.at { other } else { one }),
+=>
+(Some(one), Some(other)) => Some(if other.at < one.at { other } else { one }),
+----
+if at < 128 || at % 128 != 0 || at > shared || at >= prompt {
+=>
+if at < 128 || at % 128 != 0 || at > shared + 128 || at >= prompt {
+----
+if at < 128 || at % 128 != 0 || at > shared || at >= prompt {
+=>
+if at < 128 || at % 64 != 0 || at > shared || at >= prompt {
+----
+if prompt > 2541 { prompt - 2541 } else { 0 });
+=>
+if prompt > 2540 { prompt - 2540 } else { 0 });
+----
+if (from < at && from < boundary.kept_from) || at - from > engine.chunk {
+=>
+if at - from > engine.chunk {
+----
+if (from < at && from < boundary.kept_from) || at - from > engine.chunk {
+=>
+if from < boundary.kept_from || at - from > engine.chunk {
+----
+sum += smaller(rows, 128 + 127 * layers) as u64;
+=>
+sum += smaller(rows, 127 + 127 * layers) as u64;
+----
+let reach = if rows < 2541 { smaller(prompt, 2541) } else { rows };
+=>
+let reach = if rows < 2541 { 2541 } else { rows };
+----
+let mut room: u32 = 7;
+=>
+let mut room: u32 = 8;
+----
+at = if at > step { at - step } else { 0 };
+=>
+at = if at > 128 { at - 128 } else { 0 };
+----
+let least = if prompt > 2304 { prompt - 2176 } else { 128 };
+=>
+let least = if prompt > 2304 { prompt - 2048 } else { 128 };
+----
+let mut at = floor_to(newest - 1, step);
+=>
+let mut at = floor_to(newest, step);

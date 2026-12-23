@@ -1,0 +1,105 @@
+-- Searching a slot's boundaries for the latest, and listing those of a prompt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Boundaries ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, take_next
+from Rattle.resume.specs.Layer20 use Down, Latest, Restarts, later
+from Rattle.resume.types use Engine, layer20-Boundary as Boundary, layer20-Restart as Restart
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, length, ltb, take, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from std.List use append_assoc, append-nil
+from std.Bool use false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ## The latest
+
+split : (seen : List Boundary) (last : Boundary) (i : ℕ) (item : Boundary) → get_elem? (seen ++ [ last ]) i ≡ Some item
+    → (get_elem? seen i ≡ Some item) ⊎ (item ≡ last)
+split [] last zero item at = inr (grind only at)
+split [] last (suc i) item at = absurd (grind only at)
+split (_ ∷ _) last zero item at = inl at
+split (_ ∷ seen) last (suc i) item at = split seen last i item at
+
+every : (P : Boundary → Type 0) (seen : List Boundary) (last : Boundary)
+    → ((i : ℕ) (item : Boundary) → get_elem? seen i ≡ Some item → P item) → P last
+    → (i : ℕ) (item : Boundary) → get_elem? (seen ++ [ last ]) i ≡ Some item → P item
+every P seen last earlier new i item at =
+    elim (split seen last i item at) [ inl there ↦ earlier i item there | inr same ↦ subst P (sym same) new ]
+
+ltb-cases : (a b : ℕ) → ((ltb a b ≡ true) × (a < b)) ⊎ ((ltb a b ≡ false) × (b ≤ a))
+ltb-cases a b = grind
+
+-- No way to start from this boundary starts later than `it`.
+abbrev NotAfter : Engine → (prompt shared same_class : ℕ) → Restart → Boundary → Type 0
+NotAfter engine prompt shared same_class it boundary =
+    (other : Restart) → Restarts engine prompt shared same_class boundary other → other.at ≤ it.at
+
+pub latest-step : (engine : Engine) (prompt shared same_class : ℕ) (all : List Boundary) (index : ℕ) (item : Boundary)
+    (best next : Option Restart)
+    → get_elem? all index ≡ Some item
+    → ((it : Restart) → next ≡ Some it → Restarts engine prompt shared same_class item it)
+    → (next ≡ None → (it : Restart) → Restarts engine prompt shared same_class item it → ⊥)
+    → Latest engine prompt shared same_class (take index all) best
+    → Latest engine prompt shared same_class (take (index + 1) all) (later best next)
+latest-step engine prompt shared same_class all index item best next here only_if if_any found =
+    subst (λ list. Latest engine prompt shared same_class list (later best next)) (sym (take_next all index here))
+      (with_one best next found only_if if_any)
+  where
+    seen : List Boundary
+    seen = take index all
+    -- Two ways to start from one boundary start at the same place.
+    alone : (it : Restart) → Restarts engine prompt shared same_class item it → NotAfter engine prompt shared same_class it item
+    alone it fits other others = omega only (fits.at, others.at)
+    with_one : (best next : Option Restart) → Latest engine prompt shared same_class seen best
+        → ((it : Restart) → next ≡ Some it → Restarts engine prompt shared same_class item it)
+        → (next ≡ None → (it : Restart) → Restarts engine prompt shared same_class item it → ⊥)
+        → Latest engine prompt shared same_class (seen ++ [ item ]) (later best next)
+    with_one None None none _ if_any =
+        λ i boundary it at. every (λ one. (it : Restart) → Restarts engine prompt shared same_class one it → ⊥)
+          seen item (λ i one at it. none i one it at) (if_any refl) i boundary at it
+    with_one None (Some it) none only_if _ =
+        ((length seen, item, at_end seen item, only_if it refl),
+          λ i boundary other at. every (NotAfter engine prompt shared same_class it) seen item (λ i one at other fits. absurd (none i one other at fits))
+            (alone it (only_if it refl)) i boundary at other)
+    with_one (Some one) None ((place, held, at, fits), latest) _ if_any =
+        ((place, held, at_front seen [ item ] place (at_bound seen place at) ∙ at, fits),
+          λ i boundary other at. every (NotAfter engine prompt shared same_class one) seen item (λ i one at other. latest i one other at)
+            (λ other fits. absurd (if_any refl other fits)) i boundary at other)
+    with_one (Some one) (Some it) ((place, held, at, fits), latest) only_if _ =
+        elim (ltb-cases one.at it.at) [
+          | inl (is, above) ↦ rw is
+              ((length seen, item, at_end seen item, only_if it refl),
+                λ i boundary other at. every (NotAfter engine prompt shared same_class it) seen item
+                  (λ i each at other fits. omega only (latest i each other at fits, above))
+                  (alone it (only_if it refl)) i boundary at other)
+          | inr (is, below) ↦ rw is
+              ((place, held, at_front seen [ item ] place (at_bound seen place at) ∙ at, fits),
+                λ i boundary other at. every (NotAfter engine prompt shared same_class one) seen item (λ i each at other. latest i each other at)
+                  (λ other fits. omega only (alone it (only_if it refl) other fits, below)) i boundary at other)
+        ]
+
+-- ## The list
+
+-- Whatever finishes the list from here finishes the whole of it.
+abbrev pub Going : (step low newest first : ℕ) → (found : List ℕ) → (room at : ℕ) → Type 0
+Going step low newest first found room at =
+    (some : List ℕ) × (found ≡ newest ∷ some)
+    × ((rest : List ℕ) → Down step low room at rest → Down step low 7 first (some ++ rest))
+
+pub going-first : {step low newest first : ℕ} → Going step low newest first [ newest ] 7 first
+going-first = ([], refl, λ _ down. down)
+
+pub going-next : {step low newest first room at : ℕ} {found : List ℕ} → 0 < room → low ≤ at
+    → Going step low newest first found room at
+    → Going step low newest first (found ++ [ at ]) (room - 1) (at - step)
+going-next {at = at} some above (before, is, finish) =
+    (before ++ [ at ], ap (λ list. list ++ [ at ]) is,
+      λ rest down. rw (append_assoc before [ at ] rest) (finish (at ∷ rest) (some, above, refl, down)))
+
+pub going-stop : {step low newest first room at : ℕ} {found : List ℕ} → (room ≡ 0) ⊎ (at < low)
+    → Going step low newest first found room at
+    → (rest : List ℕ) × (found ≡ newest ∷ rest) × Down step low 7 first rest
+going-stop {step} {low} {first = first} stop (before, is, finish) =
+    (before, is, subst (Down step low 7 first) (append-nil before) (finish [] stop))

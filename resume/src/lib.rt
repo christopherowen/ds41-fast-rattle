@@ -6,6 +6,9 @@
 
 #![targets("x86_64-linux")]
 
+pub mod checkpoint;
+pub mod layer20;
+
 /// What all ranks and all prompts have in common.
 #[derive(Drop)]
 pub struct Engine {

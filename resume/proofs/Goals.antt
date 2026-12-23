@@ -3,8 +3,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.resume.crate.needs {𝓁} as goal
+from Rattle.resume.crate.proofs.Boundaries use going-next, going-stop, latest-step
+from Rattle.resume.crate.proofs.Chunks use halves-long, long-alike, no-halves, short-alike
 from Rattle.resume.crate.proofs.Cone use reuses
 from Rattle.resume.crate.proofs.Floors use floor-pages
+from Rattle.resume.specs use floor
+from Rattle.resume.specs.Checkpoint use IsLong, Long, last_rows
+from Rattle.resume.specs.Layer20 use Down, Latest, lowest, newest
+from RattleGenerated.Prelude use List, take, ◌∷◌
+from native.List use take_of_length-le
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 
 pub plan_near-returns-then-runs_like_full-clause-exact :
     goal.plan_near-returns-then-runs_like_full-clause-exact-goal
@@ -17,3 +28,83 @@ plan_strict-returns-clause-exact it plan same =
     let pages = floor-pages it.args.engine.now.chunk it.smaller-latest.result usable.whole_pages in
     reuses _ _ plan (grind only (it, same)) (grind only (it, same, usable)) (grind only (it, same, usable))
       (grind only (it, same, pages)) (grind only (it, same, usable, pages))
+
+-- ## Checkpoints
+
+pub checkpoint-go_on-returns-clause-alike : goal.checkpoint-go_on-returns-clause-alike-goal
+checkpoint-go_on-returns-clause-alike it plan same =
+    let inside = it.requires.inside.1 in
+    let large = it.if-chunk-le1024.is in
+    elim it.if-rows-le1024.branch [
+      | inl way ↦
+          let few : it.args.prompt - it.args.hit ≤ 1024 = omega only (way.if-rows-le1024.is, it.rows.is) in
+          short-alike large inside few (way.go_on_short.ensures.only_if plan (sym way.value-is ∙ same))
+      | inr way ↦
+          long-alike large inside
+            (subst (λ rows. Long it.args.engine.now it.args.prompt rows plan) it.rows.is
+              (way.go_on_long.ensures.only_if plan (sym way.value-is ∙ same)))
+    ]
+
+not-long : {result : Bool} {IsSo : Type 0} → result ≡ true ↔ IsSo → result ≡ false → IsSo → ⊥
+not-long means is_false so = grind only (means, is_false, so)
+
+pub checkpoint-go_on_long-returns-then-not-is_long-2-clause-if_any :
+    goal.checkpoint-go_on_long-returns-then-not-is_long-2-clause-if_any-goal
+checkpoint-go_on_long-returns-then-not-is_long-2-clause-if_any it _ plan long =
+    let engine = it.args.engine.now in
+    let is_rest : it.rest.result ≡ last_rows engine.chunk it.args.rows =
+      it.rest.is ∙ ap (λ start. it.args.rows - start) it.floor_to-2.ensures.value in
+    no-halves {engine = engine} it.requires.large.0 it.if-rows-chunk.is
+      (λ alone. not-long it.is_long-2.ensures.value it.if-is_long.is (subst (IsLong engine) (sym is_rest) alone))
+      it.both.result (it.both.is ∙ ap (λ rest. engine.chunk + rest) is_rest)
+      (not-long it.is_long-3.ensures.value it.if-not-is_long-2.is) long
+
+pub checkpoint-go_on_long-returns-clause-only_if : goal.checkpoint-go_on_long-returns-clause-only_if-goal
+checkpoint-go_on_long-returns-clause-only_if it plan same =
+    let engine = it.args.engine.now in
+    let is_rest : it.rest.result ≡ last_rows engine.chunk it.args.rows =
+      it.rest.is ∙ ap (λ start. it.args.rows - start) it.floor_to-2.ensures.value in
+    let is_last : it.args.prompt - it.floor_to.result ≡ last_rows engine.chunk it.args.prompt =
+      ap (λ start. it.args.prompt - start) it.floor_to.ensures.value in
+    let halves = halves-long {engine = engine} it.requires.large.0 it.if-rows-chunk.is
+      (subst (IsLong engine) is_last (it.is_long.ensures.value.0 it.if-not-is_long.is))
+      (λ alone. not-long it.is_long-2.ensures.value it.if-is_long.is (subst (IsLong engine) (sym is_rest) alone))
+      it.both.result (it.both.is ∙ ap (λ rest. engine.chunk + rest) is_rest)
+      (it.is_long-3.ensures.value.0 it.if-not-is_long-2.is) in
+    grind only (same, halves)
+
+-- ## Layer-20 checkpoints
+
+pub layer20-latest-loop-index-preserved : goal.layer20-latest-loop-index-preserved-goal
+layer20-latest-loop-index-preserved it =
+    let step = latest-step it.args.engine.now it.args.prompt it.args.shared it.args.same_class it.args.boundaries.now
+        it.loop-index.index it.element-boundaries.value it.loop-index.best it.restart_at-next.result
+        it.element-boundaries.is it.restart_at-next.ensures.only_if it.restart_at-next.ensures.if_any
+        it.loop-index.invariant.1 in
+    let count = it.len.ensures.value in
+    rw it.index.is (rw it.later_of-best.ensures.value (omega only (it.loop-index-test.is, count), step))
+
+pub layer20-latest-returns-clause-latest : goal.layer20-latest-returns-clause-latest-goal
+layer20-latest-returns-clause-latest it =
+    let all : take it.loop-index.index it.args.boundaries.now ≡ it.args.boundaries.now =
+      take_of_length-le _ (omega only (it.loop-index-test.is, it.len.ensures.value)) in
+    subst (λ list. Latest it.args.engine.now it.args.prompt it.args.shared it.args.same_class list it.loop-index.best) all
+      it.loop-index.invariant.1
+
+pub layer20-boundaries-loop-room-preserved : goal.layer20-boundaries-loop-room-preserved-goal
+layer20-boundaries-loop-room-preserved it =
+    let next = going-next it.if-room-gt0.is it.if-at-least.is it.loop-room.invariant in
+    let at : it.if-at-step.value ≡ it.loop-room.at - it.args.step = grind only (it.if-at-step.branch) in
+    rw it.push-then-at-least.ensures.value (rw it.room.is (rw at next))
+
+pub layer20-boundaries-returns-clause-some : goal.layer20-boundaries-returns-clause-some-goal
+layer20-boundaries-returns-clause-some it _ =
+    let low : it.if-prompt-gt2304.least ≡ lowest it.args.prompt = grind only (it.if-prompt-gt2304.branch) in
+    let stop : (it.loop-room.room ≡ 0) ⊎ (it.loop-room.at < it.if-prompt-gt2304.least) =
+      elim it.not-then-room-gt0.branch [
+        | inl way ↦ inl (omega only way.if-room-gt0.is)
+        | inr way ↦ inr (omega only way.if-at-least.is)
+      ] in
+    subst (λ low. (rest : List ℕ) × (it.loop-room.found ≡ newest it.args.prompt ∷ rest)
+        × Down it.args.step low 7 (floor it.args.step (newest it.args.prompt - 1)) rest)
+      low (going-stop stop it.loop-room.invariant)

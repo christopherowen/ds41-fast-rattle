@@ -1,0 +1,131 @@
+//! Checkpoints near the end of a prompt, for one that parts from it shortly before. Ports of
+//! `include/ds41_l20_ckpt.hpp` and of the costs in `include/ds41_prefix_resume.hpp`.
+//!
+//! At a boundary, a slot keeps the last 128 entries of the layers before Layer 20. It also keeps what went into
+//! Layer 20 for the rows before it. So a prompt that goes on there runs the later layers on those rows, and all
+//! layers on its own.
+
+ghost {
+    from Rattle.resume.specs.Layer20 use
+        Down, Latest, Restarts, boundary_cost, later, lowest, newest, prefill_cost
+};
+
+use crate::checkpoint::{go_on, Continuation};
+use crate::{floor_to, smaller, Engine};
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Boundary {
+    pub at: u32,
+    /// What went into Layer 20 is there from this row to the boundary.
+    pub kept_from: u32,
+}
+
+#[derive(Drop)]
+pub struct Restart {
+    pub at: u32,
+    /// The later layers run again on the rows from here to `at`. If it is `at`, there are none.
+    pub from: u32,
+    pub then: Continuation,
+}
+
+/// The latest boundary that a prompt can start from, if it shares `shared` tokens with the slot.
+#[total]
+pub fn latest(engine: &Engine, prompt: u32, shared: u32, same_class: u32, boundaries: &[Boundary]) -> Option<Restart>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    ensures latest { Latest engine.now prompt shared same_class boundaries.now result }
+{
+    let mut best = None;
+    let mut index = 0;
+    while index < boundaries.len() {
+        let next = restart_at(engine, prompt, shared, same_class, &boundaries[index]);
+        best = later_of(best, next);
+        index += 1;
+    }
+    best
+}
+
+#[total]
+fn later_of(one: Option<Restart>, other: Option<Restart>) -> Option<Restart>
+    ensures { result ≡ later one other }
+{
+    match (one, other) {
+        (Some(one), Some(other)) => Some(if other.at > one.at { other } else { one }),
+        (Some(one), None) => Some(one),
+        (None, other) => other,
+    }
+}
+
+#[total]
+fn restart_at(engine: &Engine, prompt: u32, shared: u32, same_class: u32, boundary: &Boundary) -> Option<Restart>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    ensures only_if { (it : _) → result ≡ Some it → Restarts engine.now prompt shared same_class boundary.now it }
+    ensures if_any { result ≡ None → (it : _) → Restarts engine.now prompt shared same_class boundary.now it → ⊥ }
+{
+    let at = boundary.at;
+    if at < 128 || at % 128 != 0 || at > shared || at >= prompt {
+        return None;
+    }
+    let from = smaller(at, if prompt > 2541 { prompt - 2541 } else { 0 });
+    if (from < at && from < boundary.kept_from) || at - from > engine.chunk {
+        return None;
+    }
+    match go_on(engine, prompt, at, same_class) {
+        Some(then) => Some(Restart { at, from, then }),
+        None => None,
+    }
+}
+
+/// How many rows all layers compute together for the last `rows` of a prompt.
+#[total]
+pub fn prefill_cost(rows: u32) -> u64
+    ensures { result ≡ prefill_cost rows }
+{
+    let mut sum = 20 * rows as u64;
+    let mut layers = 0;
+    while layers < 20 {
+        sum += smaller(rows, 128 + 127 * layers) as u64;
+        layers += 1;
+    }
+    sum
+}
+
+/// The same for a prompt that starts from a boundary.
+#[total]
+pub fn boundary_cost(at: u32, prompt: u32) -> u64
+    requires { at < prompt }
+    ensures { result ≡ boundary_cost at prompt }
+{
+    let rows = prompt - at;
+    let reach = if rows < 2541 { smaller(prompt, 2541) } else { rows };
+    prefill_cost(reach) - 20 * (reach - rows) as u64
+}
+
+/// Where a prompt keeps checkpoints, the latest first: at the last whole page before its end, and at the multiples
+/// of `step` before that. All are among its last 2176 tokens, and there are at most 8.
+#[total]
+pub fn boundaries(prompt: u32, step: u32) -> Vec<u32>
+    requires { (128 ≤ step) × (step % 128 ≡ 0) }
+    ensures none { prompt ≤ 128 → result ≡ [] }
+    ensures some {
+        128 < prompt →
+          (rest : _) × (result ≡ newest prompt ∷ rest)
+            × Down step (lowest prompt) 7 (specs.floor step (newest prompt - 1)) rest
+    }
+{
+    let mut found = Vec::new();
+    if prompt <= 128 {
+        return found;
+    }
+    let least = if prompt > 2304 { prompt - 2176 } else { 128 };
+    let newest = floor_to(prompt - 1, 128);
+    found.push(newest);
+    let mut at = floor_to(newest - 1, step);
+    let mut room: u32 = 7;
+    while room > 0 && at >= least {
+        found.push(at);
+        at = if at > step { at - step } else { 0 };
+        room -= 1;
+    }
+    found
+}
