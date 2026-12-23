@@ -174,7 +174,7 @@ mod _ (nodes : List Node) where
       back (inr (may, it)) =
           let (count, m) = (later F through (λ count. Values V count list (suc there) K) text).0 it in (suc count, (may, m))
 
-  not-a-space : (c b : ℕ) → is_space b ≡ false → c ≡ b → is_space c ≡ false
+  pub not-a-space : (c b : ℕ) → is_space b ≡ false → c ≡ b → is_space c ≡ false
   not-a-space c b other is = grind_qf only (other, is)
 
   no-space-after : (outer : List Open) → NoSpace (After nodes outer)
@@ -445,7 +445,7 @@ mod _ (nodes : List Node) where
       go (some list) (suc _, (_, never)) = never
 
   -- After a number that may be over.
-  after-number-means : (good : GoodNodes nodes) (stack : List Open) (c : ℕ) (rest : List ℕ)
+  pub after-number-means : (good : GoodNodes nodes) (stack : List Open) (c : ℕ) (rest : List ℕ)
       → Goes nodes (after_number nodes stack c) rest ↔ AfterNumber (Held nodes (reverse stack)) (c ∷ rest)
   after-number-means good stack c rest = go (last-of stack)
     where

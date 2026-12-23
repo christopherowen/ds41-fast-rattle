@@ -1,0 +1,393 @@
+-- A byte inside of a word, a text or a number is read as `At` says.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.crate.proofs.Characters use FineChar, FromHere, Inside, reads
+from Rattle.grammar.crate.proofs.Reading use after-number-means, ended-means, not-a-space
+from Rattle.grammar.crate.proofs.States use
+    After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsLike, letters_of
+from Rattle.grammar.crate.proofs.Through use character, later-of, letters, swapped-of
+from Rattle.grammar.crate.proofs.Words use found-word, has-word, no-word, not-whole, rests-byte, take-all, whole-word
+from Rattle.grammar.specs use
+    AfterNumber, Apart, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodNodes, GoodTexts, InList, InObject, Lang, Letters, MayFraction,
+    MayPower, Power, Signed, Whole, after_number, all_of_number, at, below, bytes_of, ended, find_word, found_number, has_word, in_stage, in_text, in_text_of, is_digit,
+    is_e, letter, look, next_count, of_number, skip, stage_ends, stage_next, step_char, step_number, step_number_of, step_text,
+    step_text_of, step_word, word_length, is_space
+from Rattle.grammar.types use
+    chars-Char as Char, chars-Read as Read, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, state-Open as Open,
+    state-Place as Place, state-Stage as Stage, state-State as State, state-Word as Word
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub also : {A B C : Type 0} → A ↔ B → B ↔ C → A ↔ C
+also one two = (λ a. two.0 (one.0 a), λ c. one.1 (two.1 c))
+
+pub turned : {A B : Type 0} → A ↔ B → B ↔ A
+turned one = (one.1, one.0)
+
+pub without : {A B C : Type 0} → (B → ⊥) → A ↔ (B ⊎ C) → A ↔ C
+without never one = (λ a. elim (one.0 a) [ inl b ↦ absurd (never b) | inr c ↦ c ], λ c. one.1 (inr c))
+
+-- ## Words
+
+word-goes-on : (word : Word) (i : ℕ) → 0 < i → i < word_length word
+    → drop i (letters_of word) ≡ letter word i ∷ drop (i + 1) (letters_of word)
+word-goes-on _ zero never _ = absurd (omega only never)
+word-goes-on Word.True (suc zero) _ _ = refl
+word-goes-on Word.True (suc (suc zero)) _ _ = refl
+word-goes-on Word.True (suc (suc (suc zero))) _ _ = refl
+word-goes-on Word.True (suc (suc (suc (suc _)))) _ never = absurd (omega only never)
+word-goes-on Word.Null (suc zero) _ _ = refl
+word-goes-on Word.Null (suc (suc zero)) _ _ = refl
+word-goes-on Word.Null (suc (suc (suc zero))) _ _ = refl
+word-goes-on Word.Null (suc (suc (suc (suc _)))) _ never = absurd (omega only never)
+word-goes-on Word.False (suc zero) _ _ = refl
+word-goes-on Word.False (suc (suc zero)) _ _ = refl
+word-goes-on Word.False (suc (suc (suc zero))) _ _ = refl
+word-goes-on Word.False (suc (suc (suc (suc zero)))) _ _ = refl
+word-goes-on Word.False (suc (suc (suc (suc (suc _))))) _ never = absurd (omega only never)
+
+word-over : (word : Word) (i : ℕ) → i + 1 ≡ word_length word → drop (i + 1) (letters_of word) ≡ []
+word-over word i is = rw (is) (go word)
+  where
+    go : (word : Word) → drop (word_length word) (letters_of word) ≡ []
+    go Word.True = refl
+    go Word.False = refl
+    go Word.Null = refl
+
+-- ## Texts
+
+-- If any count is enough and may be there, it doesn't matter how many there are.
+letters-counted : (least : ℕ) (most : Option ℕ) (count : ℕ) (K : Lang) (text : List ℕ) → below most count ≡ true
+    → AfterLetters least most (next_count least most count) K text ↔ AfterLetters least most (suc count) K text
+letters-counted least none count K text _ = go (ltb count least) refl
+  where
+    go : (short : Bool) → short ≡ ltb count least
+        → AfterLetters least none (cond short (count + 1) count) K text ↔ AfterLetters least none (suc count) K text
+    go true _ = let same : count + 1 ≡ suc count = omega in rw (same) (λ it. it, λ it. it)
+    go false is =
+        let enough : least ≤ count = grind_qf only is in
+        (λ (more, _, it). (more, (omega only enough, tt), it), λ (more, _, it). (more, (omega only enough, tt), it))
+letters-counted least (some most) count K text may =
+    let same : cond (ltb count most) (count + 1) count ≡ suc count = grind_qf only may in rw (same) (λ it. it, λ it. it)
+
+fits-more : (least : ℕ) (most : Option ℕ) (count more : ℕ)
+    → (least ≤ count + suc more × AtMost most (count + suc more)) ↔ (least ≤ suc count + more × AtMost most (suc count + more))
+fits-more least most count more = let same : count + suc more ≡ suc count + more = omega in rw (same) (λ it. it, λ it. it)
+
+-- A character after `count` others.
+one-letter : (least : ℕ) (most : Option ℕ) (count : ℕ) (K : Lang) (text : List ℕ)
+    → Character skip tt (λ _. AfterLetters least most (suc count) K) text
+      ↔ ((more : ℕ) × (least ≤ count + suc more × AtMost most (count + suc more)) × Letters skip (suc more) tt (λ _. K) text)
+one-letter least most count K text = (onward, back)
+  where
+    Rest : ℕ → Unit {0} → Lang
+    Rest more so_far text = (least ≤ suc count + more × AtMost most (suc count + more)) × Letters skip more so_far (λ _. K) text
+
+    alike : (so_far : Unit {0}) (rest : List ℕ) → AfterLetters least most (suc count) K rest ↔ ((more : ℕ) × Rest more so_far rest)
+    alike tt rest = (λ (more, fits, it). (more, (fits, it)), λ (more, (fits, it)). (more, fits, it))
+
+    one : Character skip tt (λ _. AfterLetters least most (suc count) K) text ↔ ((more : ℕ) × Character skip tt (Rest more) text)
+    one = also (swapped-of (Character skip tt) (character skip tt) alike text)
+        (later-of (Character skip tt) (character skip tt) Rest text)
+
+    onward : Character skip tt (λ _. AfterLetters least most (suc count) K) text
+        → (more : ℕ) × (least ≤ count + suc more × AtMost most (count + suc more)) × Letters skip (suc more) tt (λ _. K) text
+    onward it =
+        let (more, m) = one.0 it in
+        let (so_far, rest, (fits, k), f) = character skip tt (Rest more) text m in
+        (more, (fits-more least most count more).1 fits, f (λ so_far. Letters skip more so_far (λ _. K)) k)
+
+    back : (more : ℕ) × (least ≤ count + suc more × AtMost most (count + suc more)) × Letters skip (suc more) tt (λ _. K) text
+        → Character skip tt (λ _. AfterLetters least most (suc count) K) text
+    back (more, fits, it) =
+        let (so_far, rest, k, f) = character skip tt (λ so_far. Letters skip more so_far (λ _. K)) text it in
+        one.1 (more, f (Rest more) ((fits-more least most count more).0 fits, k))
+
+pub part-of-number : (at : ℕ) (word : List ℕ) → all_of_number word ≡ true → all_of_number (take at word) ≡ true
+part-of-number zero word _ = refl
+part-of-number (suc at) [] _ = refl
+part-of-number (suc at) (c ∷ word) is =
+    let later = part-of-number at word (grind_qf only is) in grind_qf only (is, later)
+
+pub last-of-number : (there : List ℕ) (c : ℕ) → all_of_number (there ++ [ c ]) ≡ true → of_number c ≡ true
+last-of-number [] c is = grind_qf only is
+last-of-number (a ∷ there) c is = last-of-number there c (grind_qf only is)
+
+mod _ (nodes : List Node) where
+  pub word-means : (stack : List Open) (word : Word) (i c : ℕ) (rest : List ℕ) → 0 < i → i < word_length word
+      → Goes nodes (step_word stack word i c) rest ↔ Begins (drop i (letters_of word)) (Held nodes (reverse stack)) (c ∷ rest)
+  word-means stack word i c rest begun short =
+      rw (word-goes-on word i begun short) (go (eqb c (letter word i)) refl (leb (word_length word - 1) i) refl)
+    where
+      K : Lang
+      K = Held nodes (reverse stack)
+
+      go : (right : Bool) → right ≡ eqb c (letter word i) → (over : Bool) → over ≡ leb (word_length word - 1) i
+          → Goes nodes (cond right (cond over (some (ended stack)) (some (at stack (Place.Word word (i + 1))))) none) rest
+            ↔ ((c ≡ letter word i) × Begins (drop (i + 1) (letters_of word)) K rest)
+      go false right _ _ = (λ never. absurd never, λ it. absurd (grind_qf only (it.0, right)))
+      go true right true over_is =
+          let same : c ≡ letter word i = grind_qf only right in
+          let reached : word_length word - 1 ≤ i = grind_qf only over_is in
+          let last : i + 1 ≡ word_length word = omega only (short, reached, begun) in
+          let one = ended-means nodes stack rest in
+          rw (word-over word i last) (λ it. (same, one.0 it), λ it. one.1 (it.1))
+      go true right false _ = let same : c ≡ letter word i = grind_qf only right in (λ it. (same, it), λ it. it.1)
+
+  in-text : (stack : List Open) (least : ℕ) (most : Option ℕ) (count : ℕ) (read : Option Read) (rest : List ℕ)
+      → Goes nodes (in_text stack least most count read) rest
+        ↔ Rattle.grammar.crate.proofs.Characters.Goes skip read tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest
+  in-text stack least most count none rest = (λ it. it, λ it. it)
+  in-text stack least most count (some read) rest = (λ it. it, λ it. it)
+
+  pub text-means : (stack : List Open) (least : ℕ) (most : Option ℕ) (count : ℕ) (char : Char) (c : ℕ) (rest : List ℕ)
+      → FineChar char × AtMost most count
+      → Goes nodes (step_text stack least most count char c) rest
+        ↔ Inside skip char tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) (c ∷ rest)
+  text-means stack least most count Char.Between c rest fine = go (eqb c 34) refl (leb least count) refl (below most count) refl
+    where
+      K : Lang
+      K = Held nodes (reverse stack)
+
+      no-quote : c ≡ 34 → (F : Unit {0} → Lang) → Character skip tt F (c ∷ rest) → ⊥
+      no-quote is F it = subst (λ c. Character skip tt F (c ∷ rest)) is it
+
+      too-many : (most : Option ℕ) (more : ℕ) → false ≡ below most count → AtMost most (count + suc more) → ⊥
+      too-many none more never _ = grind_qf only never
+      too-many (some most) more over fits = let reached : most ≤ count = grind_qf only over in omega only (reached, fits)
+
+      go : (quoted : Bool) → quoted ≡ eqb c 34 → (enough : Bool) → enough ≡ leb least count → (may : Bool) → may ≡ below most count
+          → Goes nodes (cond quoted (cond enough (some (ended stack)) none)
+              (cond may (in_text stack least most (next_count least most count) (step_char Char.Between c)) none)) rest
+            ↔ AfterLetters least most count K (c ∷ rest)
+      go true quoted enough enough_is _ _ =
+          let quote : c ≡ 34 = grind_qf only quoted in (
+            λ it. (0, first enough enough_is it, (quote, held enough it)),
+            λ (more, fits, it). closing more fits it enough enough_is
+          )
+        where
+          same : count + 0 ≡ count
+          same = omega
+
+          first : (enough : Bool) → enough ≡ leb least count → Goes nodes (cond enough (some (ended stack)) none) rest
+              → least ≤ count + 0 × AtMost most (count + 0)
+          first false _ never = absurd never
+          first true is _ = rw (same) (grind_qf only is, fine.1)
+
+          held : (enough : Bool) → Goes nodes (cond enough (some (ended stack)) none) rest → K rest
+          held false never = absurd never
+          held true it = (ended-means nodes stack rest).0 it
+
+          closing : (more : ℕ) → least ≤ count + more × AtMost most (count + more) → Letters skip more tt (λ _. K) (c ∷ rest)
+              → (enough : Bool) → enough ≡ leb least count → Goes nodes (cond enough (some (ended stack)) none) rest
+          closing zero fits it true _ = (ended-means nodes stack rest).1 (it.1)
+          closing zero fits it false is =
+              let reached : least ≤ count = omega only (fits.0) in absurd (grind_qf only (is, reached))
+          closing (suc more) _ it _ _ = absurd (no-quote (grind_qf only quoted) (λ so_far. Letters skip more so_far (λ _. K)) it)
+      go false quoted _ _ true may =
+          let one = in-text stack least most (next_count least most count) (step_char Char.Between c) rest in
+          let two = reads skip Char.Between c tt (λ _. AfterLetters least most (next_count least most count) K) rest tt in
+          let three = swapped-of (Character skip tt) (character skip tt)
+              (λ _ text. letters-counted least most count K text (sym may)) (c ∷ rest) in
+          let four = one-letter least most count K (c ∷ rest) in
+          also (also (also one two) three) (also four (λ (more, fits, it). (suc more, fits, it), λ (more, fits, it). some-more more fits it))
+        where
+          some-more : (more : ℕ) → least ≤ count + more × AtMost most (count + more) → Letters skip more tt (λ _. K) (c ∷ rest)
+              → (more : ℕ) × (least ≤ count + suc more × AtMost most (count + suc more)) × Letters skip (suc more) tt (λ _. K) (c ∷ rest)
+          some-more zero _ (quote, _) = absurd (grind_qf only (quote, quoted))
+          some-more (suc more) fits it = (more, fits, it)
+      go false quoted _ _ false may = (λ never. absurd never, λ (more, fits, it). none-more more fits it)
+        where
+          none-more : (more : ℕ) → least ≤ count + more × AtMost most (count + more) → Letters skip more tt (λ _. K) (c ∷ rest) → ⊥
+          none-more zero _ (quote, _) = grind_qf only (quote, quoted)
+          none-more (suc more) (_, fits) _ = too-many most more may fits
+  text-means stack least most count (Char.Raw left low high) c rest fine =
+      also (in-text stack least most count (step_char (Char.Raw left low high) c) rest)
+        (reads skip (Char.Raw left low high) c tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest (fine.0))
+  text-means stack least most count Char.Escape c rest fine =
+      also (in-text stack least most count (step_char Char.Escape c) rest)
+        (reads skip Char.Escape c tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest (fine.0))
+  text-means stack least most count (Char.Hex left value) c rest fine =
+      also (in-text stack least most count (step_char (Char.Hex left value) c) rest)
+        (reads skip (Char.Hex left value) c tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest (fine.0))
+  text-means stack least most count (Char.Pair high) c rest fine =
+      also (in-text stack least most count (step_char (Char.Pair high) c) rest)
+        (reads skip (Char.Pair high) c tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest (fine.0))
+  text-means stack least most count (Char.PairEscape high) c rest fine =
+      also (in-text stack least most count (step_char (Char.PairEscape high) c) rest)
+        (reads skip (Char.PairEscape high) c tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest (fine.0))
+  text-means stack least most count (Char.PairHex high left value) c rest fine =
+      also (in-text stack least most count (step_char (Char.PairHex high left value) c) rest)
+        (reads skip (Char.PairHex high left value) c tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest (fine.0))
+
+  -- ## One of a list of texts
+
+  pub text-of-means : (stack : List Open) (which : ℕ) (words : List (List ℕ)) (like i c : ℕ) (rest : List ℕ)
+      → (look nodes which).text ≡ Texts.These words → Apart words → (word : List ℕ) → get_elem? words like ≡ some word → i < length word
+      → Goes nodes (step_text_of stack which words like i c) rest
+        ↔ Rests words (take i word) (Held nodes (reverse stack)) (c ∷ rest)
+  text-of-means stack which words like i c rest is apart word there short =
+      rw (there) (go (find_word word i c words) refl)
+    where
+      There' : List ℕ → Type 0
+      There' typed = (i : ℕ) × (get_elem? words i ≡ some typed)
+
+      K : Lang
+      K = Held nodes (reverse stack)
+
+      fits : i ≤ length word
+      fits = omega only short
+
+      in-it : (next : ℕ) (other : List ℕ) → get_elem? words next ≡ some other → i + 1 ≤ length other
+          → Goes nodes (in_text_of stack which i next (get_elem? words next)) rest ↔ Rests words (take (i + 1) other) K rest
+      in-it next other there' long = rw (there') (over (leb (length other) (i + 1)) refl)
+        where
+          over : (it : Bool) → it ≡ leb (length other) (i + 1)
+              → Goes nodes (some (cond it (ended stack) (at stack (Place.TextOf which next (i + 1))))) rest
+                ↔ Rests words (take (i + 1) other) K rest
+          over true whole =
+              let last : i + 1 ≡ length other = omega only (whole-is whole, long) in
+              let same : take (i + 1) other ≡ other = rw (last) (take-all other) in
+              also (ended-means nodes stack rest) (turned
+                (subst (λ typed. Rests words typed K rest ↔ K rest) (sym same) (whole-word words apart next other there' K rest)))
+            where
+              whole-is : true ≡ leb (length other) (i + 1) → length other ≤ i + 1
+              whole-is is = grind_qf only is
+          over false _ = rw (is, there') (λ it. it, λ it. it)
+
+      go : (next : Option ℕ) → find_word word i c words ≡ next
+          → Goes nodes (elim next [ none ↦ none | some like ↦ in_text_of stack which i like (get_elem? words like) ]) rest
+            ↔ Rests words (take i word) K (c ∷ rest)
+      go none nowhere = (
+        λ never. absurd never,
+        λ it. elim ((rests-byte words (take i word) K c rest).0 it) [
+          | inl (there', _) ↦ absurd (not-whole words apart like word there i short there')
+          | inr it ↦ absurd (no-word words word i c fits nowhere K rest it)
+        ]
+      )
+      go (some next) here =
+          let (other, is, same, long) = found-word words word i c next fits here in
+          let never : (There' (take i word) × K (c ∷ rest)) → ⊥ = λ (there', _). not-whole words apart like word there i short there' in
+          let one = without never (rests-byte words (take i word) K c rest) in
+          let two = in-it next other is long in
+          also two (turned (subst (λ typed. Rests words (take i word) K (c ∷ rest) ↔ Rests words typed K rest) (sym same) one))
+
+
+  -- ## Numbers
+
+  after-first : (outer : List Open) (c : ℕ) (rest : List ℕ) → After nodes outer (c ∷ rest) → c ≡ 44 ⊎ c ≡ 125 ⊎ c ≡ 93
+  after-first [] c rest never = absurd never
+  after-first (Open.Object which used ∷ outer) c rest it = go (look nodes which).object it
+    where
+      go : (object : Option Object)
+          → InObject object (λ object. More nodes (11 - length outer) object (Held nodes outer) used) (c ∷ rest) → c ≡ 44 ⊎ c ≡ 125 ⊎ c ≡ 93
+      go none never = absurd never
+      go (some object) (zero, (_, (is, _))) = inr (inl is)
+      go (some object) (suc _, (is, _)) = inl is
+  after-first (Open.List which count ∷ outer) c rest it = go (look nodes which).list it
+    where
+      go : (list : Option Items)
+          → InList list (λ list. MoreValues nodes (11 - length outer) list count (Held nodes outer)) (c ∷ rest) → c ≡ 44 ⊎ c ≡ 125 ⊎ c ≡ 93
+      go none never = absurd never
+      go (some list) (zero, (_, (is, _))) = inr (inr is)
+      go (some list) (suc _, (_, (is, _))) = inl is
+
+  -- No byte of a number can come right after it.
+  pub not-of-number : (outer : List Open) (c : ℕ) (rest : List ℕ) → AfterNumber (Held nodes outer) (c ∷ rest) → of_number c ≡ false
+  not-of-number outer c rest (inr (space, _, _)) = grind_qf only space
+  not-of-number [] c rest (inl never) = absurd never
+  not-of-number (it ∷ outer) c rest (inl (inr (space, _))) = grind_qf only space
+  not-of-number (it ∷ outer) c rest (inl (inl next)) = go (after-first (it ∷ outer) c rest next)
+    where
+      go : c ≡ 44 ⊎ c ≡ 125 ⊎ c ≡ 93 → of_number c ≡ false
+      go is = grind_qf only is
+
+  pub number-means : (good : GoodNodes nodes) (stack : List Open) (fractions : Bool) (stage : Stage) (c : ℕ) (rest : List ℕ)
+      → Goes nodes (step_number nodes stack fractions stage c) rest
+        ↔ AtStage fractions stage (AfterNumber (Held nodes (reverse stack))) (c ∷ rest)
+  number-means good stack fractions stage c rest = go fractions stage
+    where
+      N : Lang
+      N = AfterNumber (Held nodes (reverse stack))
+
+      one : Goes nodes (after_number nodes stack c) rest ↔ N (c ∷ rest)
+      one = after-number-means nodes good stack c rest
+
+      over : N (c ∷ rest) → of_number c ≡ false
+      over it = not-of-number (reverse stack) c rest it
+
+      go : (fractions : Bool) (stage : Stage)
+          → Goes nodes (step_number nodes stack fractions stage c) rest ↔ AtStage fractions stage N (c ∷ rest)
+      go true Stage.Start = grind_qf
+      go true Stage.Minus = grind_qf
+      go true Stage.Zero = grind_qf (one, over)
+      go true Stage.Whole = grind_qf (one, over)
+      go true Stage.Dot = grind_qf
+      go true Stage.Fraction = grind_qf (one, over)
+      go true Stage.E = grind_qf
+      go true Stage.Sign = grind_qf
+      go true Stage.Exponent = grind_qf (one, over)
+      go false Stage.Start = grind_qf
+      go false Stage.Minus = grind_qf
+      go false Stage.Zero = grind_qf (one, over)
+      go false Stage.Whole = grind_qf (one, over)
+      go false Stage.Dot = grind_qf
+      go false Stage.Fraction = grind_qf (one, over)
+      go false Stage.E = grind_qf
+      go false Stage.Sign = grind_qf
+      go false Stage.Exponent = grind_qf (one, over)
+
+  pub number-of-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (words : List (List ℕ)) (like i c : ℕ) (rest : List ℕ)
+      → (look nodes which).number ≡ Numbers.These words
+      → ((i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → all_of_number word ≡ true)
+      → (word : List ℕ) → get_elem? words like ≡ some word → i ≤ length word
+      → Goes nodes (step_number_of nodes stack which words like i c) rest
+        ↔ Rests words (take i word) (AfterNumber (Held nodes (reverse stack))) (c ∷ rest)
+  number-of-means good stack which words like i c rest is all_good word there fits =
+      rw (there) (go (find_word word i c words) refl)
+    where
+      N : Lang
+      N = AfterNumber (Held nodes (reverse stack))
+
+      There' : Type 0
+      There' = (j : ℕ) × (get_elem? words j ≡ some (take i word))
+
+      split : Rests words (take i word) N (c ∷ rest) ↔ ((There' × N (c ∷ rest)) ⊎ Rests words (take i word ++ [ c ]) N rest)
+      split = rests-byte words (take i word) N c rest
+
+      go : (next : Option ℕ) → find_word word i c words ≡ next
+          → Goes nodes (found_number nodes stack which i (has_word word i words) next c) rest ↔ Rests words (take i word) N (c ∷ rest)
+      go (some next) here =
+          let (other, is', same, long) = found-word words word i c next fits here in
+          let digit = last-of-number (take i word) c (subst (λ it. all_of_number it ≡ true) same
+              (part-of-number (i + 1) other (all_good next other is'))) in
+          let never : (There' × N (c ∷ rest)) → ⊥ = λ (_, n). grind_qf only (digit, not-of-number (reverse stack) c rest n) in
+          let one = without never split in
+          rw (is, is', same) (turned one)
+      go none nowhere = whole (has_word word i words) refl
+        where
+          no-more : Rests words (take i word ++ [ c ]) N rest → ⊥
+          no-more it = no-word words word i c fits nowhere N rest it
+
+          one : Goes nodes (after_number nodes stack c) rest ↔ N (c ∷ rest)
+          one = after-number-means nodes good stack c rest
+
+          whole : (it : Bool) → it ≡ has_word word i words
+              → Goes nodes (cond it (after_number nodes stack c) none) rest ↔ Rests words (take i word) N (c ∷ rest)
+          whole true yes_it = (
+            λ g. split.1 (inl ((has-word words word i fits).0 (sym yes_it), one.0 g)),
+            λ it. elim (split.0 it) [ inl (_, n) ↦ one.1 n | inr more ↦ absurd (no-more more) ]
+          )
+          whole false not_it = (
+            λ never. absurd never,
+            λ it. elim (split.0 it) [
+              | inl (there', _) ↦ absurd (grind_qf only (not_it, (has-word words word i fits).1 there'))
+              | inr more ↦ absurd (no-more more)
+            ]
+          )

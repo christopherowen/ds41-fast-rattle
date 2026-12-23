@@ -1,0 +1,164 @@
+-- Going on in one of a list of words.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.crate.proofs.Search use found, nowhere
+from Rattle.grammar.crate.proofs.States use Rests, RestsLike
+from Rattle.grammar.specs use Apart, Begins, Lang, find_word, first_of, goes_on, has_word, is_some, same_bytes
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-append, length-take, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub goes-on-is : (there : List ℕ) (byte : ℕ) (word : List ℕ) → goes_on there byte word ≡ true
+    → (more : List ℕ) × (word ≡ there ++ (byte ∷ more))
+goes-on-is _ _ [] never = absurd (grind_qf only never)
+goes-on-is [] byte (c ∷ word) is = let same : c ≡ byte = grind_qf only is in (word, ap (λ c. c ∷ word) same)
+goes-on-is (a ∷ there) byte (c ∷ word) is =
+    let first : c ≡ a = grind_qf only is in
+    let later : goes_on there byte word ≡ true = grind_qf only is in
+    let (more, same) = goes-on-is there byte word later in
+    (more, ap (λ c. c ∷ word) first ∙ ap (λ word. a ∷ word) same)
+
+pub is-goes-on : (there : List ℕ) (byte : ℕ) (more : List ℕ) → goes_on there byte (there ++ (byte ∷ more)) ≡ true
+is-goes-on [] byte more = grind_qf
+is-goes-on (a ∷ there) byte more = let later = is-goes-on there byte more in grind_qf only later
+
+pub same-bytes-is : (there word : List ℕ) → same_bytes there word ≡ true → word ≡ there
+same-bytes-is [] [] _ = refl
+same-bytes-is [] (_ ∷ _) never = absurd (grind_qf only never)
+same-bytes-is (_ ∷ _) [] never = absurd (grind_qf only never)
+same-bytes-is (a ∷ there) (c ∷ word) is =
+    let first : c ≡ a = grind_qf only is in
+    let later : same_bytes there word ≡ true = grind_qf only is in
+    ap (λ c. c ∷ word) first ∙ ap (λ word. a ∷ word) (same-bytes-is there word later)
+
+pub is-same-bytes : (word : List ℕ) → same_bytes word word ≡ true
+is-same-bytes [] = refl
+is-same-bytes (a ∷ word) = let later = is-same-bytes word in grind_qf only later
+
+pub take-front : (front more : List ℕ) → take (length front) (front ++ more) ≡ front
+take-front [] more = refl
+take-front (a ∷ front) more = ap (λ rest. a ∷ rest) (take-front front more)
+
+pub take-all : (word : List ℕ) → take (length word) word ≡ word
+take-all [] = refl
+take-all (a ∷ word) = ap (λ rest. a ∷ rest) (take-all word)
+
+pub take-length : (at : ℕ) (word : List ℕ) → at ≤ length word → length (take at word) ≡ at
+take-length at word fits = omega only (length-take at word, fits)
+
+-- One byte more.
+pub take-more : (there : List ℕ) (at byte : ℕ) (more word : List ℕ) → length there ≡ at → word ≡ there ++ (byte ∷ more)
+    → take (at + 1) word ≡ there ++ [ byte ]
+take-more there at byte more word long is =
+    let size : length (there ++ [ byte ]) ≡ at + 1 = omega only (length-append there [ byte ], long) in
+    let split : word ≡ (there ++ [ byte ]) ++ more = is ∙ sym (append_assoc there [ byte ] more) in
+    ap (λ n. take n word) (sym size) ∙ ap (take (length (there ++ [ byte ]))) split ∙ take-front (there ++ [ byte ]) more
+
+pub is-some : (it : Option ℕ) → is_some it ≡ true → (i : ℕ) × (it ≡ some i)
+is-some none never = absurd (grind_qf only never)
+is-some (some i) _ = (i, refl)
+
+pub is-none : (it : Option ℕ) → is_some it ≡ false → it ≡ none
+is-none none _ = refl
+is-none (some _) never = absurd (grind_qf only never)
+
+mod _ (words : List (List ℕ)) where
+  pub found-word : (like : List ℕ) (at c i : ℕ) → at ≤ length like → find_word like at c words ≡ some i
+      → (word : List ℕ) × (get_elem? words i ≡ some word) × (take (at + 1) word ≡ take at like ++ [ c ]) × (at + 1 ≤ length word)
+  found-word like at c i fits is =
+      let search : first_of (λ _. goes_on (take at like) c) 0 words ≡ some i = grind_qf only (is, fits) in
+      let (word, there, good) = found (λ _. goes_on (take at like) c) words search in
+      let (more, same) = goes-on-is (take at like) c word good in
+      let long = take-length at like fits in
+      (word, there, take-more (take at like) at c more word long same,
+        omega only (ap length same, length-append (take at like) (c ∷ more), long))
+
+  pub no-word : (like : List ℕ) (at c : ℕ) → at ≤ length like → find_word like at c words ≡ none → (K : Lang) (rest : List ℕ)
+      → Rests words (take at like ++ [ c ]) K rest → ⊥
+  no-word like at c fits is K rest (i, word, more, there, same, _) =
+      let search : first_of (λ _. goes_on (take at like) c) 0 words ≡ none = grind_qf only (is, fits) in
+      let never = nowhere (λ _. goes_on (take at like) c) words search i word there in
+      let split : word ≡ take at like ++ (c ∷ more) = same ∙ append_assoc (take at like) [ c ] more in
+      let always = subst (λ word. goes_on (take at like) c word ≡ true) (sym split) (is-goes-on (take at like) c more) in
+      grind_qf only (never, always)
+
+  -- One of the words is what is there.
+  abbrev pub There : List ℕ → Type 0
+  There there = (i : ℕ) × (get_elem? words i ≡ some there)
+
+  pub has-word : (like : List ℕ) (at : ℕ) → at ≤ length like → has_word like at words ≡ true ↔ There (take at like)
+  has-word like at fits = (onward, back)
+    where
+      search : has_word like at words ≡ is_some (first_of (λ _. same_bytes (take at like)) 0 words)
+      search = grind_qf only fits
+
+      onward : has_word like at words ≡ true → There (take at like)
+      onward is =
+          let (i, here) = is-some (first_of (λ _. same_bytes (take at like)) 0 words) (sym search ∙ is) in
+          let (word, there, good) = found (λ _. same_bytes (take at like)) words here in
+          (i, there ∙ ap some (same-bytes-is (take at like) word good))
+
+      back : There (take at like) → has_word like at words ≡ true
+      back (i, there) = go (is_some (first_of (λ _. same_bytes (take at like)) 0 words)) refl
+        where
+          go : (it : Bool) → it ≡ is_some (first_of (λ _. same_bytes (take at like)) 0 words) → has_word like at words ≡ true
+          go true is = search ∙ sym is
+          go false is =
+              let never = nowhere (λ _. same_bytes (take at like)) words
+                  (is-none (first_of (λ _. same_bytes (take at like)) 0 words) (sym is)) i (take at like) there in
+              absurd (grind_qf only (never, is-same-bytes (take at like)))
+
+  -- What may come: the word is over, or it goes on with this byte.
+  pub rests-byte : (there : List ℕ) (K : Lang) (c : ℕ) (rest : List ℕ)
+      → Rests words there K (c ∷ rest) ↔ ((There there × K (c ∷ rest)) ⊎ Rests words (there ++ [ c ]) K rest)
+  rests-byte there K c rest = (onward, back)
+    where
+      onward : Rests words there K (c ∷ rest) → (There there × K (c ∷ rest)) ⊎ Rests words (there ++ [ c ]) K rest
+      onward (i, word, [], is, same, it) = inl ((i, is ∙ ap some (same ∙ append-nil there)), it)
+      onward (i, word, b ∷ more, is, same, (byte, it)) =
+          inr (i, word, more, is, same ∙ ap (λ b. there ++ (b ∷ more)) (sym byte) ∙ sym (append_assoc there [ c ] more), it)
+
+      back : (There there × K (c ∷ rest)) ⊎ Rests words (there ++ [ c ]) K rest → Rests words there K (c ∷ rest)
+      back (inl ((i, is), it)) = (i, there, [], is, sym (append-nil there), it)
+      back (inr (i, word, more, is, same, it)) = (i, word, c ∷ more, is, same ∙ append_assoc there [ c ] more, (refl, it))
+
+  pub rests-end : (there : List ℕ) (K : Lang) → Rests words there K [] ↔ (There there × K [])
+  rests-end there K = (onward, λ ((i, is), it). (i, there, [], is, sym (append-nil there), it))
+    where
+      onward : Rests words there K [] → There there × K []
+      onward (i, word, [], is, same, it) = ((i, is ∙ ap some (same ∙ append-nil there)), it)
+      onward (_, _, _ ∷ _, _, _, never) = absurd never
+
+  -- If no word begins another one, a whole word is over.
+  pub whole-word : Apart words → (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → (K : Lang) (rest : List ℕ)
+      → Rests words word K rest ↔ K rest
+  whole-word apart i word is K rest = (
+    λ (j, other, more, there, same, it).
+      let over = apart i j word more is (there ∙ ap some same) in subst (λ more. Begins more K rest) over it,
+    λ it. (i, word, [], is, sym (append-nil word), it)
+  )
+
+  -- A part of a word isn't one.
+  pub not-whole : Apart words → (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → (at : ℕ) → at < length word
+      → There (take at word) → ⊥
+  not-whole apart i word is at short (j, there) =
+      let (more, same) = split at word in
+      let over = apart j i (take at word) more there (is ∙ ap some same) in
+      omega only (ap length same, length-append (take at word) more, ap length over, length-take at word, short)
+    where
+      split : (at : ℕ) (word : List ℕ) → (more : List ℕ) × (word ≡ take at word ++ more)
+      split zero word = (word, refl)
+      split (suc at) [] = ([], refl)
+      split (suc at) (a ∷ word) = let (more, same) = split at word in (more, ap (λ rest. a ∷ rest) same)
+
+  -- The first byte of one of the words.
+  pub first-byte : (K : Lang) (text : List ℕ)
+      → ((i : ℕ) × (word : List ℕ) × (get_elem? words i ≡ some word) × Begins word K text) ↔ Rests words [] K text
+  first-byte K text = (
+    λ (i, word, is, it). (i, word, word, is, refl, it),
+    λ (i, word, more, is, same, it). (i, word, is, subst (λ word. Begins word K text) (sym same) it)
+  )
