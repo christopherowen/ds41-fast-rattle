@@ -108,7 +108,8 @@ After a pass, for each slot:
 ## The same with one request
 
 While the engine holds only one request, `alone` takes the place of `plan` and `cut`. For each slot the loop also
-holds an `alone::Alone` and a `misses::Miss`, both new with each request.
+holds an `alone::Alone`, a `misses::Miss`, an `earns::Earned`, a `routes::Routes` and a `guess::Guess`, all new with
+each request.
 
 Before a pass:
 
@@ -118,10 +119,12 @@ Before a pass:
    `request.text().propose(depth)` and `alone.copy(copy.count, copy.matched, depth, extra)` says how much of it is
    taken. With other sampling `request.source(depth, most)` decides. If there is a copy, the drafter doesn't run, and
    nothing more is chosen.
+   If there is none and the request is greedy, `guess.drafts(text, depth)` may have at least four tokens. They count as
+   a copy.
 3. For a sampled request without a grammar, `miss.raise(at, guesses, drawn)` changes how likely the drafter's tokens
    are. `drawn` says that these chances are those of the draw. After that `miss.forget()`.
 4. `keep(sure, first, temperature)` says how many of the drafts stay. `sure` are the drafter's confidences, read with
-   `chances::read`, and `first` the raised chances of its own tokens. Then comes the tree.
+   `chances::read`, and `first` the raised chances of its own tokens. Then comes the tree, see below.
 5. Without a tree, and also with two requests after `cut`, `go_on(request.text(), drafts, most, rows)` lets up to four
    tokens of the text follow the drafter's. Here `most` isn't more than `keep` left, and `rows` is what the pass has
    left. With two slots a pass has 12 rows in all.
@@ -135,6 +138,30 @@ After a pass that gave the request a token:
    goes on, and in passes with several slots too. If a branch was taken or there is a grammar, `miss.forget()`.
 8. `request.learn` as above, without chances. `checked` are the drafter's tokens, and the time of those that followed
    goes into `more`: 1750 for each, and 1200 for each row of a branch.
+9. `earned.passed(tokens, time, hoped)` if the pass was a plan of `tree` or `branch`, or the drafts that these kept,
+   and the request goes on. `time` is that of the plan and not a measured one, and `hoped` the plan's `tokens` at a
+   temperature above 0.
+10. At a temperature above 0, `routes.learn(token, experts)` for each row that stays, in the order of the text: the
+    last token's, those of the drafts that were right, and those of the branch if it won. `token` is what the row
+    read, and `experts` the 24 of the answer `Experts`, without those that are 65535.
+11. `guess.learn(text, from)` with the text's new tokens, for a greedy request. The first call has the whole prompt.
+
+The tree of a greedy request is `tree::greedy(token, sure, seen, other, free, hurdle, extra, alone, tested)`, with the
+lists of `Drafts`. `hurdle` is `earned.worth()`, `tested` is `alone.tested()`, and `free` says that there is a slot
+without a request. The plan's branch has `other[4 * before]` as its token.
+
+The tree of any other request takes these steps. They have the same `hurdle` and `extra`:
+
+1. `drafted = Drafted::new(last, guesses, keep, routes)`, with the raised chances and what `keep` left.
+2. `best = drafted.best(routes, free, hurdle, extra)`.
+3. `drafted.ask(routes, hurdle, extra, ready, best)` says whether it is worth to know what follows a second token.
+   `ready` is the length of the list `after`. If the answer is `(0, more)` with `more <= ready`, the tokens are there.
+   Else the order `Follow` gets them.
+4. `best = drafted.followed(routes, before, tokens, seen, hurdle, extra, asked, best)`.
+5. `best = drafted.or_eight(extra, tested, best)`.
+
+`serve` then gets the plan as a `Try` with `depth = before`, and leaves the branch out if there is no slot or no page
+for it.
 
 ## What the planners read
 
