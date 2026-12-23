@@ -48,7 +48,7 @@ fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Res
     let (count, program) = (pass.rows(), &kernels.core.small);
     program.embed_tokens(
         stream,
-        &*kernels.two([HIDDEN / 256, 4 * count], [256, 1], |shape| program.prepare_embed_tokens(shape))?,
+        &*kernels.two([4 * HIDDEN / 256, count], [256, 1], |shape| program.prepare_embed_tokens(shape))?,
         &*pass.read(stream, Part::Tokens)?,
         &*stream.nothing()?,
         &*stream.read(&weights.embed, ..)?,
