@@ -10,7 +10,7 @@
 ghost {
     from Rattle.step.specs use
         Begins, Does, Goes_on, Is_own, Legal_piece, Lets_others, Makes_all, Rest, Runs_all, Runs_layers, asked, choice, held_after,
-        is_others, learned, left, left_before, makers_of, patience
+        is_others, learned, left, left_before, makers_of, patience, slots_in
 };
 ghost { from Rattle.step.types use Choice, Kind, Next };
 ghost { from Rattle.accept.specs use Model, run };
@@ -18,7 +18,7 @@ ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
-    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, enough, held_by,
+    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, held_by,
         job_of, nothing, nothing_wanted, part_of, text_of
 };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
@@ -61,6 +61,7 @@ pub struct Piece {
     pub chunk: Chunk,
     pub from: u32,
     pub to: u32,
+    ghost inside: { (from < to) × (to ≤ 20) },
 }
 
 /// What a pass is for: the requests that make tokens, the end of a chunk from this layer on, or a turn of all.
@@ -130,7 +131,9 @@ impl Stepper {
     #[total]
     pub fn new(count: u32, capacity: u32, config: Config) -> Stepper
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (slot : _) → job_of slot result.inner.engine ≡ None }
+        ensures size { result.inner.engine.memory.count ≡ count }
         ensures start {
             (result.inner.begun ≡ None) × (result.owed ≡ false) × (result.started ≡ None)
                 × (result.waits ≡ record { holds = []; turns = []; short_turns = 0 }) × (result.pacer ≡ record { config = config; costs = at_first; held = 0 })
@@ -200,6 +203,8 @@ impl Stepper {
             → Right model rows before self.old.inner.engine → Made got.copies before after → Right model rows after self.new.inner.engine
         }
         ensures waits { (got : _) → result ≡ Some got → Begins got.slot None self.old.waits self.new.waits }
+        ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new.inner.engine ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
+        ensures size { self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
     {
@@ -279,6 +284,10 @@ impl Stepper {
             → Made got.copies before after → Right model rows after self.new.inner.engine
         }
         ensures waits { (got : _) → result ≡ Some got → Begins got.slot None self.old.waits self.new.waits }
+        ensures there {
+            (got : _) (job : _) → result ≡ Some got → job_of slot self.old.inner.engine ≡ Some job → job_of got.slot self.new.inner.engine ≡ Some job
+        }
+        ensures size { self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
     {
@@ -329,6 +338,7 @@ impl Stepper {
             → Goes_on self result
         }
         ensures legal { Legal_piece self result }
+        ensures size { slots_in result ≡ self.inner.engine.memory.count }
         ensures patient {
             (run : _) → result ≡ Next.Pass run → is_others run.kind ≡ true → patience run.owed run.pacer < patience self.owed self.pacer
         }
@@ -470,7 +480,6 @@ impl Stepper {
     /// The GPU has run a piece, in so many microseconds.
     #[total]
     pub fn took(&mut self, piece: &Piece, us: u32)
-        requires inside { (piece.now.from ≤ piece.now.to) × (piece.now.to ≤ 20) }
         ensures {
             self.new ≡ record self.old {
                 pacer = record self.old.pacer { costs = with_piece piece.now.chunk piece.now.from (Some piece.now.to) us self.old.pacer.costs }
@@ -501,6 +510,10 @@ impl Running {
     #[total]
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.step.pass.parts }
+        ensures inside {
+            (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
+            → (part.slot < self.now.step.pass.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
+        }
         ensures apart { Apart self.now.step.pass.engine.memory.slots.pool.tables result.now }
     {
         self.step.parts()
@@ -515,9 +528,8 @@ impl Running {
 
     /// Ends the pass, as `Pass::take`. It took so many microseconds.
     #[total]
-    pub fn take(self, given: &[Vec<u32>], keep: bool, us: u32) -> (Stepper, Vec<Answer>)
+    pub fn take(self, given: &[Vec<Option<u32>>], keep: bool, us: u32) -> (Stepper, Vec<Answer>)
         requires all { length given.now ≡ length self.step.pass.parts }
-        requires some { enough self.step.pass.engine self.step.pass.parts given.now }
         ensures passed { Passed keep self.step.pass.parts given.now result.1 self.step.pass.engine result.0.inner.engine }
         ensures nearer {
             0 < length self.step.pass.parts → left result.0.inner result.0.layer < left_before self.step.pass.engine

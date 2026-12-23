@@ -24,7 +24,7 @@ from Rattle.serve.specs.Right use Right, Says
 from Rattle.serve.types use Engine, Job
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
-from native.List use get_or, get_or-set_same, length, length-set, length-take_of_le, set, take, take-take, take_of_length-le
+from native.List use get_elem?, get_or, get_or-set_same, length, length-set, length-take_of_le, set, take, take-take, take_of_length-le
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -625,6 +625,32 @@ impl-Engine-submit_text-returns-clause-right it other is model rows cells cells'
       {model = model} {rows = rows} {cells = cells} {cells' = cells'} right (subst (λ (it' : Admitted). Made it'.copies cells cells') (sym same) made) says)
 
 -- ## A request without any token yet
+
+below : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one → at < length all
+below [] _ none = absurd (not-none (sym none))
+below (_ ∷ _) zero _ = omega
+below (_ ∷ rest) (suc at) is = omega only (below rest at is)
+
+pub impl-Engine-submit_text-returns-clause-there : goal.impl-Engine-submit_text-returns-clause-there-goal
+impl-Engine-submit_text-returns-clause-there it other is =
+    let old = it.args.self.old in
+    let got = it.in-Some.field-0 in
+    let made : Option Job =
+      Some (record { id = it.args.id; prompt = it.args.prompt; end = it.end.result; stop = it.args.stop }) in
+    let is_jobs : it.borrow-deref_mut.new ≡ set old.jobs got.slot made =
+      sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ those. set those it.slot.result made) it.deref_mut.ensures.before
+        ∙ ap (λ i. set old.jobs i made) it.slot.is in
+    let inside : got.slot < length old.jobs =
+      omega only (below it.deref_mut.result.old it.slot.result it.element-value.is, it.slot.is, ap length it.deref_mut.ensures.before) in
+    let same : got ≡ other = same-some is in
+    rw it.end-self (ap (λ (one : Admitted). get_or it.borrow-deref_mut.new one.slot None) (sym same)
+      ∙ ap (λ those. get_or those got.slot None) is_jobs ∙ get_or-set_same old.jobs got.slot made None inside
+      ∙ ap (λ n. Some (record { id = it.args.id; prompt = it.args.prompt; end = n; stop = it.args.stop })) it.end.is)
+
+pub impl-Engine-submit_text-returns-clause-size : goal.impl-Engine-submit_text-returns-clause-size-goal
+impl-Engine-submit_text-returns-clause-size it =
+    let (_, reaches, _, _, granted) = it.admit.ensures.admitted it.in-Some.field-0 it.in-Some.is in
+    rw it.end-self (granted.same.0 ∙ (left reaches).count)
 
 pub impl-Engine-submit-returns-clause-right : goal.impl-Engine-submit-returns-clause-right-goal
 impl-Engine-submit-returns-clause-right it got is model rows before after right made =

@@ -59,9 +59,9 @@ self.begun = Some(Begun { slot, rows });
         if self.is_begun(slot) {
             return false;
         }
-
+        self.engine.cancel(slot, keep)
 =>
-
+        self.engine.cancel(slot, keep)
 ----
 pass: engine.plan(wants.as_slice()), begun: None };
         };
@@ -100,3 +100,13 @@ begun: None
         (Loop { engine, begun }, answers)
 =>
         (Loop { engine, begun: None }, answers)
+----
+        if self.is_begun(slot) {
+            return false;
+        }
+        self.engine.evict(slot)
+=>
+        if self.is_begun(slot) {
+            return true;
+        }
+        self.engine.evict(slot)

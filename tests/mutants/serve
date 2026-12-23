@@ -276,6 +276,50 @@ self.submit(job.id, prompt, job.end - job.prompt, job.stop, &[])
 =>
         None
 ----
+                self.fail(part.slot, &[]);
+=>
+
+----
+            if is_bad(given) {
+=>
+            if false {
+----
+tokens: Vec::new(), reason: Some(Reason::Fault) };
+=>
+tokens: Vec::new(), reason: None };
+----
+            self.fail(part.slot, step.tokens.as_slice());
+=>
+
+----
+            self.fail(part.slot, step.tokens.as_slice());
+=>
+            self.fail(part.slot, &[]);
+----
+tokens: step.tokens, reason: Some(Reason::Fault) };
+=>
+tokens: Vec::new(), reason: Some(Reason::Fault) };
+----
+        if let Some(Reason::Fault) = step.reason {
+=>
+        if false {
+----
+        self.cancel(slot, false);
+        append
+=>
+        self.cancel(slot, true);
+        append
+----
+        append(&mut self.texts[slot as usize], tokens);
+=>
+
+----
+        if let None = *first {
+            return true;
+        }
+=>
+
+----
         let count = prompt.len() as u32;
         self.submit_text(id, prompt, count, most, stop, choices)
 =>

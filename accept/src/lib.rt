@@ -4,10 +4,14 @@
 //! tokens. A model gives a token for each row, with the noise that belongs to its place, so the same tokens before it
 //! always give the same one. The tokens that a slot takes are then those that the model gives one at a time, and that
 //! is proved here. Grammars, and drafts that are accepted by chance, aren't here.
+//!
+//! A row whose numbers aren't any gives no token (`include/ds41_numeric_guard.hpp`). The text ends with an error where the
+//! walk needs one that isn't there. A row that it doesn't need may lack its token.
 
 #![targets("x86_64-linux")]
 
 ghost { from native.List use get_elem?, take };
+ghost { from std.Bool use false };
 
 use std::vec::Vec;
 
@@ -20,8 +24,8 @@ pub struct Branch {
     /// Its first token, in place of the draft there.
     pub token: u32,
     pub drafts: Vec<u32>,
-    /// What the model gives after `token`, and after each of its drafts.
-    pub given: Vec<u32>,
+    /// What the model gives after `token`, and after each of its drafts. Nothing where the row had numbers that aren't any.
+    pub given: Vec<Option<u32>>,
 }
 
 #[derive(Drop)]
@@ -36,6 +40,9 @@ pub struct Stop {
 pub enum Reason {
     End,
     Length,
+    /// The next token should come from a row that gave none. The slot mustn't be kept, since its rows may be bad too.
+    /// `numeric_guard::Fault::kNonFinite`.
+    Fault,
 }
 
 #[derive(Drop)]
@@ -48,10 +55,11 @@ pub struct Step {
     pub reason: Option<Reason>,
 }
 
-/// `given` has what the model gives before the first draft, and after each.
+/// `given` has what the model gives before the first draft, and after each, or nothing where the row had numbers that
+/// aren't any. The tokens before such a row are good.
 #[total]
-pub fn accept(drafts: &[u32], given: &[u32], branches: &[Branch], stop: &Stop) -> Step
-    requires some { (0 < length given.now) × (0 < stop.now.left) }
+pub fn accept(drafts: &[u32], given: &[Option<u32>], branches: &[Branch], stop: &Stop) -> Step
+    requires some { 0 < stop.now.left }
     ensures whole { specs.Whole drafts.now given.now branches.now stop.now result }
     ensures exact {
         (model : _) (history : _) → specs.Follows model history drafts.now given.now
@@ -61,42 +69,48 @@ pub fn accept(drafts: &[u32], given: &[u32], branches: &[Branch], stop: &Stop) -
     ensures rows { (last : _) → specs.Kept last drafts.now branches.now result }
 {
     let mut tokens = Vec::new();
-    walk(drafts, given, stop, &mut tokens);
+    let mut lacks = walk(drafts, given, stop, &mut tokens);
     let rows = tokens.len();
     let mut branch = None;
-    if let None = reason(tokens.as_slice(), stop) {
+    if let None = reason(lacks, tokens.as_slice(), stop) {
         // The last token isn't the draft there, or there is no draft.
         if let Some(other) = find(branches, rows - 1, tokens[rows - 1]) {
-            walk(other.drafts.as_slice(), other.given.as_slice(), stop, &mut tokens);
+            lacks = walk(other.drafts.as_slice(), other.given.as_slice(), stop, &mut tokens);
             branch = Some(other.slot);
         }
     }
-    Step { reason: reason(tokens.as_slice(), stop), tokens, rows, branch }
+    Step { reason: reason(lacks, tokens.as_slice(), stop), tokens, rows, branch }
 }
 
-/// Takes the model's tokens as long as they are the drafts, and the first one that isn't.
+/// Takes the model's tokens as long as they are the drafts, and the first one that isn't. True if one that it needs isn't
+/// there.
 #[total]
-fn walk(drafts: &[u32], given: &[u32], stop: &Stop, tokens: &mut Vec<u32>)
+fn walk(drafts: &[u32], given: &[Option<u32>], stop: &Stop, tokens: &mut Vec<u32>) -> bool
     requires some { length tokens.old < stop.now.left }
-    ensures {
+    ensures tokens {
         tokens.new ≡ tokens.old ++ specs.walked stop.now.end (stop.now.left - length tokens.old) drafts.now given.now
     }
+    ensures lacks { result ≡ specs.lacks stop.now.end (stop.now.left - length tokens.old) drafts.now given.now }
 {
     let (mut drafts, mut given) = (drafts, given);
-    while let [token, later @ ..] = given {
-        tokens.push(*token);
-        if tokens.len() >= stop.left || is_end(*token, stop) {
-            return;
+    while let [first, later @ ..] = given {
+        let Some(token) = *first else {
+            return true;
+        };
+        tokens.push(token);
+        if tokens.len() >= stop.left || is_end(token, stop) {
+            return false;
         }
         let [draft, others @ ..] = drafts else {
-            return;
+            return false;
         };
-        if *draft != *token {
-            return;
+        if *draft != token {
+            return false;
         }
         drafts = others;
         given = later;
     }
+    true
 }
 
 #[total]
@@ -110,11 +124,13 @@ fn is_end(token: u32, stop: &Stop) -> bool
 }
 
 #[total]
-fn reason(tokens: &[u32], stop: &Stop) -> Option<Reason>
-    requires some { 0 < length tokens.now }
-    ensures { result ≡ specs.reason stop.now tokens.now }
+fn reason(lacks: bool, tokens: &[u32], stop: &Stop) -> Option<Reason>
+    requires some { lacks ≡ false → 0 < length tokens.now }
+    ensures { result ≡ specs.why lacks stop.now tokens.now }
 {
-    if is_end(tokens[tokens.len() - 1], stop) {
+    if lacks {
+        Some(Reason::Fault)
+    } else if is_end(tokens[tokens.len() - 1], stop) {
         Some(Reason::End)
     } else if tokens.len() >= stop.left {
         Some(Reason::Length)

@@ -94,9 +94,9 @@ if held < job.prompt && !stays(engine, holds, slot) {
 =>
 if held < job.prompt {
 ----
-rows: if stays { 0 } else { chunk_of(slices, job.id) },
+rows: if stays { 0 } else { up_to(first, chunk_of(slices, job.id)) },
 =>
-rows: chunk_of(slices, job.id),
+rows: up_to(first, chunk_of(slices, job.id)),
 ----
     if engine.held(hold.slot) >= hold.kept {
 =>

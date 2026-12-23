@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "drive",
+    deps = [
+        "//accept",
+        "//admit",
+        "//begin",
+        "//cut",
+        "//forwards",
+        "//lead",
+        "//order",
+        "//orders",
+        "//resume",
+        "//serve",
+        "//share",
+        "//stage",
+        "//step",
+        "//turn",
+        "@rattle//library/std",
+    ],
+)

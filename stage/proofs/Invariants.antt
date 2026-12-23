@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.stage.crate.given as given
+use Rattle.stage.specs as specs
+from Prim.Native.Nat use ◌<◌
+from RattleGenerated.Prelude use Some, cond
+from native.List use length
+from std.Bool use false, ◌&&◌
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Stage-new {𝓁} : given.impl-Stage-new-given {𝓁, _}
+impl-Stage-new = record {
+  loop-left = λ now. now.mapped ++ specs.many now.left false ≡ specs.many now.slabs false;
+  loop-left-measure = λ now. now.left;
+  loop-left-2-measure = λ now. now.left;
+  loop-left-2 = λ now. now.slots ++ specs.many now.left specs.fresh ≡ specs.many 64 specs.fresh;
+}
+
+abbrev pub impl-Stage-run {𝓁} : given.impl-Stage-run-given {𝓁, _}
+impl-Stage-run = record {
+  loop-part = λ now.
+      specs.each (specs.part_one now.work.now.kind now.work.now.from now.work.now.to) now.part-iterator (Some now.this)
+      ≡ specs.each (specs.part_one now.work.now.kind now.work.now.from now.work.now.to) now.work.now.parts (Some now.args.self);
+}
+
+abbrev pub impl-Stage-map {𝓁} : given.impl-Stage-map-given {𝓁, _}
+impl-Stage-map = record {
+  loop-slab = λ now. specs.each specs.map_one now.slab-iterator (Some now.this) ≡ specs.each specs.map_one now.slabs.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-unmap {𝓁} : given.impl-Stage-unmap-given {𝓁, _}
+impl-Stage-unmap = record {
+  loop-slab = λ now. specs.each specs.unmap_one now.slab-iterator (Some now.this) ≡ specs.each specs.unmap_one now.slabs.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-have_memory {𝓁} : given.impl-Stage-have_memory-given {𝓁, _}
+impl-Stage-have_memory = record {
+  loop-page = λ now. specs.all_mapped now.self.now now.page-iterator ≡ specs.all_mapped now.self.now now.pages.now;
+}
+
+abbrev pub impl-Stage-copies_there {𝓁} : given.impl-Stage-copies_there-given {𝓁, _}
+impl-Stage-copies_there = record {
+  loop-copied = λ now. specs.copies_there now.self.now now.copied-iterator ≡ specs.copies_there now.self.now now.copies.now;
+}
+
+abbrev pub impl-Stage-cut {𝓁} : given.impl-Stage-cut-given {𝓁, _}
+impl-Stage-cut = record {
+  loop-one = λ now. specs.each specs.cut now.one-iterator (Some now.this) ≡ specs.each specs.cut now.cuts.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-reset {𝓁} : given.impl-Stage-reset-given {𝓁, _}
+impl-Stage-reset = record {
+  loop-slot = λ now. specs.each specs.reset now.slot-iterator (Some now.this) ≡ specs.each specs.reset now.slots.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-forget {𝓁} : given.impl-Stage-forget-given {𝓁, _}
+impl-Stage-forget = record {
+  loop-number = λ now. specs.each specs.forget now.number-iterator (Some now.this) ≡ specs.each specs.forget now.numbers.now (Some now.args.self);
+}
+
+abbrev pub impl-Stage-point {𝓁} : given.impl-Stage-point-given {𝓁, _}
+impl-Stage-point = record {
+  loop-point = λ now. specs.point_of now.number now.point-iterator ≡ specs.point_of now.number now.self.now.points;
+}
+
+abbrev pub impl-Stage-has_point {𝓁} : given.impl-Stage-has_point-given {𝓁, _}
+impl-Stage-has_point = record {
+  loop-point = λ now. specs.has_point now.number now.point-iterator ≡ specs.has_point now.number now.self.now.points;
+}
+
+abbrev pub impl-Stage-may_draft {𝓁} : given.impl-Stage-may_draft-given {𝓁, _}
+impl-Stage-may_draft = record {
+  loop-one = λ now. specs.may_draft now.self.now now.one-iterator ≡ specs.may_draft now.self.now now.slots.now;
+}
+
+abbrev pub impl-Stage-may_choose {𝓁} : given.impl-Stage-may_choose-given {𝓁, _}
+impl-Stage-may_choose = record {
+  loop-one = λ now. specs.may_choose now.self.now now.one-iterator ≡ specs.may_choose now.self.now now.slots.now;
+}
+
+abbrev pub impl-Stage-tables_there {𝓁} : given.impl-Stage-tables_there-given {𝓁, _}
+impl-Stage-tables_there = record {
+  loop-table = λ now. specs.tables_there now.self.now now.table-iterator ≡ specs.tables_there now.self.now now.tables.now;
+}
+
+abbrev pub without {𝓁} : given.without-given {𝓁, _}
+without = record {
+  loop-point = λ now.
+      now.left ++ cond now.found now.point-iterator (specs.without now.number now.point-iterator)
+      ≡ specs.without now.number now.points.now;
+}
+
+abbrev pub tokens_fit {𝓁} : given.tokens_fit-given {𝓁, _}
+tokens_fit = record { loop-token = λ now. specs.tokens_fit now.token-iterator ≡ specs.tokens_fit now.tokens.now; }
+
+abbrev pub rows_in {𝓁} : given.rows_in-given {𝓁, _}
+rows_in = record { loop-part = λ now. specs.rows_in now.rows now.part-iterator ≡ specs.rows_in 0 now.parts.now; }
+
+abbrev pub once {𝓁} : given.once-given {𝓁, _}
+once = record {
+  loop-rest = λ now. specs.once now.rest.now ≡ specs.once now.parts.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub is_in {𝓁} : given.is_in-given {𝓁, _}
+is_in = record { loop-part = λ now. specs.is_in now.slot now.part-iterator ≡ specs.is_in now.slot now.parts.now; }
