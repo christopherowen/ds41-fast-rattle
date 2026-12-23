@@ -1,10 +1,18 @@
+pub mod Answers
 pub mod Bytes
+pub mod Events
+pub mod Failures
 pub mod Heads
+pub mod Hosts
 pub mod Lengths
 pub mod Machine
 pub mod Message
+pub from Answers use *
 pub from Bytes use *
+pub from Events use *
+pub from Failures use *
 pub from Heads use *
+pub from Hosts use *
 pub from Lengths use *
 pub from Machine use *
 pub from Message use *

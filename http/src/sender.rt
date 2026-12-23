@@ -1,0 +1,73 @@
+//! Bytes that go out in as many pieces as the other side takes, up to a time.
+
+ghost { from Rattle.http.types use Done, Late, Write };
+ghost { from native.List use drop, length, take };
+
+use std::vec::Vec;
+
+/// How much of a time is left. The caller gives the clock and its unit.
+#[total]
+pub fn time_left(now: u64, until: u64) -> Option<u64>
+    ensures { elim result [ Some left ↦ (now + left ≡ until) × (0 < left) | None ↦ until ≤ now ] }
+{
+    if now >= until { None } else { Some(until - now) }
+}
+
+/// What is to be done next.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Next {
+    /// All bytes are out.
+    Done,
+    /// The time is over before that.
+    Late,
+    /// The bytes from this place on have to go out, in this time.
+    Write(usize, u64),
+}
+
+/// The original is `write_sse_frame`.
+#[derive(Drop)]
+#[total]
+pub struct Sender {
+    pub bytes: Vec<u8>,
+    pub sent: usize,
+    pub until: u64,
+}
+
+impl Sender {
+    #[total]
+    pub fn new(bytes: Vec<u8>, until: u64) -> Sender
+        ensures { result ≡ record { bytes = bytes; sent = 0; until = until; } }
+    {
+        Sender { bytes, sent: 0, until }
+    }
+
+    #[total]
+    pub fn next(&self, now: u64) -> Next
+        ensures {
+            elim result [
+              | Done ↦ length self.now.bytes ≤ self.now.sent
+              | Late ↦ (self.now.sent < length self.now.bytes) × (self.now.until ≤ now)
+              | Write from left ↦ (from ≡ self.now.sent) × (from < length self.now.bytes) × (now + left ≡ self.now.until) × (0 < left)
+            ]
+        }
+    {
+        if self.sent >= self.bytes.len() {
+            return Next::Done;
+        }
+        match time_left(now, self.until) {
+            Some(left) => Next::Write(self.sent, left),
+            None => Next::Late,
+        }
+    }
+
+    /// The other side took so many of the bytes that were left. What went out so far is always the front of the bytes.
+    #[total]
+    pub fn wrote(&mut self, n: usize)
+        requires { self.old.sent + n ≤ length self.old.bytes }
+        ensures { self.new ≡ record { bytes = self.old.bytes; sent = self.old.sent + n; until = self.old.until; } }
+        ensures front { take self.new.sent self.new.bytes ≡ take self.old.sent self.old.bytes ++ take n (drop self.old.sent self.old.bytes) }
+    {
+        self.sent += n;
+    }
+}

@@ -1,0 +1,66 @@
+-- Responses: their text, and what a reader finds in it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Prim.Native.String use String
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.http.specs.Heads use AreFields, end_of_line
+from Rattle.http.specs.Lengths use framing_of
+from Rattle.http.types use Bare, EventStream, Field, JsonText, Kind, Length, PlainText, Status, BadRequest, Fine, Forbidden, GatewayTimeout, Internal, NotFound, NotImplemented, Overloaded, PayloadTooLarge, Timeout, Unavailable
+from Rattle.json.specs use ascii
+from RattleGenerated.Prelude use Ok
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub status_text : Status → List ℕ
+status_text Fine = ascii "200 OK"
+status_text BadRequest = ascii "400 Bad Request"
+status_text Forbidden = ascii "403 Forbidden"
+status_text NotFound = ascii "404 Not Found"
+status_text Timeout = ascii "408 Request Timeout"
+status_text PayloadTooLarge = ascii "413 Payload Too Large"
+status_text Internal = ascii "500 Internal Server Error"
+status_text NotImplemented = ascii "501 Not Implemented"
+status_text Unavailable = ascii "503 Service Unavailable"
+status_text GatewayTimeout = ascii "504 Gateway Timeout"
+status_text Overloaded = ascii "529 Overloaded"
+
+abbrev pub field : (name value : String) → Field
+field name value = record { name = ascii name; value = ascii value; }
+
+abbrev pub kind_fields : Kind → List Field
+kind_fields JsonText = [ field "Content-Type" "application/json" ]
+kind_fields PlainText = [ field "Content-Type" "text/plain" ]
+kind_fields EventStream = field "Content-Type" "text/event-stream" ∷ field "Cache-Control" "no-cache" ∷ []
+kind_fields Bare = []
+
+-- The connection is closed after every response.
+abbrev pub answer_fields : Kind → (size : ℕ) → List Field
+answer_fields kind size =
+    kind_fields kind ++ (record { name = ascii "Content-Length"; value = of_natural size; } ∷ field "Connection" "close" ∷ [])
+
+-- A stream of events has no length. It ends with the connection. The last but one field asks a proxy not to hold it back.
+abbrev pub stream_fields : List Field
+stream_fields = kind_fields EventStream ++ (field "X-Accel-Buffering" "no" ∷ field "Connection" "close" ∷ [])
+
+abbrev pub fields_text : List Field → List ℕ
+fields_text [] = end_of_line
+fields_text (field ∷ rest) = field.name ++ (ascii ": " ++ (field.value ++ (end_of_line ++ fields_text rest)))
+
+abbrev pub status_line : Status → List ℕ
+status_line status = ascii "HTTP/1.1 " ++ (status_text status ++ end_of_line)
+
+abbrev pub answer : Status → Kind → (body : List ℕ) → List ℕ
+answer status kind body = status_line status ++ (fields_text (answer_fields kind (length body)) ++ body)
+
+abbrev pub stream_head : List ℕ
+stream_head = status_line Fine ++ fields_text stream_fields
+
+-- By the same rules that hold for a request's head, the text has these fields, and the body's length is the one that they say.
+abbrev pub IsAnswer : (text : List ℕ) → Status → Kind → (body : List ℕ) → Type 0
+IsAnswer text status kind body =
+    (fields : List ℕ) × (text ≡ status_line status ++ (fields ++ body)) × AreFields (answer_fields kind (length body)) fields
+      × (framing_of (answer_fields kind (length body)) ≡ Ok (Length (length body)))
+
+abbrev pub IsStreamHead : List ℕ → Type 0
+IsStreamHead text = (fields : List ℕ) × (text ≡ status_line Fine ++ fields) × AreFields stream_fields fields

@@ -6,10 +6,15 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod answer;
 pub mod bytes;
+pub mod events;
+pub mod failure;
 pub mod framing;
 pub mod head;
+pub mod host;
 pub mod reader;
+pub mod sender;
 
 use std::vec::Vec;
 
@@ -120,4 +125,43 @@ pub struct Reader {
     /// How many bytes of a chunked body aren't data, and how many of them are in this line.
     pub extra: usize,
     pub line: usize,
+}
+
+/// Whether a request may come in by the host that it names.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Access {
+    Open,
+    /// It names none.
+    NoHost,
+    /// It names another one, or two.
+    Elsewhere,
+}
+
+#[derive(Clone, Copy)]
+#[total]
+pub enum Status {
+    Fine,
+    BadRequest,
+    Forbidden,
+    NotFound,
+    Timeout,
+    PayloadTooLarge,
+    Internal,
+    NotImplemented,
+    Unavailable,
+    GatewayTimeout,
+    Overloaded,
+}
+
+/// What a response's body is.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Kind {
+    JsonText,
+    PlainText,
+    /// Events that are there all at once.
+    EventStream,
+    /// Something without a type.
+    Bare,
 }

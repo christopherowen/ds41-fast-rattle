@@ -1,0 +1,58 @@
+//! Events in a stream (`text/event-stream`).
+
+ghost { from Rattle.http.specs use All, Heard, event_text, in_line, keepalive };
+ghost { from Rattle.json.specs use ascii };
+
+use std::vec::Vec;
+
+/// If these bytes can be in one line, as an event's kind and its text have to be.
+#[total]
+pub fn is_line(text: &[u8]) -> bool
+    ensures { result ≡ true ↔ All in_line text.now }
+{
+    let mut at = 0;
+    while at < text.len() {
+        if text[at] == b'\n' || text[at] == b'\r' {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Adds an event. It has no kind if that is empty. JSON has no line ends, so it may be the text. The original's frames are
+/// `event: KIND`, `data: TEXT` and an empty line.
+#[total]
+pub fn push_event(out: &mut Vec<u8>, kind: &[u8], text: &[u8])
+    requires { All in_line kind.now }
+    requires { All in_line text.now }
+    ensures { out.new ≡ out.old ++ event_text (record { kind = kind.now; text = text.now; }) }
+    ensures heard { Heard out.old out.new [ record { kind = kind.now; text = text.now; } ] }
+{
+    if kind.len() > 0 {
+        out.extend_from_copies(b"event: ");
+        out.extend_from_copies(kind);
+        out.push(b'\n');
+    }
+    out.extend_from_copies(b"data: ");
+    out.extend_from_copies(text);
+    out.extend_from_copies(b"\n\n");
+}
+
+/// Adds a line that isn't heard as anything. It keeps the connection busy. The original is `OPENAI_SSE_KEEPALIVE`.
+#[total]
+pub fn push_keepalive(out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ keepalive }
+    ensures heard { Heard out.old out.new [] }
+{
+    out.extend_from_copies(b": keepalive\n\n");
+}
+
+/// The event `ping` of the other interface. The original is `ANTHROPIC_SSE_PING`.
+#[total]
+pub fn push_ping(out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ event_text (record { kind = ascii "ping"; text = ascii "{\"type\":\"ping\"}"; }) }
+    ensures heard { Heard out.old out.new [ record { kind = ascii "ping"; text = ascii "{\"type\":\"ping\"}"; } ] }
+{
+    push_event(out, b"ping", b"{\"type\":\"ping\"}");
+}

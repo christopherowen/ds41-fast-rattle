@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.http.crate.given as given
 use Rattle.http.specs as specs
 from Rattle.core.specs.Numbers.Decimal use value_after
-from RattleGenerated.Prelude use Ok
+from RattleGenerated.Prelude use Ok, ◌↔◌
 from native.List use drop, length, take
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -98,4 +98,29 @@ reader-impl-Reader-feed = record {
       × (specs.run now.args.self.old (take now.at now.bytes.now) ≡ now.self.old)
       × (now.at + specs.taken now.self.old (drop now.at now.bytes.now) ≡ specs.taken now.args.self.old now.bytes.now);
   loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub host-mark_end {𝓁} : given.host-mark_end-given {𝓁, _}
+host-mark_end = record {
+  loop-end = λ now. RunsTo (specs.isnt now.mark) now.text.now now.at now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub bytes-is_same {𝓁} : given.bytes-is_same-given {𝓁, _}
+bytes-is_same = record {
+  loop-same = λ now. (now.same ≤ length now.one.now)
+      × (specs.is_same (drop now.same now.one.now) (drop now.same now.other.now) ≡ specs.is_same now.one.now now.other.now);
+  loop-same-measure = λ now. length now.one - now.same;
+}
+
+abbrev pub host-are_octets {𝓁} : given.host-are_octets-given {𝓁, _}
+host-are_octets = record {
+  loop-dots = λ now. (now.at ≤ length now.text.now) × (specs.octets now.dots (drop now.at now.text.now) ≡ specs.octets 2 now.text.now);
+  loop-dots-measure = λ now. now.dots;
+}
+
+abbrev pub events-is_line {𝓁} : given.events-is_line-given {𝓁, _}
+events-is_line = record {
+  loop-at = λ now. (now.at ≤ length now.text.now) × (specs.All specs.in_line now.text.now ↔ specs.All specs.in_line (drop now.at now.text.now));
+  loop-at-measure = λ now. length now.text - now.at;
 }

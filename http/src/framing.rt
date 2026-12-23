@@ -25,7 +25,7 @@ pub fn values_of(fields: &Vec<Field>, word: &[u8]) -> Vec<Vec<u8>>
 
 /// Reads a length: digits and nothing else.
 #[total]
-fn read_length(text: &[u8]) -> Result<usize, Why>
+pub fn read_length(text: &[u8]) -> Result<usize, Why>
     ensures { result ≡ length_of text.now }
 {
     if text.len() == 0 {

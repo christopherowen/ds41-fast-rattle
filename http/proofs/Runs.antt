@@ -5,7 +5,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.http.crate.invariants use RunsTo
 from Rattle.http.crate.proofs.Words use trim_end-gone
-from Rattle.http.specs use All, behind, front, is_blank, is_word, lower, put_front, starts, trim, trim_end
+from Rattle.http.specs use All, behind, front, is_blank, is_octet, is_same, is_word, isnt, lower, octets, put_front, starts, trim, trim_end
 from RattleGenerated.Prelude use Bool, Some, cond, false, inl, inr, not, true, ◌&&◌, ◌⊎◌
 from native.Bool use eqb
 from native.List use drop, get_elem?, length, length-append, length-drop, length-take, take
@@ -80,3 +80,21 @@ pub more-solid : (text : List ℕ) (begin end x : ℕ) → begin ≤ end → end
 more-solid text begin end x more fits is solid =
     let longer = between-more text begin end x more fits is in
     ap trim_end longer ∙ (solid-end (drop begin (take end text)) x solid ∙ sym longer)
+
+pub take-sum : {A : Type 0} (a n : ℕ) (list : List A) → take (a + n) list ≡ take a list ++ take n (drop a list)
+take-sum zero n list = let none-more : 0 + n ≡ n = omega in ap (λ m. take m list) none-more
+take-sum (suc a) n [] = grind only
+take-sum (suc a) n (item ∷ list) =
+    let one-more : suc a + n ≡ suc (a + n) = omega in ap (λ m. take m (item ∷ list)) one-more ∙ ap (λ list. item ∷ list) (take-sum a n list)
+
+pub octet-step : (dots : ℕ) (text : List ℕ) → 0 < dots → is_octet (front (isnt 46) text) ≡ true → starts [ 46 ] (behind (isnt 46) text) ≡ true
+    → octets dots text ≡ octets (dots - 1) (drop 1 (behind (isnt 46) text))
+octet-step zero _ never _ _ = absurd (omega (never))
+octet-step (suc dots) text _ octet dot =
+    let less : suc dots - 1 ≡ dots = omega in grind only (octet, dot, less)
+
+pub lengths-differ : (one other : List ℕ) → (length one ≡ length other → ⊥) → is_same one other ≡ false
+lengths-differ [] [] differ = absurd (differ refl)
+lengths-differ [] (_ ∷ _) _ = refl
+lengths-differ (_ ∷ _) [] _ = refl
+lengths-differ (a ∷ one) (b ∷ other) differ = grind only (lengths-differ one other (λ same. differ (ap suc same)))

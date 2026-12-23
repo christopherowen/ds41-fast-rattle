@@ -1,6 +1,6 @@
 //! Bytes of a request's head, and runs of them.
 
-ghost { from Rattle.http.specs use All, behind, front, is_blank, is_digit, is_token, is_value, is_visible, is_word, lower, starts, trim, trim_end };
+ghost { from Rattle.http.specs use All, behind, front, is_blank, is_digit, is_same, is_token, is_value, is_visible, is_word, lower, starts, trim, trim_end };
 
 use std::vec::Vec;
 
@@ -140,6 +140,24 @@ pub fn is_named(word: &[u8], name: &[u8]) -> bool
     let mut same = 0;
     while same < word.len() {
         if as_lower(name[same]) != word[same] {
+            return false;
+        }
+        same += 1;
+    }
+    true
+}
+
+/// If two texts are the same.
+#[total]
+pub fn is_same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ is_same one.now other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut same = 0;
+    while same < one.len() {
+        if one[same] != other[same] {
             return false;
         }
         same += 1;

@@ -1,0 +1,94 @@
+-- Events in a stream, and how a browser hears them by the HTML standard ("Server-sent events").
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.json.specs use ascii
+from Rattle.http.specs.Bytes use All, behind, front
+from Rattle.http.specs.Hosts use is_same, isnt
+from native.Bool use eqb
+from native.List use drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- An event. Without a kind it is a "message".
+pub record Event : Type 0 where
+  pub kind : List ℕ
+  pub text : List ℕ
+
+-- Someone who listens: the line so far, if a CR was the last byte, the kind and the text of the event so far, and all events.
+pub record Listener : Type 0 where
+  pub line : List ℕ
+  pub after_return : Bool
+  pub kind : List ℕ
+  pub text : List ℕ
+  pub events : List Event
+
+-- Between two events.
+abbrev pub quiet : List Event → Listener
+quiet events = record { line = []; after_return = false; kind = []; text = []; events = events; }
+
+-- The text without its last LF.
+abbrev pub without_last : List ℕ → List ℕ
+without_last [] = []
+without_last (_ ∷ []) = []
+without_last (c ∷ d ∷ rest) = c ∷ without_last (d ∷ rest)
+
+-- An empty line ends an event. Without text there is none.
+abbrev pub dispatched : Listener → List ℕ → Listener
+dispatched listener [] = quiet listener.events
+dispatched listener (c ∷ rest) = quiet (listener.events ++ [ record { kind = listener.kind; text = without_last (c ∷ rest); } ])
+
+abbrev pub next_line : Listener → Listener
+next_line listener = record { line = []; after_return = false; kind = listener.kind; text = listener.text; events = listener.events; }
+
+abbrev pub without_blank : List ℕ → List ℕ
+without_blank [] = []
+without_blank (c ∷ rest) = cond (eqb c 32) rest (c ∷ rest)
+
+abbrev pub told : Listener → (name value : List ℕ) → Listener
+told listener name value =
+    cond (is_same name (ascii "event")) (record { line = []; after_return = false; kind = value; text = listener.text; events = listener.events; })
+      (cond (is_same name (ascii "data")) (record { line = []; after_return = false; kind = listener.kind; text = listener.text ++ (value ++ [ 10 ]); events = listener.events; })
+        (next_line listener))
+
+-- A line is `name: value`, and nothing if it begins with a colon.
+abbrev pub line_told : Listener → List ℕ → Listener
+line_told listener [] = dispatched listener listener.text
+line_told listener (c ∷ rest) =
+    cond (eqb c 58) (next_line listener)
+      (told listener (front (isnt 58) (c ∷ rest)) (without_blank (drop 1 (behind (isnt 58) (c ∷ rest)))))
+
+abbrev pub after_cr : Listener → Listener
+after_cr listener = record { line = listener.line; after_return = true; kind = listener.kind; text = listener.text; events = listener.events; }
+
+abbrev pub with_letter : Listener → ℕ → Listener
+with_letter listener c =
+    record { line = listener.line ++ [ c ]; after_return = false; kind = listener.kind; text = listener.text; events = listener.events; }
+
+-- A line ends with LF, with CR, or with both.
+abbrev pub hear_one : Listener → ℕ → Listener
+hear_one listener c =
+    cond (eqb c 10) (cond listener.after_return (next_line listener) (line_told listener listener.line))
+      (cond (eqb c 13) (after_cr (line_told listener listener.line)) (with_letter listener c))
+
+abbrev pub hear : Listener → List ℕ → Listener
+hear listener [] = listener
+hear listener (c ∷ rest) = hear (hear_one listener c) rest
+
+-- Bytes that end no line.
+abbrev pub in_line : ℕ → Bool
+in_line c = not (eqb c 10 || eqb c 13)
+
+abbrev pub kind_line : List ℕ → List ℕ
+kind_line [] = []
+kind_line (c ∷ rest) = ascii "event: " ++ ((c ∷ rest) ++ [ 10 ])
+
+abbrev pub event_text : Event → List ℕ
+event_text event = kind_line event.kind ++ (ascii "data: " ++ (event.text ++ (10 ∷ [ 10 ])))
+
+abbrev pub keepalive : List ℕ
+keepalive = 58 ∷ (ascii " keepalive" ++ (10 ∷ [ 10 ]))
+
+-- Whoever has heard whole events so far and nothing else hears this one next, and then nothing else.
+abbrev pub Heard : (before after : List ℕ) → (more : List Event) → Type 0
+Heard before after more = (listener : Listener) (events : List Event) → hear listener before ≡ quiet events → hear listener after ≡ quiet (events ++ more)
