@@ -1,0 +1,110 @@
+-- What rank 0 and a worker do with messages and marks, and what is on the way between them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Rattle.wire.types use
+    order-Event as Event, order-Line as Line, order-Mark as Mark, order-Packet as Packet, order-Plan as Plan,
+    order-Receiver as Receiver, order-Sender as Sender
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Counts
+
+abbrev pub is_behind : (count target : ℕ) → Bool
+is_behind count target = leb 2147483648 ((count + 4294967296 - target) % 4294967296)
+
+abbrev pub next_count : (count : ℕ) → ℕ
+next_count count = (count + 1) % 4294967296
+
+-- ## Rank 0
+
+abbrev pub plan : Sender → (is_short : Bool) → Plan
+plan sender is_short =
+    cond is_short
+      (cond (sender.owes || leb 48 sender.unread) Plan.Ask Plan.Rdma)
+      (Plan.Tcp (cond (ltb 0 sender.unread) (some (record { target = sender.sent; wants_answer = false })) none))
+
+abbrev pub sent_over_rdma : Sender → Sender
+sent_over_rdma sender = record { sent = next_count sender.sent; unread = sender.unread + 1; owes = sender.owes; }
+
+abbrev pub sent_over_tcp : Sender → Sender
+sent_over_tcp sender = record { sent = sender.sent; unread = sender.unread; owes = true; }
+
+abbrev pub answered : Sender → Sender
+answered sender = record { sent = sender.sent; unread = 0; owes = false; }
+
+-- ## A worker
+
+abbrev pub after_mark : (seen : ℕ) → Mark → Receiver × Bool
+after_mark seen mark =
+    cond (is_behind seen mark.target)
+      (record { seen = seen; pending = some mark }, false)
+      (record { seen = seen; pending = none }, mark.wants_answer)
+
+abbrev pub after_count : (seen : ℕ) → Option Mark → Receiver × Bool
+after_count seen none = (record { seen = seen; pending = none }, false)
+after_count seen (some mark) = after_mark seen mark
+
+abbrev pub after_message : Receiver → Receiver × Bool
+after_message receiver = after_count (next_count receiver.seen) receiver.pending
+
+-- ## Both
+
+abbrev pub marks : Option Mark → List Packet
+marks none = []
+marks (some mark) = [ Packet.Mark mark ]
+
+abbrev pub send_as : Plan → Line → Line
+send_as Plan.Rdma line = record line {
+  sender = sent_over_rdma line.sender;
+  rdma = line.rdma ++ [ line.next ];
+  next = line.next + 1;
+}
+send_as Plan.Ask line = record line {
+  tcp = line.tcp ++ [ Packet.Mark (record { target = line.sender.sent; wants_answer = true }) ];
+  is_waiting = true;
+}
+send_as (Plan.Tcp mark) line = record line {
+  sender = sent_over_tcp line.sender;
+  tcp = line.tcp ++ (marks mark ++ [ Packet.Message line.next ]);
+  next = line.next + 1;
+}
+
+abbrev pub send : Line → (is_short : Bool) → Line
+send line is_short = send_as (plan line.sender is_short) line
+
+abbrev pub received : Line → Receiver × Bool → Line
+received line (receiver, answers) =
+    record line { receiver = receiver; is_answered = line.is_answered || answers; }
+
+abbrev pub take_rdma : Line → List ℕ → Line × Option ℕ
+take_rdma line [] = (line, none)
+take_rdma line (message ∷ rest) =
+    (received (record line { rdma = rest; }) (after_message line.receiver), some message)
+
+abbrev pub take_tcp : Line → Option Mark → List Packet → Line × Option ℕ
+take_tcp line (some _) _ = (line, none)
+take_tcp line none [] = (line, none)
+take_tcp line none (Packet.Mark mark ∷ rest) =
+    (received (record line { tcp = rest; }) (after_mark line.receiver.seen mark), none)
+take_tcp line none (Packet.Message message ∷ rest) = (record line { tcp = rest; }, some message)
+
+abbrev pub is_quiet : Line → Bool
+is_quiet line = not line.is_waiting && eqb (length line.rdma) 0 && eqb (length line.tcp) 0
+
+abbrev pub step : Line → Event → Line × Option ℕ
+step line (Event.Send is_short) = (cond line.is_waiting line (send line is_short), none)
+step line Event.Answer =
+    (cond line.is_answered
+      (record line { sender = answered line.sender; is_waiting = false; is_answered = false; }) line, none)
+step line Event.TakeRdma = take_rdma line line.rdma
+step line Event.TakeTcp = take_tcp line line.receiver.pending line.tcp
+step line Event.Gather = (cond (is_quiet line) (record line { sender = answered line.sender; }) line, none)
+
+-- 0, 1, 2 and so on, before `count`.
+abbrev pub upto : (count : ℕ) → List ℕ
+upto zero = []
+upto (suc count) = upto count ++ [ count ]

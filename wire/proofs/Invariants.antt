@@ -1,0 +1,117 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.wire.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.wire.specs use AreWords, are_slots, are_small, bytes, options_words, read_options, starts_with
+from Rattle.wire.specs.Agreement use all_differences, all_faults
+from Rattle.wire.specs.Kept use Good
+from Rattle.wire.specs.Parts use lives_words, read_lives, read_samples, read_wides, samples_words
+from Rattle.wire.specs.Trailer use all_fit, items_fit, items_words, read_items
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub words-to_bytes {𝓁} : given.words-to_bytes-given {𝓁, _}
+words-to_bytes = record { loop-word = λ now. now.bytes ++ bytes now.word-iterator ≡ bytes now.words.now; }
+
+abbrev pub words-from_bytes {𝓁} : given.words-from_bytes-given {𝓁, _}
+words-from_bytes = record {
+  loop-rest = λ now.
+      (now.bytes.now ≡ bytes now.words ++ now.rest.now)
+      × ((all : List ℕ) → AreWords all → now.bytes.now ≡ bytes all
+        → (left : List ℕ) × AreWords left × (now.rest.now ≡ bytes left) × (all ≡ now.words ++ left));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub words-starts_with {𝓁} : given.words-starts_with-given {𝓁, _}
+words-starts_with = record {
+  loop-index = λ now.
+      (now.index ≤ length now.start.now)
+      × (starts_with (drop now.index now.words.now) (drop now.index now.start.now)
+        ≡ starts_with now.words.now now.start.now);
+  loop-index-measure = λ now. length now.start - now.index;
+}
+
+abbrev pub trailer-fork_fits {𝓁} : given.trailer-fork_fits-given {𝓁, _}
+trailer-fork_fits = record { loop-branch = λ now. all_fit now.branch-iterator ≡ all_fit now.fork.now.branches; }
+
+abbrev pub trailer-items_fit {𝓁} : given.trailer-items_fit-given {𝓁, _}
+trailer-items_fit = record { loop-item = λ now. items_fit now.item-iterator ≡ items_fit now.items.now; }
+
+abbrev pub trailer-push_items {𝓁} : given.trailer-push_items-given {𝓁, _}
+trailer-push_items = record {
+  loop-item = λ now.
+      now.words.old ++ items_words now.item-iterator ≡ now.args.words.old ++ items_words now.items.now;
+}
+
+abbrev pub trailer-read_items {𝓁} : given.trailer-read_items-given {𝓁, _}
+trailer-read_items = record {
+  loop-left = λ now. now.items ++ read_items now.left now.rest.now ≡ read_items now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub words-are_slots {𝓁} : given.words-are_slots-given {𝓁, _}
+words-are_slots = record { loop-word = λ now. are_slots now.word-iterator ≡ are_slots now.words.now; }
+
+abbrev pub words-push_options {𝓁} : given.words-push_options-given {𝓁, _}
+words-push_options = record {
+  loop-number = λ now.
+      now.words.old ++ options_words now.number-iterator ≡ now.args.words.old ++ options_words now.numbers.now;
+}
+
+abbrev pub words-read_options {𝓁} : given.words-read_options-given {𝓁, _}
+words-read_options = record {
+  loop-word = λ now.
+      now.numbers ++ read_options now.word-iterator ≡ read_options (take now.count now.words.now);
+}
+
+abbrev pub words-are_small {𝓁} : given.words-are_small-given {𝓁, _}
+words-are_small = record { loop-number = λ now. are_small now.number-iterator ≡ are_small now.numbers.now; }
+
+abbrev pub parts-push_samples {𝓁} : given.parts-push_samples-given {𝓁, _}
+parts-push_samples = record {
+  loop-sample = λ now.
+      now.words.old ++ samples_words now.sample-iterator ≡ now.args.words.old ++ samples_words now.samples.now;
+}
+
+abbrev pub parts-read_samples {𝓁} : given.parts-read_samples-given {𝓁, _}
+parts-read_samples = record {
+  loop-left = λ now. now.samples ++ read_samples now.left now.rest.now ≡ read_samples now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub parts-push_lives {𝓁} : given.parts-push_lives-given {𝓁, _}
+parts-push_lives = record {
+  loop-live = λ now.
+      now.words.old ++ lives_words now.live-iterator ≡ now.args.words.old ++ lives_words now.lives.now;
+}
+
+abbrev pub parts-read_lives {𝓁} : given.parts-read_lives-given {𝓁, _}
+parts-read_lives = record {
+  loop-left = λ now. now.lives ++ read_lives now.left now.rest.now ≡ read_lives now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub parts-read_wides {𝓁} : given.parts-read_wides-given {𝓁, _}
+parts-read_wides = record {
+  loop-left = λ now. now.numbers ++ read_wides now.left now.rest.now ≡ read_wides now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub order-rehearse {𝓁} : given.order-rehearse-given {𝓁, _}
+order-rehearse = record {
+  loop-event = λ now.
+      Good now.done now.line × (now.line.next + length now.event-iterator ≤ length now.events.now) × (now.most ≤ 48);
+}
+
+abbrev pub agreement-problems {𝓁} : given.agreement-problems-given {𝓁, _}
+agreement-problems = record {
+  loop-other = λ now.
+      (now.rank + length now.other-iterator ≡ length now.ranks.now)
+      × (now.problems ++ all_differences now.rank now.first.now now.other-iterator
+        ≡ all_differences 1 now.first.now now.others.now);
+  loop-it = λ now.
+      (now.rank + length now.it-iterator ≡ length now.ranks.now)
+      × (now.problems ++ all_faults now.rank now.count now.it-iterator
+        ≡ all_differences 1 now.first.now now.others.now ++ all_faults 0 now.count now.ranks.now);
+}

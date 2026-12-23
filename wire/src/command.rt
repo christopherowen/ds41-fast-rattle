@@ -1,0 +1,327 @@
+//! A whole message: its header, and what comes after that.
+
+ghost { from native.List use drop };
+ghost {
+    from Rattle.wire.specs.Command use
+        adoption_fits, command_fits, command_words, has_donor, header, read_command, read_sample, resampled_fits,
+        sample_words, truncate_words
+};
+ghost { from Rattle.wire.specs.Trailer use trailer_fits };
+
+use crate::draft::{draft_fits, push_draft, read_draft, Draft};
+use crate::forward::{forward_fits, push_forward, read_forward, Forward};
+use crate::parts::{
+    map_fits, push_map, push_samples, push_snapshot, push_storage, read_map, read_samples, read_snapshot, read_storage,
+    snapshot_fits, storage_fits, Map, Sample, Snapshot, Storage
+};
+use crate::trailer::{
+    fork_fits, push_fork, push_items, read_fork, read_items, trailer_fits, Fork, Trailer
+};
+use crate::words::{after, are_slots, at, copy, is_small, number, push_wide, starts_with, wide, word, LIMIT};
+use std::vec::Vec;
+
+/// `kCtrlMagic`, "DSCM".
+pub const MAGIC: u32 = 1_146_307_405;
+
+/// Samples a slot's next token from the state that its prompt left.
+#[derive(Drop)]
+pub struct Resampled {
+    pub slots: Vec<u32>,
+    pub positions: Vec<u32>,
+    pub samples: Vec<Sample>,
+}
+
+/// A slot goes on from a checkpoint. `StepCmdOp`'s `CMD_ADOPT_PARKED`.
+#[derive(Drop)]
+pub struct Adoption {
+    pub slot: u32,
+    /// The checkpoint's number, and flags in bits 16 to 18 that say whether there is a donor.
+    pub checkpoint: u32,
+    pub length: u32,
+    pub donor: Option<Donor>,
+}
+
+#[derive(Drop)]
+pub struct Donor {
+    /// The donor's entries before this stay.
+    pub kept: Option<u32>,
+    pub slot: Option<u32>,
+}
+
+/// `StepCmdOp`, without the messages for images, grammars, checks of a block, and logits.
+#[derive(Drop)]
+pub enum Command {
+    Rest,
+    Forward(Forward),
+    /// 0 resets the slot, 1 also has all ranks check it, and 2 only asks whether all are ready.
+    Reset { slot: u32, mode: u32 },
+    Stop,
+    Draft(Draft),
+    KeepSnapshot(Snapshot),
+    Truncate(Trailer),
+    Checkpoint { slot: u32, checkpoint: u32 },
+    Adopt(Adoption),
+    /// Frees a slot. The ranks vote on it, or answer to a change of the page pool's memory, or neither.
+    Evict { slot: u32, has_vote: bool, change: u32 },
+    SampleOne { slot: u32, position: u32, sample: Sample },
+    PrepareFork(Fork),
+    FinishFork(Fork),
+    /// The worker reads on from TCP once it has done this many messages from RDMA.
+    Await { count: u32, wants_answer: bool },
+    Store(Storage),
+    /// Goes on with a chunk that was stopped, up to the next cut.
+    Resume { generation: u32, cuts: u32 },
+    MapSlabs(Map),
+    SampleAll(Resampled),
+}
+
+#[total]
+fn has_donor(checkpoint: u32) -> bool
+    ensures { result ≡ has_donor checkpoint }
+{
+    checkpoint / 65536 % 8 != 0
+}
+
+#[total]
+fn adoption_fits(adoption: &Adoption) -> bool
+    ensures { result ≡ adoption_fits adoption.now }
+{
+    let donor = match &adoption.donor {
+        Some(donor) => has_donor(adoption.checkpoint) && is_small(donor.kept) && is_small(donor.slot),
+        None => !has_donor(adoption.checkpoint),
+    };
+    adoption.slot < 64 && adoption.length < LIMIT && donor
+}
+
+#[total]
+fn resampled_fits(all: &Resampled) -> bool
+    ensures { result ≡ resampled_fits all.now }
+{
+    let count = all.slots.len();
+    0 < count && count <= 64 && are_slots(all.slots.as_slice()) && all.positions.len() == count
+        && all.samples.len() == count
+}
+
+/// Whether there is such a message.
+#[total]
+pub fn command_fits(command: &Command) -> bool
+    ensures { result ≡ command_fits command.now }
+{
+    match command {
+        Command::Rest => true,
+        Command::Forward(forward) => forward_fits(forward),
+        Command::Reset { slot, mode } => *slot < 64 && *mode <= 2,
+        Command::Stop => true,
+        Command::Draft(draft) => draft_fits(draft),
+        Command::KeepSnapshot(snapshot) => snapshot_fits(snapshot),
+        Command::Truncate(trailer) => trailer_fits(trailer),
+        Command::Checkpoint { slot, .. } => *slot < 64,
+        Command::Adopt(adoption) => adoption_fits(adoption),
+        Command::Evict { slot, has_vote, change } => *slot < 64 && (!*has_vote || *change == 0),
+        Command::SampleOne { slot, .. } => *slot < 64,
+        Command::PrepareFork(fork) => fork_fits(fork),
+        Command::FinishFork(fork) => fork_fits(fork),
+        Command::Await { .. } => true,
+        Command::Store(storage) => storage_fits(storage),
+        Command::Resume { generation, cuts } => 0 < *generation && *cuts % 4 == 0 && *cuts < 2_097_152,
+        Command::MapSlabs(map) => map_fits(map),
+        Command::SampleAll(all) => resampled_fits(all),
+    }
+}
+
+/// `StepCmdHeader`.
+#[total]
+fn header(op: u32, count: u32, flags: u32, total: u32) -> Vec<u32>
+    ensures { result ≡ header op count flags total }
+{
+    let mut words = Vec::new();
+    words.extend_from_copies(&[MAGIC, op, count, flags, total]);
+    words
+}
+
+#[total]
+fn command_words(command: &Command) -> Vec<u32>
+    requires { command_fits command.now ≡ true }
+    ensures { result ≡ command_words command.now }
+{
+    match command {
+        Command::Rest => header(0, 0, 0, 0),
+        Command::Forward(forward) => {
+            let mut words = header(1, forward.slots.len() as u32, forward.flags, forward.prompt);
+            push_forward(&mut words, forward);
+            words
+        }
+        Command::Reset { slot, mode } => header(2, *slot, *mode, 0),
+        Command::Stop => header(3, 0, 0, 0),
+        Command::Draft(draft) => {
+            let mut words = header(4, draft.slots.len() as u32, draft.flags, 0);
+            push_draft(&mut words, draft);
+            words
+        }
+        Command::KeepSnapshot(snapshot) => {
+            let mut words = header(5, snapshot.slots.len() as u32, 0, 0);
+            push_snapshot(&mut words, snapshot);
+            words
+        }
+        Command::Truncate(trailer) => truncate_words(trailer),
+        Command::Checkpoint { slot, checkpoint } => header(7, *slot, *checkpoint, 0),
+        Command::Adopt(adoption) => {
+            let mut words = header(8, adoption.slot, adoption.checkpoint, 0);
+            words.push(adoption.length);
+            if let Some(donor) = &adoption.donor {
+                words.extend_from_copies(&[word(donor.kept), word(donor.slot)]);
+            }
+            words
+        }
+        Command::Evict { slot, has_vote, change } => {
+            let flags: u32 = if *has_vote { 2 } else { if *change == 0 { 0 } else { 1 } };
+            header(9, *slot, flags, *change)
+        }
+        Command::SampleOne { slot, position, sample } => {
+            let mut words = header(10, *slot, 1, 0);
+            words.push(*position);
+            push_sample(&mut words, sample);
+            words
+        }
+        Command::PrepareFork(fork) => {
+            let mut words = header(12, 0, 0, 0);
+            push_fork(&mut words, fork);
+            words
+        }
+        Command::FinishFork(fork) => {
+            let mut words = header(13, 0, 0, 0);
+            push_fork(&mut words, fork);
+            words
+        }
+        Command::Await { count, wants_answer } => header(14, *count, if *wants_answer { 1 } else { 0 }, 0),
+        Command::Store(storage) => {
+            let mut words = header(19, word(storage.slot), storage.kind, 0);
+            push_storage(&mut words, storage);
+            words
+        }
+        Command::Resume { generation, cuts } => header(20, *generation, *cuts, 0),
+        Command::MapSlabs(map) => {
+            let mut words = header(21, map.slabs.len() as u32, map.kind, map.change);
+            push_map(&mut words, map);
+            words
+        }
+        Command::SampleAll(all) => {
+            let mut words = header(22, all.slots.len() as u32, 0, 0);
+            words.extend_from_copies(all.slots.as_slice());
+            words.extend_from_copies(all.positions.as_slice());
+            push_samples(&mut words, all.samples.as_slice());
+            words
+        }
+    }
+}
+
+/// This message has its fork's flag in the header, and not in the count's word as a joined trailer has.
+#[total]
+fn truncate_words(trailer: &Trailer) -> Vec<u32>
+    requires { trailer_fits trailer.now ≡ true }
+    ensures { result ≡ truncate_words trailer.now }
+{
+    let count = trailer.items.len() as u32;
+    let mut words = match &trailer.fork {
+        Some(fork) => {
+            let mut words = header(6, count, 1, 0);
+            push_fork(&mut words, fork);
+            words
+        }
+        None => header(6, count, 0, 0),
+    };
+    push_items(&mut words, trailer.items.as_slice());
+    words
+}
+
+#[total]
+fn push_sample(words: &mut Vec<u32>, sample: &Sample)
+    ensures { words.new ≡ words.old ++ sample_words sample.now }
+{
+    push_wide(words, sample.seed);
+    words.extend_from_copies(&[sample.temperature, sample.top_p, sample.top_k, sample.depth]);
+}
+
+#[total]
+fn read_sample(words: &[u32]) -> Sample
+    ensures { result ≡ read_sample words.now }
+{
+    Sample { seed: wide(words, 0), temperature: at(words, 2), top_p: at(words, 3), top_k: at(words, 4), depth: at(words, 5) }
+}
+
+#[total]
+fn read_command(words: &[u32]) -> Command
+    ensures { result ≡ read_command words.now }
+{
+    let (op, count, flags, total) = (at(words, 1), at(words, 2), at(words, 3), at(words, 4));
+    let rest = after(words, 5);
+    match op {
+        1 => Command::Forward(read_forward(rest, flags, total, count)),
+        2 => Command::Reset { slot: count, mode: flags },
+        3 => Command::Stop,
+        4 => Command::Draft(read_draft(rest, flags, count)),
+        5 => Command::KeepSnapshot(read_snapshot(rest, count as usize)),
+        6 => {
+            let count = if count < 64 { count } else { 64 };
+            if flags == 0 {
+                Command::Truncate(Trailer { fork: None, items: read_items(rest, count) })
+            } else {
+                Command::Truncate(Trailer { fork: Some(read_fork(rest)), items: read_items(after(rest, 28), count) })
+            }
+        }
+        7 => Command::Checkpoint { slot: count, checkpoint: flags },
+        8 => {
+            let donor = if has_donor(flags) {
+                Some(Donor { kept: number(at(rest, 1)), slot: number(at(rest, 2)) })
+            } else {
+                None
+            };
+            Command::Adopt(Adoption { slot: count, checkpoint: flags, length: at(rest, 0), donor })
+        }
+        9 => Command::Evict { slot: count, has_vote: flags == 2, change: total },
+        10 => Command::SampleOne { slot: count, position: at(rest, 0), sample: read_sample(after(rest, 1)) },
+        12 => Command::PrepareFork(read_fork(rest)),
+        13 => Command::FinishFork(read_fork(rest)),
+        14 => Command::Await { count, wants_answer: flags == 1 },
+        19 => Command::Store(read_storage(rest)),
+        20 => Command::Resume { generation: count, cuts: flags },
+        21 => Command::MapSlabs(read_map(rest)),
+        22 => {
+            let count = if count < 64 { count } else { 64 };
+            let rows = count as usize;
+            let (slots, rest) = (copy(rest, rows), after(rest, rows));
+            let (positions, rest) = (copy(rest, rows), after(rest, rows));
+            Command::SampleAll(Resampled { slots, positions, samples: read_samples(rest, count) })
+        }
+        _ => Command::Rest,
+    }
+}
+
+/// The words of a message, or nothing if there is no such message.
+#[total]
+pub fn encode(command: &Command) -> Option<Vec<u32>>
+    ensures { result ≡ cond (command_fits command.now) (Some (command_words command.now)) None }
+{
+    if command_fits(command) { Some(command_words(command)) } else { None }
+}
+
+/// The message at the front of the words, and how many words it has. Nothing if there is none, which is also
+/// so if its end isn't there yet.
+#[total]
+pub fn decode(words: &[u32]) -> Option<(Command, usize)>
+    ensures only_these {
+        (found : _) → result ≡ Some found
+        → (command_fits found.0 ≡ true) × (words.now ≡ command_words found.0 ++ drop found.1 words.now)
+    }
+    ensures all_of_these {
+        (command : _) (rest : List ℕ) → command_fits command ≡ true → words.now ≡ command_words command ++ rest
+        → (found : _) × (result ≡ Some found) × (found.0 ≡ command) × (found.1 ≡ length (command_words command))
+    }
+{
+    let command = read_command(words);
+    let written = encode(&command)?;
+    if !starts_with(words, written.as_slice()) {
+        return None;
+    }
+    Some((command, written.len()))
+}

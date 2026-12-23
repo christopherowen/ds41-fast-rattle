@@ -1,0 +1,88 @@
+-- What several messages have in them is the same again after it is written and read.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.wire.crate.proofs.Trips use number-word
+from Rattle.wire.specs use are_small, number, options_words, read_options, wide, wide_words, word
+from Rattle.wire.specs.Parts use
+    ahead_fits, ahead_words, lives_words, map_fits, map_words, read_ahead, read_lives, read_map, read_samples,
+    read_snapshot, read_storage, read_wides, samples_words, snapshot_fits, snapshot_words, storage_fits,
+    storage_words
+from Rattle.wire.types use
+    parts-Ahead as Ahead, parts-Live as Live, parts-Map as Map, parts-Sample as Sample, parts-Snapshot as Snapshot,
+    parts-Storage as Storage
+from RattleGenerated.Prelude use cond, min
+from native.Bool use eqb
+from native.List use drop, drop_left, length, take, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Parts of a list
+
+-- A part whose length is known is taken from the front, and the rest is left.
+pub cut : (count : ℕ) (part rest : List ℕ)
+    → length part ≡ count → (take count (part ++ rest) ≡ part) × (drop count (part ++ rest) ≡ rest)
+cut count part rest long =
+    (subst (λ size. take size (part ++ rest) ≡ part) long (take_left part rest),
+      subst (λ size. drop size (part ++ rest) ≡ rest) long (drop_left part rest))
+
+pub whole : (number : ℕ) → number % 4294967296 + 4294967296 * (number / 4294967296) ≡ number
+whole number = omega
+
+-- ## Samples
+
+pub samples_again : (samples : List Sample) (rest : List ℕ)
+    → read_samples (length samples) (samples_words samples ++ rest) ≡ samples
+samples_again [] _ = refl
+samples_again (sample ∷ samples) rest = grind (samples_again samples rest, whole sample.seed)
+
+pub samples_long : (samples : List Sample) → length (samples_words samples) ≡ 6 * length samples
+samples_long [] = refl
+samples_long (sample ∷ samples) = omega (samples_long samples)
+
+pub options_again : (numbers : List (Option ℕ)) → are_small numbers ≡ true → read_options (options_words numbers) ≡ numbers
+options_again [] _ = refl
+options_again (number ∷ numbers) small = grind (options_again numbers, number-word)
+
+pub options_long : (numbers : List (Option ℕ)) → length (options_words numbers) ≡ length numbers
+options_long [] = refl
+options_long (_ ∷ numbers) = omega (options_long numbers)
+
+-- ## The others
+
+pub snapshot_again : (snapshot : Snapshot) (rest : List ℕ)
+    → snapshot_fits snapshot ≡ true
+    → (read_snapshot (length snapshot.slots) (snapshot_words snapshot ++ rest) ≡ snapshot)
+      × (drop (length snapshot.slots) (drop (length snapshot.slots) (snapshot_words snapshot ++ rest)) ≡ rest)
+snapshot_again snapshot rest fits =
+    let long : length snapshot.depths ≡ length snapshot.slots = grind only fits in
+    let slots = cut (length snapshot.slots) snapshot.slots (snapshot.depths ++ rest) refl in
+    let depths = cut (length snapshot.slots) snapshot.depths rest long in
+    let joined = append_assoc snapshot.slots snapshot.depths rest in
+    grind only (slots, depths, joined)
+
+pub ahead_again : (ahead : Ahead) (rest : List ℕ)
+    → (read_ahead (ahead_words ahead ++ rest) ≡ ahead)
+      × (drop (length ahead.tokens) (drop 6 (ahead_words ahead ++ rest)) ≡ rest)
+ahead_again ahead rest = grind only (cut (length ahead.tokens) ahead.tokens rest refl)
+
+pub map_again : (map : Map) (rest : List ℕ) → read_map (map_words map ++ rest) ≡ map
+map_again map rest = grind only (cut (length map.slabs) map.slabs rest refl, whole map.floor)
+
+-- ## Records on the disk
+
+pub lives_again : (lives : List Live) (rest : List ℕ)
+    → read_lives (length lives) (lives_words lives ++ rest) ≡ lives
+lives_again [] _ = refl
+lives_again (live ∷ lives) rest = grind (lives_again lives rest, whole live.id, whole live.used)
+
+pub storage_again : (storage : Storage) (rest : List ℕ)
+    → storage_fits storage ≡ true → read_storage (storage_words storage ++ rest) ≡ storage
+storage_again record { replaced = []; kept = kept; .. } rest fits =
+    grind (number-word, lives_again kept rest, whole)
+storage_again record { replaced = [ a ]; .. } rest fits = grind (number-word, whole)
+storage_again record { replaced = [ a, b ]; .. } rest fits = grind (number-word, whole)
+storage_again record { replaced = [ a, b, c ]; .. } rest fits = grind (number-word, whole)
+storage_again record { replaced = [ a, b, c, d ]; .. } rest fits = grind (number-word, whole)
+storage_again record { replaced = _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _; .. } _ fits = grind

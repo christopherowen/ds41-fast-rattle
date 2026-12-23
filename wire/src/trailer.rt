@@ -1,0 +1,310 @@
+//! The page tables' changes after a step: slots that get shorter, and the forks of one.
+//!
+//! They have a message of their own, or go at the end of the next step's.
+
+ghost { from native.List use drop };
+ghost {
+    from Rattle.wire.specs.Trailer use
+        branch_fits, cell, column, fork_fits, fork_words, items_fit, items_words, read_branch, read_fork, read_items,
+        read_trailer, trailer_fits, trailer_words
+};
+
+use crate::words::{after, at, is_small, number, starts_with, word, ABSENT, LIMIT};
+use std::vec::Vec;
+
+/// `kMaxSlots`.
+pub const MAX_SLOTS: u32 = 64;
+
+/// `WireTruncateItem`: the slot keeps `length` tokens.
+#[derive(Drop)]
+pub struct Truncation {
+    pub slot: u32,
+    pub length: u32,
+    /// The row of the batch whose state the slot commits.
+    pub tap_row: Option<u32>,
+    /// The first row of the batch that goes into the drafter's window, and its position.
+    pub batch_row: Option<u32>,
+    pub base: Option<u32>,
+}
+
+/// One other choice for the token after `depth` drafts, in a slot of its own.
+#[derive(Drop)]
+pub struct Branch {
+    pub slot: u32,
+    pub depth: u32,
+    pub row: Option<u32>,
+    pub token: u32,
+    pub length: u32,
+}
+
+/// `WireForkCmd`.
+#[derive(Drop)]
+pub struct Fork {
+    pub slot: u32,
+    pub base: u32,
+    pub winner: Option<u32>,
+    pub branches: Vec<Branch>,
+    /// How many of the winner's entries the slot takes.
+    pub kept: u32,
+    /// The tokens after the first branch's own.
+    pub second: Option<u32>,
+    pub third: Option<u32>,
+}
+
+/// `InlineTruncateWireHdr`, and what comes after it.
+#[derive(Drop)]
+pub struct Trailer {
+    pub fork: Option<Fork>,
+    pub items: Vec<Truncation>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Field {
+    Slot,
+    Depth,
+    Row,
+    Token,
+    Length,
+}
+
+/// `kMaxWireForkBranches`.
+const MAX_BRANCHES: usize = 4;
+
+#[total]
+pub fn fork_fits(fork: &Fork) -> bool
+    ensures { result ≡ fork_fits fork.now }
+{
+    let count = fork.branches.len();
+    let has_winner = match fork.winner {
+        Some(winner) => (winner as usize) < count,
+        None => true,
+    };
+    let numbers = fork.slot < MAX_SLOTS && fork.base < LIMIT && fork.kept < LIMIT;
+    if !(numbers && 0 < count && count <= MAX_BRANCHES && has_winner && is_small(fork.second) && is_small(fork.third)) {
+        return false;
+    }
+    for branch in &fork.branches {
+        if !branch_fits(branch) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn branch_fits(branch: &Branch) -> bool
+    ensures { result ≡ branch_fits branch.now }
+{
+    branch.slot < MAX_SLOTS && branch.depth < LIMIT && is_small(branch.row) && branch.token < LIMIT
+        && 0 < branch.length && branch.length < LIMIT
+}
+
+#[total]
+pub fn push_fork(words: &mut Vec<u32>, fork: &Fork)
+    requires { length fork.now.branches ≤ 4 }
+    ensures { words.new ≡ words.old ++ fork_words fork.now }
+{
+    let branches = fork.branches.as_slice();
+    words.extend_from_copies(&[fork.slot, fork.base, branches.len() as u32, word(fork.winner)]);
+    push_column(words, branches, Field::Slot);
+    push_column(words, branches, Field::Depth);
+    push_column(words, branches, Field::Row);
+    push_column(words, branches, Field::Token);
+    push_column(words, branches, Field::Length);
+    words.extend_from_copies(&[fork.kept, word(fork.second), word(fork.third), 0]);
+}
+
+/// One field of the four places for a branch.
+#[total]
+fn push_column(words: &mut Vec<u32>, branches: &[Branch], field: Field)
+    ensures { words.new ≡ words.old ++ column field branches.now }
+{
+    let first = cell(branches, 0, field);
+    let second = cell(branches, 1, field);
+    let third = cell(branches, 2, field);
+    let fourth = cell(branches, 3, field);
+    words.extend_from_copies(&[first, second, third, fourth]);
+}
+
+#[total]
+fn cell(branches: &[Branch], index: usize, field: Field) -> u32
+    ensures { result ≡ cell field branches.now index }
+{
+    if index >= branches.len() {
+        return match field {
+            Field::Length => 1,
+            _ => ABSENT,
+        };
+    }
+    let branch = &branches[index];
+    match field {
+        Field::Slot => branch.slot,
+        Field::Depth => branch.depth,
+        Field::Row => word(branch.row),
+        Field::Token => branch.token,
+        Field::Length => branch.length,
+    }
+}
+
+#[total]
+pub fn read_fork(words: &[u32]) -> Fork
+    ensures { result ≡ read_fork words.now }
+{
+    let count = at(words, 2);
+    let mut branches = Vec::new();
+    if 0 < count {
+        branches.push(read_branch(words, 0));
+    }
+    if 1 < count {
+        branches.push(read_branch(words, 1));
+    }
+    if 2 < count {
+        branches.push(read_branch(words, 2));
+    }
+    if 3 < count {
+        branches.push(read_branch(words, 3));
+    }
+    Fork {
+        slot: at(words, 0),
+        base: at(words, 1),
+        winner: number(at(words, 3)),
+        branches,
+        kept: at(words, 24),
+        second: number(at(words, 25)),
+        third: number(at(words, 26)),
+    }
+}
+
+#[total]
+fn read_branch(words: &[u32], index: usize) -> Branch
+    requires { index < 4 }
+    ensures { result ≡ read_branch words.now index }
+{
+    Branch {
+        slot: at(words, 4 + index),
+        depth: at(words, 8 + index),
+        row: number(at(words, 12 + index)),
+        token: at(words, 16 + index),
+        length: at(words, 20 + index),
+    }
+}
+
+#[total]
+pub fn items_fit(items: &[Truncation]) -> bool
+    ensures { result ≡ items_fit items.now }
+{
+    for item in items {
+        let numbers = item.slot < MAX_SLOTS && item.length < LIMIT;
+        if !(numbers && is_small(item.tap_row) && is_small(item.batch_row) && is_small(item.base)) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+pub fn push_items(words: &mut Vec<u32>, items: &[Truncation])
+    ensures { words.new ≡ words.old ++ items_words items.now }
+{
+    for item in items {
+        words.extend_from_copies(&[item.slot, item.length, word(item.tap_row), word(item.batch_row), word(item.base)]);
+    }
+}
+
+/// The items at the front of the words. Those that aren't there are of zeros.
+#[total]
+pub fn read_items(words: &[u32], count: u32) -> Vec<Truncation>
+    ensures { result ≡ read_items count words.now }
+{
+    let mut items = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        items.push(Truncation {
+            slot: at(rest, 0),
+            length: at(rest, 1),
+            tap_row: number(at(rest, 2)),
+            batch_row: number(at(rest, 3)),
+            base: number(at(rest, 4)),
+        });
+        rest = after(rest, 5);
+        left -= 1;
+    }
+    items
+}
+
+#[total]
+pub fn trailer_fits(trailer: &Trailer) -> bool
+    ensures { result ≡ trailer_fits trailer.now }
+{
+    let count = trailer.items.len();
+    let fits = match &trailer.fork {
+        Some(fork) => fork_fits(fork),
+        None => 0 < count,
+    };
+    fits && count <= MAX_SLOTS as usize && items_fit(trailer.items.as_slice())
+}
+
+#[total]
+pub fn push_trailer(words: &mut Vec<u32>, trailer: &Trailer)
+    requires { trailer_fits trailer.now ≡ true }
+    ensures { words.new ≡ words.old ++ trailer_words trailer.now }
+{
+    let count = trailer.items.len() as u32;
+    match &trailer.fork {
+        Some(fork) => {
+            words.push(count + 65536);
+            push_fork(words, fork);
+        }
+        None => words.push(count),
+    }
+    push_items(words, trailer.items.as_slice());
+}
+
+#[total]
+pub fn read_trailer(words: &[u32]) -> Trailer
+    ensures { result ≡ read_trailer words.now }
+{
+    let first = at(words, 0);
+    let rest = after(words, 1);
+    let count = first % 65536;
+    let count = if count < MAX_SLOTS { count } else { MAX_SLOTS };
+    if first / 65536 % 2 == 1 {
+        Trailer { fork: Some(read_fork(rest)), items: read_items(after(rest, 28), count) }
+    } else {
+        Trailer { fork: None, items: read_items(rest, count) }
+    }
+}
+
+/// The words of a trailer, or nothing if there is no such trailer.
+#[total]
+pub fn encode(trailer: &Trailer) -> Option<Vec<u32>>
+    ensures { result ≡ cond (trailer_fits trailer.now) (Some (trailer_words trailer.now)) None }
+{
+    if !trailer_fits(trailer) {
+        return None;
+    }
+    let mut words = Vec::new();
+    push_trailer(&mut words, trailer);
+    Some(words)
+}
+
+/// The trailer at the front of the words, and how many words it has. `read_inline_trailer`, but this refuses a
+/// trailer with a slot, a count or a flag that `encode` never writes.
+#[total]
+pub fn decode(words: &[u32]) -> Option<(Trailer, usize)>
+    ensures only_these {
+        (found : _) → result ≡ Some found
+        → (trailer_fits found.0 ≡ true) × (words.now ≡ trailer_words found.0 ++ drop found.1 words.now)
+    }
+    ensures all_of_these {
+        (trailer : _) (rest : List ℕ) → trailer_fits trailer ≡ true → words.now ≡ trailer_words trailer ++ rest
+        → (found : _) × (result ≡ Some found) × (found.0 ≡ trailer) × (found.1 ≡ length (trailer_words trailer))
+    }
+{
+    let trailer = read_trailer(words);
+    let written = encode(&trailer)?;
+    if !starts_with(words, written.as_slice()) {
+        return None;
+    }
+    Some((trailer, written.len()))
+}

@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use drop_of_length-le, get_or-eq_default, take_of_length-le
+from std.List use append-nil, append_assoc
+
+pub mod Agreements
+pub mod Commands
+pub mod Messages
+pub mod Order
+pub mod Parts
+pub mod Rehearsals
+pub mod Trailers
+pub mod Trips
+pub mod Words
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, drop_of_length-le, get_or-eq_default, take_of_length-le)

@@ -1,0 +1,113 @@
+-- What is found in the words of a message, and what is written.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Messages {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.wire.crate.proofs.Commands use command_again
+from Rattle.wire.crate.proofs.Trips use begins, is_read, is_written, only_fits, splits
+from Rattle.wire.specs use has, starts_with
+from Rattle.wire.specs.Command use command_fits, command_words, read_command
+from Rattle.wire.specs.Draft use trailer_part
+from Rattle.wire.specs.Forward use ahead_part, fork_part, image_part, pair_part, slice_part, snapshot_part
+from Rattle.wire.specs.Parts use samples_words
+from RattleGenerated.Prelude use inl, inr
+from native.List use length
+from std.Bool use false, true
+from std.List use List, append-nil, append_assoc, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## A forward pass is written part by part
+
+then : (start part rest : List ℕ) {now final : List ℕ}
+    → now ≡ start ++ part → final ≡ now ++ rest → final ≡ start ++ (part ++ rest)
+then start part rest first last = last ∙ ap (λ list. list ++ rest) first ∙ append_assoc start part rest
+
+pub forward-push_forward-returns : goal.forward-push_forward-returns-goal
+forward-push_forward-returns it =
+    let forward = it.args.forward.now in
+    let start = it.args.words.old in
+    let after_slots = it.borrow-extend_from_copies.new in
+    let after_tokens = it.borrow-extend_from_copies-2.new in
+    let after_positions = it.borrow-extend_from_copies-3.new in
+    let after_samples = it.borrow-push_samples.new in
+    let after_snapshot = it.borrow-push_snapshot_part.new in
+    let after_fork = it.borrow-push_fork_part.new in
+    let after_ahead = it.borrow-push_ahead_part.new in
+    let after_trailer = it.borrow-push_trailer_part.new in
+    let after_image = it.after-match-image.words in
+    let slots : after_slots ≡ start ++ forward.slots =
+      grind only (it.extend_from_copies.ensures.value, it.as_slice.ensures.value) in
+    let tokens : after_tokens ≡ after_slots ++ forward.tokens =
+      grind only (it.extend_from_copies-2.ensures.value, it.as_slice-2.ensures.value) in
+    let positions : after_positions ≡ after_tokens ++ forward.positions =
+      grind only (it.extend_from_copies-3.ensures.value, it.as_slice-3.ensures.value) in
+    let samples : after_samples ≡ after_positions ++ samples_words forward.samples =
+      grind only (it.push_samples.ensures.value, it.as_slice-4.ensures.value) in
+    let image : after_image ≡ after_trailer ++ image_part forward.image =
+      elim it.after-match-image.branch [
+        | inl way ↦ way.words-is ∙ way.push.ensures.value
+            ∙ ap (λ image. after_trailer ++ image_part image) (sym way.in-Some.is)
+        | inr way ↦ way.words-is ∙ sym (append-nil after_trailer)
+            ∙ ap (λ image. after_trailer ++ image_part image) (sym way.in-None.is)
+      ] in
+    let last_part = slice_part forward.slice ++ pair_part (has 8388608 forward.flags) (length forward.slots) in
+    let last : it.args.words.new ≡ after_image ++ last_part =
+      grind only (it.push_last.ensures.value, it.has.ensures.value, it.len.ensures.value) in
+    let from_image = image_part forward.image ++ last_part in
+    let from_trailer = trailer_part forward.trailer ++ from_image in
+    let from_ahead = ahead_part forward.ahead ++ from_trailer in
+    let from_fork = fork_part forward.fork ++ from_ahead in
+    let from_snapshot = snapshot_part forward.snapshot ++ from_fork in
+    let from_samples = samples_words forward.samples ++ from_snapshot in
+    let from_positions = forward.positions ++ from_samples in
+    let with_image = then after_trailer (image_part forward.image) last_part image last in
+    let with_trailer =
+      then after_ahead (trailer_part forward.trailer) from_image it.push_trailer_part.ensures.value with_image in
+    let with_ahead =
+      then after_fork (ahead_part forward.ahead) from_trailer it.push_ahead_part.ensures.value with_trailer in
+    let with_fork =
+      then after_snapshot (fork_part forward.fork) from_ahead it.push_fork_part.ensures.value with_ahead in
+    let with_snapshot =
+      then after_samples (snapshot_part forward.snapshot) from_fork it.push_snapshot_part.ensures.value with_fork in
+    let with_samples = then after_positions (samples_words forward.samples) from_snapshot samples with_snapshot in
+    let with_positions = then after_tokens forward.positions from_samples positions with_samples in
+    let with_tokens = then after_slots forward.tokens from_positions tokens with_positions in
+    then start forward.slots (forward.tokens ++ from_positions) slots with_tokens
+
+-- ## Messages
+
+pub command-decode-returns-in_err-written-clause-all_of_these :
+    goal.command-decode-returns-in_err-written-clause-all_of_these-goal
+command-decode-returns-in_err-written-clause-all_of_these it command rest fits same =
+    let found = is_read {words = command_words} {read = read_command} command_again command rest it.read_command-command.ensures.value fits same in
+    let written = is_written {fits = command_fits} {words = command_words} it.encode-written.ensures.value fits found in
+    absurd (grind only (written, it.in_err-written.is))
+
+pub command-decode-returns-then-not-starts_with-clause-all_of_these :
+    goal.command-decode-returns-then-not-starts_with-clause-all_of_these-goal
+command-decode-returns-then-not-starts_with-clause-all_of_these it command rest fits same =
+    let found = is_read {words = command_words} {read = read_command} command_again command rest it.read_command-command.ensures.value fits same in
+    let written = is_written {fits = command_fits} {words = command_words} it.encode-written.ensures.value fits found in
+    let its : it.in_ok-written.field-0 ≡ command_words command = grind only (written, it.in_ok-written.is) in
+    let starts : it.starts_with.result ≡ true =
+      it.starts_with.ensures.value
+      ∙ ap (starts_with it.args.words.now) (it.as_slice.ensures.value ∙ its)
+      ∙ ap (λ those. starts_with those (command_words command)) same
+      ∙ begins (command_words command) rest in
+    absurd (grind only (starts, it.if-not-starts_with.is))
+
+pub command-decode-returns-clause-only_these : goal.command-decode-returns-clause-only_these-goal
+command-decode-returns-clause-only_these it found is =
+    let fits = only_fits {fits = command_fits} {words = command_words} {found = it.read_command-command.result}
+      (sym it.in_ok-written.is ∙ it.encode-written.ensures.value) in
+    let split = splits it.args.words.now it.as_slice.result.now
+      (sym it.starts_with.ensures.value ∙ it.if-not-starts_with.is) in
+    grind only (is, fits, split, it.as_slice.ensures.value, it.len.ensures.value)
+
+pub command-decode-returns-clause-all_of_these : goal.command-decode-returns-clause-all_of_these-goal
+command-decode-returns-clause-all_of_these it command rest fits same =
+    let found = is_read {words = command_words} {read = read_command} command_again command rest it.read_command-command.ensures.value fits same in
+    let written = is_written {fits = command_fits} {words = command_words} it.encode-written.ensures.value fits found in
+    let its : it.in_ok-written.field-0 ≡ command_words command = grind only (written, it.in_ok-written.is) in
+    (_, refl, found, it.len.ensures.value ∙ ap length its)

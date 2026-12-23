@@ -1,0 +1,50 @@
+-- What `decode` finds.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Trailers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.wire.crate.proofs.Trips use begins, is_read, is_written, only_fits, splits, trailer_again
+from Rattle.wire.specs use starts_with
+from Rattle.wire.specs.Trailer use read_trailer, trailer_fits, trailer_words
+from RattleGenerated.Prelude use cond
+from native.List use drop, length
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub trailer-decode-returns-in_err-written-clause-all_of_these :
+    goal.trailer-decode-returns-in_err-written-clause-all_of_these-goal
+trailer-decode-returns-in_err-written-clause-all_of_these it trailer rest fits same =
+    let found = is_read {words = trailer_words} {read = read_trailer} trailer_again trailer rest it.read_trailer-trailer.ensures.value fits same in
+    let written = is_written {fits = trailer_fits} {words = trailer_words} it.encode-written.ensures.value fits found in
+    absurd (grind only (written, it.in_err-written.is))
+
+pub trailer-decode-returns-then-not-starts_with-clause-all_of_these :
+    goal.trailer-decode-returns-then-not-starts_with-clause-all_of_these-goal
+trailer-decode-returns-then-not-starts_with-clause-all_of_these it trailer rest fits same =
+    let found = is_read {words = trailer_words} {read = read_trailer} trailer_again trailer rest it.read_trailer-trailer.ensures.value fits same in
+    let written = is_written {fits = trailer_fits} {words = trailer_words} it.encode-written.ensures.value fits found in
+    let its : it.in_ok-written.field-0 ≡ trailer_words trailer = grind only (written, it.in_ok-written.is) in
+    let starts : it.starts_with.result ≡ true =
+      it.starts_with.ensures.value
+      ∙ ap (starts_with it.args.words.now) (it.as_slice.ensures.value ∙ its)
+      ∙ ap (λ those. starts_with those (trailer_words trailer)) same
+      ∙ begins (trailer_words trailer) rest in
+    absurd (grind only (starts, it.if-not-starts_with.is))
+
+pub trailer-decode-returns-clause-only_these : goal.trailer-decode-returns-clause-only_these-goal
+trailer-decode-returns-clause-only_these it found is =
+    let fits = only_fits {fits = trailer_fits} {words = trailer_words} {found = it.read_trailer-trailer.result}
+      (sym it.in_ok-written.is ∙ it.encode-written.ensures.value) in
+    let split = splits it.args.words.now it.as_slice.result.now
+      (sym it.starts_with.ensures.value ∙ it.if-not-starts_with.is) in
+    grind only (is, fits, split, it.as_slice.ensures.value, it.len.ensures.value)
+
+pub trailer-decode-returns-clause-all_of_these : goal.trailer-decode-returns-clause-all_of_these-goal
+trailer-decode-returns-clause-all_of_these it trailer rest fits same =
+    let found = is_read {words = trailer_words} {read = read_trailer} trailer_again trailer rest it.read_trailer-trailer.ensures.value fits same in
+    let written = is_written {fits = trailer_fits} {words = trailer_words} it.encode-written.ensures.value fits found in
+    let its : it.in_ok-written.field-0 ≡ trailer_words trailer = grind only (written, it.in_ok-written.is) in
+    (_, refl, found, it.len.ensures.value ∙ ap length its)

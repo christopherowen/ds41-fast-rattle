@@ -1,0 +1,264 @@
+//! `CMD_FORWARD`: a pass of the model over some rows, and what is joined to it.
+
+ghost { from Rattle.wire.specs.Draft use trailer_as, trailer_part };
+ghost {
+    from Rattle.wire.specs.Forward use
+        ahead_as, ahead_part, follows, fork_as, fork_part, forward_body, forward_fits, is_plain, pair_part, parts_fit,
+        read_forward, shape_fits, slice_fits, slice_part, snapshot_as, snapshot_part, trailer_size
+};
+
+use crate::parts::{
+    ahead_fits, push_ahead, push_samples, push_snapshot, read_ahead, read_samples, read_snapshot, snapshot_fits, Ahead,
+    Sample, Snapshot
+};
+use crate::trailer::{fork_fits, push_fork, push_trailer, read_fork, read_trailer, trailer_fits, Fork, Trailer};
+use crate::words::{after, are_slots, at, copy, has};
+use std::vec::Vec;
+
+/// `WirePrefillSlice`: a chunk that stops before some layers.
+#[derive(Drop)]
+pub struct Slice {
+    pub generation: u32,
+    /// Bit L is set if it stops before layer L, from 2 to 20.
+    pub cuts: u32,
+}
+
+/// The flags' bits say which parts there are.
+#[derive(Drop)]
+pub struct Forward {
+    pub flags: u32,
+    /// The length of the whole prompt, or 0.
+    pub prompt: u32,
+    pub slots: Vec<u32>,
+    pub tokens: Vec<u32>,
+    pub positions: Vec<u32>,
+    pub samples: Vec<Sample>,
+    pub snapshot: Option<Snapshot>,
+    pub fork: Option<Fork>,
+    pub ahead: Option<Ahead>,
+    pub trailer: Option<Trailer>,
+    /// The number of the image's chunk.
+    pub image: Option<u32>,
+    pub slice: Option<Slice>,
+}
+
+pub const HAS_SAMPLES: u32 = 1;
+pub const HAS_SNAPSHOT: u32 = 128;
+pub const HAS_FORK: u32 = 512;
+pub const HAS_AHEAD: u32 = 1024;
+pub const HAS_TRAILER: u32 = 2048;
+pub const HAS_IMAGE: u32 = 1_048_576;
+pub const HAS_SLICE: u32 = 4_194_304;
+/// Two chunks of a prompt run together, and the first has 16,384 rows.
+pub const IS_PAIR: u32 = 8_388_608;
+/// At most 1,024 rows run with the kernels for prompts.
+pub const IS_FORCED: u32 = 16_777_216;
+
+#[total]
+pub fn slice_fits(slice: &Slice) -> bool
+    ensures { result ≡ slice_fits slice.now }
+{
+    0 < slice.generation && 0 < slice.cuts && slice.cuts % 4 == 0 && slice.cuts < 2_097_152
+}
+
+/// The flags that never go with a pair, nor with a forced pass.
+#[total]
+fn is_plain(flags: u32) -> bool
+    ensures { result ≡ is_plain flags }
+{
+    !(has(flags, 32) || has(flags, 64) || has(flags, HAS_SNAPSHOT) || has(flags, HAS_FORK) || has(flags, HAS_IMAGE)
+        || has(flags, 2_097_152) || has(flags, HAS_SLICE))
+}
+
+/// The rows that are read ahead with a pair are those after it, in the same slot.
+#[total]
+fn follows(forward: &Forward) -> bool
+    ensures { result ≡ follows forward.now }
+{
+    let Some(ahead) = &forward.ahead else {
+        return true
+    };
+    let end = ahead.start as u64 + ahead.tokens.len() as u64;
+    has(forward.flags, 4)
+        && ahead.slot == at(forward.slots.as_slice(), 0)
+        && ahead.start as u64 == at(forward.positions.as_slice(), 0) as u64 + forward.slots.len() as u64
+        && (forward.prompt == 0 || end <= forward.prompt as u64)
+}
+
+#[total]
+fn shape_fits(forward: &Forward) -> bool
+    ensures { result ≡ shape_fits forward.now }
+{
+    let (count, flags) = (forward.slots.len(), forward.flags);
+    let forced = !has(flags, IS_FORCED)
+        || (is_plain(flags) && !has(flags, IS_PAIR) && count <= 1024 && count as u64 <= forward.prompt as u64);
+    if !has(flags, IS_PAIR) {
+        return 0 < count && count <= 16384 && forced;
+    }
+    24577 <= count && count <= 32768 && forced && is_plain(flags) && !has(flags, 8) && !has(flags, 16) && follows(forward)
+}
+
+#[total]
+fn parts_fit(forward: &Forward) -> bool
+    ensures { result ≡ parts_fit forward.now }
+{
+    let flags = forward.flags;
+    let snapshot = match &forward.snapshot {
+        Some(snapshot) => has(flags, HAS_SNAPSHOT) && snapshot_fits(snapshot),
+        None => !has(flags, HAS_SNAPSHOT),
+    };
+    let fork = match &forward.fork {
+        Some(fork) => has(flags, HAS_FORK) && fork_fits(fork),
+        None => !has(flags, HAS_FORK),
+    };
+    let ahead = match &forward.ahead {
+        Some(ahead) => has(flags, HAS_AHEAD) && ahead_fits(ahead),
+        None => !has(flags, HAS_AHEAD),
+    };
+    let trailer = match &forward.trailer {
+        Some(trailer) => has(flags, HAS_TRAILER) && trailer_fits(trailer),
+        None => !has(flags, HAS_TRAILER),
+    };
+    let image = match forward.image {
+        Some(image) => has(flags, HAS_IMAGE) && 0 < image,
+        None => !has(flags, HAS_IMAGE),
+    };
+    let slice = match &forward.slice {
+        Some(slice) => has(flags, HAS_SLICE) && slice_fits(slice),
+        None => !has(flags, HAS_SLICE),
+    };
+    snapshot && fork && ahead && trailer && image && slice
+}
+
+#[total]
+pub fn forward_fits(forward: &Forward) -> bool
+    ensures { result ≡ forward_fits forward.now }
+{
+    let count = forward.slots.len();
+    shape_fits(forward)
+        && are_slots(forward.slots.as_slice())
+        && forward.tokens.len() == count
+        && forward.positions.len() == count
+        && forward.samples.len() == (if has(forward.flags, HAS_SAMPLES) { count } else { 0 })
+        && parts_fit(forward)
+}
+
+#[total]
+pub fn push_forward(words: &mut Vec<u32>, forward: &Forward)
+    requires { forward_fits forward.now ≡ true }
+    ensures { words.new ≡ words.old ++ forward_body forward.now }
+{
+    words.extend_from_copies(forward.slots.as_slice());
+    words.extend_from_copies(forward.tokens.as_slice());
+    words.extend_from_copies(forward.positions.as_slice());
+    push_samples(words, forward.samples.as_slice());
+    push_snapshot_part(words, &forward.snapshot);
+    push_fork_part(words, &forward.fork);
+    push_ahead_part(words, &forward.ahead);
+    push_trailer_part(words, &forward.trailer);
+    if let Some(image) = forward.image {
+        words.push(image);
+    }
+    push_last(words, &forward.slice, has(forward.flags, IS_PAIR), forward.slots.len());
+}
+
+#[total]
+fn push_snapshot_part(words: &mut Vec<u32>, snapshot: &Option<Snapshot>)
+    requires { (is_there : Bool) × (snapshot_as is_there snapshot.now ≡ true) }
+    ensures { words.new ≡ words.old ++ snapshot_part snapshot.now }
+{
+    if let Some(snapshot) = snapshot {
+        words.push(snapshot.slots.len() as u32);
+        push_snapshot(words, snapshot);
+    }
+}
+
+#[total]
+fn push_fork_part(words: &mut Vec<u32>, fork: &Option<Fork>)
+    requires { (is_there : Bool) × (fork_as is_there fork.now ≡ true) }
+    ensures { words.new ≡ words.old ++ fork_part fork.now }
+{
+    if let Some(fork) = fork {
+        push_fork(words, fork);
+    }
+}
+
+#[total]
+fn push_ahead_part(words: &mut Vec<u32>, ahead: &Option<Ahead>)
+    requires { (is_there : Bool) × (ahead_as is_there ahead.now ≡ true) }
+    ensures { words.new ≡ words.old ++ ahead_part ahead.now }
+{
+    if let Some(ahead) = ahead {
+        push_ahead(words, ahead);
+    }
+}
+
+#[total]
+fn push_trailer_part(words: &mut Vec<u32>, trailer: &Option<Trailer>)
+    requires { (is_there : Bool) × (trailer_as is_there trailer.now ≡ true) }
+    ensures { words.new ≡ words.old ++ trailer_part trailer.now }
+{
+    if let Some(trailer) = trailer {
+        push_trailer(words, trailer);
+    }
+}
+
+#[total]
+fn push_last(words: &mut Vec<u32>, slice: &Option<Slice>, is_pair: bool, count: usize)
+    requires { is_pair ≡ true → 16384 ≤ count × count ≤ 32768 }
+    ensures { words.new ≡ words.old ++ (slice_part slice.now ++ pair_part is_pair count) }
+{
+    if let Some(slice) = slice {
+        words.extend_from_copies(&[slice.generation, slice.cuts]);
+    }
+    if is_pair {
+        // `WirePaired32k`: how many rows each chunk has.
+        words.extend_from_copies(&[16384, (count - 16384) as u32]);
+    }
+}
+
+/// `count` is that of the rows.
+#[total]
+pub fn read_forward(words: &[u32], flags: u32, prompt: u32, count: u32) -> Forward
+    ensures { result ≡ read_forward flags prompt count words.now }
+{
+    let count = if count < 32768 { count } else { 32768 };
+    let rows = count as usize;
+    let (slots, rest) = (copy(words, rows), after(words, rows));
+    let (tokens, rest) = (copy(rest, rows), after(rest, rows));
+    let (positions, rest) = (copy(rest, rows), after(rest, rows));
+    let sampled = if has(flags, HAS_SAMPLES) { count } else { 0 };
+    let (samples, rest) = (read_samples(rest, sampled), after(rest, 6 * sampled as usize));
+    let (snapshot, rest) = if has(flags, HAS_SNAPSHOT) {
+        let kept = at(rest, 0) as usize;
+        let rest = after(rest, 1);
+        (Some(read_snapshot(rest, kept)), after(after(rest, kept), kept))
+    } else {
+        (None, rest)
+    };
+    let (fork, rest) = if has(flags, HAS_FORK) { (Some(read_fork(rest)), after(rest, 28)) } else { (None, rest) };
+    let (ahead, rest) = if has(flags, HAS_AHEAD) {
+        let next = at(rest, 2) as usize;
+        (Some(read_ahead(rest)), after(after(rest, 6), next))
+    } else {
+        (None, rest)
+    };
+    let (trailer, rest) = if has(flags, HAS_TRAILER) {
+        (Some(read_trailer(rest)), after(rest, trailer_size(rest)))
+    } else {
+        (None, rest)
+    };
+    let (image, rest) = if has(flags, HAS_IMAGE) { (Some(at(rest, 0)), after(rest, 1)) } else { (None, rest) };
+    let slice = if has(flags, HAS_SLICE) { Some(Slice { generation: at(rest, 0), cuts: at(rest, 1) }) } else { None };
+    Forward { flags, prompt, slots, tokens, positions, samples, snapshot, fork, ahead, trailer, image, slice }
+}
+
+/// How many words the trailer at the front has.
+#[total]
+fn trailer_size(words: &[u32]) -> usize
+    ensures { result ≡ trailer_size words.now }
+{
+    let first = at(words, 0);
+    let count = (first % 65536) as usize;
+    if first / 65536 % 2 == 1 { 29 + 5 * count } else { 1 + 5 * count }
+}

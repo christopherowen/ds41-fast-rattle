@@ -1,0 +1,127 @@
+-- The words of what several messages have in them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Rattle.wire.specs use are_slots, is_none, number, wide, wide_words, word
+from Rattle.wire.types use
+    parts-Ahead as Ahead, parts-Live as Live, parts-Map as Map, parts-Sample as Sample, parts-Snapshot as Snapshot,
+    parts-Storage as Storage
+from RattleGenerated.Prelude use cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub samples_words : List Sample → List ℕ
+samples_words [] = []
+samples_words (sample ∷ rest) =
+    wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k, sample.depth ] ++ samples_words rest
+
+abbrev pub read_samples : (count : ℕ) → List ℕ → List Sample
+read_samples zero _ = []
+read_samples (suc count) words = record {
+  seed = wide words 0;
+  temperature = get_or words 2 0;
+  top_p = get_or words 3 0;
+  top_k = get_or words 4 0;
+  depth = get_or words 5 0;
+} ∷ read_samples count (drop 6 words)
+
+abbrev pub snapshot_fits : Snapshot → Bool
+snapshot_fits snapshot =
+    ltb 0 (length snapshot.slots) && leb (length snapshot.slots) 64
+      && eqb (length snapshot.depths) (length snapshot.slots) && are_slots snapshot.slots
+
+abbrev pub snapshot_words : Snapshot → List ℕ
+snapshot_words snapshot = snapshot.slots ++ snapshot.depths
+
+abbrev pub read_snapshot : (count : ℕ) → List ℕ → Snapshot
+read_snapshot count words = record { slots = take count words; depths = take count (drop count words); }
+
+abbrev pub ahead_fits : Ahead → Bool
+ahead_fits ahead =
+    ltb ahead.slot 64 && ltb 0 (length ahead.tokens) && leb (length ahead.tokens) 16384
+      && leb (ahead.start + length ahead.tokens) 1048576 && ltb ahead.split (length ahead.tokens)
+      && eqb (ahead.split % 4) 0
+
+abbrev pub ahead_words : Ahead → List ℕ
+ahead_words ahead =
+    [ ahead.slot, ahead.start, length ahead.tokens, ahead.split, cond (eqb ahead.split 0) 0 1, 0 ] ++ ahead.tokens
+
+abbrev pub read_ahead : List ℕ → Ahead
+read_ahead words = record {
+  slot = get_or words 0 0;
+  start = get_or words 1 0;
+  split = get_or words 3 0;
+  tokens = take (get_or words 2 0) (drop 6 words);
+}
+
+abbrev pub map_fits : Map → Bool
+map_fits map = ltb 0 map.change && leb (length map.slabs) 16384
+
+abbrev pub map_words : Map → List ℕ
+map_words map = [ map.kind, length map.slabs, map.change, 0 ] ++ wide_words map.floor ++ map.slabs
+
+abbrev pub read_map : List ℕ → Map
+read_map words = record {
+  kind = get_or words 0 0;
+  change = get_or words 2 0;
+  floor = wide words 4;
+  slabs = take (get_or words 1 0) (drop 6 words);
+}
+
+-- ## Records on the disk
+
+abbrev pub lives_words : List Live → List ℕ
+lives_words [] = []
+lives_words (live ∷ rest) = wide_words live.id ++ wide_words live.used ++ lives_words rest
+
+abbrev pub read_lives : (count : ℕ) → List ℕ → List Live
+read_lives zero _ = []
+read_lives (suc count) words =
+    record { id = wide words 0; used = wide words 2; } ∷ read_lives count (drop 4 words)
+
+abbrev pub read_wides : (count : ℕ) → List ℕ → List ℕ
+read_wides zero _ = []
+read_wides (suc count) words = wide words 0 ∷ read_wides count (drop 2 words)
+
+abbrev pub has_slot : (kind : ℕ) → Option ℕ → Bool
+has_slot kind none = eqb kind 3
+has_slot _ (some slot) = ltb slot 64
+
+abbrev pub storage_fits : Storage → Bool
+storage_fits storage =
+    ltb 0 storage.kind && leb storage.kind 3 && has_slot storage.kind storage.slot
+      && cond (eqb storage.kind 3)
+        (eqb (length storage.replaced) 0 && leb (length storage.kept) 1024)
+        (leb (length storage.replaced) 4 && eqb (length storage.kept) 0)
+
+abbrev pub storage_words : Storage → List ℕ
+storage_words storage =
+    [ storage.kind, word storage.slot ] ++ wide_words storage.id ++ wide_words storage.digest
+      ++ wide_words storage.now
+      ++ [ storage.length, storage.checkpoint, storage.strict_end, storage.strict_chunk ]
+      ++ [ storage.strict_frozen, storage.relaxed_end, length storage.replaced + length storage.kept, 0 ]
+      ++ wide_words (get_or storage.replaced 0 0) ++ wide_words (get_or storage.replaced 1 0)
+      ++ wide_words (get_or storage.replaced 2 0) ++ wide_words (get_or storage.replaced 3 0)
+      ++ lives_words storage.kept
+
+abbrev pub read_storage : List ℕ → Storage
+read_storage words =
+    let kind = get_or words 0 0 in
+    let count = get_or words 14 0 in
+    record {
+      kind = kind;
+      slot = number (get_or words 1 0);
+      id = wide words 2;
+      digest = wide words 4;
+      now = wide words 6;
+      length = get_or words 8 0;
+      checkpoint = get_or words 9 0;
+      strict_end = get_or words 10 0;
+      strict_chunk = get_or words 11 0;
+      strict_frozen = get_or words 12 0;
+      relaxed_end = get_or words 13 0;
+      replaced = cond (eqb kind 3) [] (read_wides (min count 4) (drop 16 words));
+      kept = cond (eqb kind 3) (read_lives (min count 1024) (drop 24 words)) [];
+    }

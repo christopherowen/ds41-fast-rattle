@@ -1,0 +1,58 @@
+//! `HandshakePacket`: the first words between two ranks.
+
+ghost { from Rattle.wire.specs.Handshake use greeting_words, read_greeting };
+
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    /// RoCE through a switch, "DSSW".
+    Roce,
+    /// SparkNet, "DSSN".
+    SparkNet,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Greeting {
+    pub transport: Transport,
+    pub rank: u32,
+    pub ranks: u32,
+    /// How many layers have their weights.
+    pub layers: u32,
+}
+
+#[total]
+pub fn encode(greeting: Greeting) -> [u32; 4]
+    ensures { result ≡ greeting_words greeting }
+{
+    let magic: u32 = match greeting.transport {
+        Transport::Roce => 0x4453_5357,
+        Transport::SparkNet => 0x4453_534E,
+    };
+    [magic, greeting.rank, greeting.ranks, greeting.layers]
+}
+
+/// Nothing if there are not 4 words, or if the first is neither transport's.
+#[total]
+pub fn decode(words: &[u32]) -> Option<Greeting>
+    ensures { result ≡ read_greeting words.now }
+    ensures only_these { (found : _) → result ≡ Some found → words.now ≡ greeting_words found }
+    ensures all_of_these { (greeting : _) → words.now ≡ greeting_words greeting → result ≡ Some greeting }
+{
+    if words.len() != 4 {
+        return None;
+    }
+    let transport = match words[0] {
+        0x4453_5357 => Transport::Roce,
+        0x4453_534E => Transport::SparkNet,
+        _ => return None,
+    };
+    Some(Greeting { transport, rank: words[1], ranks: words[2], layers: words[3] })
+}
+
+/// Whether two ranks may go on: `other` is from `rank`, and the rest is the same as our own.
+#[total]
+pub fn is_expected(own: Greeting, other: Greeting, rank: u32) -> bool
+    ensures { (result ≡ true) ↔ (other ≡ record own { rank = rank }) }
+{
+    other == Greeting { transport: own.transport, rank, ranks: own.ranks, layers: own.layers }
+}

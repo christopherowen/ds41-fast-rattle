@@ -1,0 +1,86 @@
+    words.extend_from_copies(&[fork.kept, word(fork.second), word(fork.third), 0]);
+=>
+    words.extend_from_copies(&[fork.kept, word(fork.third), word(fork.second), 0]);
+----
+        token: at(words, 16 + index),
+=>
+        token: at(words, 20 + index),
+----
+            Field::Length => 1,
+=>
+            Field::Length => 0,
+----
+    fits && count <= MAX_SLOTS as usize && items_fit(trailer.items.as_slice())
+=>
+    fits && items_fit(trailer.items.as_slice())
+----
+            words.push(count + 65536);
+=>
+            words.push(count + 131072);
+----
+    at(words, index) as u64 + 4_294_967_296 * at(words, index + 1) as u64
+=>
+    at(words, index + 1) as u64 + 4_294_967_296 * at(words, index) as u64
+----
+    words.extend_from_copies(draft.scales.as_slice());
+    words.extend_from_copies(draft.tables.as_slice());
+=>
+    words.extend_from_copies(draft.tables.as_slice());
+    words.extend_from_copies(draft.scales.as_slice());
+----
+    push_fork_part(words, &forward.fork);
+    push_ahead_part(words, &forward.ahead);
+=>
+    push_ahead_part(words, &forward.ahead);
+    push_fork_part(words, &forward.fork);
+----
+    if first / 65536 % 2 == 1 { 29 + 5 * count } else { 1 + 5 * count }
+=>
+    if first / 65536 % 2 == 1 { 28 + 5 * count } else { 1 + 5 * count }
+----
+    24577 <= count && count <= 32768
+=>
+    16385 <= count && count <= 32768
+----
+            let flags: u32 = if *has_vote { 2 } else { if *change == 0 { 0 } else { 1 } };
+=>
+            let flags: u32 = if *has_vote { 2 } else { 0 };
+----
+    let written = encode(&command)?;
+    if !starts_with(words, written.as_slice()) {
+        return None;
+    }
+=>
+    let written = encode(&command)?;
+----
+    if is_behind(receiver.seen, mark.target) {
+=>
+    if receiver.seen < mark.target {
+----
+        return if sender.owes || WINDOW <= sender.unread { Plan::Ask } else { Plan::Rdma };
+=>
+        return if WINDOW <= sender.unread { Plan::Ask } else { Plan::Rdma };
+----
+    Plan::Tcp(if 0 < sender.unread {
+=>
+    Plan::Tcp(if 1 < sender.unread {
+----
+        return (Receiver { seen: receiver.seen, pending: Some(mark) }, false);
+=>
+        return (Receiver { seen: receiver.seen, pending: Some(mark) }, mark.wants_answer);
+----
+pub const WINDOW: u32 = 48;
+=>
+pub const WINDOW: u32 = 65;
+----
+    unless(problems, other.binary == first.binary, rank, What::Binary);
+=>
+
+----
+    (entries + 63) / 64
+=>
+    entries / 64
+----
+        0x4453_534E => Transport::SparkNet,
+=>
+        0x4453_534F => Transport::SparkNet,

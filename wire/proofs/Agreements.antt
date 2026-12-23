@@ -1,0 +1,131 @@
+-- If nothing is wrong, then all ranks have the same agreement, and each fits.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Agreements {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.wire.specs use has
+from Rattle.wire.specs.Agreement use
+    Fits, all_differences, all_faults, capacity_fits, context_of, differences, faults, has_model, unless
+from Rattle.wire.types use agreement-Agreement as Agreement, agreement-Problem as Problem, agreement-What as What
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists of nothing
+
+pub nothing : (first second : List Problem) → first ++ second ≡ [] → (first ≡ []) × (second ≡ [])
+nothing [] _ is = (refl, is)
+nothing (_ ∷ _) _ is = absurd (grind only is)
+
+-- Something that isn't wrong is fine, and neither is anything after it wrong.
+pub fine : (is_fine : Bool) (rank : ℕ) (what : What) {rest : List Problem}
+    → unless is_fine rank what ++ rest ≡ [] → (is_fine ≡ true) × (rest ≡ [])
+fine true _ _ is = (refl, is)
+fine false _ _ is = absurd (grind only is)
+
+pub fine_last : (is_fine : Bool) (rank : ℕ) (what : What) → unless is_fine rank what ≡ [] → is_fine ≡ true
+fine_last true _ _ _ = refl
+fine_last false _ _ is = absurd (grind only is)
+
+-- ## One rank
+
+pub same : (rank : ℕ) (first other : Agreement) → differences rank first other ≡ [] → other ≡ first
+same rank first other is =
+    let (version, is) = fine _ rank What.Version is in
+    let (ranks, is) = fine _ rank What.Ranks is in
+    let (slots, is) = fine _ rank What.Slots is in
+    let (context, is) = fine _ rank What.Context is in
+    let (table_layout, is) = fine _ rank What.TableLayout is in
+    let (pool_tokens, is) = fine _ rank What.PoolTokens is in
+    let (rows, is) = fine _ rank What.Rows is in
+    let (flags, is) = fine _ rank What.Flags is in
+    let (pack, is) = fine _ rank What.Pack is in
+    let (guide, is) = fine _ rank What.Guide is in
+    let (binary, is) = fine _ rank What.Binary is in
+    let table = fine_last _ rank What.Table is in
+    grind only
+      (version, ranks, slots, context, table_layout, pool_tokens, rows, flags, pack, guide, binary, table)
+
+pub fits : (rank count : ℕ) (it : Agreement) → faults rank count it ≡ [] → Fits count it
+fits rank count it is =
+    let (version, is) = fine _ rank What.NoVersion is in
+    let (ranks, is) = fine _ rank What.WrongRanks is in
+    let (slots, is) = fine _ rank What.NoSlots is in
+    let (pool, is) = fine _ rank What.NoPool is in
+    let (capacity, is) = fine _ rank What.Capacity is in
+    let (embedding, is) = fine _ rank What.Embedding is in
+    let (table, is) = fine _ rank What.NoTableLayout is in
+    let (rows, is) = fine _ rank What.NoRows is in
+    let (flags, is) = fine _ rank What.UnknownFlags is in
+    let (guide, is) = fine _ rank What.NoGuideDigest is in
+    let unused = fine_last _ rank What.UnusedGuideDigest is in
+    record {
+      ranks = grind only ranks;
+      version = grind only version;
+      rows = grind only rows;
+      capacity = capacity;
+      flags = grind only flags;
+      embedding = λ model. grind only (embedding, model);
+      table = λ model. grind only (table, model);
+      guide = grind (guide, unused);
+    }
+
+-- ## All ranks
+
+pub all_same : (rank : ℕ) (first : Agreement) (others : List Agreement)
+    → all_differences rank first others ≡ []
+    → (i : ℕ) (one : Agreement) → get_elem? others i ≡ some one → one ≡ first
+all_same _ _ [] _ i one is = absurd (grind is)
+all_same rank first (other ∷ rest) nil zero one is =
+    let (here, _) = nothing (differences rank first other) _ nil in
+    let its : other ≡ one = grind only is in
+    sym its ∙ same rank first other here
+all_same rank first (other ∷ rest) nil (suc i) one is =
+    let (_, later) = nothing (differences rank first other) _ nil in all_same (rank + 1) first rest later i one is
+
+pub all_fit : (rank count : ℕ) (ranks : List Agreement)
+    → all_faults rank count ranks ≡ []
+    → (i : ℕ) (one : Agreement) → get_elem? ranks i ≡ some one → Fits count one
+all_fit _ _ [] _ i one is = absurd (grind is)
+all_fit rank count (it ∷ rest) nil zero one is =
+    let (here, _) = nothing (faults rank count it) _ nil in
+    let its : it ≡ one = grind only is in
+    subst (λ one. Fits count one) its (fits rank count it here)
+all_fit rank count (it ∷ rest) nil (suc i) one is =
+    let (_, later) = nothing (faults rank count it) _ nil in all_fit (rank + 1) count rest later i one is
+
+pub is_first : (first : Agreement) (others : List Agreement)
+    → all_differences 1 first others ≡ []
+    → (i : ℕ) (one : Agreement) → get_elem? (first ∷ others) i ≡ some one → one ≡ first
+is_first first others _ zero one is = grind only is
+is_first first others nil (suc i) one is = all_same 1 first others nil i one is
+
+-- ## What `problems` gives
+
+pub agreement-problems-returns-clause-starts_only_if_all_agree :
+    goal.agreement-problems-returns-clause-starts_only_if_all_agree-goal
+agreement-problems-returns-clause-starts_only_if_all_agree it nil i j one other at_i at_j =
+    let first = it.in_ok-first.field-0.0.now in
+    let others = it.in_ok-first.field-0.1.now in
+    let ranks : it.args.ranks.now ≡ first ∷ others =
+      grind (it.split_first-first.ensures.value, it.in_ok-first.is) in
+    let wrong : all_differences 1 first others ++ all_faults 0 it.len-count.result it.args.ranks.now ≡ [] =
+      grind (it.loop-it.invariant.1, it.next-2.ensures.value, it.in-None-next.is, nil) in
+    let (nil, _) = nothing _ _ wrong in
+    is_first first others nil i one (ap (λ list. get_elem? list i) (sym ranks) ∙ at_i)
+    ∙ sym (is_first first others nil j other (ap (λ list. get_elem? list j) (sym ranks) ∙ at_j))
+
+pub agreement-problems-returns-clause-starts_only_if_each_fits :
+    goal.agreement-problems-returns-clause-starts_only_if_each_fits-goal
+agreement-problems-returns-clause-starts_only_if_each_fits it nil i rank at_i =
+    let first = it.in_ok-first.field-0.0.now in
+    let others = it.in_ok-first.field-0.1.now in
+    let wrong : all_differences 1 first others ++ all_faults 0 it.len-count.result it.args.ranks.now ≡ [] =
+      grind (it.loop-it.invariant.1, it.next-2.ensures.value, it.in-None-next.is, nil) in
+    let (_, nil) = nothing _ _ wrong in
+    subst (λ count. Fits count rank) it.len-count.ensures.value
+      (all_fit 0 it.len-count.result it.args.ranks.now nil i rank at_i)

@@ -1,0 +1,222 @@
+//! What the ranks compare before a cluster starts: the build, its sizes and settings, and digests of the weights.
+
+ghost {
+    from Rattle.wire.specs.Agreement use
+        Fits, agreement_words, capacity_fits, differences, faults, pages, problems, read_agreement, unless
+};
+ghost { from native.List use get_elem? };
+
+use crate::words::{at, has, push_wide, starts_with, wide};
+use std::vec::Vec;
+
+/// `StartupAgreement`, which has 64 bytes. Its reserved word is always 0.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Agreement {
+    pub version: u32,
+    pub ranks: u8,
+    pub slots: u8,
+    /// The most rows of a decoding pass.
+    pub rows: u16,
+    /// The longest context, or 0 in a test without a model.
+    pub context: u32,
+    pub pool_tokens: u32,
+    /// `StartupFlags`.
+    pub flags: u32,
+    pub table_layout: u64,
+    pub pack: u64,
+    pub guide: u64,
+    pub binary: u64,
+    pub table: u64,
+}
+
+pub const HAS_SHARDED_EMBEDDING: u32 = 16;
+pub const HAS_GUIDE: u32 = 32;
+pub const HAS_WHOLE_EMBEDDING: u32 = 1_073_741_824;
+
+/// What is wrong with a rank.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    /// It differs from rank 0 in this.
+    Version,
+    Ranks,
+    Slots,
+    Context,
+    TableLayout,
+    PoolTokens,
+    Rows,
+    Flags,
+    Pack,
+    Guide,
+    Binary,
+    Table,
+    /// It has a value that no cluster starts with.
+    NoVersion,
+    WrongRanks,
+    NoSlots,
+    NoPool,
+    Capacity,
+    Embedding,
+    NoTableLayout,
+    NoRows,
+    UnknownFlags,
+    NoGuideDigest,
+    UnusedGuideDigest,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Problem {
+    pub rank: usize,
+    pub what: What,
+}
+
+#[total]
+pub fn encode(agreement: &Agreement) -> Vec<u32>
+    ensures { result ≡ agreement_words agreement.now }
+    ensures length { length result ≡ 16 }
+{
+    let mut words = Vec::new();
+    let sizes = agreement.ranks as u32 + 256 * agreement.slots as u32 + 65536 * agreement.rows as u32;
+    words.extend_from_copies(&[agreement.version, sizes, agreement.context, agreement.pool_tokens, 0, agreement.flags]);
+    push_wide(&mut words, agreement.table_layout);
+    push_wide(&mut words, agreement.pack);
+    push_wide(&mut words, agreement.guide);
+    push_wide(&mut words, agreement.binary);
+    push_wide(&mut words, agreement.table);
+    words
+}
+
+/// Nothing if there are not 16 words, or if the reserved one isn't 0.
+#[total]
+pub fn decode(words: &[u32]) -> Option<Agreement>
+    ensures only_these { (found : _) → result ≡ Some found → words.now ≡ agreement_words found }
+    ensures all_of_these {
+        (agreement : _) → agreement.ranks < 256 → agreement.slots < 256 → agreement.rows < 65536
+        → words.now ≡ agreement_words agreement → result ≡ Some agreement
+    }
+{
+    let agreement = read_agreement(words);
+    let written = encode(&agreement);
+    if words.len() == 16 && starts_with(words, written.as_slice()) { Some(agreement) } else { None }
+}
+
+#[total]
+fn read_agreement(words: &[u32]) -> Agreement
+    ensures { result ≡ read_agreement words.now }
+{
+    let sizes = at(words, 1);
+    Agreement {
+        version: at(words, 0),
+        ranks: (sizes % 256) as u8,
+        slots: (sizes / 256 % 256) as u8,
+        rows: (sizes / 65536) as u16,
+        context: at(words, 2),
+        pool_tokens: at(words, 3),
+        flags: at(words, 5),
+        table_layout: wide(words, 6),
+        pack: wide(words, 8),
+        guide: wide(words, 10),
+        binary: wide(words, 12),
+        table: wide(words, 14),
+    }
+}
+
+/// `kv_pages_for_entries`.
+#[total]
+fn pages(entries: u64) -> u64
+    requires { entries < 9223372036854775808 }
+    ensures { result ≡ pages entries }
+{
+    (entries + 63) / 64
+}
+
+/// `kv_valid_capacity`: the page pool has places for all slots, and its numbers fit in 31 bits.
+#[total]
+pub fn capacity_fits(slots: u8, tokens: u32, context: u32) -> bool
+    ensures { result ≡ capacity_fits slots tokens context }
+{
+    if !(0 < slots && slots <= 64 && 0 < tokens && tokens < 2_147_483_648 && 0 < context && context <= 1_048_576) {
+        return false;
+    }
+    let sources = 4 * slots as u64;
+    pages((5 * tokens as u64 + 1) / 2) + sources <= 33_554_432 && sources * pages(context as u64) < 2_147_483_648
+}
+
+#[total]
+fn unless(problems: &mut Vec<Problem>, is_fine: bool, rank: usize, what: What)
+    ensures { problems.new ≡ problems.old ++ unless is_fine rank what }
+{
+    if !is_fine {
+        problems.push(Problem { rank, what });
+    }
+}
+
+#[total]
+fn differences(problems: &mut Vec<Problem>, rank: usize, first: &Agreement, other: &Agreement)
+    ensures { problems.new ≡ problems.old ++ differences rank first.now other.now }
+{
+    unless(problems, other.version == first.version, rank, What::Version);
+    unless(problems, other.ranks == first.ranks, rank, What::Ranks);
+    unless(problems, other.slots == first.slots, rank, What::Slots);
+    unless(problems, other.context == first.context, rank, What::Context);
+    unless(problems, other.table_layout == first.table_layout, rank, What::TableLayout);
+    unless(problems, other.pool_tokens == first.pool_tokens, rank, What::PoolTokens);
+    unless(problems, other.rows == first.rows, rank, What::Rows);
+    unless(problems, other.flags == first.flags, rank, What::Flags);
+    unless(problems, other.pack == first.pack, rank, What::Pack);
+    unless(problems, other.guide == first.guide, rank, What::Guide);
+    unless(problems, other.binary == first.binary, rank, What::Binary);
+    unless(problems, other.table == first.table, rank, What::Table);
+}
+
+#[total]
+fn faults(problems: &mut Vec<Problem>, rank: usize, count: usize, it: &Agreement)
+    ensures { problems.new ≡ problems.old ++ faults rank count it.now }
+{
+    let is_whole = has(it.flags, HAS_WHOLE_EMBEDDING);
+    let has_model = 0 < it.context || 0 < it.table_layout || is_whole;
+    let has_guide = has(it.flags, HAS_GUIDE);
+    let context = if has_model { it.context } else { 1_048_576 };
+    unless(problems, 0 < it.version, rank, What::NoVersion);
+    unless(problems, it.ranks as usize == count, rank, What::WrongRanks);
+    unless(problems, 0 < it.slots, rank, What::NoSlots);
+    unless(problems, 0 < it.pool_tokens, rank, What::NoPool);
+    unless(problems, capacity_fits(it.slots, it.pool_tokens, context), rank, What::Capacity);
+    unless(problems, !has_model || (is_whole && !has(it.flags, HAS_SHARDED_EMBEDDING)), rank, What::Embedding);
+    unless(problems, !has_model || 0 < it.table_layout, rank, What::NoTableLayout);
+    unless(problems, 0 < it.rows, rank, What::NoRows);
+    unless(problems, it.flags < 2_147_483_648, rank, What::UnknownFlags);
+    unless(problems, !has_guide || 0 < it.guide, rank, What::NoGuideDigest);
+    unless(problems, has_guide || it.guide == 0, rank, What::UnusedGuideDigest);
+}
+
+/// `verify_cluster_agreement`: all that is wrong, first what differs from rank 0. A cluster starts only if this is
+/// an empty list. There is none if there are no ranks, or more than 64.
+#[total]
+pub fn problems(ranks: &[Agreement]) -> Option<Vec<Problem>>
+    ensures { result ≡ problems ranks.now }
+    ensures starts_only_if_all_agree {
+        result ≡ Some [] → (i j : ℕ) (one other : _)
+        → get_elem? ranks.now i ≡ Some one → get_elem? ranks.now j ≡ Some other → one ≡ other
+    }
+    ensures starts_only_if_each_fits {
+        result ≡ Some [] → (i : ℕ) (rank : _) → get_elem? ranks.now i ≡ Some rank → Fits (length ranks.now) rank
+    }
+{
+    let count = ranks.len();
+    if 64 < count {
+        return None;
+    }
+    let (first, others) = ranks.split_first()?;
+    let mut problems = Vec::new();
+    let mut rank = 1;
+    for other in others {
+        differences(&mut problems, rank, first, other);
+        rank += 1;
+    }
+    let mut rank = 0;
+    for it in ranks {
+        faults(&mut problems, rank, count, it);
+        rank += 1;
+    }
+    Some(problems)
+}

@@ -1,0 +1,391 @@
+-- The messages stay in order, whatever happens.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.wire.specs use is_none
+from Rattle.wire.specs.Kept use
+    Good, all_at, ids, is_empty, is_settled, last_wants, none_wants, pending_at, starts_marked, waits_for, wants,
+    wants_nothing
+from Rattle.wire.specs.Order use after_mark, after_message, answered, is_behind, is_quiet, marks, next_count, plan, received, send, send_as,
+    step, upto
+from Rattle.wire.types use
+    order-Event as Event, order-Line as Line, order-Mark as Mark, order-Packet as Packet, order-Plan as Plan
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use length, length-append
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What a mark or a message at the end of the TCP stream changes
+
+pub ids-append : (tcp more : List Packet) → ids (tcp ++ more) ≡ ids tcp ++ ids more
+ids-append [] _ = refl
+ids-append (Packet.Mark _ ∷ rest) more = ids-append rest more
+ids-append (Packet.Message message ∷ rest) more = ap (λ list. message ∷ list) (ids-append rest more)
+
+pub all_at-append : (sent : ℕ) (tcp more : List Packet)
+    → all_at sent tcp ≡ true → all_at sent more ≡ true → all_at sent (tcp ++ more) ≡ true
+all_at-append _ [] _ _ is_true = is_true
+all_at-append sent (Packet.Mark mark ∷ rest) more first last = grind (all_at-append sent rest more)
+all_at-append sent (Packet.Message _ ∷ rest) more first last = all_at-append sent rest more first last
+
+pub none_wants-append : (tcp more : List Packet)
+    → none_wants tcp ≡ true → none_wants more ≡ true → none_wants (tcp ++ more) ≡ true
+none_wants-append [] _ _ is_true = is_true
+none_wants-append (packet ∷ rest) more first last = grind (none_wants-append rest more)
+
+pub last_wants-append : (tcp : List Packet) (last : Packet)
+    → none_wants tcp ≡ true → wants last ≡ true → last_wants (tcp ++ [ last ]) ≡ true
+last_wants-append [] _ _ is_true = is_true
+last_wants-append [ packet ] last first is_true = grind
+last_wants-append (packet ∷ next ∷ rest) last first is_true = grind (last_wants-append (next ∷ rest) last)
+
+pub starts_marked-append : (tcp more : List Packet)
+    → starts_marked tcp ≡ true → starts_marked more ≡ true → starts_marked (tcp ++ more) ≡ true
+starts_marked-append [] _ _ is_true = is_true
+starts_marked-append (Packet.Mark _ ∷ _) _ _ _ = refl
+starts_marked-append (Packet.Message _ ∷ _) _ is_true _ = is_true
+
+-- ## Counts that wrap
+
+-- Rank 0 has counted `left` more than the worker, which is at most 48.
+pub behind : (seen left : ℕ) → left ≤ 48 → is_behind seen ((seen + left) % 4294967296) ≡ ltb 0 left
+behind seen left few = grind
+
+-- ## Each event
+
+abbrev pub given : Option ℕ → List ℕ
+given none = []
+given (some message) = [ message ]
+
+pub upto-next : (count : ℕ) → upto (count + 1) ≡ upto count ++ [ count ]
+upto-next count =
+    let next : count + 1 ≡ suc count = omega in ap upto next
+
+-- A message that is sent comes after all others.
+pub sent_last : (done rdma tcp : List ℕ) (next : ℕ)
+    → done ++ (rdma ++ tcp) ≡ upto next → done ++ (rdma ++ (tcp ++ [ next ])) ≡ upto (next + 1)
+sent_last done rdma tcp next order =
+    let joined : done ++ (rdma ++ (tcp ++ [ next ])) ≡ (done ++ (rdma ++ tcp)) ++ [ next ] = simp append_assoc in
+    joined ∙ ap (λ list. list ++ [ next ]) order ∙ sym (upto-next next)
+
+pub waits_for_last : (pending : Option Mark) (tcp : List Packet)
+    → wants_nothing pending ≡ true → last_wants tcp ≡ true → waits_for pending tcp ≡ true
+waits_for_last none _ _ last = last
+waits_for_last (some mark) _ nothing last = grind only (nothing, last)
+
+-- Rank 0 sends over RDMA: it owes nothing, so nothing is in the TCP stream.
+pub kept-rdma : (done : List ℕ) (line : Line)
+    → Good done line → line.is_waiting ≡ false → line.sender.owes ≡ false → line.sender.unread < 48
+    → Good done (send_as Plan.Rdma line)
+kept-rdma done record { tcp = _ ∷ _; .. } it waits owes room = absurd (grind (it.settled, waits, owes))
+kept-rdma done record { tcp = []; receiver = record { pending = some _; .. }; .. } it waits owes room =
+    absurd (grind (it.settled, waits, owes))
+kept-rdma done record { tcp = []; receiver = record { pending = none; seen = seen }; rdma = rdma; next = next; .. } it waits owes room =
+    let long = length-append rdma [ next ] in
+    let same : done ++ ((rdma ++ [ next ]) ++ []) ≡ done ++ (rdma ++ ([] ++ [ next ])) = simp append_assoc in
+    record {
+      order = same ∙ sent_last done rdma [] next it.order;
+      counted = omega (it.counted, long);
+      seen = it.seen;
+      few = omega (it.few, long);
+      window = omega room;
+      marked = refl;
+      pending = refl;
+      late = λ is_false. absurd (grind only is_false);
+      guarded = λ _ _. refl;
+      settled = grind (it.settled, waits, owes);
+    }
+
+-- It asks.
+pub kept-ask : (done : List ℕ) (line : Line)
+    → Good done line → line.is_waiting ≡ false → Good done (send_as Plan.Ask line)
+kept-ask done line it waits =
+    let mark = Packet.Mark (record { target = line.sender.sent; wants_answer = true }) in
+    let nothing : none_wants line.tcp ≡ true = grind only (it.settled, waits) in
+    let unanswered : line.is_answered ≡ false = grind only (it.settled, waits) in
+    let pending : wants_nothing line.receiver.pending ≡ true = grind only (it.settled, waits) in
+    let last = last_wants-append line.tcp mark nothing refl in
+    record {
+      order = ap (λ list. done ++ (line.rdma ++ list)) (ids-append line.tcp [ mark ] ∙ append-nil (ids line.tcp)) ∙ it.order;
+      counted = it.counted;
+      seen = it.seen;
+      few = it.few;
+      window = it.window;
+      marked = all_at-append line.sender.sent line.tcp [ mark ] it.marked (grind);
+      pending = it.pending;
+      late = it.late;
+      guarded = λ first some_left. starts_marked-append line.tcp [ mark ] (it.guarded first some_left) refl;
+      settled = grind (unanswered, last, waits_for_last line.receiver.pending (line.tcp ++ [ mark ]) pending last);
+    }
+
+-- It sends over TCP.
+pub kept-tcp : (done : List ℕ) (line : Line)
+    → Good done line → line.is_waiting ≡ false → Good done (send_as (plan line.sender false) line)
+kept-tcp done line it waits =
+    let nothing : none_wants line.tcp ≡ true = grind only (it.settled, waits) in
+    let unanswered : line.is_answered ≡ false = grind only (it.settled, waits) in
+    let pending : wants_nothing line.receiver.pending ≡ true = grind only (it.settled, waits) in
+    let mark = cond (ltb 0 line.sender.unread) (some (record { target = line.sender.sent; wants_answer = false })) none in
+    let more = marks mark ++ [ Packet.Message line.next ] in
+    let more_ids : ids more ≡ [ line.next ] = grind in
+    let more_at : all_at line.sender.sent more ≡ true = grind in
+    let more_wants : none_wants more ≡ true = grind in
+    record {
+      order =
+          ap (λ list. done ++ (line.rdma ++ list)) (ids-append line.tcp more ∙ ap (λ list. ids line.tcp ++ list) more_ids)
+          ∙ sent_last done line.rdma (ids line.tcp) line.next it.order;
+      counted = it.counted;
+      seen = it.seen;
+      few = it.few;
+      window = it.window;
+      marked = all_at-append line.sender.sent line.tcp more it.marked more_at;
+      pending = it.pending;
+      late = it.late;
+      guarded = λ first some_left.
+          let unread : 0 < line.sender.unread = omega (some_left, it.few) in
+          starts_marked-append line.tcp more (it.guarded first some_left) (grind);
+      settled = grind (unanswered, waits, pending, none_wants-append line.tcp more nothing more_wants);
+    }
+
+-- Nothing is unread, so its counts start again.
+pub kept-answer : (done : List ℕ) (line : Line)
+    → Good done line → line.rdma ≡ [] → line.tcp ≡ [] → line.receiver.pending ≡ none
+    → Good done (record line { sender = answered line.sender; is_waiting = false; is_answered = false; })
+kept-answer done record { rdma = []; tcp = []; receiver = record { pending = none; .. }; .. } it _ _ _ = record {
+  order = it.order;
+  counted = it.counted;
+  seen = it.seen;
+  few = omega;
+  window = omega;
+  marked = refl;
+  pending = refl;
+  late = it.late;
+  guarded = it.guarded;
+  settled = refl;
+}
+kept-answer _ record { rdma = _ ∷ _; .. } _ is_empty _ _ = absurd (grind only is_empty)
+kept-answer _ record { tcp = _ ∷ _; .. } _ _ is_empty _ = absurd (grind only is_empty)
+kept-answer _ record { receiver = record { pending = some _; .. }; .. } _ _ _ is_none = absurd (grind only is_none)
+
+pub unchanged : {done : List ℕ} {line : Line} → Good done line → Good (done ++ []) line
+unchanged {done} {line} it = subst (λ list. Good list line) (sym (append-nil done)) it
+
+-- The worker takes a message from RDMA. A mark that is pending has rank 0's count, so it is done with the last one.
+pub kept-take_rdma : (done : List ℕ) (line : Line)
+    → Good done line → Good (done ++ given (step line Event.TakeRdma).1) (step line Event.TakeRdma).0
+kept-take_rdma done record { rdma = []; .. } it = unchanged it
+kept-take_rdma done record {
+  sender = sender; receiver = record { seen = seen; pending = none }; rdma = message ∷ rest; tcp = tcp;
+  is_waiting = is_waiting; is_answered = is_answered; next = next
+} it =
+    let long : length (message ∷ rest) ≡ length rest + 1 = omega in
+    record {
+      order = append_assoc done [ message ] (rest ++ ids tcp) ∙ it.order;
+      counted = omega (it.counted, long);
+      seen = omega;
+      few = omega (it.few, long);
+      window = it.window;
+      marked = it.marked;
+      pending = refl;
+      late = λ is_false. absurd (grind only is_false);
+      guarded = λ _ _. it.guarded refl (omega long);
+      settled = grind (it.settled);
+    }
+kept-take_rdma done record {
+  sender = sender; receiver = record { seen = seen; pending = some mark }; rdma = [ message ]; tcp = tcp;
+  is_waiting = is_waiting; is_answered = is_answered; next = next
+} it =
+    let target : mark.target ≡ next_count seen = grind (it.pending, it.counted) in
+    let seen_is : next_count seen < 4294967296 = omega in
+    let ready : is_behind (next_count seen) mark.target ≡ false =
+      ap (λ target. is_behind (next_count seen) target) target ∙ grind only seen_is in
+    let after : after_message (record { seen = seen; pending = some mark })
+        ≡ (record { seen = next_count seen; pending = none }, mark.wants_answer) = grind only ready in
+    let line : Line = record {
+      sender = sender; receiver = record { seen = seen; pending = some mark; }; rdma = []; tcp = tcp;
+      is_waiting = is_waiting; is_answered = is_answered; next = next;
+    } in
+    let kept : Good (done ++ [ message ])
+        (received line (record { seen = next_count seen; pending = none }, mark.wants_answer)) = record {
+      order = append_assoc done [ message ] (ids tcp) ∙ it.order;
+      counted = it.counted ∙ omega;
+      seen = seen_is;
+      few = omega;
+      window = it.window;
+      marked = it.marked;
+      pending = refl;
+      late = λ is_false. absurd (grind only is_false);
+      guarded = λ _ some_left. absurd (omega some_left);
+      settled = grind (it.settled);
+    } in
+    subst (λ pair. Good (done ++ [ message ]) (received line pair)) (sym after) kept
+kept-take_rdma done record {
+  sender = sender; receiver = record { seen = seen; pending = some mark }; rdma = message ∷ second ∷ rest; tcp = tcp;
+  is_waiting = is_waiting; is_answered = is_answered; next = next
+} it =
+    let long : length (message ∷ second ∷ rest) ≡ length (second ∷ rest) + 1 = omega in
+    let few : length (second ∷ rest) ≤ 48 = omega (it.few, it.window, long) in
+    let counted : sender.sent ≡ (next_count seen + length (second ∷ rest)) % 4294967296 = omega (it.counted, long) in
+    let target : mark.target ≡ (next_count seen + length (second ∷ rest)) % 4294967296 =
+      grind only (it.pending, counted) in
+    let some_left : ltb 0 (length (second ∷ rest)) ≡ true = grind in
+    let waits : is_behind (next_count seen) mark.target ≡ true =
+      ap (λ target. is_behind (next_count seen) target) target ∙ behind (next_count seen) (length (second ∷ rest)) few
+      ∙ some_left in
+    let after : after_message (record { seen = seen; pending = some mark })
+        ≡ (record { seen = next_count seen; pending = some mark }, false) = grind only waits in
+    let line : Line = record {
+      sender = sender; receiver = record { seen = seen; pending = some mark; }; rdma = second ∷ rest; tcp = tcp;
+      is_waiting = is_waiting; is_answered = is_answered; next = next;
+    } in
+    let kept : Good (done ++ [ message ])
+        (received line (record { seen = next_count seen; pending = some mark }, false)) = record {
+      order = append_assoc done [ message ] (second ∷ rest ++ ids tcp) ∙ it.order;
+      counted = counted;
+      seen = omega;
+      few = omega (it.few, long);
+      window = it.window;
+      marked = it.marked;
+      pending = it.pending;
+      late = λ _. omega;
+      guarded = λ is_true _. absurd (grind only is_true);
+      settled = grind (it.settled);
+    } in
+    subst (λ pair. Good (done ++ [ message ]) (received line pair)) (sym after) kept
+
+-- The worker takes a mark or a message from TCP.
+pub kept-take_tcp : (done : List ℕ) (line : Line)
+    → Good done line → Good (done ++ given (step line Event.TakeTcp).1) (step line Event.TakeTcp).0
+kept-take_tcp done record { receiver = record { pending = some _; .. }; .. } it = unchanged it
+kept-take_tcp done record { receiver = record { pending = none; .. }; tcp = []; .. } it = unchanged it
+-- Something is unread in RDMA's ring only if a mark is first. So nothing is, and the message is the next one.
+kept-take_tcp done record {
+  receiver = record { pending = none; .. }; rdma = _ ∷ _; tcp = Packet.Message _ ∷ _; ..
+} it =
+    absurd (grind only (it.guarded refl omega))
+kept-take_tcp done record {
+  sender = sender; receiver = record { seen = seen; pending = none }; rdma = []; tcp = Packet.Message message ∷ rest;
+  is_waiting = is_waiting; is_answered = is_answered; next = next
+} it = record {
+  order = append_assoc done [ message ] (ids rest) ∙ it.order;
+  counted = it.counted;
+  seen = it.seen;
+  few = it.few;
+  window = it.window;
+  marked = it.marked;
+  pending = refl;
+  late = it.late;
+  guarded = λ _ some_left. absurd (omega some_left);
+  settled = grind (it.settled);
+}
+kept-take_tcp done record {
+  sender = sender; receiver = record { seen = seen; pending = none }; rdma = []; tcp = Packet.Mark mark ∷ rest;
+  is_waiting = is_waiting; is_answered = is_answered; next = next
+} it =
+    let target : mark.target ≡ seen = grind (it.marked, it.counted, it.seen) in
+    let ready : is_behind seen mark.target ≡ false = grind (target, it.seen) in
+    let after : after_mark seen mark ≡ (record { seen = seen; pending = none }, mark.wants_answer) = grind only ready in
+    let line : Line = record {
+      sender = sender; receiver = record { seen = seen; pending = none; }; rdma = []; tcp = rest;
+      is_waiting = is_waiting; is_answered = is_answered; next = next;
+    } in
+    let kept : Good done (received line (record { seen = seen; pending = none }, mark.wants_answer)) = record {
+      order = it.order;
+      counted = it.counted;
+      seen = it.seen;
+      few = it.few;
+      window = it.window;
+      marked = grind only (it.marked);
+      pending = refl;
+      late = it.late;
+      guarded = λ _ some_left. absurd (omega some_left);
+      settled = grind (it.settled);
+    } in
+    unchanged (subst (λ pair. Good done (received line pair)) (sym after) kept)
+kept-take_tcp done record {
+  sender = sender; receiver = record { seen = seen; pending = none }; rdma = message ∷ others;
+  tcp = Packet.Mark mark ∷ rest; is_waiting = is_waiting; is_answered = is_answered; next = next
+} it =
+    let few : length (message ∷ others) ≤ 48 = omega (it.few, it.window) in
+    let target : mark.target ≡ (seen + length (message ∷ others)) % 4294967296 = grind only (it.marked, it.counted) in
+    let some_left : ltb 0 (length (message ∷ others)) ≡ true = grind in
+    let waits : is_behind seen mark.target ≡ true =
+      ap (λ target. is_behind seen target) target ∙ behind seen (length (message ∷ others)) few ∙ some_left in
+    let after : after_mark seen mark ≡ (record { seen = seen; pending = some mark }, false) = grind only waits in
+    let line : Line = record {
+      sender = sender; receiver = record { seen = seen; pending = none; }; rdma = message ∷ others; tcp = rest;
+      is_waiting = is_waiting; is_answered = is_answered; next = next;
+    } in
+    let kept : Good done (received line (record { seen = seen; pending = some mark }, false)) = record {
+      order = it.order;
+      counted = it.counted;
+      seen = it.seen;
+      few = it.few;
+      window = it.window;
+      marked = grind only (it.marked);
+      pending = grind only (it.marked);
+      late = λ _. omega;
+      guarded = λ is_true _. absurd (grind only is_true);
+      settled = grind (it.settled);
+    } in
+    unchanged (subst (λ pair. Good done (received line pair)) (sym after) kept)
+
+-- ## Any event
+
+empty : {A : Type 0} {list : List A} → is_empty list ≡ true → list ≡ []
+empty {list = []} _ = refl
+empty {list = _ ∷ _} is_true = absurd (grind only is_true)
+
+no_mark : {pending : Option Mark} → is_none pending ≡ true → pending ≡ none
+no_mark {pending = none} _ = refl
+no_mark {pending = some _} is_true = absurd (grind only is_true)
+
+kept-short : (done : List ℕ) (line : Line) (asks : Bool)
+    → Good done line → line.is_waiting ≡ false → (line.sender.owes || leb 48 line.sender.unread) ≡ asks
+    → Good done (send_as (cond asks Plan.Ask Plan.Rdma) line)
+kept-short done line true it waits _ = kept-ask done line it waits
+kept-short done line false it waits free =
+    let room : line.sender.unread < 48 = grind only free in kept-rdma done line it waits (grind only free) room
+
+kept-send : (done : List ℕ) (line : Line) (is_short is_waiting : Bool)
+    → Good done line → line.is_waiting ≡ is_waiting → Good done (cond is_waiting line (send line is_short))
+kept-send done line _ true it _ = it
+kept-send done line false false it waits = kept-tcp done line it waits
+kept-send done line true false it waits = kept-short done line _ it waits refl
+
+kept-answered : (done : List ℕ) (line : Line) (is_answered : Bool)
+    → Good done line → line.is_answered ≡ is_answered
+    → Good done (cond is_answered (record line { sender = answered line.sender; is_waiting = false; is_answered = false; }) line)
+kept-answered done line false it _ = it
+kept-answered done line true it is =
+    let nothing : (is_empty line.rdma && is_empty line.tcp && is_none line.receiver.pending) ≡ true =
+      grind (it.settled, is) in
+    kept-answer done line it (empty (grind only nothing)) (empty (grind only nothing)) (no_mark (grind only nothing))
+
+kept-gather : (done : List ℕ) (line : Line) (quiet : Bool)
+    → Good done line → is_quiet line ≡ quiet
+    → Good done (cond quiet (record line { sender = answered line.sender; }) line)
+kept-gather done line false it _ = it
+kept-gather done record {
+  sender = sender; receiver = record { seen = seen; pending = none }; rdma = []; tcp = []; is_waiting = false;
+  is_answered = false; next = next
+} true it _ = kept-answer done _ it refl refl refl
+kept-gather _ record { is_waiting = true; .. } true _ is = absurd (grind only is)
+kept-gather _ record { rdma = _ ∷ _; .. } true _ is = absurd (grind only is)
+kept-gather _ record { tcp = _ ∷ _; .. } true _ is = absurd (grind only is)
+kept-gather _ record { is_waiting = false; is_answered = true; .. } true it _ = absurd (grind (it.settled))
+kept-gather _ record { rdma = []; receiver = record { pending = some _; .. }; .. } true it _ = absurd (omega (it.late refl))
+
+pub kept : (done : List ℕ) (line : Line) (event : Event)
+    → Good done line → Good (done ++ given (step line event).1) (step line event).0
+kept done line (Event.Send is_short) it = unchanged (kept-send done line is_short _ it refl)
+kept done line Event.Answer it = unchanged (kept-answered done line _ it refl)
+kept done line Event.TakeRdma it = kept-take_rdma done line it
+kept done line Event.TakeTcp it = kept-take_tcp done line it
+kept done line Event.Gather it = unchanged (kept-gather done line _ it refl)
+
+-- An event numbers at most one message.
+pub numbered : (line : Line) (event : Event) → (step line event).0.next ≤ line.next + 1
+numbered line event = grind

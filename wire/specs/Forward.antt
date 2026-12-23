@@ -1,0 +1,162 @@
+-- The words of a message for a pass of the model, after its header.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.wire.specs use are_slots, has
+from Rattle.wire.specs.Draft use trailer_as, trailer_part
+from Rattle.wire.specs.Parts use
+    ahead_fits, ahead_words, read_ahead, read_samples, read_snapshot, samples_words, snapshot_fits, snapshot_words
+from Rattle.wire.specs.Trailer use fork_fits, fork_words, read_fork, read_trailer
+from Rattle.wire.types use
+    forward-Forward as Forward, forward-Slice as Slice, parts-Ahead as Ahead, parts-Snapshot as Snapshot,
+    trailer-Fork as Fork
+from RattleGenerated.Prelude use cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Which passes there are
+
+abbrev pub slice_fits : Slice → Bool
+slice_fits slice = ltb 0 slice.generation && ltb 0 slice.cuts && eqb (slice.cuts % 4) 0 && ltb slice.cuts 2097152
+
+-- Neither a drafter's seed, the ends of the LM head's slices, a snapshot, a fork, an image nor a slice.
+abbrev pub is_plain : (flags : ℕ) → Bool
+is_plain flags =
+    not (has 32 flags || has 64 flags || has 128 flags || has 512 flags || has 1048576 flags || has 2097152 flags
+      || has 4194304 flags)
+
+abbrev pub next_to : Option Ahead → Forward → Bool
+next_to none _ = true
+next_to (some ahead) forward =
+    has 4 forward.flags && eqb ahead.slot (get_or forward.slots 0 0)
+      && eqb ahead.start (get_or forward.positions 0 0 + length forward.slots)
+      && (eqb forward.prompt 0 || leb (ahead.start + length ahead.tokens) forward.prompt)
+
+abbrev pub follows : Forward → Bool
+follows forward = next_to forward.ahead forward
+
+abbrev pub is_short : Forward → Bool
+is_short forward =
+    is_plain forward.flags && not (has 8388608 forward.flags) && leb (length forward.slots) 1024
+      && leb (length forward.slots) forward.prompt
+
+abbrev pub shape_fits : Forward → Bool
+shape_fits forward =
+    let count = length forward.slots in
+    let flags = forward.flags in
+    let forced = not (has 16777216 flags) || is_short forward in
+    cond (has 8388608 flags)
+      (leb 24577 count && leb count 32768 && forced && is_plain flags && not (has 8 flags) && not (has 16 flags)
+        && follows forward)
+      (ltb 0 count && leb count 16384 && forced)
+
+abbrev pub snapshot_as : (is_there : Bool) → Option Snapshot → Bool
+snapshot_as is_there none = not is_there
+snapshot_as is_there (some snapshot) = is_there && snapshot_fits snapshot
+
+abbrev pub fork_as : (is_there : Bool) → Option Fork → Bool
+fork_as is_there none = not is_there
+fork_as is_there (some fork) = is_there && fork_fits fork
+
+abbrev pub ahead_as : (is_there : Bool) → Option Ahead → Bool
+ahead_as is_there none = not is_there
+ahead_as is_there (some ahead) = is_there && ahead_fits ahead
+
+abbrev pub image_as : (is_there : Bool) → Option ℕ → Bool
+image_as is_there none = not is_there
+image_as is_there (some image) = is_there && ltb 0 image
+
+abbrev pub slice_as : (is_there : Bool) → Option Slice → Bool
+slice_as is_there none = not is_there
+slice_as is_there (some slice) = is_there && slice_fits slice
+
+abbrev pub parts_fit : Forward → Bool
+parts_fit forward =
+    let flags = forward.flags in
+    snapshot_as (has 128 flags) forward.snapshot && fork_as (has 512 flags) forward.fork
+      && ahead_as (has 1024 flags) forward.ahead && trailer_as (has 2048 flags) forward.trailer
+      && image_as (has 1048576 flags) forward.image && slice_as (has 4194304 flags) forward.slice
+
+abbrev pub forward_fits : Forward → Bool
+forward_fits forward =
+    let count = length forward.slots in
+    shape_fits forward && are_slots forward.slots
+      && eqb (length forward.tokens) count && eqb (length forward.positions) count
+      && eqb (length forward.samples) (cond (has 1 forward.flags) count 0) && parts_fit forward
+
+-- ## Their words
+
+abbrev pub snapshot_part : Option Snapshot → List ℕ
+snapshot_part none = []
+snapshot_part (some snapshot) = length snapshot.slots ∷ snapshot_words snapshot
+
+abbrev pub fork_part : Option Fork → List ℕ
+fork_part none = []
+fork_part (some fork) = fork_words fork
+
+abbrev pub ahead_part : Option Ahead → List ℕ
+ahead_part none = []
+ahead_part (some ahead) = ahead_words ahead
+
+abbrev pub image_part : Option ℕ → List ℕ
+image_part none = []
+image_part (some image) = [ image ]
+
+abbrev pub slice_part : Option Slice → List ℕ
+slice_part none = []
+slice_part (some slice) = [ slice.generation, slice.cuts ]
+
+abbrev pub pair_part : (is_pair : Bool) → (count : ℕ) → List ℕ
+pair_part is_pair count = cond is_pair [ 16384, count - 16384 ] []
+
+abbrev pub forward_body : Forward → List ℕ
+forward_body forward =
+    forward.slots ++ (forward.tokens ++ (forward.positions ++ (samples_words forward.samples
+      ++ (snapshot_part forward.snapshot ++ (fork_part forward.fork ++ (ahead_part forward.ahead
+        ++ (trailer_part forward.trailer ++ (image_part forward.image ++ (slice_part forward.slice
+          ++ pair_part (has 8388608 forward.flags) (length forward.slots))))))))))
+
+-- ## Reading them
+
+abbrev pub trailer_size : List ℕ → ℕ
+trailer_size words =
+    let first = get_or words 0 0 in
+    cond (eqb (first / 65536 % 2) 1) (29 + 5 * (first % 65536)) (1 + 5 * (first % 65536))
+
+abbrev pub after_snapshot : (is_there : Bool) → List ℕ → List ℕ
+after_snapshot is_there words =
+    let kept = get_or words 0 0 in
+    cond is_there (drop kept (drop kept (drop 1 words))) words
+
+abbrev pub after_ahead : (is_there : Bool) → List ℕ → List ℕ
+after_ahead is_there words = cond is_there (drop (get_or words 2 0) (drop 6 words)) words
+
+abbrev pub read_forward : (flags prompt count : ℕ) → List ℕ → Forward
+read_forward flags prompt all words =
+    let count = min all 32768 in
+    let after_slots = drop count words in
+    let after_tokens = drop count after_slots in
+    let after_positions = drop count after_tokens in
+    let sampled = cond (has 1 flags) count 0 in
+    let snapshot = drop (6 * sampled) after_positions in
+    let fork = after_snapshot (has 128 flags) snapshot in
+    let ahead = cond (has 512 flags) (drop 28 fork) fork in
+    let trailer = after_ahead (has 1024 flags) ahead in
+    let image = cond (has 2048 flags) (drop (trailer_size trailer) trailer) trailer in
+    let slice = cond (has 1048576 flags) (drop 1 image) image in
+    record {
+      flags = flags;
+      prompt = prompt;
+      slots = take count words;
+      tokens = take count after_slots;
+      positions = take count after_tokens;
+      samples = read_samples sampled after_positions;
+      snapshot = cond (has 128 flags) (some (read_snapshot (get_or snapshot 0 0) (drop 1 snapshot))) none;
+      fork = cond (has 512 flags) (some (read_fork fork)) none;
+      ahead = cond (has 1024 flags) (some (read_ahead ahead)) none;
+      trailer = cond (has 2048 flags) (some (read_trailer trailer)) none;
+      image = cond (has 1048576 flags) (some (get_or image 0 0)) none;
+      slice = cond (has 4194304 flags) (some (record { generation = get_or slice 0 0; cuts = get_or slice 1 0; })) none;
+    }

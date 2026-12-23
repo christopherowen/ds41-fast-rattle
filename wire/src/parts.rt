@@ -1,0 +1,308 @@
+//! What several messages have in them.
+
+ghost { from native.List use get_or };
+ghost {
+    from Rattle.wire.specs.Parts use
+        ahead_fits, ahead_words, lives_words, map_fits, map_words, read_ahead, read_lives, read_map, read_samples,
+        read_snapshot, read_storage, read_wides, samples_words, snapshot_fits, snapshot_words, storage_fits,
+        storage_words
+};
+
+use crate::words::{after, are_slots, at, copy, number, push_wide, wide, word};
+use std::vec::Vec;
+
+/// `WireSampleParams`. The temperature and `top_p` are the bits of floats, which only the sampler reads.
+#[derive(Drop)]
+pub struct Sample {
+    pub seed: u64,
+    pub temperature: u32,
+    pub top_p: u32,
+    pub top_k: u32,
+    /// How many tokens to draft, if the flags say that slots differ in this.
+    pub depth: u32,
+}
+
+#[total]
+pub fn push_samples(words: &mut Vec<u32>, samples: &[Sample])
+    ensures { words.new ≡ words.old ++ samples_words samples.now }
+{
+    for sample in samples {
+        push_wide(words, sample.seed);
+        words.extend_from_copies(&[sample.temperature, sample.top_p, sample.top_k, sample.depth]);
+    }
+}
+
+/// The samples at the front of the words. Those that aren't there are of zeros.
+#[total]
+pub fn read_samples(words: &[u32], count: u32) -> Vec<Sample>
+    ensures { result ≡ read_samples count words.now }
+{
+    let mut samples = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        samples.push(Sample {
+            seed: wide(rest, 0),
+            temperature: at(rest, 2),
+            top_p: at(rest, 3),
+            top_k: at(rest, 4),
+            depth: at(rest, 5),
+        });
+        rest = after(rest, 6);
+        left -= 1;
+    }
+    samples
+}
+
+/// Which slots keep a snapshot, and for how many drafts.
+#[derive(Drop)]
+pub struct Snapshot {
+    pub slots: Vec<u32>,
+    pub depths: Vec<u32>,
+}
+
+#[total]
+pub fn snapshot_fits(snapshot: &Snapshot) -> bool
+    ensures { result ≡ snapshot_fits snapshot.now }
+{
+    let count = snapshot.slots.len();
+    0 < count && count <= 64 && snapshot.depths.len() == count && are_slots(snapshot.slots.as_slice())
+}
+
+#[total]
+pub fn push_snapshot(words: &mut Vec<u32>, snapshot: &Snapshot)
+    ensures { words.new ≡ words.old ++ snapshot_words snapshot.now }
+{
+    words.extend_from_copies(snapshot.slots.as_slice());
+    words.extend_from_copies(snapshot.depths.as_slice());
+}
+
+#[total]
+pub fn read_snapshot(words: &[u32], count: usize) -> Snapshot
+    ensures { result ≡ read_snapshot count words.now }
+{
+    Snapshot { slots: copy(words, count), depths: copy(after(words, count), count) }
+}
+
+/// `WireEngramLookaheadHdr`: the tokens of a slot's next chunk, whose table rows are read ahead.
+#[derive(Drop)]
+pub struct Ahead {
+    pub slot: u32,
+    pub start: u32,
+    /// Where the chunk splits in two, or 0.
+    pub split: u32,
+    pub tokens: Vec<u32>,
+}
+
+/// `validate_lookahead_hdr`, but for the rules on pairs of chunks, which are with the forward pass.
+#[total]
+pub fn ahead_fits(ahead: &Ahead) -> bool
+    ensures { result ≡ ahead_fits ahead.now }
+{
+    let count = ahead.tokens.len();
+    if !(ahead.slot < 64 && 0 < count && count <= 16384) {
+        return false;
+    }
+    ahead.start as u64 + count as u64 <= 1_048_576 && (ahead.split as usize) < count && ahead.split % 4 == 0
+}
+
+#[total]
+pub fn push_ahead(words: &mut Vec<u32>, ahead: &Ahead)
+    requires { ahead_fits ahead.now ≡ true }
+    ensures { words.new ≡ words.old ++ ahead_words ahead.now }
+{
+    let is_split: u32 = if ahead.split == 0 { 0 } else { 1 };
+    words.extend_from_copies(&[ahead.slot, ahead.start, ahead.tokens.len() as u32, ahead.split, is_split, 0]);
+    words.extend_from_copies(ahead.tokens.as_slice());
+}
+
+#[total]
+pub fn read_ahead(words: &[u32]) -> Ahead
+    ensures { result ≡ read_ahead words.now }
+{
+    Ahead {
+        slot: at(words, 0),
+        start: at(words, 1),
+        split: at(words, 3),
+        tokens: copy(after(words, 6), at(words, 2) as usize),
+    }
+}
+
+/// `WireKvVmmCmd`: maps or unmaps slabs of the page pool.
+#[derive(Drop)]
+pub struct Map {
+    pub kind: u32,
+    pub change: u32,
+    /// The memory that has to stay available, in MiB.
+    pub floor: u64,
+    pub slabs: Vec<u32>,
+}
+
+/// `kMaxWireSlabs`.
+const MAX_SLABS: usize = 16384;
+
+#[total]
+pub fn map_fits(map: &Map) -> bool
+    ensures { result ≡ map_fits map.now }
+{
+    0 < map.change && map.slabs.len() <= MAX_SLABS
+}
+
+#[total]
+pub fn push_map(words: &mut Vec<u32>, map: &Map)
+    requires { map_fits map.now ≡ true }
+    ensures { words.new ≡ words.old ++ map_words map.now }
+{
+    words.extend_from_copies(&[map.kind, map.slabs.len() as u32, map.change, 0]);
+    push_wide(words, map.floor);
+    words.extend_from_copies(map.slabs.as_slice());
+}
+
+#[total]
+pub fn read_map(words: &[u32]) -> Map
+    ensures { result ≡ read_map words.now }
+{
+    Map {
+        kind: at(words, 0),
+        change: at(words, 2),
+        floor: wide(words, 4),
+        slabs: copy(after(words, 6), at(words, 1) as usize),
+    }
+}
+
+/// `WireNvmeKvLive`: a record that stays, and when it was last used.
+#[derive(Drop)]
+pub struct Live {
+    pub id: u64,
+    pub used: u64,
+}
+
+/// `WireNvmeKvCmd`: writes a slot's cache to the disk, reads it back, or says which records stay.
+#[derive(Drop)]
+pub struct Storage {
+    pub kind: u32,
+    pub slot: Option<u32>,
+    pub id: u64,
+    pub digest: u64,
+    pub now: u64,
+    pub length: u32,
+    pub checkpoint: u32,
+    pub strict_end: u32,
+    pub strict_chunk: u32,
+    pub strict_frozen: u32,
+    pub relaxed_end: u32,
+    /// The records that a new one takes the place of.
+    pub replaced: Vec<u64>,
+    pub kept: Vec<Live>,
+}
+
+/// `kNvmeKvRetain`.
+pub const RETAIN: u32 = 3;
+
+#[total]
+pub fn storage_fits(storage: &Storage) -> bool
+    ensures { result ≡ storage_fits storage.now }
+{
+    let has_slot = match storage.slot {
+        Some(slot) => slot < 64,
+        None => storage.kind == RETAIN,
+    };
+    let counts = if storage.kind == RETAIN {
+        storage.replaced.len() == 0 && storage.kept.len() <= 1024
+    } else {
+        storage.replaced.len() <= 4 && storage.kept.len() == 0
+    };
+    0 < storage.kind && storage.kind <= RETAIN && has_slot && counts
+}
+
+#[total]
+pub fn push_storage(words: &mut Vec<u32>, storage: &Storage)
+    requires { storage_fits storage.now ≡ true }
+    ensures { words.new ≡ words.old ++ storage_words storage.now }
+{
+    let count = (storage.replaced.len() + storage.kept.len()) as u32;
+    words.extend_from_copies(&[storage.kind, word(storage.slot)]);
+    push_wide(words, storage.id);
+    push_wide(words, storage.digest);
+    push_wide(words, storage.now);
+    words.extend_from_copies(&[storage.length, storage.checkpoint, storage.strict_end, storage.strict_chunk]);
+    words.extend_from_copies(&[storage.strict_frozen, storage.relaxed_end, count, 0]);
+    let replaced = storage.replaced.as_slice();
+    push_wide(words, number_at(replaced, 0));
+    push_wide(words, number_at(replaced, 1));
+    push_wide(words, number_at(replaced, 2));
+    push_wide(words, number_at(replaced, 3));
+    push_lives(words, storage.kept.as_slice());
+}
+
+#[total]
+fn number_at(numbers: &[u64], index: usize) -> u64
+    ensures { result ≡ get_or numbers.now index 0 }
+{
+    if index < numbers.len() { numbers[index] } else { 0 }
+}
+
+#[total]
+fn push_lives(words: &mut Vec<u32>, lives: &[Live])
+    ensures { words.new ≡ words.old ++ lives_words lives.now }
+{
+    for live in lives {
+        push_wide(words, live.id);
+        push_wide(words, live.used);
+    }
+}
+
+#[total]
+pub fn read_storage(words: &[u32]) -> Storage
+    ensures { result ≡ read_storage words.now }
+{
+    let kind = at(words, 0);
+    let count = at(words, 14);
+    let (replaced, kept) = if kind == RETAIN {
+        (Vec::new(), read_lives(after(words, 24), if count < 1024 { count } else { 1024 }))
+    } else {
+        (read_wides(after(words, 16), if count < 4 { count } else { 4 }), Vec::new())
+    };
+    Storage {
+        kind,
+        slot: number(at(words, 1)),
+        id: wide(words, 2),
+        digest: wide(words, 4),
+        now: wide(words, 6),
+        length: at(words, 8),
+        checkpoint: at(words, 9),
+        strict_end: at(words, 10),
+        strict_chunk: at(words, 11),
+        strict_frozen: at(words, 12),
+        relaxed_end: at(words, 13),
+        replaced,
+        kept,
+    }
+}
+
+#[total]
+fn read_lives(words: &[u32], count: u32) -> Vec<Live>
+    ensures { result ≡ read_lives count words.now }
+{
+    let mut lives = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        lives.push(Live { id: wide(rest, 0), used: wide(rest, 2) });
+        rest = after(rest, 4);
+        left -= 1;
+    }
+    lives
+}
+
+#[total]
+fn read_wides(words: &[u32], count: u32) -> Vec<u64>
+    ensures { result ≡ read_wides count words.now }
+{
+    let mut numbers = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        numbers.push(wide(rest, 0));
+        rest = after(rest, 2);
+        left -= 1;
+    }
+    numbers
+}

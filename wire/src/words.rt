@@ -1,0 +1,181 @@
+//! Words and their bytes.
+
+ghost { from native.List use drop, get_or, take };
+
+use std::vec::Vec;
+
+/// An absent number is −1.
+pub const ABSENT: u32 = 4_294_967_295;
+
+/// The numbers that an `int32_t` has from 0 on.
+pub const LIMIT: u32 = 2_147_483_648;
+
+#[total]
+pub fn to_bytes(words: &[u32]) -> Vec<u8>
+    ensures { result ≡ specs.bytes words.now }
+{
+    let mut bytes = Vec::new();
+    for &word in words {
+        bytes.extend_from_copies(&word.to_le_bytes());
+    }
+    bytes
+}
+
+/// Nothing if the bytes end in the middle of a word.
+#[total]
+pub fn from_bytes(bytes: &[u8]) -> Option<Vec<u32>>
+    ensures only_these { (words : _) → result ≡ Some words → bytes.now ≡ specs.bytes words }
+    ensures all_of_these { (words : _) → specs.AreWords words → bytes.now ≡ specs.bytes words → result ≡ Some words }
+{
+    let mut words = Vec::new();
+    let mut rest = bytes;
+    while let [a, b, c, d, later @ ..] = rest {
+        words.push(u32::from_le_bytes([*a, *b, *c, *d]));
+        rest = later;
+    }
+    if rest.len() == 0 { Some(words) } else { None }
+}
+
+#[total]
+pub fn at(words: &[u32], index: usize) -> u32
+    ensures { result ≡ get_or words.now index 0 }
+{
+    if index < words.len() { words[index] } else { 0 }
+}
+
+#[total]
+pub fn front(words: &[u32], count: usize) -> &[u32]
+    ensures { result.now ≡ take count words.now }
+{
+    if count < words.len() { words.split_at(count).0 } else { words }
+}
+
+#[total]
+pub fn after(words: &[u32], count: usize) -> &[u32]
+    ensures { result.now ≡ drop count words.now }
+{
+    if count < words.len() { words.split_at(count).1 } else { words.split_at(words.len()).1 }
+}
+
+#[total]
+pub fn starts_with(words: &[u32], start: &[u32]) -> bool
+    ensures { result ≡ specs.starts_with words.now start.now }
+{
+    if words.len() < start.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < start.len() {
+        if words[index] != start[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[total]
+pub fn number(word: u32) -> Option<u32>
+    ensures { result ≡ specs.number word }
+{
+    if word == ABSENT { None } else { Some(word) }
+}
+
+#[total]
+pub fn word(number: Option<u32>) -> u32
+    ensures { result ≡ specs.word number }
+{
+    match number {
+        Some(number) => number,
+        None => ABSENT,
+    }
+}
+
+#[total]
+pub fn is_small(number: Option<u32>) -> bool
+    ensures { result ≡ specs.is_small number }
+{
+    match number {
+        Some(number) => number < LIMIT,
+        None => true,
+    }
+}
+
+/// Whether a bit of the flags is set. `unit` is its value.
+#[total]
+pub fn has(flags: u32, unit: u32) -> bool
+    requires { 0 < unit }
+    ensures { result ≡ specs.has unit flags }
+{
+    flags / unit % 2 == 1
+}
+
+#[total]
+pub fn wide(words: &[u32], index: usize) -> u64
+    requires { index < 1024 }
+    ensures { result ≡ specs.wide words.now index }
+{
+    at(words, index) as u64 + 4_294_967_296 * at(words, index + 1) as u64
+}
+
+#[total]
+pub fn push_wide(words: &mut Vec<u32>, number: u64)
+    ensures { words.new ≡ words.old ++ specs.wide_words number }
+{
+    words.push((number % 4_294_967_296) as u32);
+    words.push((number / 4_294_967_296) as u32);
+}
+
+/// The first `count` words, or all if there are fewer.
+#[total]
+pub fn copy(words: &[u32], count: usize) -> Vec<u32>
+    ensures { result ≡ take count words.now }
+{
+    let mut copied = Vec::new();
+    copied.extend_from_copies(front(words, count));
+    copied
+}
+
+#[total]
+pub fn push_options(words: &mut Vec<u32>, numbers: &[Option<u32>])
+    ensures { words.new ≡ words.old ++ specs.options_words numbers.now }
+{
+    for &number in numbers {
+        words.push(word(number));
+    }
+}
+
+#[total]
+pub fn read_options(words: &[u32], count: usize) -> Vec<Option<u32>>
+    ensures { result ≡ specs.read_options (take count words.now) }
+{
+    let mut numbers = Vec::new();
+    for &word in front(words, count) {
+        numbers.push(number(word));
+    }
+    numbers
+}
+
+#[total]
+pub fn are_small(numbers: &[Option<u32>]) -> bool
+    ensures { result ≡ specs.are_small numbers.now }
+{
+    for &number in numbers {
+        if !is_small(number) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+pub fn are_slots(words: &[u32]) -> bool
+    ensures { result ≡ specs.are_slots words.now }
+{
+    for &word in words {
+        if word >= 64 {
+            return false;
+        }
+    }
+    true
+}

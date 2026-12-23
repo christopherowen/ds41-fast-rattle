@@ -1,0 +1,141 @@
+-- Words from bytes, and single words and cells of a list.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Words {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.wire.specs use AreWords, bytes, starts_with
+from Rattle.wire.specs.Trailer use cell, field_of, missing
+from Rattle.wire.types use trailer-Branch as Branch, trailer-Field as Field
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Bytes
+
+one_word : (a b c d : ℕ) (later left : List ℕ)
+    → AreWords left
+    → a ∷ b ∷ c ∷ d ∷ later ≡ bytes left
+    → (others : List ℕ) × AreWords others × (later ≡ bytes others)
+      × (left ≡ of_little_endian [ a, b, c, d ] ∷ others)
+one_word a b c d later [] _ same = grind
+one_word a b c d later (word ∷ others) (small, are) same =
+    let first : a ≡ word % 256 = grind in
+    let second : b ≡ word / 256 % 256 = grind in
+    let third : c ≡ word / 256 / 256 % 256 = grind in
+    let fourth : d ≡ word / 256 / 256 / 256 % 256 = grind in
+    let last : later ≡ bytes others = grind in
+    let whole : word ≡ of_little_endian [ a, b, c, d ] = omega only (first, second, third, fourth, small) in
+    (others, are, last, ap (◌∷ others) whole)
+
+pub words-from_bytes-loop-rest-preserved : goal.words-from_bytes-loop-rest-preserved-goal
+words-from_bytes-loop-rest-preserved it =
+    let later = it.middle-later.result.now in
+    let split : it.loop-rest.rest.now ≡
+        it.element-rest.value ∷ it.element-rest-2.value ∷ it.element-rest-3.value ∷ it.element-rest-4.value ∷ later =
+      cc only (it.element-rest.starts, it.element-rest-2.starts, it.element-rest-3.starts,
+        it.element-rest-4.starts, it.middle-later.ensures.rest) in
+    let word = it.from_le_bytes.ensures.value in
+    (it.loop-rest.invariant.0
+        ∙ ap (bytes it.loop-rest.words ++◌) (split ∙ ap (◌++ later) (sym word.1))
+        ∙ sym (bytes-append it.loop-rest.words it.from_le_bytes.result later)
+        ∙ ap (λ those. bytes those ++ later) (sym it.push.ensures.value),
+      λ all are same.
+        let (left, left_are, rest_is, all_is) = it.loop-rest.invariant.1 all are same in
+        let (others, others_are, later_is, left_is) =
+          one_word _ _ _ _ later left left_are (sym split ∙ rest_is) in
+        (others, others_are, later_is,
+          all_is ∙ ap (it.loop-rest.words ++◌) (left_is ∙ ap (◌∷ others) (sym word.0))
+            ∙ sym (append_assoc it.loop-rest.words [ it.from_le_bytes.result ] others)
+            ∙ ap (◌++ others) (sym it.push.ensures.value)))
+  where
+    bytes-append : (words : List ℕ) (word : ℕ) (later : List ℕ)
+        → bytes (words ++ [ word ]) ++ later ≡ bytes words ++ (little_endian 4 word ++ later)
+    bytes-append [] word later = grind
+    bytes-append (first ∷ words) word later = grind (bytes-append words word later, append_assoc)
+
+pub words-from_bytes-returns-clause-all_of_these : goal.words-from_bytes-returns-clause-all_of_these-goal
+words-from_bytes-returns-clause-all_of_these it all are same =
+    let (left, left_are, rest_is, all_is) = it.loop-rest.invariant.1 all are same in
+    let none_left : left ≡ [] = few left (subst (λ those. length those < 4) rest_is it.if-len-ge4.is) in
+    let is_all : all ≡ it.loop-rest.words = all_is ∙ ap (it.loop-rest.words ++◌) none_left ∙ append-nil _ in
+    elim it.if-len-eq0.branch [
+      | inl way ↦ way.value-is ∙ ap some (sym is_all)
+      | inr way ↦ absurd (way.if-len-eq0.is (it.len.ensures.value ∙ ap length (rest_is ∙ ap bytes none_left)))
+    ]
+  where
+    few : (left : List ℕ) → length (bytes left) < 4 → left ≡ []
+    few [] _ = refl
+    few (word ∷ left) small = absurd (omega only small)
+
+-- ## Single words
+
+pub read : {A : Type 0} {list : List A} {index : ℕ} {item : A} (other : A)
+    → get_elem? list index ≡ some item → item ≡ get_or list index other
+read {list} {index} {item} other found =
+    let there = get_elem?-eq-get_or list other (at_bound list index found) in
+    grind only (there, found)
+
+pub words-at-returns : goal.words-at-returns-goal
+words-at-returns it =
+    elim it.if-index-len.branch [
+      | inl way ↦ way.value-is ∙ read {list = it.args.words.now} {index = it.args.index} 0 way.element-words.is
+      | inr way ↦ way.value-is
+          ∙ sym (get_or-eq_default it.args.words.now 0 (omega only (way.if-index-len.is, it.len.ensures.value)))
+    ]
+
+pub parts-number_at-returns : goal.parts-number_at-returns-goal
+parts-number_at-returns it =
+    elim it.if-index-len.branch [
+      | inl way ↦ way.value-is ∙ read {list = it.args.numbers.now} {index = it.args.index} 0 way.element-numbers.is
+      | inr way ↦ way.value-is
+          ∙ sym (get_or-eq_default it.args.numbers.now 0 (omega only (way.if-index-len.is, it.len.ensures.value)))
+    ]
+
+-- ## Prefixes
+
+too_short : (words start : List ℕ) → length words < length start → false ≡ starts_with words start
+too_short _ [] none = absurd (omega only none)
+too_short [] (_ ∷ _) _ = refl
+too_short (word ∷ words) (first ∷ start) less = grind (too_short words start)
+
+pub words-starts_with-returns-then-len-len : goal.words-starts_with-returns-then-len-len-goal
+words-starts_with-returns-then-len-len it =
+    too_short it.args.words.now it.args.start.now (omega only (it.if-len-len.is, it.len.ensures.value, it.len-2.ensures.value))
+
+pub words-starts_with-returns-then-words-start : goal.words-starts_with-returns-then-words-start-goal
+words-starts_with-returns-then-words-start it =
+    grind (it.loop-index.invariant.1, drop_next it.args.words.now it.loop-index.index it.element-words.is,
+      drop_next it.args.start.now it.loop-index.index it.element-start.is)
+
+pub words-starts_with-loop-index-preserved : goal.words-starts_with-loop-index-preserved-goal
+words-starts_with-loop-index-preserved it =
+    grind (it.loop-index.invariant, drop_next it.args.words.now it.loop-index.index it.element-words.is,
+      drop_next it.args.start.now it.loop-index.index it.element-start.is)
+
+-- ## Cells of a fork
+
+cell_past : (field : Field) (branches : List Branch) (index : ℕ)
+    → length branches ≤ index → cell field branches index ≡ missing field
+cell_past _ [] _ _ = refl
+cell_past _ (_ ∷ _) zero none = absurd (omega only none)
+cell_past field (_ ∷ rest) (suc index) none = cell_past field rest index (omega only none)
+
+cell_at : (field : Field) (branches : List Branch) (index : ℕ) {branch : Branch}
+    → get_elem? branches index ≡ some branch → cell field branches index ≡ field_of field branch
+cell_at _ [] _ found = grind
+cell_at field (_ ∷ _) zero found = grind
+cell_at field (_ ∷ rest) (suc index) found = cell_at field rest index (grind)
+
+pub trailer-cell-returns-then-index-len : goal.trailer-cell-returns-then-index-len-goal
+trailer-cell-returns-then-index-len it =
+    grind (cell_past it.args.field it.args.branches.now it.args.index)
+
+pub trailer-cell-returns : goal.trailer-cell-returns-goal
+trailer-cell-returns it =
+    grind (cell_at it.args.field it.args.branches.now it.args.index it.element-branches.is)

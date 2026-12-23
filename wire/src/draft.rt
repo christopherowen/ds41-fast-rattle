@@ -1,0 +1,121 @@
+//! `CMD_DRAFT_DSPARK`: the drafter runs for some slots.
+
+ghost { from Rattle.wire.specs.Draft use draft_body, draft_fits, has_allowed, read_draft, table_words };
+
+use crate::parts::{push_samples, read_samples, Sample};
+use crate::trailer::{push_trailer, read_trailer, trailer_fits, Trailer};
+use crate::words::{after, are_slots, are_small, copy, has, push_options, read_options};
+use std::vec::Vec;
+
+/// The flags' bits say which parts there are. A part that isn't there is an empty list.
+#[derive(Drop)]
+pub struct Draft {
+    /// The low 16 bits are the count of drafts.
+    pub flags: u32,
+    pub slots: Vec<u32>,
+    pub tokens: Vec<u32>,
+    pub positions: Vec<u32>,
+    pub samples: Vec<Sample>,
+    /// 8 bytes that scale the proposals.
+    pub scales: Vec<u32>,
+    /// The tables of floats for the drafter's calibration and its suffixes, as the GPU has them.
+    pub tables: Vec<u32>,
+    /// If only some slots may draft from their history, those that may.
+    pub allowed: Vec<Option<u32>>,
+    pub trailer: Option<Trailer>,
+}
+
+pub const HAS_SAMPLES: u32 = 65_536;
+pub const HAS_SCALES: u32 = 262_144;
+pub const HAS_CALIBRATION: u32 = 1_048_576;
+pub const HAS_SUFFIXES: u32 = 4_194_304;
+pub const HAS_TEMPERATURES: u32 = 16_777_216;
+pub const HAS_PRIORS: u32 = 33_554_432;
+pub const HAS_GATE: u32 = 67_108_864;
+pub const ANY_ALLOWED: u32 = 134_217_728;
+pub const ALL_ALLOWED: u32 = 268_435_456;
+pub const HAS_TRAILER: u32 = 536_870_912;
+
+/// `kMaxSpecK`.
+const MAX_DRAFTS: u32 = 8;
+
+/// How many words of tables each slot has.
+#[total]
+fn table_words(flags: u32) -> usize
+    ensures { result ≡ table_words flags }
+{
+    let calibration: usize = if has(flags, HAS_CALIBRATION) { 40 } else { 0 };
+    let suffixes: usize = if has(flags, HAS_SUFFIXES) { 556 } else { 0 };
+    let temperatures: usize = if has(flags, HAS_TEMPERATURES) { 1 } else { 0 };
+    let priors: usize = if has(flags, HAS_PRIORS) { 548 } else { 0 };
+    calibration + suffixes + temperatures + priors
+}
+
+#[total]
+fn has_allowed(flags: u32) -> bool
+    ensures { result ≡ has_allowed flags }
+{
+    has(flags, HAS_GATE) && has(flags, ANY_ALLOWED) && !has(flags, ALL_ALLOWED)
+}
+
+#[total]
+pub fn draft_fits(draft: &Draft) -> bool
+    ensures { result ≡ draft_fits draft.now }
+{
+    let (count, flags) = (draft.slots.len(), draft.flags);
+    let drafts = flags % 65536;
+    if !(0 < count && count <= 64 && 0 < drafts && drafts <= MAX_DRAFTS && are_slots(draft.slots.as_slice())) {
+        return false;
+    }
+    let trailer = match &draft.trailer {
+        Some(trailer) => has(flags, HAS_TRAILER) && trailer_fits(trailer),
+        None => !has(flags, HAS_TRAILER),
+    };
+    draft.tokens.len() == count
+        && draft.positions.len() == count
+        && draft.samples.len() == (if has(flags, HAS_SAMPLES) { count } else { 0 })
+        && draft.scales.len() == (if has(flags, HAS_SCALES) { 2 } else { 0 })
+        && draft.tables.len() == count * table_words(flags)
+        && draft.allowed.len() == (if has_allowed(flags) { count } else { 0 })
+        && are_small(draft.allowed.as_slice())
+        && trailer
+}
+
+#[total]
+pub fn push_draft(words: &mut Vec<u32>, draft: &Draft)
+    requires { draft_fits draft.now ≡ true }
+    ensures { words.new ≡ words.old ++ draft_body draft.now }
+{
+    words.extend_from_copies(draft.slots.as_slice());
+    words.extend_from_copies(draft.tokens.as_slice());
+    words.extend_from_copies(draft.positions.as_slice());
+    push_samples(words, draft.samples.as_slice());
+    words.extend_from_copies(draft.scales.as_slice());
+    words.extend_from_copies(draft.tables.as_slice());
+    push_options(words, draft.allowed.as_slice());
+    if let Some(trailer) = &draft.trailer {
+        push_trailer(words, trailer);
+    }
+}
+
+/// `count` is that of the slots.
+#[total]
+pub fn read_draft(words: &[u32], flags: u32, count: u32) -> Draft
+    ensures { result ≡ read_draft flags count words.now }
+{
+    let count = if count < 64 { count } else { 64 };
+    let rows = count as usize;
+    let (slots, rest) = (copy(words, rows), after(words, rows));
+    let (tokens, rest) = (copy(rest, rows), after(rest, rows));
+    let (positions, rest) = (copy(rest, rows), after(rest, rows));
+    let sampled = if has(flags, HAS_SAMPLES) { count } else { 0 };
+    let (samples, rest) = (read_samples(rest, sampled), after(rest, 6 * sampled as usize));
+    let scaled: usize = if has(flags, HAS_SCALES) { 2 } else { 0 };
+    let (scales, rest) = (copy(rest, scaled), after(rest, scaled));
+    let table = rows * table_words(flags);
+    let (tables, rest) = (copy(rest, table), after(rest, table));
+    let some = if has_allowed(flags) { rows } else { 0 };
+    let (allowed, rest) = (read_options(rest, some), after(rest, some));
+    let trailer = if has(flags, HAS_TRAILER) { Some(read_trailer(rest)) } else { None };
+    Draft { flags, slots, tokens, positions, samples, scales, tables, allowed, trailer }
+}

@@ -1,0 +1,86 @@
+-- What is encoded and then read is the same again.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.wire.specs use is_small, number, starts_with, word
+from Rattle.wire.specs.Trailer use
+    fork_fits, fork_words, items_fit, items_words, read_fork, read_items, read_trailer, trailer_fits, trailer_words
+from Rattle.wire.types use
+    trailer-Fork as Fork, trailer-Trailer as Trailer, trailer-Truncation as Truncation
+from RattleGenerated.Prelude use cond, min
+from native.Bool use eqb
+from native.List use drop, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Prefixes
+
+pub begins : (start rest : List ℕ) → starts_with (start ++ rest) start ≡ true
+begins [] _ = refl
+begins (first ∷ start) rest = grind (begins start rest)
+
+pub splits : (words start : List ℕ) → starts_with words start ≡ true → words ≡ start ++ drop (length start) words
+splits _ [] _ = refl
+splits [] (_ ∷ _) is_true = grind
+splits (word ∷ words) (first ∷ start) same = grind (splits words start)
+
+-- ## In general
+
+-- `read` undoes `words`, so if a list starts with the words of a message that fits, then that is what is read.
+pub is_read : {A : Type 0} {fits : A → Bool} {words : A → List ℕ} {read : List ℕ → A}
+    → ((message : A) (rest : List ℕ) → fits message ≡ true → read (words message ++ rest) ≡ message)
+    → {list : List ℕ} {found : A} (message : A) (rest : List ℕ)
+    → found ≡ read list → fits message ≡ true → list ≡ words message ++ rest
+    → found ≡ message
+is_read {read} again message rest is_found fits same = is_found ∙ ap read same ∙ again message rest fits
+
+-- Then its words are written again.
+pub is_written : {A : Type 0} {fits : A → Bool} {words : A → List ℕ} {found message : A} {written : Option (List ℕ)}
+    → written ≡ cond (fits found) (some (words found)) none
+    → fits message ≡ true → found ≡ message → written ≡ some (words message)
+is_written {fits} {words} {message} {written} encoded is_true same =
+    subst (λ those. written ≡ cond (fits those) (some (words those)) none) same encoded
+    ∙ ap (λ test. cond test (some (words message)) none) is_true
+
+pub only_fits : {A : Type 0} {fits : A → Bool} {words : A → List ℕ} {found : A} {written : List ℕ}
+    → some written ≡ cond (fits found) (some (words found)) none
+    → (fits found ≡ true) × (written ≡ words found)
+only_fits {fits} {found} encoded = grind only encoded
+
+-- ## Numbers
+
+pub number-word : (n : Option ℕ) → is_small n ≡ true → number (word n) ≡ n
+number-word none _ = refl
+number-word (some n) small = grind
+
+-- ## Trailers
+
+pub fork_again : (fork : Fork) (rest : List ℕ)
+    → fork_fits fork ≡ true → read_fork (fork_words fork ++ rest) ≡ fork
+fork_again record { branches = []; .. } _ fits = grind
+fork_again record { branches = [ a ]; .. } _ fits = grind number-word
+fork_again record { branches = [ a, b ]; .. } _ fits = grind number-word
+fork_again record { branches = [ a, b, c ]; .. } _ fits = grind number-word
+fork_again record { branches = [ a, b, c, d ]; .. } _ fits = grind number-word
+fork_again record { branches = _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _; .. } _ fits = grind
+
+pub items_again : (items : List Truncation) (rest : List ℕ)
+    → items_fit items ≡ true → read_items (length items) (items_words items ++ rest) ≡ items
+items_again [] _ _ = refl
+items_again (item ∷ items) rest fits = grind (items_again items rest, number-word)
+
+pub trailer_again : (trailer : Trailer) (rest : List ℕ)
+    → trailer_fits trailer ≡ true → read_trailer (trailer_words trailer ++ rest) ≡ trailer
+trailer_again record { fork = none; items = items } rest fits =
+    let few : length items ≤ 64 = grind in
+    let items_fit : items_fit items ≡ true = grind in
+    let first : length items / 65536 % 2 ≡ 0 = omega only few in
+    let count : min (length items % 65536) 64 ≡ length items = omega only few in
+    grind (first, count, items_again items rest items_fit)
+trailer_again record { fork = some fork; items = items } rest fits =
+    let few : length items ≤ 64 = grind in
+    let items_fit : items_fit items ≡ true = grind in
+    let first : (length items + 65536) / 65536 % 2 ≡ 1 = omega only few in
+    let count : min ((length items + 65536) % 65536) 64 ≡ length items = omega only few in
+    grind (first, count, items_again items rest items_fit, fork_again fork (items_words items ++ rest))

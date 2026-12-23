@@ -1,0 +1,113 @@
+-- What the ranks compare before a cluster starts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.wire.specs use has, wide, wide_words
+from Rattle.wire.types use agreement-Agreement as Agreement, agreement-Problem as Problem, agreement-What as What
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Its words
+
+abbrev pub agreement_words : Agreement → List ℕ
+agreement_words it =
+    [ it.version, it.ranks + 256 * it.slots + 65536 * it.rows, it.context, it.pool_tokens, 0, it.flags ]
+      ++ wide_words it.table_layout ++ wide_words it.pack ++ wide_words it.guide ++ wide_words it.binary
+      ++ wide_words it.table
+
+abbrev pub read_agreement : List ℕ → Agreement
+read_agreement words = record {
+  version = get_or words 0 0;
+  ranks = get_or words 1 0 % 256;
+  slots = get_or words 1 0 / 256 % 256;
+  rows = get_or words 1 0 / 65536;
+  context = get_or words 2 0;
+  pool_tokens = get_or words 3 0;
+  flags = get_or words 5 0;
+  table_layout = wide words 6;
+  pack = wide words 8;
+  guide = wide words 10;
+  binary = wide words 12;
+  table = wide words 14;
+}
+
+-- ## Which ones a cluster starts with
+
+-- Pages of 64 entries.
+abbrev pub pages : (entries : ℕ) → ℕ
+pages entries = (entries + 63) / 64
+
+-- Each slot has four kinds of entries, and the pool has five entries for two tokens.
+abbrev pub capacity_fits : (slots tokens context : ℕ) → Bool
+capacity_fits slots tokens context =
+    ltb 0 slots && leb slots 64 && ltb 0 tokens && ltb tokens 2147483648 && ltb 0 context && leb context 1048576
+      && leb (pages ((5 * tokens + 1) / 2) + 4 * slots) 33554432 && ltb (4 * slots * pages context) 2147483648
+
+abbrev pub has_model : Agreement → Bool
+has_model it = ltb 0 it.context || ltb 0 it.table_layout || has 1073741824 it.flags
+
+-- A test without a model has the longest context.
+abbrev pub context_of : Agreement → ℕ
+context_of it = cond (has_model it) it.context 1048576
+
+pub record Fits (count : ℕ) (it : Agreement) : Type 0 where
+  pub ranks : it.ranks ≡ count
+  pub version : 0 < it.version
+  pub rows : 0 < it.rows
+  pub capacity : capacity_fits it.slots it.pool_tokens (context_of it) ≡ true
+  pub flags : it.flags < 2147483648
+  pub embedding : has_model it ≡ true → (has 1073741824 it.flags ≡ true) × (has 16 it.flags ≡ false)
+  pub table : has_model it ≡ true → 0 < it.table_layout
+  pub guide : has 32 it.flags ≡ ltb 0 it.guide
+
+-- ## What is wrong with the ranks
+
+abbrev pub unless : (is_fine : Bool) → (rank : ℕ) → What → List Problem
+unless is_fine rank what = cond is_fine [] [ record { rank = rank; what = what } ]
+
+abbrev pub differences : (rank : ℕ) → (first other : Agreement) → List Problem
+differences rank first other =
+    unless (eqb other.version first.version) rank What.Version
+      ++ (unless (eqb other.ranks first.ranks) rank What.Ranks
+      ++ (unless (eqb other.slots first.slots) rank What.Slots
+      ++ (unless (eqb other.context first.context) rank What.Context
+      ++ (unless (eqb other.table_layout first.table_layout) rank What.TableLayout
+      ++ (unless (eqb other.pool_tokens first.pool_tokens) rank What.PoolTokens
+      ++ (unless (eqb other.rows first.rows) rank What.Rows
+      ++ (unless (eqb other.flags first.flags) rank What.Flags
+      ++ (unless (eqb other.pack first.pack) rank What.Pack
+      ++ (unless (eqb other.guide first.guide) rank What.Guide
+      ++ (unless (eqb other.binary first.binary) rank What.Binary
+      ++ unless (eqb other.table first.table) rank What.Table))))))))))
+
+abbrev pub faults : (rank count : ℕ) → Agreement → List Problem
+faults rank count it =
+    unless (ltb 0 it.version) rank What.NoVersion
+      ++ (unless (eqb it.ranks count) rank What.WrongRanks
+      ++ (unless (ltb 0 it.slots) rank What.NoSlots
+      ++ (unless (ltb 0 it.pool_tokens) rank What.NoPool
+      ++ (unless (capacity_fits it.slots it.pool_tokens (context_of it)) rank What.Capacity
+      ++ (unless (not (has_model it) || (has 1073741824 it.flags && not (has 16 it.flags))) rank What.Embedding
+      ++ (unless (not (has_model it) || ltb 0 it.table_layout) rank What.NoTableLayout
+      ++ (unless (ltb 0 it.rows) rank What.NoRows
+      ++ (unless (ltb it.flags 2147483648) rank What.UnknownFlags
+      ++ (unless (not (has 32 it.flags) || ltb 0 it.guide) rank What.NoGuideDigest
+      ++ unless (has 32 it.flags || eqb it.guide 0) rank What.UnusedGuideDigest)))))))))
+
+abbrev pub all_differences : (rank : ℕ) → (first : Agreement) → List Agreement → List Problem
+all_differences _ _ [] = []
+all_differences rank first (other ∷ rest) = differences rank first other ++ all_differences (rank + 1) first rest
+
+abbrev pub all_faults : (rank count : ℕ) → List Agreement → List Problem
+all_faults _ _ [] = []
+all_faults rank count (it ∷ rest) = faults rank count it ++ all_faults (rank + 1) count rest
+
+abbrev pub problems : List Agreement → Option (List Problem)
+problems [] = none
+problems (first ∷ others) =
+    let count = length (first ∷ others) in
+    cond (ltb 64 count) none (some (all_differences 1 first others ++ all_faults 0 count (first ∷ others)))

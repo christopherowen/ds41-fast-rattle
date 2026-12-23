@@ -1,0 +1,355 @@
+//! Lets tests/wire_diff.cpp compare `wire` with the C++ that it replaces. It proves nothing itself.
+//!
+//! It reads requests of 32-bit numbers: a kind, a count, and so many words. For each it writes a count, and so many
+//! words, which are what `wire` finds in the request's words. An option is 0, or 1 and its value. A list is its length
+//! and its items.
+
+#![targets("x86_64-linux")]
+
+use std::io;
+use std::vec::Vec;
+use wire::agreement::Agreement;
+use wire::command::Command;
+use wire::handshake::Transport;
+use wire::order::Event;
+use wire::parts::Sample;
+use wire::trailer::{Fork, Trailer};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let Some(words) = wire::words::from_bytes(input.as_slice()) else {
+        return 2
+    };
+    let mut rest = words.as_slice();
+    let mut output = Vec::new();
+    while 2 <= rest.len() {
+        let (kind, count) = (rest[0], rest[1] as usize);
+        rest = rest.split_at(2).1;
+        if rest.len() < count {
+            return 3;
+        }
+        let (request, later) = rest.split_at(count);
+        let mut found = Vec::new();
+        match kind {
+            1 => trailer_in(&mut found, request),
+            2 => command_in(&mut found, request),
+            3 => greeting_in(&mut found, request),
+            4 => rehearse(&mut found, request),
+            5 => agree(&mut found, request),
+            _ => return 4,
+        }
+        output.push(size(found.len()));
+        output.extend_from_copies(found.as_slice());
+        rest = later;
+    }
+    write_output(wire::words::to_bytes(output.as_slice()).as_slice())
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while 0 < rest.len() {
+        let Ok(count) = io::write(1, rest) else {
+            return 5
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
+
+fn size(count: usize) -> u32 {
+    (count % 4_294_967_296) as u32
+}
+
+fn wide(out: &mut Vec<u32>, number: u64) {
+    out.push((number % 4_294_967_296) as u32);
+    out.push((number / 4_294_967_296) as u32);
+}
+
+fn option(out: &mut Vec<u32>, number: Option<u32>) {
+    match number {
+        Some(number) => out.extend_from_copies(&[1, number]),
+        None => out.push(0),
+    }
+}
+
+fn list(out: &mut Vec<u32>, numbers: &[u32]) {
+    out.push(size(numbers.len()));
+    out.extend_from_copies(numbers);
+}
+
+fn samples(out: &mut Vec<u32>, all: &[Sample]) {
+    out.push(size(all.len()));
+    for it in all {
+        sample(out, it);
+    }
+}
+
+fn sample(out: &mut Vec<u32>, it: &Sample) {
+    wide(out, it.seed);
+    out.extend_from_copies(&[it.temperature, it.top_p, it.top_k, it.depth]);
+}
+
+fn fork(out: &mut Vec<u32>, it: &Fork) {
+    out.push(it.slot);
+    out.push(it.base);
+    option(out, it.winner);
+    out.push(size(it.branches.len()));
+    for branch in it.branches.as_slice() {
+        out.push(branch.slot);
+        out.push(branch.depth);
+        option(out, branch.row);
+        out.push(branch.token);
+        out.push(branch.length);
+    }
+    out.push(it.kept);
+    option(out, it.second);
+    option(out, it.third);
+}
+
+fn trailer(out: &mut Vec<u32>, it: &Trailer) {
+    match &it.fork {
+        Some(its) => {
+            out.push(1);
+            fork(out, its);
+        }
+        None => out.push(0),
+    }
+    out.push(size(it.items.len()));
+    for item in it.items.as_slice() {
+        out.push(item.slot);
+        out.push(item.length);
+        option(out, item.tap_row);
+        option(out, item.batch_row);
+        option(out, item.base);
+    }
+}
+
+fn trailer_in(out: &mut Vec<u32>, words: &[u32]) {
+    match wire::trailer::decode(words) {
+        Some((found, used)) => {
+            out.extend_from_copies(&[1, size(used)]);
+            trailer(out, &found);
+        }
+        None => out.push(0),
+    }
+}
+
+fn command_in(out: &mut Vec<u32>, words: &[u32]) {
+    match wire::command::decode(words) {
+        Some((found, used)) => {
+            out.extend_from_copies(&[1, size(used)]);
+            command(out, &found);
+        }
+        None => out.push(0),
+    }
+}
+
+fn command(out: &mut Vec<u32>, it: &Command) {
+    match it {
+        Command::Rest => out.push(0),
+        Command::Forward(it) => {
+            out.extend_from_copies(&[1, it.flags, it.prompt]);
+            list(out, it.slots.as_slice());
+            list(out, it.tokens.as_slice());
+            list(out, it.positions.as_slice());
+            samples(out, it.samples.as_slice());
+            match &it.snapshot {
+                Some(snapshot) => {
+                    out.push(1);
+                    list(out, snapshot.slots.as_slice());
+                    list(out, snapshot.depths.as_slice());
+                }
+                None => out.push(0),
+            }
+            match &it.fork {
+                Some(its) => {
+                    out.push(1);
+                    fork(out, its);
+                }
+                None => out.push(0),
+            }
+            match &it.ahead {
+                Some(ahead) => {
+                    out.extend_from_copies(&[1, ahead.slot, ahead.start, ahead.split]);
+                    list(out, ahead.tokens.as_slice());
+                }
+                None => out.push(0),
+            }
+            match &it.trailer {
+                Some(its) => {
+                    out.push(1);
+                    trailer(out, its);
+                }
+                None => out.push(0),
+            }
+            option(out, it.image);
+            match &it.slice {
+                Some(slice) => out.extend_from_copies(&[1, slice.generation, slice.cuts]),
+                None => out.push(0),
+            }
+        }
+        Command::Reset { slot, mode } => out.extend_from_copies(&[2, *slot, *mode]),
+        Command::Stop => out.push(3),
+        Command::Draft(it) => {
+            out.extend_from_copies(&[4, it.flags]);
+            list(out, it.slots.as_slice());
+            list(out, it.tokens.as_slice());
+            list(out, it.positions.as_slice());
+            samples(out, it.samples.as_slice());
+            list(out, it.scales.as_slice());
+            list(out, it.tables.as_slice());
+            out.push(size(it.allowed.len()));
+            for &slot in it.allowed.as_slice() {
+                option(out, slot);
+            }
+            match &it.trailer {
+                Some(its) => {
+                    out.push(1);
+                    trailer(out, its);
+                }
+                None => out.push(0),
+            }
+        }
+        Command::KeepSnapshot(it) => {
+            out.push(5);
+            list(out, it.slots.as_slice());
+            list(out, it.depths.as_slice());
+        }
+        Command::Truncate(it) => {
+            out.push(6);
+            trailer(out, it);
+        }
+        Command::Checkpoint { slot, checkpoint } => out.extend_from_copies(&[7, *slot, *checkpoint]),
+        Command::Adopt(it) => {
+            out.extend_from_copies(&[8, it.slot, it.checkpoint, it.length]);
+            match &it.donor {
+                Some(donor) => {
+                    out.push(1);
+                    option(out, donor.kept);
+                    option(out, donor.slot);
+                }
+                None => out.push(0),
+            }
+        }
+        Command::Evict { slot, has_vote, change } => {
+            out.extend_from_copies(&[9, *slot, if *has_vote { 1 } else { 0 }, *change]);
+        }
+        Command::SampleOne { slot, position, sample: its } => {
+            out.extend_from_copies(&[10, *slot, *position]);
+            sample(out, its);
+        }
+        Command::PrepareFork(it) => {
+            out.push(12);
+            fork(out, it);
+        }
+        Command::FinishFork(it) => {
+            out.push(13);
+            fork(out, it);
+        }
+        Command::Await { count, wants_answer } => {
+            out.extend_from_copies(&[14, *count, if *wants_answer { 1 } else { 0 }]);
+        }
+        Command::Store(it) => {
+            out.extend_from_copies(&[19, it.kind]);
+            option(out, it.slot);
+            wide(out, it.id);
+            wide(out, it.digest);
+            wide(out, it.now);
+            out.extend_from_copies(&[it.length, it.checkpoint, it.strict_end, it.strict_chunk]);
+            out.extend_from_copies(&[it.strict_frozen, it.relaxed_end, size(it.replaced.len())]);
+            for &id in it.replaced.as_slice() {
+                wide(out, id);
+            }
+            out.push(size(it.kept.len()));
+            for live in it.kept.as_slice() {
+                wide(out, live.id);
+                wide(out, live.used);
+            }
+        }
+        Command::Resume { generation, cuts } => out.extend_from_copies(&[20, *generation, *cuts]),
+        Command::MapSlabs(it) => {
+            out.extend_from_copies(&[21, it.kind, it.change]);
+            wide(out, it.floor);
+            list(out, it.slabs.as_slice());
+        }
+        Command::SampleAll(it) => {
+            out.push(22);
+            list(out, it.slots.as_slice());
+            list(out, it.positions.as_slice());
+            samples(out, it.samples.as_slice());
+        }
+    }
+}
+
+fn greeting_in(out: &mut Vec<u32>, words: &[u32]) {
+    match wire::handshake::decode(words) {
+        Some(it) => {
+            let transport: u32 = match it.transport {
+                Transport::Roce => 0,
+                Transport::SparkNet => 1,
+            };
+            out.extend_from_copies(&[1, transport, it.rank, it.ranks, it.layers]);
+        }
+        None => out.push(0),
+    }
+}
+
+/// The first word is the start, and each other one an event.
+fn rehearse(out: &mut Vec<u32>, words: &[u32]) {
+    if words.len() == 0 {
+        return;
+    }
+    let mut events = Vec::new();
+    for &word in words.split_at(1).1 {
+        events.push(match word {
+            0 => Event::Send(false),
+            1 => Event::Send(true),
+            2 => Event::Answer,
+            3 => Event::TakeRdma,
+            4 => Event::TakeTcp,
+            _ => Event::Gather,
+        });
+    }
+    let rehearsal = wire::order::rehearse(words[0], events.as_slice());
+    out.push(size(rehearsal.most));
+    for &message in rehearsal.done.as_slice() {
+        out.push((message % 4_294_967_296) as u32);
+    }
+}
+
+/// The agreements of all ranks. 0 if one can't be read, 1 if there are too many or none, or 2 and the count of problems.
+fn agree(out: &mut Vec<u32>, words: &[u32]) {
+    let mut ranks: Vec<Agreement> = Vec::new();
+    let mut rest = words;
+    while 16 <= rest.len() {
+        let (first, later) = rest.split_at(16);
+        let Some(agreement) = wire::agreement::decode(first) else {
+            out.push(0);
+            return;
+        };
+        ranks.push(agreement);
+        rest = later;
+    }
+    match wire::agreement::problems(ranks.as_slice()) {
+        Some(problems) => out.extend_from_copies(&[2, size(problems.len())]),
+        None => out.push(1),
+    }
+}

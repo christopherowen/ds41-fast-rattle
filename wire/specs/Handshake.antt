@@ -1,0 +1,31 @@
+-- The first words between two ranks.
+
+from Prim.Native.Nat use ℕ
+from Rattle.wire.types use handshake-Greeting as Greeting, handshake-Transport as Transport
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use not
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub magic : Transport → ℕ
+magic Transport.Roce = 1146311511
+magic Transport.SparkNet = 1146311502
+
+abbrev pub greeting_words : Greeting → List ℕ
+greeting_words greeting = [ magic greeting.transport, greeting.rank, greeting.ranks, greeting.layers ]
+
+abbrev pub greeting_of : Transport → List ℕ → Greeting
+greeting_of transport words = record {
+  transport = transport;
+  rank = get_or words 1 0;
+  ranks = get_or words 2 0;
+  layers = get_or words 3 0;
+}
+
+abbrev pub read_greeting : List ℕ → Option Greeting
+read_greeting words =
+    cond (not (eqb (length words) 4)) none
+      (cond (eqb (get_or words 0 0) 1146311511) (some (greeting_of Transport.Roce words))
+        (cond (eqb (get_or words 0 0) 1146311502) (some (greeting_of Transport.SparkNet words)) none))

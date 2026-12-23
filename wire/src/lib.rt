@@ -1,0 +1,21 @@
+//! What rank 0 says to the other ranks, and in which order they do it.
+//!
+//! Ports of `src/engine/05_ctrl_protocol.cuh`, `include/ds41_fork_wire.hpp`, `include/ds41_ctrl_fastpath.hpp`
+//! and `include/ds41_startup_agree.hpp`. All fields of the C++ structs are 32-bit words, or pairs of them, so
+//! messages are lists of words here, and only `words` knows of bytes.
+//!
+//! To decode, `read_*` takes the words apart without looking for mistakes. Then the message is encoded again,
+//! and it is accepted only if that gives the same words. So whatever is accepted is what an encoder wrote.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod agreement;
+pub mod command;
+pub mod draft;
+pub mod forward;
+pub mod handshake;
+pub mod order;
+pub mod parts;
+pub mod trailer;
+pub mod words;

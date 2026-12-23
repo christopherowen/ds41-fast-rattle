@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Only for tests/wire_diff.cpp.
+rattle_binary(
+    name = "check",
+    deps = [
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

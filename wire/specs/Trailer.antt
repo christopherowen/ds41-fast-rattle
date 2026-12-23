@@ -1,0 +1,137 @@
+-- The words of a trailer, and which trailers there are.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Rattle.wire.specs use is_small, number, word
+from Rattle.wire.types use
+    trailer-Branch as Branch, trailer-Field as Field, trailer-Fork as Fork, trailer-Trailer as Trailer,
+    trailer-Truncation as Truncation
+from RattleGenerated.Prelude use cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## A fork
+
+abbrev pub branch_fits : Branch → Bool
+branch_fits branch =
+    ltb branch.slot 64 && ltb branch.depth 2147483648 && is_small branch.row && ltb branch.token 2147483648
+      && ltb 0 branch.length && ltb branch.length 2147483648
+
+abbrev pub all_fit : List Branch → Bool
+all_fit [] = true
+all_fit (branch ∷ rest) = branch_fits branch && all_fit rest
+
+abbrev pub is_one : (winner : Option ℕ) → (count : ℕ) → Bool
+is_one none _ = true
+is_one (some winner) count = ltb winner count
+
+abbrev pub fork_fits : Fork → Bool
+fork_fits fork =
+    ltb fork.slot 64 && ltb fork.base 2147483648 && ltb fork.kept 2147483648
+      && ltb 0 (length fork.branches) && leb (length fork.branches) 4 && is_one fork.winner (length fork.branches)
+      && is_small fork.second && is_small fork.third && all_fit fork.branches
+
+-- What the place of a missing branch has.
+abbrev pub missing : Field → ℕ
+missing Field.Length = 1
+missing _ = 4294967295
+
+abbrev pub field_of : Field → Branch → ℕ
+field_of Field.Slot branch = branch.slot
+field_of Field.Depth branch = branch.depth
+field_of Field.Row branch = word branch.row
+field_of Field.Token branch = branch.token
+field_of Field.Length branch = branch.length
+
+abbrev pub cell : Field → List Branch → (index : ℕ) → ℕ
+cell field [] _ = missing field
+cell field (branch ∷ _) zero = field_of field branch
+cell field (_ ∷ rest) (suc index) = cell field rest index
+
+abbrev pub column : Field → List Branch → List ℕ
+column field branches = [ cell field branches 0, cell field branches 1, cell field branches 2, cell field branches 3 ]
+
+abbrev pub fork_words : Fork → List ℕ
+fork_words fork =
+    [ fork.slot, fork.base, length fork.branches, word fork.winner ]
+      ++ column Field.Slot fork.branches ++ column Field.Depth fork.branches ++ column Field.Row fork.branches
+      ++ column Field.Token fork.branches ++ column Field.Length fork.branches
+      ++ [ fork.kept, word fork.second, word fork.third, 0 ]
+
+abbrev pub read_branch : List ℕ → (index : ℕ) → Branch
+read_branch words index = record {
+  slot = get_or words (4 + index) 0;
+  depth = get_or words (8 + index) 0;
+  row = number (get_or words (12 + index) 0);
+  token = get_or words (16 + index) 0;
+  length = get_or words (20 + index) 0;
+}
+
+abbrev pub read_branches : List ℕ → List Branch
+read_branches words =
+    let count = get_or words 2 0 in
+    cond (ltb 0 count) [ read_branch words 0 ] [] ++ cond (ltb 1 count) [ read_branch words 1 ] []
+      ++ cond (ltb 2 count) [ read_branch words 2 ] [] ++ cond (ltb 3 count) [ read_branch words 3 ] []
+
+abbrev pub read_fork : List ℕ → Fork
+read_fork words = record {
+  slot = get_or words 0 0;
+  base = get_or words 1 0;
+  winner = number (get_or words 3 0);
+  branches = read_branches words;
+  kept = get_or words 24 0;
+  second = number (get_or words 25 0);
+  third = number (get_or words 26 0);
+}
+
+-- ## Slots that get shorter
+
+abbrev pub items_fit : List Truncation → Bool
+items_fit [] = true
+items_fit (item ∷ rest) =
+    ltb item.slot 64 && ltb item.length 2147483648 && is_small item.tap_row && is_small item.batch_row
+      && is_small item.base && items_fit rest
+
+abbrev pub items_words : List Truncation → List ℕ
+items_words [] = []
+items_words (item ∷ rest) =
+    item.slot ∷ item.length ∷ word item.tap_row ∷ word item.batch_row ∷ word item.base ∷ items_words rest
+
+abbrev pub read_items : (count : ℕ) → List ℕ → List Truncation
+read_items zero _ = []
+read_items (suc count) words = record {
+  slot = get_or words 0 0;
+  length = get_or words 1 0;
+  tap_row = number (get_or words 2 0);
+  batch_row = number (get_or words 3 0);
+  base = number (get_or words 4 0);
+} ∷ read_items count (drop 5 words)
+
+-- ## Both
+
+abbrev pub has_work : Option Fork → List Truncation → Bool
+has_work none items = ltb 0 (length items)
+has_work (some fork) _ = fork_fits fork
+
+abbrev pub trailer_fits : Trailer → Bool
+trailer_fits trailer =
+    has_work trailer.fork trailer.items && leb (length trailer.items) 64 && items_fit trailer.items
+
+-- The first word has the count of items, and 65,536 more if there is a fork.
+abbrev pub fork_first : Option Fork → (count : ℕ) → List ℕ
+fork_first none count = [ count ]
+fork_first (some fork) count = (count + 65536) ∷ fork_words fork
+
+abbrev pub trailer_words : Trailer → List ℕ
+trailer_words trailer = fork_first trailer.fork (length trailer.items) ++ items_words trailer.items
+
+abbrev pub read_trailer : List ℕ → Trailer
+read_trailer words =
+    let first = get_or words 0 0 in
+    let rest = drop 1 words in
+    let count = min (first % 65536) 64 in
+    cond (eqb (first / 65536 % 2) 1)
+      (record { fork = some (read_fork rest); items = read_items count (drop 28 rest) })
+      (record { fork = none; items = read_items count rest })

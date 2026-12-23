@@ -1,0 +1,3 @@
+-- Only the ranges and the ends of loops are proved here.
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

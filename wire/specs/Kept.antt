@@ -1,0 +1,83 @@
+-- What always holds between rank 0 and a worker, with what is on the way.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.wire.specs use is_none
+from Rattle.wire.specs.Order use upto
+from Rattle.wire.types use order-Line as Line, order-Mark as Mark, order-Packet as Packet
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The messages in the TCP stream.
+abbrev pub ids : List Packet → List ℕ
+ids [] = []
+ids (Packet.Mark _ ∷ rest) = ids rest
+ids (Packet.Message message ∷ rest) = message ∷ ids rest
+
+abbrev pub is_empty : {A : Type 0} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- Every mark that is on the way has rank 0's count.
+abbrev pub all_at : (sent : ℕ) → List Packet → Bool
+all_at _ [] = true
+all_at sent (Packet.Mark mark ∷ rest) = eqb mark.target sent && all_at sent rest
+all_at sent (Packet.Message _ ∷ rest) = all_at sent rest
+
+abbrev pub pending_at : (sent : ℕ) → Option Mark → Bool
+pending_at _ none = true
+pending_at sent (some mark) = eqb mark.target sent
+
+abbrev pub starts_marked : List Packet → Bool
+starts_marked [] = true
+starts_marked (Packet.Mark _ ∷ _) = true
+starts_marked (Packet.Message _ ∷ _) = false
+
+abbrev pub wants : Packet → Bool
+wants (Packet.Mark mark) = mark.wants_answer
+wants (Packet.Message _) = false
+
+abbrev pub none_wants : List Packet → Bool
+none_wants [] = true
+none_wants (packet ∷ rest) = not (wants packet) && none_wants rest
+
+-- Only the last mark wants an answer.
+abbrev pub last_wants : List Packet → Bool
+last_wants [] = false
+last_wants (packet ∷ rest) = cond (is_empty rest) (wants packet) (not (wants packet) && last_wants rest)
+
+abbrev pub waits_for : Option Mark → List Packet → Bool
+waits_for none tcp = last_wants tcp
+waits_for (some mark) tcp = cond mark.wants_answer (is_empty tcp) (last_wants tcp)
+
+abbrev pub wants_nothing : Option Mark → Bool
+wants_nothing none = true
+wants_nothing (some mark) = not mark.wants_answer
+
+-- While rank 0 waits, one mark wants an answer, or the answer is on the way and nothing else is. While it doesn't,
+-- no mark wants one, and if it owes nothing then nothing is in the TCP stream.
+abbrev pub is_settled : Line → Bool
+is_settled line =
+    let pending = line.receiver.pending in
+    cond line.is_waiting
+      (cond line.is_answered
+        (is_empty line.rdma && is_empty line.tcp && is_none pending) (waits_for pending line.tcp))
+      (not line.is_answered && none_wants line.tcp && wants_nothing pending
+        && (line.sender.owes || (is_empty line.tcp && is_none pending)))
+
+pub record Good (done : List ℕ) (line : Line) : Type 0 where
+  -- What is done, then what is on the way over RDMA, then over TCP: that is all that was sent, in order.
+  pub order : done ++ (line.rdma ++ ids line.tcp) ≡ upto line.next
+  pub counted : line.sender.sent ≡ (line.receiver.seen + length line.rdma) % 4294967296
+  pub seen : line.receiver.seen < 4294967296
+  pub few : length line.rdma ≤ line.sender.unread
+  pub window : line.sender.unread ≤ 48
+  pub marked : all_at line.sender.sent line.tcp ≡ true
+  pub pending : pending_at line.sender.sent line.receiver.pending ≡ true
+  pub late : is_none line.receiver.pending ≡ false → 0 < length line.rdma
+  pub guarded : is_none line.receiver.pending ≡ true → 0 < length line.rdma → starts_marked line.tcp ≡ true
+  pub settled : is_settled line ≡ true

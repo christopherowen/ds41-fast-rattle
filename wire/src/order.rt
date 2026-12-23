@@ -1,0 +1,286 @@
+//! The order of the messages. Short ones go over RDMA, which is faster, and the others over TCP. Each of the two keeps
+//! its own order, and a mark in the TCP stream says how many messages from RDMA come before what follows it.
+//!
+//! `rehearse` proves that this is enough: in any order of events, a worker does the messages as rank 0 sent them.
+
+ghost { from native.Bool use ltb };
+ghost { from RattleGenerated.Prelude use leb };
+ghost {
+    from Rattle.wire.specs.Order use
+        after_mark, after_message, answered, is_behind, next_count, plan, send, sent_over_rdma,
+        sent_over_tcp, step, upto
+};
+
+use std::collections::VecDeque;
+use std::vec::Vec;
+
+/// `kRdmaCtrlCreditWindow`: at most so many messages from RDMA are unread. The ring has 64 places.
+pub const WINDOW: u32 = 48;
+
+/// `kRdmaCtrlMaxPayloadBytes`.
+pub const MAX_BYTES: usize = 327_664;
+
+/// `seq_is_behind`. The counts wrap at 2³².
+#[total]
+pub fn is_behind(count: u32, target: u32) -> bool
+    ensures { result ≡ is_behind count target }
+{
+    2_147_483_648 <= (count as u64 + 4_294_967_296 - target as u64) % 4_294_967_296
+}
+
+#[total]
+fn next_count(count: u32) -> u32
+    ensures { result ≡ next_count count }
+{
+    ((count as u64 + 1) % 4_294_967_296) as u32
+}
+
+/// What rank 0 knows.
+#[derive(Clone, Copy)]
+pub struct Sender {
+    /// How many messages it has sent over RDMA, modulo 2³².
+    pub sent: u32,
+    /// How many of them may be unread.
+    pub unread: u32,
+    /// Whether messages over TCP may be unread.
+    pub owes: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Plan {
+    Rdma,
+    /// First send a mark that wants an answer, and wait for it.
+    Ask,
+    /// First send this mark, if there is one.
+    Tcp(Option<Mark>),
+}
+
+/// `CMD_CTRL_TCP_SYNC`: what follows comes after so many messages from RDMA.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub target: u32,
+    pub wants_answer: bool,
+}
+
+/// Whether a message may go over RDMA.
+#[total]
+pub fn is_short(is_active: bool, bytes: usize, needs_tcp: bool) -> bool
+    ensures { result ≡ (is_active && not needs_tcp && ltb 0 bytes && leb bytes 327664) }
+{
+    is_active && !needs_tcp && 0 < bytes && bytes <= MAX_BYTES
+}
+
+/// `plan_ctrl_send`, and what `broadcast` does with it.
+#[total]
+pub fn plan(sender: Sender, is_short: bool) -> Plan
+    ensures { result ≡ plan sender is_short }
+{
+    if is_short {
+        return if sender.owes || WINDOW <= sender.unread { Plan::Ask } else { Plan::Rdma };
+    }
+    Plan::Tcp(if 0 < sender.unread { Some(Mark { target: sender.sent, wants_answer: false }) } else { None })
+}
+
+#[total]
+pub fn sent_over_rdma(sender: Sender) -> Sender
+    requires { sender.unread < 48 }
+    ensures { result ≡ sent_over_rdma sender }
+{
+    Sender { sent: next_count(sender.sent), unread: sender.unread + 1, owes: sender.owes }
+}
+
+#[total]
+pub fn sent_over_tcp(sender: Sender) -> Sender
+    ensures { result ≡ sent_over_tcp sender }
+{
+    Sender { sent: sender.sent, unread: sender.unread, owes: true }
+}
+
+/// Nothing is unread: a worker answered a mark, or all ranks met.
+#[total]
+pub fn answered(sender: Sender) -> Sender
+    ensures { result ≡ answered sender }
+{
+    Sender { sent: sender.sent, unread: 0, owes: false }
+}
+
+/// `RdmaCtrlSyncState`: what a worker knows. It reads TCP only if no mark is pending.
+#[derive(Clone, Copy)]
+pub struct Receiver {
+    /// How many messages it has read from RDMA, modulo 2³².
+    pub seen: u32,
+    pub pending: Option<Mark>,
+}
+
+/// `on_tcp_sync_marker`. Also gives whether to answer now.
+#[total]
+pub fn after_mark(receiver: Receiver, mark: Mark) -> (Receiver, bool)
+    ensures { result ≡ after_mark receiver.seen mark }
+{
+    if is_behind(receiver.seen, mark.target) {
+        return (Receiver { seen: receiver.seen, pending: Some(mark) }, false);
+    }
+    (Receiver { seen: receiver.seen, pending: None }, mark.wants_answer)
+}
+
+/// `on_rdma_consumed`. Also gives whether to answer now.
+#[total]
+pub fn after_message(receiver: Receiver) -> (Receiver, bool)
+    ensures { result ≡ after_message receiver }
+{
+    let receiver = Receiver { seen: next_count(receiver.seen), pending: receiver.pending };
+    match receiver.pending {
+        Some(mark) => after_mark(receiver, mark),
+        None => (receiver, false),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Packet {
+    Mark(Mark),
+    /// The number of a message.
+    Message(u64),
+}
+
+/// Rank 0, a worker, and what is on the way between them.
+#[derive(Drop)]
+pub struct Line {
+    pub sender: Sender,
+    pub receiver: Receiver,
+    pub rdma: VecDeque<u64>,
+    pub tcp: VecDeque<Packet>,
+    /// Rank 0 waits for an answer.
+    pub is_waiting: bool,
+    /// The answer is on the way.
+    pub is_answered: bool,
+    /// The number of the next message.
+    pub next: u64,
+}
+
+/// What may happen next. What isn't possible at the time does nothing.
+#[derive(Clone, Copy)]
+pub enum Event {
+    /// Rank 0 sends a message, which may be short enough for RDMA. If it has to ask first, it only does that.
+    Send(bool),
+    /// Rank 0 gets the answer.
+    Answer,
+    /// The worker takes a message from RDMA.
+    TakeRdma,
+    /// The worker takes a mark or a message from TCP.
+    TakeTcp,
+    /// All ranks met, so that all messages have been read. `note_collective_sync`.
+    Gather,
+}
+
+/// Gives the message that the worker does, if there is one.
+#[total]
+fn step(line: &mut Line, event: Event) -> Option<u64>
+    requires { line.old.next < 18446744073709551615 }
+    ensures left { line.new ≡ (step line.old event).0 }
+    ensures done { result ≡ (step line.old event).1 }
+{
+    match event {
+        Event::Send(is_short) => {
+            if !line.is_waiting {
+                send(line, is_short);
+            }
+            None
+        }
+        Event::Answer => {
+            if line.is_answered {
+                line.sender = answered(line.sender);
+                line.is_waiting = false;
+                line.is_answered = false;
+            }
+            None
+        }
+        Event::TakeRdma => {
+            let message = line.rdma.pop_front()?;
+            let (receiver, answers) = after_message(line.receiver);
+            line.receiver = receiver;
+            line.is_answered = line.is_answered || answers;
+            Some(message)
+        }
+        Event::TakeTcp => {
+            if line.receiver.pending.is_some() {
+                return None;
+            }
+            match line.tcp.pop_front()? {
+                Packet::Mark(mark) => {
+                    let (receiver, answers) = after_mark(line.receiver, mark);
+                    line.receiver = receiver;
+                    line.is_answered = line.is_answered || answers;
+                    None
+                }
+                Packet::Message(message) => Some(message),
+            }
+        }
+        Event::Gather => {
+            if !line.is_waiting && line.rdma.is_empty() && line.tcp.is_empty() {
+                line.sender = answered(line.sender);
+            }
+            None
+        }
+    }
+}
+
+#[total]
+fn send(line: &mut Line, is_short: bool)
+    requires { line.old.next < 18446744073709551615 }
+    ensures { line.new ≡ send line.old is_short }
+{
+    match plan(line.sender, is_short) {
+        Plan::Rdma => {
+            line.rdma.push_back(line.next);
+            line.sender = sent_over_rdma(line.sender);
+            line.next += 1;
+        }
+        Plan::Ask => {
+            line.tcp.push_back(Packet::Mark(Mark { target: line.sender.sent, wants_answer: true }));
+            line.is_waiting = true;
+        }
+        Plan::Tcp(mark) => {
+            if let Some(mark) = mark {
+                line.tcp.push_back(Packet::Mark(mark));
+            }
+            line.tcp.push_back(Packet::Message(line.next));
+            line.sender = sent_over_tcp(line.sender);
+            line.next += 1;
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Rehearsal {
+    /// The numbers of the messages that the worker did.
+    pub done: Vec<u64>,
+    /// The most messages that were unread in RDMA's ring.
+    pub most: usize,
+}
+
+/// Runs the two against each other. `start` is what both have counted before.
+#[total]
+pub fn rehearse(start: u32, events: &[Event]) -> Rehearsal
+    ensures in_order { (sent : ℕ) × (left : List ℕ) × (result.done ++ left ≡ upto sent) }
+    ensures fits_the_ring { result.most ≤ 48 }
+{
+    let mut line = Line {
+        sender: Sender { sent: start, unread: 0, owes: false },
+        receiver: Receiver { seen: start, pending: None },
+        rdma: VecDeque::new(),
+        tcp: VecDeque::new(),
+        is_waiting: false,
+        is_answered: false,
+        next: 0,
+    };
+    let (mut done, mut most) = (Vec::new(), 0);
+    for &event in events {
+        if let Some(message) = step(&mut line, event) {
+            done.push(message);
+        }
+        if most < line.rdma.len() {
+            most = line.rdma.len();
+        }
+    }
+    Rehearsal { done, most }
+}

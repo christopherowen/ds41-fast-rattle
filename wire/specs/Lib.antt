@@ -1,0 +1,74 @@
+-- What a message's words and bytes are.
+
+pub mod Agreement
+pub mod Command
+pub mod Draft
+pub mod Forward
+pub mod Handshake
+pub mod Kept
+pub mod Order
+pub mod Parts
+pub mod Trailer
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_or
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub bytes : List ℕ → List ℕ
+bytes [] = []
+bytes (word ∷ rest) = little_endian 4 word ++ bytes rest
+
+abbrev pub AreWords : List ℕ → Type 0
+AreWords [] = ⊤
+AreWords (word ∷ rest) = (word < 2 ^ 32) × AreWords rest
+
+abbrev pub starts_with : (words start : List ℕ) → Bool
+starts_with _ [] = true
+starts_with [] (_ ∷ _) = false
+starts_with (word ∷ words) (first ∷ start) = eqb word first && starts_with words start
+
+-- An absent number is −1, as an `int32_t`.
+abbrev pub number : ℕ → Option ℕ
+number word = cond (eqb word 4294967295) none (some word)
+
+abbrev pub word : Option ℕ → ℕ
+word none = 4294967295
+word (some number) = number
+
+abbrev pub is_small : Option ℕ → Bool
+is_small none = true
+is_small (some number) = ltb number 2147483648
+
+abbrev pub has : (unit flags : ℕ) → Bool
+has unit flags = eqb (flags / unit % 2) 1
+
+-- A number of 64 bits is two words, the lower first.
+abbrev pub wide : List ℕ → (index : ℕ) → ℕ
+wide words index = get_or words index 0 + 4294967296 * get_or words (index + 1) 0
+
+abbrev pub wide_words : ℕ → List ℕ
+wide_words number = [ number % 4294967296, number / 4294967296 ]
+
+abbrev pub options_words : List (Option ℕ) → List ℕ
+options_words [] = []
+options_words (number ∷ rest) = word number ∷ options_words rest
+
+abbrev pub read_options : List ℕ → List (Option ℕ)
+read_options [] = []
+read_options (word ∷ rest) = number word ∷ read_options rest
+
+abbrev pub are_small : List (Option ℕ) → Bool
+are_small [] = true
+are_small (number ∷ rest) = is_small number && are_small rest
+
+abbrev pub are_slots : List ℕ → Bool
+are_slots [] = true
+are_slots (slot ∷ rest) = ltb slot 64 && are_slots rest
+
+abbrev pub is_none : {A : Type 0} → Option A → Bool
+is_none none = true
+is_none (some _) = false

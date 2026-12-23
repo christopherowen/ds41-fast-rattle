@@ -1,0 +1,74 @@
+-- The words of a message for the drafter, after its header.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌
+from Rattle.wire.specs use are_slots, are_small, has, options_words, read_options
+from Rattle.wire.specs.Parts use read_samples, samples_words
+from Rattle.wire.specs.Trailer use read_trailer, trailer_fits, trailer_words
+from Rattle.wire.types use draft-Draft as Draft, trailer-Trailer as Trailer
+from RattleGenerated.Prelude use cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, not, ◌&&◌
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+
+-- The words of tables that each slot has: 160, 2,224, 4 and 2,192 bytes.
+abbrev pub table_words : (flags : ℕ) → ℕ
+table_words flags =
+    cond (has 1048576 flags) 40 0 + cond (has 4194304 flags) 556 0 + cond (has 16777216 flags) 1 0
+      + cond (has 33554432 flags) 548 0
+
+abbrev pub has_allowed : (flags : ℕ) → Bool
+has_allowed flags = has 67108864 flags && has 134217728 flags && not (has 268435456 flags)
+
+-- A trailer is there just if the flags say so.
+abbrev pub trailer_as : (is_there : Bool) → Option Trailer → Bool
+trailer_as is_there none = not is_there
+trailer_as is_there (some trailer) = is_there && trailer_fits trailer
+
+abbrev pub trailer_part : Option Trailer → List ℕ
+trailer_part none = []
+trailer_part (some trailer) = trailer_words trailer
+
+abbrev pub draft_fits : Draft → Bool
+draft_fits draft =
+    let count = length draft.slots in
+    let flags = draft.flags in
+    ltb 0 count && leb count 64 && ltb 0 (flags % 65536) && leb (flags % 65536) 8 && are_slots draft.slots
+      && eqb (length draft.tokens) count && eqb (length draft.positions) count
+      && eqb (length draft.samples) (cond (has 65536 flags) count 0)
+      && eqb (length draft.scales) (cond (has 262144 flags) 2 0)
+      && eqb (length draft.tables) (count * table_words flags)
+      && eqb (length draft.allowed) (cond (has_allowed flags) count 0) && are_small draft.allowed
+      && trailer_as (has 536870912 flags) draft.trailer
+
+abbrev pub draft_body : Draft → List ℕ
+draft_body draft =
+    draft.slots ++ (draft.tokens ++ (draft.positions ++ (samples_words draft.samples ++ (draft.scales
+      ++ (draft.tables ++ (options_words draft.allowed ++ trailer_part draft.trailer))))))
+
+abbrev pub read_draft : (flags count : ℕ) → List ℕ → Draft
+read_draft flags all words =
+    let count = min all 64 in
+    let after_slots = drop count words in
+    let after_tokens = drop count after_slots in
+    let after_positions = drop count after_tokens in
+    let sampled = cond (has 65536 flags) count 0 in
+    let after_samples = drop (6 * sampled) after_positions in
+    let scaled = cond (has 262144 flags) 2 0 in
+    let after_scales = drop scaled after_samples in
+    let table = count * table_words flags in
+    let after_tables = drop table after_scales in
+    let some_slots = cond (has_allowed flags) count 0 in
+    let after_allowed = drop some_slots after_tables in
+    record {
+      flags = flags;
+      slots = take count words;
+      tokens = take count after_slots;
+      positions = take count after_tokens;
+      samples = read_samples sampled after_positions;
+      scales = take scaled after_samples;
+      tables = take table after_scales;
+      allowed = read_options (take some_slots after_tables);
+      trailer = cond (has 536870912 flags) (some (read_trailer after_allowed)) none;
+    }

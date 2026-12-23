@@ -1,0 +1,38 @@
+-- A rehearsal keeps what always holds.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rehearsals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.wire.crate.proofs.Order use given, kept, numbered
+from Rattle.wire.specs.Kept use Good
+from Rattle.wire.specs.Order use step
+from RattleGenerated.Prelude use inl, inr
+from native.List use length
+from std.List use List, append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub order-rehearse-loop-event-preserved : goal.order-rehearse-loop-event-preserved-goal
+order-rehearse-loop-event-preserved it =
+    let (good, room, most) = it.loop-event.invariant in
+    let line = it.loop-event.line in
+    let event = it.in-Some.field-0.now in
+    let after = kept it.loop-event.done line event good in
+    let done : it.after-match-step.done ≡ it.loop-event.done ++ given (step line event).1 =
+      elim it.after-match-step.branch [
+        | inl way ↦ grind (way.done-is, way.push.ensures.value, way.in-Some-step.is, it.step.ensures.done)
+        | inr way ↦ grind (way.done-is, way.in-None.is, it.step.ensures.done, append-nil it.loop-event.done)
+      ] in
+    let good_after : Good it.after-match-step.done it.borrow-step.new =
+      subst (λ list. Good list it.borrow-step.new) (sym done)
+        (subst (λ line. Good (it.loop-event.done ++ given (step it.loop-event.line event).1) line) (sym it.step.ensures.left) after) in
+    let next : it.borrow-step.new.next ≤ line.next + 1 = grind only (numbered line event, it.step.ensures.left) in
+    let shorter : length it.loop-event.event-iterator ≡ length it.borrow-next.new + 1 =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let few : length it.borrow-step.new.rdma ≤ 48 = omega (good_after.few, good_after.window) in
+    let most_after : it.if-most-len.most ≤ 48 =
+      elim it.if-most-len.branch [
+        | inl way ↦ omega (way.most-is, way.len-most.ensures.value, few)
+        | inr way ↦ omega (way.most-is, most)
+      ] in
+    (good_after, omega (room, next, shorter), most_after)

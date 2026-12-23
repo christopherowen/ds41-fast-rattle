@@ -1,0 +1,223 @@
+-- A message is the same again after it is written and read.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.wire.crate.proofs.Parts use
+    ahead_again, cut, map_again, options_again, options_long, samples_again, samples_long, snapshot_again, storage_again, whole
+from Rattle.wire.crate.proofs.Trips use fork_again, items_again, number-word, trailer_again
+from Rattle.wire.specs use has, options_words
+from Rattle.wire.specs.Command use command_fits, command_words, read_command
+from Rattle.wire.specs.Draft use draft_body, draft_fits, has_allowed, read_draft, table_words, trailer_as, trailer_part
+from Rattle.wire.specs.Forward use
+    after_ahead, after_snapshot, ahead_as, ahead_part, fork_as, fork_part, forward_body, forward_fits, image_as,
+    image_part, pair_part, read_forward, slice_as, slice_part, snapshot_as, snapshot_part, trailer_size
+from Rattle.wire.specs.Parts use read_ahead, read_samples, read_snapshot, samples_words
+from Rattle.wire.specs.Trailer use
+    fork_words, items_fit, items_words, read_fork, read_items, read_trailer, trailer_fits, trailer_words
+from Rattle.wire.types use
+    command-Command as Command, draft-Draft as Draft, forward-Forward as Forward, forward-Slice as Slice,
+    parts-Ahead as Ahead, parts-Snapshot as Snapshot, trailer-Fork as Fork, trailer-Trailer as Trailer,
+    trailer-Truncation as Truncation
+from RattleGenerated.Prelude use cond, min
+from native.Bool use eqb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## The drafter's
+
+pub trailer_part_again : (is_there : Bool) (trailer : Option Trailer) (rest : List ℕ)
+    → trailer_as is_there trailer ≡ true
+    → cond is_there (some (read_trailer (trailer_part trailer ++ rest))) none ≡ trailer
+trailer_part_again is_there none _ fits = grind only fits
+trailer_part_again is_there (some trailer) rest fits =
+    let fits_too : trailer_fits trailer ≡ true = grind only fits in
+    grind only (fits, trailer_again trailer rest fits_too)
+
+pub draft_again : (draft : Draft) (rest : List ℕ)
+    → draft_fits draft ≡ true → read_draft draft.flags (length draft.slots) (draft_body draft ++ rest) ≡ draft
+draft_again draft rest fits =
+    let count = length draft.slots in
+    let flags = draft.flags in
+    let few : min count 64 ≡ count = grind only fits in
+    let sampled = cond (has 65536 flags) count 0 in
+    let samples : length draft.samples ≡ sampled = grind only fits in
+    let some_slots = cond (has_allowed flags) count 0 in
+    let last = trailer_part draft.trailer ++ rest in
+    let after_tables = options_words draft.allowed ++ last in
+    let after_scales = draft.tables ++ after_tables in
+    let after_samples = draft.scales ++ after_scales in
+    let after_positions = samples_words draft.samples ++ after_samples in
+    let after_tokens = draft.positions ++ after_positions in
+    let after_slots = draft.tokens ++ after_tokens in
+    let opened : draft_body draft ++ rest ≡ draft.slots ++ after_slots = simp append_assoc in
+    let slots = cut count draft.slots after_slots refl in
+    let tokens = cut count draft.tokens after_tokens (grind only fits) in
+    let positions = cut count draft.positions after_positions (grind only fits) in
+    let sample = cut (6 * sampled) (samples_words draft.samples) after_samples
+      (samples_long draft.samples ∙ ap (λ size. 6 * size) samples) in
+    let sample_again : read_samples sampled after_positions ≡ draft.samples =
+      rw (← samples) (samples_again draft.samples after_samples) in
+    let scales = cut (cond (has 262144 flags) 2 0) draft.scales after_scales (grind only fits) in
+    let tables = cut (count * table_words flags) draft.tables after_tables (grind only fits) in
+    let some_long : length draft.allowed ≡ some_slots = grind only fits in
+    let allowed = cut some_slots (options_words draft.allowed) last (options_long draft.allowed ∙ some_long) in
+    let allowed_again = options_again draft.allowed (grind only fits) in
+    let trailer = trailer_part_again (has 536870912 flags) draft.trailer rest (grind only fits) in
+    grind only
+      (few, opened, slots, tokens, positions, sample, sample_again, scales, tables, allowed, allowed_again, trailer)
+
+-- ## A forward pass's
+
+pub snapshot_part_again : (is_there : Bool) (snapshot : Option Snapshot) (rest : List ℕ)
+    → snapshot_as is_there snapshot ≡ true
+    → let words = snapshot_part snapshot ++ rest in
+      (cond is_there (some (read_snapshot (get_or words 0 0) (drop 1 words))) none ≡ snapshot)
+      × (after_snapshot is_there words ≡ rest)
+snapshot_part_again is_there none _ fits = grind only fits
+snapshot_part_again is_there (some snapshot) rest fits =
+    grind only (fits, snapshot_again snapshot rest (grind only fits))
+
+pub fork_part_again : (is_there : Bool) (fork : Option Fork) (rest : List ℕ)
+    → fork_as is_there fork ≡ true
+    → let words = fork_part fork ++ rest in
+      (cond is_there (some (read_fork words)) none ≡ fork) × (cond is_there (drop 28 words) words ≡ rest)
+fork_part_again is_there none _ fits = grind only fits
+fork_part_again is_there (some fork) rest fits =
+    let left : drop 28 (fork_words fork ++ rest) ≡ rest = refl in
+    grind only (fits, left, fork_again fork rest (grind only fits))
+
+pub ahead_part_again : (is_there : Bool) (ahead : Option Ahead) (rest : List ℕ)
+    → ahead_as is_there ahead ≡ true
+    → let words = ahead_part ahead ++ rest in
+      (cond is_there (some (read_ahead words)) none ≡ ahead) × (after_ahead is_there words ≡ rest)
+ahead_part_again is_there none _ fits = grind only fits
+ahead_part_again is_there (some ahead) rest fits = grind only (fits, ahead_again ahead rest)
+
+pub items_long : (items : List Truncation) → length (items_words items) ≡ 5 * length items
+items_long [] = refl
+items_long (item ∷ items) = omega (items_long items)
+
+pub trailer_long : (trailer : Trailer) (rest : List ℕ)
+    → trailer_fits trailer ≡ true → length (trailer_words trailer) ≡ trailer_size (trailer_words trailer ++ rest)
+trailer_long record { fork = none; items = items } rest fits =
+    let few : length items ≤ 64 = grind in
+    let first : length items / 65536 % 2 ≡ 0 = omega only few in
+    let count : length items % 65536 ≡ length items = omega only few in
+    grind (first, count, items_long items)
+trailer_long record { fork = some fork; items = items } rest fits =
+    let few : length items ≤ 64 = grind in
+    let first : (length items + 65536) / 65536 % 2 ≡ 1 = omega only few in
+    let count : (length items + 65536) % 65536 ≡ length items = omega only few in
+    grind (first, count, items_long items)
+
+pub after_trailer : (trailer : Trailer) (rest : List ℕ)
+    → trailer_fits trailer ≡ true
+    → drop (trailer_size (trailer_words trailer ++ rest)) (trailer_words trailer ++ rest) ≡ rest
+after_trailer trailer rest fits =
+    let words = trailer_words trailer in (cut (trailer_size (words ++ rest)) words rest (trailer_long trailer rest fits)).1
+
+pub trailer_part_left : (is_there : Bool) (trailer : Option Trailer) (rest : List ℕ)
+    → trailer_as is_there trailer ≡ true
+    → let words = trailer_part trailer ++ rest in cond is_there (drop (trailer_size words) words) words ≡ rest
+trailer_part_left is_there none _ fits = grind only fits
+trailer_part_left is_there (some trailer) rest fits =
+    grind only (fits, after_trailer trailer rest (grind only fits))
+
+pub image_part_again : (is_there : Bool) (image : Option ℕ) (rest : List ℕ)
+    → image_as is_there image ≡ true
+    → let words = image_part image ++ rest in
+      (cond is_there (some (get_or words 0 0)) none ≡ image) × (cond is_there (drop 1 words) words ≡ rest)
+image_part_again is_there none _ fits = grind only fits
+image_part_again is_there (some image) rest fits = grind only fits
+
+pub slice_part_again : (is_there : Bool) (slice : Option Slice) (rest : List ℕ)
+    → slice_as is_there slice ≡ true
+    → let words = slice_part slice ++ rest in
+      cond is_there (some (record { generation = get_or words 0 0; cuts = get_or words 1 0; })) none ≡ slice
+slice_part_again is_there none _ fits = grind only fits
+slice_part_again is_there (some slice) rest fits = grind only fits
+
+pub forward_again : (forward : Forward) (rest : List ℕ)
+    → forward_fits forward ≡ true
+    → read_forward forward.flags forward.prompt (length forward.slots) (forward_body forward ++ rest) ≡ forward
+forward_again forward rest fits =
+    let count = length forward.slots in
+    let flags = forward.flags in
+    let few : min count 32768 ≡ count = grind only fits in
+    let sampled = cond (has 1 flags) count 0 in
+    let samples : length forward.samples ≡ sampled = grind only fits in
+    let after_slice = pair_part (has 8388608 flags) count ++ rest in
+    let after_image = slice_part forward.slice ++ after_slice in
+    let after_trailer = image_part forward.image ++ after_image in
+    let after_ahead = trailer_part forward.trailer ++ after_trailer in
+    let after_fork = ahead_part forward.ahead ++ after_ahead in
+    let after_snapshot = fork_part forward.fork ++ after_fork in
+    let after_samples = snapshot_part forward.snapshot ++ after_snapshot in
+    let after_positions = samples_words forward.samples ++ after_samples in
+    let after_tokens = forward.positions ++ after_positions in
+    let after_slots = forward.tokens ++ after_tokens in
+    let opened : forward_body forward ++ rest ≡ forward.slots ++ after_slots = simp append_assoc in
+    let slots = cut count forward.slots after_slots refl in
+    let tokens = cut count forward.tokens after_tokens (grind only fits) in
+    let positions = cut count forward.positions after_positions (grind only fits) in
+    let sample = cut (6 * sampled) (samples_words forward.samples) after_samples
+      (samples_long forward.samples ∙ ap (λ size. 6 * size) samples) in
+    let sample_again : read_samples sampled after_positions ≡ forward.samples =
+      rw (← samples) (samples_again forward.samples after_samples) in
+    let snapshot = snapshot_part_again (has 128 flags) forward.snapshot after_snapshot (grind only fits) in
+    let fork = fork_part_again (has 512 flags) forward.fork after_fork (grind only fits) in
+    let ahead = ahead_part_again (has 1024 flags) forward.ahead after_ahead (grind only fits) in
+    let trailer = trailer_part_again (has 2048 flags) forward.trailer after_trailer (grind only fits) in
+    let trailer_left = trailer_part_left (has 2048 flags) forward.trailer after_trailer (grind only fits) in
+    let image = image_part_again (has 1048576 flags) forward.image after_image (grind only fits) in
+    let slice = slice_part_again (has 4194304 flags) forward.slice after_slice (grind only fits) in
+    grind only
+      (few, opened, slots, tokens, positions, sample, sample_again, snapshot, fork, ahead, trailer, trailer_left,
+        image, slice)
+
+-- ## Each message
+
+pub command_again : (command : Command) (rest : List ℕ)
+    → command_fits command ≡ true → read_command (command_words command ++ rest) ≡ command
+command_again Command.Rest _ _ = refl
+command_again (Command.Forward forward) rest fits = ap Command.Forward (forward_again forward rest fits)
+command_again (Command.Reset _ _) _ _ = refl
+command_again Command.Stop _ _ = refl
+command_again (Command.Draft draft) rest fits = ap Command.Draft (draft_again draft rest fits)
+command_again (Command.KeepSnapshot snapshot) rest fits =
+    ap Command.KeepSnapshot (snapshot_again snapshot rest fits).0
+command_again (Command.Truncate record { fork = none; items = items }) rest fits =
+    let few : min (length items) 64 ≡ length items = grind only fits in
+    let items_fit : items_fit items ≡ true = grind only fits in
+    grind only (few, items_again items rest items_fit)
+command_again (Command.Truncate record { fork = some fork; items = items }) rest fits =
+    let few : min (length items) 64 ≡ length items = grind only fits in
+    let items_fit : items_fit items ≡ true = grind only fits in
+    grind only (few, items_again items rest items_fit, fork_again fork (items_words items ++ rest) (grind only fits))
+command_again (Command.Checkpoint _ _) _ _ = refl
+command_again (Command.Adopt record { donor = none; .. }) rest fits = grind
+command_again (Command.Adopt record { donor = some donor; .. }) rest fits =
+    grind (number-word donor.kept, number-word donor.slot)
+command_again (Command.Evict slot has_vote change) rest fits = grind
+command_again (Command.SampleOne slot position sample) rest _ = grind (whole sample.seed)
+command_again (Command.PrepareFork fork) rest fits = ap Command.PrepareFork (fork_again fork rest fits)
+command_again (Command.FinishFork fork) rest fits = ap Command.FinishFork (fork_again fork rest fits)
+command_again (Command.Await count wants_answer) _ _ = grind
+command_again (Command.Store storage) rest fits = ap Command.Store (storage_again storage rest fits)
+command_again (Command.Resume _ _) _ _ = refl
+command_again (Command.MapSlabs map) rest _ = ap Command.MapSlabs (map_again map rest)
+command_again (Command.SampleAll all) rest fits =
+    let count = length all.slots in
+    let few : min count 64 ≡ count = grind only fits in
+    let samples : length all.samples ≡ count = grind only fits in
+    let after_positions = samples_words all.samples ++ rest in
+    let after_slots = all.positions ++ after_positions in
+    let opened : (all.slots ++ (all.positions ++ samples_words all.samples)) ++ rest ≡ all.slots ++ after_slots =
+      simp append_assoc in
+    let slots = cut count all.slots after_slots refl in
+    let positions = cut count all.positions after_positions (grind only fits) in
+    let sample_again : read_samples count after_positions ≡ all.samples =
+      rw (← samples) (samples_again all.samples rest) in
+    grind only (few, opened, slots, positions, sample_again)
