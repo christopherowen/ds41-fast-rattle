@@ -216,8 +216,8 @@ pub trait Ring {
         missing("add up and mix")
     }
 
-    /// The first half of `sum_and_mix` for the drafter, whose kernel has placed its rows: waits until those of the other
-    /// ranks are there. Meanwhile another stream may find the mixes. `allreduce_f32_dspark_fused_mhc`, up to
+    /// The first half of `sum_and_mix` for the drafter, whose kernel has placed its rows: waits until those of the
+    /// other ranks are there. Meanwhile another stream may find the mixes. `allreduce_f32_dspark_fused_mhc`, up to
     /// `after_wait_cb`.
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
         missing("wait for the drafter's rows")
