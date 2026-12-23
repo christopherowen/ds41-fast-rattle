@@ -4,7 +4,8 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
 from Rattle.links.specs.Frame use MissedBy, frame_bytes
 from Rattle.links.specs.Round use Closes
 from Rattle.links.specs.Talk use
-    EndsLate, Looks, Talk, Timely, Waits, address_of, binds, closes, connects, hurries, lets_in, listens, makes, reuses
+    EndsLate, Looks, Sets, Talk, Timely, Waits, address_of, binds, closes, connects, lets_in, listens, makes, options,
+    reuses
 from Rattle.links.specs.Votes use Agrees
 from Rattle.links.types use agree-Agreed as Agreed, meet-Home as Home, meet-Started as Started, star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
@@ -35,11 +36,18 @@ hello_bytes words = frame_bytes 0 6 words
 abbrev pub IsOther : (wanted came : List ℕ) → Type 0
 IsOther wanted came = (rest : List ℕ) → came ++ rest ≡ hello_bytes wanted → ⊥
 
-abbrev pub Greets : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
-Greets socket limit own wanted before after true = Talk socket limit before (hello_bytes own) (hello_bytes wanted) after
-Greets socket limit own wanted before after false =
+abbrev pub Greeted : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
+Greeted socket limit own wanted before after true = Talk socket limit before (hello_bytes own) (hello_bytes wanted) after
+Greeted socket limit own wanted before after false =
     (went : List ℕ) × (left : List ℕ) × (came : List ℕ) × Talk socket limit before went came after
     × (went ++ left ≡ hello_bytes own) × (MissedBy limit after ⊎ IsOther wanted came)
+
+-- First the options are set. If one can't be, nothing is said.
+abbrev pub Greets : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
+Greets socket limit own wanted before after result =
+    (Sets (options socket) before after false × (result ≡ false))
+    ⊎ ((ready : List Exchange) × Sets (options socket) before ready true
+      × Greeted socket limit own wanted ready after result)
 
 -- ## One socket after another, until the right rank is on it
 
@@ -57,10 +65,8 @@ pub record Arrives (listener deadline : ℕ) (socket limit : ℕ) (before after 
   pub given : Exchange
   pub is_given : given.request ≡ lets_in listener
   pub is_socket : given.result ≡ pos socket
-  pub hurried : Exchange
-  pub is_hurried : hurried.request ≡ hurries socket
   pub now : Option ℕ
-  pub looks : Looks now ((before ++ [ given ]) ++ [ hurried ]) after
+  pub looks : Looks now (before ++ [ given ]) after
   pub is_limit : limit ≡ soon deadline now
 
 -- A worker connects to rank 0. Whether that works shows when it greets.
@@ -68,11 +74,9 @@ pub record Reaches (address : List ℕ) (deadline : ℕ) (socket limit : ℕ) (b
   pub given : Exchange
   pub is_given : given.request ≡ makes
   pub is_socket : given.result ≡ pos socket
-  pub hurried : Exchange
-  pub is_hurried : hurried.request ≡ hurries socket
   pub connected : Exchange
   pub is_connected : connected.request ≡ connects socket address
-  pub are : ((before ++ [ given ]) ++ [ hurried ]) ++ [ connected ] ≡ after
+  pub are : (before ++ [ given ]) ++ [ connected ] ≡ after
   pub is_limit : limit ≡ deadline
 
 abbrev pub OpensIf : (asked : SystemRequest) → Opening → (before after : List Exchange) → Option (ℕ × ℕ) → Type 0

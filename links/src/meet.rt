@@ -6,7 +6,7 @@
 
 ghost {
     from Rattle.links.specs.Meet use
-        Arrives, EntersIf, Greets, IsOther, Listening, Listens, Meets, MeetsWorkers, OpensIf, Reaches,
+        Arrives, EntersIf, Greeted, Greets, IsOther, Listening, Listens, Meets, MeetsWorkers, OpensIf, Reaches,
         StartsAs, Welcomes, hello, hello_bytes
 };
 ghost { from Rattle.links.specs.Frame use MissedBy };
@@ -15,6 +15,7 @@ ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
 
 use crate::agree::Agreed;
+use crate::alive;
 use crate::clock::{self, SECOND};
 use crate::frame::{self, Heard, Wanted};
 use crate::star::{Links, close_all};
@@ -100,6 +101,20 @@ fn greet(socket: u32, speaks_first: bool, own: &[u32], wanted: &[u32], limit: u6
     always io { Own (Timely limit io.old) io.log }
     ensures io { Greets socket limit own.now wanted.now io.old io.new result }
 {
+    if !alive::set_up(socket) {
+        return false;
+    }
+    greet_now(socket, speaks_first, own, wanted, limit)
+}
+
+#[partial]
+#[never_panics]
+fn greet_now(socket: u32, speaks_first: bool, own: &[u32], wanted: &[u32], limit: u64) -> bool
+    requires own { length own.now ≡ 6 }
+    requires wanted { length wanted.now ≡ 6 }
+    always io { Own (Timely limit io.old) io.log }
+    ensures io { Greeted socket limit own.now wanted.now io.old io.new result }
+{
     if speaks_first {
         if !frame::send(socket, 0, HELLO, own, limit) {
             return false;
@@ -156,7 +171,6 @@ fn let_in(listener: u32, deadline: u64) -> Option<(u32, u64)>
         return None;
     }
     let socket = answer as u32;
-    linux::setsockopt_nodelay(socket, 6, 1, Some(&[1, 0, 0, 0]), 4);
     let limit = match clock::now() {
         Some(now) if now + 5 * SECOND < deadline => now + 5 * SECOND,
         _ => deadline,
@@ -178,7 +192,6 @@ fn reach(address: &[u8], deadline: u64) -> Option<(u32, u64)>
         return None;
     }
     let socket = answer as u32;
-    linux::setsockopt_nodelay(socket, 6, 1, Some(&[1, 0, 0, 0]), 4);
     linux::connect(socket, Some(address), 16);
     Some((socket, deadline))
 }

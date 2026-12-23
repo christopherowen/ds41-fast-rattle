@@ -11,6 +11,7 @@ from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -63,6 +64,26 @@ reuses socket = request "setsockopt_reuseaddr" [ socket, 1, 2, 1, 4 ] [ [ 1, 0, 
 abbrev pub hurries : (socket : ℕ) → SystemRequest
 hurries socket = request "setsockopt_nodelay" [ socket, 6, 1, 1, 4 ] [ [ 1, 0, 0, 0 ] ]
 
+-- `SO_KEEPALIVE`.
+abbrev pub watches : (socket : ℕ) → SystemRequest
+watches socket = request "setsockopt_keepalive" [ socket, 1, 9, 1, 4 ] [ [ 1, 0, 0, 0 ] ]
+
+-- `TCP_KEEPIDLE`: 5 seconds.
+abbrev pub asks_after : (socket : ℕ) → SystemRequest
+asks_after socket = request "setsockopt_keepidle" [ socket, 6, 4, 1, 4 ] [ [ 5, 0, 0, 0 ] ]
+
+-- `TCP_KEEPINTVL`: 1 second.
+abbrev pub asks_each : (socket : ℕ) → SystemRequest
+asks_each socket = request "setsockopt_keepintvl" [ socket, 6, 5, 1, 4 ] [ [ 1, 0, 0, 0 ] ]
+
+-- `TCP_USER_TIMEOUT`: 10,000 milliseconds.
+abbrev pub gives_up : (socket : ℕ) → SystemRequest
+gives_up socket = request "setsockopt_user_timeout" [ socket, 6, 18, 1, 4 ] [ [ 16, 39, 0, 0 ] ]
+
+-- Those of a connection.
+abbrev pub options : (socket : ℕ) → List SystemRequest
+options socket = [ hurries socket, watches socket, asks_after socket, asks_each socket, gives_up socket ]
+
 abbrev pub binds : (socket : ℕ) (address : List ℕ) → SystemRequest
 binds socket address = request "bind" [ socket, 1, 16 ] [ address ]
 
@@ -85,6 +106,10 @@ pub data IsQuick : SystemRequest → Type 0 where
   makes_one : IsQuick makes
   sets_reuse : {socket : ℕ} → IsQuick (reuses socket)
   sets_hurry : {socket : ℕ} → IsQuick (hurries socket)
+  sets_watch : {socket : ℕ} → IsQuick (watches socket)
+  sets_after : {socket : ℕ} → IsQuick (asks_after socket)
+  sets_each : {socket : ℕ} → IsQuick (asks_each socket)
+  sets_end : {socket : ℕ} → IsQuick (gives_up socket)
   binds_one : {socket : ℕ} {address : List ℕ} → IsQuick (binds socket address)
   listens_on : {socket : ℕ} → IsQuick (listens socket)
   lets_one_in : {socket : ℕ} → IsQuick (lets_in socket)
@@ -175,3 +200,11 @@ abbrev pub Ends : (deadline : ℕ) → Came → (now : List Exchange) → Type 0
 Ends deadline (Came.Bytes _) _ = Unit {0}
 Ends deadline Came.Late now = EndsLate deadline now
 Ends deadline Came.Gone now = EndsLost now
+
+-- One option after another, until one can't be set.
+abbrev pub Sets : List SystemRequest → (before after : List Exchange) → Bool → Type 0
+Sets [] before after result = (before ≡ after) × (result ≡ true)
+Sets (asked ∷ rest) before after result =
+    (call : Exchange) × (call.request ≡ asked)
+    × (((call.result ≡ pos 0) × Sets rest (before ++ [ call ]) after result)
+      ⊎ ((call.result ≡ pos 0 → ⊥) × (before ++ [ call ] ≡ after) × (result ≡ false)))

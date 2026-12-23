@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Meet {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.links.crate.proofs.Alive {𝓁} use sets_timely
 from Rattle.links.crate.proofs.Calls use
     closes_timely, either, ends_late, if_none, if_some, one_more, talk_then, talks_timely, timely, timely_later, timely_then, waits_timely
 from Rattle.links.crate.proofs.Talk {𝓁} use seen, waited_as
@@ -11,13 +12,13 @@ use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Frame use HeardAs, MissedBy, frame_bytes
 from Rattle.links.specs.Meet use
     Meets, MeetsWorkers, Starts, StartsAs, fresh,
-    Arrives, Enters, EntersIf, Greets, IsOther, Listening, Listens, Opening, OpensIf, Reaches, Tries, Welcomes, gave_none, hello, hello_bytes, none_yet, rested, soon, turned_away
+    Arrives, Enters, EntersIf, Greeted, Greets, IsOther, Listening, Listens, Opening, OpensIf, Reaches, Tries, Welcomes, gave_none, hello, hello_bytes, none_yet, rested, soon, turned_away
 from Rattle.links.specs.Round use
     Breaks, Closes, HeardPart, RootBreaks, RoundBreaks, ToldPart, WorkerBreaks, misquoted, while_asking, while_hearing, while_telling, while_waiting
 from Rattle.links.specs.Votes use Agrees
 from Rattle.links.specs.Talk use
     EndsLate, IsQuick, address_of, binds, listens, reuses, binds_one, listens_on, Looks, Talk, Timely, Waits, closes, closes_one, connects_one, lets_in, lets_one_in, looks_at_clock, makes,
-    makes_one, nothing_yet, quick, sets_hurry, sets_reuse, time_in, too_late
+    makes_one, nothing_yet, quick, sets_reuse, time_in, too_late
 from Rattle.links.types use agree-Agreed as Agreed, star-Links as Links, frame-Heard as Heard, frame-Wanted as Wanted, meet-Home as Home
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.std.specs.System.Linux use Appends
@@ -115,7 +116,7 @@ mod _ {socket limit : ℕ} {wanted : List ℕ} {before after : List Exchange} wh
 mod _ {socket limit : ℕ} {own wanted : List ℕ} {before middle after : List Exchange} where
   -- A worker that hears an answer, or none.
   asked : (result : Bool) → Talk socket limit before (hello_bytes own) [] middle → Hearing socket limit wanted middle after result
-      → Greets socket limit own wanted before after result
+      → Greeted socket limit own wanted before after result
   asked true first (came, talk, came_is) =
       subst (λ those. Talk socket limit before those (hello_bytes wanted) after) (append-nil (hello_bytes own))
         (talk_then first (subst (λ those. Talk socket limit middle [] those after) came_is talk))
@@ -126,27 +127,33 @@ mod _ {socket limit : ℕ} {own wanted : List ℕ} {before middle after : List E
   answered : (result : Bool) → Talk socket limit before [] (hello_bytes wanted) middle
       → (went : List ℕ) × (left : List ℕ) × Talk socket limit middle went [] after × (went ++ left ≡ hello_bytes own)
         × elim result [ true ↦ left ≡ [] | false ↦ MissedBy limit after ]
-      → Greets socket limit own wanted before after result
+      → Greeted socket limit own wanted before after result
   answered true first sent =
       subst (λ those. Talk socket limit before (hello_bytes own) those after) (append-nil (hello_bytes wanted))
         (talk_then first (all_sent sent refl))
   answered false first (went, left, talk, whole, missed) =
       (went, left, hello_bytes wanted ++ [], talk_then first talk, whole, inl missed)
 
-pub meet-greet-hears-always : goal.meet-greet-hears-always-goal
-meet-greet-hears-always it = own_steps λ _. timely_then (timely it.send.ensures.io.2)
+pub meet-greet-set_up-always : goal.meet-greet-set_up-always-goal
+meet-greet-set_up-always it = own_steps λ _. timely_later omega
 
-pub meet-greet-returns-then-speaks_first : goal.meet-greet-returns-then-speaks_first-goal
-meet-greet-returns-then-speaks_first it = record {
+pub meet-greet-greet_now-always : goal.meet-greet-greet_now-always-goal
+meet-greet-greet_now-always it = own_steps λ _. timely_then (sets_timely it.set_up.ensures.io)
+
+pub meet-greet_now-hears-always : goal.meet-greet_now-hears-always-goal
+meet-greet_now-hears-always it = own_steps λ _. timely_then (timely it.send.ensures.io.2)
+
+pub meet-greet_now-returns-then-speaks_first : goal.meet-greet_now-returns-then-speaks_first-goal
+meet-greet_now-returns-then-speaks_first it = record {
   plain = tt;
   io = asked it.hears.result (all_sent it.send.ensures.io it.if-not-send.is) it.hears.ensures.io;
 }
 
-pub meet-greet-send-2-always : goal.meet-greet-send-2-always-goal
-meet-greet-send-2-always it = own_steps λ _. timely_then (timely it.hears-2.ensures.io.1)
+pub meet-greet_now-send-2-always : goal.meet-greet_now-send-2-always-goal
+meet-greet_now-send-2-always it = own_steps λ _. timely_then (timely it.hears-2.ensures.io.1)
 
-pub meet-greet-returns : goal.meet-greet-returns-goal
-meet-greet-returns it = record {
+pub meet-greet_now-returns : goal.meet-greet_now-returns-goal
+meet-greet_now-returns it = record {
   plain = tt;
   io = answered it.send-2.result (heard_right it.if-not-hears.is it.hears-2.ensures.io) it.send-2.ensures.io;
 }
@@ -219,28 +226,17 @@ meet-pause-returns it =
 pub meet-let_in-accept4-answer-always : goal.meet-let_in-accept4-answer-always-goal
 meet-let_in-accept4-answer-always it = own_steps λ _. one_more nothing_yet lets_one_in
 
-pub meet-let_in-setsockopt_nodelay-always : goal.meet-let_in-setsockopt_nodelay-always-goal
-meet-let_in-setsockopt_nodelay-always it =
-    own_steps λ _. one_more (one_more nothing_yet lets_one_in it.accept4-answer.ensures.io.0) sets_hurry
-
 pub meet-let_in-now-always : goal.meet-let_in-now-always-goal
 meet-let_in-now-always it =
     own_steps λ _ looked. timely_then
-      (one_more (one_more nothing_yet lets_one_in it.accept4-answer.ensures.io.0) sets_hurry it.setsockopt_nodelay.ensures.io.0)
-      (timely_later omega looked)
+      (one_more nothing_yet lets_one_in it.accept4-answer.ensures.io.0) (timely_later omega looked)
 
 pub meet-reach-socket-answer-always : goal.meet-reach-socket-answer-always-goal
 meet-reach-socket-answer-always it = own_steps λ _. one_more nothing_yet makes_one
 
-pub meet-reach-setsockopt_nodelay-always : goal.meet-reach-setsockopt_nodelay-always-goal
-meet-reach-setsockopt_nodelay-always it =
-    own_steps λ _. one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) sets_hurry
-
 pub meet-reach-connect-always : goal.meet-reach-connect-always-goal
 meet-reach-connect-always it =
-    own_steps λ _. one_more
-      (one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) sets_hurry it.setsockopt_nodelay.ensures.io.0)
-      connects_one
+    own_steps λ _. one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) connects_one
 
 pub meet-listen_at-socket-answer-always : goal.meet-listen_at-socket-answer-always-goal
 meet-listen_at-socket-answer-always it = own_steps λ _. one_more nothing_yet makes_one
@@ -298,6 +294,13 @@ meet-listen_at-returns-then-listen-ne0 it =
 
 -- ## One attempt after another
 
+-- How long it took until the greeting was over.
+greeted : {socket limit : ℕ} {own wanted : List ℕ} {before after : List Exchange} {result : Bool}
+    → Greets socket limit own wanted before after result → Timely limit before after
+greeted (inl (sets, _)) = sets_timely sets
+greeted {result = true} (inr (_, sets, talk)) = timely_then (sets_timely sets) (timely talk)
+greeted {result = false} (inr (_, sets, (_, _, _, talk, _, _))) = timely_then (sets_timely sets) (timely talk)
+
 -- What is opened in time is over in time.
 record Within (deadline : ℕ) (Opens : Opening) : Type 0 where
   in_time : {socket limit : ℕ} {before after : List Exchange} → Opens socket limit before after
@@ -321,7 +324,7 @@ arrives_within listener deadline = record { in_time = arrives }
         let (call, next, is, _, _) = it.looks in
         (subst (Timely deadline before) next
             (quick call
-              (quick it.hurried (quick it.given nothing_yet (subst IsQuick (sym it.is_given) lets_one_in)) (subst IsQuick (sym it.is_hurried) sets_hurry))
+              (quick it.given nothing_yet (subst IsQuick (sym it.is_given) lets_one_in))
               (subst IsQuick (sym is) looks_at_clock)),
           subst (◌≤ deadline) (sym it.is_limit) (soon_enough deadline it.now))
 
@@ -333,7 +336,7 @@ reaches_within address deadline = record { in_time = reaches }
     reaches {before = before} it =
         (subst (Timely deadline before) it.are
             (quick it.connected
-              (quick it.hurried (quick it.given nothing_yet (subst IsQuick (sym it.is_given) makes_one)) (subst IsQuick (sym it.is_hurried) sets_hurry))
+              (quick it.given nothing_yet (subst IsQuick (sym it.is_given) makes_one))
               (subst IsQuick (sym it.is_connected) connects_one)),
           omega only it.is_limit)
 
@@ -352,9 +355,9 @@ mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : L
   tries_timely _ _ none_yet = nothing_yet
   tries_timely is within (rested _ earlier wait) = timely_then (tries_timely is within earlier) (waits_timely wait)
   tries_timely is within (gave_none call earlier same _) = quick call (tries_timely is within earlier) (subst IsQuick (sym same) is)
-  tries_timely is within (turned_away _ _ call earlier opens (_, _, _, talk, _, _) closed) =
+  tries_timely is within (turned_away _ _ call earlier opens greets closed) =
       let (opened, early) = within.in_time opens in
-      quick call (timely_then (tries_timely is within earlier) (timely_then opened (timely_later early (timely talk))))
+      quick call (timely_then (tries_timely is within earlier) (timely_then opened (timely_later early (greeted greets))))
         (subst IsQuick (sym closed) closes_one)
 
   gives_none : {middle after : List Exchange} {result : Option (ℕ × ℕ)} → result ≡ none
@@ -386,12 +389,6 @@ mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : L
     opens = opens;
     greets = subst (Greets socket limit own wanted opened after) is greets;
   }
-
--- How long that took, until the greeting is over.
-greeted : {socket limit : ℕ} {own wanted : List ℕ} {before after : List Exchange} (result : Bool)
-    → Greets socket limit own wanted before after result → Timely limit before after
-greeted true talk = timely talk
-greeted false (_, _, _, talk, _, _) = timely talk
 
 -- ## `welcome`
 
@@ -435,7 +432,7 @@ meet-welcome-close-always it =
     own_steps λ _ closed. timely_then
       (timely_then
         (timely_then (tries_timely lets_one_in within (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io)) opened)
-        (timely_later early (greeted it.greet.result it.greet.ensures.io)))
+        (timely_later early (greeted it.greet.ensures.io)))
       (timely_later omega closed)
 
 pub meet-welcome-pause-always : goal.meet-welcome-pause-always-goal
@@ -487,7 +484,7 @@ meet-find_root-close-always it =
     let (opened, early) = within.in_time (reached it.in-Some.is it.reach.ensures.io) in
     own_steps λ _ closed. timely_then
       (timely_then (timely_then (tries_timely makes_one within it.loop-address.invariant) opened)
-        (timely_later early (greeted it.greet.result it.greet.ensures.io)))
+        (timely_later early (greeted it.greet.ensures.io)))
       (timely_later omega closed)
 
 pub meet-find_root-pause-always : goal.meet-find_root-pause-always-goal
@@ -615,7 +612,7 @@ mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : L
       → Enters asked Opens deadline own wanted socket before after → Timely deadline before after
   enters_timely is within it =
       let (opened, early) = within.in_time it.opens in
-      timely_then (timely_then (tries_timely is within it.tries) opened) (timely_later early (timely it.greets))
+      timely_then (timely_then (tries_timely is within it.tries) opened) (timely_later early (greeted it.greets))
 
   entered : {result : Option ℕ} {socket : ℕ} → result ≡ some socket
       → EntersIf asked Opens deadline own wanted before after result → Enters asked Opens deadline own wanted socket before after

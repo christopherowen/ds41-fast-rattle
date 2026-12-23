@@ -4,6 +4,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
 pub mod Agree
+pub mod Alive
 pub mod Calls
 pub mod Clock
 pub mod Commands

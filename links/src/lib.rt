@@ -9,6 +9,7 @@
 #![total(derives)]
 
 pub mod agree;
+pub mod alive;
 pub mod clock;
 pub mod commands;
 pub mod frame;
