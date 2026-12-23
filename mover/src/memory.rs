@@ -131,11 +131,8 @@ shared! {
     ds41_moe::wire::Waves
     ds41_draft_body::setup::Draft5
     ds41_draft_body::ring::Control
-    ds41_draft_body::ring::State
     ds41_draft_body::choice::Mailbox
 }
-// SAFETY: a cell of four words.
-unsafe impl Shared for ds41_draft_body::parts::Word<ds41_common::Quad> {}
 
 /// Bytes on the GPU, as cuda-core wants to know them.
 struct Bytes {
