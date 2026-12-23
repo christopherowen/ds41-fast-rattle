@@ -23,6 +23,7 @@ pub type Names = Rc<dyn Fn(Named, &str)>;
 #[derive(Clone)]
 pub struct Device {
     context: Arc<CudaContext>,
+    default: Arc<CudaStream>,
     order: Rc<Order>,
     names: Option<Names>,
 }
@@ -30,7 +31,7 @@ pub struct Device {
 impl Device {
     pub fn new(names: Option<Names>) -> Result<Self> {
         let context = CudaContext::new(0).during("open the GPU")?;
-        Ok(Self { context, order: Rc::default(), names })
+        Ok(Self { default: context.default_stream(), context, order: Rc::default(), names })
     }
 
     pub fn context(&self) -> &Arc<CudaContext> {
@@ -73,7 +74,7 @@ impl Device {
     /// The stream of the copies that the host waits for. It has no name of its own, and is always there.
     pub(crate) fn default_stream(&self) -> Stream {
         Stream {
-            cuda: self.context.default_stream(),
+            cuda: Arc::clone(&self.default),
             device: self.clone(),
             name: "default",
             id: DEFAULT,

@@ -23,4 +23,5 @@ cuda-host = { path = "../kernels/target/cuda-rust/cuda-oxide/crates/cuda-host" }
 ds41-common = { path = "../kernels/common" }
 ds41-core = { path = "../kernels/core" }
 ds41-moe = { path = "../kernels/moe" }
+ds41-pending = { path = "../kernels/pending" }
 libc = "0.2"

@@ -202,6 +202,14 @@ impl Device {
         Ok(Buffer { memory: Rc::new(memory), name: name.into(), start: 0, len, kind: PhantomData })
     }
 
+    /// Numbers that the host has made and that never change again. They are written on the default stream. Whoever
+    /// calls this has to `settle` before any other stream may read them.
+    pub(crate) fn fixed<T: Plain>(&self, name: &str, values: &[T]) -> Result<Fixed<T>> {
+        let mut buffer = self.unwritten(name, values.len())?;
+        self.put_now(&mut buffer, 0, values)?;
+        Ok(buffer.promise_fixed())
+    }
+
     /// Memory that is all zeros. `alloc_z`.
     pub fn zeros<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Buffer<T>> {
         let mut buffer = self.unwritten(name, len)?;
@@ -212,11 +220,11 @@ impl Device {
     /// Sets each byte of a part, on the default stream. `cudaMemset`. It may still run when this returns. Streams that
     /// are tied to the default one wait for it by themselves, and `settle` is for the others.
     pub fn fill_now<T: Plain>(&self, to: &mut Buffer<T>, range: impl RangeBounds<usize>, byte: u8) -> Result<()> {
-        let stream = self.default_stream();
+        let (stream, name) = (self.default_stream(), Rc::clone(&to.name));
         let to = stream.write(to, range)?;
         if to.num_bytes() > 0 {
             // SAFETY: the part is alive and in bounds, `write` saw that nobody uses it, and any byte is fine in it.
-            unsafe { sys::cuMemsetD8_v2(to.cu_deviceptr(), byte, to.num_bytes()) }.result()?;
+            unsafe { sys::cuMemsetD8_v2(to.cu_deviceptr(), byte, to.num_bytes()) }.result().during(name)?;
         }
         Ok(())
     }
@@ -229,24 +237,27 @@ impl Device {
     /// Copies from the host, on the default stream. `cudaMemcpy`. `values` have been read when this returns. For fewer
     /// than 64 KiB, CUDA may still be writing them to the GPU.
     pub fn put_now<T: Plain>(&self, to: &mut Buffer<T>, from: usize, values: &[T]) -> Result<()> {
-        let stream = self.default_stream();
+        let (stream, name) = (self.default_stream(), Rc::clone(&to.name));
         let to = stream.write(to, from..from.saturating_add(values.len()))?;
         if to.num_bytes() > 0 {
             // SAFETY: both are alive and have these bytes, and the call returns when they have been read.
-            unsafe { sys::cuMemcpyHtoD_v2(to.cu_deviceptr(), values.as_ptr().cast(), to.num_bytes()) }.result()?;
+            unsafe { sys::cuMemcpyHtoD_v2(to.cu_deviceptr(), values.as_ptr().cast(), to.num_bytes()) }
+                .result()
+                .during(name)?;
         }
         Ok(())
     }
 
     /// Copies to the host, and waits for it. `cudaMemcpy`.
     pub fn get_now<T: Plain>(&self, from: &Buffer<T>, range: impl RangeBounds<usize>) -> Result<Vec<T>> {
-        let stream = self.default_stream();
+        let (stream, name) = (self.default_stream(), &from.name);
         let from = stream.read(from, range)?;
         let mut values = Vec::<T>::with_capacity(from.len());
         if from.num_bytes() > 0 {
             // SAFETY: both have room for these bytes, and the call returns when they have been written.
             unsafe { sys::cuMemcpyDtoH_v2(values.as_mut_ptr().cast(), from.cu_deviceptr(), from.num_bytes()) }
-                .result()?;
+                .result()
+                .during(name)?;
         }
         // SAFETY: the copy has written them all, and any bytes are fine in them.
         unsafe { values.set_len(from.len()) };
@@ -271,8 +282,13 @@ impl<T: Plain> Buffer<T> {
     /// Promises that nobody writes it from now on. The host has to have waited for whoever wrote it.
     pub fn fix(self) -> Result<Fixed<T>> {
         check!(self.memory.log.is_idle(self.memory.device.order()), "`{}` may still be written", self.name);
+        Ok(self.promise_fixed())
+    }
+
+    /// The same, for a caller that waits before anybody else gets it.
+    pub(crate) fn promise_fixed(self) -> Fixed<T> {
         self.memory.fixed.set(true);
-        Ok(Fixed(self))
+        Fixed(self)
     }
 
     fn view<'a>(&self, on: &Stream, range: impl RangeBounds<usize>, writes: bool) -> Result<DeviceBuffer<T>>
@@ -389,12 +405,13 @@ impl Stream {
 
     /// Sets each byte of a part. `cudaMemsetAsync`.
     pub fn fill<T: Plain>(&self, to: &mut Buffer<T>, range: impl RangeBounds<usize>, byte: u8) -> Result<()> {
+        let name = Rc::clone(&to.name);
         let to = self.write(to, range)?;
         if to.num_bytes() == 0 {
             return Ok(());
         }
         // SAFETY: the part is in bounds, nothing else uses it, and any byte is fine in it.
-        Ok(unsafe { sys::cuMemsetD8Async(to.cu_deviceptr(), byte, to.num_bytes(), self.raw()) }.result()?)
+        unsafe { sys::cuMemsetD8Async(to.cu_deviceptr(), byte, to.num_bytes(), self.raw()) }.result().during(name)
     }
 
     /// Copies on the GPU. `cudaMemcpyAsync`.
@@ -407,7 +424,7 @@ impl Stream {
         let done = unsafe {
             sys::cuMemcpyDtoDAsync_v2(to.cu_deviceptr(), from.cu_deviceptr(), to.num_bytes(), self.raw())
         };
-        Ok(done.result()?)
+        done.result().during("copy on the GPU")
     }
 
     /// Copies pinned memory to the GPU while the host goes on. The host can't write `from` until it knows that the
@@ -415,6 +432,7 @@ impl Stream {
     pub fn put<T: Plain>(
         &self, to: &mut Buffer<T>, at: usize, from: &Pinned<T>, range: impl RangeBounds<usize>,
     ) -> Result<()> {
+        let name = Rc::clone(&to.name);
         let from = from.view(self, range, false)?;
         let to = self.write(to, at..at.saturating_add(from.len))?;
         if to.num_bytes() == 0 {
@@ -422,22 +440,25 @@ impl Stream {
         }
         // SAFETY: both have these bytes. `from` stays as it is until the copy has ended, since `Pinned` asks `Order`
         // before the host writes it or it is freed.
-        Ok(unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }
-            .result()?)
+        unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }
+            .result()
+            .during(name)
     }
 
     /// Copies to pinned memory while the host goes on. The host can't read `to` until it knows that the copy has ended.
     pub fn get<T: Plain>(
         &self, to: &mut Pinned<T>, at: usize, from: &Buffer<T>, range: impl RangeBounds<usize>,
     ) -> Result<()> {
+        let name = &from.name;
         let from = self.read(from, range)?;
         let to = to.view(self, at..at.saturating_add(from.len()), true)?;
         if from.num_bytes() == 0 {
             return Ok(());
         }
         // SAFETY: both have these bytes, and nobody reads `to` before the copy has ended, as `put` says.
-        Ok(unsafe { sys::cuMemcpyDtoHAsync_v2(to.start.cast(), from.cu_deviceptr(), from.num_bytes(), self.raw()) }
-            .result()?)
+        unsafe { sys::cuMemcpyDtoHAsync_v2(to.start.cast(), from.cu_deviceptr(), from.num_bytes(), self.raw()) }
+            .result()
+            .during(name)
     }
 }
 

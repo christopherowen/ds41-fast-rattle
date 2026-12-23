@@ -5,7 +5,7 @@
 //! ```ignore
 //! let small = &kernels.core.small;
 //! let launch = kernels.one(rows, 256, |shape| small.prepare_embed_tokens(shape))?;
-//! small.embed_tokens(stream, &launch, &stream.read(&tokens, ..rows)?, &mut stream.write(&mut x, ..)?)?;
+//! small.embed_tokens(stream, &launch, &*stream.read(&tokens, ..rows)?, &mut *stream.write(&mut x, ..)?)?;
 //! ```
 //!
 //! The launch method exists because the kernel has a `launch_contract`: it checks the block's shape when the launch is
@@ -20,12 +20,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-type Shape = [u32; 6];
+/// Blocks, threads in a block, and bytes of shared memory that the launch asks for.
+type Shape = [u32; 7];
 type Prepared<L> = std::result::Result<L, LaunchContractError>;
 
 pub struct Kernels {
     pub core: ds41_core::Programs,
     pub moe: ds41_moe::Programs,
+    /// What isn't ported yet. These stop the GPU.
+    pub pending: ds41_pending::Programs,
     /// Preparing a launch asks the driver about a dozen things. The answers don't change.
     prepared: RefCell<HashMap<(TypeId, Shape), Rc<dyn Any>>>,
 }
@@ -36,6 +39,7 @@ impl Kernels {
         Ok(Self {
             core: ds41_core::Programs::load(context).during("load the kernels of `core`")?,
             moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
+            pending: ds41_pending::Programs::load(context).during("load the kernels of `pending`")?,
             prepared: RefCell::default(),
         })
     }
@@ -57,22 +61,29 @@ impl Kernels {
     pub fn one<L: 'static>(
         &self, blocks: usize, threads: u32, prepare: impl FnOnce(LaunchConfig1D) -> Prepared<L>,
     ) -> Result<Rc<L>> {
+        self.one_sharing(blocks, threads, 0, prepare)
+    }
+
+    /// The same, with so many bytes of shared memory that the kernel's code doesn't have: `dynamic_shared`.
+    pub fn one_sharing<L: 'static>(
+        &self, blocks: usize, threads: u32, bytes: u32, prepare: impl FnOnce(LaunchConfig1D) -> Prepared<L>,
+    ) -> Result<Rc<L>> {
         let blocks = count(blocks)?;
-        self.get([blocks, 1, 1, threads, 1, 1], || prepare(LaunchConfig1D::new(blocks, threads, 0)))
+        self.get([blocks, 1, 1, threads, 1, 1, bytes], || prepare(LaunchConfig1D::new(blocks, threads, bytes)))
     }
 
     pub fn two<L: 'static>(
         &self, blocks: [usize; 2], threads: [u32; 2], prepare: impl FnOnce(LaunchConfig2D) -> Prepared<L>,
     ) -> Result<Rc<L>> {
         let ([x, y], [tx, ty]) = ([count(blocks[0])?, count(blocks[1])?], threads);
-        self.get([x, y, 1, tx, ty, 1], || prepare(LaunchConfig2D::new((x, y), (tx, ty), 0)))
+        self.get([x, y, 1, tx, ty, 1, 0], || prepare(LaunchConfig2D::new((x, y), (tx, ty), 0)))
     }
 
     pub fn three<L: 'static>(
         &self, blocks: [usize; 3], threads: [u32; 3], prepare: impl FnOnce(LaunchConfig3D) -> Prepared<L>,
     ) -> Result<Rc<L>> {
         let ([x, y, z], [tx, ty, tz]) = ([count(blocks[0])?, count(blocks[1])?, count(blocks[2])?], threads);
-        self.get([x, y, z, tx, ty, tz], || prepare(LaunchConfig3D::new((x, y, z), (tx, ty, tz), 0)))
+        self.get([x, y, z, tx, ty, tz, 0], || prepare(LaunchConfig3D::new((x, y, z), (tx, ty, tz), 0)))
     }
 }
 

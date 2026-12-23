@@ -293,7 +293,7 @@ void fill(Stream* s, void* to, int value, size_t bytes, size_t unit, bool waits)
          });
 }
 
-// The compiler leaves gaps in structs as they are, and what is in them differs from run to run. These structs end in one.
+// The compiler leaves gaps in structs as they are, and what is in them differs from run to run. These end in one.
 struct Gap { const char* kernel; size_t size, used; };
 constexpr Gap kGaps[] = {
     {"dspark_moe_w2_", 40, 36},                        // DsparkW2DirectMrSink
@@ -418,7 +418,7 @@ const Kernel* kernel(const std::string& symbol) {
 
 bool fails(const char* call) {
     Guard guard(state().lock);
-    if (state().fail_call != call || ++state().calls[call] != state().fail_at) return false;
+    if (++state().calls[call] != state().fail_at || state().fail_call != call) return false;
     step(nullptr, std::string("FAILED ") + call);
     return true;
 }
@@ -461,6 +461,10 @@ void trace_write(const char* path) {
     FILE* file = std::fopen(path, "w");
     if (!file) { std::perror(path); std::exit(1); }
     for (const std::string& line : state().lines) std::fprintf(file, "%s\n", resolved(line).c_str());
+    std::fclose(file);
+    // How often each call that may fail was made, for `failures.py`.
+    if (!(file = std::fopen((std::string(path) + ".calls").c_str(), "w"))) { std::perror(path); std::exit(1); }
+    for (const auto& [name, count] : state().calls) std::fprintf(file, "%s %ld\n", name.c_str(), count);
     std::fclose(file);
 }
 

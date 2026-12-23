@@ -40,7 +40,8 @@ for line in open(trace):
 
 order = sorted(counts, key=lambda n: (-sum(counts[n].values()), n))
 with open(out + '/default_kernels.txt', 'w') as f:
-    f.write('''# The kernels that ds41-fast launches with the settings of `scripts/cluster_4x_start.sh`, as `run.sh` recorded them
+    f.write('''\
+# The kernels that ds41-fast launches with the settings of `scripts/cluster_4x_start.sh`, as `run.sh` recorded them
 # on rank 0. Written by kernels.py. Columns: launches in all, then those while starting, in prefills, in passes and
 # drafts for one slot, and in those for several; the crate below `kernels/` and the kernel's state in its list, or `-`
 # and the file of ds41-fast if no list has it; the name. `never` in a list is wrong for the kernels that are here.
@@ -55,9 +56,11 @@ with open(out + '/default_kernels.txt', 'w') as f:
         f.write(f'{sum(c.values()):7}{c["start"]:7}{c["prefill"]:8}{c["one"]:6}{c["many"]:6} ')
         f.write(f'{crate:<11} {what:<6} {name}{where}\n')
 with open(out + '/default_variants.txt', 'w') as f:
-    f.write('# Template arguments, blocks and shared memory of the launches in default_kernels.txt, with their count.\n')
+    f.write('# Template arguments, blocks and shared memory of the launches in default_kernels.txt, with their '
+            'count.\n')
     for name in order:
-        for text, n in variants[name].most_common(): f.write(f'{n:7} {name}{text}\n')
+        for text, n in variants[name].most_common():
+            f.write(f'{n:7} {name}{text}\n')
 wrong = [n for n in order if state.get(n, ('', ''))[1] == 'never']
 print(f'{len(order)} kernels, {sum(map(len, variants.values()))} variants. No list has {len(set(order) - set(state))}. '
       f'Launched, but `never` in a list: {len(wrong)}. In a list as todo, but not launched here: '
