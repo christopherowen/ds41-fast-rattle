@@ -262,6 +262,14 @@ impl-Union-fresh-loop-at-preserved it =
               ], way.found-is)
           ]))
 
+pub impl-Union-fresh-returns-clause-is : goal.impl-Union-fresh-returns-clause-is-goal
+impl-Union-fresh-returns-clause-is it rows marked-on =
+    let routes = it.args.routes.now in
+    let all = it.args.beside.now ++ rows in
+    let end : it.loop-at.at ≡ 24 = omega only (it.loop-at.invariant.0, it.loop-at-test.is) in
+    it.loop-at.invariant.2 rows marked-on ∙ ap (new_to routes all it.in-Some.field-0) end
+      ∙ sym (ap (fresh routes all) it.in-Some.is)
+
 pub impl-Union-add-loop-at-preserved : goal.impl-Union-add-loop-at-preserved-goal
 impl-Union-add-loop-at-preserved it =
     let routes = it.args.routes.now in

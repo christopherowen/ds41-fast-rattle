@@ -1,7 +1,7 @@
 -- What followed which tokens, in eight tables. The place of an entry, its tag and the numbers of texts are those of
 -- ds41-fast, modulo 2^64.
 
-from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.guess.types use Entry, Guess, Place
 from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
 from native.Bool use eqb, ltb
@@ -67,8 +67,8 @@ mixed text end table =
 abbrev pub or_one : ℕ → ℕ
 or_one tag = cond (eqb tag 0) 1 tag
 
-abbrev pub place : (text : List ℕ) → (end table : ℕ) → Place
-place text end table =
+abbrev pub place_of : (text : List ℕ) → (end table : ℕ) → Place
+place_of text end table =
     record {
       at = table * 32768 + mixed text end table % 4294967296 % 32768;
       tag = or_one (mixed text end table / 65536 % 65536);
@@ -81,10 +81,10 @@ reached end (suc count) = cond (leb (get_or lengths count 0) end) (suc count) (r
 
 abbrev pub places_to : (text : List ℕ) → (end count : ℕ) → List Place
 places_to text end zero = []
-places_to text end (suc count) = places_to text end count ++ (place text end count ∷ [])
+places_to text end (suc count) = places_to text end count ++ (place_of text end count ∷ [])
 
-abbrev pub places : (text : List ℕ) → (end : ℕ) → List Place
-places text end = places_to text end (reached end 8)
+abbrev pub places_of : (text : List ℕ) → (end : ℕ) → List Place
+places_of text end = places_to text end (reached end 8)
 
 abbrev pub Inside : List Place → Type 0
 Inside [] = ⊤
@@ -98,8 +98,8 @@ empty = record { token = 0; tag = 0; sure = 4; used = 0; }
 abbrev pub nowhere : Place
 nowhere = record { at = 0; tag = 0; }
 
-abbrev pub start : Guess
-start = record { entries = replicate 262144 empty; trust = 8; next = 0; }
+abbrev pub nothing_known : Guess
+nothing_known = record { entries = replicate 262144 empty; trust = 8; next = 0; }
 
 abbrev pub All_right : List Entry → Type 0
 All_right [] = ⊤
@@ -280,7 +280,7 @@ aged guess (suc count) = aged (one_aged guess) count
 abbrev pub learned : Guess → (text : List ℕ) → (from count : ℕ) → Guess
 learned guess text from zero = guess
 learned guess text from (suc count) =
-    learned (aged (taught guess (places text from) (get_or text from 0)) 4) text (suc from) count
+    learned (aged (taught guess (places_of text from) (get_or text from 0)) 4) text (suc from) count
 
 -- ## Drafts
 
@@ -290,7 +290,7 @@ certain (Some best) =
     cond (leb 3 best.0 && (eqb best.1.sure 7 && ltb 0 best.1.used)) (Some best.1.token) None
 
 abbrev pub next : Guess → (text : List ℕ) → Option ℕ
-next guess text = certain (best guess.entries guess.trust (places text (length text)))
+next guess text = certain (best guess.entries guess.trust (places_of text (length text)))
 
 -- Up to `most` tokens, each after the text and all before it.
 abbrev pub then_more : Option ℕ → (more : ℕ → List ℕ) → List ℕ

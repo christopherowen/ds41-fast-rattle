@@ -4,8 +4,8 @@ mod Tables ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.guess.specs use
     All_right, Inside, Right, added, aged, chain, empty, entry_at, first_empty, first_unused, is_own, less_from,
-    less_used, longest, lengths, next, nowhere, older, one_aged, place, places, places_to, put, put_second, reached,
-    then_more
+    less_used, longest, lengths, next, nowhere, older, one_aged, place_of, places_of, places_to, put, put_second,
+    reached, then_more
 from Rattle.guess.types use Entry, Guess, Place
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
@@ -131,10 +131,10 @@ reached-few end (suc count) = elim (true_or_not (leb (get_or lengths count 0) en
 pub places-inside : (text : List ℕ) (end count : ℕ) → count ≤ 8 → Inside (places_to text end count)
 places-inside text end zero _ = _
 places-inside text end (suc count) few =
-    inside-more (places_to text end count) (place text end count) (places-inside text end count (omega only few))
+    inside-more (places_to text end count) (place_of text end count) (places-inside text end count (omega only few))
       (omega only few)
 
-pub all-inside : (text : List ℕ) (end : ℕ) → Inside (places text end)
+pub all-inside : (text : List ℕ) (end : ℕ) → Inside (places_of text end)
 all-inside text end = places-inside text end (reached end 8) (reached-few end 8)
 
 -- ## Entries stay right

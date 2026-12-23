@@ -3,7 +3,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Rounds ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.guess.specs use
-    add, aged, best, best_from, better_of, entry_at, first_empty, first_unused, is_weak, learned, longest, places,
+    add, aged, best, best_from, better_of, entry_at, first_empty, first_unused, is_weak, learned, longest, places_of,
     says, taught, taught_from, taught_long
 from Rattle.guess.types use Entry, Guess, Place
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -106,7 +106,7 @@ better-weak entries trust places table below weak some is =
 
 pub learned-next : (guess : Guess) (text : List ℕ) (at : ℕ) → at < length text
     → learned guess text at (length text - at)
-        ≡ learned (aged (taught guess (places text at) (get_or text at 0)) 4) text (suc at) (length text - suc at)
+        ≡ learned (aged (taught guess (places_of text at) (get_or text at 0)) 4) text (suc at) (length text - suc at)
 learned-next guess text at inside =
     let one : length text - at ≡ suc (length text - suc at) = omega only inside in
     ap (learned guess text at) one

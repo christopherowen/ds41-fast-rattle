@@ -13,8 +13,8 @@ use std::vec::Vec;
 
 ghost {
     from Rattle.guess.specs use
-        Inside, Right, add, aged, best, changed, drafts, first_empty, first_unused, is_weak, learned, longest, mix, next,
-        number, places, start, symbol, taught, told, trusted
+        Inside, Right, add, aged, best, changed, drafts, first_empty, first_unused, is_weak, learned, longest, mix,
+        next, nothing_known, number, places_of, symbol, taught, told, trusted
 };
 ghost { from native.List use get_or, length };
 
@@ -118,7 +118,7 @@ fn number(text: &[u32], end: usize, count: usize, base: u64) -> u64
 #[total]
 fn places(text: &[u32], end: usize) -> Vec<Place>
     requires { end ≤ length text.now }
-    ensures { result ≡ places text.now end }
+    ensures { result ≡ places_of text.now end }
 {
     let mut places = Vec::new();
     let three = if 3 <= end { number(text, end, 3, BASES[2]) } else { 0 };
@@ -181,7 +181,7 @@ impl Guess {
     #[total]
     pub fn new() -> Guess
         ensures right { Right result }
-        ensures is { result ≡ start }
+        ensures is { result ≡ nothing_known }
     {
         let mut entries = Vec::new();
         while entries.len() < ENTRIES as usize {
@@ -290,7 +290,7 @@ impl Guess {
     fn teach(&mut self, text: &[u32], at: usize)
         requires { Right self.old × at < length text.now }
         ensures right { Right self.new }
-        ensures is { self.new ≡ taught self.old (places text.now at) (get_or text.now at 0) }
+        ensures is { self.new ≡ taught self.old (places_of text.now at) (get_or text.now at 0) }
     {
         let token = text[at];
         let places = places(text, at);
