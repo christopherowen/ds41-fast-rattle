@@ -95,6 +95,7 @@ research preview that its authors say isn't maintained or audited.
 | `habits` | `RunScore`, `AdaptiveWideCopyPolicy` and `copy_survival` | 701 requests with 1.5 million steps: 300,000 lengths of copies all the same, 299,000 means within 0.00014 and 1.2 million chances within 0.00000005 |
 | `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 95,971 passes of 25,415 requests, with 1,383,568 slots: the same sources, counts and shares, but for one depth at a bound, where the comparison left out the 173 passes after it |
 | `misses` | `WrongPathReuseState` and `apply_wpr_v2_multi_depth` | 284,877 passes with 1,197,851 guesses, 122,397 of them raised: all within 0.0000000005 |
+| `alone` | `C1AdaptiveDepthState`, `StaticSpecCostTable`, `dual_conf_prefix_limit`, and the tail from the text of `step_locked_tp4` | 481,257 questions in 200,000 passes, 28,679 of them with a copy and 4,280 with eight drafts, and 12,380 cuts: the same answers |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
