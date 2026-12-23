@@ -9,14 +9,16 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
 from Rattle.json.crate.proofs.Names use place-added, place-inside, place-kept, put-known, put-new, same-eq
+from Rattle.json.crate.proofs.Values use document-explains, document-finds
+from Rattle.json.crate.proofs.Writes use means-whole, written-means
 from Rattle.json.crate.proofs.Shorter use literal-said, many-on, member-shorter, number-said, short-is-other, string-on-escape, string-on-plain, value-shorter
-from Rattle.json.specs use ended, member, skip, starts, value
+from Rattle.json.specs use Means, document, ended, member, skip, starts, value
 from Rattle.json.types use Entries, Entry-list-view-back, Items, Json, Trailing
 from RattleGenerated.Prelude use Err, Ok, inl, inr
 from native.List use drop, drop-take, drop_of_length-le, length, length-drop, take
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ◌≡◌, ap, refl, sym, ◌∙◌
+from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
 
 not-text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
 not-text bytes isnt = go (is_utf8 bytes) refl
@@ -102,3 +104,29 @@ names-impl-Json-get-returns-then-eq it = grind (same-eq it.args.name.now it.fiel
 
 pub names-impl-Json-get-loop-entry-preserved : goal.names-impl-Json-get-loop-entry-preserved-goal
 names-impl-Json-get-loop-entry-preserved it = grind (same-eq it.args.name.now it.fields_of-entry.key)
+
+-- ---- What a text means
+
+both-ways : (text : List ℕ) (result : _) → result ≡ document text
+    → (value : Json) → (result ≡ Ok value → Means text value) × (Means text value → result ≡ Ok value)
+both-ways text result is value =
+    ((λ found. document-explains text value (sym is ∙ found)), λ means. is ∙ document-finds text value means)
+
+pub read-parse_json-returns-in_err-value-clause-means : goal.read-parse_json-returns-in_err-value-clause-means-goal
+read-parse_json-returns-in_err-value-clause-means it = both-ways it.args.text.now _ (grind)
+
+pub read-parse_json-returns-then-skip_blanks-len-clause-means : goal.read-parse_json-returns-then-skip_blanks-len-clause-means-goal
+read-parse_json-returns-then-skip_blanks-len-clause-means it =
+    both-ways it.args.text.now _ (read-parse_json-returns-then-skip_blanks-len it)
+
+pub read-parse_json-returns-clause-means : goal.read-parse_json-returns-clause-means-goal
+read-parse_json-returns-clause-means it =
+    both-ways it.args.text.now _ (grind (drop_of_length-le it.args.text.now))
+
+pub read-parse_json-returns-clause-whole : goal.read-parse_json-returns-clause-whole-goal
+read-parse_json-returns-clause-whole it value found =
+    means-whole it.args.text.now value ((read-parse_json-returns-clause-means it value).0 found)
+
+pub write-to_json-returns-clause-reads_back : goal.write-to_json-returns-clause-reads_back-goal
+write-to_json-returns-clause-reads_back it whole =
+    subst (λ text. Means text it.args.value.now) (grind) (written-means it.args.spaced it.args.value.now whole)

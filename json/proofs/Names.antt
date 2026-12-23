@@ -38,7 +38,7 @@ mod _ (name : List ℕ) (key : List ℕ) (value : Json) (rest : List Entry) wher
       go false none here later = absurd (grind only (here, later, is))
       go false (some below) here later = inr (below, here, later, grind only (here, later, is))
 
-  not-found : place_of name (make key value ∷ rest) ≡ none → (same name key ≡ false) × (place_of name rest ≡ none)
+  pub not-found : place_of name (make key value ∷ rest) ≡ none → (same name key ≡ false) × (place_of name rest ≡ none)
   not-found is = go (same name key) (place_of name rest) refl refl
     where
       go : (here : Bool) (later : Option ℕ) → same name key ≡ here → place_of name rest ≡ later → (same name key ≡ false) × (place_of name rest ≡ none)

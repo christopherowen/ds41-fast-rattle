@@ -1,0 +1,178 @@
+-- The reader of lists finds what the grammar says, and nothing else, if the reader of their items does.
+from RattleGenerated.Prelude use ThisTarget
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.specs use All, Answer, Listed, Others, Padded, and_then, is_blank, list, many, skip
+from Rattle.json.types use Wrong
+from Rattle.json.crate.proofs.Digits use stops
+from Rattle.json.crate.proofs.Shorter use Shortens, and_then-ok, after-item, many-once
+from RattleGenerated.Prelude use Bool, Err, Ok, Result, cond, false, inl, inr, not, true, ◌&&◌, ◌||◌, ◌⊎◌
+from native.Bool use eqb
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub skip-blanks : (before text : List ℕ) → All is_blank before → skip (before ++ text) ≡ skip text
+skip-blanks [] _ _ = refl
+skip-blanks (c ∷ before) text (blank, all) = grind only (blank, skip-blanks before text all)
+
+pub skip-split : (text : List ℕ) → (before : List ℕ) × (text ≡ before ++ skip text) × All is_blank before
+skip-split [] = ([], refl, tt)
+skip-split (c ∷ rest) = go (is_blank c) refl (skip-split rest)
+  where
+    go : (blank : Bool) → is_blank c ≡ blank → (before : List ℕ) × (rest ≡ before ++ skip rest) × All is_blank before
+        → (before : List ℕ) × (c ∷ rest ≡ before ++ skip (c ∷ rest)) × All is_blank before
+    go true blank (before, is, all) = (c ∷ before, grind only (blank, is), (blank, all))
+    go false blank _ = ([], grind only (blank), tt)
+
+pub blanks-stop : (after rest : List ℕ) → All is_blank after → stops rest ≡ true → stops (after ++ rest) ≡ true
+blanks-stop [] _ _ ends = ends
+blanks-stop (c ∷ _) _ (blank, _) _ = grind only (blank)
+
+pub all-append : (is : ℕ → Bool) (a b : List ℕ) → All is a → All is b → All is (a ++ b)
+all-append _ [] _ _ all = all
+all-append is (_ ∷ a) b (first, rest) all = (first, all-append is a b rest all)
+
+-- What the grammar has is found.
+abbrev pub Finds : {A : Type 0} (one : List ℕ → Answer A) (One : A → List ℕ → Type 0) → Type 0
+Finds {A} one One = (item : A) (word rest : List ℕ) → One item word → stops rest ≡ true → one (word ++ rest) ≡ Ok (item, rest)
+
+-- What is found is in the grammar.
+abbrev pub Explains : {A : Type 0} (one : List ℕ → Answer A) (One : A → List ℕ → Type 0) → Type 0
+Explains {A} one One = (text rest : List ℕ) (item : A) → one text ≡ Ok (item, rest)
+    → (before word : List ℕ) × (text ≡ before ++ (word ++ rest)) × All is_blank before × One item word
+
+abbrev pub SkipsBlanks : {A : Type 0} (one : List ℕ → Answer A) → Type 0
+SkipsBlanks one = (before text : List ℕ) → All is_blank before → one (before ++ text) ≡ one text
+
+abbrev pub Begins : {A : Type 0} (One : A → List ℕ → Type 0) (close : ℕ) → Type 0
+Begins {A} One close = (item : A) (word : List ℕ) → One item word
+    → (c : ℕ) × (more : List ℕ) × (word ≡ c ∷ more) × (is_blank c ≡ false) × (eqb c close ≡ false)
+
+mod _ {A : Type 0} (one : List ℕ → Answer A) (One : A → List ℕ → Type 0) (shorter : Shortens one) (close : ℕ) (wrong : Wrong) where
+  -- What is after an item begins with a mark.
+  Marked : List ℕ → Type 0
+  Marked rest = (c : ℕ) × (more : List ℕ) × (rest ≡ c ∷ more) × (is_blank c ≡ false) × (stops rest ≡ true)
+
+  mod _ (finds : Finds one One) (skips : SkipsBlanks one) (at-close : (is_blank close ≡ false) × ((rest : List ℕ) → stops (close ∷ rest) ≡ true)
+      × ¬ (close ≡ 44)) where
+    padded-end : (item : A) (text rest : List ℕ) → Padded One item text → stops rest ≡ true
+        → (after : List ℕ) × All is_blank after × (one (text ++ rest) ≡ Ok (item, after ++ rest))
+    padded-end item text rest (before, inside, after, is, blank, inside-is, blanks) ends =
+        (after, blanks,
+          ap one (ap (λ text. text ++ rest) is ∙ (grind only (append_assoc)))
+          ∙ skips before (inside ++ (after ++ rest)) blank
+          ∙ finds item inside (after ++ rest) inside-is (blanks-stop after rest blanks ends))
+
+    item-end : (fuel : ℕ) (found : List A) (item : A) (first rest : List ℕ) → Padded One item first → (c : ℕ) (more : List ℕ) → rest ≡ c ∷ more
+        → is_blank c ≡ false → stops rest ≡ true
+        → many one close wrong (suc fuel) found (first ++ rest) ≡ after-item one shorter close wrong fuel (found ++ [ item ]) rest
+    item-end fuel found item first rest padded c more is mark ends =
+        let (after, blanks, said) = padded-end item first rest padded ends in
+        many-once one shorter close wrong fuel found (first ++ rest)
+        ∙ ap (λ says. and_then says λ item rest. after-item one shorter close wrong fuel (found ++ [ item ]) (skip rest)) said
+        ∙ ap (after-item one shorter close wrong fuel (found ++ [ item ])) (skip-blanks after rest blanks ∙ grind only (is, mark))
+
+    many-end : (fuel : ℕ) (found : List A) (item : A) (more : List A) (first others rest : List ℕ) → Padded One item first → Others One more others
+        → length more < fuel → many one close wrong fuel found (first ++ (others ++ (close ∷ rest))) ≡ Ok (found ++ (item ∷ more), rest)
+    many-end zero _ _ _ _ _ _ _ _ never = absurd (omega only never)
+    many-end (suc fuel) found item [] first others rest padded none-is _ =
+        ap (λ others. many one close wrong (suc fuel) found (first ++ (others ++ (close ∷ rest)))) none-is
+        ∙ item-end fuel found item first (close ∷ rest) padded close rest refl at-close.0 (at-close.1 rest)
+        ∙ grind
+    many-end (suc fuel) found item (second ∷ more) first others rest padded (next, last, is, next-is, others-are) fits =
+        let text : others ++ (close ∷ rest) ≡ 44 ∷ (next ++ (last ++ (close ∷ rest))) = grind only (is, append_assoc) in
+        let later = many-end fuel (found ++ [ item ]) second more next last rest next-is others-are (omega only fits) in
+        ap (λ rest. many one close wrong (suc fuel) found (first ++ rest)) text
+        ∙ item-end fuel found item first (44 ∷ (next ++ (last ++ (close ∷ rest)))) padded 44 (next ++ (last ++ (close ∷ rest))) refl refl refl
+        ∙ on-comma (next ++ (last ++ (close ∷ rest))) fuel (found ++ [ item ])
+        ∙ later ∙ ap (λ all. Ok (all, rest)) (append_assoc found [ item ] (second ∷ more))
+      where
+        on-comma : (rest : List ℕ) (fuel : ℕ) (found : List A) → after-item one shorter close wrong fuel found (44 ∷ rest) ≡ many one close wrong fuel found rest
+        on-comma rest fuel found = grind
+
+    others-long : (more : List A) (others : List ℕ) → Others One more others → length more ≤ length others
+    others-long [] _ _ = omega only
+    others-long (_ ∷ more) others (next, last, is, _, rest-are) =
+        omega only (others-long more last rest-are, ap length is, length-append next last)
+
+    pub list-end : Begins One close → (items : List A) (inside rest : List ℕ) → Listed One items inside
+        → list one close wrong (inside ++ (close ∷ rest)) ≡ Ok (items, rest)
+    list-end _ [] inside rest blanks =
+        let mark : skip (inside ++ (close ∷ rest)) ≡ close ∷ rest = skip-blanks inside (close ∷ rest) blanks ∙ grind only (at-close.0) in
+        grind only (mark)
+    list-end begins (item ∷ more) inside rest (first, others, is, (before, word, after, first-is, blank, word-is, blanks), others-are) =
+        let (c, tail, starts, mark, other) = begins item word word-is in
+        let left : List ℕ = tail ++ (after ++ (others ++ (close ∷ rest))) in
+        let text : inside ++ (close ∷ rest) ≡ before ++ (c ∷ left) = grind only (is, first-is, starts, append_assoc) in
+        let same : (word ++ after) ++ (others ++ (close ∷ rest)) ≡ c ∷ left = grind only (starts, append_assoc) in
+        let front : skip (inside ++ (close ∷ rest)) ≡ c ∷ left = ap skip text ∙ skip-blanks before (c ∷ left) blank ∙ grind only (mark) in
+        let fits : length more < suc (length (c ∷ left))
+              = omega only (others-long more others others-are, length-append after (others ++ (close ∷ rest)),
+                  length-append tail (after ++ (others ++ (close ∷ rest))), length-append others (close ∷ rest)) in
+        let said = many-end (suc (length (c ∷ left))) [] item more (word ++ after) others rest ([], word, after, refl, tt, word-is, blanks)
+              others-are fits in
+        grind only (front, other, ap (many one close wrong (suc (length (c ∷ left))) []) same, said)
+
+  mod _ (explains : Explains one One) (at-close : is_blank close ≡ false) where
+    many-split : (fuel : ℕ) (found : List A) (text rest : List ℕ) (all : List A) → many one close wrong fuel found text ≡ Ok (all, rest)
+        → (item : A) × (more : List A) × (first others : List ℕ) × (all ≡ found ++ (item ∷ more)) × (text ≡ first ++ (others ++ (close ∷ rest)))
+          × Padded One item first × Others One more others
+    many-split zero _ _ _ _ is = absurd (grind only is)
+    many-split (suc fuel) found text rest all is =
+        let ((item, left), said, more) = and_then-ok (one text) (λ item rest. after-item one shorter close wrong fuel (found ++ [ item ]) (skip rest))
+              {done = (all, rest)} (sym (many-once one shorter close wrong fuel found text) ∙ is) in
+        let (before, word, text-is, blank, word-is) = explains text left item said in
+        let (after, left-is, blanks) = skip-split left in
+        by-rest item before word after (text-is ∙ grind only (left-is, append_assoc)) blank word-is blanks (skip left) refl more
+          (λ more-found left said. many-split fuel more-found left rest all said)
+      where
+        Split : Type 0
+        Split = (item : A) × (more : List A) × (first others : List ℕ) × (all ≡ found ++ (item ∷ more)) × (text ≡ first ++ (others ++ (close ∷ rest)))
+            × Padded One item first × Others One more others
+        by-rest : (item : A) (before word after : List ℕ) → {later : List ℕ} → text ≡ before ++ (word ++ (after ++ later)) → All is_blank before
+            → One item word → All is_blank after → (left : List ℕ) → later ≡ left
+            → after-item one shorter close wrong fuel (found ++ [ item ]) later ≡ Ok (all, rest)
+            → ((more-found : List A) (left : List ℕ) → many one close wrong fuel more-found left ≡ Ok (all, rest)
+              → (item : A) × (more : List A) × (first others : List ℕ) × (all ≡ more-found ++ (item ∷ more))
+                × (left ≡ first ++ (others ++ (close ∷ rest))) × Padded One item first × Others One more others)
+            → Split
+        by-rest _ _ _ _ _ _ _ _ [] is-none said _ = absurd (grind only (is-none, said))
+        by-rest item before word after text-is blank word-is blanks (c ∷ left) is-more said later = by-mark (eqb c close) (eqb c 44) refl refl
+          where
+            by-mark : (last next : Bool) → eqb c close ≡ last → eqb c 44 ≡ next → Split
+            by-mark true _ last _ =
+                (item, [], before ++ (word ++ after), [], grind only (is-more, said, last), grind only (text-is, is-more, said, last, append_assoc),
+                  (before, word, after, refl, blank, word-is, blanks), refl)
+            by-mark false false last next = absurd (grind only (is-more, said, last, next))
+            by-mark false true last next =
+                let (second, more, first, others, all-is, left-is, first-is, others-are)
+                      = later (found ++ [ item ]) left (grind only (is-more, said, last, next)) in
+                (item, second ∷ more, before ++ (word ++ after), 44 ∷ (first ++ others), grind only (all-is, append_assoc),
+                  grind only (text-is, is-more, next, left-is, append_assoc), (before, word, after, refl, blank, word-is, blanks),
+                  (first, others, refl, first-is, others-are))
+
+    pub list-split : (text rest : List ℕ) (items : List A) → list one close wrong text ≡ Ok (items, rest)
+        → (inside : List ℕ) × (text ≡ inside ++ (close ∷ rest)) × Listed One items inside
+    list-split text rest items is =
+        let (before, text-is, blank) = skip-split text in go before (skip text) refl text-is blank
+      where
+        go : (before left : List ℕ) → skip text ≡ left → text ≡ before ++ skip text → All is_blank before
+            → (inside : List ℕ) × (text ≡ inside ++ (close ∷ rest)) × Listed One items inside
+        go before [] none-left _ _ =
+            let (_, _, first, others, _, never, _, _) = many-split 1 [] [] rest items (grind only (none-left, is)) in
+            absurd (omega only (ap length never, length-append first (others ++ (close ∷ rest)), length-append others (close ∷ rest)))
+        go before (c ∷ left) more text-is blank = by-mark (eqb c close) refl
+          where
+            by-mark : (last : Bool) → eqb c close ≡ last → (inside : List ℕ) × (text ≡ inside ++ (close ∷ rest)) × Listed One items inside
+            by-mark true last =
+                let none-is : [] ≡ items = grind only (more, last, is) in
+                (before, grind only (more, text-is, last, is), subst (λ items. Listed One items before) none-is blank)
+            by-mark false other =
+                let (item, later, first, others, all-is, left-is, (blanks, word, after, first-is, are, word-is, ends), others-are)
+                      = many-split (suc (length (c ∷ left))) [] (c ∷ left) rest items (grind only (more, other, is)) in
+                ((before ++ first) ++ others, grind only (more, text-is, left-is, append_assoc),
+                  subst (λ items. Listed One items ((before ++ first) ++ others)) (sym all-is)
+                    (before ++ first, others, refl,
+                      (before ++ blanks, word, after, grind only (first-is, append_assoc), all-append is_blank before blanks blank are, word-is, ends),
+                      others-are))

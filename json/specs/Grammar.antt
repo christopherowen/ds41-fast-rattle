@@ -1,0 +1,139 @@
+-- Which texts mean which value, by the grammar of RFC 8259. No reader is needed to say it.
+-- `Means text value` allows blanks around the value. Arrays and objects may be 64 inside of each other, and a text is UTF-8.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs.Names use once
+from Rattle.json.specs.Read use hex_value, is_blank, is_digit, is_hex, is_sign, short
+from Rattle.json.types use
+    Arr, Bool as Truth, Entry, Entry-list-back, Json, Json-list-back, Json-list-view, Null, Num, Obj, Str, make
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub All : (is : ℕ → Bool) → List ℕ → Type 0
+All _ [] = Unit {0}
+All is (c ∷ rest) = (is c ≡ true) × All is rest
+
+-- ---- Numbers
+
+abbrev pub SomeDigits : List ℕ → Type 0
+SomeDigits [] = ⊥
+SomeDigits (c ∷ rest) = All is_digit (c ∷ rest)
+
+-- One 0, or digits that begin with another one.
+abbrev pub IsWhole : List ℕ → Type 0
+IsWhole [] = ⊥
+IsWhole (c ∷ rest) = ((c ≡ 48) × (rest ≡ [])) ⊎ (¬ (c ≡ 48) × SomeDigits (c ∷ rest))
+
+abbrev pub IsFraction : List ℕ → Type 0
+IsFraction [] = Unit {0}
+IsFraction (c ∷ rest) = (c ≡ 46) × SomeDigits rest
+
+abbrev pub IsSign : List ℕ → Type 0
+IsSign sign = (sign ≡ []) ⊎ ((sign ≡ [ 43 ]) ⊎ (sign ≡ [ 45 ]))
+
+abbrev pub IsExponent : List ℕ → Type 0
+IsExponent [] = Unit {0}
+IsExponent (c ∷ rest) = ((c ≡ 101) ⊎ (c ≡ 69))
+    × ((sign digits : List ℕ) × (rest ≡ sign ++ digits) × IsSign sign × SomeDigits digits)
+
+abbrev pub IsNumber : List ℕ → Type 0
+IsNumber text = (minus whole fraction exponent : List ℕ) × (text ≡ minus ++ (whole ++ (fraction ++ exponent)))
+    × ((minus ≡ []) ⊎ (minus ≡ [ 45 ])) × IsWhole whole × IsFraction fraction × IsExponent exponent
+
+-- ---- Strings
+
+-- Four digits, and their number.
+pub record Quad (digits : List ℕ) (value : ℕ) : Type 0 where
+  pub a : ℕ
+  pub b : ℕ
+  pub c : ℕ
+  pub d : ℕ
+  pub is : digits ≡ a ∷ b ∷ c ∷ [ d ]
+  pub hex : All is_hex digits
+  pub value-is : value ≡ hex_value a * 4096 + hex_value b * 256 + hex_value c * 16 + hex_value d
+
+-- A character that isn't half of a pair.
+abbrev pub IsUnit : (text : List ℕ) (code : ℕ) → Type 0
+IsUnit text code = (digits : List ℕ) × (text ≡ 117 ∷ digits) × Quad digits code × ((code < 55296) ⊎ (57344 ≤ code))
+
+pub record IsPair (text : List ℕ) (code : ℕ) : Type 0 where
+  pub first : List ℕ
+  pub second : List ℕ
+  pub high : ℕ
+  pub low : ℕ
+  pub is : text ≡ 117 ∷ (first ++ (92 ∷ 117 ∷ second))
+  pub first-is : Quad first high
+  pub second-is : Quad second low
+  pub is_high : (55296 ≤ high) × (high < 56320)
+  pub is_low : (56320 ≤ low) × (low < 57344)
+  pub code-is : code ≡ 65536 + (high - 55296) * 1024 + (low - 56320)
+
+-- What follows a backslash, and the character that it stands for.
+abbrev pub IsEscape : (text : List ℕ) (code : ℕ) → Type 0
+IsEscape text code = ((c : ℕ) × (text ≡ [ c ]) × (short c ≡ some code)) ⊎ (IsUnit text code ⊎ IsPair text code)
+
+abbrev pub Piece : Type 0
+Piece = List ℕ × List ℕ
+
+-- A part of a string, and the bytes that it stands for.
+abbrev pub IsPiece : Piece → Type 0
+IsPiece (text, means) =
+    ((c : ℕ) × (text ≡ [ c ]) × (means ≡ [ c ]) × (32 ≤ c) × ¬ (c ≡ 34) × ¬ (c ≡ 92))
+    ⊎ ((after : List ℕ) × (code : ℕ) × (text ≡ 92 ∷ after) × IsEscape after code × (means ≡ encode code))
+
+abbrev pub ArePieces : List Piece → Type 0
+ArePieces [] = Unit {0}
+ArePieces (piece ∷ rest) = IsPiece piece × ArePieces rest
+
+abbrev pub texts_of : List Piece → List ℕ
+texts_of [] = []
+texts_of (piece ∷ rest) = piece.0 ++ texts_of rest
+
+abbrev pub bytes_of : List Piece → List ℕ
+bytes_of [] = []
+bytes_of (piece ∷ rest) = piece.1 ++ bytes_of rest
+
+abbrev pub Quotes : (text means : List ℕ) → Type 0
+Quotes text means =
+    (pieces : List Piece) × (text ≡ 34 ∷ (texts_of pieces ++ [ 34 ])) × ArePieces pieces × (means ≡ bytes_of pieces) × (is_utf8 means ≡ true)
+
+-- ---- Values
+
+mod _ {A : Type 0} (One : A → List ℕ → Type 0) where
+  -- With blanks around it.
+  abbrev pub Padded : A → List ℕ → Type 0
+  Padded item text = (before inside after : List ℕ) × (text ≡ before ++ (inside ++ after)) × All is_blank before × One item inside × All is_blank after
+
+  abbrev pub Others : List A → List ℕ → Type 0
+  Others [] text = text ≡ []
+  Others (item ∷ rest) text = (first others : List ℕ) × (text ≡ 44 ∷ (first ++ others)) × Padded item first × Others rest others
+
+  -- Things with commas between them, or only blanks if there are none.
+  abbrev pub Listed : List A → List ℕ → Type 0
+  Listed [] text = All is_blank text
+  Listed (item ∷ rest) text = (first others : List ℕ) × (text ≡ first ++ others) × Padded item first × Others rest others
+
+abbrev pub Named : (One : Json → List ℕ → Type 0) → Entry → List ℕ → Type 0
+Named One (make name value) text =
+    (quoted before after word : List ℕ) × (text ≡ quoted ++ (before ++ (58 ∷ (after ++ word)))) × Quotes quoted name
+      × All is_blank before × All is_blank after × One value word
+
+-- `levels` is how many may be inside of each other here, and one more.
+abbrev pub Spells : (levels : ℕ) → Json → List ℕ → Type 0
+Spells zero _ _ = ⊥
+Spells (suc _) Null text = text ≡ [ 110, 117, 108, 108 ]
+Spells (suc _) (Truth is) text = text ≡ cond is [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
+Spells (suc _) (Num number) text = (text ≡ number) × IsNumber number
+Spells (suc _) (Str means) text = Quotes text means
+Spells (suc levels) (Arr items) text = (inside : List ℕ) × (text ≡ 91 ∷ (inside ++ [ 93 ])) × Listed (Spells levels) (Json-list-view items) inside
+Spells (suc levels) (Obj entries) text =
+    (inside : List ℕ) × (all : List Entry) × (text ≡ 123 ∷ (inside ++ [ 125 ])) × Listed (Named (Spells levels)) all inside
+      × (entries ≡ Entry-list-back (once all))
+
+abbrev pub Means : List ℕ → Json → Type 0
+Means text value = Padded (Spells 65) value text

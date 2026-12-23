@@ -3,7 +3,7 @@
 use crate::{Entry, Json};
 use std::vec::Vec;
 
-ghost { from Rattle.json.specs use escape, escapes, hex_digit, mark, quote, written, written_entry };
+ghost { from Rattle.json.specs use Means, Whole, escape, escapes, hex_digit, mark, quote, written, written_entry };
 
 #[total]
 fn as_hex(value: u8) -> u8
@@ -75,7 +75,18 @@ fn push_mark(out: &mut Vec<u8>, c: u8, spaced: bool)
     }
 }
 
-/// `write_json`: `to_json_string` if it isn't `spaced`.
+/// `to_json_string` if it isn't `spaced`. Reading the text gives the same value again, if it is one that a text can mean.
+#[total]
+pub fn to_json(value: &Json, spaced: bool) -> Vec<u8>
+    ensures { result ≡ written spaced value.now }
+    ensures reads_back { Whole 65 value.now → Means result value.now }
+{
+    let mut out = Vec::new();
+    push_json(&mut out, value, spaced);
+    out
+}
+
+/// `write_json`
 #[total]
 pub fn push_json(out: &mut Vec<u8>, value: &Json, spaced: bool)
     ensures { out.new ≡ out.old ++ written spaced value.now }

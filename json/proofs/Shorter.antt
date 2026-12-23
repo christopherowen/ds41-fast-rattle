@@ -146,11 +146,11 @@ literal-shorter word means some text done is = elim (short-or-long (length text)
 
 mod _ {A : Type 0} (one : List ℕ → Answer A) (shorter : Shortens one) (close : ℕ) (wrong : Wrong) where
   -- What `many` does after an item.
-  abbrev after-item : (fuel : ℕ) (found : List A) → List ℕ → Answer (List A)
+  abbrev pub after-item : (fuel : ℕ) (found : List A) → List ℕ → Answer (List A)
   after-item _ _ [] = Err wrong
   after-item fuel found (c ∷ rest) = cond (eqb c close) (Ok (found, rest)) (cond (eqb c 44) (many one close wrong fuel found rest) (Err wrong))
 
-  many-once : (fuel : ℕ) (found : List A) (text : List ℕ)
+  pub many-once : (fuel : ℕ) (found : List A) (text : List ℕ)
       → many one close wrong (suc fuel) found text ≡ and_then (one text) λ item rest. after-item fuel (found ++ [ item ]) (skip rest)
   many-once fuel found text = go (one text)
     where

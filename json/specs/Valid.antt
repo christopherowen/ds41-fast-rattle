@@ -1,0 +1,28 @@
+-- The values that a text can mean: strings are UTF-8, numbers are numbers, each name is there once, and nothing is too deep.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.json.specs.Grammar use IsNumber
+from Rattle.json.specs.Names use once
+from Rattle.json.types use
+    Arr, Bool as Truth, Entry, Entry-list-view, Json, Json-list-view, Null, Num, Obj, Str, make
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Each : {A : Type 0} (Is : A → Type 0) → List A → Type 0
+Each _ [] = Unit {0}
+Each Is (first ∷ rest) = Is first × Each Is rest
+
+abbrev pub WholeEntry : (Is : Json → Type 0) → Entry → Type 0
+WholeEntry Is (make name value) = (is_utf8 name ≡ true) × Is value
+
+-- `levels` is as in `Spells`.
+abbrev pub Whole : (levels : ℕ) → Json → Type 0
+Whole zero _ = ⊥
+Whole (suc _) Null = Unit {0}
+Whole (suc _) (Truth _) = Unit {0}
+Whole (suc _) (Num number) = IsNumber number
+Whole (suc _) (Str text) = is_utf8 text ≡ true
+Whole (suc levels) (Arr items) = Each (Whole levels) (Json-list-view items)
+Whole (suc levels) (Obj entries) = Each (WholeEntry (Whole levels)) (Entry-list-view entries) × (once (Entry-list-view entries) ≡ Entry-list-view entries)

@@ -6,8 +6,13 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 pub mod Drops
+pub mod Digits
 pub mod Goals
+pub mod Lists
 pub mod Names
 pub mod Shorter
+pub mod Strings
+pub mod Values
+pub mod Writes
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le,
     Entry-list-view-back, Json-list-view-back)

@@ -1,0 +1,182 @@
+-- The reader of strings finds what the grammar says, and nothing else.
+from RattleGenerated.Prelude use ThisTarget
+mod Strings where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use
+    All, Answer, ArePieces, IsEscape, IsPair, IsPiece, IsUnit, Piece, Quad, Quotes, and_then, bytes_of, char_after, hex_value, is_hex,
+    low_after, quad, quoted, short, string, texts_of, unit_after
+from Rattle.json.types use BadLow, Control, NotUtf8, Scalar, Wrong
+from Rattle.json.crate.proofs.Shorter use and_then-ok
+from RattleGenerated.Prelude use Bool, Err, Ok, Result, cond, false, inl, inr, leb, not, true, ◌&&◌, ◌||◌, ◌⊎◌
+from native.Bool use eqb, ltb
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+quad-end : (digits rest : List ℕ) (value : ℕ) → Quad digits value → quad (digits ++ rest) ≡ Ok (value, rest)
+quad-end digits rest value it =
+    let hex : All is_hex (it.a ∷ it.b ∷ it.c ∷ [ it.d ]) = subst (All is_hex) it.is it.hex in
+    ap (λ all. quad (all ++ rest)) it.is ∙ grind only (hex, it.value-is)
+
+quad-split : (text rest : List ℕ) (value : ℕ) → quad text ≡ Ok (value, rest) → (digits : List ℕ) × (text ≡ digits ++ rest) × Quad digits value
+quad-split [] _ _ is = absurd (grind only is)
+quad-split (_ ∷ []) _ _ is = absurd (grind only is)
+quad-split (_ ∷ _ ∷ []) _ _ is = absurd (grind only is)
+quad-split (_ ∷ _ ∷ _ ∷ []) _ _ is = absurd (grind only is)
+quad-split (a ∷ b ∷ c ∷ d ∷ after) rest value is =
+    (a ∷ b ∷ c ∷ [ d ], grind only is,
+      record { a = a; b = b; c = c; d = d; is = refl; hex = grind only is; value-is = grind only is })
+
+-- ---- Escapes
+
+unit-end : (text rest : List ℕ) (code : ℕ) → IsUnit text code → char_after (text ++ rest) ≡ Ok (code, rest)
+unit-end text rest code (digits, is, four, single) = grind only (is, quad-end digits rest code four, single)
+
+pair-end : (text rest : List ℕ) (code : ℕ) → IsPair text code → char_after (text ++ rest) ≡ Ok (code, rest)
+pair-end text rest code it =
+    let whole : text ++ rest ≡ 117 ∷ (it.first ++ (92 ∷ 117 ∷ (it.second ++ rest))) = grind only (it.is, append_assoc) in
+    let first = quad-end it.first (92 ∷ 117 ∷ (it.second ++ rest)) it.high it.first-is in
+    let second = quad-end it.second rest it.low it.second-is in
+    let low : low_after it.high (92 ∷ 117 ∷ (it.second ++ rest)) ≡ Ok (code, rest) = grind only (second, it.is_low, it.code-is) in
+    let unit : unit_after (it.first ++ (92 ∷ 117 ∷ (it.second ++ rest))) ≡ Ok (code, rest) = grind only (first, it.is_high, low) in
+    ap char_after whole ∙ unit
+
+escape-end : (text rest : List ℕ) (code : ℕ) → IsEscape text code → char_after (text ++ rest) ≡ Ok (code, rest)
+escape-end text rest code (inl (c, is, means)) = grind only (is, means)
+escape-end text rest code (inr (inl unit)) = unit-end text rest code unit
+escape-end text rest code (inr (inr pair)) = pair-end text rest code pair
+
+low-split : (high : ℕ) (text rest : List ℕ) (code : ℕ) → low_after high text ≡ Ok (code, rest)
+    → (second : List ℕ) × (low : ℕ) × (text ≡ 92 ∷ 117 ∷ (second ++ rest)) × Quad second low × ((56320 ≤ low) × (low < 57344))
+      × (code ≡ 65536 + (high - 55296) * 1024 + (low - 56320))
+low-split _ [] _ _ is = absurd (grind only is)
+low-split _ (_ ∷ []) _ _ is = absurd (grind only is)
+low-split high (a ∷ b ∷ after) rest code is =
+    let marks : (a ≡ 92) × (b ≡ 117) = grind only is in
+    let ((low, left), found, more) = and_then-ok (quad after) (λ low rest.
+          cond (leb 56320 low && ltb low 57344) (Ok (65536 + (high - 55296) * 1024 + (low - 56320), rest)) (Err BadLow)) {done = (code, rest)} (grind only (is, marks)) in
+    let (second, after-is, four) = quad-split after left low found in
+    (second, low, grind only (marks, after-is, more), four, grind only more, grind only more)
+
+unit-said : (high code : ℕ) (left rest : List ℕ) (text : List ℕ) → quad text ≡ Ok (high, left) → unit_after text ≡ Ok (code, rest)
+    → ((left ≡ rest) × (high ≡ code) × ((high < 55296) ⊎ (57344 ≤ high)))
+      ⊎ (((55296 ≤ high) × (high < 56320)) × (low_after high left ≡ Ok (code, rest)))
+unit-said high code left rest text found is =
+    by-tests (leb 56320 high && ltb high 57344) (ltb high 55296 || leb 57344 high) refl refl
+      (ap (λ says. and_then says λ high rest. cond (leb 56320 high && ltb high 57344) (Err Scalar)
+          (cond (ltb high 55296 || leb 57344 high) (Ok (high, rest)) (low_after high rest))) (sym found) ∙ is)
+  where
+    by-tests : (low single : Bool) → (leb 56320 high && ltb high 57344) ≡ low → (ltb high 55296 || leb 57344 high) ≡ single
+        → cond (leb 56320 high && ltb high 57344) (Err Scalar)
+            (cond (ltb high 55296 || leb 57344 high) (Ok (high, left)) (low_after high left)) ≡ Ok (code, rest)
+        → ((left ≡ rest) × (high ≡ code) × ((high < 55296) ⊎ (57344 ≤ high)))
+          ⊎ (((55296 ≤ high) × (high < 56320)) × (low_after high left ≡ Ok (code, rest)))
+    by-tests true _ low _ said = absurd (grind only (low, said))
+    by-tests false true low single said = inl (grind only (low, single, said), grind only (low, single, said), grind only (single))
+    by-tests false false low single said = inr (grind only (low, single), grind only (low, single, said))
+
+escape-split : (text rest : List ℕ) (code : ℕ) → char_after text ≡ Ok (code, rest) → (part : List ℕ) × (text ≡ part ++ rest) × IsEscape part code
+escape-split [] _ _ is = absurd (grind only is)
+escape-split (c ∷ after) rest code is = go (short c) refl
+  where
+    by-unit : (c ≡ 117) → unit_after after ≡ Ok (code, rest) → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsEscape part code
+    by-unit letter said =
+        let ((high, left), found, _) = and_then-ok (quad after) (λ high rest. cond (leb 56320 high && ltb high 57344) (Err Scalar)
+              (cond (ltb high 55296 || leb 57344 high) (Ok (high, rest)) (low_after high rest))) {done = (code, rest)} said in
+        let (first, after-is, four) = quad-split after left high found in
+        elim (unit-said high code left rest after found said) [
+          | inl (left-is, code-is, single) ↦ (117 ∷ first, grind only (letter, after-is, left-is),
+              inr (inl (first, refl, subst (λ value. Quad first value) code-is four, grind only (code-is, single))))
+          | inr (in-high, pair) ↦
+              let (second, low, left-is, second-is, in-low, code-is) = low-split high left rest code pair in
+              (117 ∷ (first ++ (92 ∷ 117 ∷ second)), grind only (letter, after-is, left-is, append_assoc),
+                inr (inr (record { first = first; second = second; high = high; low = low; is = refl; first-is = four; second-is = second-is;
+                  is_high = in-high; is_low = in-low; code-is = code-is })))
+        ]
+    go : (says : Option ℕ) → short c ≡ says → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × IsEscape part code
+    go (some means) known = ([ c ], grind only (is, known), inl (c, refl, grind only (is, known)))
+    go none unknown = by-unit (grind only (is, unknown)) (grind only (is, unknown))
+
+-- ---- Strings
+
+pub pieces-end : (fuel : ℕ) (found : List ℕ) (pieces : List Piece) (rest : List ℕ) → ArePieces pieces → length (texts_of pieces) < fuel
+    → is_utf8 (found ++ bytes_of pieces) ≡ true
+    → string fuel found (texts_of pieces ++ (34 ∷ rest)) ≡ Ok (found ++ bytes_of pieces, rest)
+pieces-end zero _ _ _ _ never _ = absurd (omega only never)
+pieces-end (suc fuel) found [] rest _ _ text = grind only (text, append-nil)
+pieces-end (suc fuel) found ((shown, means) ∷ pieces) rest (inl (c, shown-is, means-is, plain, quote, slash), are) fits text =
+    let bytes : found ++ (means ++ bytes_of pieces) ≡ (found ++ [ c ]) ++ bytes_of pieces = grind only (means-is, append_assoc) in
+    let whole : (shown ++ texts_of pieces) ++ (34 ∷ rest) ≡ c ∷ (texts_of pieces ++ (34 ∷ rest)) = grind only (shown-is) in
+    let later = pieces-end fuel (found ++ [ c ]) pieces rest are (omega only (fits, ap (λ s. length (s ++ texts_of pieces)) shown-is))
+          (ap is_utf8 (sym bytes) ∙ text) in
+    let step : string (suc fuel) found (c ∷ (texts_of pieces ++ (34 ∷ rest))) ≡ string fuel (found ++ [ c ]) (texts_of pieces ++ (34 ∷ rest))
+          = grind only (plain, quote, slash) in
+    ap (string (suc fuel) found) whole ∙ step ∙ later ∙ ap (λ all. Ok (all, rest)) (sym bytes)
+pieces-end (suc fuel) found ((shown, means) ∷ pieces) rest (inr (after, code, shown-is, escape, means-is), are) fits text =
+    let bytes : found ++ (means ++ bytes_of pieces) ≡ (found ++ encode code) ++ bytes_of pieces = grind only (means-is, append_assoc) in
+    let whole : (shown ++ texts_of pieces) ++ (34 ∷ rest) ≡ 92 ∷ (after ++ (texts_of pieces ++ (34 ∷ rest))) = grind only (shown-is, append_assoc) in
+    let shorter : length (texts_of pieces) < fuel = grind (fits, shown-is) in
+    let later = pieces-end fuel (found ++ encode code) pieces rest are shorter (ap is_utf8 (sym bytes) ∙ text) in
+    let step : string (suc fuel) found (92 ∷ (after ++ (texts_of pieces ++ (34 ∷ rest)))) ≡ string fuel (found ++ encode code) (texts_of pieces ++ (34 ∷ rest))
+          = ap (λ escape. and_then escape λ means rest. string fuel (found ++ encode means) rest)
+              (escape-end after (texts_of pieces ++ (34 ∷ rest)) code escape) in
+    ap (string (suc fuel) found) whole ∙ step ∙ later ∙ ap (λ all. Ok (all, rest)) (sym bytes)
+
+pub quotes-end : (text means rest : List ℕ) → Quotes text means → quoted (text ++ rest) ≡ Ok (means, rest)
+quotes-end text means rest (pieces, is, are, means-is, utf8) =
+    let whole : text ++ rest ≡ 34 ∷ (texts_of pieces ++ (34 ∷ rest)) = grind only (is, append_assoc) in
+    ap quoted whole
+    ∙ pieces-end (length (texts_of pieces ++ (34 ∷ rest))) [] pieces rest are
+        (omega only (length-append (texts_of pieces) (34 ∷ rest))) (ap is_utf8 (sym means-is) ∙ utf8)
+    ∙ ap (λ all. Ok (all, rest)) (sym means-is)
+
+abbrev pub Ended : (found text rest means : List ℕ) → Type 0
+Ended found text rest means =
+    (pieces : List Piece) × (text ≡ texts_of pieces ++ (34 ∷ rest)) × ArePieces pieces × (means ≡ found ++ bytes_of pieces) × (is_utf8 means ≡ true)
+
+pub string-split : (fuel : ℕ) (found text rest means : List ℕ) → string fuel found text ≡ Ok (means, rest) → Ended found text rest means
+string-split zero _ _ _ _ is = absurd (grind only is)
+string-split (suc _) _ [] _ _ is = absurd (grind only is)
+string-split (suc fuel) found (c ∷ after) rest means is =
+    by-tests (λ more left said. string-split fuel more left rest means said) (eqb c 34) (eqb c 92) (ltb c 32) refl refl refl is
+  where
+    by-tests : ((more left : List ℕ) → string fuel more left ≡ Ok (means, rest) → Ended more left rest means)
+        → (quote slash control : Bool) → eqb c 34 ≡ quote → eqb c 92 ≡ slash → ltb c 32 ≡ control
+        → cond {A = Answer (List ℕ)} (eqb c 34) (cond (is_utf8 found) (Ok (found, after)) (Err NotUtf8))
+            (cond (eqb c 92) (and_then (char_after after) λ means rest. string fuel (found ++ encode means) rest)
+              (cond (ltb c 32) (Err (Control c)) (string fuel (found ++ [ c ]) after))) ≡ Ok (means, rest)
+        → Ended found (c ∷ after) rest means
+    by-tests _ true _ _ quote _ _ said =
+        let whole : (is_utf8 found ≡ true) × (found ≡ means) × (after ≡ rest) = at-end (is_utf8 found) refl (grind only (quote, said)) in
+        ([], grind only (quote, whole), tt, grind only (whole, append-nil), grind only (whole))
+      where
+        at-end : (text : Bool) → is_utf8 found ≡ text
+            → cond {A = Answer (List ℕ)} (is_utf8 found) (Ok (found, after)) (Err NotUtf8) ≡ Ok (means, rest)
+            → (is_utf8 found ≡ true) × (found ≡ means) × (after ≡ rest)
+        at-end true text said = (text, grind only (text, said), grind only (text, said))
+        at-end false text said = absurd (grind only (text, said))
+    by-tests later false true _ quote slash _ said =
+        let ((code, left), escape, more) = and_then-ok (char_after after) (λ means rest. string fuel (found ++ encode means) rest)
+              {done = (means, rest)} (grind only (quote, slash, said)) in
+        let (part, after-is, is-escape) = escape-split after left code escape in
+        let (pieces, left-is, are, means-is, text) = later (found ++ encode code) left more in
+        ((92 ∷ part, encode code) ∷ pieces, grind only (slash, after-is, left-is, append_assoc),
+          (inr (part, code, refl, is-escape, refl), are), grind only (means-is, append_assoc), text)
+    by-tests _ false false true quote slash control said = absurd (grind only (quote, slash, control, said))
+    by-tests later false false false quote slash control said =
+        let (pieces, after-is, are, means-is, text) = later (found ++ [ c ]) after (grind only (quote, slash, control, said)) in
+        (([ c ], [ c ]) ∷ pieces, grind only (after-is),
+          (inl (c, refl, refl, grind only (control), grind only (quote), grind only (slash)), are), grind only (means-is, append_assoc), text)
+
+pub quotes-split : (text rest means : List ℕ) → quoted text ≡ Ok (means, rest) → (part : List ℕ) × (text ≡ part ++ rest) × Quotes part means
+quotes-split [] _ _ is = absurd (grind only is)
+quotes-split (c ∷ after) rest means is = go (eqb c 34) refl
+  where
+    go : (quote : Bool) → eqb c 34 ≡ quote → (part : List ℕ) × (c ∷ after ≡ part ++ rest) × Quotes part means
+    go true quote =
+        let (pieces, after-is, are, means-is, text) = string-split (length after) [] after rest means (grind only (quote, is)) in
+        (34 ∷ (texts_of pieces ++ [ 34 ]), grind only (quote, after-is, append_assoc), (pieces, refl, are, means-is, text))
+    go false quote = absurd (grind only (quote, is))
