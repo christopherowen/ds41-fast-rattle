@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Utf8 {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Utf8 use Sound, ended, first_byte, next, nothing, read, read_from
+from native.List use drop
+from Rattle.tokens.types use utf8-Started as Started
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub utf8-next-returns-clause-out : goal.utf8-next-returns-clause-out-goal
+utf8-next-returns-clause-out it =
+    let scalar : IsScalar it.code.result =
+        grind (it.requires, it.if-left-gt1.is, it.if-byte-high.is, it.if-byte-low.is, it.if-left-eq0.is) in
+    let some = (it.from_u32.ensures.value it.code.result).1 (refl, scalar) in
+    grind (some, it.unwrap_or.ensures, it.push-2.ensures, it.if-left-gt1.is, it.if-byte-high.is, it.if-byte-low.is,
+      it.if-left-eq0.is)
+
+one-more : (old : List ℕ) {new : List ℕ} (now : Started) (byte : ℕ) {after : Started} (rest : List ℕ) {bytes : List ℕ}
+    → bytes ≡ byte ∷ rest → new ≡ old ++ (next now byte).0 → after ≡ (next now byte).1
+    → (new ++ (read_from after rest).0 ≡ old ++ (read_from now bytes).0)
+      × ((read_from after rest).1 ≡ (read_from now bytes).1)
+one-more old {new} now byte {after} rest {bytes} is out value =
+    (ap (λ it. it ++ (read_from after rest).0) out
+        ∙ append_assoc old (next now byte).0 (read_from after rest).0
+        ∙ ap (λ it. old ++ ((next now byte).0 ++ (read_from it rest).0)) value
+        ∙ ap (λ it. old ++ (read_from now it).0) (sym is),
+      ap (λ it. (read_from it rest).1) value ∙ ap (λ it. (read_from now it).1) (sym is))
+
+pub utf8-read_from-loop-at-preserved : goal.utf8-read_from-loop-at-preserved-goal
+utf8-read_from-loop-at-preserved it =
+    let (in_text, sound, out, end) = it.loop-at.invariant in
+    let step = drop_next it.args.bytes.now it.loop-at.at it.element-bytes.is in
+    let more = one-more it.loop-at.out it.loop-at.started it.element-bytes.value
+        (drop (it.loop-at.at + 1) it.args.bytes.now)
+        step it.next-started.ensures.out it.next-started.ensures.value in
+    let after : ℕ → List ℕ × Started = λ at. read_from it.next-started.result (drop at it.args.bytes.now) in
+    (omega, it.next-started.ensures.sound,
+      ap (λ at. it.borrow-next.new ++ (after at).0) it.at.is ∙ more.0 ∙ out, ap (λ at. (after at).1) it.at.is ∙ more.1
+          ∙ end)
+
+-- A character that is whole comes out as it is.
+one : (c : ℕ) (rest : List ℕ) → IsScalar c
+    → read_from nothing (encode c ++ rest) ≡ (c ∷ (read_from nothing rest).0, (read_from nothing rest).1)
+one c rest scalar = grind (scalar)
+
+pub all : (codes : List ℕ) → AreScalars codes → read_from nothing (encode_all codes) ≡ (codes, nothing)
+all [] scalars = refl
+all (c ∷ codes) (scalar, scalars) = grind only (one c (encode_all codes) scalar, all codes scalars)
+
+pub utf8-characters-returns-clause-valid : goal.utf8-characters-returns-clause-valid-goal
+utf8-characters-returns-clause-valid it codes (scalars, is) = grind
+    (all codes scalars, is, it.read_from-started.ensures.out,
+      it.read_from-started.ensures.value)
+
+-- However the bytes are cut, the characters are the same.
+pub read-append : (now : Started) (one other : List ℕ)
+    → let first = read_from now one in
+      read_from now (one ++ other) ≡ (first.0 ++ (read_from first.1 other).0, (read_from first.1 other).1)
+read-append now [] other = refl
+read-append now (byte ∷ rest) other =
+    let one = next now byte in
+    let later = read-append one.1 rest other in
+    let first = read_from one.1 rest in
+    λ i. ((ap (λ it. one.0 ++ it.0) later ∙ sym (append_assoc one.0 first.0 (read_from first.1 other).0)) i,
+      ap (λ it. it.1) later i)
+
+-- Whatever the bytes are, the characters are real ones.
+pub scalars-append : (one other : List ℕ) → AreScalars one → AreScalars other → AreScalars (one ++ other)
+scalars-append [] other first later = later
+scalars-append (c ∷ rest) other (scalar, first) later = (scalar, scalars-append rest other first later)
+
+first-scalar : (byte : ℕ) → AreScalars (first_byte byte).0 × Sound (first_byte byte).1
+first-scalar byte = grind
+
+next-scalar : (now : Started) (byte : ℕ) → Sound now → AreScalars (next now byte).0 × Sound (next now byte).1
+next-scalar now byte sound = grind (sound, first-scalar byte)
+
+from-scalars : (now : Started) (bytes : List ℕ) → Sound now → AreScalars (read_from now bytes).0
+    × Sound (read_from now bytes).1
+from-scalars now [] sound = (tt, sound)
+from-scalars now (byte ∷ rest) sound =
+    let (one, after) = next-scalar now byte sound in
+    let (later, end) = from-scalars (next now byte).1 rest after in
+    (scalars-append (next now byte).0 (read_from (next now byte).1 rest).0 one later, end)
+
+pub read-scalars : (bytes : List ℕ) → AreScalars (read bytes)
+read-scalars bytes =
+    let (some, end) = from-scalars nothing bytes grind in
+    scalars-append (read_from nothing bytes).0 (ended (read_from nothing bytes).1) some
+      (grind only (end))

@@ -1,0 +1,145 @@
+//! Blanks at the ends of a text, and lines that aren't for the model.
+
+ghost {
+    from Rattle.ask.specs use
+        blank_size, billing, is_wide, kept, skip, solid_end, trimmed_text, unbilled, without_end
+};
+
+use http::bytes::stands_at;
+use std::vec::Vec;
+
+#[total]
+fn is_wide(c: u8, d: u8, e: u8) -> bool
+    ensures { result ≡ is_wide c d e }
+{
+    if c == 225 {
+        return d == 154 && e == 128;
+    }
+    if c == 226 {
+        if d == 128 {
+            return (128 <= e && e <= 138) || e == 168 || e == 169 || e == 175;
+        }
+        return d == 129 && e == 159;
+    }
+    c == 227 && d == 128 && e == 128
+}
+
+/// The bytes of the blank that begins at a place, by Unicode's White_Space.
+#[total]
+fn blank_size(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ blank_size (drop at text.now) }
+    ensures fits { at + result ≤ length text.now }
+{
+    let left = text.len() - at;
+    if left == 0 {
+        return 0;
+    }
+    let c = text[at];
+    if c == b' ' || (8 < c && c < 14) {
+        return 1;
+    }
+    if c == 194 {
+        if left < 2 {
+            return 0;
+        }
+        return if text[at + 1] == 133 || text[at + 1] == 160 { 2 } else { 0 };
+    }
+    if left < 3 {
+        return 0;
+    }
+    if is_wide(c, text[at + 1], text[at + 2]) { 3 } else { 0 }
+}
+
+/// Where the blanks in front end.
+#[total]
+pub fn begin_of(text: &[u8]) -> usize
+    ensures { drop result text.now ≡ skip 0 text.now }
+    ensures range { result ≤ length text.now }
+{
+    let mut at = 0;
+    while at < text.len() {
+        let size = blank_size(text, at);
+        if size == 0 {
+            return at;
+        }
+        at += size;
+    }
+    at
+}
+
+/// Where the blanks at the end begin.
+#[total]
+pub fn end_of(text: &[u8]) -> usize
+    ensures { result ≡ solid_end 0 0 0 text.now }
+    ensures range { result ≤ length text.now }
+{
+    let mut at = 0;
+    let mut last = 0;
+    while at < text.len() {
+        let size = blank_size(text, at);
+        if size == 0 {
+            at += 1;
+            last = at;
+        } else {
+            at += size;
+        }
+    }
+    last
+}
+
+/// A text without the blanks at both ends. `str::trim` is the same.
+#[total]
+pub fn trimmed_text(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ trimmed_text text.now }
+{
+    let begin = begin_of(text);
+    let rest = &text[begin..text.len()];
+    let mut out = Vec::new();
+    out.extend_from_copies(&rest[0..end_of(rest)]);
+    out
+}
+
+/// If a line has the name of the header with the bill for a request. It changes with each request, and would be in the
+/// way of a prompt that is kept.
+#[total]
+fn is_bill(line: &[u8]) -> bool
+    ensures { kept line.now ≡ cond result [] line.now }
+{
+    stands_at(line, begin_of(line), b"x-anthropic-billing-header")
+}
+
+/// Where the line ends that begins at a place, with its line end.
+#[total]
+fn line_end(text: &[u8], at: usize) -> usize
+    requires { at < length text.now }
+    ensures { unbilled (drop at text.now) ≡ kept (drop at (take result text.now)) ++ unbilled (drop result text.now) }
+    ensures range { at < result × result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() {
+        end += 1;
+        if text[end - 1] == b'\n' {
+            return end;
+        }
+    }
+    end
+}
+
+/// The original is `strip_claude_billing_header`.
+#[total]
+pub fn unbilled(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ unbilled text.now }
+{
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let end = line_end(text, at);
+        let line = &text[at..end];
+        if !is_bill(line) {
+            out.extend_from_copies(line);
+        }
+        at = end;
+    }
+    out
+}

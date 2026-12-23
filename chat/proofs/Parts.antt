@@ -1,0 +1,87 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Parts {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.chat.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.chat.specs.Parts use add, add_all, add_some, is_empty, plain
+from Rattle.tokens.types use prompt-Part as Part
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+add_some-end : (init : List Part) (last part : Part)
+    → add_some (init ++ [ last ]) part
+      ≡ init ++ cond (last.special || part.special) (last ∷ [ part ]) [ plain (last.text ++ part.text) ]
+add_some-end [] last part = refl
+add_some-end (one ∷ []) last part = refl
+add_some-end (one ∷ next ∷ later) last part = ap (λ list. one ∷ list) (add_some-end (next ∷ later) last part)
+
+pub add_all-append : (parts one other : List Part) → add_all parts (one ++ other) ≡ add_all (add_all parts one) other
+add_all-append parts [] other = refl
+add_all-append parts (part ∷ later) other = add_all-append (add parts part) later other
+
+-- A list is its start and its last item.
+pub with-last : (list : List Part) (last : Part) → get_elem? list (length list - 1) ≡ Some last
+    → take (length list - 1) list ++ [ last ] ≡ list
+with-last [] last is = grind (is)
+with-last (one ∷ []) last is = grind (is)
+with-last (one ∷ next ∷ later) last is =
+    let there : get_elem? (next ∷ later) (length (next ∷ later) - 1) ≡ Some last = grind (is) in
+    grind (with-last (next ∷ later) last there)
+
+-- What is there after adding to a list whose last part was taken out.
+added : (old start : List Part) (last part : Part) → get_elem? old (length old - 1) ≡ Some last
+    → start ≡ take (length old - 1) old → is_empty part.text ≡ false
+    → add old part ≡ start ++ cond (last.special || part.special) (last ∷ [ part ]) [ plain (last.text ++ part.text) ]
+added old start last part is start_is some =
+    grind only (some, with-last old last is, add_some-end start last part, start_is)
+
+add_some-plain : (parts : List Part) (one other : List ℕ)
+    → add_some (add_some parts (plain one)) (plain other) ≡ add_some parts (plain (one ++ other))
+add_some-plain [] one other = refl
+add_some-plain (last ∷ []) one other = joined last.special last.text
+  where
+    joined : (is_special : Bool) (text : List ℕ)
+        → add_some (add_some [ record { special = is_special; text = text; } ] (plain one)) (plain other)
+          ≡ add_some [ record { special = is_special; text = text; } ] (plain (one ++ other))
+    joined true text = refl
+    joined false text = ap (λ list. [ plain list ]) (append_assoc text one other)
+add_some-plain (first ∷ next ∷ later) one other = grind (add_some-plain (next ∷ later) one other)
+
+-- Two texts one after the other are one text.
+pub add-plain : (parts : List Part) (one other : List ℕ)
+    → add (add parts (plain one)) (plain other) ≡ add parts (plain (one ++ other))
+add-plain parts [] other = refl
+add-plain parts (c ∷ one) [] = ap (λ text. add parts (plain (c ∷ text))) (sym (append-nil one))
+add-plain parts (c ∷ one) (d ∷ other) = add_some-plain parts (c ∷ one) (d ∷ other)
+
+pub parts-push-returns : goal.parts-push-returns-goal
+parts-push-returns it =
+    let not_empty : is_empty it.args.text.now ≡ false = grind (it.if-len-eq0.is, it.len.ensures.value) in
+    let whole = added it.args.parts.old it.borrow-pop.new it.in-Some.field-0
+        (record { special = it.args.is_special; text = it.args.text.now; }) (sym it.pop.ensures.last ∙ it.in-Some.is)
+        it.pop.ensures.rest not_empty in
+    grind only (whole, it.if-special.is, it.if-is_special.is, it.push-2.ensures.value,
+        it.extend_from_copies.ensures.value)
+
+pub parts-push-returns-then-is_special : goal.parts-push-returns-then-is_special-goal
+parts-push-returns-then-is_special it =
+    let special = it.args.is_special in
+    let last = it.in-Some.field-0 in
+    let not_empty : is_empty it.args.text.now ≡ false = grind (it.if-len-eq0.is, it.len.ensures.value) in
+    let whole = added it.args.parts.old it.borrow-pop.new last
+        (record { special = special; text = it.args.text.now; }) (sym it.pop.ensures.last ∙ it.in-Some.is)
+        it.pop.ensures.rest not_empty in
+    let either : last.special || special ≡ true =
+        elim it.after-if-special-2.branch [ | inl one ↦ grind only (one.if-special.is) | inr two ↦ grind only
+            (two.if-is_special.is) ] in
+    grind only (whole, either, it.push-then-is_special.ensures.value, it.push-then-is_special-2.ensures.value,
+      it.copy-then-is_special.ensures.value, append_assoc it.borrow-pop.new [ last ]
+        [ record { special = special; text = it.args.text.now; } ])
+
+pub two-told : (parts one other more : List Part)
+    → add_all (add_all (add_all parts one) other) more ≡ add_all parts (one ++ (other ++ more))
+two-told parts one other more =
+    sym (add_all-append (add_all parts one) other more) ∙ sym (add_all-append parts one (other ++ more))

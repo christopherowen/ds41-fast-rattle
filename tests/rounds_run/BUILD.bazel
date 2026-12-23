@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about the exchanges between ranks for tests/rounds_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "rounds_run",
+    deps = [
+        "//rounds",
+        "@rattle//library/std",
+    ],
+)

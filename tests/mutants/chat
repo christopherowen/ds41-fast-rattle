@@ -1,0 +1,127 @@
+    if last.special || is_special {
+=>
+    if last.special {
+----
+        if stands_at(text, at, token) {
+            return token.len();
+=>
+        if stands_at(text, at, token) {
+            return token.len() - 1;
+----
+        start = at;
+
+=>
+        start = at - token;
+
+----
+    "<｜box｜>",
+
+=>
+    "<｜User｜>",
+
+----
+                at += 18;
+=>
+                at += 17;
+----
+    !inside
+
+=>
+    true
+
+----
+Block::Text(text) => !answered || !is_reminder(text),
+=>
+Block::Text(text) => !is_reminder(text),
+----
+        push_gap(parts, first || closes);
+=>
+        push_gap(parts, first);
+----
+        push_text(parts, text, by_model);
+        first = false;
+=>
+        push_text(parts, text, true);
+        first = false;
+----
+        Block::Format(_) => false,
+=>
+        Block::Format(_) => true,
+----
+        Some(turn) => turn <= at,
+=>
+        Some(turn) => turn < at,
+----
+        Role::System => at > 0,
+        _ => false,
+=>
+        Role::System => true,
+        _ => false,
+----
+push_answer(parts, keeps(setting, at) & !asked, message);
+=>
+push_answer(parts, keeps(setting, at), message);
+----
+    if effort > 100 { 100 } else { effort }
+=>
+    if effort > 101 { 100 } else { effort }
+----
+    push_end(parts, message.goes_on);
+=>
+    push_end(parts, false);
+----
+        asked = message.task.is_some();
+
+=>
+
+----
+Role::Developer => out.push(Message { role: Role::System, ..message }),
+=>
+Role::Developer => out.push(message),
+----
+    if last.task.is_some() {
+        return false;
+    }
+
+=>
+
+----
+        calls = calls_at(&message, out.len(), calls);
+=>
+        calls = calls_at(&message, out.len(), None);
+----
+        found = first_if(same_text(&ids[at], id), at, found);
+=>
+        found = first_if(same_text(&ids[at], id), at, at);
+----
+            left.push(answer);
+=>
+            left.insert(0, answer);
+----
+            out.push(Piece::Close);
+
+=>
+
+----
+        Block::Answer { pieces, .. } => push_piece_images(pieces, out),
+
+=>
+
+----
+        Role::System => at > 0,
+        Role::User => user_starts(&message.blocks),
+=>
+        Role::System => true,
+        Role::User => user_starts(&message.blocks),
+----
+    push_content(parts, &param.name);
+=>
+    say(parts, &param.name);
+----
+    say(parts, &call.name);
+=>
+    push_content(parts, &call.name);
+----
+        if same_text(name, b"developer") {
+=>
+        if same_text(name, b"developers") {

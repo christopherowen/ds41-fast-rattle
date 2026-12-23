@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads and writes JSON for tests/json_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "json_run",
+    deps = [
+        "//json",
+        "//tests/frames",
+        "@rattle//library/std",
+    ],
+)

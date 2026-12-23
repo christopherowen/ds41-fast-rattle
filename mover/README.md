@@ -71,7 +71,7 @@ of a phase needs none.
   are `pub`. The file ends in a `ds41_common::programs!` list, and `Kernels` in `kernels.rs` gets a field for the crate.
 - A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`. With `DisjointSlice<T>` it compiles and its PTX is right,
   but nobody can launch it. Nothing with `domain = 3` can be launched, and neither can a kernel that a macro makes
-  inside of a `cuda_module`: the macro has to make the whole module, as in `kernels/pending/src/mixes.rs`.
+  inside of a `cuda_module`: the macro has to make the whole module, as in `kernels/ring/src/wait.rs`.
   `python3 tests/trace/launchable.py` finds all three.
 - A launch that `overlaps` in the trace needs `#[programmatic_dependent_launch]` at the kernel. Eleven kernels are
   launched with and without it, and have to be two, made by one macro. `tests/trace/default_variants.txt` says how each
@@ -125,8 +125,8 @@ To port a phase:
 5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
    reason.
 
-`layers/mixes.rs` is the example: its functions, `kernels/pending/src/mixes.rs` with the kernels that aren't ported,
-and `tests/trace/same/mixes.py`. They cover all that mixes the streams
+`layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
+`tests/trace/same/mixes.py`. They cover all that mixes the streams
 in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`, which run in graphs.
 
 A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. What kernels

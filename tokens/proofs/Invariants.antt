@@ -1,0 +1,307 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+pub mod Lowest
+use Rattle.tokens.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.crate.declarations use slice-RefSlice-Value
+from Rattle.tokens.crate.invariants.Lowest use lowest
+from Rattle.tokens.specs.Alphabet use bytes_of
+from Rattle.tokens.specs.BuiltIn use bytes_listed
+from Rattle.tokens.specs.Decode use all_tokens as joined_steps, marked, said_from
+from Rattle.tokens.specs.Kinds use kind, line_end, runs, space
+from Rattle.tokens.specs.Merge use encoded, joined, rank
+from Rattle.tokens.specs.Prompt use many, placed, prompt_tokens, with_images
+from Rattle.tokens.specs.Split use run, split, upto_last
+from Rattle.tokens.specs.Table use found
+from Rattle.tokens.specs.Tree use Sound as SoundTree, leaves, size
+from Rattle.tokens.specs.Utf8 use Sound, nothing, read_from
+from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree, vocabulary-Listed as Listed
+from Rattle.tokens.specs.Vocabulary use
+    Holds, find, hash, named, put, same, starts_of, with_merges, with_specials, with_starts,
+    with_texts
+from Rattle.tokens.specs.Words use all_tokens, token_of
+from RattleGenerated.Prelude use Some
+from RattleOwnership.References use MutValue, RefValue
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub kinds-kind_of {𝓁} : given.kinds-kind_of-given {𝓁, _}
+kinds-kind_of = record {
+  loop-high = λ now.
+      (now.low < now.high) × (now.high ≤ length runs)
+      × ((it : ℕ) → get_elem? runs now.low ≡ Some it → it / 512 ≤ now.c)
+      × ((it : ℕ) → get_elem? runs now.high ≡ Some it → now.c < it / 512);
+  loop-high-measure = λ now. now.high - now.low;
+}
+
+abbrev pub split-run {𝓁} : given.split-run-given {𝓁, _}
+split-run = record {
+  loop-count = λ now.
+      (now.count ≤ length now.kinds.now)
+      × (now.count + run now.flag (drop now.count now.kinds.now) ≡ run now.flag now.kinds.now);
+  loop-count-measure = λ now. length now.kinds - now.count;
+}
+
+abbrev pub split-spaces {𝓁} : given.split-spaces-given {𝓁, _}
+split-spaces = record {
+  loop-more = λ now.
+      (now.more ≤ length now.rest.now)
+      × (now.more + run space (drop now.more now.rest.now) ≡ run space now.rest.now)
+      × (now.lines ≡ upto_last line_end (now.kind ∷ take now.more now.rest.now));
+  loop-more-measure = λ now. length now.rest - now.more;
+}
+
+abbrev pub merge-impl-Merges-new {𝓁} : given.merge-impl-Merges-new-given {𝓁, _}
+merge-impl-Merges-new = record {
+  loop-table = λ now.
+      (0 < length now.table)
+      × ((at : ℕ) (some : List Entry) → get_elem? now.table at ≡ Some some → some ≡ []);
+  loop-table-measure = λ now. now.size - length now.table;
+}
+
+abbrev pub merge-impl-Merges-rank {𝓁} : given.merge-impl-Merges-rank-given {𝓁, _}
+merge-impl-Merges-rank = record {
+  loop-index = λ now.
+      found (drop now.index now.some.now) now.left now.right (length now.self.now)
+        ≡ rank now.self.now now.left now.right;
+  loop-index-measure = λ now. length now.some - now.index;
+}
+
+abbrev pub merge-impl-Merges-next {𝓁} : given.merge-impl-Merges-next-given {𝓁, _}
+merge-impl-Merges-next = record {
+  loop-right = λ now.
+      (now.right ≤ length now.tokens.now)
+      × (now.best ≡ lowest now.self.now (drop (now.right - 1) now.tokens.now))
+      × (now.best < length now.self.now
+        → (now.right ≤ now.at + 1) × (now.at + 2 ≤ length now.tokens.now)
+          × ((merge : Merge) → get_elem? now.self.now now.best ≡ Some merge
+            → take (now.right - 1) now.tokens.now ++ joined merge (drop (now.right - 1) now.tokens.now)
+              ≡ take now.at now.tokens.now ++ merge.result ∷ drop (now.at + 2) now.tokens.now));
+  loop-right-measure = λ now. now.right;
+}
+
+abbrev pub merge-impl-Merges-join_few {𝓁} : given.merge-impl-Merges-join_few-given {𝓁, _}
+merge-impl-Merges-join_few = record {
+  loop-self = λ now. encoded now.self.now now.tokens.old ≡ encoded now.self.now now.args.tokens.old;
+  loop-self-measure = λ now. length now.tokens;
+}
+
+-- ## Trees. Each recursive call has a smaller one.
+
+abbrev pub tree-Tree-impl-Drop-drop-size : Tree → ℕ
+tree-Tree-impl-Drop-drop-size = size
+
+abbrev pub tree-planted-size : RefValue (List Merge) → slice-RefSlice-Value ℕ → ℕ
+tree-planted-size merges tokens = length tokens.now
+
+abbrev pub tree-set_last-size : RefValue (List Merge) → MutValue Tree → ℕ → ℕ
+tree-set_last-size merges tree token = size tree.old
+
+abbrev pub tree-remove_first-size : RefValue (List Merge) → MutValue Tree → ℕ
+tree-remove_first-size merges tree = size tree.old
+
+abbrev pub tree-join_best-size : RefValue (List Merge) → MutValue Tree → ℕ
+tree-join_best-size merges tree = size tree.old
+
+abbrev pub tree-gather-size : RefValue Tree → MutValue (List ℕ) → ℕ
+tree-gather-size tree tokens = size tree.now
+
+abbrev pub tree-join_many {𝓁} : given.tree-join_many-given {𝓁, _}
+tree-join_many = record {
+  loop-merges = λ now.
+      SoundTree now.merges.now now.tree
+      × (encoded now.merges.now (leaves now.tree) ≡ encoded now.merges.now now.args.tokens.old);
+  loop-merges-measure = λ now. length (leaves now.tree);
+}
+
+abbrev pub utf8-read_from {𝓁} : given.utf8-read_from-given {𝓁, _}
+utf8-read_from = record {
+  loop-at = λ now.
+      let rest = read_from now.started (drop now.at now.bytes.now) in
+      let whole = read_from now.args.started now.bytes.now in
+      (now.at ≤ length now.bytes.now) × Sound now.started
+      × (now.out.old ++ rest.0 ≡ now.args.out.old ++ whole.0) × (rest.1 ≡ whole.1);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub alphabet-bytes_of {𝓁} : given.alphabet-bytes_of-given {𝓁, _}
+alphabet-bytes_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.spelled.now) × (now.bytes
+          ++ bytes_of (drop now.at now.spelled.now) ≡ bytes_of now.spelled.now);
+  loop-at-measure = λ now. length now.spelled - now.at;
+}
+
+-- ## The vocabulary
+
+abbrev pub vocabulary-same {𝓁} : given.vocabulary-same-given {𝓁, _}
+vocabulary-same = record {
+  loop-at = λ now.
+      (now.at ≤ length now.one.now) × (length now.one.now ≡ length now.other.now)
+      × (same (drop now.at now.one.now) (drop now.at now.other.now) ≡ same now.one.now now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+abbrev pub vocabulary-place_of {𝓁} : given.vocabulary-place_of-given {𝓁, _}
+vocabulary-place_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.text.now) × (now.hash < 4294967296)
+      × (hash now.hash (drop now.at now.text.now) ≡ hash 0 now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub vocabulary-impl-Texts-new {𝓁} : given.vocabulary-impl-Texts-new-given {𝓁, _}
+vocabulary-impl-Texts-new = record {
+  loop-table = λ now.
+      (0 < length now.table)
+      × ((at : ℕ) (some : List Listed) → get_elem? now.table at ≡ Some some → some ≡ []);
+  loop-table-measure = λ now. now.size - length now.table;
+}
+
+abbrev pub vocabulary-impl-Texts-find {𝓁} : given.vocabulary-impl-Texts-find-given {𝓁, _}
+vocabulary-impl-Texts-find = record {
+  loop-at = λ now.
+      (list : List Listed) → Holds now.self.now list
+          → find (drop now.at now.some.now) now.text.now ≡ find list now.text.now;
+  loop-at-measure = λ now. length now.some - now.at;
+}
+
+abbrev pub vocabulary-put {𝓁} : given.vocabulary-put-given {𝓁, _}
+vocabulary-put = record {
+  loop-names = λ now. put now.names.old now.id now.name ≡ put now.args.names.old now.id now.name;
+  loop-names-measure = λ now. now.id + 1 - length now.names;
+}
+
+abbrev pub vocabulary-names_of {𝓁} : given.vocabulary-names_of-given {𝓁, _}
+vocabulary-names_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.specials.now)
+      × (with_specials now.names (drop now.at now.specials.now) ≡ with_specials [] now.specials.now);
+  loop-at-measure = λ now. length now.specials - now.at;
+  loop-next = λ now.
+      (now.next ≤ length now.texts.now) × Holds now.list (take now.next now.texts.now)
+      × (with_texts now.names (drop now.next now.texts.now) ≡ named now.specials.now now.texts.now);
+  loop-next-measure = λ now. length now.texts - now.next;
+}
+
+abbrev pub vocabulary-starts_of {𝓁} : given.vocabulary-starts_of-given {𝓁, _}
+vocabulary-starts_of = record {
+  loop-starts = λ now.
+      (length now.starts ≤ 256)
+      × ((texts : List Listed) → Holds now.list.now texts
+          → with_starts now.names.now texts (256 - length now.starts) now.starts ≡ starts_of now.names.now texts);
+  loop-starts-measure = λ now. 256 - length now.starts;
+}
+
+abbrev pub vocabulary-merges_of {𝓁} : given.vocabulary-merges_of-given {𝓁, _}
+vocabulary-merges_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.pairs.now) × (length now.merges ≡ now.at)
+      × ((texts : List Listed) → Holds now.list.now texts
+          → with_merges now.names.now texts now.merges (drop now.at now.pairs.now)
+            ≡ with_merges now.names.now texts [] now.pairs.now);
+  loop-at-measure = λ now. length now.pairs - now.at;
+}
+
+-- ## Texts
+
+abbrev pub words-kinds_of {𝓁} : given.words-kinds_of-given {𝓁, _}
+words-kinds_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.codes.now) × (now.kinds ++ map kind (drop now.at now.codes.now) ≡ map kind now.codes.now);
+  loop-at-measure = λ now. length now.codes - now.at;
+}
+
+abbrev pub words-impl-Vocabulary-push_word {𝓁} : given.words-impl-Vocabulary-push_word-given {𝓁, _}
+words-impl-Vocabulary-push_word = record {
+  loop-at = λ now.
+      (now.at ≤ length now.word.now) × (now.spelled ++ encode_all (drop now.at now.word.now) ≡ encode_all now.word.now);
+  loop-at-measure = λ now. length now.word - now.at;
+  loop-next = λ now.
+      let token = token_of now.self.now.starts in
+      (now.next ≤ length now.bytes.now) × (now.some
+          ++ map token (drop now.next now.bytes.now) ≡ map token now.bytes.now);
+  loop-next-measure = λ now. length now.bytes - now.next;
+}
+
+abbrev pub words-impl-Vocabulary-push_text {𝓁} : given.words-impl-Vocabulary-push_text-given {𝓁, _}
+words-impl-Vocabulary-push_text = record {
+  loop-at = λ now.
+      (now.at ≤ length now.codes)
+      × (now.tokens.old ++ all_tokens now.self.now (split (drop now.at now.codes))
+          ≡ now.args.tokens.old ++ all_tokens now.self.now (split now.codes));
+  loop-at-measure = λ now. length now.codes - now.at;
+}
+
+-- ## The text of tokens
+
+abbrev pub decode-push_letters {𝓁} : given.decode-push_letters-given {𝓁, _}
+decode-push_letters = record {
+  loop-at = λ now.
+      (now.at ≤ length now.codes.now)
+      × (now.out.old ++ marked now.control (drop now.at now.codes.now) ≡ now.args.out.old
+          ++ marked now.control now.codes.now);
+  loop-at-measure = λ now. length now.codes - now.at;
+}
+
+abbrev pub decode-impl-Decoder-push {𝓁} : given.decode-impl-Decoder-push-given {𝓁, _}
+decode-impl-Decoder-push = record {
+  loop-at = λ now.
+      let rest = said_from now.vocabulary.now now.self.old.started (drop now.at now.tokens.now) in
+      let whole = said_from now.vocabulary.now now.args.self.old.started now.tokens.now in
+      (now.at ≤ length now.tokens.now)
+      × (now.out.old ++ rest.0 ≡ now.args.out.old ++ whole.0) × (rest.1 ≡ whole.1);
+  loop-at-measure = λ now. length now.tokens - now.at;
+}
+
+abbrev pub decode-decode {𝓁} : given.decode-decode-given {𝓁, _}
+decode-decode = record {
+  loop-at = λ now.
+      let rest = said_from now.vocabulary.now now.decoder.started (joined_steps (drop now.at now.steps.now)) in
+      let whole = said_from now.vocabulary.now nothing (joined_steps now.steps.now) in
+      (now.at ≤ length now.steps.now) × (now.out ++ rest.0 ≡ whole.0) × (rest.1 ≡ whole.1);
+  loop-at-measure = λ now. length now.steps - now.at;
+}
+
+-- ## Prompts
+
+abbrev pub prompt-find {𝓁} : given.prompt-find-given {𝓁, _}
+prompt-find = record {
+  loop-at = λ now. find (drop now.at now.list.now) now.text.now ≡ find now.list.now now.text.now;
+  loop-at-measure = λ now. length now.list - now.at;
+}
+
+abbrev pub prompt-impl-Vocabulary-encode {𝓁} : given.prompt-impl-Vocabulary-encode-given {𝓁, _}
+prompt-impl-Vocabulary-encode = record {
+  loop-at = λ now.
+      (now.at ≤ length now.parts.now)
+      × (now.tokens ++ prompt_tokens now.self.now (drop now.at now.parts.now)
+          ≡ prompt_tokens now.self.now now.parts.now);
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub prompt-impl-Vocabulary-encode_with_images {𝓁} : given.prompt-impl-Vocabulary-encode_with_images-given {𝓁, _}
+prompt-impl-Vocabulary-encode_with_images = record {
+  loop-at = λ now.
+      (now.at ≤ length now.parts.now) × (length now.starts ≤ length now.sizes.now)
+      × (placed now.self.now (record { tokens = now.tokens; starts = now.starts; }) (drop now.at now.parts.now)
+            (drop (length now.starts) now.sizes.now)
+          ≡ with_images now.self.now now.parts.now now.sizes.now);
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub prompt-push_image {𝓁} : given.prompt-push_image-given {𝓁, _}
+prompt-push_image = record {
+  loop-left = λ now. now.tokens.old ++ many now.left ≡ now.args.tokens.old ++ many now.size;
+  loop-left-measure = λ now. now.left;
+}
+
+-- ## The vocabulary of a server without one
+
+abbrev pub built_in-bytes_listed {𝓁} : given.built_in-bytes_listed-given {𝓁, _}
+built_in-bytes_listed = record {
+  loop-list = λ now. (length now.list ≤ 256) × (now.list ≡ bytes_listed (length now.list));
+  loop-list-measure = λ now. 256 - length now.list;
+}

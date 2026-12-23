@@ -162,6 +162,18 @@ impl Span<Quad> {
     }
 }
 
+impl Span<f32> {
+    /// Reads one past the first-level cache, as `__ldcg` does. Only the kernels of `kernels/streams` need it.
+    #[inline(always)]
+    pub fn past(self, i: usize) -> f32 {
+        assert!(i < self.len);
+        let it: f32;
+        // SAFETY: as above.
+        unsafe { ptx_asm!("ld.global.cg.f32 %0, [%1];", out("=f") it, in("l") self.at.add(i), clobber("memory")) }
+        it
+    }
+}
+
 /// A buffer to write, as elements of `T`. That no two threads write the same one is what `tests/ptx` checks.
 #[derive(Clone, Copy)]
 pub struct Sink<T> {

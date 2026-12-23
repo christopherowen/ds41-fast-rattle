@@ -1,0 +1,379 @@
+//! Putting messages in order for the prompt.
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost {
+    from Rattle.chat.specs.Order use
+        answer_place, answers_in_order, block_images, by_place, call_place, calls_tools, fill, fits_answer, fits_user,
+        ids_at, in_call_order, in_order, is_user, merged, normal, order_of_images, others, piece_images, pieces_of,
+        pieces_of_block, times, to_last, user_with, weigh, with_message, with_place
+};
+ghost { from Rattle.chat.types use message-Block as Content };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Bool use cond };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+
+use crate::message::{Block, Message, Piece, Role};
+use crate::prompt::same_text;
+use std::vec::Vec;
+
+/// `normalize_messages`: a tool's answer and a message of the user right after one of the user belong to that, and the
+/// answers in a message come in the order of the calls before it. A message of a developer is one of the system.
+/// `images` says that each image is there as often as before.
+#[total]
+pub fn normalize(messages: Vec<Message>) -> Vec<Message>
+    ensures { result ≡ normal messages }
+    ensures images {
+        (image : ℕ) → times image (order_of_images result) ≡ times image (order_of_images messages)
+    }
+{
+    in_order(merged(messages))
+}
+
+/// `image_order`: the numbers of the images in the order in which the prompt has them.
+#[total]
+pub fn image_order(messages: &[Message]) -> Vec<usize>
+    ensures { result ≡ order_of_images messages.now }
+{
+    let mut out = Vec::new();
+    for message in messages {
+        for block in &message.blocks {
+            push_images(block, &mut out);
+        }
+    }
+    out
+}
+
+#[total]
+fn push_images(block: &Block, out: &mut Vec<usize>)
+    ensures { out.new ≡ out.old ++ block_images block.now }
+{
+    match block {
+        Block::Image(image) => out.push(*image),
+        Block::Answer { pieces, .. } => push_piece_images(pieces, out),
+        _ => {}
+    }
+}
+
+#[total]
+fn push_piece_images(pieces: &[Piece], out: &mut Vec<usize>)
+    ensures { out.new ≡ out.old ++ piece_images pieces.now }
+{
+    for piece in pieces {
+        if let Piece::Image(image) = piece {
+            out.push(*image);
+        }
+    }
+}
+
+#[total]
+fn merged(messages: Vec<Message>) -> Vec<Message>
+    ensures { result ≡ merged [] messages }
+{
+    let mut out = Vec::new();
+    for message in messages {
+        take_in(&mut out, message);
+    }
+    out
+}
+
+#[total]
+fn take_in(out: &mut Vec<Message>, message: Message)
+    ensures { out.new ≡ with_message out.old message }
+{
+    match message.role {
+        Role::Developer => out.push(Message { role: Role::System, ..message }),
+        Role::Tool => {
+            let answer = Block::Answer { id: message.answers, pieces: pieces_of(message.blocks) };
+            take_answer(out, answer);
+        }
+        Role::User => take_user(out, message),
+        _ => out.push(message),
+    }
+}
+
+#[total]
+fn is_user(role: &Role) -> bool
+    ensures { result ≡ is_user role.now }
+{
+    matches!(role, Role::User)
+}
+
+#[total]
+fn take_answer(out: &mut Vec<Message>, answer: Block)
+    ensures { out.new ≡ to_last fits_answer [ answer ] (user_with answer) out.old }
+{
+    let Some(mut last) = out.pop() else {
+        out.push(user_with(answer));
+        return;
+    };
+    if !is_user(&last.role) {
+        out.push(last);
+        out.push(user_with(answer));
+        return;
+    }
+    last.blocks.push(answer);
+    out.push(last);
+}
+
+#[total]
+fn user_with(answer: Block) -> Message
+    ensures { result ≡ user_with answer }
+{
+    let mut blocks = Vec::new();
+    blocks.push(answer);
+    Message {
+        role: Role::User,
+        blocks,
+        reasoning: Vec::new(),
+        calls: Vec::new(),
+        ids: Vec::new(),
+        answers: Vec::new(),
+        has_tools: false,
+        task: None,
+        goes_on: false,
+    }
+}
+
+#[total]
+fn take_user(out: &mut Vec<Message>, message: Message)
+    ensures { out.new ≡ to_last fits_user message.blocks message out.old }
+{
+    let Some(mut last) = out.pop() else {
+        out.push(message);
+        return;
+    };
+    if !fits_user(&last) {
+        out.push(last);
+        out.push(message);
+        return;
+    }
+    push_all(&mut last.blocks, message.blocks);
+    out.push(last);
+}
+
+/// A message with a task takes no more.
+#[total]
+fn fits_user(last: &Message) -> bool
+    ensures { result ≡ fits_user last.now }
+{
+    if last.task.is_some() {
+        return false;
+    }
+    is_user(&last.role)
+}
+
+#[total]
+fn push_all(out: &mut Vec<Block>, blocks: Vec<Block>)
+    ensures { out.new ≡ out.old ++ blocks }
+{
+    for block in blocks {
+        out.push(block);
+    }
+}
+
+/// The blocks of a tool's message as pieces of its answer.
+#[total]
+fn pieces_of(blocks: Vec<Block>) -> Vec<Piece>
+    ensures { result ≡ pieces_of blocks }
+{
+    let mut out = Vec::new();
+    for block in blocks {
+        push_pieces(block, &mut out);
+    }
+    out
+}
+
+#[total]
+fn push_pieces(block: Block, out: &mut Vec<Piece>)
+    ensures { out.new ≡ out.old ++ pieces_of_block block }
+{
+    match block {
+        Block::Text(text) => out.push(Piece::Text(text)),
+        Block::Image(image) => out.push(Piece::Image(image)),
+        Block::Other(kind) => out.push(Piece::Other(kind)),
+        Block::Answer { pieces, .. } => {
+            out.push(Piece::Open);
+            for piece in pieces {
+                out.push(piece);
+            }
+            out.push(Piece::Close);
+        }
+        Block::Tools { .. } => out.push(Piece::Misplaced),
+        Block::Format(_) => out.push(Piece::Misplaced),
+    }
+}
+
+/// Puts the answers in each message of the user in the order of the calls before it.
+#[total]
+fn in_order(messages: Vec<Message>) -> Vec<Message>
+    ensures { result ≡ in_order [] messages }
+{
+    let mut out = Vec::new();
+    // Where the last message with calls is.
+    let mut calls = None;
+    for message in messages {
+        let message = answers_in_order(ids_at(&out, calls), message);
+        calls = calls_at(&message, out.len(), calls);
+        out.push(message);
+    }
+    out
+}
+
+#[total]
+fn calls_at(message: &Message, at: usize, before: Option<usize>) -> Option<usize>
+    ensures { result ≡ cond (calls_tools message.now) (Some at) before }
+{
+    if calls_tools(message) { Some(at) } else { before }
+}
+
+#[total]
+fn calls_tools(message: &Message) -> bool
+    ensures { result ≡ calls_tools message.now }
+{
+    if message.calls.len() == 0 {
+        return false;
+    }
+    matches!(message.role, Role::Assistant)
+}
+
+#[total]
+fn ids_at(messages: &[Message], at: Option<usize>) -> &[Vec<u8>]
+    ensures { result.now ≡ ids_at messages.now at }
+{
+    let Some(at) = at else {
+        return &[];
+    };
+    if at >= messages.len() {
+        return &[];
+    }
+    &messages[at].ids
+}
+
+#[total]
+fn answers_in_order(ids: &[Vec<u8>], message: Message) -> Message
+    ensures { result ≡ answers_in_order ids.now message }
+{
+    if !is_user(&message.role) {
+        return message;
+    }
+    let mut message = message;
+    let blocks = std::mem::replace(&mut message.blocks, Vec::new());
+    message.blocks = in_call_order(ids, blocks);
+    message
+}
+
+/// An answer, and the place of its call.
+#[derive(Drop)]
+struct Keyed {
+    place: usize,
+    block: Block,
+}
+
+/// The answers come in the order of their calls, and stand where answers stood. Two answers to one call keep their
+/// order. An answer to no call counts as one to the first.
+#[total]
+fn in_call_order(ids: &[Vec<u8>], blocks: Vec<Block>) -> Vec<Block>
+    ensures { result ≡ in_call_order ids.now blocks }
+    ensures same { (weight : Content → ℕ) → weigh weight result ≡ weigh weight blocks }
+{
+    let mut kept = Vec::new();
+    let mut answers = Vec::new();
+    for block in blocks {
+        match answer_place(ids, &block) {
+            Some(place) => {
+                answers.push(Keyed { place, block });
+                kept.push(None);
+            }
+            None => kept.push(Some(block)),
+        }
+    }
+    fill(kept, by_place(answers, ids.len()))
+}
+
+/// The place of the call that a block answers, if it is an answer.
+#[total]
+fn answer_place(ids: &[Vec<u8>], block: &Block) -> Option<usize>
+    ensures { result ≡ answer_place ids.now block.now }
+{
+    match block {
+        Block::Answer { id, .. } => Some(call_place(ids, id)),
+        _ => None,
+    }
+}
+
+/// The last call with this ID.
+#[total]
+fn call_place(ids: &[Vec<u8>], id: &[u8]) -> usize
+    ensures { result ≡ call_place ids.now id.now }
+{
+    if id.len() == 0 {
+        return 0;
+    }
+    let mut found = 0;
+    let mut at = 0;
+    while at < ids.len() {
+        found = first_if(same_text(&ids[at], id), at, found);
+        at += 1;
+    }
+    found
+}
+
+#[total]
+fn first_if(is: bool, one: usize, other: usize) -> usize
+    ensures { result ≡ cond is one other }
+{
+    if is { one } else { other }
+}
+
+#[total]
+fn by_place(answers: Vec<Keyed>, count: usize) -> Vec<Block>
+    ensures { result ≡ by_place 0 count answers }
+{
+    let mut out = Vec::new();
+    let mut left = answers;
+    let mut place = 0;
+    while place < count {
+        left = take_place(left, place, &mut out);
+        place += 1;
+    }
+    for answer in left {
+        out.push(answer.block);
+    }
+    out
+}
+
+/// Gives the answers with a place to `out`, and leaves the others.
+#[total]
+fn take_place(answers: Vec<Keyed>, place: usize, out: &mut Vec<Block>) -> Vec<Keyed>
+    ensures { result ≡ others place answers }
+    ensures taken { out.new ≡ out.old ++ with_place place answers }
+{
+    let mut left = Vec::new();
+    for answer in answers {
+        if answer.place == place {
+            out.push(answer.block);
+        } else {
+            left.push(answer);
+        }
+    }
+    left
+}
+
+/// Puts blocks where there are none.
+#[total]
+fn fill(kept: Vec<Option<Block>>, blocks: Vec<Block>) -> Vec<Block>
+    ensures { result ≡ fill kept blocks }
+{
+    let mut out = Vec::new();
+    let mut blocks = blocks.into_iter();
+    for block in kept {
+        if let Some(block) = block {
+            out.push(block);
+            continue;
+        }
+        if let Some(block) = blocks.next() {
+            out.push(block);
+        }
+    }
+    out
+}

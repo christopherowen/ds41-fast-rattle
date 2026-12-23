@@ -1,0 +1,40 @@
+-- How long a token is held, and how long a reserve lasts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.pace.specs use at_most, covers, interval
+from Rattle.pace.types use rule-Rule as Rule
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.Nat use lt-mul-div-succ, mul-div-le, mul-le-mul
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+
+-- ## The rule
+
+-- More tokens share the same time, so each gets less.
+shares : (all few many : ℕ) → 0 < few → few ≤ many → all / many ≤ all / few
+shares all few many some more = by (ltb (all / few) (all / many)) refl
+  where
+    by : (is : Bool) → ltb (all / few) (all / many) ≡ is → all / many ≤ all / few
+    by false not_more = grind only not_more
+    by true one_more =
+        let up : all / few + 1 ≤ all / many = grind only one_more in
+        let much : few * (all / few + 1) ≤ many * (all / many) = mul-le-mul more up in
+        absurd (omega only (much, mul-div-le all many, lt-mul-div-succ all some))
+
+pub sooner-with-more : (rule : Rule) (few many : ℕ) → 60000 ≤ rule.gap → 0 < few → few ≤ many
+    → interval rule many ≤ interval rule few
+sooner-with-more rule few many wide some more = grind (shares 1000000 few many some more, wide)
+
+pub at-least : (rule : Rule) (held : ℕ) → 60000 ≤ rule.gap → 5000 ≤ interval rule held
+at-least rule held wide = grind
+
+pub within : (rule : Rule) (held : ℕ) → 60000 ≤ rule.gap → interval rule held ≤ rule.gap / 10 * 9
+within rule held wide = grind
+
+pub within-gap : (rule : Rule) (held : ℕ) → 60000 ≤ rule.gap → interval rule held ≤ rule.gap
+within-gap rule held wide = omega only (within rule held wide)
+
+pub covers-more : (rule : Rule) (few more : ℕ) → covers rule few ≤ covers rule (few + more)
+covers-more rule few zero = grind
+covers-more rule few (suc more) = grind (covers-more rule few more)

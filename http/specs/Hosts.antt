@@ -1,0 +1,91 @@
+-- What a request is for, and whether it may come in by the host that it names.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.http.specs.Bytes use behind, front, is_word, starts
+from Rattle.http.specs.Lengths use length_of, named
+from Rattle.http.types use Access, Elsewhere, Head, NoHost, Open
+from RattleGenerated.Prelude use Err, Ok, leb
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub isnt : (mark c : ℕ) → Bool
+isnt mark c = not (eqb c mark)
+
+-- The target up to its `?`.
+abbrev pub path_of : List ℕ → List ℕ
+path_of target = front (isnt 63) target
+
+abbrev pub is_same : (one other : List ℕ) → Bool
+is_same [] [] = true
+is_same (a ∷ one) (b ∷ other) = eqb a b && is_same one other
+is_same _ _ = false
+
+-- "localhost", "[::1]", "127.", "host", "POST" and "/v1/responses"
+abbrev pub localhost : List ℕ
+localhost = [ 108, 111, 99, 97, 108, 104, 111, 115, 116 ]
+
+abbrev pub loopback_six : List ℕ
+loopback_six = [ 91, 58, 58, 49, 93 ]
+
+abbrev pub loopback_four : List ℕ
+loopback_four = [ 49, 50, 55, 46 ]
+
+abbrev pub host_word : List ℕ
+host_word = [ 104, 111, 115, 116 ]
+
+abbrev pub post : List ℕ
+post = [ 80, 79, 83, 84 ]
+
+abbrev pub responses : List ℕ
+responses = [ 47, 118, 49, 47, 114, 101, 115, 112, 111, 110, 115, 101, 115 ]
+
+-- Digits without a zero in front, and at most 255.
+abbrev pub no_zero : List ℕ → Bool
+no_zero (c ∷ _ ∷ _) = not (eqb c 48)
+no_zero _ = true
+
+abbrev pub at_most : (most : ℕ) → List ℕ → Bool
+at_most most text = elim (length_of text) [ Ok n ↦ leb n most | Err _ ↦ false ]
+
+abbrev pub is_octet : List ℕ → Bool
+is_octet text = at_most 255 text && no_zero text
+
+-- So many of them with a dot behind each, and one more.
+abbrev pub octets : (dots : ℕ) → List ℕ → Bool
+octets zero text = is_octet text
+octets (suc dots) text =
+    is_octet (front (isnt 46) text) && (starts [ 46 ] (behind (isnt 46) text)
+      && octets dots (drop 1 (behind (isnt 46) text)))
+
+-- `localhost` in any case, `[::1]`, or an address that begins with 127.
+abbrev pub is_local : List ℕ → Bool
+is_local name =
+    is_word localhost name || (is_same name loopback_six || (starts loopback_four name && octets 2 (drop 4 name)))
+
+-- Nothing, or a colon and a port.
+abbrev pub is_port : List ℕ → Bool
+is_port [] = true
+is_port (c ∷ digits) = eqb c 58 && at_most 65535 digits
+
+abbrev pub name_length : List ℕ → ℕ
+name_length host = cond (starts loopback_six host) 5 (length (front (isnt 58) host))
+
+abbrev pub is_loopback : List ℕ → Bool
+is_loopback host = is_local (take (name_length host) host) && is_port (drop (name_length host) host)
+
+-- Requests that change something have to name a host, and so do those for stored responses.
+abbrev pub needs_host : Head → Bool
+needs_host head = is_same head.method post || starts responses (path_of head.target)
+
+abbrev pub by_hosts : (remote : Bool) → List (List ℕ) → Access
+by_hosts _ [] = NoHost
+by_hosts _ ([] ∷ _) = Elsewhere
+by_hosts remote ((c ∷ rest) ∷ []) = cond (remote || is_loopback (c ∷ rest)) Open Elsewhere
+by_hosts _ (_ ∷ _ ∷ _) = Elsewhere
+
+-- `remote` says that any host will do, but one has to be there.
+abbrev pub access_of : Head → (remote : Bool) → Access
+access_of head remote = cond (needs_host head) (by_hosts remote (named host_word head.fields)) Open

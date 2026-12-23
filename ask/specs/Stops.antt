@@ -1,0 +1,51 @@
+-- The texts that end an answer.
+
+from Rattle.ask.specs.Params use given
+from Rattle.ask.types use Fault, Stop, StopMany, StopText
+from Rattle.json.types use Arr, Json, Json-list-view, Null, Str
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from Prim.Native.Nat use ℕ
+
+abbrev pub unless_empty : List ℕ → List (List ℕ) → List (List ℕ)
+unless_empty [] rest = rest
+unless_empty (c ∷ text) rest = (c ∷ text) ∷ rest
+
+abbrev pub before : List ℕ → Result (List (List ℕ)) Fault → Result (List (List ℕ)) Fault
+before _ (Err fault) = Err fault
+before text (Ok rest) = Ok (unless_empty text rest)
+
+-- All of them are texts. Empty ones are left out.
+abbrev pub texts_of : List Json → Result (List (List ℕ)) Fault
+texts_of [] = Ok []
+texts_of (Str text ∷ rest) = before text (texts_of rest)
+texts_of (_ ∷ _) = Err StopText
+
+-- What comes after texts that were found already.
+abbrev pub behind_texts : List (List ℕ) → Result (List (List ℕ)) Fault → Result (List (List ℕ)) Fault
+behind_texts _ (Err fault) = Err fault
+behind_texts found (Ok rest) = Ok (found ++ rest)
+
+abbrev pub some_texts : (most : ℕ) → List Json → Result (List (List ℕ)) Fault
+some_texts most items = cond (ltb most (length items)) (Err StopMany) (texts_of items)
+
+-- One text or a list of up to 16.
+abbrev pub open_stops_in : Option Json → Result (List (List ℕ)) Fault
+open_stops_in None = Ok []
+open_stops_in (Some (Str text)) = Ok (unless_empty text [])
+open_stops_in (Some (Arr items)) = some_texts 16 (Json-list-view items)
+open_stops_in (Some _) = Err Stop
+
+abbrev pub open_stops : Json → Result (List (List ℕ)) Fault
+open_stops root = open_stops_in (given "stop" root)
+
+-- A list of up to 64.
+abbrev pub other_stops_in : Option Json → Result (List (List ℕ)) Fault
+other_stops_in None = Ok []
+other_stops_in (Some (Arr items)) = some_texts 64 (Json-list-view items)
+other_stops_in (Some _) = Err Stop
+
+abbrev pub other_stops : Json → Result (List (List ℕ)) Fault
+other_stops root = other_stops_in (given "stop_sequences" root)

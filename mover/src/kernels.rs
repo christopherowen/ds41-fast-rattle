@@ -40,6 +40,7 @@ pub struct Kernels {
     pub draft_body: ds41_draft_body::Programs,
     pub moe: ds41_moe::Programs,
     pub ring: ds41_ring::Programs,
+    pub streams: ds41_streams::Programs,
     /// What isn't ported yet. These stop the GPU.
     pub pending: ds41_pending::Programs,
     /// Preparing a launch asks the driver about a dozen things. The answers don't change.
@@ -54,6 +55,7 @@ impl Kernels {
             draft_body: ds41_draft_body::Programs::load(context).during("load the kernels of `draft_body`")?,
             moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
+            streams: ds41_streams::Programs::load(context).during("load the kernels of `streams`")?,
             pending: ds41_pending::Programs::load(context).during("load the kernels of `pending`")?,
             prepared: RefCell::default(),
         })

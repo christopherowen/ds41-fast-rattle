@@ -62,11 +62,15 @@ other kernel. A kernel is
   the test of `ptx.py` says it all. It isn't compiled or run.
 - `exact` if all these products are exact, so that fusing them changes nothing. A product is if one factor is a power of two, or
   if both together have no more bits than the type (24 or 53). The tool knows the bits of constants and of converted values: an
-  `f64` that was an `f32` has 24. It doesn't look at products too small to be normal numbers.
+  `f64` that was an `f32` has 24. The same goes for a sum of a product with a constant zero or infinity. It doesn't look at
+  products too small to be normal numbers, or too large.
 - `same` if the other kernel has sums of the same numbers for each of them, always with the same result, and the outputs agree.
 - `DIFFERS` if the results of such a sum aren't the same, or the outputs aren't. It names the lines of the PTX on both sides.
 - `can't tell` if no test runs a sum, if fusing it never matters with the numbers of the tests, if the other kernel has no sum of
   the same numbers, or if the machine code doesn't show what became of it. It says which. Give the test more numbers first.
 - `settled` if that is so, and the test says in `pairs='...'` why it doesn't matter.
+
+`ptxas` may compute once what stands in several places. Such a sum has no instruction, and counts as the sum of the same registers
+that has one.
 
 It holds for the version of `ptxas` that it prints, and a change of the code around a pair can change what `ptxas` does with it.
