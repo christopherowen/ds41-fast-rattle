@@ -1,0 +1,105 @@
+-- Which parts run together, and whose the tokens are. Start at `all_parts` and `is_fine`, and then `place`.
+
+pub mod Turn
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.forwards.types use Forward, Shape
+from Rattle.serve.types use Part
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Together
+
+-- The places of those that write, or of those that don't. The first one is at `at`.
+abbrev pub those : (writes : Bool) → (at : ℕ) → List Shape → List ℕ
+those _ _ [] = []
+those writes at (shape ∷ rest) =
+    cond (cond writes shape.writes (not shape.writes)) (at ∷ those writes (suc at) rest) (those writes (suc at) rest)
+
+abbrev pub all_parts : List Forward → List ℕ
+all_parts [] = []
+all_parts (forward ∷ rest) = forward.parts ++ all_parts rest
+
+abbrev pub nothing : Shape
+nothing = record { rows = 0; writes = false; ends = false; alone = false; }
+
+abbrev pub all_write : List Shape → (parts : List ℕ) → Bool
+all_write _ [] = true
+all_write shapes (at ∷ rest) = (get_or shapes at nothing).writes && all_write shapes rest
+
+-- None of them writes, or runs alone.
+abbrev pub all_plain : List Shape → (parts : List ℕ) → Bool
+all_plain _ [] = true
+all_plain shapes (at ∷ rest) =
+    (not (get_or shapes at nothing).writes && not (get_or shapes at nothing).alone) && all_plain shapes rest
+
+abbrev pub any_ends : List Shape → (parts : List ℕ) → Bool
+any_ends _ [] = false
+any_ends shapes (at ∷ rest) = (get_or shapes at nothing).ends || any_ends shapes rest
+
+abbrev pub rows_in : List Shape → (parts : List ℕ) → ℕ
+rows_in _ [] = 0
+rows_in shapes (at ∷ rest) = (get_or shapes at nothing).rows + rows_in shapes rest
+
+abbrev pub kind_of : (ends : Bool) → ℕ
+kind_of ends = cond ends 1 0
+
+-- One prompt by itself.
+abbrev pub is_single : List Shape → Forward → Bool
+is_single shapes forward =
+    let shape = get_or shapes (get_or forward.parts 0 0) nothing in
+    eqb (length forward.parts) 1 && (not shape.writes
+      && (eqb forward.kind (kind_of shape.ends) && cond forward.as_many shape.alone (not shape.alone)))
+
+-- Several short ones.
+abbrev pub is_short : List Shape → Forward → Bool
+is_short shapes forward =
+    ltb 0 (length forward.parts) && (all_plain shapes forward.parts && (not forward.as_many
+      && (eqb forward.kind (kind_of (any_ends shapes forward.parts)) && leb (rows_in shapes forward.parts) 2048)))
+
+abbrev pub is_writing : List Shape → Forward → Bool
+is_writing shapes forward =
+    ltb 0 (length forward.parts) && (all_write shapes forward.parts && (not forward.as_many && eqb forward.kind 2))
+
+abbrev pub is_fine : List Shape → Forward → Bool
+is_fine shapes forward = is_single shapes forward || (is_short shapes forward || is_writing shapes forward)
+
+abbrev pub all_fine : List Shape → List Forward → Bool
+all_fine _ [] = true
+all_fine shapes (forward ∷ rest) = is_fine shapes forward && all_fine shapes rest
+
+-- ## Whose the tokens are
+
+abbrev pub nobody : Part
+nobody = record { slot = 0; from = 0; tokens = []; drafts = []; }
+
+-- For so many rows of a part the mover gives a token.
+abbrev pub rows_for : (kind : ℕ) → Part → ℕ
+rows_for kind part =
+    cond (eqb kind 0 || eqb (length part.tokens) 0) 0
+      (cond (eqb kind 1) 1 (length part.tokens + length part.drafts))
+
+-- So many of them are for tokens that are known already.
+abbrev pub old_for : (kind : ℕ) → Part → ℕ
+old_for kind part =
+    cond (eqb kind 0 || eqb (length part.tokens) 0) 0 (cond (eqb kind 1) 0 (length part.tokens - 1))
+
+abbrev pub some_of : List (Option ℕ) → List ℕ
+some_of [] = []
+some_of (none ∷ _) = []
+some_of (some token ∷ rest) = token ∷ some_of rest
+
+-- `which` are the parts of a pass, in its order.
+abbrev pub place : (kind : ℕ) → List Part → (which : List ℕ) → List (Option ℕ) → List (List ℕ) → Option (List (List ℕ))
+place _ _ [] [] given = some given
+place _ _ [] (_ ∷ _) _ = none
+place kind parts (at ∷ rest) tokens given =
+    let part = get_or parts at nobody in
+    cond (leb (rows_for kind part) (length tokens))
+      (place kind parts rest (drop (rows_for kind part) tokens)
+        (set given at (some_of (drop (old_for kind part) (take (rows_for kind part) tokens)))))
+      none

@@ -77,7 +77,7 @@ fn main() -> u8
     };
     let mut at = 0;
     let (count, capacity, who) = (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
-    if count > 65536 {
+    if count > 65536 || capacity >= 2147483648 {
         return 2;
     }
     if who == 2 {
@@ -119,7 +119,7 @@ fn main() -> u8
                     let ends = next(&message, &mut at) != 0;
                     let step = inner.plan(read_wants(&message, &mut at), ends);
                     write_parts(&mut answer, step.engine(), step.parts());
-                    let Some(told) = others.tell(step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts()) else {
+                    let Some(told) = say(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts()) else {
                         return 5;
                     };
                     if !write_message(&answer) || !write_message(&told) {
@@ -137,8 +137,9 @@ fn main() -> u8
                 Machine::Turns(stepper) => {
                     let (now, slack) = (next(&message, &mut at) as u64, next(&message, &mut at));
                     let times = Times { now, slack, paced: next(&message, &mut at) != 0 };
+                    let firsts = read_list(&message, &mut at);
                     let drafts = read_all(&message, &mut at);
-                    match stepper.next(&order, &shape, drafts.as_slice(), &times) {
+                    match stepper.next(&order, &shape, drafts.as_slice(), firsts.as_slice(), &times) {
                         Next::Layers(after, piece) => {
                             let mut after = after;
                             answer.push(1);
@@ -173,7 +174,7 @@ fn main() -> u8
                             answer.push(kind);
                             answer.push(from);
                             write_parts(&mut answer, run.engine(), run.parts());
-                            let Some(told) = others.tell(run.engine(), &Span { kind, from, to: 0 }, run.parts()) else {
+                            let Some(told) = say(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts()) else {
                                 return 5;
                             };
                             if !write_message(&answer) || !write_message(&told) {
@@ -237,10 +238,20 @@ fn write_rows(answer: &mut Vec<u32>, parts: &[Rows]) {
     }
 }
 
+/// The message with all that a rank needs to run these parts.
+fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part]) -> Option<Vec<u32>> {
+    let mut which = Vec::new();
+    while which.len() < parts.len() {
+        which.push(which.len());
+    }
+    let work = others.work(engine, span, parts, which.as_slice())?;
+    others.tell(&work)
+}
+
 fn tell_part(others: &mut Others, engine: &Engine, span: &Span, part: Option<Part>) -> Option<Vec<u32>> {
     let mut parts = Vec::new();
     parts.push(part?);
-    others.tell(engine, span, parts.as_slice())
+    say(others, engine, span, parts.as_slice())
 }
 
 // All but the passes. Gives what the other ranks have to know, if there is something.

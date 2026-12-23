@@ -1,0 +1,17 @@
+-- What holds between the parts of `Drive`.
+
+from Prim.Native.Nat use ℕ, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.drive.types use Doing, books-Books as Books
+from native.List use length
+from std.Path use ◌≡◌
+
+-- How many slots the engine has that the GPU works for.
+abbrev pub slots_of : Doing → ℕ
+slots_of (Doing.Rests stepper) = stepper.inner.engine.memory.count
+slots_of (Doing.Layers stepper _) = stepper.inner.engine.memory.count
+slots_of (Doing.Turn run _ _) = run.step.pass.engine.memory.count
+
+-- What is in the books for each slot, and that the sizes are possible ones.
+abbrev pub Whole : Books → Type 0
+Whole books = ((length books.lines ≡ books.settings.slots) × (length books.pasts.slots ≡ books.settings.slots))
+    × ((books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31))

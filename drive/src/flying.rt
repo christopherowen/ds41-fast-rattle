@@ -1,0 +1,121 @@
+//! From a planned pass to what the mover needs of it, and from its answer back.
+
+ghost { from native.List use length };
+
+use begin::Pasts;
+use forwards::{Forward, Shape, DECODE, PROMPT, PROMPT_END};
+use lead::Span;
+use orders::{Asked, Cut, Sample};
+use crate::request::Line;
+use serve::{Engine, Part};
+use stage::LAYERS;
+use std::vec::Vec;
+
+/// How long the prompt in a slot is, or 0 if nobody has the slot.
+#[total]
+fn prompt_of(engine: &Engine, slot: u32) -> u32 {
+    if slot >= engine.memory().count() {
+        return 0;
+    }
+    match engine.job(slot) {
+        Some(job) => job.prompt,
+        None => 0,
+    }
+}
+
+/// What decides where each part runs. `rows` are `parts` with the rows that run again. A chunk that reaches its prompt's
+/// end needs the state after that, also if the request has its first token already.
+#[total]
+pub fn shapes_of(engine: &Engine, pasts: &Pasts, rows: &[Part]) -> Vec<Shape>
+    ensures { length result ≡ length rows.now }
+{
+    let mut all = Vec::new();
+    for part in rows {
+        let prompt = prompt_of(engine, part.slot);
+        let count = fewer(part.tokens.len() + part.drafts.len());
+        let writes = prompt <= part.from;
+        all.push(Shape { rows: count, writes, ends: !writes && prompt - part.from <= count, alone: pasts.as_full(part.slot) });
+    }
+    all
+}
+
+/// A length as a word.
+#[total]
+fn fewer(count: usize) -> u32
+    ensures { result ≡ min count 4294967295 }
+{
+    if count > 4294967295 { 4294967295 } else { count as u32 }
+}
+
+/// What the mover has to know of each part of a pass beside its rows.
+#[total]
+pub fn asked_for(engine: &Engine, lines: &[Line], kind: u32, parts: &[Part], which: &[usize]) -> Option<Vec<Asked>>
+    ensures { (all : _) → result ≡ Some all → length all ≡ length which.now }
+{
+    let mut all = Vec::new();
+    for &at in which {
+        if at >= parts.len() || parts[at].slot as usize >= lines.len() {
+            return None;
+        }
+        let slot = parts[at].slot;
+        let line = lines[slot as usize];
+        all.push(Asked { prompt: if kind == DECODE { 0 } else { prompt_of(engine, slot) }, sample: line.sample });
+    }
+    Some(all)
+}
+
+/// Which parts ran without others.
+#[total]
+pub fn are_alone(forwards: &[Forward], count: usize) -> Vec<bool>
+    ensures { length result ≡ count }
+{
+    let (mut all, mut left) = (Vec::new(), count);
+    while left > 0 {
+        all.push(false);
+        left -= 1;
+    }
+    for forward in forwards {
+        if forward.parts.len() == 1 && forward.parts[0] < all.len() {
+            all[forward.parts[0]] = true;
+        }
+    }
+    all
+}
+
+/// Says which drafts stay, for each slot that had some. `engine` is what there is after the pass.
+#[total]
+pub fn shortened(engine: &Engine, parts: &[Part]) -> Vec<Cut> {
+    let mut all = Vec::new();
+    for part in parts {
+        if part.drafts.len() > 0 && part.slot < engine.memory().count() {
+            let known = fewer(part.tokens.len());
+            let most = fewer(part.tokens.len() + part.drafts.len());
+            let held = engine.held(part.slot);
+            let rows = if held <= part.from || held - part.from <= known {
+                known
+            } else if held - part.from <= most {
+                held - part.from
+            } else {
+                most
+            };
+            if part.from <= 4294967295 - rows {
+                all.push(Cut { slot: part.slot, length: part.from + rows, rows });
+            }
+        }
+    }
+    all
+}
+
+#[total]
+pub fn copy_parts(parts: &[Part]) -> Vec<Part>
+    ensures { result ≡ parts.now }
+{
+    let mut all = Vec::new();
+    for part in parts {
+        let (mut tokens, mut drafts) = (Vec::new(), Vec::new());
+        tokens.extend_from_copies(part.tokens.as_slice());
+        drafts.extend_from_copies(part.drafts.as_slice());
+        all.push(Part { slot: part.slot, from: part.from, tokens, drafts });
+    }
+    all
+}

@@ -9,27 +9,27 @@
 =>
             left -= 1;
 ----
-let end = prompt.len() as u32 + most;
+let end = prompt + most;
 =>
-let end = prompt.len() as u32;
+let end = prompt;
 ----
-let choices = self.sensible(choices, prompt.as_slice());
+let choices = self.sensible(choices, text.as_slice());
 =>
 let choices = { let mut all = Vec::new(); all.extend_from_copies(choices); all };
 ----
-self.jobs[slot] = Some(Job { id, prompt: prompt.len() as u32, end, stop });
+self.jobs[slot] = Some(Job { id, prompt, end, stop });
 =>
-self.jobs[slot] = Some(Job { id, prompt: prompt.len() as u32, end, stop: None });
+self.jobs[slot] = Some(Job { id, prompt, end, stop: None });
 ----
-Some(Job { id, prompt: prompt.len() as u32, end, stop })
+Some(Job { id, prompt, end, stop })
 =>
 Some(Job { id, prompt: 1, end, stop })
 ----
-Some(Job { id, prompt: prompt.len() as u32, end, stop })
+Some(Job { id, prompt, end, stop })
 =>
-Some(Job { id, prompt: prompt.len() as u32, end: most, stop })
+Some(Job { id, prompt, end: most, stop })
 ----
-        self.texts[slot] = prompt;
+        self.texts[slot] = text;
 
 =>
 
@@ -319,3 +319,38 @@ tokens: Vec::new(), reason: Some(Reason::Fault) };
         }
 =>
 
+----
+        let count = prompt.len() as u32;
+        self.submit_text(id, prompt, count, most, stop, choices)
+=>
+        self.submit_text(id, prompt, 1, most, stop, choices)
+----
+let end = prompt + most;
+=>
+let end = text.len() as u32 + most;
+----
+Some(Job { id, prompt, end, stop })
+=>
+Some(Job { id, prompt: text.len() as u32, end, stop })
+----
+        if !self.memory.is_parked(slot) {
+            return false;
+        }
+        self.memory.evict(slot);
+=>
+        if !self.memory.is_parked(slot) {
+            return false;
+        }
+----
+        self.memory.evict(slot);
+        true
+=>
+        self.memory.evict(slot);
+        self.texts[slot as usize] = Vec::new();
+        true
+----
+        self.memory.evict(slot);
+        true
+=>
+        self.memory.evict(slot);
+        false

@@ -1,0 +1,568 @@
+-- What is remembered of each slot, and what a prompt can begin with. Start at `Fits` and `Sound`. `Mover` has what the
+-- mover does with our orders.
+
+pub mod Mover
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use is_parked, start_at
+from Rattle.admit.types use
+    memory-Active as Active, memory-Admitted as Admitted, memory-Start as Start, parked-Parked as Parked
+from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after
+from Rattle.begin.types use Begun, Past, Pasts, Way, Whole, parked-Offer as Offer
+from Rattle.orders.types use Order
+from Rattle.resume.specs use Best, Knows, Near, Reuses, shortened
+from Rattle.resume.specs.Checkpoint use Goes, all_alike
+from Rattle.resume.specs.Donor use Picked, case_of, common
+from Rattle.resume.types use
+    Engine as Rules, Neither, Now, Later, Piece, Plan, Ready, Taken, checkpoint-Continuation as Continuation,
+    donor-Choice as Choice, donor-Donor as Donor, donor-Parked as Baseline
+from Rattle.serve.specs use held_by, job_of, starts_same, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.turn.types use Hold
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## What is remembered
+
+abbrev pub nobody : Past
+nobody = record { salt = 0; known = 0; kept = 0; again = 0; until = 0; as_full = false; reads = 0; waits = false }
+
+abbrev pub past_at : (slot : ℕ) → Pasts → Past
+past_at slot pasts = get_or pasts.slots slot nobody
+
+abbrev pub has_job : Option Job → Bool
+has_job None = false
+has_job (Some _) = true
+
+-- Its pages are kept for later requests, and it has some.
+abbrev pub is_kept : (slot : ℕ) → Engine → Bool
+is_kept slot engine = is_parked slot engine.memory.parked && ltb 0 (held_by slot engine)
+
+-- A request runs in it, or its pages are kept.
+abbrev pub is_used : (slot : ℕ) → Engine → Bool
+is_used slot engine = has_job (job_of slot engine) || is_kept slot engine
+
+-- The checkpoint with the slot's number is as long as remembered.
+abbrev pub Numbered : (kept : ℕ) → Option Check → Type 0
+Numbered kept None = kept ≡ 0
+Numbered kept (Some check) = (0 < kept) × (length check.tokens ≡ kept)
+
+-- What the mover has of a slot whose request runs, and that has so many tokens of its text.
+abbrev pub Placed : Past → (held prompt : ℕ) → (text : List ℕ) → Place → Type 0
+Placed past held _ text (Place.Has tokens) = (past.again ≡ 0) × (tokens ≡ take held text)
+Placed past held prompt text (Place.Again start kept told) =
+    (past.again ≡ start) × (kept ≡ held) × (told ≡ take 3 (drop (start - 3) text)) × (128 ≤ start)
+      × (start < held) × (held < prompt) × (held < past.until)
+      -- Why the rows that count are exact.
+      × Reuses held prompt (record { start = start; kept = held; first = past.until - start })
+
+-- What is remembered of a slot that is used.
+pub record Of_slot (rules : Rules) (slot : ℕ) (past : Past) (engine : Engine) (world : World) : Type 0 where
+  pub salt : world.salts slot ≡ past.salt
+  pub knows : Knows rules past.known (world.runs slot)
+  pub known : past.known ≤ held_by slot engine
+  -- Its checkpoint has the state after the first tokens of its own text.
+  pub kept : past.kept ≤ held_by slot engine
+  pub check : (check : Check) → world.checks slot ≡ Some check
+      → (check.tokens ≡ take past.kept (text_of slot engine)) × (check.salt ≡ past.salt)
+  pub place : (job : Job) → job_of slot engine ≡ Some job
+      → Placed past (held_by slot engine) job.prompt (text_of slot engine) (world.places slot)
+        × (past.reads ≡ cond (ltb (held_by slot engine) job.prompt) job.prompt 0)
+        × ((past.until ≡ 0) ⊎ ((held_by slot engine < past.until) × (past.until ≤ job.prompt)))
+
+-- One slot of `Fits`. A slot that is only kept has nothing open: a chunk that was stopped for good is closed with
+-- `Shorten` before `ended`.
+pub record Fits_slot (rules : Rules) (slot : ℕ) (past : Past) (engine : Engine) (world : World) : Type 0 where
+  pub number : Numbered past.kept (world.checks slot)
+  pub used : is_used slot engine ≡ true → Of_slot rules slot past engine world
+  pub closed : is_kept slot engine ≡ true → world.opens slot ≡ false
+  -- A slot is parked after its request has ended.
+  pub ended : is_kept slot engine ≡ true → job_of slot engine ≡ None
+
+-- All that is remembered is so. A checkpoint of a slot that nobody uses may still be there, until `ended` or another
+-- request takes its number away.
+pub record Fits (pasts : Pasts) (engine : Engine) (world : World) : Type 0 where
+  pub size : (length pasts.slots ≡ engine.memory.count) × (engine.memory.count ≤ 64)
+  pub slots : (slot : ℕ) → slot < engine.memory.count → Fits_slot pasts.rules slot (past_at slot pasts) engine world
+  -- No other numbers are used.
+  pub others : (number : ℕ) → engine.memory.count ≤ number → world.checks number ≡ None
+
+-- Nothing has happened yet: no slot is used, and there is no checkpoint.
+pub record Unused (engine : Engine) (world : World) : Type 0 where
+  pub few : engine.memory.count ≤ 64
+  pub slots : (slot : ℕ) → is_used slot engine ≡ false
+  pub checks : (number : ℕ) → world.checks number ≡ None
+
+-- No number is kept for nothing.
+abbrev pub Is_clean : Pasts → Engine → Type 0
+Is_clean pasts engine = (slot : ℕ) → is_used slot engine ≡ false → past_at slot pasts ≡ nobody
+
+-- ## What a prompt can begin with
+
+abbrev pub start_of : Way → Start
+start_of (Way.Wait _ _ _) = Start.Cold
+start_of (Way.Replay slot _ kept _) = Start.Child slot kept false
+start_of (Way.Share slot tokens _ _) = Start.Child slot tokens true
+start_of (Way.Adopt slot tokens _ _) = Start.Adopt slot tokens
+
+abbrev pub all_starts : List Way → List Start
+all_starts [] = []
+all_starts (way ∷ rest) = start_of way ∷ all_starts rest
+
+-- The pages of the slot's first tokens may be used for this text: they are the same, for the same salt, and no more
+-- than `limits` allows.
+pub record Lends (pasts : Pasts) (engine : Engine) (text : List ℕ) (salt : ℕ) (limits : List ℕ) (slot tokens : ℕ)
+    : Type 0 where
+  pub inside : slot < engine.memory.count
+  pub used : is_used slot engine ≡ true
+  pub same : starts_same tokens (text_of slot engine) text ≡ true
+  pub held : tokens ≤ held_by slot engine
+  pub fewer : tokens < length text
+  pub same_salt : (past_at slot pasts).salt ≡ salt
+  pub limit : tokens ≤ get_or limits slot 0
+
+-- After a checkpoint, the next chunk adds `first` tokens, unless it has the whole prompt. Then each later row runs the
+-- kernels that it would have run if nothing were reused, or ones that round alike.
+abbrev pub Continues : Rules → (prompt tokens known first : ℕ) (as_full : Bool) → Type 0
+Continues rules prompt tokens known first as_full =
+    ((prompt ≤ tokens) × (first ≡ 0) × (as_full ≡ false))
+    ⊎ ((tokens < prompt) × Goes rules prompt tokens known (record { first = first; as_full = as_full })
+      × all_alike rules prompt tokens (record { first = first; as_full = as_full }))
+
+abbrev pub At_checkpoint : Pasts → Engine → (prompt : ℕ) (text : List ℕ) (salt : ℕ) (limits : List ℕ)
+    (slot tokens first : ℕ) (as_full : Bool) → Type 0
+At_checkpoint pasts engine prompt text salt limits slot tokens first as_full =
+    Lends pasts engine text salt limits slot tokens × (0 < tokens) × (tokens ≤ prompt)
+      × (is_parked slot engine.memory.parked ≡ true) × ((past_at slot pasts).kept ≡ tokens)
+      × Continues pasts.rules prompt tokens (past_at slot pasts).known first as_full
+
+-- Why a prompt may begin so. `prompt` is its length, and `text` may have more tokens that the request has already.
+abbrev pub Sound : Pasts → Engine → (prompt : ℕ) (text : List ℕ) (salt : ℕ) (limits : List ℕ) → Way → Type 0
+Sound pasts engine prompt text salt limits (Way.Wait slot donor kept) =
+    (slot < engine.memory.count) × (held_by slot engine < kept)
+      × ((past_at slot pasts).salt ≡ salt)
+      × ((job : Job) × (job_of slot engine ≡ Some job) × (job.id ≡ donor) × (held_by slot engine < job.prompt))
+      -- It doesn't wait itself, so nobody waits for himself.
+      × ((past_at slot pasts).waits ≡ false)
+Sound pasts engine prompt text salt limits (Way.Replay slot from_ kept first) =
+    Lends pasts engine text salt limits slot kept
+      × (128 ≤ from_) × (from_ < kept) × (0 < first) × (kept + first ≤ prompt) × (kept + first ≤ from_ + pasts.rules.chunk)
+      -- It ends where a chunk ends when nothing is reused.
+      × ((kept + first ≡ prompt) ⊎ ((kept + first) % pasts.rules.chunk ≡ 0))
+      × (kept ≤ (past_at slot pasts).known)
+      × Reuses kept prompt (record { start = from_; kept = kept; first = kept + first - from_ })
+Sound pasts engine prompt text salt limits (Way.Share slot tokens first as_full) =
+    At_checkpoint pasts engine prompt text salt limits slot tokens first as_full
+Sound pasts engine prompt text salt limits (Way.Adopt slot tokens first as_full) =
+    At_checkpoint pasts engine prompt text salt limits slot tokens first as_full
+
+-- ## The parked slots
+
+-- What a slot offers from its checkpoint, if that has at least `least` tokens and at most `most`. `asked` is the
+-- prompt.
+pub record By_checkpoint (rules : Rules) (past : Past) (own asked : List ℕ) (salt limit least most : ℕ) (offer : Offer)
+    : Type 0 where
+  pub same_salt : past.salt ≡ salt
+  pub fits : (least ≤ past.kept) × (past.kept ≤ most) × (past.kept ≤ limit)
+  pub same : starts_same past.kept own asked ≡ true
+  pub saves : (offer.saves ≡ past.kept) × (offer.kept ≡ past.kept)
+  pub goes_on : Continues rules (length asked) past.kept past.known offer.first offer.as_full
+
+-- What it offers from its pages alone. The rows from `saves` on run again.
+pub record By_pages (rules : Rules) (past : Past) (own asked : List ℕ) (held salt limit : ℕ) (offer : Offer)
+    : Type 0 where
+  pub same_salt : past.salt ≡ salt
+  pub plan : Best (Near rules (case_of asked (min (min (common own asked) limit) held) held past.known))
+      (Some (record { start = offer.saves; kept = offer.kept; first = offer.first }))
+  pub as_full : offer.as_full ≡ false
+
+abbrev pub Offers_checkpoint : Pasts → Engine → (asked : List ℕ) (salt : ℕ) (limits : List ℕ) (least most : ℕ)
+    → Parked → Offer → Type 0
+Offers_checkpoint pasts engine asked salt limits least most one offer =
+    (offer.slot ≡ one.slot) × (offer.time ≡ one.time)
+      × By_checkpoint pasts.rules (past_at one.slot pasts) (text_of one.slot engine) asked salt
+          (get_or limits one.slot 0) least most offer
+
+abbrev pub Offers_pages : Pasts → Engine → (asked : List ℕ) (salt : ℕ) (limits : List ℕ) → Parked → Offer → Type 0
+Offers_pages pasts engine asked salt limits one offer =
+    (offer.slot ≡ one.slot) × (offer.time ≡ one.time)
+      × By_pages pasts.rules (past_at one.slot pasts) (text_of one.slot engine) asked (held_by one.slot engine) salt
+          (get_or limits one.slot 0) offer
+
+-- The first one saves more rows. Or as many, and its slot was of use later. Or that at the same time, and its number is
+-- lower, or they are the same.
+abbrev pub No_worse : (best other : Offer) → Type 0
+No_worse best other =
+    (other.saves < best.saves)
+    ⊎ ((other.saves ≡ best.saves) × ((other.time < best.time) ⊎ ((other.time ≡ best.time) × (best.slot ≤ other.slot))))
+
+-- The best of what the first `count` of them offer.
+abbrev pub Best_of : (Parked → Offer → Type 0) → List Parked → (count : ℕ) → Option Offer → Type 0
+Best_of Offers all count None =
+    (at : ℕ) (one : Parked) → at < count → get_elem? all at ≡ Some one → (offer : Offer) → Offers one offer → ⊥
+Best_of Offers all count (Some best) =
+    ((at : ℕ) × (one : Parked) × (at < count) × (get_elem? all at ≡ Some one) × Offers one best)
+    × ((at : ℕ) (one : Parked) → at < count → get_elem? all at ≡ Some one → (offer : Offer) → Offers one offer
+        → No_worse best offer)
+
+-- ## The slots that run
+
+-- What `resume` has to know of a slot. One that waits itself, or has another salt, lends nothing.
+abbrev pub donor_for : Past → (held : ℕ) (text : List ℕ) (salt limit : ℕ) → Option Job → Donor
+donor_for _ _ _ _ _ None = record {
+  tokens = []; most = 0; done = 0; next = 0; next_as_full = false; entries = Ready 0; same_class = 0;
+}
+donor_for past held text salt limit (Some job) =
+    let done = cond (eqb past.again 0) held past.again in
+    record {
+      tokens = take job.prompt text;
+      most = cond (past.waits || not (eqb past.salt salt)) 0 limit;
+      done = done;
+      next = past.until - done;
+      next_as_full = past.as_full;
+      entries = cond (eqb past.again 0) (Ready held) (Taken held);
+      same_class = past.known;
+    }
+
+abbrev pub donor_of : Pasts → Engine → (salt : ℕ) (limits : List ℕ) (slot : ℕ) → Donor
+donor_of pasts engine salt limits slot =
+    donor_for (past_at slot pasts) (held_by slot engine) (text_of slot engine) salt (get_or limits slot 0)
+      (job_of slot engine)
+
+-- In the order in which they were admitted.
+abbrev pub donors_of : Pasts → Engine → (salt : ℕ) (limits : List ℕ) → List Active → List Donor
+donors_of _ _ _ _ [] = []
+donors_of pasts engine salt limits (one ∷ rest) =
+    donor_of pasts engine salt limits one.slot ∷ donors_of pasts engine salt limits rest
+
+-- ## The list
+
+abbrev pub replay_of : (slot : ℕ) → Option Plan → Option Way
+replay_of _ None = None
+replay_of slot (Some plan) = Some (Way.Replay slot plan.start plan.kept (plan.start + plan.first - plan.kept))
+
+-- At least one page of the first chunk has to be new, since a pass without a token of its own doesn't exist in `serve`.
+abbrev pub replay : (slot : ℕ) → Plan → Option Way
+replay slot plan = replay_of slot (shortened plan)
+
+-- If rows run again, they are enough for the others to be exact.
+abbrev pub Runs_enough : (prompt : ℕ) → Option Way → Type 0
+Runs_enough prompt (Some (Way.Replay _ from_ kept first)) =
+    Reuses kept prompt (record { start = from_; kept = kept; first = kept + first - from_ })
+Runs_enough _ _ = ⊤
+
+abbrev pub plan_of : Offer → Plan
+plan_of offer = record { start = offer.saves; kept = offer.kept; first = offer.first }
+
+-- Whether running rows again saves more than the checkpoint.
+abbrev pub saves_more : (pages checkpoint : Option Offer) → Bool
+saves_more None _ = false
+saves_more (Some _) None = true
+saves_more (Some pages) (Some checkpoint) = ltb checkpoint.saves pages.saves
+
+-- What the parked slots offer, for `choose_live_donor`.
+abbrev pub offered : (pages checkpoint : Option Offer) → Baseline
+offered pages checkpoint = cond (saves_more pages checkpoint) (it pages) (it checkpoint)
+  where
+    it : Option Offer → Baseline
+    it None = record { tokens = 0; start = 0 }
+    it (Some offer) = record { tokens = offer.kept; start = offer.saves }
+
+abbrev pub if_some : Option Way → List Way
+if_some None = []
+if_some (Some way) = [ way ]
+
+abbrev pub slot_at : List Active → ℕ → ℕ
+slot_at [] _ = 0
+slot_at (one ∷ _) zero = one.slot
+slot_at (_ ∷ rest) (suc at) = slot_at rest at
+
+abbrev pub id_of : Option Job → ℕ
+id_of None = 0
+id_of (Some job) = job.id
+
+abbrev pub max_of : (a b : ℕ) → ℕ
+max_of a b = cond (ltb a b) b a
+
+-- From a slot that runs, now or later. It waits at least until that slot's next chunk is done.
+abbrev pub from_running : Engine → Choice → Option Way
+from_running _ Neither = None
+from_running engine (Now offer) = replay (slot_at engine.memory.active offer.donor) offer.plan
+from_running engine (Later offer) =
+    let slot = slot_at engine.memory.active offer.donor in
+    Some (Way.Wait slot (id_of (job_of slot engine)) (max_of offer.plan.kept (held_by slot engine + 1)))
+
+abbrev pub from_pages : (pages checkpoint : Option Offer) → Option Way
+from_pages None _ = None
+from_pages (Some pages) checkpoint = cond (saves_more (Some pages) checkpoint) (replay pages.slot (plan_of pages)) None
+
+-- A copy, or else the slot itself.
+abbrev pub from_checkpoint : Option Offer → List Way
+from_checkpoint None = []
+from_checkpoint (Some offer) =
+    [ Way.Share offer.slot offer.kept offer.first offer.as_full
+    , Way.Adopt offer.slot offer.kept offer.first offer.as_full ]
+
+abbrev pub has_all : Option Offer → (prompt : ℕ) → Bool
+has_all None _ = false
+has_all (Some offer) prompt = eqb offer.kept prompt
+
+-- All that a prompt can begin with, the best first. If a checkpoint has the whole prompt, nothing else is worth it.
+pub record Lists (pasts : Pasts) (engine : Engine) (prompt : ℕ) (text : List ℕ) (salt : ℕ) (limits : List ℕ)
+    (ways : List Way) : Type 0 where
+  pub checkpoint : Option Offer
+  pub its_best : Best_of
+      (Offers_checkpoint pasts engine (take prompt text) salt limits 256 (min prompt (length text - 1)))
+      engine.memory.parked (length engine.memory.parked) checkpoint
+  pub others : ((has_all checkpoint prompt ≡ true) × (ways ≡ from_checkpoint checkpoint))
+      ⊎ ((has_all checkpoint prompt ≡ false)
+        × (pages : Option Offer) × (choice : Choice)
+        × Best_of (Offers_pages pasts engine (take prompt text) salt limits) engine.memory.parked
+            (length engine.memory.parked) pages
+        × Picked pasts.rules (take prompt text) (offered pages checkpoint)
+            (donors_of pasts engine salt limits engine.memory.active) choice
+        × (ways ≡ if_some (from_running engine choice)
+            ++ (if_some (from_pages pages checkpoint) ++ from_checkpoint checkpoint)))
+
+-- ## Afterwards
+
+abbrev pub cold_past : (prompt salt : ℕ) → (waits : Bool) → Past
+cold_past prompt salt waits =
+    record { salt = salt; known = 0; kept = 0; again = 0; until = 0; as_full = false; reads = prompt; waits = waits }
+
+-- From a checkpoint with so many tokens on.
+abbrev pub goes_on_from : Past → (tokens first : ℕ) (as_full : Bool) (known kept : ℕ) → Past
+goes_on_from cold tokens first as_full known kept = record cold {
+  known = min known tokens; kept = kept; until = cond (eqb first 0) 0 (tokens + first); as_full = as_full;
+  reads = cond (ltb tokens cold.reads) cold.reads 0;
+}
+
+-- What is remembered of a slot that begins so. `known` is that of the slot whose pages it has. A copy of a checkpoint
+-- of the whole prompt becomes a checkpoint of its own, so that each of these slots can be used again.
+abbrev pub begun : Option Way → (prompt salt known : ℕ) → (own : Past) → Past
+begun None prompt salt _ _ = cold_past prompt salt false
+begun (Some (Way.Wait _ _ _)) prompt salt _ _ = cold_past prompt salt true
+begun (Some (Way.Replay _ from_ kept first)) prompt salt known _ =
+    record (cold_past prompt salt false) { known = min known kept; again = from_; until = kept + first; }
+begun (Some (Way.Share _ tokens first as_full)) prompt salt known _ =
+    goes_on_from (cold_past prompt salt false) tokens first as_full known
+      (cond (ltb tokens prompt || ltb tokens 512) 0 tokens)
+begun (Some (Way.Adopt _ tokens first as_full)) prompt salt known own =
+    goes_on_from (cold_past prompt salt false) tokens first as_full known own.kept
+
+-- Where its first chunk ends.
+abbrev pub way_end : Way → ℕ
+way_end (Way.Wait _ _ _) = 0
+way_end (Way.Replay _ _ kept first) = kept + first
+way_end (Way.Share _ tokens first _) = tokens + first
+way_end (Way.Adopt _ tokens first _) = tokens + first
+
+-- The slot whose pages it gets, or its own number.
+abbrev pub lender : Option Way → (slot : ℕ) → ℕ
+lender None slot = slot
+lender (Some (Way.Wait _ _ _)) slot = slot
+lender (Some (Way.Replay donor _ _ _)) _ = donor
+lender (Some (Way.Share donor _ _ _)) _ = donor
+lender (Some (Way.Adopt donor _ _ _)) _ = donor
+
+-- What the mover has to do before the first pass.
+abbrev pub first_orders : Option Way → (slot prompt : ℕ) → (text : List ℕ) → List Order
+first_orders None slot _ _ = [ Order.Reset [ slot ] ]
+first_orders (Some (Way.Wait _ _ _)) slot _ _ = [ Order.Reset [ slot ] ]
+first_orders (Some (Way.Replay _ from_ kept _)) slot _ text =
+    [ Order.Reset [ slot ], Order.Replay slot from_ kept
+    , Order.Ahead slot (from_ - 3) (take 3 (drop (from_ - 3) text)) ]
+first_orders (Some (Way.Share donor tokens _ _)) slot prompt _ =
+    Order.Reset [ slot ] ∷ Order.Restore slot tokens donor
+      ∷ cond (ltb tokens prompt || ltb tokens 512) [] [ Order.Keep slot tokens slot ]
+first_orders (Some (Way.Adopt _ tokens _ _)) slot _ _ = [ Order.Restore slot tokens slot ]
+
+abbrev pub adopts : Option Way → Bool
+adopts (Some (Way.Adopt _ _ _ _)) = true
+adopts _ = false
+
+abbrev pub is_slot : Option ℕ → (slot : ℕ) → Bool
+is_slot None _ = false
+is_slot (Some one) slot = eqb one slot
+
+-- Whether a slot keeps what is remembered of it. `new` is one that a request has just got.
+abbrev pub stays : (new : Option ℕ) → (slot : ℕ) → Engine → Bool
+stays new slot engine = is_used slot engine && not (is_slot new slot)
+
+-- The checkpoints that nobody can use any more, of the first `count` slots.
+abbrev pub left_over : List Past → Engine → (new : Option ℕ) → (count : ℕ) → List ℕ
+left_over _ _ _ zero = []
+left_over slots engine new (suc slot) =
+    left_over slots engine new slot
+      ++ cond (not (stays new slot engine) && ltb 0 (get_or slots slot nobody).kept) [ slot ] []
+
+abbrev pub forget : List ℕ → List Order
+forget [] = []
+forget (number ∷ rest) = [ Order.Forget (number ∷ rest) ]
+
+-- These slots start anew, and the others stay.
+abbrev pub Swept : List Past → Engine → (new : Option ℕ) → (after : List Past) → Type 0
+Swept slots engine new after =
+    (length after ≡ length slots)
+    × ((slot : ℕ) → get_or after slot nobody
+        ≡ cond (ltb slot engine.memory.count && not (stays new slot engine)) nobody (get_or slots slot nobody))
+
+abbrev pub way_at : List Way → ℕ → Option Way
+way_at ways at = get_elem? ways at
+
+abbrev pub new_slot : Option Way → (slot : ℕ) → Option ℕ
+new_slot way slot = cond (adopts way) None (Some slot)
+
+-- What `begins` changes, for the job that the slot has now.
+pub record Begins (old new : Pasts) (engine : Engine) (slot : ℕ) (way : Option Way) (salt : ℕ) (job : Job)
+    (orders : List Order) : Type 0 where
+  pub rules : new.rules ≡ old.rules
+  pub swept : List Past
+  pub sweeps : Swept old.slots engine (new_slot way slot) swept
+  pub slots : new.slots
+      ≡ set swept slot (begun way job.prompt salt (past_at (lender way slot) old).known (past_at slot old))
+  pub gives : orders ≡ forget (left_over old.slots engine (new_slot way slot) engine.memory.count)
+      ++ first_orders way slot job.prompt (text_of slot engine)
+
+abbrev pub hold_for : Option Way → (request : ℕ) → Option Hold
+hold_for (Some (Way.Wait slot donor kept)) request =
+    Some (record { request = request; slot = slot; donor = donor; kept = kept })
+hold_for _ _ = None
+
+-- It waits for another slot's request that runs, and that doesn't have so many tokens yet.
+abbrev pub Waits_well : (slot : ℕ) → Engine → Option Hold → Type 0
+Waits_well _ _ None = ⊤
+Waits_well slot engine (Some hold) =
+    (hold.slot ≢ slot)
+      × (job : Job) × (job_of hold.slot engine ≡ Some job) × (job.id ≡ hold.donor) × (held_by hold.slot engine < hold.kept)
+
+-- What all this is for: the mover takes the orders, and then it has what is remembered.
+abbrev pub Begins_well : Pasts → Engine → Admitted → List Way → (salt : ℕ) → Begun → World → Type 0
+Begins_well pasts engine got ways salt result world =
+    let middle = admitted (start_at (all_starts ways) got.choice) got.slot salt world in
+    Obeys result.orders middle × Fits pasts engine (after result.orders middle) × Waits_well got.slot engine result.hold
+
+-- Some slots aren't used any more, or their requests have ended, and nothing else has changed.
+pub record Lets_go (before after : Engine) : Type 0 where
+  pub count : after.memory.count ≡ before.memory.count
+  pub slots : (slot : ℕ) → is_used slot after ≡ true
+      → (is_used slot before ≡ true) × (text_of slot after ≡ text_of slot before)
+        × (held_by slot after ≡ held_by slot before)
+        × ((job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job)
+
+-- What was open in slots that are parked now is closed: `Shorten` with a slot's length and no rows. Nothing else has
+-- changed.
+pub record Closed (after : Engine) (world world' : World) : Type 0 where
+  pub closed : (slot : ℕ) → slot < after.memory.count → is_kept slot after ≡ true → world'.opens slot ≡ false
+  pub same : (slot : ℕ) → (world'.places slot ≡ world.places slot) × (world'.checks slot ≡ world.checks slot)
+      × (world'.salts slot ≡ world.salts slot) × (world'.runs slot ≡ world.runs slot)
+
+-- The whole prompt is there: nothing has to run.
+abbrev pub whole_for : (prompt : ℕ) → Option Offer → Option Whole
+whole_for _ None = None
+whole_for prompt (Some offer) =
+    Some (record { slot = offer.slot; orders = [ Order.Restore offer.slot prompt offer.slot ] })
+
+-- ## A pass
+
+-- How many tokens the next chunk of each slot may add at most, or 0 if it is a whole one.
+abbrev pub firsts_of : Pasts → Engine → (count : ℕ) → List ℕ
+firsts_of _ _ zero = []
+firsts_of pasts engine (suc slot) =
+    firsts_of pasts engine slot ++ [ (past_at slot pasts).until - held_by slot engine ]
+
+-- A part as the mover has to run it: with the rows that run again before its own.
+abbrev pub widened : Past → (text : List ℕ) → Part → Part
+widened past text part = cond (eqb past.again 0) part (record {
+  slot = part.slot; from = past.again; tokens = take (part.from - past.again) (drop past.again text) ++ part.tokens;
+  drafts = part.drafts;
+})
+
+abbrev pub all_widened : Pasts → Engine → List Part → List Part
+all_widened _ _ [] = []
+all_widened pasts engine (part ∷ rest) =
+    widened (past_at part.slot pasts) (text_of part.slot engine) part ∷ all_widened pasts engine rest
+
+abbrev pub is_same : (one other : Bool) → Bool
+is_same true other = other
+is_same false other = not other
+
+-- `resume.specs.Full`, as a test.
+abbrev pub is_full : Rules → Piece → Bool
+is_full rules piece = cond (ltb 1024 piece.rows)
+    (is_same (ltb 1024 piece.rows) (ltb 1024 rules.chunk)
+      && (is_same (leb rules.parallel_rows piece.rows) (leb rules.parallel_rows rules.chunk)
+        && (is_same (leb rules.paired_rows piece.rows) (leb rules.paired_rows rules.chunk)
+          && is_same (leb rules.wide_rows piece.rows) (leb rules.wide_rows rules.chunk))))
+    piece.small_as_full
+
+-- What is known after a chunk: `Provenance::observe_prefill_chunk`.
+abbrev pub known_next : Rules → Piece → (before : ℕ) → ℕ
+known_next rules piece before = cond (is_full rules piece)
+    (cond (leb piece.from before) (max_of before (piece.start + piece.rows)) before)
+    (min before piece.from)
+
+abbrev pub piece_for : Past → Part → Piece
+piece_for past part =
+    let start = cond (eqb past.again 0) part.from past.again in
+    record {
+      start = start; rows = part.from + length part.tokens - start; from = part.from; prompt = past.reads;
+      small_as_full = true;
+    }
+
+-- How long a prompt has to be for a checkpoint at its end.
+abbrev pub least_of : (runs : Bool) → ℕ
+least_of true = 512
+least_of false = 256
+
+-- A chunk that has to run a full one's kernels may end too early. Then the rest of it has to run them too.
+abbrev pub still_full : (held : ℕ) → Past → Bool
+still_full held past = past.as_full && ltb held past.until
+
+-- What is remembered after a slot's part. `held` is what the slot has now, and `runs` whether its request goes on. Of
+-- chunks that ran together with others nothing is learned, and neither of the passes after the prompt.
+abbrev pub past_after : Rules → (runs : Bool) → (held : ℕ) → (alone : Bool) → Part → Past → Past
+past_after rules runs held alone part past = cond (eqb past.reads 0) past
+    (let known = cond alone (known_next rules (piece_for past part) past.known) past.known in
+      let ends = not (ltb held past.reads) in
+      record {
+        salt = past.salt; known = known; kept = cond (ends && leb (least_of runs) held) held past.kept; again = 0;
+        until = cond (still_full held past) past.until 0; as_full = still_full held past;
+        reads = cond ends 0 past.reads; waits = false;
+      })
+
+-- At the end of a prompt, its checkpoint takes the place of the one that it had.
+abbrev pub orders_after : (runs : Bool) → (held : ℕ) → Part → Past → List Order
+orders_after runs held part past = cond
+    (not (eqb past.reads 0) && (not (ltb held past.reads) && leb (least_of runs) held))
+    (forget (cond (eqb past.kept 0) [] [ part.slot ]) ++ [ Order.Keep part.slot held part.slot ])
+    []
+
+abbrev pub slots_after : Rules → Engine → List Part → (alone : List Bool) → List Past → List Past
+slots_after _ _ [] _ slots = slots
+slots_after rules engine (part ∷ rest) alone slots =
+    slots_after rules engine rest (drop 1 alone) (set slots part.slot
+      (past_after rules (has_job (job_of part.slot engine)) (held_by part.slot engine) (get_or alone 0 false) part
+        (get_or slots part.slot nobody)))
+
+abbrev pub all_orders_after : Rules → Engine → List Part → (alone : List Bool) → List Past → List Order
+all_orders_after _ _ [] _ _ = []
+all_orders_after rules engine (part ∷ rest) alone slots =
+    let past = get_or slots part.slot nobody in
+    let runs = has_job (job_of part.slot engine) in
+    let held = held_by part.slot engine in
+    orders_after runs held part past
+      ++ all_orders_after rules engine rest (drop 1 alone)
+        (set slots part.slot (past_after rules runs held (get_or alone 0 false) part past))
+
+-- What `ran` changes: first each part's slot, and then what nobody uses any more is forgotten.
+pub record Goes_by (old new : Pasts) (engine : Engine) (parts : List Part) (alone : List Bool) (orders : List Order)
+    : Type 0 where
+  pub rules : new.rules ≡ old.rules
+  pub sweeps : Swept (slots_after old.rules engine parts alone old.slots) engine None new.slots
+  pub gives : orders ≡ all_orders_after old.rules engine parts alone old.slots
+      ++ forget (left_over (slots_after old.rules engine parts alone old.slots) engine None engine.memory.count)

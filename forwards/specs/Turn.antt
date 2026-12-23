@@ -1,0 +1,53 @@
+-- A turn whose parts run in several passes. Start at `In_turn`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.accept.specs use Model
+from Rattle.forwards.specs use nobody
+from Rattle.forwards.types use Forward
+from Rattle.pool.specs.Cells use Cells, Rows
+from Rattle.serve.specs.Right use Ran
+from Rattle.serve.types use Part
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- These items of a list, in this order.
+abbrev pub those_of : {A : Type 0} → (other : A) → List A → (which : List ℕ) → List A
+those_of _ _ [] = []
+those_of other items (at ∷ rest) = get_or items at other ∷ those_of other items rest
+
+-- One pass after another, each with these parts. `given` has the tokens of each part of the turn.
+abbrev pub In_turn : (model : Model) → (rows : Rows ℕ) → (tables : List (List ℕ)) → List Part → (given : List (List ℕ))
+    → (passes : List (List ℕ)) → (before after : Cells ℕ) → Type 0
+In_turn _ _ _ _ _ [] before after = (page entry : ℕ) → after page entry ≡ before page entry
+In_turn model rows tables parts given (which ∷ rest) before after =
+    (mid : Cells ℕ) × Ran model rows tables (those_of nobody parts which) (those_of [] given which) before mid
+      × In_turn model rows tables parts given rest mid after
+
+abbrev pub empties : (count : ℕ) → List (List ℕ)
+empties zero = []
+empties (suc count) = [] ∷ empties count
+
+abbrev pub passes_of : List Forward → List (List ℕ)
+passes_of [] = []
+passes_of (forward ∷ rest) = forward.parts ∷ passes_of rest
+
+abbrev pub has : (at : ℕ) → List ℕ → Bool
+has _ [] = false
+has at (one ∷ rest) = eqb one at || has at rest
+
+abbrev pub distinct : List ℕ → Bool
+distinct [] = true
+distinct (one ∷ rest) = not (has one rest) && distinct rest
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (one ∷ rest) = one ++ joined rest
+
+-- Each of the first `count` numbers is there once, and no other one.
+pub record Once (count : ℕ) (all : List ℕ) : Type 0 where
+  pub all_there : (at : ℕ) → at < count → has at all ≡ true
+  pub no_other : (at : ℕ) → has at all ≡ true → at < count
+  pub distinct : distinct all ≡ true

@@ -111,3 +111,19 @@ impl-Engine-restart-returns-clause-restarted it got is =
     let over = it.cancel.ensures.cancelled (was-there is_job it.cancel.ensures.nobody) in
     begun is_job copy (ap length (sym text) ∙ sym it.len-count.ensures.value ∙ it.if-count-prompt.is)
       (omega only (runs.prompt.1, runs.more)) over it.cancel.ensures.others (it.submit.ensures.admitted got is)
+
+pub impl-Engine-restart-returns-clause-there : goal.impl-Engine-restart-returns-clause-there-goal
+impl-Engine-restart-returns-clause-there it got other is has =
+    let is_job = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = it.ranges.self-invariant.sane.runs it.args.slot it.in-Some.field-0 is_job in
+    let text = read [] it.deref-2.ensures.value it.at.is it.element-value-2.is in
+    let copy = all-of it.copy_of-prompt.ensures.value
+      (it.as_slice.ensures.value ∙ read [] it.deref-3.ensures.value it.at.is it.element-value-3.is)
+      (it.len-count.ensures.value ∙ ap length text) in
+    it.submit.ensures.there got is
+      ∙ ap Some (same-job {old = it.args.self.old} {between = it.args.self.old} {new = it.args.self.old} {slot = it.args.slot} {choices = it.args.choices.now} is_job copy
+        (ap length (sym text) ∙ sym it.len-count.ensures.value ∙ it.if-count-prompt.is) (omega only (runs.prompt.1, runs.more)))
+      ∙ sym is_job ∙ has
+
+pub impl-Engine-restart-returns-clause-size : goal.impl-Engine-restart-returns-clause-size-goal
+impl-Engine-restart-returns-clause-size it = it.submit.ensures.size ∙ it.cancel.ensures.others.same_size.0

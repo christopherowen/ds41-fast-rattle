@@ -1,0 +1,69 @@
+//! The passes of a turn, one after another, and what the mover has said to them.
+
+ghost { from Rattle.forwards.specs use all_fine, all_parts, place, those };
+ghost { from Rattle.forwards.specs.Turn use empties };
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use ◌++◌ };
+
+use crate::{place, split, Forward, Shape};
+use serve::Part;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Flight {
+    pub parts: Vec<Part>,
+    pub forwards: Vec<Forward>,
+    /// How many of the passes have run.
+    pub at: usize,
+    /// For each part the tokens that the mover gave to it.
+    pub given: Vec<Vec<u32>>,
+    ghost inside: { at ≤ length forwards },
+}
+
+impl Flight {
+    #[total]
+    pub fn new(parts: Vec<Part>, shapes: &[Shape]) -> Flight
+        ensures start { (result.parts ≡ parts) × (result.at ≡ 0) × (result.given ≡ empties (length parts)) }
+        ensures once { all_parts result.forwards ≡ those false 0 shapes.now ++ those true 0 shapes.now }
+        ensures fine { all_fine shapes.now result.forwards ≡ true }
+    {
+        let (mut given, mut left) = (Vec::new(), parts.len());
+        while left > 0 {
+            given.push(Vec::new());
+            left -= 1;
+        }
+        Flight { parts, forwards: split(shapes), at: 0, given }
+    }
+
+    /// The pass that runs next, or runs now. There is none after the last one.
+    #[total]
+    pub fn forward(&self) -> Option<&Forward>
+        ensures none { result ≡ None → self.now.at ≡ length self.now.forwards }
+        ensures some { (it : _) → result ≡ Some it → get_elem? self.now.forwards self.now.at ≡ Some it.now }
+    {
+        if self.at < self.forwards.len() { Some(&self.forwards[self.at]) } else { None }
+    }
+
+    /// The mover has run that pass, and this is its answer. Nothing if there is no such pass, or if the answer has more
+    /// tokens than it needs, or fewer.
+    #[total]
+    pub fn heard(self, tokens: &[Option<u32>]) -> Option<Flight>
+        ensures none {
+            result ≡ None → (forward : _) → get_elem? self.forwards self.at ≡ Some forward
+            → place forward.kind self.parts forward.parts tokens.now self.given ≡ None
+        }
+        ensures some {
+            (it : _) → result ≡ Some it
+            → (forward : _) × (get_elem? self.forwards self.at ≡ Some forward)
+                × (place forward.kind self.parts forward.parts tokens.now self.given ≡ Some it.given)
+                × (it.at ≡ self.at + 1) × (it.parts ≡ self.parts) × (it.forwards ≡ self.forwards)
+        }
+    {
+        let Flight { parts, forwards, at, given } = self;
+        if at >= forwards.len() {
+            return None;
+        }
+        let given = place(given, &forwards[at], parts.as_slice(), tokens)?;
+        Some(Flight { parts, forwards, at: at + 1, given })
+    }
+}

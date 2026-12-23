@@ -445,6 +445,10 @@ int main(int argc, char **argv) {
         const bool ends = begun && below(4) == 0;
         now += below(40000);
         List message = turns ? List{2, below(4) != 0, now, below(3) ? below(600000) : 0, below(2)} : List{1, below(4) != 0, ends};
+        // Some prompts may have a limit for their next chunk.
+        List firsts;
+        for (u32 slot = 0; turns && slot < slots; ++slot) firsts.push_back(below(4) ? 0 : 1 + below(200));
+        if (turns) put(message, firsts);
         for (u32 slot = 0; slot < slots; ++slot) {
             static const u32 sizes[] = {0, 1, 2, 7, 64, 100, 4000};
             u32 rows = sizes[below(7)];
@@ -459,6 +463,10 @@ int main(int argc, char **argv) {
             if (!turns) message.push_back(rows);
             put(message, drafts);
         }
+        auto check_first = [&](const Part &part) {
+            const Request &one = requests[running[part.slot]];
+            if (turns && one.given.empty() && firsts[part.slot] && part.tokens.size() > firsts[part.slot]) wrong("a chunk is longer than it may be", part.slot);
+        };
         send(message);
         List answer = receive();
         Reader reader{answer};
@@ -474,7 +482,7 @@ int main(int argc, char **argv) {
             if (begun) {
                 if (part.slot != chunk.slot || part.from != chunk.from || part.tokens != chunk.tokens) { wrong("another chunk", part.slot); break; }
                 for (int source = 0; source < 4; ++source) if (part.tables[source] != chunk.tables[source]) wrong("the chunk has other pages now", part.slot);
-            } else ran = layer = 0, ++begins;
+            } else ran = layer = 0, ++begins, check_first(part);
             if (from != layer || to <= from || to > 20) wrong("a piece of other layers", part.slot);
             if (part.tokens.size() < least) wrong("a short chunk stops", part.slot);
             const auto theirs = tell(3, from, to, {part});
@@ -529,6 +537,7 @@ int main(int argc, char **argv) {
             check_part(part);
             const List &text = texts[part.slot];
             const bool rest = last && part.slot == chunk.slot;
+            if (!rest) check_first(part);
             if (rest && (part.from != chunk.from || part.tokens != chunk.tokens || !part.drafts.empty())) { wrong("another chunk ends", part.slot); return 1; }
             for (int source = 0; rest && source < 4; ++source) if (part.tables[source] != chunk.tables[source]) wrong("the chunk has other pages now", part.slot);
             std::vector<u64> sums;

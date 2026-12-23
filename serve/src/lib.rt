@@ -13,11 +13,12 @@
 
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad, job_of, part_of, parts_of, sensible, shares,
-        starts_same, text_of, work
+        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad,
+        job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
 };
-ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right };
+ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.Logic use ◌≢◌ };
@@ -87,8 +88,10 @@ impl Engine {
     #[total]
     pub fn new(count: u32, capacity: u32) -> Engine
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (slot : _) → job_of slot result ≡ None }
         ensures empty { (slot : _) → held_by slot result ≡ 0 }
+        ensures size { result.memory.count ≡ count }
     {
         let memory = Memory::new(count, capacity);
         let (mut texts, mut jobs) = (Vec::new(), Vec::new());
@@ -121,7 +124,12 @@ impl Engine {
     #[total]
     pub fn job(&self, slot: u32) -> Option<Job>
         requires { slot < self.now.memory.count }
-        ensures { result ≡ job_of slot self.now }
+        ensures is { result ≡ job_of slot self.now }
+        ensures known {
+            (one : _) → result ≡ Some one
+            → (0 < one.prompt) × (one.prompt ≤ length (text_of slot self.now)) × (length (text_of slot self.now) < one.end)
+                × (one.end < 2 ^ 31)
+        }
     {
         self.jobs[slot as usize]
     }
@@ -147,6 +155,11 @@ impl Engine {
             → Submitted (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
                 prompt choices.now got self.old self.new
         }
+        ensures there {
+            (got : _) → result ≡ Some got
+            → job_of got.slot self.new ≡ Some (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
+        }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
         ensures right {
             (got : _) → result ≡ Some got
@@ -154,15 +167,41 @@ impl Engine {
             → Made got.copies before after → Right model rows after self.new
         }
     {
-        let end = prompt.len() as u32 + most;
-        let choices = self.sensible(choices, prompt.as_slice());
+        let count = prompt.len() as u32;
+        self.submit_text(id, prompt, count, most, stop, choices)
+    }
+
+    /// As `submit`, for a request that has some of its tokens already: `text` is its prompt, and then these. So a choice may
+    /// have the whole prompt.
+    #[total]
+    pub fn submit_text(
+        &mut self, id: u64, text: Vec<u32>, prompt: u32, most: u32, stop: Option<u32>, choices: &[Start],
+    ) -> Option<Admitted>
+        requires some { (0 < prompt) × (prompt ≤ length text) }
+        requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old }
+        ensures admitted {
+            (got : _) → result ≡ Some got
+            → Submitted (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) text choices.now got self.old self.new
+        }
+        ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
+        ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Says model prompt text → Right model rows before self.old
+            → Made got.copies before after → Right model rows after self.new
+        }
+    {
+        let end = prompt + most;
+        let choices = self.sensible(choices, text.as_slice());
         let got = match self.memory.admit(choices.as_slice(), end) {
             Some(got) => got,
             None => return None,
         };
         let slot = got.slot as usize;
-        self.jobs[slot] = Some(Job { id, prompt: prompt.len() as u32, end, stop });
-        self.texts[slot] = prompt;
+        self.jobs[slot] = Some(Job { id, prompt, end, stop });
+        self.texts[slot] = text;
         Some(got)
     }
 
@@ -257,6 +296,27 @@ impl Engine {
         true
     }
 
+    /// Empties a slot that is parked.
+    #[total]
+    pub fn evict(&mut self, slot: u32) -> bool
+        ensures not_parked { result ≡ false → (self.new ≡ self.old) × (is_parked slot self.old.memory.parked ≡ false) }
+        ensures evicted {
+            result ≡ true → (is_parked slot self.old.memory.parked ≡ true) × Evicted slot self.old.memory self.new.memory
+        }
+        ensures same { (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs) }
+        ensures others { Beside slot self.old self.new }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
+            → Right model rows cells self.new
+        }
+    {
+        if !self.memory.is_parked(slot) {
+            return false;
+        }
+        self.memory.evict(slot);
+        true
+    }
+
     /// Lets a request begin again, with other choices. So one that waited for another can go on from there, once that has
     /// got far enough. It is never refused. Only a request that has no token yet can do it.
     #[total]
@@ -266,6 +326,10 @@ impl Engine {
                 × ((job : _) → job_of slot self.old ≡ Some job → length (text_of slot self.old) ≢ job.prompt)
         }
         ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old self.new }
+        ensures there {
+            (got : _) (job : _) → result ≡ Some got → job_of slot self.old ≡ Some job → job_of got.slot self.new ≡ Some job
+        }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running {
             (other : _) (one : _) → other ≢ slot → job_of other self.old ≡ Some one → Runs_on other self.old self.new
         }
@@ -429,7 +493,7 @@ impl Pass {
 
 /// Whether two lists have the same first `count` items.
 #[total]
-fn starts_same(one: &[u32], other: &[u32], count: usize) -> bool
+pub fn starts_same(one: &[u32], other: &[u32], count: usize) -> bool
     ensures { result ≡ starts_same count one.now other.now }
 {
     if one.len() < count || other.len() < count {

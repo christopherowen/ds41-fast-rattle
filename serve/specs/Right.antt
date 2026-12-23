@@ -12,15 +12,17 @@ from native.List use get_elem?, get_or, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
+-- What comes after the first `prompt` tokens of a text is what the model says after these.
+abbrev pub Says : Model → (prompt : ℕ) → (text : List ℕ) → Type 0
+Says model prompt text = text ≡ take prompt text ++ run model (take prompt text) (length text - prompt)
+
 -- Each slot's pages have the rows of the tokens that it holds, and what a request got after its prompt is what the
 -- model gives one at a time.
 pub record Right (model : Model) (rows : Rows ℕ) (cells : Cells ℕ) (engine : Engine) : Type 0 where
   pub reads : (slot : ℕ) → slot < engine.memory.count
       → Reads rows cells engine.memory.slots.pool.tables slot
         (take (tokens_in slot engine.memory.slots.entries) (get_or engine.texts slot []))
-  pub made : (slot : ℕ) (job : Job) → get_or engine.jobs slot None ≡ Some job
-      → let text = get_or engine.texts slot [] in
-        text ≡ take job.prompt text ++ run model (take job.prompt text) (length text - job.prompt)
+  pub made : (slot : ℕ) (job : Job) → get_or engine.jobs slot None ≡ Some job → Says model job.prompt (get_or engine.texts slot [])
 
 -- The rows after the part, if all its drafts were kept.
 abbrev pub all_rows : Part → ℕ

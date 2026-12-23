@@ -1,0 +1,142 @@
+-- What a list of orders does.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Orders ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.crate.proofs.Lists use append-nil
+from Rattle.begin.specs use forget, left_over, nobody, stays
+from Rattle.begin.specs.Mover use All_there, Check, May, Obeys, World, after, at, does, forgets
+from Rattle.begin.types use Past
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.orders.types use Order
+from Rattle.serve.types use Engine
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub at-same : {V : Type 0} (place : ℕ) (what : V) (before : ℕ → V) → at place what before place ≡ what
+at-same place what before = ap (λ test. cond test what (before place)) {x = eqb place place} {y = true} grind
+
+pub at-other : {V : Type 0} (place other : ℕ) (what : V) (before : ℕ → V) → other ≢ place
+    → at place what before other ≡ before other
+at-other place other what before differs =
+    ap (λ test. cond test what (before other)) {x = eqb other place} {y = false} (grind only differs)
+
+pub after-both : (first second : List Order) (world : World)
+    → after (first ++ second) world ≡ after second (after first world)
+after-both [] _ _ = refl
+after-both (order ∷ rest) second world = after-both rest second (does order world)
+
+pub obeys-both : (first second : List Order) (world : World) → Obeys first world → Obeys second (after first world)
+    → Obeys (first ++ second) world
+obeys-both [] _ _ _ obeys = obeys
+obeys-both (order ∷ rest) second world (may, others) obeys =
+    (may, obeys-both rest second (does order world) others obeys)
+
+-- ## Forgetting
+
+pub is_in : (number : ℕ) → List ℕ → Bool
+is_in _ [] = false
+is_in number (first ∷ rest) = cond (eqb number first) true (is_in number rest)
+
+pub forgets-other : (numbers : List ℕ) (checks : ℕ → Option Check) (number : ℕ) → is_in number numbers ≡ false
+    → forgets numbers checks number ≡ checks number
+unfolding is_in
+forgets-other [] _ _ _ = refl
+forgets-other (first ∷ rest) checks number out =
+    on (eqb number first) refl out (forgets-other rest (at first None checks) number)
+  where
+    on : (test : Bool) → eqb number first ≡ test → cond test true (is_in number rest) ≡ false
+        → (is_in number rest ≡ false → forgets rest (at first None checks) number ≡ at first None checks number)
+        → forgets rest (at first None checks) number ≡ checks number
+    on true _ never _ = absurd (grind only never)
+    on false differs out more = more out ∙ ap (λ test. cond test None (checks number)) differs
+
+pub forgets-none : (numbers : List ℕ) (checks : ℕ → Option Check) (number : ℕ) → checks number ≡ None
+    → forgets numbers checks number ≡ None
+forgets-none [] _ _ none = none
+forgets-none (first ∷ rest) checks number none = forgets-none rest (at first None checks) number (on (eqb number first))
+  where
+    on : (test : Bool) → cond test None (checks number) ≡ None
+    on true = refl
+    on false = none
+
+pub forgets-in : (numbers : List ℕ) (checks : ℕ → Option Check) (number : ℕ) → is_in number numbers ≡ true
+    → forgets numbers checks number ≡ None
+unfolding is_in
+forgets-in [] _ _ never = absurd (grind only never)
+forgets-in (first ∷ rest) checks number there =
+    on (eqb number first) refl there (forgets-in rest (at first None checks) number)
+  where
+    on : (test : Bool) → eqb number first ≡ test → cond test true (is_in number rest) ≡ true
+        → (is_in number rest ≡ true → forgets rest (at first None checks) number ≡ None)
+        → forgets rest (at first None checks) number ≡ None
+    on true same _ _ =
+        forgets-none rest (at first None checks) number (ap (λ test. cond test None (checks number)) same)
+    on false _ there more = more there
+
+pub there-one-more : (numbers : List ℕ) (checks : ℕ → Option Check) (last : ℕ) → All_there numbers checks
+    → forgets numbers checks last ≢ None → All_there (numbers ++ [ last ]) checks
+there-one-more [] _ _ _ there = (there, _)
+there-one-more (first ∷ rest) checks last (some, others) there =
+    (some, there-one-more rest (at first None checks) last others there)
+
+-- ## The checkpoints that nobody can use
+
+pub in-one-more : (numbers : List ℕ) (last number : ℕ) → is_in number (numbers ++ [ last ])
+    ≡ cond (is_in number numbers) true (eqb number last)
+unfolding is_in
+in-one-more [] last number = on (eqb number last)
+  where
+    on : (test : Bool) → cond test true false ≡ test
+    on true = refl
+    on false = refl
+in-one-more (first ∷ rest) last number =
+    ap (cond (eqb number first) true) (in-one-more rest last number) ∙ on (eqb number first)
+  where
+    on : (test : Bool) → cond test true (cond (is_in number rest) true (eqb number last))
+        ≡ cond (cond test true (is_in number rest)) true (eqb number last)
+    on true = refl
+    on false = refl
+
+or-not : (was : Bool) {is : Bool} → is ≡ false → cond was true is ≡ was
+or-not true _ = refl
+or-not false none = none
+
+mod _ (slots : List Past) (engine : Engine) (new : Option ℕ) where
+  abbrev pub goes : ℕ → Bool
+  goes slot = not (stays new slot engine) && ltb 0 (get_or slots slot nobody).kept
+
+  pub left-later : (count slot : ℕ) → count ≤ slot → is_in slot (left_over slots engine new count) ≡ false
+  unfolding is_in
+  left-later zero _ _ = refl
+  left-later (suc one) slot later = on (goes one) (left-later one slot (omega only later))
+    where
+      on : (test : Bool) → is_in slot (left_over slots engine new one) ≡ false
+          → is_in slot (left_over slots engine new one ++ cond test [ one ] []) ≡ false
+      on true none = in-one-more (left_over slots engine new one) one slot
+        ∙ ap (λ test. cond test true (eqb slot one)) none ∙ grind only later
+      on false none = subst (λ those. is_in slot those ≡ false) (sym (append-nil _)) none
+
+  pub left-in : (count slot : ℕ) → slot < count → is_in slot (left_over slots engine new count) ≡ goes slot
+  left-in zero _ never = absurd (omega only never)
+  left-in (suc one) slot below = elim (same_or_not slot one) [
+      | inl same ↦ on-same (goes one) (left-later one slot (omega only same)) same ∙ ap goes (sym same)
+      | inr differs ↦ on-other (goes one) differs ∙ left-in one slot (omega only (below, differs))
+    ]
+    where
+      on-same : (test : Bool) → is_in slot (left_over slots engine new one) ≡ false → slot ≡ one
+          → is_in slot (left_over slots engine new one ++ cond test [ one ] []) ≡ test
+      on-same true none same = in-one-more (left_over slots engine new one) one slot
+        ∙ ap (λ test. cond test true (eqb slot one)) none ∙ grind only same
+      on-same false none _ = subst (λ those. is_in slot those ≡ false) (sym (append-nil _)) none
+
+      on-other : (test : Bool) → slot ≢ one → is_in slot (left_over slots engine new one ++ cond test [ one ] [])
+          ≡ is_in slot (left_over slots engine new one)
+      on-other true differs = in-one-more (left_over slots engine new one) one slot
+        ∙ or-not (is_in slot (left_over slots engine new one)) (grind only differs)
+      on-other false _ = ap (is_in slot) (append-nil _)
