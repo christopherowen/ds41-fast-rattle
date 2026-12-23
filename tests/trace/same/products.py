@@ -166,3 +166,12 @@ def compare_unpacked(l):
     if weight.startswith('device'): weight, scale = f'{name}.columns', f'{name}.columns_scale'
     return 'compare_unpacked', [*extra, *same.nothing, *small, frequent, k, 1, 1, weight, n * k // 4,
                                 scale, n * k // 1024, f'{name}.wrong', 1]
+
+# In this phase only lines about buffers that it makes are compared. These are about others, or have no name there.
+MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b)|ffn\.shared_experts\.w2)'
+same.only('rust', rf'^copy d2h host <- {MATRIX}\.(weight|scale) ', "ds41-fast copies a matrix that it packs too, but on "
+          "the stream", 'start')
+same.only('rust', rf'^((allocate|free) device|fill|copy d2h host <-) {MATRIX}\.wrong\b', "ds41-fast counts what the packed "
+          "matrix has wrong in a buffer without a name", 'start')
+same.only('rust', rf'^((allocate|free) device|copy h2d) {MATRIX}\.columns(_scale)?\b', "ds41-fast copies these columns on "
+          "the GPU, into a buffer without a name", 'start')

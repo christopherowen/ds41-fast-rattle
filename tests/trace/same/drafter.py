@@ -413,3 +413,18 @@ same.only('cpp', r'^copy-async h2d d_sample_(seeds|temps|pos|top_ps) <- h_dspark
 # ---------------------------------------------------------------- the start
 same.only('rust', r'^(allocate device|fill) d_(token_ids|positions|sample_(seeds|pos|temps|top_ps)) ',
           "ds41-fast has the batches of the drafter where those of the passes are", 'start')
+# Buffers that are smaller here.
+for each, there, here, reason in (
+        ('device d_dspark_seed_pos', 768, 512, "the positions that the last layer keeps have a buffer of their own"),
+        ('device d_dspark_step_pack', 8192, 7168, "64 lists of 112 bytes are all that it gets"),
+        ('device d_logits_local', 66191360, 24821760, "a batch has no more than 192 rows"),
+        ('pinned h_dspark_meta_slab', 6528, 6464, "the last 64 bytes are never sent")):
+    same.line(rf'^(allocate {each}) {there}$', rf'\1 {here}', reason)
+    same.line(rf'^(fill {each.split()[1]} 0) {there} ', rf'\1 {here} ', reason)
+same.only('rust', r'^(allocate device|fill) d_dspark_kept_pos ', "the same", 'start')
+# How `few_codes` adds what its blocks have made.
+JOINED = "it has no name there"
+same.line(r'^allocate device device\d+ 196608$', 'allocate device d_dspark_joined 196608', JOINED)
+same.line(r'^allocate device device\d+ 256$', 'allocate device d_dspark_joins 256', JOINED)
+same.only('rust', r'^fill d_dspark_join(ed|s) 0 ', "ds41-fast only clears the second one, on the stream", 'start')
+same.only('rust', r'^allocate pinned h_dspark_seed ', "ds41-fast sends these from vectors", 'start')
