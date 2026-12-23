@@ -1,5 +1,5 @@
-//! From the end of one half of a layer to the start of the next, for blocks of sixteen rows: the streams' update, their
-//! projection to the next mixing numbers, and the next input, mixed, normalized and quantized.
+//! From the end of one half of a layer to the start of the next, for blocks of 16 rows or 32: the streams' update,
+//! their projection to the next mixing numbers, and the next input, mixed, normalized and quantized.
 //!
 //! The paths and lines are those of ds41-fast.
 
@@ -17,55 +17,62 @@ use cuda_device::{
 
 /// Words of 16 bytes in a stream of a row.
 const STREAM: usize = 640;
-/// Rows of a block.
-const TILE: usize = 16;
 
 /// Starts to load 64 columns of each stream's weights as three bf16 terms, or with `floats` loads them in f32 and
-/// splits them. The words are at `to`, ordered by stream, term and one of 24 numbers, and turned by the number.
+/// splits them. The words are at `to`, ordered by stream, term and one of 24 numbers, and turned by the number. All
+/// `threads` of the block take part, 128 or 256.
 ///
 /// # Safety
 /// `to` has room for 2304 words. Nobody touches them until the copies have arrived.
 #[device]
 #[inline(always)]
-unsafe fn load_weights(floats: bool, to: *mut u128, weights: &[u128], part: usize, thread: usize, policy: u64) {
+unsafe fn load_weights(
+    floats: bool, to: *mut u128, weights: &[u128], part: usize, thread: usize, threads: usize, policy: u64,
+) {
     if floats {
         #[unroll]
         for step in 0..12usize {
-            let at = step * 128 + thread;
-            let (number, stream, four) = (at / 64, at / 16 % 4, at % 16);
-            let by = load_floats_cg(&weights[(number * 4 + stream) * (2 * STREAM) + part * 16 + four], policy);
-            let (one, two) = (in_three(by[0], by[1]), in_three(by[2], by[3]));
-            let word = (stream * 72 + number) * 8 + (four / 2 ^ number % 8);
-            #[unroll]
-            for term in 0..3usize {
-                let pair = one[term] as u64 | (two[term] as u64) << 32;
-                unsafe { *(to.add(term * 192 + word) as *mut u64).add(four % 2) = pair };
+            if step * threads < 1536 {
+                let at = step * threads + thread;
+                let (number, stream, four) = (at / 64, at / 16 % 4, at % 16);
+                let by = load_floats_cg(&weights[(number * 4 + stream) * (2 * STREAM) + part * 16 + four], policy);
+                let (one, two) = (in_three(by[0], by[1]), in_three(by[2], by[3]));
+                let word = (stream * 72 + number) * 8 + (four / 2 ^ number % 8);
+                #[unroll]
+                for term in 0..3usize {
+                    let pair = one[term] as u64 | (two[term] as u64) << 32;
+                    unsafe { *(to.add(term * 192 + word) as *mut u64).add(four % 2) = pair };
+                }
             }
         }
     } else {
         #[unroll]
         for step in 0..18usize {
-            let at = step * 128 + thread;
-            unsafe { copy_16(to.add(at), &weights[part * 2304 + at], policy) };
+            if step * threads < 2304 {
+                let at = step * threads + thread;
+                unsafe { copy_16(to.add(at), &weights[part * 2304 + at], policy) };
+            }
         }
         unsafe { cp_async_commit_group() };
     }
 }
 
-/// Adds the products of 64 columns of each stream to a warp's sums, one for each term of the weights.
+/// Adds the products of 64 columns of each stream to a warp's sums, one for each term of the weights. The warp has the
+/// sixteen rows from `first` on, of `tile` rows, and eight of the 24 numbers.
 ///
 /// # Safety
-/// `rows` and `by` are in shared memory, with 512 and 2304 words. All lanes of the warp call it together.
+/// `rows` and `by` are in shared memory, with `32 * tile` and 2304 words. All lanes of the warp call it together.
 #[device]
 #[inline(always)]
-unsafe fn multiply(mut sums: [[f32; 4]; 3], rows: *const u128, by: *const u128, thread: usize) -> [[f32; 4]; 3] {
-    let (eight, lane) = (thread / 32, thread % 32);
+unsafe fn multiply(
+    mut sums: [[f32; 4]; 3], rows: *const u128, by: *const u128, tile: usize, first: usize, eight: usize, lane: usize,
+) -> [[f32; 4]; 3] {
     #[unroll]
     for stream in 0..4usize {
         #[unroll]
         for half in 0..2usize {
             unsafe {
-                let x = rows.add((stream * TILE + lane % 16) * 8) as *const u32;
+                let x = rows.add((stream * tile + first + lane % 16) * 8) as *const u32;
                 let x_low = ldmatrix_x4(x.add(((half * 4 + lane / 16) ^ lane % 8) * 4));
                 let x_high = ldmatrix_x4(x.add(((half * 4 + 2 + lane / 16) ^ lane % 8) * 4));
                 #[unroll]
@@ -176,16 +183,16 @@ fn squared(it: Squares) -> f64 {
     (it.high as f64 + it.low as f64) + it.far
 }
 
-/// Puts eight values of each stream of a row at `to` and 128 words apart.
+/// Puts eight values of each stream of a row at `to`, `8 * tile` words apart.
 ///
 /// # Safety
 /// The four places are in shared memory and this thread's own.
 #[device]
 #[inline(always)]
-unsafe fn put_rows(to: *mut u128, streams: [[u32; 4]; 4]) {
+unsafe fn put_rows(to: *mut u128, tile: usize, streams: [[u32; 4]; 4]) {
     #[unroll]
     for stream in 0..4usize {
-        unsafe { *to.add(stream * TILE * 8) = whole(streams[stream]) };
+        unsafe { *to.add(stream * tile * 8) = whole(streams[stream]) };
     }
 }
 
@@ -213,17 +220,18 @@ pub fn mix(exact: bool, streams: [[u32; 4]; 4], premix: [f32; 4]) -> ([u32; 4], 
     (values, squared(squares), squared(add_squares(exact, NONE, values)))
 }
 
-/// Copies `each` numbers of each row from row `first` on to shared memory. Rows past the end get zeros.
+/// Copies `each` numbers of each of `tile` rows from row `first` on to shared memory. Rows past the end get zeros. A
+/// row has eight threads.
 ///
 /// # Safety
-/// `to` has room for the numbers of sixteen rows.
+/// `to` has room for the numbers of `tile` rows.
 #[inline(always)]
-unsafe fn share(to: *mut f32, from: &[f32], first: usize, each: usize, thread: usize) {
+unsafe fn share(to: *mut f32, from: &[f32], tile: usize, first: usize, each: usize, thread: usize) {
     let mut at = thread;
-    while at < TILE * each {
+    while at < tile * each {
         let value = if first * each + at < from.len() { from[first * each + at] } else { 0.0 };
         unsafe { *to.add(at) = value };
-        at += 128;
+        at += tile * 8;
     }
 }
 
@@ -267,23 +275,26 @@ pub fn most_of(values: [u32; 4]) -> f32 {
     x.max(y)
 }
 
-/// The kernels of this file. `$first` is the first row of the tile, `$row` is the row of a thread, which has eight
-/// values at word `$at` of each stream. `$start` runs at the start of a tile, `$streams` makes the thread's new values
-/// of the four streams, and `$keep` stores the codes and the scale.
+/// The kernels of this file, for blocks of `$tile` rows with eight threads each. `$first` is the first row of the tile,
+/// `$row` is the row of a thread, which has eight values at word `$at` of each stream. `$start` runs at the start of a
+/// tile, `$streams` makes the thread's new values of the four streams, and `$keep` stores the codes and the scale.
 macro_rules! next {
     (
-        $floats:expr, $exact:expr, $rows:ident, $weights:ident, $premix:ident, $norm:ident, $mixes:ident, $x:ident,
-        $keep_norm:ident, $epsilon:ident, $thread:ident, $policy:ident;
+        $tile:expr, $floats:expr, $exact:expr, $rows:ident, $weights:ident, $premix:ident, $norm:ident, $mixes:ident,
+        $x:ident, $keep_norm:ident, $epsilon:ident, $thread:ident, $policy:ident;
         |$first:ident| { $($start:tt)* } |$row:ident, $at:ident| $streams:block
         |$codes:ident, $scale:ident| $keep:block
     ) => {
-        static mut ROWS: SharedArray<u128, { 4 * TILE * 8 }, 16> = SharedArray::UNINIT;
+        static mut ROWS: SharedArray<u128, { 4 * $tile * 8 }, 16> = SharedArray::UNINIT;
         static mut BY: SharedArray<u128, 2304, 16> = SharedArray::UNINIT;
-        static mut PREMIX: SharedArray<f32, { TILE * 4 }> = SharedArray::UNINIT;
-        static mut INVERSE: SharedArray<f32, { TILE * 2 }> = SharedArray::UNINIT;
+        static mut PREMIX: SharedArray<f32, { $tile * 4 }> = SharedArray::UNINIT;
+        static mut INVERSE: SharedArray<f32, { $tile * 2 }> = SharedArray::UNINIT;
         let rows = $rows as usize;
         let $thread = thread::threadIdx_x() as usize;
-        let (eight, lane) = ($thread / 32, $thread % 32);
+        let lane = $thread % 32;
+        // Three warps multiply each sixteen rows.
+        let (above, eight) = if $tile == 16 { (0, $thread / 32) } else { ($thread / 96 * 16, $thread / 32 % 3) };
+        let multiplies = $thread < $tile * 6;
         let ($policy, last) = (evict_first(), evict_last());
         let (to_rows, to_by) = (&raw mut ROWS as *mut u128, &raw mut BY as *mut u128);
         let own = $thread / 8;
@@ -291,14 +302,14 @@ macro_rules! next {
         // A grid with fewer blocks than tiles goes over them in turns. If nobody needs the normalized rows, a block
         // then keeps its mixed rows in one place.
         let blocks = thread::gridDim_x() as usize;
-        let reuse = $exact && $keep_norm == 0 && blocks * TILE <= rows;
+        let reuse = $exact && $keep_norm == 0 && blocks * $tile <= rows;
         let mut tile = thread::blockIdx_x() as usize;
-        while tile * TILE < rows {
-            let $first = tile * TILE;
+        while tile * $tile < rows {
+            let $first = tile * $tile;
             let $row = $first + own;
             let there = $row < rows;
-            let x_row = if reuse { thread::blockIdx_x() as usize * TILE + own } else { $row };
-            unsafe { share(&raw mut PREMIX as *mut f32, $premix, $first, 4, $thread) };
+            let x_row = if reuse { thread::blockIdx_x() as usize * $tile + own } else { $row };
+            unsafe { share(&raw mut PREMIX as *mut f32, $premix, $tile, $first, 4, $thread) };
             $($start)*
             let premix = unsafe {
                 [PREMIX[own * 4], PREMIX[own * 4 + 1], PREMIX[own * 4 + 2], PREMIX[own * 4 + 3]]
@@ -310,25 +321,25 @@ macro_rules! next {
             let mut x_squares = 0.0f64;
             let mut part = 0usize;
             while part < 80 {
-                unsafe { load_weights($floats, to_by, $weights, part, $thread, last) };
+                unsafe { load_weights($floats, to_by, $weights, part, $thread, $tile * 8, last) };
                 let $at = part * 8 + column;
                 let to = unsafe { to_rows.add(own * 8 + (column ^ own % 8)) };
                 if there {
                     let streams: [[u32; 4]; 4] = $streams;
                     let (values, squares, x_square) = mix($exact, streams, premix);
-                    unsafe { put_rows(to, streams) };
+                    unsafe { put_rows(to, $tile, streams) };
                     all_squares += squares;
                     x_squares += x_square;
                     store_16(place!($x, x_row * STREAM + $at), values, last);
                 } else {
-                    unsafe { put_rows(to, [[0; 4]; 4]) };
+                    unsafe { put_rows(to, $tile, [[0; 4]; 4]) };
                 }
                 if !$floats {
                     unsafe { cp_async_wait_all() };
                 }
                 thread::sync_threads();
-                if eight < 3 {
-                    sums = unsafe { multiply(sums, to_rows, to_by, $thread) };
+                if multiplies {
+                    sums = unsafe { multiply(sums, to_rows, to_by, $tile, above, eight, lane) };
                     if part % 2 == 1 {
                         tree = climb(tree, part / 2, sums);
                         sums = [[0.0; 4]; 3];
@@ -348,21 +359,21 @@ macro_rules! next {
                 let epsilon = $epsilon as f64;
                 unsafe {
                     INVERSE[own] = (1.0 / (all_squares / 20480.0 + epsilon).sqrt()) as f32;
-                    INVERSE[TILE + own] = (1.0 / (x_squares / 5120.0 + epsilon).sqrt()) as f32;
+                    INVERSE[$tile + own] = (1.0 / (x_squares / 5120.0 + epsilon).sqrt()) as f32;
                 }
             }
             thread::sync_threads();
 
-            if eight < 3 {
+            if multiplies {
                 for k in 0..4usize {
-                    let place = lane / 4 + k / 2 * 8;
+                    let place = above + lane / 4 + k / 2 * 8;
                     if $first + place < rows {
                         let number = eight * 8 + lane % 4 * 2 + k % 2;
                         put!($mixes, ($first + place) * 24 + number, tree.all[k] * INVERSE[place]);
                     }
                 }
             }
-            let by = unsafe { INVERSE[TILE + own] };
+            let by = unsafe { INVERSE[$tile + own] };
             let mut part = 0usize;
             while part < 80 {
                 let $at = part * 8 + column;
@@ -373,7 +384,8 @@ macro_rules! next {
                     values = normed(load_16(from, if reuse { last } else { $policy }), words($norm[$at]), by);
                     most = most_of(values);
                     if $keep_norm != 0 {
-                        store_16(place!($x, $row * STREAM + $at), values, $policy);
+                        let policy = if $tile == 16 { $policy } else { last };
+                        store_16(place!($x, $row * STREAM + $at), values, policy);
                     }
                 }
                 let most = largest!(most, 1 2);
@@ -459,7 +471,7 @@ macro_rules! project_and_norm {
             ) {
                 let _ = launch;
                 next!(
-                    $floats, false, rows, weights, premix, norm, mixes, x, keep_norm, epsilon, thread, policy;
+                    16, $floats, false, rows, weights, premix, norm, mixes, x, keep_norm, epsilon, thread, policy;
                     |_first| { thread::sync_threads(); }
                     |row, at| { old_streams!(streams, row, at, policy, element) }
                     |it, scale| { keep_codes!(codes, scales, row, at, it, scale, policy); }
@@ -481,17 +493,19 @@ project_and_norm!(
     project_and_norm, true
 );
 
-/// `rt_mhc_post_update_next_fused_hilo_kernel`, and with `$exact` `rt_mhc_post_update_next_fused_p13e_kernel`.
+/// `rt_mhc_post_update_next_fused_hilo_kernel`, and with `$exact` `rt_mhc_post_update_next_fused_p13e_kernel`, or
+/// `rt_mhc_post_update_next_fused_mhc64_kernel` if a tile has 32 rows.
 macro_rules! update_and_norm {
-    ($(#[doc = $doc:literal])* $name:ident, $exact:literal, $narrow:literal, $floats:literal) => {
+    ($(#[doc = $doc:literal])* $name:ident, $tile:literal, $threads:literal, $blocks:literal, $exact:literal,
+        $narrow:literal, $floats:literal) => {
         #[cuda_module]
         mod $name {
             use super::*;
 
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
-            #[launch_bounds(128, 2)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+            #[launch_bounds($threads, $blocks)]
+            #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 before.len() == 2560 * rows, post.len() == 4 * rows, mix.len() == 16 * rows, premix.len() == 4 * rows,
                 norm.len() == 640, mixes.len() == 24 * rows, x.len() == 640 * rows,
             ))]
@@ -501,16 +515,16 @@ macro_rules! update_and_norm {
                 mut x: DisjointSlice<u128>, mut codes: DisjointSlice<u64>, mut scales: DisjointSlice<u8>,
                 mut packed: DisjointSlice<u64>, rows: u32, epsilon: f32, keep_norm: u32,
             ) {
-                static mut MIX: SharedArray<f32, { TILE * 16 }> = SharedArray::UNINIT;
-                static mut POST: SharedArray<f32, { TILE * 4 }> = SharedArray::UNINIT;
+                static mut MIX: SharedArray<f32, { $tile * 16 }> = SharedArray::UNINIT;
+                static mut POST: SharedArray<f32, { $tile * 4 }> = SharedArray::UNINIT;
                 let _ = launch;
                 next!(
-                    $floats, $exact, rows, weights, premix, norm, mixes, x, keep_norm, epsilon, thread, policy;
+                    $tile, $floats, $exact, rows, weights, premix, norm, mixes, x, keep_norm, epsilon, thread, policy;
                     |first| {
                         let (to_mix, to_post) = (&raw mut MIX as *mut f32, &raw mut POST as *mut f32);
                         unsafe {
-                            share(to_mix, mix, first, 16, thread);
-                            share(to_post, post, first, 4, thread);
+                            share(to_mix, mix, $tile, first, 16, thread);
+                            share(to_post, post, $tile, first, 4, thread);
                         }
                         thread::sync_threads();
                         let by = unsafe { weights_of(to_mix, to_post, thread / 8) };
@@ -535,7 +549,7 @@ macro_rules! update_and_norm {
                         }
                         // The packed rows are the ones that the ranks exchange: codes, scales, and 48 bytes for the
                         // router.
-                        if $exact && packed.len() > 0 {
+                        if $exact && $tile == 16 && packed.len() > 0 {
                             store_8(place!(packed, row * 666 + at), it, policy);
                             if at % 4 == 0 {
                                 let word = place!(packed, row * 666 + 640 + at / 32) as *mut u64 as *mut u8;
@@ -554,37 +568,54 @@ update_and_norm!(
     /// streams of each row from the old ones and the layer's output in f32, and then what `project_and_norm_split`
     /// makes from them for the next half of a layer. `after` may be empty, and so may `codes` with `scales`. `packed`
     /// stays unused.
-    update_wide_and_norm_split, false, false, false
+    update_wide_and_norm_split, 16, 128, 2, false, false, false
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_hilo_kernel<false, true>`: the same with weights of f32.
-    update_wide_and_norm, false, false, true
+    update_wide_and_norm, 16, 128, 2, false, false, true
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_hilo_kernel<true, false>`: the layer's output is in bf16.
-    update_and_norm_split, false, true, false
+    update_and_norm_split, 16, 128, 2, false, true, false
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_hilo_kernel<true, true>`: the same with weights of f32.
-    update_and_norm, false, true, true
+    update_and_norm, 16, 128, 2, false, true, true
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_p13e_kernel<false, false>` (include/ds41_prefill_mhc_opt.cuh:105): as
     /// `update_wide_and_norm_split`, with most squares added up in pairs of f32, and for a grid of any size. `packed`
     /// may get the codes and scales too, in rows of 5328 bytes.
-    update_wide_and_norm_split_exact, true, false, false
+    update_wide_and_norm_split_exact, 16, 128, 2, true, false, false
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_p13e_kernel<false, true>`: the same with weights of f32.
-    update_wide_and_norm_exact, true, false, true
+    update_wide_and_norm_exact, 16, 128, 2, true, false, true
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_p13e_kernel<true, false>`: the layer's output is in bf16.
-    update_and_norm_split_exact, true, true, false
+    update_and_norm_split_exact, 16, 128, 2, true, true, false
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_p13e_kernel<true, true>`: the same with weights of f32.
-    update_and_norm_exact, true, true, true
+    update_and_norm_exact, 16, 128, 2, true, true, true
+);
+update_and_norm!(
+    /// `rt_mhc_post_update_next_fused_mhc64_kernel<false, false>` (include/ds41_prefill_mhc64.cuh:55): as
+    /// `update_wide_and_norm_split_exact`, for blocks of 32 rows. `packed` stays unused.
+    update_wide_and_norm_split_32, 32, 256, 1, true, false, false
+);
+update_and_norm!(
+    /// `rt_mhc_post_update_next_fused_mhc64_kernel<false, true>`: the same with weights of f32.
+    update_wide_and_norm_32, 32, 256, 1, true, false, true
+);
+update_and_norm!(
+    /// `rt_mhc_post_update_next_fused_mhc64_kernel<true, false>`: the layer's output is in bf16.
+    update_and_norm_split_32, 32, 256, 1, true, true, false
+);
+update_and_norm!(
+    /// `rt_mhc_post_update_next_fused_mhc64_kernel<true, true>`: the same with weights of f32.
+    update_and_norm_32, 32, 256, 1, true, true, true
 );
 
 /// The word of the experts' output for word `$at` of a row, if it comes in bands of `$band` words with `$stride` rows
@@ -619,22 +650,22 @@ macro_rules! update_twice_and_norm {
                 mut mixes: DisjointSlice<f32>, mut x: DisjointSlice<u128>, mut codes: DisjointSlice<u64>,
                 mut scales: DisjointSlice<u8>, rows: u32, epsilon: f32, keep_norm: u32, band: u32, stride: u32,
             ) {
-                static mut MIX: SharedArray<f32, { TILE * 32 }> = SharedArray::UNINIT;
-                static mut POST: SharedArray<f32, { TILE * 8 }> = SharedArray::UNINIT;
+                static mut MIX: SharedArray<f32, { 16 * 32 }> = SharedArray::UNINIT;
+                static mut POST: SharedArray<f32, { 16 * 8 }> = SharedArray::UNINIT;
                 let _ = launch;
                 next!(
-                    $floats, true, rows, weights, premix, norm, mixes, x, keep_norm, epsilon, thread, policy;
+                    16, $floats, true, rows, weights, premix, norm, mixes, x, keep_norm, epsilon, thread, policy;
                     |first| {
                         let (to_mix, to_post) = (&raw mut MIX as *mut f32, &raw mut POST as *mut f32);
                         unsafe {
-                            share(to_mix, first_mix, first, 16, thread);
-                            share(to_mix.add(TILE * 16), mix, first, 16, thread);
-                            share(to_post, first_post, first, 4, thread);
-                            share(to_post.add(TILE * 4), post, first, 4, thread);
+                            share(to_mix, first_mix, 16, first, 16, thread);
+                            share(to_mix.add(16 * 16), mix, 16, first, 16, thread);
+                            share(to_post, first_post, 16, first, 4, thread);
+                            share(to_post.add(16 * 4), post, 16, first, 4, thread);
                         }
                         thread::sync_threads();
                         let one = unsafe { weights_of(to_mix, to_post, thread / 8) };
-                        let two = unsafe { weights_of(to_mix.add(TILE * 16), to_post.add(TILE * 4), thread / 8) };
+                        let two = unsafe { weights_of(to_mix.add(16 * 16), to_post.add(16 * 4), thread / 8) };
                     }
                     |row, at| {
                         let old = old_streams!(streams, row, at, policy, place);

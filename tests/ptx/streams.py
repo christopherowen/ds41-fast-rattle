@@ -334,6 +334,18 @@ def update_and_norm(narrow, floats_, exact):
 for it in range(8): update_and_norm(bool(it & 1), bool(it & 2), bool(it & 4))
 
 
+def update_and_norm_32(narrow, floats_):
+    name = ('update_and_norm' if narrow else 'update_wide_and_norm') + ('' if floats_ else '_split') + '_32'
+    @test(name, seeds=1, flips=16, cases=[dict(m=35, keep=1), dict(m=69, keep=0, grid=2, spread=True), dict(m=37, keep=0, grid=2)])
+    def _(rng, m, keep, spread=False, grid=None):
+        it = tile_inputs(rng, m, narrow, floats_, spread); grid = grid or blocks(m, 32)
+        return it, Call(f"rt_mhc_post_update_next_fused_mhc64_kernel<{low(narrow)}, {low(floats_)}>", grid, 256, ['x', 'sub', 'post', 'mix', 'pre', 'by', 'norm', 'after', 'mixes', 'out', 'codes', 'scales', m, HIDDEN, 1e-6, keep], shared=53248), \
+            Call(name, grid, 256, [Slice(n) for n in ('x', 'sub', 'post', 'mix', 'pre', 'by', 'norm', 'after', 'mixes', 'out', 'codes', 'scales')] + [Slice('x', 0), m, 1e-6, keep])
+
+
+for it in range(4): update_and_norm_32(bool(it & 1), bool(it & 2))
+
+
 def twice_inputs(rng, m, band, stride, **more):
     it = tile_inputs(rng, m, **more); return it | dict(post1=weights(rng, (m, 4)), mix1=weights(rng, (m, 16)), experts=bf16(rng, max(m, stride) * HIDDEN, -5, 2))
 
@@ -354,21 +366,6 @@ def _(rng, band=0, stride=0, m=3):
 
 
 # ---------------------------------------------------------------- tall.rs
-@test('project_and_mix', seeds=1, flips=16, cases=[dict(m=35), dict(m=32, spread=True)])
-def _(rng, m, spread=False):
-    it = picked(tile_inputs(rng, m, spread=spread), 'x pre by mixes out') | dict(rms=junk(rng, m, np.float32))
-    return it, Call('rt_mhc_project_and_pre_mix_fused_f32_kernel', blocks(m, 32), 256, ['x', 'pre', 'by', 'mixes', 'out', 'rms', m, HIDDEN, 1e-6]), \
-        Call('project_and_mix', blocks(m, 32), 256, [Slice(n) for n in ('x', 'pre', 'by', 'mixes', 'out', 'rms')] + [m, 1e-6])
-
-
-for narrow_ in (False, True):
-    @test('update_and_mix' if narrow_ else 'update_wide_and_mix', seeds=1, flips=16, cases=[dict(m=35), dict(m=32, spread=True)])
-    def _(rng, m, spread=False, narrow_=narrow_):
-        names = ['x', 'sub', 'post', 'mix', 'pre', 'by', 'after', 'mixes', 'out', 'rms']; it = picked(tile_inputs(rng, m, narrow_, spread=spread) | dict(rms=junk(rng, m, np.float32)), ' '.join(names))
-        return it, Call(f'rt_mhc_post_update_next_fused_f32_kernel<{low(narrow_)}>', blocks(m, 32), 256, names + [m, HIDDEN, 1e-6]), \
-            Call('update_and_mix' if narrow_ else 'update_wide_and_mix', blocks(m, 32), 256, [Slice(n) for n in names] + [m, 1e-6])
-
-
 for wide_ in (False, True):
     @test('project_many_wide' if wide_ else 'project_many_rows', seeds=1, flips=16, cases=[dict(m=35), dict(m=32)])
     def _(rng, m, wide_=wide_):

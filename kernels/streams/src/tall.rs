@@ -3,14 +3,11 @@
 //!
 //! The paths and lines are those of ds41-fast.
 
-use crate::next::{element, old_streams, output, update, weights_of};
-use crate::tools::{
-    copy_16, evict_first, evict_last, in_three, load_16, load_floats_cg, mixed, place, store_16, two, whole, words,
-};
+use crate::tools::{copy_16, evict_first, evict_last, in_three, load_16, two, words};
 use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all};
 use cuda_device::wmma::mma_m16n8k16_f32_bf16;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
 };
 use ds41_common::put;
 
@@ -93,57 +90,6 @@ fn add_up(mut sum: f32, pairs: [u32; 4]) -> f32 {
     sum
 }
 
-/// Mixes eight values of the four streams. Returns the mixed values, and the sums of squares of the streams and of the
-/// mixed values.
-#[device]
-#[inline(always)]
-fn mix_tall(streams: [[u32; 4]; 4], premix: [f32; 4]) -> ([u32; 4], f32, f32) {
-    let mut mix = [(0.0f32, 0.0f32); 4];
-    let mut squares = 0.0f32;
-    #[unroll]
-    for stream in 0..4usize {
-        squares = add_up(squares, streams[stream]);
-        #[unroll]
-        for k in 0..4usize {
-            let (a, b) = two!(streams[stream][k], 0);
-            mix[k] = (premix[stream].mul_add(a, mix[k].0), premix[stream].mul_add(b, mix[k].1));
-        }
-    }
-    let mut values = [0u32; 4];
-    #[unroll]
-    for k in 0..4usize {
-        values[k] = convert::cvt_bf16x2_f32(mix[k].0, mix[k].1);
-    }
-    (values, squares, add_up(0.0, values))
-}
-
-/// Copies `each` numbers of each row from row `first` on to shared memory. Rows past the end get zeros.
-///
-/// # Safety
-/// `to` has room for the numbers of 32 rows.
-#[inline(always)]
-unsafe fn share(to: *mut f32, from: &[f32], first: usize, each: usize, thread: usize) {
-    let mut at = thread;
-    while at < TILE * each {
-        let value = if first * each + at < from.len() { from[first * each + at] } else { 0.0 };
-        unsafe { *to.add(at) = value };
-        at += 256;
-    }
-}
-
-/// Puts eight values of each stream of a row at `to` and 288 words apart.
-///
-/// # Safety
-/// The four places are in shared memory and this thread's own.
-#[device]
-#[inline(always)]
-unsafe fn put_tall(to: *mut u128, streams: [[u32; 4]; 4]) {
-    #[unroll]
-    for stream in 0..4usize {
-        unsafe { *to.add(stream * TILE * 9) = whole(streams[stream]) };
-    }
-}
-
 /// One over the root mean square of `$count` values with this sum of squares.
 macro_rules! inverse {
     ($squares:expr, $count:literal, $epsilon:ident) => {
@@ -167,166 +113,7 @@ macro_rules! keep_mixes {
     };
 }
 
-/// The kernels that also mix the next input. `$start` runs at the start, and `$streams` makes the thread's new values
-/// of the four streams of row `$row`, at word `$at` of each.
-macro_rules! tall {
-    (
-        $rows:ident, $weights:ident, $premix:ident, $mixes:ident, $x:ident, $scales:ident, $epsilon:ident,
-        $thread:ident, $policy:ident; |$first:ident| { $($start:tt)* } |$row:ident, $at:ident| $streams:block
-    ) => {
-        static mut ROWS: SharedArray<u128, { 4 * TILE * 9 }, 16> = SharedArray::UNINIT;
-        static mut BY: SharedArray<u128, 648, 16> = SharedArray::UNINIT;
-        static mut PREMIX: SharedArray<f32, { TILE * 4 }> = SharedArray::UNINIT;
-        static mut INVERSE: SharedArray<f32, TILE> = SharedArray::UNINIT;
-        let rows = $rows as usize;
-        let $thread = thread::threadIdx_x() as usize;
-        let ($policy, last) = (evict_first(), evict_last());
-        let (to_rows, to_by) = (&raw mut ROWS as *mut u128, &raw mut BY as *mut u128);
-        let (own, column) = ($thread / 8, $thread % 8);
-        let $first = thread::blockIdx_x() as usize * TILE;
-        let $row = $first + own;
-        unsafe { share(&raw mut PREMIX as *mut f32, $premix, $first, 4, $thread) };
-        $($start)*
-        let premix = unsafe { [PREMIX[own * 4], PREMIX[own * 4 + 1], PREMIX[own * 4 + 2], PREMIX[own * 4 + 3]] };
-
-        let mut sums = [0.0f32; 4];
-        let mut all_squares = 0.0f64;
-        let mut x_squares = 0.0f64;
-        let mut part = 0usize;
-        while part < 80 {
-            let $at = part * 8 + column;
-            let to = unsafe { to_rows.add(own * 9 + column) };
-            if $row < rows {
-                let streams: [[u32; 4]; 4] = $streams;
-                let (values, squares, x_square) = mix_tall(streams, premix);
-                unsafe { put_tall(to, streams) };
-                all_squares += squares as f64;
-                x_squares += x_square as f64;
-                put!($x, $row * STREAM + $at, whole(values));
-            } else {
-                unsafe { put_tall(to, [[0; 4]; 4]) };
-            }
-            thread::sync_threads();
-            let mut stream = 0usize;
-            while stream < 4 {
-                unsafe { split(to_by, $weights, stream * (2 * STREAM) + part * 16, $thread, last) };
-                thread::sync_threads();
-                if $thread / 32 % 4 < 3 {
-                    sums = unsafe { multiply_64(sums, to_rows.add(stream * TILE * 9), to_by, $thread) };
-                }
-                thread::sync_threads();
-                stream += 1;
-            }
-            part += 1;
-        }
-
-        all_squares += warp::shuffle_xor_f64(all_squares, 4);
-        x_squares += warp::shuffle_xor_f64(x_squares, 4);
-        all_squares += warp::shuffle_xor_f64(all_squares, 2);
-        x_squares += warp::shuffle_xor_f64(x_squares, 2);
-        all_squares += warp::shuffle_xor_f64(all_squares, 1);
-        x_squares += warp::shuffle_xor_f64(x_squares, 1);
-        if column == 0 {
-            unsafe { INVERSE[own] = inverse!(all_squares, 20480.0, $epsilon) };
-            if $row < rows {
-                put!($scales, $row, inverse!(x_squares, 5120.0, $epsilon));
-            }
-        }
-        thread::sync_threads();
-        keep_mixes!($mixes, sums, INVERSE, $first, rows, $thread);
-    };
-}
-
-#[cuda_module]
-mod mixing {
-    use super::*;
-
-    /// `rt_mhc_project_and_pre_mix_fused_f32_kernel` (src/runtime/05_embed_mhc.cuh:1147): from the four streams of a
-    /// row its 24 mixing numbers, and the layer's input `x`, mixed by `premix`, with one over its root mean square in
-    /// `scales`.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 2560 * rows, premix.len() == 4 * rows, weights.len() == 122880, mixes.len() == 24 * rows,
-        x.len() == 640 * rows, scales.len() == rows,
-    ))]
-    pub fn project_and_mix(
-        streams: &[u128], premix: &[f32], weights: &[u128], mut mixes: DisjointSlice<f32>, mut x: DisjointSlice<u128>,
-        mut scales: DisjointSlice<f32>, rows: u32, epsilon: f32,
-    ) {
-        let _ = launch;
-        tall!(
-            rows, weights, premix, mixes, x, scales, epsilon, thread, policy;
-            |_first| { thread::sync_threads(); }
-            |row, at| { old_streams!(streams, row, at, policy, element) }
-        );
-    }
-}
-
-/// `rt_mhc_post_update_next_fused_f32_kernel`.
-macro_rules! update_and_mix {
-    ($(#[doc = $doc:literal])* $name:ident, $narrow:literal) => {
-        #[cuda_module]
-        mod $name {
-            use super::*;
-
-            $(#[doc = $doc])*
-            #[kernel(launch_context = launch)]
-            #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                before.len() == 2560 * rows, post.len() == 4 * rows, matrix.len() == 16 * rows,
-                premix.len() == 4 * rows, weights.len() == 122880, after.len() == 2560 * rows,
-                mixes.len() == 24 * rows, x.len() == 640 * rows, scales.len() == rows,
-            ))]
-            pub fn $name(
-                before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32], weights: &[u128],
-                mut after: DisjointSlice<u128>, mut mixes: DisjointSlice<f32>, mut x: DisjointSlice<u128>,
-                mut scales: DisjointSlice<f32>, rows: u32, epsilon: f32,
-            ) {
-                static mut MIX: SharedArray<f32, { TILE * 16 }> = SharedArray::UNINIT;
-                static mut POST: SharedArray<f32, { TILE * 4 }> = SharedArray::UNINIT;
-                let _ = launch;
-                tall!(
-                    rows, weights, premix, mixes, x, scales, epsilon, thread, policy;
-                    |first| {
-                        let (to_mix, to_post) = (&raw mut MIX as *mut f32, &raw mut POST as *mut f32);
-                        unsafe {
-                            share(to_mix, matrix, first, 16, thread);
-                            share(to_post, post, first, 4, thread);
-                        }
-                        thread::sync_threads();
-                        let by = unsafe { weights_of(to_mix, to_post, thread / 8) };
-                    }
-                    |row, at| {
-                        let old = old_streams!(before, row, at, policy, element);
-                        let sub = output!($narrow, sub, row, at, policy);
-                        let new = [update(by[0], old, sub), update(by[1], old, sub), update(by[2], old, sub),
-                            update(by[3], old, sub)];
-                        let to = row * (4 * STREAM) + at;
-                        store_16(place!(after, to), new[0], policy);
-                        store_16(place!(after, to + STREAM), new[1], policy);
-                        store_16(place!(after, to + 2 * STREAM), new[2], policy);
-                        store_16(place!(after, to + 3 * STREAM), new[3], policy);
-                        new
-                    }
-                );
-            }
-        }
-    };
-}
-
-update_and_mix!(
-    /// `rt_mhc_post_update_next_fused_f32_kernel<false>` (src/runtime/05_embed_mhc.cuh:906): the four new streams of
-    /// each row from the old ones and the layer's output in f32, and then what `project_and_mix` makes from them for
-    /// the next half of a layer.
-    update_wide_and_mix, false
-);
-update_and_mix!(
-    /// `rt_mhc_post_update_next_fused_f32_kernel<true>`: the layer's output is in bf16.
-    update_and_mix, true
-);
-
-/// The kernels that only project. Each of `$parts` parts has `$words` words of a row, and `$load` starts to load part
+/// The body of a kernel. Each of `$parts` parts has `$words` words of a row, and `$load` starts to load part
 /// `$part` to one of two buffers.
 macro_rules! project_many {
     (

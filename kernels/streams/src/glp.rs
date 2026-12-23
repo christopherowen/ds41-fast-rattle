@@ -398,8 +398,8 @@ mod kernels {
         #[unroll]
         for to in 0..4 {
             let at = row * 16 + to;
-            let post = first_post[row * 4 + to];
-            first[to] = (first_mix[at], first_mix[at + 4], first_mix[at + 8], first_mix[at + 12], post);
+            let by = first_post[row * 4 + to];
+            first[to] = (first_mix[at], first_mix[at + 4], first_mix[at + 8], first_mix[at + 12], by);
             second[to] = (mix[at], mix[at + 4], mix[at + 8], mix[at + 12], post[row * 4 + to]);
         }
         let tiles = tiles as usize;
