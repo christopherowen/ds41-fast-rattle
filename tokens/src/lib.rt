@@ -9,3 +9,4 @@ mod kinds;
 mod merge;
 mod split;
 mod tree;
+mod utf8;

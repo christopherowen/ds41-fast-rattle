@@ -1,0 +1,110 @@
+//! Characters from UTF-8, one byte at a time.
+//!
+//! Ports of `flush_utf8_streaming`, which uses `from_utf8` and `from_utf8_lossy`.
+
+ghost { from Rattle.tokens.specs.Utf8 use Sound, first_byte, next, nothing, read, read_from };
+ghost { from Rattle.core.specs.Text.Utf8 use Encodes };
+ghost { from std.List use List, ◌++◌ };
+
+use std::vec::Vec;
+
+/// What is known of a character of which some bytes came. `left` bytes are missing, and it is a 0 between characters. The next
+/// byte must be from `low` to `high`.
+#[derive(Clone, Copy)]
+pub struct Started {
+    left: u32,
+    code: u32,
+    low: u32,
+    high: u32,
+}
+
+pub(crate) const NOTHING: Started = Started { left: 0, code: 0, low: 0x80, high: 0xbf };
+
+/// Stands for bytes that aren't UTF-8.
+pub(crate) const BAD: char = '\u{fffd}';
+
+/// Reads a byte where a character starts.
+#[total]
+fn begin(byte: u32, out: &mut Vec<char>) -> Started
+    requires { byte < 256 }
+    ensures out { out.new ≡ out.old ++ (first_byte byte).0 }
+    ensures value { result ≡ (first_byte byte).1 }
+    ensures sound { Sound result }
+{
+    if byte < 0x80 {
+        out.push(byte as u8 as char);
+        NOTHING
+    } else if byte < 0xc2 {
+        out.push(BAD);
+        NOTHING
+    } else if byte < 0xe0 {
+        Started { left: 1, code: byte - 0xc0, low: 0x80, high: 0xbf }
+    } else if byte < 0xf0 {
+        let low = if byte == 0xe0 { 0xa0 } else { 0x80 };
+        let high = if byte == 0xed { 0x9f } else { 0xbf };
+        Started { left: 2, code: byte - 0xe0, low, high }
+    } else if byte < 0xf5 {
+        let low = if byte == 0xf0 { 0x90 } else { 0x80 };
+        let high = if byte == 0xf4 { 0x8f } else { 0xbf };
+        Started { left: 3, code: byte - 0xf0, low, high }
+    } else {
+        out.push(BAD);
+        NOTHING
+    }
+}
+
+/// Reads a byte. A character that can't go on with it becomes one `BAD`.
+#[total]
+fn next(started: Started, byte: u8, out: &mut Vec<char>) -> Started
+    requires { Sound started }
+    ensures out { out.new ≡ out.old ++ (next started byte).0 }
+    ensures value { result ≡ (next started byte).1 }
+    ensures sound { Sound result }
+{
+    let byte = byte as u32;
+    if started.left == 0 {
+        return begin(byte, out);
+    }
+    if byte < started.low || byte > started.high {
+        out.push(BAD);
+        return begin(byte, out);
+    }
+    let code = started.code * 64 + (byte - 0x80);
+    if started.left > 1 {
+        return Started { left: started.left - 1, code, low: 0x80, high: 0xbf };
+    }
+    out.push(char::from_u32(code).unwrap_or(BAD));
+    NOTHING
+}
+
+/// Reads some bytes.
+#[total]
+pub(crate) fn read_from(started: Started, bytes: &[u8], out: &mut Vec<char>) -> Started
+    requires { Sound started }
+    ensures out { out.new ≡ out.old ++ (read_from started bytes.now).0 }
+    ensures value { result ≡ (read_from started bytes.now).1 }
+    ensures sound { Sound result }
+{
+    let mut started = started;
+    let mut at = 0;
+    while at < bytes.len() {
+        started = next(started, bytes[at], out);
+        at += 1;
+    }
+    started
+}
+
+/// The characters of a text. Each longest start of a character that doesn't go on, and each other byte that isn't UTF-8, is one
+/// `BAD`.
+#[total]
+pub(crate) fn characters(text: &[u8]) -> Vec<char>
+    ensures { result ≡ read text.now }
+    ensures valid { (codes : List ℕ) → Encodes codes text.now → result ≡ codes }
+{
+    let mut out = Vec::new();
+    let started = read_from(NOTHING, text, &mut out);
+    if started.left != 0 {
+        out.push(BAD);
+    }
+    out
+}

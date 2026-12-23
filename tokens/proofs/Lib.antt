@@ -7,4 +7,5 @@ pub mod Kinds
 pub mod Merge
 pub mod Split
 pub mod Tree
+pub mod Utf8
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
