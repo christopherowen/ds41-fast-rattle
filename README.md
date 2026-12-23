@@ -131,9 +131,14 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
-first, with garbage, with silence, or with the greeting of another job, build or rank. In 1,000 clusters with 7,600
-rounds, no two ranks had different results, none said yes if one had voted no, and none started with a wrong one. On a
-busy computer, 521 of 79,000 answers came after their deadline, the latest by 0.25 s.
+first, with garbage, with silence, or with the greeting of another job, build or rank. In 550 clusters with 3,800 rounds, no
+two ranks had different results, none said yes if one had voted no, and none started with a wrong one. A rank that was
+killed was noticed within 9 ms, and a computer that was gone after 10.8 s. On a busy computer, 521 of 79,000 answers came
+after their deadline, the latest by 0.25 s.
+
+`tests/crew_check.cpp` runs the state machines of 2 to 4 ranks against each other. Ranks have too little memory, orders
+come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
+all ranks got the same orders, but for those of a `Map` without memory.
 
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
