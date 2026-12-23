@@ -38,7 +38,7 @@ pub fn draft(all: &mut Loaded, count: u32, slots: &[Drafting]) -> Result<Answer>
     let graph = stream.capture(|| {
         let way = ring.way(count * HIDDEN)?;
         for number in 0..2 * layers.len() {
-            let aux = all.gpu.side.aux();
+            let aux = &all.gpu.side.aux;
             stream.record(start)?;
             aux.wait_for(start)?;
             aux.record(done)?;

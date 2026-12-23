@@ -152,8 +152,9 @@ pub struct Stream {
 
 /// The streams beside the main one. Their work overlaps with that of the main stream, which waits for it later.
 pub struct Side {
-    /// Products that others wait for: `s_aux`. `aux` gives it out.
-    aux: Stream,
+    /// Products that others wait for. Whoever gives it work may let a single part of that be waited for. The rest is
+    /// waited for in `join`. `s_aux`.
+    pub aux: Stream,
     /// What the main stream needs next, while the ring still sends what it made. `comm_stream`.
     pub comm: Stream,
     /// The mixes of the streams' rows. `s_mhc`.
@@ -162,8 +163,6 @@ pub struct Side {
     pub w2: Stream,
     /// Layer 14's Engram, before that layer comes. `s_early`.
     pub early: Stream,
-    /// Whether the main stream still has to wait for what `aux` does. `aux_stream_used_`.
-    used: Cell<bool>,
     idle: Event,
 }
 
@@ -176,26 +175,18 @@ impl Side {
             mhc: device.stream("s_mhc", first, false)?,
             w2: device.stream("s_w2", 0, false)?,
             early: device.stream("s_early", 0, false)?,
-            used: Cell::new(false),
             idle: device.event("ev_aux_idle")?,
         })
     }
 
-    /// The stream for products beside the main stream. Whoever gives it work may let a single part of that be waited
-    /// for. The rest is waited for in `join`.
-    pub fn aux(&self) -> &Stream {
-        self.used.set(true);
-        &self.aux
-    }
-
-    /// Lets `stream` wait for all that `aux` was given, if that got any work since the last time. A graph has to end
-    /// with this, and so does a pass. `rejoin_aux_stream_checked`.
+    /// Lets `stream` wait for all that `aux` was given, if it hasn't. A graph has to end with this, and so does a pass.
+    /// `rejoin_aux_stream_checked`.
     pub fn join(&self, stream: &Stream) -> Result<()> {
-        if self.used.replace(false) {
-            self.aux.record(&self.idle)?;
-            stream.wait_for(&self.idle)?;
+        if stream.device.order.is_behind(stream.id, self.aux.id) {
+            return Ok(());
         }
-        Ok(())
+        self.aux.record(&self.idle)?;
+        stream.wait_for(&self.idle)
     }
 }
 
