@@ -5,7 +5,9 @@ from Rattle.chat.crate.proofs.Marks use apart
 from Rattle.chat.crate.proofs.Parts {𝓁} use add_all-append, two-told, with-last
 use Rattle.chat.crate.needs {𝓁} as goal
 from Rattle.chat.specs.Blocks use extras_said, texts_said
+from Rattle.chat.crate.proofs.Places use places-all
 from Rattle.chat.specs.Content use content
+from Rattle.chat.specs.Images use order_of_images
 from Rattle.chat.specs.Marks use marked
 from Rattle.chat.specs.Parts use add_all, think_end, utf8
 from Rattle.chat.specs.Prompt use
@@ -14,9 +16,11 @@ from Rattle.chat.specs.Prompt use
     message_said, over, rest_encoded, tail_said, thought_said, unless_wrong
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
 from Rattle.core.specs.Numbers.Decimal use digits_within, of_natural
+from Rattle.chat.types use message-Message as Message, prompt-Wrong as Wrong
+from Rattle.tokens.specs.Prompt use places
 from Rattle.tokens.specs.Vocabulary use same
 from Rattle.tokens.types use prompt-Part as Part
-from RattleGenerated.Prelude use None, Some
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤
 from native.Bool use eqb, ltb
 from native.List use drop, drop_of_length-le, get_elem?, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -27,6 +31,17 @@ from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 pub prompt-encode-returns-clause-apart : goal.prompt-encode-returns-clause-apart-goal
 prompt-encode-returns-clause-apart it others same turn =
     ap marked it.made.ensures.value ∙ apart it.args.messages.now others it.args.thinking it.args.effort same turn
+
+pub prompt-encode-returns-clause-places : goal.prompt-encode-returns-clause-places-goal
+prompt-encode-returns-clause-places it = by_result it.made.result it.made.ensures.value
+  where
+    messages : List Message
+    messages = it.args.messages.now
+
+    by_result : (result : Result (List Part) Wrong) → result ≡ encoded messages it.args.thinking it.args.effort
+        → elim result [ Ok parts ↦ places parts ≡ length (order_of_images messages) | Err _ ↦ ⊤ ]
+    by_result (Ok parts) is = places-all messages it.args.thinking it.args.effort (sym is)
+    by_result (Err wrong) is = tt
 
 pub prompt-made-returns-in-Some : goal.prompt-made-returns-in-Some-goal
 prompt-made-returns-in-Some it =
