@@ -33,8 +33,6 @@ pub enum Fault {
     Order,
     /// The mover's answer doesn't fit the order.
     Answer,
-    /// A row has no token.
-    Number,
     /// Requests are left, and nothing runs.
     Stall,
 }
@@ -143,10 +141,7 @@ impl Drive {
                 if tokens.len() != 1 {
                     return Err(Fault::Answer);
                 }
-                let Some(token) = tokens[0] else {
-                    return Err(Fault::Number);
-                };
-                books.first(token);
+                books.first(tokens[0]);
                 Ok(Drive { books, doing, stage, sent: Sent::Nothing })
             }
             (Sent::Run, Answer::Tokens { tokens }) => match doing {
@@ -168,7 +163,7 @@ impl Drive {
                         Doing::Turn(run, flight, us)
                     } else {
                         let Some(stepper) = books.land(run, flight, us) else {
-                            return Err(Fault::Number);
+                            return Err(Fault::Answer);
                         };
                         Doing::Rests(stepper)
                     };

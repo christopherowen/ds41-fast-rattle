@@ -34,8 +34,6 @@ place = record {
       × (length now.given ≡ length now.args.given);
 }
 
-abbrev pub some_of {𝓁} : given.some_of-given {𝓁, _}
-some_of = record { loop-token = λ now. now.found ++ specs.some_of now.token-iterator ≡ specs.some_of now.tokens.now; }
 
 abbrev pub flight-impl-Flight-new {𝓁} : given.flight-impl-Flight-new-given {𝓁, _}
 flight-impl-Flight-new = record {

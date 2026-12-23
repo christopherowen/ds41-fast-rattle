@@ -6,7 +6,7 @@ ghost { from native.List use length };
 use accept::{accept, Reason, Stop};
 use begin::{starts, Pasts};
 use cut::Config;
-use crate::flying::{are_alone, asked_for, copy_parts, shortened};
+use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
 use forwards::flight::Flight;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
@@ -36,7 +36,7 @@ pub struct Books {
     pub settings: Settings,
     pub others: Others,
     pub pasts: Pasts,
-    /// What there is to know of the request in each slot, beside its text.
+    /// Of each request that has a slot, and maybe of some that have ended.
     pub lines: Vec<Line>,
     /// Nobody may use more of a slot than this.
     pub limits: Vec<u32>,
@@ -49,7 +49,7 @@ pub struct Books {
     pub news: Vec<News>,
     /// The next request's number. No two have the same.
     pub next_id: u64,
-    ghost sizes: { (length lines ≡ settings.slots) × (length pasts.slots ≡ settings.slots) },
+    ghost sizes: { length pasts.slots ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
 }
 
@@ -60,9 +60,8 @@ impl Books {
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         ensures same { result.settings ≡ settings }
     {
-        let (mut lines, mut limits, mut left) = (Vec::new(), Vec::new(), settings.slots);
+        let (mut limits, mut left) = (Vec::new(), settings.slots);
         while left > 0 {
-            lines.push(Line { sample: Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 }, salt: 0 });
             limits.push(4294967295);
             left -= 1;
         }
@@ -71,7 +70,7 @@ impl Books {
             settings,
             others: Others::new(count),
             pasts: Pasts::new(rules, count),
-            lines,
+            lines: Vec::new(),
             limits,
             waiting: Vec::new(),
             unwanted: Vec::new(),
@@ -182,10 +181,10 @@ impl Books {
         let Some(job) = stepper.engine().job(slot) else {
             return;
         };
-        if slot as usize >= self.lines.len() {
+        let Some(line) = line_of(self.lines.as_slice(), job.id) else {
             return;
-        }
-        let salt = self.lines[slot as usize].salt;
+        };
+        let salt = line.salt;
         let ways = self.pasts.ways(stepper.engine(), stepper.engine().text(slot), job.prompt, salt, self.limits.as_slice());
         let Some(got) = stepper.restart(slot, starts(ways.as_slice()).as_slice()) else {
             return;
@@ -234,9 +233,9 @@ impl Books {
             let Some(got) = stepper.submit_text(id, text, prompt, most, stop, starts(ways.as_slice()).as_slice()) else {
                 return false;
             };
-            if (got.slot as usize) < self.lines.len() {
-                self.lines[got.slot as usize] = Line { sample, salt };
-            }
+            let mut lines = kept(self.lines.as_slice(), stepper.engine());
+            lines.push(Line { id, sample, salt });
+            self.lines = lines;
             self.others.copy(got.copies.as_slice());
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
             let (mut orders, hold) = (begun.orders, begun.hold);
@@ -248,9 +247,10 @@ impl Books {
         true
     }
 
-    /// The first token of the first request that waits, from the checkpoint of its whole prompt.
+    /// The first token of the first request that waits, from the checkpoint of its whole prompt. If the checkpoint has
+    /// numbers that aren't any, the request ends.
     #[total]
-    pub fn first(&mut self, token: u32)
+    pub fn first(&mut self, token: Option<u32>)
         ensures same { self.new.settings ≡ self.old.settings }
     {
         if self.waiting.len() == 0 {
@@ -265,7 +265,7 @@ impl Books {
         if let Some(_) = end {
             self.waiting.remove(0);
         } else {
-            self.waiting[0].first = Some(token);
+            self.waiting[0].first = token;
         }
     }
 
@@ -283,8 +283,8 @@ impl Books {
         Some((stage, Order::Run { as_many, asked, work: words }))
     }
 
-    /// All passes of a turn have run. Its requests get their tokens, and those that have all of them go. Nothing if a row
-    /// has no token.
+    /// All passes of a turn have run. Its requests get their tokens, and those that have all of them go. If a row has no
+    /// token, its request ends there.
     #[total]
     pub fn land(&mut self, run: Running, flight: Flight, us: u64) -> Option<Stepper>
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
@@ -293,7 +293,7 @@ impl Books {
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
-        if flight.given.len() != parts.len() || !are_enough(run.engine(), parts.as_slice(), flight.given.as_slice()) {
+        if flight.given.len() != parts.len() {
             return None;
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
@@ -305,30 +305,16 @@ impl Books {
         let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), alone.as_slice());
         self.orders.append(&mut orders);
         for answer in answers {
-            if answer.tokens.len() > 0 {
-                self.news.push(News { id: answer.id, tokens: answer.tokens, end: end_of(answer.reason) });
+            let end = end_of(answer.reason);
+            if answer.tokens.len() > 0 || is_end(end) {
+                self.news.push(News { id: answer.id, tokens: answer.tokens, end });
             }
         }
         Some(stepper)
     }
 }
 
-/// Whether each part that comes to the end of its text has a token.
-#[total]
-fn are_enough(engine: &Engine, parts: &[Part], given: &[Vec<u32>]) -> bool {
-    let mut at = 0;
-    while at < parts.len() {
-        let part = &parts[at];
-        if part.slot < engine.memory().count() && engine.text(part.slot).len() <= part.from as usize + part.tokens.len() {
-            if at >= given.len() || given[at].len() == 0 {
-                return false;
-            }
-        }
-        at += 1;
-    }
-    true
-}
-
+/// Why a request has no more tokens.
 #[total]
 fn end_of(reason: Option<Reason>) -> Option<End>
     ensures none { result ≡ None → reason ≡ None }
@@ -337,7 +323,13 @@ fn end_of(reason: Option<Reason>) -> Option<End>
         None => None,
         Some(Reason::End) => Some(End::Stop),
         Some(Reason::Length) => Some(End::Length),
+        Some(Reason::Fault) => Some(End::Fault),
     }
+}
+
+#[total]
+fn is_end(end: Option<End>) -> bool {
+    if let Some(_) = end { true } else { false }
 }
 
 /// The slot that has this request.
@@ -353,6 +345,18 @@ fn slot_of(engine: &Engine, id: u64) -> Option<u32> {
         slot += 1;
     }
     None
+}
+
+/// Those whose requests have a slot.
+#[total]
+fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
+    let mut all = Vec::new();
+    for &line in lines {
+        if let Some(_) = slot_of(engine, line.id) {
+            all.push(line);
+        }
+    }
+    all
 }
 
 #[total]

@@ -31,9 +31,11 @@ pub struct Waiting {
     ghost more: { (token : _) → first ≡ Some token → 1 < request.most },
 }
 
-/// What the passes have to know of the request in a slot, beside its text.
+/// What there is to know of a request that has a slot, beside its text. It goes by the request's number and not by its
+/// slot, since a request that has waited can begin anew in another one.
 #[derive(Clone, Copy)]
 pub struct Line {
+    pub id: u64,
     pub sample: Sample,
     pub salt: u64,
 }
@@ -49,6 +51,8 @@ pub enum End {
     Cancelled,
     /// It could never have a slot.
     Refused,
+    /// A row of its text gave numbers that aren't any.
+    Fault,
 }
 
 /// Tokens for a request, and whether they are its last ones.

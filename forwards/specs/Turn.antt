@@ -11,6 +11,7 @@ from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option
 from std.Path use ◌≡◌
 
 -- These items of a list, in this order.
@@ -19,14 +20,14 @@ those_of _ _ [] = []
 those_of other items (at ∷ rest) = get_or items at other ∷ those_of other items rest
 
 -- One pass after another, each with these parts. `given` has the tokens of each part of the turn.
-abbrev pub In_turn : (model : Model) → (rows : Rows ℕ) → (tables : List (List ℕ)) → List Part → (given : List (List ℕ))
+abbrev pub In_turn : (model : Model) → (rows : Rows ℕ) → (tables : List (List ℕ)) → List Part → (given : List (List (Option ℕ)))
     → (passes : List (List ℕ)) → (before after : Cells ℕ) → Type 0
 In_turn _ _ _ _ _ [] before after = (page entry : ℕ) → after page entry ≡ before page entry
 In_turn model rows tables parts given (which ∷ rest) before after =
     (mid : Cells ℕ) × Ran model rows tables (those_of nobody parts which) (those_of [] given which) before mid
       × In_turn model rows tables parts given rest mid after
 
-abbrev pub empties : (count : ℕ) → List (List ℕ)
+abbrev pub empties : {A : Type 0} → (count : ℕ) → List (List A)
 empties zero = []
 empties (suc count) = [] ∷ empties count
 
