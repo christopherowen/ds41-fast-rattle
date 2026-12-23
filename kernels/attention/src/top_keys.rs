@@ -155,8 +155,8 @@ fn pairs<const N: usize, const THREADS: usize>(thread: usize, j: u32, active: bo
     }
 }
 
-/// The barrier after step `j` of stage `k`. One warp has all of the 64 elements around a pair that is up to 32 apart, so
-/// only longer steps and the last one before them need the other warps.
+/// The barrier after step `j` of stage `k`. One warp has all of the 64 elements around a pair that is up to 32 apart,
+/// so only longer steps and the last one before them need the other warps.
 #[inline(always)]
 fn step_barrier(k: u32, j: u32) {
     if j >= 6 || j == 0 && k >= 6 {
@@ -474,8 +474,8 @@ macro_rules! find_entries {
 }
 
 find_entries! {
-    /// `lctx_resolve_topk_phys_rows_kernel` (:687): the entry of the store for each key of a query, from the slot's page
-    /// table, or -1. A row has `top_counts[row]` keys.
+    /// `lctx_resolve_topk_phys_rows_kernel` (:687): the entry of the store for each key of a query, from the slot's
+    /// page table, or -1. A row has `top_counts[row]` keys.
     find_entries, [] ()
 }
 find_entries! {
@@ -846,9 +846,9 @@ struct Room {
     digits: *mut [u32; 5],
 }
 
-/// Picks the rest of a row's keys after `filter_keys`, and leaves the workspace as zeros again. Gives the keys that this
-/// rank has. The result is in `room`, in any order, unless the row has no more than 512 keys: these it leaves alone.
-/// `VALUES` is whether scores are wanted too.
+/// Picks the rest of a row's keys after `filter_keys`, and leaves the workspace as zeros again. Gives the keys that
+/// this rank has. The result is in `room`, in any order, unless the row has no more than 512 keys: these it leaves
+/// alone. `VALUES` is whether scores are wanted too.
 #[inline(always)]
 fn finish<const VALUES: bool>(
     scores: &[u32], histogram: &mut DisjointSlice<u32>, finer: &mut DisjointSlice<u32>, tie_ranks: &[u32],
@@ -1068,7 +1068,9 @@ fn finish<const VALUES: bool>(
 
 /// Makes the histogram and the counts of a row zero again.
 #[inline(always)]
-fn clear(histogram: &mut DisjointSlice<u32>, taken: &mut DisjointSlice<u32>, tied: &mut DisjointSlice<u32>, row: usize) {
+fn clear(
+        histogram: &mut DisjointSlice<u32>, taken: &mut DisjointSlice<u32>, tied: &mut DisjointSlice<u32>, row: usize,
+    ) {
     let thread = thread::threadIdx_x() as usize;
     let mut i = thread;
     while i < BINS {
@@ -1081,9 +1083,9 @@ fn clear(histogram: &mut DisjointSlice<u32>, taken: &mut DisjointSlice<u32>, tie
     }
 }
 
-/// `lctx_radix_topk_finalize_kernel<512, false>` (:1568): the best 512 keys of each row after `filter_keys`, in order. A
-/// row of up to 512 keys gets them all. A row of the layer that picks blocks gets a count of zero blocks if it is
-/// too short for them. `block_counts` may be empty.
+/// `lctx_radix_topk_finalize_kernel<512, false>` (:1568): the best 512 keys of each row after `filter_keys`, in order.
+/// A row of up to 512 keys gets them all. A row of the layer that picks blocks gets a count of zero blocks if it is too
+/// short for them. `block_counts` may be empty.
 #[cuda_module]
 mod finish_keys {
     use super::*;
@@ -1307,8 +1309,8 @@ pub fn candidates(blocks: i32, keys: i32) -> i32 {
     }
 }
 
-/// `lctx_cand_radix_kernel` (:4960): the best 512 keys of each row among those of its chosen blocks, in order. The keys'
-/// scores are in `low` and, from 8192 on, in `high`. A row without blocks has its first keys there.
+/// `lctx_cand_radix_kernel` (:4960): the best 512 keys of each row among those of its chosen blocks, in order. The
+/// keys' scores are in `low` and, from 8192 on, in `high`. A row without blocks has its first keys there.
 #[cuda_module]
 mod choose_candidates {
     use super::*;
@@ -1408,8 +1410,8 @@ mod choose_candidates {
         let search = search.refine::<11>(histogram, totals, found, 10, count, &mut key);
         let search = search.refine::<10>(histogram, totals, found, 0, count, &mut key);
 
-        // For each 32 keys, which are above the pivot and which at it. Then how many of both are before them, those at the
-        // pivot in the upper half.
+        // For each 32 keys, which are above the pivot and which at it. Then how many of both are before them, those at
+        // the pivot in the upper half.
         #[unroll]
         for j in 0..EACH {
             let above = warp::ballot(keys[j] > search.pivot);
@@ -1451,9 +1453,9 @@ mod choose_candidates {
     }
 }
 
-/// `lctx_decode_cutoffs_kernel<512>` (:5551): for each row, the scale that a page needs for one of its keys to come among
-/// the best 512, after the first 2048 keys of a rank have been scored. Pages with lower scales can be left out. Zero
-/// means that none can. A row that is scored alone, by `groups`, needs none and is left as it is.
+/// `lctx_decode_cutoffs_kernel<512>` (:5551): for each row, the scale that a page needs for one of its keys to come
+/// among the best 512, after the first 2048 keys of a rank have been scored. Pages with lower scales can be left out.
+/// Zero means that none can. A row that is scored alone, by `groups`, needs none and is left as it is.
 #[cuda_module]
 mod find_cutoffs {
     use super::*;
@@ -1514,8 +1516,8 @@ mod find_cutoffs {
             let scale = warp::redux_sync_max_i32(u32::MAX, scale);
             let exponent = warp::redux_sync_max_i32(u32::MAX, exponent);
             if thread == 0 {
-                // A score is at most 2 ** (18 + the exponents of the weight, of the query's scale and of the key's scale),
-                // and rounding adds less than a factor of two.
+                // A score is at most 2 ** (18 + the exponents of the weight, of the query's scale and of the key's
+                // scale), and rounding adds less than a factor of two.
                 let cutoff = if least < 0x8080_0000 || least >= 0xFF80_0000 || scale == 255 || exponent > 32 {
                     0
                 } else {
@@ -1528,8 +1530,8 @@ mod find_cutoffs {
     }
 }
 
-/// `lctx_pack_iq_bf16_to_mxf4_kernel` (:4360): packs the index's queries as e2m1 codes, with a scale for each 32 of them.
-/// `rounded` gets the values that the codes stand for, if it isn't empty.
+/// `lctx_pack_iq_bf16_to_mxf4_kernel` (:4360): packs the index's queries as e2m1 codes, with a scale for each 32 of
+/// them. `rounded` gets the values that the codes stand for, if it isn't empty.
 #[cuda_module]
 mod pack_queries {
     use super::*;

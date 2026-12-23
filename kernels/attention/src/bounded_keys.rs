@@ -1,7 +1,7 @@
 //! The searches of `search_keys` for long rows, which leave out most pages. Each page of 64 keys has a center and two
 //! radii, for the lower and the upper half of the dimensions: no key is farther from the center than these. A query's
-//! product with the center and the length of the query then bound the scores of all of the page's keys. A few pages with
-//! high bounds are scored first, and after that only those whose bound isn't below the 512th best score.
+//! product with the center and the length of the query then bound the scores of all of the page's keys. A few pages
+//! with high bounds are scored first, and after that only those whose bound isn't below the 512th best score.
 //!
 //! The paths and lines are those of ds41-fast's include/ds41_csa2_prefill_prune.cuh. Its kernels can also count the
 //! pages that they left out, for its tests. These don't. For layer 20, which picks blocks, they aren't launched.
@@ -71,7 +71,8 @@ mod bound_pages {
     ))]
     pub fn bound_pages(
         pages: &[i32], keys: &[KeyPage], mut centers: DisjointSlice<KeyPage>, mut low: DisjointSlice<f32>,
-        mut high: DisjointSlice<f32>, slot: u32, source: u32, pages_per_slot: u32, total: u32, most_keys: u32, first: u32,
+        mut high: DisjointSlice<f32>, slot: u32, source: u32, pages_per_slot: u32, total: u32, most_keys: u32,
+        first: u32,
     ) {
         static mut VALUES: SharedArray<Quad, 256> = SharedArray::UNINIT;
         static mut SCALES: SharedArray<u32, 64> = SharedArray::UNINIT;
@@ -249,8 +250,8 @@ fn head_length(query: &Query, half: usize) -> f32 {
     }
 }
 
-/// The most that a head can add to the score of a page's key, and the size of that. `product` is the head's product with
-/// the page's center.
+/// The most that a head can add to the score of a page's key, and the size of that. `product` is the head's product
+/// with the page's center.
 #[inline(always)]
 fn head_bound(product: f32, norms: (f32, f32), radii: (f32, f32), weight: f32) -> (f32, f32) {
     let radius = norms.0.mul_add(radii.0, norms.1 * radii.1).mul_add(1.00001, 1e-35);
@@ -387,7 +388,8 @@ fn seeds_of(seeds: *mut [i32; SEEDS], count: usize, group: usize) -> u64 {
     bits
 }
 
-/// A row's bounds in shared memory: of pages, as bf16, and the largest one of each group, for each of the row's two warps.
+/// A row's bounds in shared memory: of pages, as bf16, and the largest one of each group, for each of the row's two
+/// warps.
 #[repr(C)]
 struct Bounds {
     cache: [u16; CACHED],
@@ -536,8 +538,8 @@ struct Room {
     count: [u32; 4],
 }
 
-/// `csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel` (:689): the best keys of four rows of one slot. `centers`, `low` and
-/// `high` are what `bound_pages` has made for the slot, for at least as many pages as the longest row has.
+/// `csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel` (:689): the best keys of four rows of one slot. `centers`, `low`
+/// and `high` are what `bound_pages` has made for the slot, for at least as many pages as the longest row has.
 #[cuda_module]
 mod search_4_bounded {
     use super::*;
@@ -665,8 +667,8 @@ mod search_4_bounded {
                 0
             }
         };
-        // Merges the rows' lists if one is full, or all with new keys for `least` 1. No thread adds a key before all have
-        // read how many there are.
+        // Merges the rows' lists if one is full, or all with new keys for `least` 1. No thread adds a key before all
+        // have read how many there are.
         let merge = |count: usize, least: usize, worst: Found| {
             if !sync_any(count >= least || least == 1) {
                 return worst;
@@ -791,8 +793,8 @@ struct PairRoom {
     count: [u32; 4],
 }
 
-/// Where `search_pairs_bounded` is among the pages that it scores: first the seeds, and then group by group what the rows
-/// need. `left` has the pages of the group that some row needs, and `own` those that this row does.
+/// Where `search_pairs_bounded` is among the pages that it scores: first the seeds, and then group by group what the
+/// rows need. `left` has the pages of the group that some row needs, and `own` those that this row does.
 #[derive(Clone, Copy)]
 struct Walk {
     seed: usize,
@@ -868,9 +870,8 @@ mod search_pairs_bounded {
                 let part = (thread & 255) >> 4;
                 if group < groups && (part == 1 || part == 2) {
                     let from = if part == 1 { low } else { high };
-                    unsafe {
-                        copy4(&raw mut (*radii(radius_buffer))[part - 1][lane & 15], &from[group * 16 + (lane & 15)], policy)
-                    };
+                    let from = &from[group * 16 + (lane & 15)];
+                    unsafe { copy4(&raw mut (*radii(radius_buffer))[part - 1][lane & 15], from, policy) };
                 }
             };
 

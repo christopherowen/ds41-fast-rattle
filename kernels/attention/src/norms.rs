@@ -147,8 +147,8 @@ macro_rules! norm_to_fp8 {
 norm_to_fp8!(norm_and_fp8, [DisjointSlice<Quad>], take, keep);
 norm_to_fp8!(norm_to_fp8, [&[Quad]], , drop);
 
-/// `rt_kv_win_norm_rope_fp8qdq_kernel` (06_norm_rope_quant.cuh:125): norms the window's new keys and values, rotates the
-/// last 64 dimensions by the position, and rounds to e4m3 and back, with a scale for each 32 values.
+/// `rt_kv_win_norm_rope_fp8qdq_kernel` (06_norm_rope_quant.cuh:125): norms the window's new keys and values, rotates
+/// the last 64 dimensions by the position, and rounds to e4m3 and back, with a scale for each 32 values.
 #[cuda_module]
 mod norm_window {
     use super::*;
@@ -185,7 +185,8 @@ mod norm_window {
         let mut half = 0usize;
         while half < 2 {
             let d = half * 256 + thread;
-            unsafe { ROW[d] = convert::f32_to_bf16_rne(weight!(wide, narrow, d) * (convert::bf16_to_f32(ROW[d]) * by)) };
+            let value = unsafe { convert::bf16_to_f32(ROW[d]) } * by;
+                    unsafe { ROW[d] = convert::f32_to_bf16_rne(weight!(wide, narrow, d) * value) };
             half += 1;
         }
         thread::sync_threads();
@@ -216,10 +217,11 @@ mod norm_window {
     }
 }
 
-/// `rt_rmsnorm_bf16_inplace_kernel` (06_norm_rope_quant.cuh:212): norms rows of 512 or 5120. With `faults`, it also tells
-/// the host about a row that has a NaN or an infinity: the slot's word becomes `mark[0]`, or `number` if `mark` is empty,
-/// and its place in `first` the least such position. `slots` has the slot of each row, or is empty, and then all rows
-/// are of `slot`. With `pairs`, only the rows at an odd position hold anything. The others are normed all the same.
+/// `rt_rmsnorm_bf16_inplace_kernel` (06_norm_rope_quant.cuh:212): norms rows of 512 or 5120. With `faults`, it also
+/// tells the host about a row that has a NaN or an infinity: the slot's word becomes `mark[0]`, or `number` if `mark`
+/// is empty, and its place in `first` the least such position. `slots` has the slot of each row, or is empty, and then
+/// all rows are of `slot`. With `pairs`, only the rows at an odd position hold anything. The others are normed all the
+/// same.
 #[cuda_module]
 mod norm_rows {
     use super::*;
@@ -319,8 +321,8 @@ mod scale_and_fp8 {
     }
 }
 
-/// `rt_rope_tail64_bf16_kernel` (06_norm_rope_quant.cuh:392): rotates the last 64 dimensions of each head by the position,
-/// or back. A block has a warp for each of 8 heads, or one head.
+/// `rt_rope_tail64_bf16_kernel` (06_norm_rope_quant.cuh:392): rotates the last 64 dimensions of each head by the
+/// position, or back. A block has a warp for each of 8 heads, or one head.
 macro_rules! rotate {
     ($name:ident, $heads:literal, $threads:literal) => {
         #[cuda_module]
@@ -333,7 +335,8 @@ macro_rules! rotate {
                 positions.len() == rows, speeds.len() == 32,
             ))]
             pub fn $name(
-                mut x: DisjointSlice<u32>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32, back: u32,
+                mut x: DisjointSlice<u32>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,
+                back: u32,
             ) {
                 let _ = launch;
                 let row = thread::blockIdx_y() as usize;

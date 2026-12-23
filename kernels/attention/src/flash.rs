@@ -1,10 +1,11 @@
-//! Attention over the last 128 tokens and the 512 entries of the compressed store that the index picked. A block has 4, 8
-//! or 16 heads of one row. It goes through the keys 32 at a time: multiplies them with the queries, raises the largest
-//! score so far, and adds the values, weighted, to registers. A row's keys may be split among several blocks, whose parts
-//! a later kernel joins. A layer without compressed keys has 4 for its `source`.
+//! Attention over the last 128 tokens and the 512 entries of the compressed store that the index picked. A block has 4,
+//! 8 or 16 heads of one row. It goes through the keys 32 at a time: multiplies them with the queries, raises the
+//! largest score so far, and adds the values, weighted, to registers. A row's keys may be split among several blocks,
+//! whose parts a later kernel joins. A layer without compressed keys has 4 for its `source`.
 //!
-//! The paths and lines are those of ds41-fast's include/ds41_csa2_longctx.cuh. Its `comp_kv_pool` and `O_local` are left
-//! out. No launch reads the first, since each one with compressed entries has them in fp4, and all leave the second null.
+//! The paths and lines are those of ds41-fast's include/ds41_csa2_longctx.cuh. Its `comp_kv_pool` and `O_local` are
+//! left out. No launch reads the first, since each one with compressed entries has them in fp4, and all leave the
+//! second null.
 
 use crate::prim::{
     copy4, evict_first, evict_last, exp, fp8, inverse, load2, of_fp4_entry, scale_for_fp8, sin_cos, store4, times,
@@ -37,8 +38,8 @@ pub struct Entry {
 
 const _: () = assert!(size_of::<Entry>() == 288);
 
-/// The shared memory of a block. What follows the queries and the keys has the weights, the largest scores and the places
-/// of the window's rows: for 16 heads in the same words, one after the other, and else side by side.
+/// The shared memory of a block. What follows the queries and the keys has the weights, the largest scores and the
+/// places of the window's rows: for 16 heads in the same words, one after the other, and else side by side.
 #[repr(C, align(16))]
 pub struct Room<const QUERIES: usize, const TAIL: usize> {
     queries: [Quad; QUERIES],
@@ -58,8 +59,8 @@ struct Ahead {
     there: u32,
 }
 
-/// What a lane has of its head's row, and of the one eight heads on, if the block has 16: the largest score yet, the sum of
-/// the weights below it, and the weighted sums of 32 numbers each.
+/// What a lane has of its head's row, and of the one eight heads on, if the block has 16: the largest score yet, the
+/// sum of the weights below it, and the weighted sums of 32 numbers each.
 pub struct Sums {
     most: [f32; 2],
     total: [f32; 2],
@@ -71,7 +72,8 @@ pub struct Keys<'a> {
     /// The rows of this pass, and the ring that has those of the passes before it.
     pub current: &'a [Quad],
     pub ring: &'a [Quad],
-    /// Which row of this pass has a token of the window, or -1. If empty, `first` is the position of the pass's first row.
+    /// Which row of this pass has a token of the window, or -1. If empty, `first` is the position of the pass's first
+    /// row.
     pub before: &'a [i32],
     pub first: i32,
     pub entries: &'a [Entry],
@@ -89,13 +91,13 @@ pub struct Keys<'a> {
     pub picked: i32,
 }
 
-const RING: u64 = 1 << 63;
-const NOWHERE: u64 = u64::MAX;
+pub const RING: u64 = 1 << 63;
+pub const NOWHERE: u64 = u64::MAX;
 
 impl Keys<'_> {
     /// The entry that has a picked key, or -1.
     #[inline(always)]
-    fn entry(&self, i: i32) -> i32 {
+    pub fn entry(&self, i: i32) -> i32 {
         let at = self.row * TOP + i as usize;
         if self.found.len() > 0 {
             return self.found[at];
@@ -110,9 +112,12 @@ impl Keys<'_> {
 
     /// The row that has a token of the window. The upper bit says that it is in the ring.
     #[inline(always)]
-    fn token(&self, i: i32) -> u64 {
-        let row =
-            if self.before.len() > 0 { self.before[self.row * WINDOW + i as usize] } else { self.start + i - self.first };
+    pub fn token(&self, i: i32) -> u64 {
+        let row = if self.before.len() > 0 {
+            self.before[self.row * WINDOW + i as usize]
+        } else {
+            self.start + i - self.first
+        };
         if row >= 0 { row as u64 } else { RING | (self.ring_base + ((self.start + i) as usize & WINDOW - 1)) as u64 }
     }
 }
@@ -319,8 +324,8 @@ impl<const HEADS: usize, const QUERIES: usize, const TAIL: usize> Desk<HEADS, QU
         ahead
     }
 
-    /// Raises a head's largest score, and adds the weights of a lane's two keys and of the warp's others to its sum. Gives
-    /// the two weights, what the sums so far are worth now, and whether any of the warp's largest scores rose.
+    /// Raises a head's largest score, and adds the weights of a lane's two keys and of the warp's others to its sum.
+    /// Gives the two weights, what the sums so far are worth now, and whether any of the warp's largest scores rose.
     #[inline(always)]
     fn weigh(&self, sums: &mut Sums, second: usize, scores: [f32; 2], there: [bool; 2]) -> ([f32; 2], f32, bool) {
         let row = self.head() + 8 * second;
@@ -356,8 +361,9 @@ impl<const HEADS: usize, const QUERIES: usize, const TAIL: usize> Desk<HEADS, QU
         });
     }
 
-    /// Attends to the `count` keys in shared memory, of which the warp has those in `there`. If there are `more`, meanwhile
-    /// loads the entries of the 32 keys from `next` on. With `FINE`, what the weights lose as bf16 is added in a second pass.
+    /// Attends to the `count` keys in shared memory, of which the warp has those in `there`. If there are `more`,
+    /// meanwhile loads the entries of the 32 keys from `next` on. With `FINE`, what the weights lose as bf16 is added
+    /// in a second pass.
     #[inline(always)]
     fn attend<const SHARED: bool, const FINE: bool>(
         &self, sums: &mut Sums, keys: &Keys, count: i32, there: u32, more: bool, next: i32, end: i32,
@@ -440,8 +446,8 @@ impl<const HEADS: usize, const QUERIES: usize, const TAIL: usize> Desk<HEADS, QU
         ahead
     }
 
-    /// Attends to a row's keys from `first` to `end`, the window's before those that the index picked. Gives the sum of the
-    /// weights of each head.
+    /// Attends to a row's keys from `first` to `end`, the window's before those that the index picked. Gives the sum of
+    /// the weights of each head.
     #[inline(always)]
     pub fn attend_to_all<const SHARED: bool, const FINE: bool>(
         &self, sums: &mut Sums, keys: &Keys, first: i32, end: i32,
@@ -521,8 +527,9 @@ impl<const HEADS: usize, const QUERIES: usize, const TAIL: usize> Desk<HEADS, QU
         [total(row), if Self::TWO { total(row + 8) } else { 0.0 }]
     }
 
-    /// Multiplies the sums with `by`, one over the total weights, turns their last 64 columns back by the row's position, and writes them as e4m3 with a
-    /// scale for each 32. The codes pass through the queries' shared memory, so that they are written in larger pieces.
+    /// Multiplies the sums with `by`, one over the total weights, turns their last 64 columns back by the row's
+    /// position, and writes them as e4m3 with a scale for each 32. The codes pass through the queries' shared memory,
+    /// so that they are written in larger pieces.
     #[inline(always)]
     pub fn write<const JOINED: bool>(
         &self, sums: &Sums, by: [f32; 2], position: i32, frequencies: &[f32], mut codes: DisjointSlice<Quad>,
@@ -608,7 +615,7 @@ fn turn_back(pair: (f32, f32), turn: (f32, f32)) -> (f32, f32) {
 
 /// The same as the kernels that join parts do it, where ptxas may fuse the first difference.
 #[inline(always)]
-fn turn_back_joined(pair: (f32, f32), turn: (f32, f32)) -> (f32, f32) {
+pub fn turn_back_joined(pair: (f32, f32), turn: (f32, f32)) -> (f32, f32) {
     let (x, y) = convert::cvt_f32x2_bf16x2(convert::cvt_bf16x2_f32(pair.0, pair.1));
     let sine = -turn.0;
     (difference!(turn.1, x, sine, y), sine.mul_add(x, turn.1 * y))
@@ -666,7 +673,9 @@ macro_rules! attend {
                 if from >= end && splits > 1 {
                     if thread < $heads {
                         let at = ((head + thread) * splits + split) * 2;
-                        let (most, total) = if split == 0 { (weight!(wide, narrow, sink + thread), 1.0) } else { (NONE, 0.0) };
+                        let of_first = split == 0;
+                        let most = if of_first { weight!(wide, narrow, sink + thread) } else { NONE };
+                        let total = if of_first { 1.0 } else { 0.0 };
                         put!(shares, at, most);
                         put!(shares, at + 1, total);
                     }
@@ -809,8 +818,8 @@ macro_rules! attend_in_turn {
                 queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry],
                 pages: &[i32], tops: &[i32], top_counts: &[i32], found: &[i32], slots: &[i32], positions: &[i32],
                 ring_slots: &[i32], wide: &[f32], narrow: &[u16], frequencies: &[f32], codes: DisjointSlice<Quad>,
-                scales: DisjointSlice<Quad>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32, source: u32,
-                pages_per_slot: u32,
+                scales: DisjointSlice<Quad>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32,
+                source: u32, pages_per_slot: u32,
             ) {
                 let _ = launch;
                 let tile = thread::blockIdx_y() as usize * $heads;
@@ -839,7 +848,8 @@ macro_rules! attend_in_turn {
                 let head = row * heads + tile;
                 desk.copy_queries(queries, head * PARTS, drop);
                 let (group, warp) = (desk.head(), desk.warp());
-                let sink = if desk.has_head() { weight!(wide, narrow, first_head as usize + tile + group) } else { NONE };
+                let at = first_head as usize + tile + group;
+                let sink = if desk.has_head() { weight!(wide, narrow, at) } else { NONE };
                 let ring_slot = if ring_slots.len() > 0 { ring_slots[slot] as usize } else { slot };
                 let keys = Keys {
                     current, ring, before, first, entries, found, tops, pages, row,
@@ -916,8 +926,8 @@ macro_rules! attend_in_turn {
 }
 
 attend_in_turn! {
-    /// `lctx_csa2_flash_decode_cqsp_serial3_kernel<false, 8>` (:3119): a block of eight heads goes through three splits of a
-    /// row's keys and joins them.
+    /// `lctx_csa2_flash_decode_cqsp_serial3_kernel<false, 8>` (:3119): a block of eight heads goes through three splits
+    /// of a row's keys and joins them.
     attend_8_in_turn, 8, 512, 4096, 74624, false
 }
 attend_in_turn! {
@@ -1051,14 +1061,14 @@ macro_rules! join_splits {
 }
 
 join_splits! {
-    /// `lctx_csa2_flash_split_merge_kernel` (:3767): joins the parts of a head's row, turns the last 64 columns back by the
-    /// row's position, and rounds the result to e4m3 with a scale for each 32 numbers. The first head's block may also put
-    /// the row's key into the ring.
+    /// `lctx_csa2_flash_split_merge_kernel` (:3767): joins the parts of a head's row, turns the last 64 columns back by
+    /// the row's position, and rounds the result to e4m3 with a scale for each 32 numbers. The first head's block may
+    /// also put the row's key into the ring.
     join_splits, [] ()
 }
 join_splits! {
-    /// `lctx_csa2_flash_split_merge_pdl_kernel<true>` (:3792): the same, started before the launch that writes the parts is
-    /// done.
+    /// `lctx_csa2_flash_split_merge_pdl_kernel<true>` (:3792): the same, started before the launch that writes the
+    /// parts is done.
     join_splits_early, [#[programmatic_dependent_launch]] {
         let_the_next_kernel_start();
         wait_for_the_kernel_before();

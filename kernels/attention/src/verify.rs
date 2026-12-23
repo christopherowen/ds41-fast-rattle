@@ -1,6 +1,6 @@
-//! Block verification: how many of a draft's tokens stay, and which token comes after them, drawn so that the output has
-//! exactly the target's distribution. Every rank has a part of the vocabulary. A first round sums `exp` over the logits
-//! of the target and of the draft. The second one draws from what the target has more of than the draft.
+//! Block verification: how many of a draft's tokens stay, and which token comes after them, drawn so that the output
+//! has exactly the target's distribution. Every rank has a part of the vocabulary. A first round sums `exp` over the
+//! logits of the target and of the draft. The second one draws from what the target has more of than the draft.
 //!
 //! The paths and lines are those of ds41-fast's include/ds41_block_verify_cuda.cuh, and the functions here are those of
 //! ds41_block_verify.hpp, ds41_stochastic_sam.hpp and ds41_ot_fork_exact.hpp. All sums have a fixed order, so that all
@@ -8,7 +8,9 @@
 
 use crate::place;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU64};
-use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp};
+use cuda_device::{
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
+};
 use ds41_common::put;
 
 /// Most parts that a rank's vocabulary is cut into, a block for each.
@@ -427,7 +429,8 @@ macro_rules! sum_of_8 {
 macro_rules! best_of_warp {
     ($best:ident, $chosen:ident, $($apart:literal)*) => {
         $(
-            let (score, token) = (warp::shuffle_xor_f64($best, $apart), warp::shuffle_xor($chosen as u32, $apart) as i32);
+            let score = warp::shuffle_xor_f64($best, $apart);
+        let token = warp::shuffle_xor($chosen as u32, $apart) as i32;
             if token >= 0 && beats(score, token, $best, $chosen) {
                 $best = score;
                 $chosen = token;
@@ -484,8 +487,8 @@ macro_rules! draw {
 #[derive(Clone, Copy)]
 struct Four([f32; 4]);
 
-/// Runs `$body` for each logit of a lane's share of a row from `$from` up to `$to`. Where the row starts at a multiple of
-/// 16 bytes, a lane gets four logits that follow each other.
+/// Runs `$body` for each logit of a lane's share of a row from `$from` up to `$to`. Where the row starts at a multiple
+/// of 16 bytes, a lane gets four logits that follow each other.
 macro_rules! each_logit {
     ($logits:ident, $row:expr, $from:expr, $to:expr, $thread:expr, |$logit:ident| $body:block) => {{
         let (row, from, to, thread): (usize, usize, usize, usize) = ($row, $from, $to, $thread);
@@ -520,9 +523,9 @@ macro_rules! each_logit {
     }};
 }
 
-/// `rt_sharded_logsumexp_and_tok_part_kernel` (:93): the sum of `exp` over a part of each row, and the logit of the row's
-/// drafted token. The rows are the target's, and then as many of the draft's, if `draft` isn't empty. A row less than
-/// zero is one of the automaton's, which has all the mass on one token.
+/// `rt_sharded_logsumexp_and_tok_part_kernel` (:93): the sum of `exp` over a part of each row, and the logit of the
+/// row's drafted token. The rows are the target's, and then as many of the draft's, if `draft` isn't empty. A row less
+/// than zero is one of the automaton's, which has all the mass on one token.
 #[cuda_module]
 mod sum_part {
     use super::*;
@@ -671,9 +674,9 @@ mod sum_parts {
 
 /// `rt_sharded_residual_gumbel_argmax_part_kernel` (:307): draws from what the target has more of than the draft, in a
 /// part of each row: `max(0, weight * p - q)`. Gives the mass of that, and its best token with noise. A row with no
-/// draft (less than zero) draws from the target itself. `kinds`, `named` and `shares` say how the automaton took part in
-/// the proposal, or are empty. If `moments` isn't empty, the kernel also sums the draft's two terms, `base` and `markov`,
-/// over the target and the draft, and gives the target's probability of the automaton's token.
+/// draft (less than zero) draws from the target itself. `kinds`, `named` and `shares` say how the automaton took part
+/// in the proposal, or are empty. If `moments` isn't empty, the kernel also sums the draft's two terms, `base` and
+/// `markov`, over the target and the draft, and gives the target's probability of the automaton's token.
 #[cuda_module]
 mod draw_part {
     use super::*;
@@ -1345,8 +1348,8 @@ fn is_valid(support: &Support) -> bool {
         && support.chances[0][support.place[0] as usize] > 0.0
 }
 
-/// `rt_sharded_sparse_fork_r2_final_kernel` (:1310): puts the parts together. The result is as long as twelve candidates,
-/// and goes to the other ranks behind them.
+/// `rt_sharded_sparse_fork_r2_final_kernel` (:1310): puts the parts together. The result is as long as twelve
+/// candidates, and goes to the other ranks behind them.
 #[cuda_module]
 mod fork_parts {
     use super::*;
@@ -1404,11 +1407,11 @@ fn mass_or_zero(value: f64) -> f64 {
     if value > 0.0 && finite(value) { value } else { 0.0 }
 }
 
-/// `bv_merge4_sparse_ot_fork_decision_kernel` (:1403) with `resolve_sparse_ot_fork_r2_f64` (ds41_ot_fork_exact.hpp:1123):
-/// where the first drafted token was turned down at the fork's place, tries its siblings one after the other, and draws
-/// from what is left if they are turned down too. The verdict and the support are the first elements of their slices.
-/// `first_sibling` and `second_sibling` are the items of the siblings' own rows, or -1, and `share` is where each
-/// rank's `ForkShare` starts among its candidates.
+/// `bv_merge4_sparse_ot_fork_decision_kernel` (:1403) with `resolve_sparse_ot_fork_r2_f64`
+/// (ds41_ot_fork_exact.hpp:1123): where the first drafted token was turned down at the fork's place, tries its siblings
+/// one after the other, and draws from what is left if they are turned down too. The verdict and the support are the
+/// first elements of their slices. `first_sibling` and `second_sibling` are the items of the siblings' own rows, or -1,
+/// and `share` is where each rank's `ForkShare` starts among its candidates.
 #[cuda_module]
 mod resolve_fork {
     use super::*;

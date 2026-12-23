@@ -1,18 +1,18 @@
 //! Products of the prompt's rows with the matrices of attention and of the shared expert, and of the router with its
-//! input. A block has 128 rows, or 64 of the router's, and goes through 64 columns at a time. While it multiplies some, the
-//! next ones are on their way to shared memory, whose pieces of 16 bytes are swizzled so that the lanes that load a
+//! input. A block has 128 rows, or 64 of the router's, and goes through 64 columns at a time. While it multiplies some,
+//! the next ones are on their way to shared memory, whose pieces of 16 bytes are swizzled so that the lanes that load a
 //! matrix together don't hit the same bank.
 //!
 //! The paths and lines are those of ds41-fast's include/ds41_prefill_attn_opt.cuh. All widths are multiples of 32, and
 //! those of a product's sums of 64, as in ds41-fast.
 
 use crate::prim::{
-    copy4, evict_first, evict_last, exp, fp8, fp8_of_block, inverse, load2_past_l1, log_one_more, pair, scale_for_fp8,
-    sin_cos, store2_past_l1, store4, times, two,
+    arrive, copy4, evict_first, evict_last, exp, fp8, fp8_of_block, inverse, load2_past_l1, log_one_more, pair,
+    scale_for_fp8, sin_cos, store2_past_l1, store4, times, two,
 };
 use crate::{each, place};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
-use cuda_device::atomic::{AtomicOrdering, DeviceAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
@@ -36,8 +36,8 @@ fn swizzle(row: usize, piece: usize) -> usize {
     row * PIECES + (piece ^ row >> 1 & 3)
 }
 
-/// The rows of a matrix in e4m3, or a part of its rows and columns: 16 codes to a piece, and a scale for each 32 codes, of
-/// which two make a word. `at` and `scales_at` are where the part starts.
+/// The rows of a matrix in e4m3, or a part of its rows and columns: 16 codes to a piece, and a scale for each 32 codes,
+/// of which two make a word. `at` and `scales_at` are where the part starts.
 #[derive(Clone, Copy)]
 struct Matrix<'a> {
     codes: &'a [Quad],
@@ -70,8 +70,8 @@ impl Matrix<'_> {
     }
 }
 
-/// Goes through the steps with three stages of shared memory, of which two are being filled while the block multiplies the
-/// third. `copy(stage, step)` starts to fill one, and `multiply(stage)` uses it.
+/// Goes through the steps with three stages of shared memory, of which two are being filled while the block multiplies
+/// the third. `copy(stage, step)` starts to fill one, and `multiply(stage)` uses it.
 #[inline(always)]
 fn in_three_stages(steps: usize, mut copy: impl FnMut(usize, usize), mut multiply: impl FnMut(usize)) {
     if steps > 0 {
@@ -139,8 +139,8 @@ fn right<const N: usize>(from: *const [Quad; N], stage: usize, row: usize, half:
     unsafe { wmma::ldmatrix_x4(&raw const (*from)[stage + swizzle(row, half * 2 + (lane >> 3 & 1))] as *const u32) }
 }
 
-/// The first row and the first column of a block of 128 rows. Eight blocks that follow one another have the same columns, so
-/// that a part of the right matrix is used by all of them while L2 has it.
+/// The first row and the first column of a block of 128 rows. Eight blocks that follow one another have the same
+/// columns, so that a part of the right matrix is used by all of them while L2 has it.
 #[inline(always)]
 fn tile(columns: usize) -> (usize, usize) {
     let across = thread::gridDim_x() as usize;
@@ -158,8 +158,8 @@ struct Tile {
     column_scales: *mut [u16; 12],
 }
 
-/// Multiplies 128 rows of `a` from `row` on with 128 rows of `b` from `column` on, and leaves the product in shared memory.
-/// Each warp has 64 by 32 of the sums.
+/// Multiplies 128 rows of `a` from `row` on with 128 rows of `b` from `column` on, and leaves the product in shared
+/// memory. Each warp has 64 by 32 of the sums.
 #[inline(always)]
 fn multiply_tile(tile: &Tile, a: Matrix, b: Matrix, row: usize, column: usize, steps: usize, for_a: u64, for_b: u64) {
     let thread = thread::threadIdx_x() as usize;
@@ -253,8 +253,8 @@ impl Tile {
 }
 
 /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, false, false, true, false>` (:214): the product of the rows with two
-/// matrices, which give the first part of the queries, and the keys. The blocks after those of the first matrix have the
-/// second one.
+/// matrices, which give the first part of the queries, and the keys. The blocks after those of the first matrix have
+/// the second one.
 #[cuda_module]
 mod project_twice {
     use super::*;
@@ -266,8 +266,8 @@ mod project_twice {
         d.len() == 4 * steps * more_columns, 8 * out.len() == rows * columns, 8 * more.len() == rows * more_columns,
     ))]
     pub fn project_twice(
-        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad>, d: &[Quad], d_scales: &[u16],
-        more: DisjointSlice<Quad>, rows: u32, columns: u32, more_columns: u32, steps: u32,
+        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad>, d: &[Quad],
+        d_scales: &[u16], more: DisjointSlice<Quad>, rows: u32, columns: u32, more_columns: u32, steps: u32,
     ) {
         static mut PIECES: SharedArray<Quad, 3072> = SharedArray::UNINIT;
         static mut ROW_SCALES: SharedArray<u16, 384> = SharedArray::UNINIT;
@@ -276,7 +276,9 @@ mod project_twice {
         let (rows, columns, steps) = (rows as usize, columns as usize, steps as usize);
         let (row, column) = tile(128);
         let second = column >= columns;
-        let tile = Tile { pieces: shared!(PIECES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES) };
+        let tile = Tile {
+            pieces: shared!(PIECES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES),
+        };
         let (first, keep) = (evict_first(), evict_last());
         let a = Matrix {
             codes: a, scales: a_scales, at: 0, stride: steps * 4, scales_at: 0, scales_stride: steps, rows,
@@ -294,8 +296,8 @@ mod project_twice {
     }
 }
 
-/// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, false, true, false, false>`: the queries of 512 numbers for each head. The
-/// last 64 of a head's are turned by the row's position.
+/// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, false, true, false, false>`: the queries of 512 numbers for each head.
+/// The last 64 of a head's are turned by the row's position.
 #[cuda_module]
 mod project_queries {
     use super::*;
@@ -317,7 +319,9 @@ mod project_queries {
         let (columns, steps, first) = (columns as usize, steps as usize, first as usize);
         let rows = positions.len();
         let (row, column) = tile(128);
-        let tile = Tile { pieces: shared!(PIECES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES) };
+        let tile = Tile {
+            pieces: shared!(PIECES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES),
+        };
         let (drop, keep) = (evict_first(), evict_last());
         let a = Matrix {
             codes: a, scales: a_scales, at: 0, stride: steps * 4, scales_at: 0, scales_stride: steps, rows,
@@ -346,9 +350,9 @@ mod project_queries {
     }
 }
 
-/// What the kernels below that a launch runs for several groups of heads need to know: how many columns a group has in the
-/// left matrix, in pieces of 16, how many of all groups together, and in the result; where its part of the right matrix
-/// starts, and how many rows on that of the next group does.
+/// What the kernels below that a launch runs for several groups of heads need to know: how many columns a group has in
+/// the left matrix, in pieces of 16, how many of all groups together, and in the result; where its part of the right
+/// matrix starts, and how many rows on that of the next group does.
 macro_rules! project_groups {
     ($(#[$doc:meta])* $name:ident, $policy:ident) => {
         $(#[$doc])*
@@ -413,16 +417,16 @@ macro_rules! project_groups {
 }
 
 project_groups! {
-    /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, true, false, false, false>`: the product of each group of heads with its
-    /// own matrix, as e4m3 with a scale for each 32 numbers. A step is 64 columns: `a_steps` make a row of the left matrix,
-    /// of which a group starts `a_group` after the one before and has `steps`. Its rows in the right matrix start at
-    /// `first`, and `b_group` on for each group. A row of the result has `all_columns`, and a group starts there
-    /// `group_columns` after the one before.
+    /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, true, false, false, false>`: the product of each group of heads
+    /// with its own matrix, as e4m3 with a scale for each 32 numbers. A step is 64 columns: `a_steps` make a row of the
+    /// left matrix, of which a group starts `a_group` after the one before and has `steps`. Its rows in the right
+    /// matrix start at `first`, and `b_group` on for each group. A row of the result has `all_columns`, and a group
+    /// starts there `group_columns` after the one before.
     project_groups, evict_last
 }
 project_groups! {
-    /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, true, false, false, true>`: the same, but L2 may drop the left matrix
-    /// first.
+    /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, true, false, false, true>`: the same, but L2 may drop the left
+    /// matrix first.
     project_groups_once, evict_first
 }
 
@@ -449,8 +453,8 @@ mod project_shared {
     ))]
     pub fn project_shared(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], d: &[Quad], d_scales: &[u16],
-        mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u8>, rows: u32, columns: u32, steps: u32, a_steps: u32,
-        a_scale_steps: u32,
+        mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u8>, rows: u32, columns: u32, steps: u32,
+        a_steps: u32, a_scale_steps: u32,
     ) {
         static mut STAGES: SharedArray<Quad, 3072> = SharedArray::UNINIT;
         static mut ROW_SCALES: SharedArray<u16, 384> = SharedArray::UNINIT;
@@ -560,13 +564,14 @@ mod project_shared {
     }
 }
 
-/// The products of 64 rows of `a` in bf16, from `row` on, with 128 rows of `b`, from `column` on. Each warp has 32 by 32 of
-/// them. There are two stages, and the next one is filled while the block multiplies the other. `ahead(step)` runs with
-/// the copies of a step, and `ready(what it gave, place, row, step)` once the thread's copies have come, for each piece of
-/// `a` that it copied. Pieces of 16 bytes of a row are swizzled by eight.
+/// The products of 64 rows of `a` in bf16, from `row` on, with 128 rows of `b`, from `column` on. Each warp has 32 by
+/// 32 of them. There are two stages, and the next one is filled while the block multiplies the other. `ahead(step)`
+/// runs with the copies of a step, and `ready(what it gave, place, row, step)` once the thread's copies have come, for
+/// each piece of `a` that it copied. Pieces of 16 bytes of a row are swizzled by eight.
 #[inline(always)]
 fn multiply_wide(
-    left: *mut [Quad; 1024], right: *mut [Quad; 2048], a: &[Quad], b: &[Quad], rows: usize, columns: usize, steps: usize,
+    left: *mut [Quad; 1024], right: *mut [Quad; 2048], a: &[Quad], b: &[Quad], rows: usize, columns: usize,
+    steps: usize,
     row: usize, column: usize, ahead: impl Fn(usize) -> Quad, mut ready: impl FnMut(Quad, *mut Quad, usize, usize),
 ) -> [[[f32; 4]; 4]; 2] {
     let thread = thread::threadIdx_x() as usize;
@@ -647,11 +652,12 @@ fn multiply_wide(
     sums
 }
 
-/// Calls `to(place, one, two)` for each two sums of the lane that are in the result, with the place of the first divided by
-/// two.
+/// Calls `to(place, one, two)` for each two sums of the lane that are in the result, with the place of the first
+/// divided by two.
 #[inline(always)]
 fn each_two(
-    sums: [[[f32; 4]; 4]; 2], row: usize, column: usize, rows: usize, columns: usize, mut to: impl FnMut(usize, f32, f32),
+    sums: [[[f32; 4]; 4]; 2], row: usize, column: usize, rows: usize, columns: usize, mut to: impl FnMut(usize, f32,
+    f32),
 ) {
     let thread = thread::threadIdx_x() as usize;
     let (warp, group, t) = (thread >> 5 & 7, thread >> 2 & 7, thread & 3);
@@ -700,7 +706,8 @@ macro_rules! project {
                     return;
                 }
                 let sums = multiply_wide(
-                    shared!(LEFT), shared!(RIGHT), a, b, rows, columns, steps, row, column, |_| NOTHING, |_, _, _, _| (),
+                    shared!(LEFT), shared!(RIGHT), a, b, rows, columns, steps, row, column, |_| NOTHING, |_, _, _,
+                    _| (),
                 );
                 let $drop = evict_first();
                 let mut $slice = out;
@@ -711,8 +718,8 @@ macro_rules! project {
 }
 
 project! {
-    /// `rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, false>` (:900): the product of two matrices in bf16. The result is
-    /// the square root of its softplus.
+    /// `rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, false>` (:900): the product of two matrices in bf16. The result
+    /// is the square root of its softplus.
     project_scores() -> [u32; 2], |out, at, one, two, drop| {
         unsafe { store2_past_l1(place!(out, at, 1), [strength(one).to_bits(), strength(two).to_bits()], drop) }
     }
@@ -728,9 +735,10 @@ project! {
     project_narrow(by) -> u32, |out, at, one, two, _drop| { put!(out, at, pair(one * by, two * by)) }
 }
 
-/// `rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true>`: the router with the norm of its input, which mHC gives before
-/// it's scaled, and the inverse of its size. Each of the three blocks that have the same rows writes a third of them as
-/// e4m3 with a scale for each 32 numbers: codes and scales apart, and together, each if there is a place for them.
+/// `rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true>`: the router with the norm of its input, which mHC gives
+/// before it's scaled, and the inverse of its size. Each of the three blocks that have the same rows writes a third of
+/// them as e4m3 with a scale for each 32 numbers: codes and scales apart, and together, each if there is a place for
+/// them.
 #[cuda_module]
 mod project_scores_of_norm {
     use super::*;
@@ -823,8 +831,9 @@ struct Narrow {
     column_scales: *mut [u16; 8],
 }
 
-/// Multiplies all rows of `a`, up to 128, with 32 rows of the right matrix: 16 of `b` and 16 of `d`. Each warp has 16 rows of
-/// them. While the block multiplies with one stage, two more are complete or on their way, and the fourth is asked for.
+/// Multiplies all rows of `a`, up to 128, with 32 rows of the right matrix: 16 of `b` and 16 of `d`. Each warp has 16
+/// rows of them. While the block multiplies with one stage, two more are complete or on their way, and the fourth is
+/// asked for.
 #[inline(always)]
 fn multiply_narrow(room: &Narrow, a: Matrix, b: Matrix, d: Matrix, steps: usize) -> [[f32; 4]; 4] {
     let thread = thread::threadIdx_x() as usize;
@@ -950,8 +959,8 @@ impl Narrow {
     }
 }
 
-/// Turns a block of 32 columns to e4m3 with a scale for each row. `of(row, unit)` gives four of its numbers as bf16, and
-/// `to(row, unit, codes, scale)` writes them.
+/// Turns a block of 32 columns to e4m3 with a scale for each row. `of(row, unit)` gives four of its numbers as bf16,
+/// and `to(row, unit, codes, scale)` writes them.
 #[inline(always)]
 fn quantize(rows: usize, of: impl Fn(usize, usize) -> [u32; 2], mut to: impl FnMut(usize, usize, u32, u32)) {
     let thread = thread::threadIdx_x() as usize;
@@ -991,7 +1000,9 @@ mod project_twice_narrow {
         let second = column >= columns;
         let (codes, scales, width) = if second { (d, d_scales, more_columns as usize) } else { (b, b_scales, columns) };
         let column = if second { column - columns } else { column };
-        let room = Narrow { pieces: shared!(STAGES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES) };
+        let room = Narrow {
+            pieces: shared!(STAGES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES),
+        };
         let a = Matrix {
             codes: a, scales: a_scales, at: 0, stride: steps * 4, scales_at: 0, scales_stride: steps, rows,
         };
@@ -1037,7 +1048,9 @@ mod project_groups_narrow {
         let group = thread::blockIdx_z() as usize;
         let column = thread::blockIdx_x() as usize * 32;
         let row = first as usize + group * b_group as usize + column;
-        let room = Narrow { pieces: shared!(STAGES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES) };
+        let room = Narrow {
+            pieces: shared!(STAGES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES),
+        };
         let a = Matrix {
             codes: a, scales: a_scales, at: group * a_group as usize * 4, stride: a_steps as usize * 4,
             scales_at: group * a_group as usize, scales_stride: a_steps as usize, rows,
@@ -1061,9 +1074,9 @@ mod project_groups_narrow {
     }
 }
 
-/// `rt_prefill_mxfp8_narrow_k64_s4_kernel<NarrowOut::SharedSwiglu>`: what `project_shared` does, for up to 128 rows. A block
-/// has 16 columns of both matrices. It leaves its half of 32 columns in `pairs`, and counts itself in `arrivals`. The one
-/// that comes second turns both to e4m3 and sets the count back to zero.
+/// `rt_prefill_mxfp8_narrow_k64_s4_kernel<NarrowOut::SharedSwiglu>`: what `project_shared` does, for up to 128 rows. A
+/// block has 16 columns of both matrices. It leaves its half of 32 columns in `pairs`, and counts itself in `arrivals`.
+/// The one that comes second turns both to e4m3 and sets the count back to zero.
 #[cuda_module]
 mod project_shared_narrow {
     use super::*;
@@ -1086,7 +1099,9 @@ mod project_shared_narrow {
         let _ = launch;
         let (rows, columns, steps) = (rows as usize, columns as usize, steps as usize);
         let column = thread::blockIdx_x() as usize * 16;
-        let room = Narrow { pieces: shared!(STAGES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES) };
+        let room = Narrow {
+            pieces: shared!(STAGES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES),
+        };
         let a = Matrix {
             codes: a, scales: a_scales, at: 0, stride: a_steps as usize * 4, scales_at: 0,
             scales_stride: a_scale_steps as usize, rows,
@@ -1115,9 +1130,9 @@ mod project_shared_narrow {
         fence::threadfence();
         thread::sync_threads();
         if thread == 0 {
-            let last = arrivals[block].fetch_add(1, AtomicOrdering::AcqRel) + 1 == 2;
+            let last = arrive(&arrivals[block]) + 1 == 2;
             if last {
-                arrivals[block].store(0, AtomicOrdering::Relaxed);
+                arrivals[block].store(0, Relaxed);
             }
             unsafe { LAST[0] = last as u32 };
         }
@@ -1129,7 +1144,9 @@ mod project_shared_narrow {
         quantize(
             rows,
             // The rows of a warp are below the next multiple of 32, and so below 128.
-            |row, unit| unsafe { load2_past_l1(base.add((row * columns + block * 32) / 2 + unit * 2) as *const [u32; 2]) },
+            |row, unit| unsafe {
+                load2_past_l1(base.add((row * columns + block * 32) / 2 + unit * 2) as *const [u32; 2])
+            },
             |row, unit, code, scale| {
                 put!(codes, (row * columns + block * 32) / 4 + unit, code);
                 if unit == 0 {

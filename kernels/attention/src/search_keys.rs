@@ -19,7 +19,8 @@ pub type Found = (f32, i32);
 /// What is worse than any key.
 pub const NONE: Found = (f32::NEG_INFINITY, -1);
 
-/// The lists of some rows: the best keys so far, the best first, and up to `ROOM` new ones, whose number is in `counts`.
+/// The lists of some rows: the best keys so far, the best first, and up to `ROOM` new ones, whose number is in
+/// `counts`.
 #[repr(C)]
 pub struct Lists<const ROWS: usize, const ROOM: usize> {
     scores: [[f32; TOP]; ROWS],
@@ -167,8 +168,8 @@ impl<const ROOM: usize> Best<ROOM> {
         count as usize
     }
 
-    /// Merges the new keys into the best, and gives the last of these. The block's threads all come here. Those of a row
-    /// that isn't `active` only take part in the barriers.
+    /// Merges the new keys into the best, and gives the last of these. The block's threads all come here. Those of a
+    /// row that isn't `active` only take part in the barriers.
     #[inline(always)]
     pub fn merge<const THREADS: usize>(self, thread: usize, active: bool) -> Found {
         let count = self.count();
@@ -231,8 +232,9 @@ pub fn write_keys<const THREADS: usize>(
     }
 }
 
-/// Starts to copy the page at `entry` of the store. 256 threads come here, each for a quarter of a key. Keys from `live`
-/// on are zero, and so is all of a page that isn't there. The scales come like the keys if `LATER`, and else at once.
+/// Starts to copy the page at `entry` of the store. 256 threads come here, each for a quarter of a key. Keys from
+/// `live` on are zero, and so is all of a page that isn't there. The scales come like the keys if `LATER`, and else at
+/// once.
 #[inline(always)]
 pub fn load_page<const N: usize, const M: usize, const LATER: bool>(
     values: *mut [Quad; N], scales: *mut [u32; M], buffer: usize, keys: &[KeyPage], entry: i32, live: i32,
@@ -314,8 +316,8 @@ struct Room<const ROWS: usize, const ROOM: usize> {
     lengths: [i32; ROWS],
 }
 
-/// Finds the best keys of `ROWS` rows from `first` on. Each row has the same number of the eight warps, and these share a
-/// page of 64 keys, `STEPS` times sixteen each.
+/// Finds the best keys of `ROWS` rows from `first` on. Each row has the same number of the eight warps, and these share
+/// a page of 64 keys, `STEPS` times sixteen each.
 #[inline(always)]
 fn search<const ROWS: usize, const ROOM: usize, const STEPS: usize>(
     index: &Index, room: *mut Room<ROWS, ROOM>, tops: &mut DisjointSlice<i32>, top_counts: &mut DisjointSlice<i32>,
@@ -364,7 +366,8 @@ fn search<const ROWS: usize, const ROOM: usize, const STEPS: usize>(
     let policy = evict_last();
     let load = |page: usize, buffer: usize| {
         let live = longest - (page * PAGE) as i32;
-        load_page::<512, 128, false>(values, scales, buffer, index.keys, index.pages[table + page], live, thread, policy);
+        let entry = index.pages[table + page];
+        load_page::<512, 128, false>(values, scales, buffer, index.keys, entry, live, thread, policy);
         unsafe { cp_async_commit_group() };
     };
     let mut worst = NONE;
@@ -458,8 +461,8 @@ macro_rules! searcher {
 }
 
 searcher!(
-    /// `lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel` (:5966): the best keys of four rows, for one rank. Two warps share
-    /// a row.
+    /// `lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel` (:5966): the best keys of four rows, for one rank. Two warps
+    /// share a row.
     search_4, 4, 512, 2, 41504
 );
 searcher!(

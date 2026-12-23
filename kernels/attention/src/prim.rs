@@ -3,7 +3,7 @@
 //! The conversions are those of ds41-fast's include/ds41_cuda_primitives.cuh for PTX 9.2, instruction by instruction,
 //! so that both give the same bits for every input. A scale is a ue8m0 byte, two to the power of `scale - 127`.
 
-use cuda_device::atomic::SystemAtomicU32;
+use cuda_device::atomic::{DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{convert, float, ptx_asm, shared, warp};
 use ds41_common::Quad;
 pub use ds41_common::inverse;
@@ -349,9 +349,9 @@ pub unsafe fn store4(to: *mut Quad, value: Quad, policy: u64) {
     };
 }
 
-/// Sixteen rows of 64 e2m1 codes by eight columns of them, added to `sum`. `a` and `b` are the lane's fragments, and the
-/// lower half of `scale_a` and of `scale_b` has its scales for each 32 of the 64. The device library has this too, but
-/// only for sm_120a. All lanes must come here.
+/// Sixteen rows of 64 e2m1 codes by eight columns of them, added to `sum`. `a` and `b` are the lane's fragments, and
+/// the lower half of `scale_a` and of `scale_b` has its scales for each 32 of the 64. The device library has this too,
+/// but only for sm_120a. All lanes must come here.
 #[inline(always)]
 pub fn multiply_fp4(sum: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, scale_b: u32) -> [f32; 4] {
     let [mut c0, mut c1, mut c2, mut c3] = sum;
@@ -514,7 +514,8 @@ pub fn exp(x: f32) -> f32 {
              mov.b32 %0, y;
              add.f32 %1, y, 0fCB40007F;
              }",
-            out("=f") share, out("=f") turns, in("f") x.mul_add(f32::from_bits(0x3BBB_989D), 0.5), options(register_only),
+            out("=f") share, out("=f") turns, in("f") x.mul_add(f32::from_bits(0x3BBB_989D), 0.5),
+            options(register_only),
         )
     };
     let rest = x.mul_add(f32::from_bits(0x32A5_7060), x.mul_add(f32::from_bits(0x3FB8_AA3B), -turns));
@@ -609,4 +610,18 @@ pub unsafe fn load2_past_l1(from: *const [u32; 2]) -> [u32; 2] {
         )
     };
     [a, b]
+}
+
+/// Counts one more arrival, and gives how many there were before. What a block wrote before it came is there for those
+/// that come later. The atomic of the device library takes two fences for this.
+#[inline(always)]
+pub fn arrive(count: &DeviceAtomicU32) -> u32 {
+    let before: u32;
+    unsafe {
+        ptx_asm!(
+            "atom.global.add.acq_rel.gpu.u32 %0, [%1], 1;",
+            out("=r") before, in("l") count as *const DeviceAtomicU32 as u64, clobber("memory"),
+        )
+    };
+    before
 }

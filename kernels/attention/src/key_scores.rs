@@ -164,8 +164,9 @@ pub fn products_16<const N: usize, const M: usize>(
     [low_a, high_a, low_b, high_b]
 }
 
-/// The score of one of sixteen keys from `first` on, for a lane whose group `lane >> 2` is even. `key_of_lane` says which
-/// one. The sum over the groups has the order of `score_8`, but each group only passes on what the next one needs.
+/// The score of one of sixteen keys from `first` on, for a lane whose group `lane >> 2` is even. `key_of_lane` says
+/// which one. The sum over the groups has the order of `score_8`, but each group only passes on what the next one
+/// needs.
 #[inline(always)]
 pub fn score_16<const N: usize, const M: usize>(
     part: &Part, values: *mut [Quad; N], scales: *mut [u32; M], buffer: usize, first: usize,
@@ -205,8 +206,8 @@ fn largest_scale(four: u32) -> i32 {
     most(most(sound(four & 255), sound(four >> 8 & 255)), most(sound(four >> 16 & 255), sound(four >> 24)))
 }
 
-/// `lctx_csa2_indexer_cand_mxf4_kernel<true>` (:5056): the scores of the keys in each row's chosen blocks, as numbers in
-/// their order, for `choose_candidates`. A row without blocks has its first keys scored. `parts` blocks share a row,
+/// `lctx_csa2_indexer_cand_mxf4_kernel<true>` (:5056): the scores of the keys in each row's chosen blocks, as numbers
+/// in their order, for `choose_candidates`. A row without blocks has its first keys scored. `parts` blocks share a row,
 /// each with every `parts`-th 64 keys. A row of up to 512 keys needs no scores.
 #[cuda_module]
 mod score_candidates {
@@ -328,8 +329,8 @@ pub struct Scored<'a, 's, 'h, 't, 'n, 'b> {
     pub block_counts: &'a mut DisjointSlice<'b, i32>,
 }
 
-/// Which of the keys a block scores: those of part `part` of `parts` of the pages that rank `rank` has. `most_keys` is the
-/// length of the longest row in the launch, for more than one rank.
+/// Which of the keys a block scores: those of part `part` of `parts` of the pages that rank `rank` has. `most_keys` is
+/// the length of the longest row in the launch, for more than one rank.
 #[derive(Clone, Copy)]
 pub struct Range {
     pub layer: i32,
@@ -354,10 +355,10 @@ struct Page {
     skip: bool,
 }
 
-/// Scores rows `first..end` on a part of their pages. The rows are at most `WIDTH`, and `WORDS` is 1024 times that. Each
-/// of them has as many warps as fit. Rows of different slots may share pages with `FORKS`. With `SCREEN` it scores what
-/// comes after the seeds, except for pages whose scales are below the `cutoffs` of all of its rows: such keys get a
-/// score of zero, which is no key's.
+/// Scores rows `first..end` on a part of their pages. The rows are at most `WIDTH`, and `WORDS` is 1024 times that.
+/// Each of them has as many warps as fit. Rows of different slots may share pages with `FORKS`. With `SCREEN` it scores
+/// what comes after the seeds, except for pages whose scales are below the `cutoffs` of all of its rows: such keys get
+/// a score of zero, which is no key's.
 #[inline(always)]
 pub fn score_rows<const WIDTH: usize, const WORDS: usize, const FORKS: bool, const SCREEN: bool>(
     index: &Index, out: &mut Scored, range: Range, cutoffs: &[i32], first: usize, end: usize, values: Values,
@@ -613,8 +614,8 @@ pub fn score_rows<const WIDTH: usize, const WORDS: usize, const FORKS: bool, con
     }
 }
 
-/// `lctx_csa2_indexer_mq_mxf4_radix_score_kernel<WIDTH, 512, FORKS, SCREEN>` (:5884): scores all keys of `WIDTH` rows at
-/// a time on a part of their pages. See `score_rows`, `Scored` and `Range`. Without `SCREEN` there are no `cutoffs`.
+/// `lctx_csa2_indexer_mq_mxf4_radix_score_kernel<WIDTH, 512, FORKS, SCREEN>` (:5884): scores all keys of `WIDTH` rows
+/// at a time on a part of their pages. See `score_rows`, `Scored` and `Range`. Without `SCREEN` there are no `cutoffs`.
 macro_rules! scorer {
     ($name:ident, $width:literal, $threads:literal, $least:literal, $forks:literal, $screen:literal) => {
         #[cuda_module]
@@ -683,8 +684,8 @@ scorer!(score_8_forks, 8, 256, 2, true, false);
 scorer!(score_8_forks_screened, 8, 256, 2, true, true);
 
 /// `lctx_csa2_indexer_grouped_radix_score_kernel<512, SCREEN>` (:5917): the same for groups of up to eight rows of one
-/// slot, each at its own width. `budget` blocks are divided among the groups, so that each has from `least` to `most` of
-/// them. A row alone takes no part in the seeds, and is then scored as a whole.
+/// slot, each at its own width. `budget` blocks are divided among the groups, so that each has from `least` to `most`
+/// of them. A row alone takes no part in the seeds, and is then scored as a whole.
 macro_rules! grouped_scorer {
     ($name:ident, $screen:literal) => {
         #[cuda_module]

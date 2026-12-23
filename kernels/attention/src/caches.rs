@@ -46,10 +46,10 @@ fn mild(value: f32) -> bool {
     size == 0 || size.wrapping_sub(0x2080_0000) < 0x3E80_0000
 }
 
-/// `rt_engram_gate_add_prefill_kernel` (09_engram_csa2_kv.cuh:13): adds a row's Engram value to one of its four streams,
-/// times a gate that comes from how well the stream and the stream's key agree. `images` has a mark for each row that an
-/// image fills, which the kernel skips, or is empty. `sources` has which row of the Engram a row gets, or is empty.
-/// The weights have one row, or one for each stream.
+/// `rt_engram_gate_add_prefill_kernel` (09_engram_csa2_kv.cuh:13): adds a row's Engram value to one of its four
+/// streams, times a gate that comes from how well the stream and the stream's key agree. `images` has a mark for each
+/// row that an image fills, which the kernel skips, or is empty. `sources` has which row of the Engram a row gets, or
+/// is empty. The weights have one row, or one for each stream.
 #[cuda_module]
 mod add_engram {
     use super::*;
@@ -171,8 +171,8 @@ fn add_scaled(to: u32, more: u32, by: f32) -> u32 {
 }
 
 /// `rt_kv_win_ring_commit_kernel` (09_engram_csa2_kv.cuh:146): each row's keys and values into the ring of the last 128
-/// positions, which every slot has for every layer. Where several rows go to one place, the last one does. `ordered` says
-/// that all rows are of one slot, at positions that follow each other.
+/// positions, which every slot has for every layer. Where several rows go to one place, the last one does. `ordered`
+/// says that all rows are of one slot, at positions that follow each other.
 #[cuda_module]
 mod commit_window {
     use super::*;
@@ -304,7 +304,8 @@ mod pool_pairs {
     ))]
     pub fn pool_pairs(
         values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], even: &[u32], carry: &[f32],
-        carry_scores: &[f32], mut carried: DisjointSlice<i32>, mut pooled: DisjointSlice<u16>, rows: u32, source: u32, width: u32,
+        carry_scores: &[f32], mut carried: DisjointSlice<i32>, mut pooled: DisjointSlice<u16>, rows: u32, source: u32,
+        width: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -333,7 +334,8 @@ mod pool_pairs {
     }
 }
 
-/// `rt_csa2_save_even_carry_kernel` (09_engram_csa2_kv.cuh:288): keeps a slot's last token, if it waits for the next one.
+/// `rt_csa2_save_even_carry_kernel` (09_engram_csa2_kv.cuh:288): keeps a slot's last token, if it waits for the next
+/// one.
 #[cuda_module]
 mod keep_even {
     use super::*;
@@ -365,11 +367,11 @@ mod keep_even {
     }
 }
 
-/// `rt_csa2_write_compressed_pool_kernel` (09_engram_csa2_kv.cuh:319): a row's compressed entry and its index key into the
-/// slot's page. The key is the entry times a matrix, normed. Both have their last 64 dimensions rotated, and are rounded
-/// to e2m1: the key with a ue8m0 scale for each 32 values, the entry with an e4m3 scale for each 16. With `ratio` 2,
-/// only rows at odd positions have an entry. The two bf16 copies are written where there are any, and `keep_minus` says
-/// whether an entry's -0 stays one.
+/// `rt_csa2_write_compressed_pool_kernel` (09_engram_csa2_kv.cuh:319): a row's compressed entry and its index key into
+/// the slot's page. The key is the entry times a matrix, normed. Both have their last 64 dimensions rotated, and are
+/// rounded to e2m1: the key with a ue8m0 scale for each 32 values, the entry with an e4m3 scale for each 16. With
+/// `ratio` 2, only rows at odd positions have an entry. The two bf16 copies are written where there are any, and
+/// `keep_minus` says whether an entry's -0 stays one.
 #[cuda_module]
 mod write_entries {
     use super::*;
@@ -524,9 +526,9 @@ mod write_entries {
     }
 }
 
-/// `rt_repack_index_prefix_kernel` (09_engram_csa2_kv.cuh:542) with its `PrefillIndexWriter`: rounds the keys at the start
-/// of a page once more, a block for each, so that they get the scale and the zeros that a longer append would give them.
-/// The first element of `page` is the page.
+/// `rt_repack_index_prefix_kernel` (09_engram_csa2_kv.cuh:542) with its `PrefillIndexWriter`: rounds the keys at the
+/// start of a page once more, a block for each, so that they get the scale and the zeros that a longer append would
+/// give them. The first element of `page` is the page.
 #[cuda_module]
 mod repack_keys {
     use super::*;

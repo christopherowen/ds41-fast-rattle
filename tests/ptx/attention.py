@@ -636,7 +636,9 @@ def _(rng, m, k, n=512, first=64):
 
 
 def groups(name, cpp):
-    def make(rng, m, k, n=160, count=3, first=64):
+    def make(rng, m, k, n=None, count=3, first=64):
+        """The wide kernel needs a multiple of 128 columns: without that some lanes of a warp would wait for the others."""
+        n = n or (128 if cpp else 160)
         b = dict(**named(a=matrix(rng, m, k * count), w=right_matrix(rng, first + n * count, k)), codes=junk(rng, (m, n * count), np.uint8), scales=junk(rng, (m, n * count // 32), np.uint8)); b['a'][m // 3] = 0; step = k // 64
         ours = [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('codes', m * n * count // 4), Slice('scales'), m, *([n] if cpp else []), step, step * count, step, n * count, n, first, n]
         if cpp: grid = ((n + 127) // 128, (m + 127) // 128, count); return b, Call(cpp, grid, 256, ['a', 'a_by', 'w', 'w_by', None, m, n, k, first, 0, k, k * count, k, n * count, n, n, 'codes', 'scales', 0, None, None, None, None, None, 0]), Call(name, grid, 256, ours)
@@ -645,14 +647,14 @@ def groups(name, cpp):
     return make
 
 
-test('project_groups', cases=[dict(m=130, k=64), dict(m=77, k=128, n=128), dict(m=1040, k=192, n=32, count=1), dict(m=5, k=320, n=256)])(groups('project_groups', WIDE.format('true, false, false, false')))
+test('project_groups', cases=[dict(m=130, k=64), dict(m=77, k=128, n=256), dict(m=1040, k=192, count=1), dict(m=5, k=320)])(groups('project_groups', WIDE.format('true, false, false, false')))
 test('project_groups_once', cases=[dict(m=130, k=64), dict(m=70, k=256)])(groups('project_groups_once', WIDE.format('true, false, false, true')))
 test('project_groups_narrow', cases=SMALL)(groups('project_groups_narrow', None))
 
 
 def shared_expert(name, cpp):
-    def make(rng, m, k, n=96, wider=0):
-        """The scales make the sums as large as those of the model, so that the gate isn't always open or shut."""
+    def make(rng, m, k, n=128, wider=0):
+        """The wide kernel needs a multiple of 64 columns. The scales make the sums as large as those of the model, so that the gate isn't always open or shut."""
         a, a_by = matrix(rng, m, k + wider); near = lambda it: (it[0], np.clip(it[1], 117, 122)); up = lambda x, y: (x + y - 1) // y; a_by = np.clip(a_by, 112, 117)
         b = dict(**named(a=(a, a_by), w=near(right_matrix(rng, n, k)), d=near(right_matrix(rng, n, k))), codes=junk(rng, (m, n), np.uint8), scales=junk(rng, (m, n // 32), np.uint8)); stride = (k + wider, (k + wider) // 32)
         ours = [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('d'), Slice('d_by'), Slice('codes', m * n // (16 if cpp else 4)), Slice('scales')]; last = [m, n, k // 64, stride[0] // 64, stride[1] // 2]
@@ -662,8 +664,8 @@ def shared_expert(name, cpp):
     return make
 
 
-test('project_shared', cases=[dict(m=130, k=64), dict(m=77, k=128, n=128, wider=64), dict(m=1040, k=192, n=32), dict(m=5, k=320), dict(m=33, k=576)])(shared_expert('project_shared', 'rt_prefill_shared_w1w3_128x64_k64_s3_kernel'))
-test('project_shared_narrow', cases=[*SMALL, dict(m=60, k=128, wider=64)])(shared_expert('project_shared_narrow', None))
+test('project_shared', cases=[dict(m=130, k=64), dict(m=77, k=128, wider=64), dict(m=1040, k=192, n=64), dict(m=5, k=320, n=192), dict(m=33, k=576)])(shared_expert('project_shared', 'rt_prefill_shared_w1w3_128x64_k64_s3_kernel'))
+test('project_shared_narrow', cases=[*SMALL, dict(m=60, k=128, n=96, wider=64)])(shared_expert('project_shared_narrow', None))
 
 
 def router(name, out, how):
@@ -685,6 +687,75 @@ def _(rng, m, apart=True, together=True, stride=HIDDEN + 192):
     norm = Struct('5Qi4x', 'weight', 'by', 'codes' if apart else None, 'scales' if apart else None, 'rows' if together else None, stride)
     return b, Call('rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true>', grid, 256, ['a', 'w', 'out', m, 384, HIDDEN, 1.0, None, norm]), \
         Call('project_scores_of_norm', grid, 256, [Slice('a'), Slice('w'), Slice('out', m * 192), Slice('weight'), Slice('by'), Slice('codes', m * 640 * apart), Slice('scales', None if apart else 0), Slice('rows', m * stride // 8 * together), stride])
+# ---------------------------------------------------------------- flash_tiles.rs
+APART = 'ptxas 13.5.79 leaves the products apart: the machine code has an FADD before each exponential'
+TILED = [dict(picked=(512, 5, 0, 200)), dict(picked=(77, 3), wide=False, table=False, inline=True), dict(picked=(0, 40), splits=8, heads=32), dict(picked=(0, 0), splits=2, compressed=False), dict(picked=(300, 9, 130), splits=16, moved=False)]
+
+
+def in_tiles(rng, splits=1, **how):
+    b, theirs, ours, a, c, last = attention(rng, found=False, **how); m, heads = a[:2]; grid = (splits, heads // 16, m + 1)
+    b.update(out=junk(rng, (m, heads, 512), np.uint16), parts=junk(rng, (m, heads, splits, 256), np.uint64), shares=junk(rng, (m, heads, splits, 2), np.float32)); places = theirs[:4] + [None] + theirs[6:9] + theirs[10:14]
+    return b, Call('rt_csa2_swa_flash_attn_tc_kernel', grid, 256, [*places, 'out', 'parts', 'shares', ROOT, *a, splits, 'entries', *last]), Call('attend_in_tiles', grid, 256, [*ours[:9], *ours[10:15], Slice('out', m * heads * 256), Slice('parts'), Slice('shares'), ROOT, *c, splits])
+
+
+test('attend_in_tiles', cases=TILED, flips=16, fused=APART)(in_tiles)
+
+
+@test('join_tiles', cases=[dict(splits=2), dict(splits=16)])
+def _(rng, splits, m=5, heads=3):
+    """Parts of a row's attention, of which some have no keys."""
+    parts = floats(rng, (m, heads, splits, 512), -6, 2); shares = np.stack([rng.uniform(-9, 3, (m, heads, splits)), rng.uniform(0.5, 40, (m, heads, splits))], -1).astype(np.float32); shares[rng.random((m, heads, splits)) < 0.2] = -np.inf, 0; shares[:, :, 0] = 1, 1; shares[0, 0, 1] = 300, 2; parts[2, 1] = 0
+    b = dict(parts=parts, shares=shares, at=i32(500, 2, 1048575, 127, 128), speeds=speeds(), codes=junk(rng, (m, heads, 512), np.uint8), scales=junk(rng, (m, heads, 16), np.uint8)); grid = (heads + 1, m + 1)
+    return b, Call('rt_csa2_flash_split_merge_kernel', grid, 256, ['parts', 'shares', None, m, heads, splits, 'at', 'speeds', 'codes', 'scales']), Call('join_tiles', grid, 256, [Slice('parts'), Slice('shares'), Slice('at'), Slice('speeds'), Slice('codes', m * heads * 256), Slice('scales'), heads, splits])
+
+
+@test('attend_alone', cases=[dict(picked=(60, 5, 0)), dict(picked=(33, 3), wide=False, table=False, inline=True), dict(picked=(0, 0), compressed=False), dict(picked=(40, 9), store=True, moved=False)], fused=APART)
+def _(rng, store=False, **how):
+    b, theirs, ours, a, c, last = attention(rng, heads=6, found=False, **how); m, heads = a[:2]; b.update(out=junk(rng, (m, heads, 512), np.uint16), shadow=bf16(rng, (len(b['entries']) if store else 1, 512), -5, 1)); grid = ((heads + 3) // 4, m + 1)
+    return b, Call('rt_csa2_swa_flash_attn_kernel', grid, (32, 4), [*theirs[:4], 'shadow' if store else None, *('entries', 'pages', 'tops', 'n'), *theirs[10:14], 'out', ROOT, *a, *last]), Call('attend_alone', grid, (32, 4), [*ours[:5], Slice('shadow', None if store else 0), *ours[5:9], *ours[10:15], Slice('out'), ROOT, *c])
+
+# ---------------------------------------------------------------- wide_keys.rs
+def wide_index(rng, keys, ratio, slots, pages, packed):
+    """The same with queries in bf16, and keys in bf16 or packed."""
+    b = index(rng, keys, ratio, slots, pages, low=0.9); m = len(keys); b['queries'] = bf16(rng, (m, 32, 128), -5, 1); b['queries'][m // 2, 3] = 0; n = len(b['keys']); b['wide'] = bf16(rng, (1 if packed else n, 64, 128), -5, 1)
+    b.update(tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), picks=np.array([rng.permutation(max(2048, max(keys) // 8))[:2048] for _ in keys], np.int32), blocks=junk(rng, m, np.int32)); names = ['queries', 'weights', 'slots', 'positions', 'pages']
+    return b, [*names, None if packed else 'wide', 'keys' if packed else None], [*[Slice(k) for k in names], Slice('wide', 0 if packed else n), Slice('keys', n if packed else 0)]
+
+
+@test('search_wide_4', cases=[dict(keys=LONG, packed=False), dict(keys=(512, 3, 500, 100, 7), packed=False), dict(keys=(700, 2799, 2799, 2800, 1, 2, 3, 4, 2049), ratio=1, packed=True, layer=8)], flips=16)
+def _(rng, keys, packed, ratio=2, layer=20, pages=48):
+    m = len(keys); b, cpp, rust = wide_index(rng, keys, ratio, np.repeat(rng.integers(0, 4, m), 4)[:m], pages, packed); grid = (m + 3) // 4
+    return b, Call('rt_csa2_indexer_q4_tc_kernel', grid, 256, [*cpp, 'tops', 'n', None, 'blocks', m, layer, 1, ratio, pages], shared=49664), Call('search_wide_4', grid, 256, [*rust, Slice('tops'), Slice('n'), Slice('blocks'), layer, 1, ratio, pages], shared=49696)
+
+
+PARTS = [dict(keys=LONG, packed=False), dict(keys=(2800, 512, 700, 1), packed=True, ratio=1, splits=3), dict(keys=(2600, 513), packed=False, splits=24), dict(keys=(17000, 16384, 16383, 600, 20000), packed=True, layer=24, pages=320)]
+
+
+def in_parts(rng, keys, packed, ratio=2, layer=20, pages=48, splits=1):
+    m = len(keys); b, cpp, rust = wide_index(rng, keys, ratio, rng.integers(0, 4, m), pages, packed); names = ['scores', 'found', 'counts']
+    b.update(scores=junk(rng, (m, splits, 512), np.float32), found=junk(rng, (m, splits, 512), np.int32), counts=junk(rng, (m, splits), np.int32))
+    if layer > 20: b['blocks'][:] = np.resize(i32(90, 300, 90, 90, 0), m)
+    return b, Call('rt_csa2_indexer_tc_kernel', (splits, m), 256, [*cpp, 'tops', 'n', 'picks', 'blocks', *names, m, layer, 1, ratio, pages, splits], shared=40960), Call('search_wide', (splits, m), 256, [*rust, Slice('tops'), Slice('n'), Slice('picks'), Slice('blocks'), *map(Slice, names), layer, 1, ratio, pages, splits], shared=49808)
+
+
+test('search_wide', cases=PARTS, flips=16)(in_parts)
+
+
+@test('join_wide', cases=PARTS[1:3], flips=16)
+def _(rng, layer=20, ratio=2, **how):
+    b, first, ours = in_parts(rng, layer=layer, ratio=ratio, **how); m, splits = b['counts'].shape
+    return b, [first, Call('rt_csa2_indexer_split_merge_kernel', m, 256, ['scores', 'found', 'counts', 'positions', 'tops', 'n', None, 'blocks', m, layer, ratio, splits])], [ours, Call('join_wide', m, 256, [Slice(k) for k in ('scores', 'found', 'counts', 'positions', 'tops', 'n', 'blocks')] + [layer, ratio, splits])]
+
+
+def scores_wide(name, packed):
+    def make(rng, keys, splits, ratio=2, layer=20, pages=48, stride=2900):
+        m = len(keys); b, cpp, rust = wide_index(rng, keys, ratio, rng.integers(0, 4, m), pages, packed); names = ['scores', 'bins', 'tops', 'n', 'blocks']; b.update(scores=junk(rng, (m, stride), np.uint32), bins=rng.integers(0, 9, (m, 2048)).astype(np.uint32))
+        b['pages'][:, 1, 3] = -1; rust = rust[:5] + [rust[6 if packed else 5]]; rest = [layer, 1, ratio, pages, splits, stride]; grid = (splits, m)
+        return b, Call(f'lctx_csa2_indexer_mq_splitk_score_kernel<1, 512, {"true" if packed else "false"}>', grid, 256, [*cpp, *names, m, *rest, 0, 1, 0], shared=36992), Call(name, grid, 256, [*rust, *map(Slice, names), *rest], shared=36992)
+    return make
+
+
+for packed in 0, 1: test(f'score_wide{"_packed" * packed}', cases=[dict(keys=(2816, 700, 512, 3, 2301), splits=3), dict(keys=(2801, 513), splits=48, ratio=1, layer=8)], flips=16)(scores_wide(f'score_wide{"_packed" * packed}', packed))
 
 
 if __name__ == '__main__': main('attention')
