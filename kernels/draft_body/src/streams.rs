@@ -1,6 +1,6 @@
-//! The four streams between the layers, in one kernel a step where the main model has several. A layer's output goes into
-//! the streams by the row's mixing numbers. Their mix is the next layer's input, and gets its norm and its e4m3 codes in
-//! the same kernel. The numbers come from products of the streams, whose sums eight blocks share.
+//! The four streams between the layers, in one kernel a step where the main model has several. A layer's output goes
+//! into the streams by the row's mixing numbers. Their mix is the next layer's input, and gets its norm and its e4m3
+//! codes in the same kernel. The numbers come from products of the streams, whose sums eight blocks share.
 
 use crate::parts::{Word, e4m3x2, evict_first, floats, load_8, load_16, product, scale_for};
 use crate::ring::State;
@@ -105,7 +105,8 @@ fn normed_four(values: u64, wide: &[f32], narrow: &[u64], at: usize, by: f32) ->
 
 /// Norms a row, writes it, and writes its codes. Eight threads share a scale, and each has four values.
 macro_rules! norm_and_quantize {
-    ($mixed:ident, $by:ident, $row:ident, $thread:ident, $wide:ident, $narrow:ident => $normed:ident, $codes:ident, $scales:ident) => {
+    ($mixed:ident, $by:ident, $row:ident, $thread:ident, $wide:ident, $narrow:ident => $normed:ident, $codes:ident,
+     $scales:ident) => {
         each!(TURN in [0 1 2 3 4] {
             let at = TURN * 256 + $thread;
             let (low, high) = normed_four(unsafe { $mixed[at] }, $wide, $narrow, at, $by);
@@ -243,10 +244,12 @@ macro_rules! line {
     }};
 }
 
-/// Half a warp makes a row's mixing numbers: four weights for the layer's input, four for its output, and a 4 x 4 matrix
-/// whose rows and columns get sums of 1 by dividing 20 times. `$parts` has eight sums for each of the 24 numbers.
+/// Half a warp makes a row's mixing numbers: four weights for the layer's input, four for its output, and a 4 x 4
+/// matrix whose rows and columns get sums of 1 by dividing 20 times. `$parts` has eight sums for each of the 24
+/// numbers.
 macro_rules! balance {
-    ($row:ident, $thread:ident, $parts:ident, $scales:ident, $wide_factors:ident, $narrow_factors:ident, $wide_offsets:ident,
+    ($row:ident, $thread:ident, $parts:ident, $scales:ident, $wide_factors:ident, $narrow_factors:ident,
+     $wide_offsets:ident,
      $narrow_offsets:ident => $before:ident, $after:ident, $matrix:ident) => {{
         let place = $thread % 16;
         let base = ($thread & 16) as u32;
@@ -288,9 +291,9 @@ macro_rules! balance {
 }
 
 /// `dspark_mhc_project_sinkhorn_kernel` (ds41_dspark_body_opt.cuh:829), for weights as floats and as bf16: the products
-/// of each row's streams with 24 rows of weights. Each of the 192 blocks has an eighth of one row of weights, and writes
-/// its sums to `parts`. With up to 8 rows, the last block to arrive makes the mixing numbers of them all, and otherwise
-/// `balance_mixes` does.
+/// of each row's streams with 24 rows of weights. Each of the 192 blocks has an eighth of one row of weights, and
+/// writes its sums to `parts`. With up to 8 rows, the last block to arrive makes the mixing numbers of them all, and
+/// otherwise `balance_mixes` does.
 macro_rules! project {
     ($name:ident, $four:ty, $load:ident, $floats:ident) => {
         #[cuda_module]
@@ -606,24 +609,24 @@ macro_rules! update {
 }
 
 update! {
-    /// `dspark_mhc_post_update_norm_quant_256t_kernel` (ds41_dspark_body_opt.cuh:1027), for an output that this rank has
-    /// as floats.
+    /// `dspark_mhc_post_update_norm_quant_256t_kernel` (ds41_dspark_body_opt.cuh:1027), for an output that this rank
+    /// has as floats.
     update_streams, (output: [Quad]), Some(()), |_parts, _rows, at| {
         round(floats(output[at * 2]), floats(output[at * 2 + 1]))
     }
 }
 
 update! {
-    /// `dspark_ring_fused_mhc_epilogue_256t_kernel` (ds41_dspark_fast_body.cuh:451) for floats: the output is the sum of
-    /// what the four ranks have sent. After a fault of the ring it does nothing.
+    /// `dspark_ring_fused_mhc_epilogue_256t_kernel` (ds41_dspark_fast_body.cuh:451) for floats: the output is the sum
+    /// of what the four ranks have sent. After a fault of the ring it does nothing.
     update_streams_from_sums, (state: [State], slab: [Word<Quad>]), state[0].parts(slab, false), |parts, _rows, at| {
         round(sum_of_ranks(slab, parts, at * 2), sum_of_ranks(slab, parts, at * 2 + 1))
     }
 }
 
 update! {
-    /// `dspark_ring_fused_mhc_epilogue_256t_kernel` (ds41_dspark_fast_body.cuh:451) for bf16: each rank has added up and
-    /// sent a quarter of the output's elements. After a fault of the ring it does nothing.
+    /// `dspark_ring_fused_mhc_epilogue_256t_kernel` (ds41_dspark_fast_body.cuh:451) for bf16: each rank has added up
+    /// and sent a quarter of the output's elements. After a fault of the ring it does nothing.
     update_streams_from_quarters, (state: [State], slab: [Word<Quad>]), state[0].parts(slab, true),
     |parts, rows, at| {
         let quarter = rows * EIGHTS / 4;

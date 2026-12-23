@@ -10,9 +10,9 @@ use crate::parts::{Word, e4m3x2, evict_first, evict_last, floats, largest, load_
 use crate::ring::{Control, State};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
-use cuda_device::{SharedArray, barrier, convert, cuda_module, grid, kernel, launch_bounds, launch_contract};
+use cuda_device::{SharedArray, barrier, convert, cuda_module, kernel, launch_bounds, launch_contract};
 use cuda_device::{ptx_asm, thread, threadfence, warp};
-use ds41_common::{HIDDEN, Quad, inverse};
+use ds41_common::{HIDDEN, Quad, inverse, let_the_next_kernel_start, wait_for_the_kernel_before};
 
 /// The experts' inner elements, in times 16 bytes of codes and in blocks of 32.
 const ROW: usize = 36;
@@ -54,8 +54,8 @@ fn plain(bytes: &[u8], at: usize) -> [u32; 5] {
     [four(bytes, at), four(bytes, at + 4), four(bytes, at + 8), four(bytes, at + 12), last]
 }
 
-/// The 18 scales of a row of a last layer, filled up with ones. Without `offsets` they are plain. Else a row begins with
-/// how it is packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain.
+/// The 18 scales of a row of a last layer, filled up with ones. Without `offsets` they are plain. Else a row begins
+/// with how it is packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain.
 /// `decode_row_scales_k<18>` (include/ds41_decode_moe_opt.cuh:247).
 #[inline(always)]
 fn row_scales(bytes: &[u8], offsets: &[u32], row: usize) -> [u32; 5] {
@@ -68,7 +68,8 @@ fn row_scales(bytes: &[u8], offsets: &[u32], row: usize) -> [u32; 5] {
     if kind == 1 {
         let least = byte(1);
         let last = by_ones(least, byte(4)) & 0xFFFF | 0x7F7F_0000;
-        [by_ones(least, byte(2)), by_ones(least, byte(2) >> 4), by_ones(least, byte(3)), by_ones(least, byte(3) >> 4), last]
+        let (a, b) = (byte(2), byte(3));
+        [by_ones(least, a), by_ones(least, a >> 4), by_ones(least, b), by_ones(least, b >> 4), last]
     } else if kind == 2 {
         let least = byte(1);
         let last = by_twos(least, byte(6)) & 0xFFFF | 0x7F7F_0000;
@@ -285,9 +286,9 @@ macro_rules! wire {
 }
 
 /// `dspark_moe_w2_fused_combine_kernel<576, $rows / 16, 2, 3, $wire is ring>` (:1756): the experts' last layer, and the
-/// sums of each row's three experts and the shared one. A task is 64 columns of one expert, and the blocks take them one
-/// after another, by expert. The slots of a row add up in turns: slot k waits until `turns` has k for the row and its
-/// 64 columns, and then lets the next one go on. The last sets it back to 0.
+/// sums of each row's three experts and the shared one. A task is 64 columns of one expert, and the blocks take them
+/// one after another, by expert. The slots of a row add up in turns: slot k waits until `turns` has k for the row and
+/// its 64 columns, and then lets the next one go on. The last sets it back to 0.
 ///
 /// `shared` has the shared expert's results, or nothing. `counter` counts the tasks.
 macro_rules! last_layers {
@@ -465,10 +466,10 @@ macro_rules! put_row {
     };
 }
 
-/// `dspark_moe_w1w3_fused_pdl_kernel<$early, $most>` (:2346): the first two layers of the shared expert for all rows, and
-/// then those of the experts, for up to `$most` rows. A task is 32 columns of one expert. A block's first task has its
-/// own number, so that the first blocks have the shared expert's. They load its weights while the kernel before still
-/// runs, if `early`.
+/// `dspark_moe_w1w3_fused_pdl_kernel<$early, $most>` (:2346): the first two layers of the shared expert for all rows,
+/// and then those of the experts, for up to `$most` rows. A task is 32 columns of one expert. A block's first task has
+/// its own number, so that the first blocks have the shared expert's. They load its weights while the kernel before
+/// still runs, if `early`.
 ///
 /// `x` has the rows' codes. `shares` has each pair's weight. `counter` counts the tasks after the blocks' first.
 macro_rules! first_layers {
@@ -549,7 +550,8 @@ macro_rules! first_layers {
                 }
                 // Makes the codes of `$some` rows. `$share` is the weight of a row.
                 macro_rules! finish {
-                    ($some:expr, $gate:ident, $up:ident, |$row:ident| $share:expr, $codes:ident, $scales:ident, $from:expr,
+                    ($some:expr, $gate:ident, $up:ident, |$row:ident| $share:expr, $codes:ident, $scales:ident,
+                     $from:expr,
                         $part:expr) => {
                         let at = warp * 8 + t * 2;
                         if g < $some {
@@ -573,7 +575,8 @@ macro_rules! first_layers {
                         while row < $some {
                             let value = f32::from_bits(unsafe { ROOM[row * 36 + lane] });
                             let to = $from + row;
-                            put_row!($codes[to * width + $part * 32 + lane], $scales[to * parts + $part], value, lane, again);
+                            let (code, scale) = (to * width + $part * 32 + lane, to * parts + $part);
+                            put_row!($codes[code], $scales[scale], value, lane, again);
                             row += 4;
                         }
                         thread::sync_threads();
@@ -585,10 +588,8 @@ macro_rules! first_layers {
                     load_shared!(block, 0);
                 }
                 if early {
-                    unsafe {
-                        grid::dependency::wait();
-                        grid::dependency::trigger_dependents();
-                    }
+                    wait_for_the_kernel_before();
+                    let_the_next_kernel_start();
                 }
                 let experts = (active_count[0] as i32).max(0).min(128) as usize;
                 let tasks = (1 + experts) * parts;
@@ -631,10 +632,12 @@ macro_rules! first_layers {
                                 unsafe {
                                     let scale = *(&raw const X_SCALES[of_scale * 4] as *const u8).add(K) as u32;
                                     let word = |layer: usize, half: usize| {
-                                        *(&raw const ROOM[(layer + column * 16 + ((K * 2 + half) ^ column % 8)) * 4 + t])
+                                        let place = layer + column * 16 + ((K * 2 + half) ^ column % 8);
+                                        *(&raw const ROOM[place * 4 + t])
                                     };
                                     gates = mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(
-                                        gates, its, [word(GATE, 0), word(GATE, 1)], scale, 0, 0, W_SCALES[K] as u32, 0, 0,
+                                        gates, its, [word(GATE, 0), word(GATE, 1)], scale, 0, 0, W_SCALES[K] as u32, 0,
+                                        0,
                                     );
                                     ups = mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(
                                         ups, its, [word(UP, 0), word(UP, 1)], scale, 0, 0, W_SCALES[8 + K] as u32, 0, 0,
@@ -721,8 +724,8 @@ macro_rules! first_layers {
 first_layers!(first_layers_8, 8 rows, at least 4);
 first_layers!(first_layers_16, 16 rows, at least 3);
 
-/// `dspark_moe_w2_compact_pdl_kernel<$early, $wire is ring, $most>` (:2711): the last layers of the shared expert and of
-/// all others, for up to `$most` rows, and the sums of each row's four. A block has 32 columns, and goes through the
+/// `dspark_moe_w2_compact_pdl_kernel<$early, $wire is ring, $most>` (:2711): the last layers of the shared expert and
+/// of all others, for up to `$most` rows, and the sums of each row's four. A block has 32 columns, and goes through the
 /// experts one after another. It loads the weights of the next one while it multiplies those of this one.
 macro_rules! all_last_layers {
     (
@@ -779,7 +782,7 @@ macro_rules! all_last_layers {
                     keep_weights!(W, held, thread);
                 }
                 if early {
-                    unsafe { grid::dependency::wait() };
+                    wait_for_the_kernel_before();
                 }
                 if first < width {
                     put_codes!(X, shared_codes, 0, count, $most, thread);

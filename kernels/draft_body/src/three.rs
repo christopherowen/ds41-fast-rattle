@@ -5,10 +5,11 @@ use crate::parts::{copy_16, evict_first, evict_last};
 use crate::routing::repair;
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
-use cuda_device::grid::dependency;
 use cuda_device::wmma::mma_m16n8k16_f32_bf16;
-use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
-use ds41_common::{HIDDEN, put};
+use cuda_device::{
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+};
+use ds41_common::{HIDDEN, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// The experts of a layer, and how many a row takes.
 const EXPERTS: usize = 128;
@@ -56,9 +57,9 @@ mod kernels {
     use super::*;
 
     /// `dspark_router_warp_kernel` (:1526): the scores of up to 16 rows. A warp has eight experts, and loads the bf16
-    /// pairs right as the tensor cores take them. Rows that aren't there count as the first one.
-    /// With `early`, `dspark_router_warp_pdl_kernel` (:2141): it starts while the kernel before still runs, and lets the
-    /// next one start before it ends.
+    /// pairs right as the tensor cores take them. Rows that aren't there count as the first one. With `early`,
+    /// `dspark_router_warp_pdl_kernel` (:2141): it starts while the kernel before still runs, and lets the next one
+    /// start before it ends.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         states.len() == 2560 * rows, scores.len() == rows * experts, weights.len() == 2560 * experts,
@@ -68,7 +69,7 @@ mod kernels {
     ) {
         let _ = launch;
         if early {
-            unsafe { dependency::wait() };
+            wait_for_the_kernel_before();
         }
         let (rows, experts) = (rows as usize, experts as usize);
         let lane = thread::threadIdx_x() as usize;
@@ -89,7 +90,7 @@ mod kernels {
         }
         put_scores!(scores, sums, group, rows, 0, experts, first + t * 2);
         if early {
-            unsafe { dependency::trigger_dependents() };
+            let_the_next_kernel_start();
         }
     }
 
@@ -177,8 +178,8 @@ mod kernels {
 /// order of their IDs, and their weights. Then the lists of the experts' rows, as `list_rows` makes them, and which
 /// of a row's three each entry is. It also sets the two counters of the next kernels to zero.
 ///
-/// With `early`, `dspark_router_topk3_csr_pdl_kernel` (:2178), which has few rows: it starts while the kernel before still
-/// runs, and lets the next one start once that has ended.
+/// With `early`, `dspark_router_topk3_csr_pdl_kernel` (:2178), which has few rows: it starts while the kernel before
+/// still runs, and lets the next one start once that has ended.
 macro_rules! route {
     ($name:ident, up to $most:literal rows, words $words:tt, all but the last $below:tt $(, $early:ident)?) => {
         #[cuda_module]
@@ -189,12 +190,14 @@ macro_rules! route {
             #[launch_bounds(256, 1)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 scores.len() == rows * experts, weights.len() == 3 * rows, listed.len() == 3 * rows, rows <= $most,
-                pair_weights.len() == 3 * rows, pair_of.len() == 3 * rows, turns.len() == 3 * rows, chosen.len() == 3 * rows,
+                pair_weights.len() == 3 * rows, pair_of.len() == 3 * rows, turns.len() == 3 * rows,
+                chosen.len() == 3 * rows,
                 actives.len() == experts, starts.len() == experts + 1, counters.len() == 2, active_count.len() == 1,
                 experts <= 128,
             ))]
             pub fn $name(
-                scores: &[f32], wide: &[f32], narrow: &[u16], mut chosen: DisjointSlice<i32>, mut weights: DisjointSlice<f32>,
+                scores: &[f32], wide: &[f32], narrow: &[u16], mut chosen: DisjointSlice<i32>,
+                mut weights: DisjointSlice<f32>,
                 mut actives: DisjointSlice<i32>, mut starts: DisjointSlice<i32>, mut listed: DisjointSlice<i32>,
                 mut pair_weights: DisjointSlice<f32>, mut pair_of: DisjointSlice<i32>, mut turns: DisjointSlice<u8>,
                 mut active_count: DisjointSlice<i32>, mut counters: DisjointSlice<u32>, rows: u32, experts: u32,
@@ -217,10 +220,8 @@ macro_rules! route {
                 }
                 $(
                     if $early {
-                        unsafe {
-                            dependency::wait();
-                            dependency::trigger_dependents();
-                        }
+                        wait_for_the_kernel_before();
+                        let_the_next_kernel_start();
                     }
                 )?
                 if thread < 2 {
@@ -295,7 +296,8 @@ macro_rules! route {
                     row += 8;
                 }
                 thread::sync_threads();
-                // A row takes an expert once at most, so a bit for each row gives an expert's count, and a row's place in it.
+                // A row takes an expert once at most, so a bit for each row gives an expert's count, and a row's place
+                // in it.
                 let pairs = rows * TAKEN;
                 let mut at = thread;
                 while at < pairs {
@@ -363,7 +365,7 @@ macro_rules! route {
                         let members = unsafe { MEMBERS[row / 32 * EXPERTS + expert].load(Relaxed) };
                         to += (members & ((1 << (row % 32)) - 1)).count_ones();
                         put!(listed, to as usize, row as i32);
-                        put!(pair_weights, to as usize, unsafe { SHARES[at] });
+                        put!(pair_weights, to as usize, SHARES[at]);
                         put!(pair_of, at, to as i32);
                         put!(turns, to as usize, (at % TAKEN) as u8);
                     }

@@ -2,12 +2,11 @@
 //! carry of the compressed keys. The paths and lines are those of ds41-fast's src/runtime.
 
 use cuda_device::atomic::{AtomicOrdering::{Relaxed, Release}, SystemAtomicU32};
-use cuda_device::grid::dependency;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm, thread,
     verify, warp,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{HIDDEN, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// Positions in a slot's window.
 const WINDOW: usize = 128;
@@ -205,10 +204,10 @@ mod kernels {
         }
     }
 
-    /// `rt_csa2_check_even_carry_kernel` (18_dspark_kernels.cuh:317): reports a NaN or an infinity in the compressed key
-    /// or the scores of a row at an even position, which a later row will need. One at an odd position passes. `slots`
-    /// or `positions` may be empty, and then `slot` and `position` hold for the row. The number of the pass is in
-    /// `passes`, or else `pass`.
+    /// `rt_csa2_check_even_carry_kernel` (18_dspark_kernels.cuh:317): reports a NaN or an infinity in the compressed
+    /// key or the scores of a row at an even position, which a later row will need. One at an odd position passes.
+    /// `slots` or `positions` may be empty, and then `slot` and `position` hold for the row. The number of the pass is
+    /// in `passes`, or else `pass`.
     ///
     /// Lean can't prove it, because `lower` needs an instruction that cuda-oxide doesn't have.
     #[kernel(launch_context = launch)]
@@ -272,7 +271,7 @@ macro_rules! last_hidden {
             ) {
                 let _ = launch;
                 if $early {
-                    unsafe { dependency::wait() };
+                    wait_for_the_kernel_before();
                 }
                 let row = thread::blockIdx_y() as usize;
                 let d = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
@@ -291,7 +290,7 @@ macro_rules! last_hidden {
                     }
                 }
                 if $early {
-                    unsafe { dependency::trigger_dependents() };
+                    let_the_next_kernel_start();
                 }
             }
         }

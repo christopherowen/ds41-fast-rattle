@@ -163,9 +163,9 @@ mod kernels {
         tile.meta[lane].set(((value(exact) as u32 & 255) << 8 | (exact as u32) << 4 | (step - 1) as u32) as u16);
     }
 
-    /// `unpack_head7_kernel` (include/ds41_dspark_fast_body.cuh:843): the int8 matrix from the packed one of seven bits.
-    /// `low` has six bits of each value, `seventh` the next one, and the top one is the same as that but where the tile
-    /// says so.
+    /// `unpack_head7_kernel` (include/ds41_dspark_fast_body.cuh:843): the int8 matrix from the packed one of seven
+    /// bits. `low` has six bits of each value, `seventh` the next one, and the top one is the same as that but where
+    /// the tile says so.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (

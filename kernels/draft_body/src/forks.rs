@@ -88,7 +88,8 @@ mod kernels {
                     copy_part!(key, 16384, from, to, 256, lane, place * 256 + lane);
                     copy_part!(fp4, 4608, from, to, 72, lane, place * 72 + lane);
                     copy_part!(wide, 4096, from, to, 64, lane, place * 64 + lane);
-                    copy_part!(index, 1088, from, to, 17, lane, if lane < 16 { place * 16 + lane } else { 1024 + place });
+                    let quad = if lane < 16 { place * 16 + lane } else { 1024 + place };
+                    copy_part!(index, 1088, from, to, 17, lane, quad);
                 }
             }
             fork += 1;

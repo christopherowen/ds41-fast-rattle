@@ -15,7 +15,8 @@ use ds41_common::{Quad, inverse, put};
 /// have 16 rows and 8 columns each. Rows from `$count` on count as zeros. The statics have two halves, one a step.
 macro_rules! products {
     (
-        $x:ident, $w:ident, $x_scales:ident, $w_scales:ident, $threads:literal threads, $rows:literal x $columns:literal,
+        $x:ident, $w:ident, $x_scales:ident, $w_scales:ident, $threads:literal threads,
+        $rows:literal x $columns:literal,
         $across:literal across, $busy:literal busy, $step:literal in $steps:tt, $thread:ident,
         rows $a:ident $a_scale:ident from $first_row:expr, $count:ident,
         columns $b:ident $b_scale:ident from $first_column:expr, $blocks:ident
@@ -210,7 +211,8 @@ mod shared {
     /// 16 rows, and their product under the gate as e4m3 codes. A block has 32 rows, and eight columns of one of the
     /// two layers. The last of the eight blocks that have the same 32 columns makes the codes.
     ///
-    /// `sums` has first the gate's results and then the other layer's. `arrived` counts for each 32 rows and 32 columns.
+    /// `sums` has first the gate's results and then the other layer's. `arrived` counts for each 32 rows and 32
+    /// columns.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (

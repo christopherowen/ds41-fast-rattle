@@ -16,8 +16,8 @@ macro_rules! each {
     };
 }
 
-/// A word that other blocks, the CPU or the network card write, though not while this block reads it. What makes sure of
-/// that is a counter or the order of the kernels, which `tests/ptx` checks.
+/// A word that other blocks, the CPU or the network card write, though not while this block reads it. What makes sure
+/// of that is a counter or the order of the kernels, which `tests/ptx` checks.
 #[repr(transparent)]
 pub struct Word<T>(UnsafeCell<T>);
 
