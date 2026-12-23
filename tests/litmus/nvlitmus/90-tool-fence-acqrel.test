@@ -1,0 +1,17 @@
+// tool check: message passing with two acq_rel fences, forbidden by the manual; needs the fix in the Dockerfile
+.global f;
+.global x;
+
+d0.b0.t0 {
+  st.weak [x], 1;
+  fence.acq_rel.gpu;
+  st.relaxed.gpu [f], 1;
+}
+
+d0.b1.t0 {
+  ld.relaxed.gpu r0, [f];
+  fence.acq_rel.gpu;
+  ld.weak r1, [x];
+}
+
+permit (r0 == 1 && r1 == 0) as bad;

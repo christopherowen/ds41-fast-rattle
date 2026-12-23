@@ -1,0 +1,10 @@
+PTX 23_shared_bound
+"BlockAtomicI32 bound: set, barrier, one lane raises it, another reads it twice"
+{ b=7; P1:r0=0; P1:r1=0; }
+ P0@cta 0,gpu 0                | P1@cta 0,gpu 0       ;
+ st.relaxed.cta b, 1           |                      ;
+ bar.cta.sync 0                | bar.cta.sync 0       ;
+ atom.relaxed.cta.add r0, b, 4 | ld.relaxed.cta r0, b ;
+                               | ld.relaxed.cta r1, b ;
+exists
+(P1:r0 == 7 \/ P1:r1 == 7 \/ (P1:r0 == 5 /\ P1:r1 == 1))

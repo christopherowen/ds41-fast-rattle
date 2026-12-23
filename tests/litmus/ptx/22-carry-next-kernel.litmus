@@ -1,0 +1,11 @@
+PTX 22_carry_next_kernel
+"commit_carry: data, barrier, position word; the next kernel reads both"
+{ x=0; at=0; k=0; P2:r0=0; P2:r1=0; P2:r9=0; }
+ P0@cta 0,gpu 0      | P1@cta 0,gpu 0 | P2@cta 1,gpu 0       ;
+                     | st.weak x, 1   |                      ;
+ bar.cta.sync 0      | bar.cta.sync 0 |                      ;
+ st.weak at, 1       |                | ld.acquire.sys r9, k ;
+ st.release.sys k, 1 |                | ld.weak r0, at       ;
+                     |                | ld.weak r1, x        ;
+exists
+(P2:r0 == 1 /\ P2:r1 == 0 /\ P2:r9 == 1)

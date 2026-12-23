@@ -1,0 +1,10 @@
+PTX 90_tool_fence_sc_and_acqrel
+"tool check: how these tests write membar.gl"
+{ x=0; f=0; P1:r0=0; P1:r1=0; }
+ P0@cta 0,gpu 0      | P1@cta 1,gpu 0       ;
+ st.weak x, 1        | ld.acquire.gpu r0, f ;
+ fence.sc.gpu        | ld.weak r1, x        ;
+ fence.acq_rel.gpu   |                      ;
+ st.relaxed.gpu f, 1 |                      ;
+exists
+(P1:r0 == 1 /\ P1:r1 == 0)

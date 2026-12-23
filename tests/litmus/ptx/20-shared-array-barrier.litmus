@@ -1,0 +1,9 @@
+PTX 20_shared_array_barrier
+"SharedArray: one lane writes, sync_threads, another lane reads"
+{ s=0; P1:r0=0; }
+ P0@cta 0,gpu 0 | P1@cta 0,gpu 0 ;
+ st.weak s, 1   |                ;
+ bar.cta.sync 0 | bar.cta.sync 0 ;
+                | ld.weak r0, s  ;
+exists
+(P1:r0 == 0)

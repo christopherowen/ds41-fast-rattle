@@ -1,0 +1,9 @@
+PTX 04_flag_between_blocks_weak_nobarrier
+"weakened: a vote in place of the barrier (a vote orders nothing)"
+{ x=0; e=0; P1:r0=0; P2:r1=0; }
+ P0@cta 0,gpu 0      | P1@cta 1,gpu 0       | P2@cta 1,gpu 0 ;
+ st.weak x, 1        | ld.acquire.gpu r0, e |                ;
+ st.release.gpu e, 1 |                      |                ;
+                     |                      | ld.weak r1, x  ;
+exists
+(P1:r0 == 1 /\ P2:r1 == 0)

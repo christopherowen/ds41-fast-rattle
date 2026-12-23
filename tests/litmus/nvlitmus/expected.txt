@@ -1,0 +1,17 @@
+01-counter-relaxed possible
+01-counter-acqrel never
+01-counter-fence-both-sides never
+02-last-sets-flag-relaxed possible
+02-last-sets-flag-acqrel never
+03-last-rings-doorbell never
+03-last-rings-doorbell-weak-nofence possible
+05-ticket-chain never
+05-ticket-chain-weak-middle possible
+06-ready-count never
+06-ready-count-weak-relaxed possible
+09-doorbell never
+09-doorbell-volatile never
+09-doorbell-weak-volatile possible
+10-arrival-flag-volatile-fence never
+10-arrival-flag-weak-volatile possible
+90-tool-fence-acqrel never

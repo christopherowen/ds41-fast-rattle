@@ -18,6 +18,10 @@ keep the entry.
 | 5 | [The inline trailer ignores unknown flags](#5-the-inline-trailer-ignores-unknown-flags) | A new flag is lost without an error | Read | Only with a mixed build, which the startup check may catch |
 | 6 | [Bytes after a command are ignored](#6-bytes-after-a-command-are-ignored) | A wrong length isn't noticed there | Read | Only with a damaged or foreign message |
 | 7 | [A draft command can announce a mask that it doesn't send](#7-a-draft-command-can-announce-a-mask-that-it-doesnt-send) | The worker stops | Read | No, the only caller sends it |
+| 8 | [The last block may miss what the others wrote](#8-the-last-block-may-miss-what-the-others-wrote) | A row could be computed from old values, without an error | Read. Two model checkers allow it, and nobody has seen it on a GPU | Yes, in normal decoding |
+| 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Read. A model checker allows it, and nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4 |
+| 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag |
+| 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely |
 
 ## 1. Some long continuations are refused
 
@@ -72,3 +76,51 @@ slots of the items unchecked, as in 4.
 
 `src/engine/06_cluster_mesh.cuh:2315`. The flags say "enabled, some allowed, not all" even if the list of masked slots
 is null, and then the list isn't sent. The worker reads it all the same (`:3414`) and gives up.
+
+## 8. The last block may miss what the others wrote
+
+Blocks write a part of a row, fence, pass a barrier, and lane 0 counts them with `atomicAdd`. The block that comes last
+reads what all of them wrote. `atomicAdd` is relaxed. NVIDIA's memory model then promises nothing to the reader, because
+nothing on its side acquires. The original's own `last_arrival()` (`include/ds41_decode_fused.cuh:223`) counts with
+`acq_rel` and says why. These places don't use it:
+
+- By default: `include/ds41_mhc_split40.cuh:299`, `include/ds41_pdl_fused_epilogue.cuh:1027` and `:1376`,
+  `include/ds41_dspark_body_opt.cuh:1002` and `:1400`, and `include/ds41_dspark_diet_cuda.cuh:1153`.
+- With a setting or as a fallback: `src/runtime/05_embed_mhc.cuh:302`, `src/runtime/12_moe_router_csr.cuh:460`, and
+  `include/ds41_router_l2_prefetch_cuda.cuh:1016`, `:1172`, `:1287`, `:1499` and `:1727`.
+
+It likely works on today's GPUs. The readers skip the L1 cache, and NVIDIA's own sample `threadFenceReduction` reads
+the same way after a relaxed `atomicInc`. So this is a promise that is missing, and not a failure that anyone has seen.
+
+A fix: `last_arrival()` in all of them. `tests/litmus` has the pattern as it is (`01-counter-relaxed`, possible) and
+with the fix (`01-counter-acqrel`, never).
+
+## 9. Lanes write to a send buffer after a vote
+
+`include/ds41_gpu_direct_ring.hpp:2588` and `include/ds41_prefill_w2_cdfp16_cuda.cuh:349`. Lane 0 waits until the card
+has sent the buffer. The other lanes learn that from `__ballot_sync` and `__shfl_sync`, which order no memory, and then
+write zeros to it. The model allows the card to read those zeros while it still sends the old data. For that the GPU
+would have to finish a store before the vote that decides on it, which is unlikely.
+
+A fix: `__syncwarp()` before `ds41_ring_wait_send_credit_warp_device` returns. The other callers have a barrier, or
+only lane 0 writes. Tests: `08-send-credit-vote-only` and `08-send-credit`.
+
+## 10. A wave flag comes from a relaxed counter
+
+`include/ds41_z2b_mxfp8_cuda.cuh:724` and `include/ds41_wormhole_roce.cuh:223`. As in 8, and here the last block also
+sets a flag for another kernel that is already running. Its `st.release.gpu` only covers what that block has seen, which
+needn't be what the others wrote. The engine passes no flag there (`src/runtime/26_moe.cuh:2215`).
+
+Test: `02-last-sets-flag-relaxed`.
+
+## 11. The shutdown can overtake earlier commands
+
+`src/engine/06_cluster_mesh.cuh:4389`. Commands go over RDMA or TCP. One over TCP starts with a mark that says how many
+RDMA commands come before it, unless all of them are acknowledged (`:2052`), so that a worker does those first. `shutdown_and_close` sends
+`CMD_SHUTDOWN` without that mark, and without a deadline. Just before, `nvme_kv_close` may have sent the last
+conversations to put on disk. A worker that reads the shutdown first would skip those.
+
+Rank 0 waits until the card has sent the RDMA commands, and workers look at RDMA first, so this hardly happens. The
+restore votes, so a record that only some ranks have costs time and gives no wrong output.
+
+A fix: send it as all other commands are sent, with `force_tcp`.

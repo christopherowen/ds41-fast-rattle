@@ -1,0 +1,11 @@
+PTX 01_counter_acqrel_weak_scope
+"weakened: counter has block scope"
+{ x=0; c=0; P2:r0=0; P3:r1=0; }
+ P0@cta 0,gpu 0                | P1@cta 0,gpu 0 | P2@cta 1,gpu 0                | P3@cta 1,gpu 0 ;
+                               | st.weak x, 1   |                               |                ;
+ bar.cta.sync 0                | bar.cta.sync 0 | bar.cta.sync 0                | bar.cta.sync 0 ;
+ atom.acq_rel.cta.add r0, c, 1 |                | atom.acq_rel.cta.add r0, c, 1 |                ;
+                               |                | bar.cta.sync 1                | bar.cta.sync 1 ;
+                               |                |                               | ld.weak r1, x  ;
+exists
+(P2:r0 == 1 /\ P3:r1 == 0)

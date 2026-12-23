@@ -1,0 +1,9 @@
+PTX 14_flag_in_block_weak
+"weakened: relaxed store"
+{ x=0; e=0; P1:r0=0; P2:r1=0; }
+ P0@cta 0,gpu 0      | P1@cta 0,gpu 0       | P2@cta 0,gpu 0 ;
+ st.weak x, 1        | ld.acquire.cta r0, e |                ;
+ st.relaxed.cta e, 1 | bar.cta.sync 1       | bar.cta.sync 1 ;
+                     |                      | ld.weak r1, x  ;
+exists
+(P1:r0 == 1 /\ P2:r1 == 0)

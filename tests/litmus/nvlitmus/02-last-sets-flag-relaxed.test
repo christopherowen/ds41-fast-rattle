@@ -1,0 +1,23 @@
+// as written: relaxed counter, then a released flag
+.global c;
+.global f;
+.global x;
+
+d0.b0.t0 {
+  st.weak [x], 1;
+  fence.sc.gpu;
+  atom.add.relaxed.gpu r0, [c], 1;
+}
+
+d0.b1.t0 {
+  fence.sc.gpu;
+  atom.add.relaxed.gpu r1, [c], 1;
+  st.release.gpu [f], 1;
+}
+
+d0.b2.t0 {
+  ld.acquire.gpu r2, [f];
+  ld.weak r3, [x];
+}
+
+permit (r1 == 1 && r2 == 1 && r3 == 0) as bad;

@@ -1,0 +1,12 @@
+PTX 01_counter_onelane_acqrel
+"the same with an acq_rel counter"
+{ x=0; c=0; P2:r0=0; P2:r1=0; }
+ P0@cta 0,gpu 0                | P1@cta 0,gpu 0 | P2@cta 1,gpu 0                ;
+                               | st.weak x, 1   |                               ;
+ bar.cta.sync 0                | bar.cta.sync 0 | bar.cta.sync 0                ;
+ fence.sc.gpu                  |                | fence.sc.gpu                  ;
+ fence.acq_rel.gpu             |                | fence.acq_rel.gpu             ;
+ atom.acq_rel.gpu.add r0, c, 1 |                | atom.acq_rel.gpu.add r0, c, 1 ;
+                               |                | ld.weak r1, x                 ;
+exists
+(P2:r0 == 1 /\ P2:r1 == 0)

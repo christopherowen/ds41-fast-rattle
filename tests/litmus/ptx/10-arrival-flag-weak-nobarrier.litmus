@@ -1,0 +1,9 @@
+PTX 10_arrival_flag_weak_nobarrier
+"weakened: no barrier"
+{ x=0; e=0; P1:r0=0; P2:r1=0; }
+ P0@cta 9,gpu 9      | P1@cta 0,gpu 0       | P2@cta 0,gpu 0 ;
+ st.weak x, 1        | ld.acquire.sys r0, e |                ;
+ st.release.sys e, 1 |                      |                ;
+                     |                      | ld.weak r1, x  ;
+exists
+(P1:r0 == 1 /\ P2:r1 == 0)

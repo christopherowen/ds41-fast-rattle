@@ -1,0 +1,9 @@
+PTX 08_send_credit_vote_only
+"as written in the reserve kernel: a vote between the acquire and the other lanes' writes"
+{ x=0; d=0; P0:r0=0; P1:r0=0; }
+ P0@cta 9,gpu 9      | P1@cta 0,gpu 0       | P2@cta 0,gpu 0 ;
+ ld.weak r0, x       | ld.acquire.sys r0, d |                ;
+ st.release.sys d, 1 |                      |                ;
+                     |                      | st.weak x, 1   ;
+exists
+(P0:r0 == 1 /\ P1:r0 == 1)

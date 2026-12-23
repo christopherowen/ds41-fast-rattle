@@ -60,6 +60,10 @@ research preview that its authors say isn't maintained or audited.
 | `wire` | 20 of 20 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
+- How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
+  [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
+  say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
+
 Not checked: anything on a DGX Spark. Its pages have 64 KiB, as the theorem assumes, but QEMU ran with 4 KiB.
 
 ## Building
@@ -82,7 +86,7 @@ For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstrea
 RATTLE=../for-arm64/rattle THEORIES=../arm64-theories tools/arm64.sh passes passes-arm64
 ```
 
-The kernels build on a Spark, with LLVM 21 and Lean 4.33.1. `kernels/Cargo.toml` says where cuda-oxide goes.
+The kernels build on a Spark, with CUDA 13.5 (`nvcc` 13.5.79 was used), LLVM 21 and Lean 4.33.1. `kernels/Cargo.toml` says where cuda-oxide goes.
 
 ```sh
 (cd kernels && cargo oxide build --arch sm_121a)

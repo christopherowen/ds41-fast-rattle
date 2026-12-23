@@ -1,0 +1,17 @@
+// as written: fence, atomicAdd, read
+.global c;
+.global x;
+
+d0.b0.t0 {
+  st.weak [x], 1;
+  fence.sc.gpu;
+  atom.add.relaxed.gpu r0, [c], 1;
+}
+
+d0.b1.t0 {
+  fence.sc.gpu;
+  atom.add.relaxed.gpu r1, [c], 1;
+  ld.weak r2, [x];
+}
+
+permit (r1 == 1 && r2 == 0) as bad;

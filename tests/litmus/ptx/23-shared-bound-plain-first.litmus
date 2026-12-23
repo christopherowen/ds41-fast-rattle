@@ -1,0 +1,10 @@
+PTX 23_shared_bound_plain_first
+"the plain reads still never see what was there before the barrier"
+{ b=7; P1:r0=0; P1:r1=0; }
+ P0@cta 0,gpu 0                | P1@cta 0,gpu 0 ;
+ st.weak b, 1                  |                ;
+ bar.cta.sync 0                | bar.cta.sync 0 ;
+ atom.relaxed.cta.add r0, b, 4 | ld.weak r0, b  ;
+                               | ld.weak r1, b  ;
+exists
+(P1:r0 == 7 \/ P1:r1 == 7)

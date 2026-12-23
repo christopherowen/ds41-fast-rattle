@@ -1,0 +1,24 @@
+// relaxed counter, system fence on both sides, doorbell
+.global c;
+.global f;
+.global x;
+
+d0.b0.t0 {
+  st.weak [x], 1;
+  fence.sc.sys;
+  atom.add.relaxed.gpu r0, [c], 1;
+}
+
+d0.b1.t0 {
+  fence.sc.sys;
+  atom.add.relaxed.gpu r1, [c], 1;
+  fence.sc.sys;
+  st.release.sys [f], 1;
+}
+
+d1.b0.t0 {
+  ld.acquire.sys r2, [f];
+  ld.weak r3, [x];
+}
+
+permit (r1 == 1 && r2 == 1 && r3 == 0) as bad;

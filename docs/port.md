@@ -67,7 +67,10 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
    proofs fail.
 2. A contract fixes the whole result, and not only a bound on it. Ask what a lazy program could return and still meet
    it.
-3. A kernel is done when its output is identical byte for byte on a Spark, and it is no slower there.
+3. A kernel is done when its output is identical byte for byte on a Spark, it is no slower there, and `tests/litmus` has
+   each way in which it hands data over. If its PTX has only barriers, shared memory, warp operations and relaxed atomics
+   of one block, `verify` and the tests that are there are enough. Anything else, such as a counter or a flag between
+   blocks, a fence, or a word for the CPU, needs a test of its own, and one with a part taken away that then fails.
 4. The port follows upstream's `main`. After an update, compare the C++ files in the table above, and port any change
    to code that is already here.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no

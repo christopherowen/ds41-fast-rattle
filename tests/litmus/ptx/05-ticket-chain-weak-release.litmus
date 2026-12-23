@@ -1,0 +1,9 @@
+PTX 05_ticket_chain_weak_release
+"weakened: relaxed store, no fence"
+{ x=0; t=0; P2:r0=0; P3:r0=0; P3:r1=0; }
+ P0@cta 0,gpu 0      | P1@cta 0,gpu 0 | P2@cta 1,gpu 0       | P3@cta 2,gpu 0       ;
+                     | st.weak x, 1   | ld.acquire.gpu r0, t | ld.acquire.gpu r0, t ;
+ bar.cta.sync 0      | bar.cta.sync 0 | bar.cta.sync 1       | ld.weak r1, x        ;
+ st.relaxed.gpu t, 1 |                | st.release.gpu t, 2  |                      ;
+exists
+(P2:r0 == 1 /\ P3:r0 == 2 /\ P3:r1 == 0)

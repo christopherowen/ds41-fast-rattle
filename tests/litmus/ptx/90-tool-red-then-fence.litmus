@@ -1,0 +1,9 @@
+PTX 90_tool_red_then_fence
+"tool check: the PTX 9 manual allows this outcome, the model file does not"
+{ x=0; f=0; P1:r1=0; }
+ P0@cta 0,gpu 0      | P1@cta 1,gpu 0           ;
+ st.weak x, 1        | red.relaxed.sys.add f, 1 ;
+ st.release.gpu f, 1 | fence.acq_rel.gpu        ;
+                     | ld.weak r1, x            ;
+exists
+(f == 2 /\ P1:r1 == 0)

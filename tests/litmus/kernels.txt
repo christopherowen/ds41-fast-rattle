@@ -1,0 +1,20 @@
+act_quant_mxfp8: ld.global.nc shfl.sync.bfly
+commit_carry: bar.sync ld.global.nc
+commit_win_ring: none
+copy_entry: ld.global.nc
+count_experts: atom.shared.add bar.sync ld.global.nc ld.relaxed.cta st.relaxed.cta
+embed_tokens: ld.global.nc
+find_faults: bar.sync ld.global.nc redux.sync.or
+gather_hidden: ld.global.nc
+inverse_rms: bar.sync ld.global.nc
+mxfp8_mxfp4_tile: ld.global.nc
+pack_candidates: ld.global.nc
+pack_expert_ids: ld.global.nc
+place_experts: bar.sync
+restore_carry: bar.sync ld.global.nc
+restore_win_ring: ld.global.nc
+round_to_fp4: redux.sync.max
+round_to_fp8: redux.sync.max
+snapshot_slots: ld.global.nc
+snapshot_win_ring: ld.global.nc
+unpack_window: ld.global.nc

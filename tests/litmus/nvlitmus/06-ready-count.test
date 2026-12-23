@@ -1,0 +1,19 @@
+// two blocks count with atom.release (the tool cannot read red), a third waits for both
+.global c;
+.global x;
+
+d0.b0.t0 {
+  st.weak [x], 1;
+  atom.add.release.gpu r9, [c], 1;
+}
+
+d0.b1.t0 {
+  atom.add.release.gpu r8, [c], 1;
+}
+
+d0.b2.t0 {
+  ld.acquire.gpu r0, [c];
+  ld.weak r1, [x];
+}
+
+permit (r0 == 2 && r1 == 0) as bad;

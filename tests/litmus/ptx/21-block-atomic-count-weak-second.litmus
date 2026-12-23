@@ -1,0 +1,11 @@
+PTX 21_block_atomic_count_weak_second
+"weakened: no barrier before the read"
+{ n=7; P0:r0=0; P0:r1=0; P1:r0=0; }
+ P0@cta 0,gpu 0                | P1@cta 0,gpu 0                ;
+ st.relaxed.cta n, 0           |                               ;
+ bar.cta.sync 0                | bar.cta.sync 0                ;
+ atom.relaxed.cta.add r0, n, 1 | atom.relaxed.cta.add r0, n, 1 ;
+                               |                               ;
+ ld.relaxed.cta r1, n          |                               ;
+exists
+(P0:r1 != 2)

@@ -1,0 +1,15 @@
+// weakened: volatile store, no fence
+.global f;
+.global x;
+
+d0.b0.t0 {
+  st.weak [x], 1;
+  st.relaxed.sys [f], 1;
+}
+
+d1.b0.t0 {
+  ld.acquire.sys r0, [f];
+  ld.weak r1, [x];
+}
+
+permit (r0 == 1 && r1 == 0) as bad;

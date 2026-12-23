@@ -1,0 +1,10 @@
+PTX 23_shared_bound_weak_plain
+"read without an atomic, as the C++ does: the bound may seem to fall"
+{ b=7; P1:r0=0; P1:r1=0; }
+ P0@cta 0,gpu 0                | P1@cta 0,gpu 0 ;
+ st.weak b, 1                  |                ;
+ bar.cta.sync 0                | bar.cta.sync 0 ;
+ atom.relaxed.cta.add r0, b, 4 | ld.weak r0, b  ;
+                               | ld.weak r1, b  ;
+exists
+(P1:r0 == 5 /\ P1:r1 == 1)

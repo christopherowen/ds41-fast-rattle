@@ -1,0 +1,9 @@
+PTX 02_last_sets_flag_acqrel_weak_reader
+"weakened: the reader does not acquire"
+{ x=0; c=0; f=0; P1:r0=0; P2:r0=0; P2:r1=0; }
+ P0@cta 0,gpu 0                | P1@cta 1,gpu 0                | P2@cta 2,gpu 0       ;
+ st.weak x, 1                  |                               | ld.relaxed.gpu r0, f ;
+ atom.acq_rel.gpu.add r0, c, 1 | atom.acq_rel.gpu.add r0, c, 1 | ld.weak r1, x        ;
+                               | st.release.gpu f, 1           |                      ;
+exists
+(P1:r0 == 1 /\ P2:r0 == 1 /\ P2:r1 == 0)

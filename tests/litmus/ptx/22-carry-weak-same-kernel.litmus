@@ -1,0 +1,11 @@
+PTX 22_carry_weak_same_kernel
+"weakened: another block of the same kernel reads them"
+{ x=0; at=0; k=0; P2:r0=0; P2:r1=0; P2:r9=0; }
+ P0@cta 0,gpu 0 | P1@cta 0,gpu 0 | P2@cta 1,gpu 0 ;
+                | st.weak x, 1   |                ;
+ bar.cta.sync 0 | bar.cta.sync 0 |                ;
+ st.weak at, 1  |                |                ;
+                |                | ld.weak r0, at ;
+                |                | ld.weak r1, x  ;
+exists
+(P2:r0 == 1 /\ P2:r1 == 0)

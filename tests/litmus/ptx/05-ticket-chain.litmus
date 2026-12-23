@@ -1,0 +1,11 @@
+PTX 05_ticket_chain
+"ordered prefill sum: acquire, work, fence, warp barrier, release; read two blocks later"
+{ x=0; t=0; P2:r0=0; P3:r0=0; P3:r1=0; }
+ P0@cta 0,gpu 0      | P1@cta 0,gpu 0    | P2@cta 1,gpu 0       | P3@cta 2,gpu 0       ;
+                     | st.weak x, 1      | ld.acquire.gpu r0, t | ld.acquire.gpu r0, t ;
+ fence.sc.gpu        | fence.sc.gpu      | bar.cta.sync 1       | ld.weak r1, x        ;
+ fence.acq_rel.gpu   | fence.acq_rel.gpu | st.release.gpu t, 2  |                      ;
+ bar.cta.sync 0      | bar.cta.sync 0    |                      |                      ;
+ st.release.gpu t, 1 |                   |                      |                      ;
+exists
+(P2:r0 == 1 /\ P3:r0 == 2 /\ P3:r1 == 0)
