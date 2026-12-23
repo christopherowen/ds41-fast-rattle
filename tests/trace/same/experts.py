@@ -278,6 +278,7 @@ for layer in range(40): same.name(f'device{1508 + layer}', f'layers.{layer}.ffn.
 @same.launch('build_w2_table')
 def table_of_scales(l):
     words, scales, starts = l.arguments
+    l.stream = 'stream'  # ds41-fast makes one for each table, and waits for it.
     return 'table_of_scales', [words, EXPERTS, f'{words}+{8 * EXPERTS}', EXPERTS * ROW, *tables(scales, starts)]
 
 @same.launch('z2b_verify_roundtrip_gpu_kernel')
@@ -287,6 +288,13 @@ def compare_unpacked(l):
     name, extra, small, frequent = packed(view)
     return 'compare_unpacked', [*extra, *same.nothing, *small, frequent, INNER, 1, 1, weight, ROW * INNER // 4,
                                 scale, ROW * INNER // 1024, f'{name}.wrong', 1]
+
+same.only('rust', r'^(allocate device|copy h2d) \S+\.ffn\.experts\.w2\.words_at ', "the kernels check the lengths",
+          'start')
+same.only('rust', r'^(allocate device|free device|fill|copy d2h host <-) \S+\.shared_experts\.w2\.wrong\b',
+          "ds41-fast has one number for what is wrong with any packed matrix, and here each has its own", 'start')
+same.only('rust', r'^copy d2h host <- \S+\.shared_experts\.w2\.(weight|scale) ',
+          "`start` compares only lines about what it makes, and these read weights", 'start')
 
 same.only('rust', r'^record ev_w1w3_pdl\[', "`cuda-core` has no launch with an event that the kernel itself signals")
 
