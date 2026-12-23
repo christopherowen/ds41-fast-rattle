@@ -31,11 +31,15 @@ abbrev pub all_write : List Shape → (parts : List ℕ) → Bool
 all_write _ [] = true
 all_write shapes (at ∷ rest) = (get_or shapes at nothing).writes && all_write shapes rest
 
--- None of them writes, or runs alone.
+-- A short piece of a prompt that may run with others.
+abbrev pub is_plain : Shape → Bool
+is_plain shape = (not shape.writes && not shape.alone) && leb shape.rows 512
+
+-- Each of them is like that.
 abbrev pub all_plain : List Shape → (parts : List ℕ) → Bool
 all_plain _ [] = true
 all_plain shapes (at ∷ rest) =
-    (not (get_or shapes at nothing).writes && not (get_or shapes at nothing).alone) && all_plain shapes rest
+    is_plain (get_or shapes at nothing) && all_plain shapes rest
 
 abbrev pub any_ends : List Shape → (parts : List ℕ) → Bool
 any_ends _ [] = false

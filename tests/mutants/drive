@@ -1,0 +1,47 @@
+        if self.next_id == 18446744073709551615 || !self.could_run(&request) {
+=>
+        if self.next_id == 18446744073709551615 {
+----
+        while left > 0 {
+            limits.push(4294967295);
+=>
+        while left > 1 {
+            limits.push(4294967295);
+----
+            pasts: Pasts::new(rules, count),
+=>
+            pasts: Pasts::new(rules, 0),
+----
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+=>
+        0 < count && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+----
+        0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
+=>
+        0 < count && 0 < most && most <= longest && count <= longest as usize && are_tokens(request.prompt.as_slice())
+----
+        let longest = if self.settings.pages < longest { self.settings.pages } else { longest };
+=>
+        let longest = 4294967295;
+----
+        while slot < count {
+            if stepper.has_waited(slot) {
+=>
+        while slot <= count {
+            if stepper.has_waited(slot) {
+----
+        None => None,
+        Some(Reason::End) => Some(End::Stop),
+=>
+        None => None,
+        Some(Reason::End) => None,
+----
+        while at < parts.len() && at < answers.len() {
+            if let Some(Reason::Fault) = answers[at].reason {
+=>
+        while at < parts.len() && at < answers.len() {
+            if let Some(Reason::Length) = answers[at].reason {
+----
+                let family = self.pasts.family(parts[at].slot);
+=>
+                let family = self.pasts.family(at as u32);

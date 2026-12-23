@@ -1,7 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
-from Rattle.drive.specs use Asks, Whole, line_of
+from Rattle.drive.specs use Asks, Blamed, Whole, line_of
+from Rattle.orders.specs use tokens_fit
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
@@ -33,6 +34,33 @@ books-impl-Books-end_one = record {
   loop-at-measure = λ now. length now.self.waiting - now.at;
 }
 
+abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {𝓁, _}
+books-impl-Books-tidy = record {
+  loop-slot = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+  loop-slot-2 = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+  loop-one = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+}
+
+abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}
+books-impl-Books-blame = record {
+  loop-at = λ now. (now.self.old.settings ≡ now.args.self.old.settings) × (now.self.old.pasts.slots ≡ now.args.self.old.pasts.slots)
+      × (length now.self.old.pasts.origins.slots ≡ length now.args.self.old.pasts.origins.slots)
+      × Blamed now.at now.parts.now now.answers.now now.self.old.pasts.origins.slots;
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub books-note {𝓁} : given.books-note-given {𝓁, _}
+books-note = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.lines - now.at;
+}
+
+abbrev pub books-ended_in {𝓁} : given.books-ended_in-given {𝓁, _}
+books-ended_in = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
 abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {𝓁, _}
 books-impl-Books-admit = record {
   loop-self = λ now.
@@ -40,6 +68,9 @@ books-impl-Books-admit = record {
       × (now.self.old.settings ≡ now.args.self.old.settings);
   loop-self-measure = λ now. length now.self.waiting;
 }
+
+abbrev pub books-are_tokens {𝓁} : given.books-are_tokens-given {𝓁, _}
+books-are_tokens = record { loop-token = λ now. tokens_fit now.token-iterator ≡ tokens_fit now.tokens.now; }
 
 abbrev pub books-slot_of {𝓁} : given.books-slot_of-given {𝓁, _}
 books-slot_of = record {

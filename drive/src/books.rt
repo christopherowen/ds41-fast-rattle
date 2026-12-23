@@ -1,10 +1,14 @@
 //! What the engine keeps beside the slots and their texts: who waits, whom nobody wants any more, what the mover has to do
 //! before the next pass, and what the requests got.
 
+ghost { from Rattle.begin.specs use way_at };
+ghost { from Rattle.drive.specs use Blamed, CanRun, cached_by };
+ghost { from Rattle.orders.specs use tokens_fit };
 ghost { from native.List use length };
 
 use accept::{accept, Reason, Stop};
-use begin::{starts, Pasts};
+use admit::Limits;
+use begin::{starts, Pasts, Way};
 use cut::Config;
 use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
 use forwards::flight::Flight;
@@ -13,7 +17,7 @@ use order::{Order as Rule, Shape as Turn};
 use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
-use serve::{Engine, Part};
+use serve::{Answer, Engine, Part};
 use stage::Stage;
 use std::vec::Vec;
 use step::{Running, Stepper};
@@ -29,6 +33,8 @@ pub struct Settings {
     pub rule: Rule,
     pub turn: Turn,
     pub cuts: Config,
+    /// How many parked slots and checkpoints there may be, as `begin::limits` gives it.
+    pub parked: Limits,
 }
 
 #[derive(Drop)]
@@ -49,7 +55,10 @@ pub struct Books {
     pub news: Vec<News>,
     /// The next request's number. No two have the same.
     pub next_id: u64,
+    /// The slots that have entries in common with the checkpoint which the first request that waits gets its token from.
+    pub family: u64,
     ghost sizes: { length pasts.slots ≡ settings.slots },
+    ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
 }
 
@@ -77,6 +86,7 @@ impl Books {
             orders: Vec::new(),
             news: Vec::new(),
             next_id: 0,
+            family: 0,
         }
     }
 
@@ -85,6 +95,8 @@ impl Books {
     fn could_run(&self, request: &Request) -> bool
         ensures some { result ≡ true → (0 < length request.now.prompt) × (0 < request.now.most) }
         ensures fits { result ≡ true → length request.now.prompt + request.now.most < 2 ^ 31 }
+        ensures runs { result ≡ true → CanRun self.now.settings request.now }
+        ensures only { result ≡ false → CanRun self.now.settings request.now → ⊥ }
     {
         let (count, most) = (request.prompt.len(), request.most);
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
@@ -92,9 +104,12 @@ impl Books {
         0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
     }
 
+    /// A number for the request, unless it could never run, or all numbers are used up.
     #[total]
     pub fn enter(&mut self, request: Request) -> Option<u64>
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures runs { (id : ℕ) → result ≡ Some id → CanRun self.old.settings request }
+        ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
@@ -116,6 +131,7 @@ impl Books {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, id);
         }
+        self.tidy(stepper, &[]);
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
         while slot < count {
             if stepper.has_waited(slot) {
@@ -138,7 +154,7 @@ impl Books {
         while at < self.waiting.len() {
             if self.waiting[at].id == id {
                 self.waiting.remove(at);
-                self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled) });
+                self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled), cached: 0 });
                 return;
             }
             at += 1;
@@ -165,9 +181,33 @@ impl Books {
             slots.push(Cut { slot, length, rows: 0 });
             self.orders.push(Order::Shorten { slots });
         }
+        let mut ended = Vec::new();
+        ended.push(slot);
+        self.tidy(stepper, ended.as_slice());
+        self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled), cached: 0 });
+    }
+
+    /// The requests in these slots have ended, in this order. Parked slots that nobody may use after a fault are emptied,
+    /// and those that are too many now. Then the mover forgets what nobody can use any more.
+    #[total]
+    fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
+        ensures left { self.new.unwanted ≡ self.old.unwanted }
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
+        let bad = self.pasts.spoiled(stepper.engine());
+        for &slot in bad.as_slice() {
+            stepper.evict(slot);
+        }
+        for &slot in ended {
+            let gone = self.pasts.crowd(stepper.engine(), slot, self.settings.parked);
+            for &one in gone.as_slice() {
+                stepper.evict(one);
+            }
+        }
         let mut orders = self.pasts.ended(stepper.engine());
         self.orders.append(&mut orders);
-        self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled) });
     }
 
     /// The request that this one waited for has got far enough, or is gone.
@@ -190,6 +230,7 @@ impl Books {
             return;
         };
         self.others.copy(got.copies.as_slice());
+        note(&mut self.lines, job.id, cached(ways.as_slice(), got.choice));
         let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
         let (mut orders, hold) = (begun.orders, begun.hold);
         self.orders.append(&mut orders);
@@ -215,6 +256,7 @@ impl Books {
             if let None = one.first {
                 if let Some(whole) = self.pasts.whole(stepper.engine(), one.request.prompt.as_slice(), salt, self.limits.as_slice()) {
                     let (mut orders, slot) = (whole.orders, whole.slot);
+                    self.family = whole.family;
                     let mut slots = Vec::new();
                     slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
                     self.orders.append(&mut orders);
@@ -234,7 +276,8 @@ impl Books {
                 return false;
             };
             let mut lines = kept(self.lines.as_slice(), stepper.engine());
-            lines.push(Line { id, sample, salt });
+            let cached = if let Some(_) = first { prompt } else { cached(ways.as_slice(), got.choice) };
+            lines.push(Line { id, sample, salt, cached });
             self.lines = lines;
             self.others.copy(got.copies.as_slice());
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
@@ -260,9 +303,12 @@ impl Books {
         let mut given = Vec::new();
         given.push(token);
         let step = accept(&[], given.as_slice(), &[], &Stop { end: one.request.stop, left: one.request.most as usize });
-        let (id, end) = (one.id, end_of(step.reason));
-        self.news.push(News { id, tokens: step.tokens, end });
+        let (id, end, cached) = (one.id, end_of(step.reason), one.request.prompt.len() as u32);
+        self.news.push(News { id, tokens: step.tokens, end, cached });
         if let Some(_) = end {
+            if let None = token {
+                self.pasts.fault(self.family);
+            }
             self.waiting.remove(0);
         } else {
             self.waiting[0].first = token;
@@ -278,9 +324,28 @@ impl Books {
     {
         let asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
         let work = self.others.work(engine, span, parts, which)?;
-        let stage = stage.run(asked.len(), &work)?;
+        let stage = stage.run(asked.as_slice(), &work)?;
         let words = self.others.tell(&work)?;
         Some((stage, Order::Run { as_many, asked, work: words }))
+    }
+
+    /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in
+    /// common with theirs.
+    #[total]
+    fn blame(&mut self, parts: &[Part], answers: &[Answer])
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
+        ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
+    {
+        let mut at = 0;
+        while at < parts.len() && at < answers.len() {
+            if let Some(Reason::Fault) = answers[at].reason {
+                let family = self.pasts.family(parts[at].slot);
+                self.pasts.fault(family);
+            }
+            at += 1;
+        }
     }
 
     /// All passes of a turn have run. Its requests get their tokens, and those that have all of them go. If a row has no
@@ -297,20 +362,57 @@ impl Books {
             return None;
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
-        let (stepper, answers) = run.take(flight.given.as_slice(), true, us);
+        let (mut stepper, answers) = run.take(flight.given.as_slice(), true, us);
         let slots = shortened(stepper.engine(), parts.as_slice());
         if slots.len() > 0 {
             self.orders.push(Order::Shorten { slots });
         }
         let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), alone.as_slice());
         self.orders.append(&mut orders);
+        self.blame(parts.as_slice(), answers.as_slice());
+        let ended = ended_in(parts.as_slice(), answers.as_slice());
+        if ended.len() > 0 {
+            self.tidy(&mut stepper, ended.as_slice());
+        }
         for answer in answers {
             let end = end_of(answer.reason);
             if answer.tokens.len() > 0 || is_end(end) {
-                self.news.push(News { id: answer.id, tokens: answer.tokens, end });
+                let cached = match line_of(self.lines.as_slice(), answer.id) {
+                    Some(line) => line.cached,
+                    None => 0,
+                };
+                self.news.push(News { id: answer.id, tokens: answer.tokens, end, cached });
             }
         }
         Some(stepper)
+    }
+}
+
+/// How many tokens of its prompt a request doesn't have to run if it got this choice.
+#[total]
+fn cached(ways: &[Way], choice: usize) -> u32
+    ensures { result ≡ cached_by (way_at ways.now choice) }
+{
+    if choice >= ways.len() {
+        return 0;
+    }
+    match ways[choice] {
+        Way::Wait { .. } => 0,
+        Way::Replay { from, .. } => from,
+        Way::Share { tokens, .. } => tokens,
+        Way::Adopt { tokens, .. } => tokens,
+    }
+}
+
+/// Notes that for a request that has begun anew.
+#[total]
+fn note(lines: &mut Vec<Line>, id: u64, cached: u32) {
+    let mut at = 0;
+    while at < lines.len() {
+        if lines[at].id == id {
+            lines[at].cached = cached;
+        }
+        at += 1;
     }
 }
 
@@ -325,6 +427,19 @@ fn end_of(reason: Option<Reason>) -> Option<End>
         Some(Reason::Length) => Some(End::Length),
         Some(Reason::Fault) => Some(End::Fault),
     }
+}
+
+/// The slots of the parts whose requests have all of their tokens now, in the same order.
+#[total]
+fn ended_in(parts: &[Part], answers: &[Answer]) -> Vec<u32> {
+    let (mut ended, mut at) = (Vec::new(), 0);
+    while at < parts.len() && at < answers.len() {
+        if is_end(end_of(answers[at].reason)) {
+            ended.push(parts[at].slot);
+        }
+        at += 1;
+    }
+    ended
 }
 
 #[total]
@@ -360,7 +475,9 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
 }
 
 #[total]
-fn are_tokens(tokens: &[u32]) -> bool {
+fn are_tokens(tokens: &[u32]) -> bool
+    ensures { result ≡ tokens_fit tokens.now }
+{
     for &token in tokens {
         if token >= VOCABULARY {
             return false;

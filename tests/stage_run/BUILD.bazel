@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Says what `stage` thinks of each order, for mover/src/bin/parts/stage.rs. The engine doesn't have it.
+rattle_binary(
+    name = "stage_run",
+    deps = [
+        "//orders",
+        "//share",
+        "//stage",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

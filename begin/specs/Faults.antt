@@ -1,0 +1,69 @@
+-- Which slots nobody may use after a fault. Start at `Traced`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.begin.types use faults-Origin as Origin
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Of a slot that no request had yet.
+abbrev pub no_origin : Origin
+no_origin = record { family = 0; bad = false }
+
+abbrev pub origin_at : (slot : ℕ) → List Origin → Origin
+origin_at slot slots = get_or slots slot no_origin
+
+-- The number of a new family. After the last one all get the same, and then a fault spoils more than it has to.
+abbrev pub next_family : (last : ℕ) → ℕ
+next_family last = cond (ltb last (2 ^ 64 - 1)) (last + 1) last
+
+-- What a request gets with the pages of `donor`.
+abbrev pub origin_from : List Origin → (last : ℕ) → (donor : Option ℕ) → Origin
+origin_from _ last None = record { family = next_family last; bad = false }
+origin_from slots _ (Some donor) = origin_at donor slots
+
+abbrev pub began : List Origin → (last slot : ℕ) → (donor : Option ℕ) → List Origin
+began slots last slot donor = set slots slot (origin_from slots last donor)
+
+-- A request of this family had a fault.
+abbrev pub marked : (family : ℕ) → List Origin → List Origin
+marked _ [] = []
+marked family (one ∷ slots) = record one { bad = one.bad || eqb one.family family } ∷ marked family slots
+
+-- How many tokens of each slot may be used: none of a bad one.
+abbrev pub allowed : List Origin → (limits : List ℕ) → List ℕ
+allowed [] limits = limits
+allowed (_ ∷ _) [] = []
+allowed (one ∷ slots) (limit ∷ limits) = cond one.bad 0 limit ∷ allowed slots limits
+
+-- ## What that is for
+
+-- Says of each slot which requests have computed entries that it has: its own request, and those that it has pages of,
+-- directly or through others.
+abbrev pub Sources : Type 0
+Sources = (slot request : ℕ) → Bool
+
+-- What a slot gets with pages of `donor`.
+abbrev pub given_by : Sources → (donor : Option ℕ) → (source : ℕ) → Bool
+given_by _ None _ = false
+given_by has (Some donor) source = has donor source
+
+-- `request` has got `slot`, with pages of `donor`. That may be the slot itself.
+abbrev pub gets : Sources → (slot : ℕ) → (donor : Option ℕ) → (request : ℕ) → Sources
+gets has slot donor request other source =
+    cond (eqb other slot) (eqb source request || given_by has donor source) (has other source)
+
+-- `faulty` says which requests may have computed something bad: those that had a fault, and all whose entries they had.
+-- No slot with an entry of these is good. That stays so whatever happens, and only good slots lend anything.
+pub record Traced (slots : List Origin) (has : Sources) (faulty : ℕ → Bool) : Type 0 where
+  pub inside : (slot source : ℕ) → has slot source ≡ true → slot < length slots
+  pub family : (one other source : ℕ) → has one source ≡ true → has other source ≡ true
+      → (origin_at one slots).family ≡ (origin_at other slots).family
+  pub bad : (slot source : ℕ) → faulty source ≡ true → has slot source ≡ true → (origin_at slot slots).bad ≡ true
+
+-- It has no entry of a faulty request.
+abbrev pub Untouched : (has : Sources) → (faulty : ℕ → Bool) → (slot : ℕ) → Type 0
+Untouched has faulty slot = (source : ℕ) → faulty source ≡ true → has slot source ≡ false

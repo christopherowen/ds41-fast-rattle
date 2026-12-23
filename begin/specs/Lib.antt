@@ -1,13 +1,16 @@
 -- What is remembered of each slot, and what a prompt can begin with. Start at `Fits` and `Sound`. `Mover` has what the
 -- mover does with our orders.
 
+pub mod Faults
 pub mod Mover
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use is_parked, start_at
 from Rattle.admit.types use
-    memory-Active as Active, memory-Admitted as Admitted, memory-Start as Start, parked-Parked as Parked
+    crowd-Limits as Limits, memory-Active as Active, memory-Admitted as Admitted, memory-Start as Start,
+    parked-Parked as Parked
+from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after
-from Rattle.begin.types use Begun, Past, Pasts, Way, Whole, parked-Offer as Offer
+from Rattle.begin.types use Begun, Past, Pasts, Way, Whole, faults-Origin as Origin, parked-Offer as Offer
 from Rattle.orders.types use Order
 from Rattle.resume.specs use Best, Knows, Near, Reuses, shortened
 from Rattle.resume.specs.Checkpoint use Goes, all_alike
@@ -148,6 +151,7 @@ Sound pasts engine prompt text salt limits (Way.Wait slot donor kept) =
       × ((job : Job) × (job_of slot engine ≡ Some job) × (job.id ≡ donor) × (held_by slot engine < job.prompt))
       -- It doesn't wait itself, so nobody waits for himself.
       × ((past_at slot pasts).waits ≡ false)
+      × (0 < get_or limits slot 0)
 Sound pasts engine prompt text salt limits (Way.Replay slot from_ kept first) =
     Lends pasts engine text salt limits slot kept
       × (128 ≤ from_) × (from_ < kept) × (0 < first) × (kept + first ≤ prompt)
@@ -382,6 +386,27 @@ first_orders (Some (Way.Share donor tokens _ _)) slot prompt _ =
       ∷ cond (ltb tokens prompt || ltb tokens 512) [] [ Order.Keep slot tokens slot ]
 first_orders (Some (Way.Adopt _ tokens _ _)) slot _ _ = [ Order.Restore slot tokens slot ]
 
+-- The slot whose pages it gets, if it gets any.
+abbrev pub giver : Option Way → Option ℕ
+giver (Some (Way.Replay donor _ _ _)) = Some donor
+giver (Some (Way.Share donor _ _ _)) = Some donor
+giver (Some (Way.Adopt donor _ _ _)) = Some donor
+giver _ = None
+
+-- The slot that it goes on from, or that it waits for.
+abbrev pub slot_in : Way → ℕ
+slot_in (Way.Wait slot _ _) = slot
+slot_in (Way.Replay slot _ _ _) = slot
+slot_in (Way.Share slot _ _ _) = slot
+slot_in (Way.Adopt slot _ _ _) = slot
+
+-- The parked slots of the first `count` that nobody may use.
+abbrev pub spoiled_of : Pasts → Engine → (count : ℕ) → List ℕ
+spoiled_of _ _ zero = []
+spoiled_of pasts engine (suc slot) =
+    spoiled_of pasts engine slot
+      ++ cond ((origin_at slot pasts.origins.slots).bad && is_parked slot engine.memory.parked) [ slot ] []
+
 abbrev pub adopts : Option Way → Bool
 adopts (Some (Way.Adopt _ _ _ _)) = true
 adopts _ = false
@@ -464,10 +489,11 @@ pub record Closed (after : Engine) (world world' : World) : Type 0 where
       × (world'.salts slot ≡ world.salts slot) × (world'.runs slot ≡ world.runs slot)
 
 -- The whole prompt is there: nothing has to run.
-abbrev pub whole_for : (prompt : ℕ) → Option Offer → Option Whole
-whole_for _ None = None
-whole_for prompt (Some offer) =
-    Some (record { slot = offer.slot; orders = [ Order.Restore offer.slot prompt offer.slot ] })
+abbrev pub whole_for : List Origin → (prompt : ℕ) → Option Offer → Option Whole
+whole_for _ _ None = None
+whole_for origins prompt (Some offer) = Some (record {
+  slot = offer.slot; orders = [ Order.Restore offer.slot prompt offer.slot ]; family = (origin_at offer.slot origins).family;
+})
 
 -- ## A pass
 
@@ -476,6 +502,19 @@ abbrev pub firsts_of : Pasts → Engine → (count : ℕ) → List ℕ
 firsts_of _ _ zero = []
 firsts_of pasts engine (suc slot) =
     firsts_of pasts engine slot ++ [ (past_at slot pasts).until - held_by slot engine ]
+
+-- Which of the first `count` slots have a checkpoint that somebody can still use.
+abbrev pub points_of : Pasts → Engine → (count : ℕ) → List Bool
+points_of _ _ zero = []
+points_of pasts engine (suc slot) =
+    points_of pasts engine slot ++ [ stays None slot engine && ltb 0 (past_at slot pasts).kept ]
+
+-- The limits on parked slots. At least 16 MiB are for checkpoints.
+abbrev pub limits_of : (chain mib : ℕ) → Limits
+limits_of chain mib = record {
+  line = cond (ltb chain 64) chain 64;
+  checkpoints = cond (ltb 16 mib) mib 16 * 1048576 / 5689356;
+}
 
 -- A part as the mover has to run it: with the rows that run again before its own.
 abbrev pub widened : Past → (text : List ℕ) → Part → Part
