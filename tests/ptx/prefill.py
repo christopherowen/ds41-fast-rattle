@@ -939,4 +939,95 @@ def _(rng, m, wide, bad=(), found=0, told=False):
         Call('pick_experts', blocks(m, 4), 128, [Slice('scores'), *([Slice('bias'), *NOTHING] if wide else [*NOTHING, Slice('bias')]), Slice('ids', 6 * m), Slice('weights', 6 * m), m, rows_of('packed', b, 4), Slice('sink', int(told), 4 * (3 * 64 + 2))])  # FaultSink::router_row
 
 
+# ---------------------------------------------------------------- lost.rs
+CDFP = 'ds41::cdfp16::cuda::'
+
+
+def parts_of_sum(rng, n, far=0.01):
+    """The ranks' floats of a sum. Most are close to each other. Some are smaller or zero, and a few tiny, infinite or no numbers."""
+    it = rng.normal(0, 1, (4, n)).astype(np.float32); kind = rng.random((4, n)); at = 0
+    for share_, make in (0.03, lambda x: x * 2.0 ** -9), (0.02, lambda x: x * 0), (far, lambda x: x * 2.0 ** -30), (far / 4, lambda x: x * 2.0 ** -130), (far / 8, lambda x: x * np.inf), (far / 8, lambda x: x * np.nan):
+        here = (kind >= at) & (kind < at + share_); it[here] = make(it[here]); at += share_
+    return it
+
+
+def coded(floats):
+    """The codes of each rank's floats, and the largest exponent of each 32. The last group may be shorter."""
+    n = floats.shape[-1]; bits = np.zeros((4, -(-n // 32) * 32), np.int64); bits[:, :n] = floats.view(np.uint32); e, m = bits >> 23 & 255, bits & 0x7FFFFF
+    most = np.where(e == 255, 0, e).reshape(4, -1, 32).max(2); of = np.repeat(most, 32, 1); below = of - e
+    its = np.select([bits & 0x7FFFFFFF == 0, e == 255, e == 0, below <= 6, below <= 13], [0x7E00, 0x7FFF, np.where(of >= 14, 0x7E01, 0x7FFF), below << 12 | m >> 11, 0x7000 | below - 7 << 9 | m >> 14], 0x7E01)
+    return (bits >> 31 << 15 | its).astype(np.uint16)[:, :n], most.astype(np.uint8)
+
+
+def pack_low(low):
+    """11 bits of each number, 32 numbers to 11 words."""
+    out = []
+    for i in range(0, len(low), 32): its = sum((int(x) & 0x7FF) << 11 * j for j, x in enumerate(low[i:i + 32])); out += [its >> 32 * w & 0xFFFFFFFF for w in range(11)]
+    return np.array(out, np.uint32)
+
+
+def each_rank(name, n, size): return [Slice(name, n, r * n * size) for r in range(4)]
+
+
+@test('clear_count', 'engine')
+def _(rng): return dict(count=u32(rng, 1)), Call(CDFP + 'cdfp16_zero_u32_kernel', 1, 1, ['count']), Call('clear_count', 1, 1, [Slice('count', 1)])
+
+
+@test('place_blocks', 'engine', cases=[dict(n=192), dict(n=70), dict(n=1)])
+def _(rng, n):
+    b = dict(counts=rng.integers(0, 9000, n).astype(np.uint32), places=u32(rng, n), total=u32(rng, 1))
+    return b, Call(CDFP + 'cdfp16_scan_cta_counts_kernel', 1, 256, ['counts', n, 'places', 'total']), Call('place_blocks', 1, 256, [Slice('counts'), Slice('places', n), Slice('total', 1)])
+
+
+def bits_set(rng, words, share=0.05): return np.packbits(rng.random((words, 32)) < share, axis=1, bitorder='little').view(np.uint32).reshape(-1)
+def set_in(bits): return np.flatnonzero(np.unpackbits(bits.view(np.uint8), bitorder='little')).astype(np.uint32)
+def in_blocks(words, grid): each = -(-words // grid); return [slice(i * each, min((i + 1) * each, words)) for i in range(grid)]
+
+
+@test('count_bits', 'engine', cases=[dict(words=1500), dict(words=300, grid=5), dict(words=3)])
+def _(rng, words, grid=None):
+    grid = grid or blocks(words); b = dict(words=bits_set(rng, words), counts=u32(rng, grid))
+    return b, Call(CDFP + 'cdfp16_bitmap_count_kernel', grid, 256, ['words', words, 'counts']), Call('count_bits', grid, 256, [Slice('words'), Slice('counts', grid)])
+
+
+@test('list_bits', 'engine', cases=[dict(words=1500), dict(words=1300, grid=2), dict(words=300, grid=5, share=0.9), dict(words=3)])
+def _(rng, words, grid=None, share=0.05):
+    grid = grid or blocks(words); bits = bits_set(rng, words, share); counts = [len(set_in(bits[it])) for it in in_blocks(words, grid)]
+    b = dict(words=bits, places=(np.cumsum([5, *counts])[:-1]).astype(np.uint32), list=u32(rng, 8 + sum(counts)))
+    return b, Call(CDFP + 'cdfp16_bitmap_compact_kernel', grid, 256, ['words', words, 'places', 'list']), Call('list_bits', grid, 256, [Slice('words'), Slice('places'), Slice('list', b['list'].size)])
+
+
+def some_of(rng, n, count): return np.sort(rng.permutation(n)[:count]).astype(np.uint32)
+
+
+@test('pack_lost_bits', 'engine', cases=[dict(count=900), dict(count=45), dict(count=0)], seeds=1, flips=12)
+def _(rng, count, n=4000):
+    x = parts_of_sum(rng, n, 0.05); b = dict(floats=x[0], largest=coded(x)[1][0], list=some_of(rng, n, max(count, 1)), count=np.array([count], np.uint32), packed=u32(rng, blocks(count, 32) * 11 + 5), far=u32(rng, (count + 1, 2)), far_count=np.array([0], np.uint32))
+    return b, Call(CDFP + 'cdfp16_pack_patch_kernel', 192, 256, list(b)), Call('pack_lost_bits', 192, 256, [Slice('floats'), Slice('largest'), Slice('list'), Slice('count', 1), Slice('packed', b['packed'].size), Slice('far', count + 1), Slice('far_count', 1)])
+
+
+@test('sum_unsure', 'engine', cases=[dict(counts=(33, 0, 90)), dict(counts=(300,), room=310), dict(counts=(270,), room=20), dict(counts=(5, 270), room=20)], flips=12)
+def _(rng, counts, room=60, n=3000):
+    count = sum(counts); grid = len(counts); x = parts_of_sum(rng, n, 0.05); codes, most = coded(x); at = some_of(rng, n, count); places = np.cumsum([0, *counts])[:-1]; kept = u32(rng, (grid * room, 4)); width = count + 9
+    for i, (its, first) in enumerate(zip(counts, places)):
+        if its <= room: here = at[first:first + its]; c = codes[:, here].astype(np.uint32); e = most[:, here // 32].astype(np.uint32); kept[i * room:][:its] = np.stack([here, c[0] | c[1] << 16, c[2] | c[3] << 16, e[0] | e[1] << 8 | e[2] << 16 | e[3] << 24], 1)
+    packed = np.stack([pack_low(it) for it in x.view(np.uint32)[:, at]]); k, w = most.shape[1], packed.shape[1]
+    b = dict(kept=kept, counts=np.array(counts, np.uint32), places=places.astype(np.uint32), full=np.array([it > room for it in counts], np.uint32), codes=codes, largest=most, packed=packed, list=at, floats=junk(rng, (4, width), np.float32), far=u32(rng, width), far_at=u32(rng, width), far_count=np.array([0], np.uint32), out=u32(rng, n // 2).view(np.uint16))
+    return b, Call(CDFP + 'cdfp16_apply_patch_stashed_4r_kernel', grid, 256, ['kept', room, 'counts', 'places', 'full', *(At(name, r * size) for r in range(4) for name, size in (('codes', 2 * n), ('largest', k), ('packed', 4 * w))), 'list', width, 'floats', 'far', 'far_at', 'far_count', 'out']), \
+        Call('sum_unsure', grid, 256, [Slice('kept', grid * room), Slice('counts'), Slice('places'), Slice('full'), *flat(zip(each_rank('codes', n, 2), each_rank('largest', k, 1), each_rank('packed', w, 4))), Slice('list'), Slice('floats', 4 * width), Slice('far', width), Slice('far_at', width), Slice('far_count', 1), Slice('out', n), room]), ('far', 'far_at') if sum(it > 0 for it in counts) > 1 else ()  # Blocks add to these lists in any order.
+
+
+@test('put_far', 'engine', cases=[dict(counts=(50, 0, 13000, 7)), dict(counts=(1, 2, 3, 4))], seeds=1, flips=12)
+def _(rng, counts, n=14000):
+    far = u32(rng, (4, n, 2)); far[:, :, 0] = np.stack([rng.permutation(n) for _ in range(4)]); b = dict(far=far, far_counts=np.array(counts, np.uint32), count=np.array([n - 40], np.uint32), floats=junk(rng, (4, n), np.float32))
+    return b, Call(CDFP + 'cdfp16_scatter_esc32_4r_kernel', (48, 4), 256, [*flat((At('far', r * n * 8), At('far_counts', 4 * r)) for r in range(4)), 'count', n, 'floats']), \
+        Call('put_far', (48, 4), 256, [*flat(zip(each_rank('far', n, 8), each_rank('far_counts', 1, 4))), Slice('count', 1), Slice('floats', 4 * n)])
+
+
+@test('sum_far', 'engine', cases=[dict(count=700), dict(count=25000)], seeds=1, flips=12)
+def _(rng, count):
+    n = count + 50; b = dict(floats=parts_of_sum(rng, n), far=some_of(rng, n, count), far_at=some_of(rng, 2 * n, count), count=np.array([count], np.uint32), out=junk(rng, 2 * n, np.uint16))
+    return b, Call(CDFP + 'cdfp16_finalize_any_esc_reduce4_kernel', 96, 256, ['floats', n, 'far', 'far_at', 'count', 'out']), Call('sum_far', 96, 256, [Slice('floats'), Slice('far'), Slice('far_at'), Slice('count', 1), Slice('out', 2 * n)])
+
+
 if __name__ == '__main__': main('prefill')

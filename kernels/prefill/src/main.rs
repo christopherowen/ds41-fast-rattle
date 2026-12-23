@@ -19,6 +19,7 @@ mod down;
 mod encode;
 mod experts;
 mod halves;
+mod lost;
 mod mapped;
 mod pipe;
 mod prim;
