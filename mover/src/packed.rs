@@ -174,6 +174,11 @@ fn pack(matrix: &[u8], scales: &[u8], columns: usize) -> Result<Blob> {
     Ok(Blob { bytes, panels, starts, scales, extra, frequent, most: most as usize })
 }
 
+/// Some columns of a matrix that has `all`.
+fn some_columns(matrix: &[u8], all: usize, columns: Range<usize>) -> Vec<u8> {
+    matrix.chunks(all).flat_map(|row| &row[columns.clone()]).copied().collect()
+}
+
 impl Packed {
     /// Packs a matrix that is on the GPU already, and lets a kernel compare both. `init_from_sources` and
     /// `verify_z2b_roundtrip_gpu`. The original goes on without packing if a matrix gets hardly smaller, if there is
@@ -187,11 +192,9 @@ impl Packed {
     pub fn of_columns(
         device: &Device, on: On<'_>, name: &str, matrix: &Fp8, all: usize, columns: Range<usize>,
     ) -> Result<Self> {
-        let some = |of: Vec<u8>, by: usize| -> Vec<u8> {
-            of.chunks(all / by).flat_map(|row| &row[columns.start / by..columns.end / by]).copied().collect()
-        };
-        let numbers = some(device.get_now(&matrix.weight, ..)?, 1);
-        let scales = some(device.get_now(&matrix.scale, ..)?, SCALED);
+        let numbers = some_columns(&device.get_now(&matrix.weight, ..)?, all, columns.clone());
+        let scales = columns.start / SCALED..columns.end / SCALED;
+        let scales = some_columns(&device.get_now(&matrix.scale, ..)?, all / SCALED, scales);
         // The kernel that compares needs them side by side too.
         let mut there = (
             device.unwritten(format!("{name}.columns"), numbers.len())?,
@@ -251,6 +254,13 @@ impl Packed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_columns_of_a_matrix_are_side_by_side() {
+        let matrix: Vec<u8> = (0..24).collect();
+        assert_eq!(some_columns(&matrix, 8, 2..4), [2, 3, 10, 11, 18, 19]);
+        assert_eq!(some_columns(&matrix, 8, 0..8), matrix);
+    }
 
     /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from a
     /// program with its `encode_mxfp8` and the same weights.

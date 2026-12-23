@@ -127,8 +127,9 @@ def mapped_sum(l):
 def norm_to_fp8(l):
     x, norm, is_bf16, codes, scales, rows, width, epsilon = l.arguments
     m = int(rows)
-    assert (l.template, is_bf16, width) == (['false'], '1', '1280')
-    return 'norm_to_fp8', [x, 160 * m, *no, norm, 1280, codes, 320 * m, scales, 40 * m, m, epsilon]
+    assert (is_bf16, width) == ('1', '1280')
+    # The drafter's rows keep their norm in bf16 too.
+    return 'norm_and_fp8' if l.template == ['true'] else 'norm_to_fp8', [x, 160 * m, *no, norm, 1280, codes, 320 * m, scales, 40 * m, m, epsilon]
 
 @same.launch('rt_kv_win_norm_rope_mxfp8_emit_kernel')
 def norm_and_pack(l):

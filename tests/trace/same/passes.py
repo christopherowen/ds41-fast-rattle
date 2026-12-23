@@ -19,8 +19,7 @@ same.covers('(decode|verify)_.*|fork.*', '^copy-async d2h h_tetris_eids ')
 same.covers('prefill_.*|resume|image', BOTH)
 DECODES = '(decode|verify)_.*|fork.*'
 same.covers(DECODES, BOTH + r'|^(record|finish) ev_fwd_out')
-# After that event comes the graph that makes drafts ready for the drafter, which isn't here yet.
-same.covers(DECODES, '^(capture|captured|ready|run) graph', until='^record ev_fwd_out')
+same.covers(DECODES, '^(capture|captured|ready|run) graph')
 same.covers(DECODES, r'^([|>] )?ring (\w+_mix|(placed|two_waves|wave)_sum|prefetch_after_join) ')
 same.covers(DECODES, r'^([|>] )?launch rt_(embed_mhc_init|mhc_pre_mix_rmsnorm|mhc_post_update)_kernel')
 for side in 'cpp', 'rust':

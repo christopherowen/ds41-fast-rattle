@@ -719,6 +719,23 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("prefill_3000");
     all.prompt(50, 3000)?;
+    for depth in 1..=4 {
+        all.phase(&format!("draft_1_of_{depth}"));
+        all.draft(&[9], depth)?;
+    }
+    all.phase("draft_follow");
+    all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
+    all.phase("draft_follow_one");
+    all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
+    for count in [2, 4, 8, 16, 32] {
+        all.phase(&format!("draft_{count}_of_3"));
+        all.draft(&(0..count).collect::<Vec<_>>(), 3)?;
+    }
+    all.phase("draft_4_of_7");
+    all.draft(&[0, 1, 2, 3], 7)?;
+    // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare.
+    all.phase("draft_in_two");
+    all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;

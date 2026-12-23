@@ -17,32 +17,6 @@ def gather_coded(l):
     m = int(count)
     return 'gather_coded', [rows, '~', chosen, m, codes, m * LOOKED // 4, scales, m * GROUPS, GROUPS]
 
-def table(l):
-    """The arguments of a product in fp8 without those that are for other users of the kernel, which are all 0."""
-    codes, scales, weight, scale, out, rows, columns, width, *rest = l.arguments
-    from_row, _, width_2, stride, _, out_stride = rest[:6]
-    assert (width, width_2, stride, out_stride) == (str(LOOKED), str(LOOKED), str(LOOKED), columns), l.arguments
-    assert set(rest[1:2] + rest[4:5] + rest[6:]) == {'0'}, l.arguments
-    m, n = int(rows), int(columns)
-    given = [codes, m * LOOKED // 16, scales, m * GROUPS, weight, MADE * LOOKED // 16, scale, MADE * LOOKED // 1024]
-    return given, m * n * 2, [out], [rows, columns, GROUPS, from_row, 0, GROUPS, GROUPS, 0, columns, 0, 0]
-
-@same.launch('rt_linear_mxfp8_mma_tiled_kernel')
-def coded_tiles(l):
-    is_bf16, high, wide, last = l.template
-    assert (is_bf16, high, last) == ('true', wide, 'false')
-    given, size, out, numbers = table(l)
-    return f'coded_{high}x{wide}_bf16', [*given, *out, size // 16, *numbers]
-
-@same.launch('rt_linear_mxfp8_tc_decode_kernel')
-def coded_few(l):
-    # Warps over the rows and the columns, and what each warp of these makes.
-    name = {'1, 4, 8, 1': 'decode_16x32', '2, 4, 8, 1': 'decode_32x32', '4, 4, 4, 1': 'decode_64x32',
-            '6, 2, 4, 2': 'decode_96x32'}[', '.join(l.template[1:5])]
-    assert (l.template[0], l.template[5:]) == ('true', ['false', 'false'])
-    given, size, out, numbers = table(l)
-    return name + '_bf16', [*given, *out, size // 4, *numbers]
-
 @same.launch('rt_unpack_rowshard_bf16')
 def join_rows(l):
     quarters, out, rows, width = l.arguments
@@ -99,7 +73,6 @@ same.covers('prefill_(9000|16384|40000)', rf'^ring engram_|d_engram_dedup|^({LIN
 for phase, rows in FEW.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|\b(s|ev|h)_early|^ring gather_host \({rows * 12800}\)|^([|>] )?({mine})')
-same.covers('draft_.*', r'\b(s|ev|h)_early')
 same.only('rust', '^ring engram_ahead ', "the engine of ds41-fast says this to the store by itself, before a decode "
           "pass")
 same.host('(?<=<- )h_engram_dedup_(src|map)', "ds41-fast copies these lists from vectors")

@@ -270,7 +270,7 @@ impl Rollout {
             };
         }
         many! {
-            int8_tiles16 prepare_int8_tiles16 [64, 16] of 256, ..=16
+            int8_tiles16 prepare_int8_tiles16 [64, 16] of 256, 0..=16
             int8_tiles32 prepare_int8_tiles32 [64, 32] of 256, 17..=32
             int8_tiles48 prepare_int8_tiles48 [64, 48] of 384, 33..=48
             int8_tiles64 prepare_int8_tiles64 [64, 64] of 256, 49..=64

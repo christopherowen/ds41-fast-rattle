@@ -213,54 +213,12 @@ def gate_rows(l):
     m = int(m)
     return 'gate_32_rows', [*rows(x, scales, m), *gates(w), *middle(codes, code_scales, m), m, INNER]
 
-def packed(view):
-    """The parts of a packed matrix, which has 5120 columns of 576 numbers here."""
-    panels, _, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
-    name = panels.removesuffix('.z2b+256')
-    assert (starts, bases, scales) == (f'{name}.z2b+2212096', f'{name}.z2b+2222592', f'{name}.z2b+2222592')
-    assert (n, k, how[:2]) == (str(ROW), str(INNER), ['1', '1'])
-    return name, [f'{name}.panels', ROW * INNER // 512 * 96, '~', '~', f'{name}.starts', ROW // 2 + 1], [
-        f'{name}.scales', ROW * INNER // 1024], int(frequent)
-
 @same.launch('wide')
 def apart(l):
     x, scales, view, out, m, room, groups = l.arguments
     assert l.template == ['576u', 'false']
-    m, (_, extra, small, frequent) = int(m), packed(view)
+    m, (extra, small, frequent, _) = int(m), same.packed(view)
     return 'apart_576', [*middle(x, scales, m, 4), *extra, *small, frequent, ROW, out, m * ROW, m, room, groups]
-
-def unpacked(l, name, x, scales, view, out, m, room, turning):
-    m, (_, extra, small, frequent) = int(m), packed(view)
-    return name, [*middle(x, scales, m, 16), *extra, *same.nothing, *small, frequent, INNER, 1, 'true', out, m * ROW,
-                  'false', m, ROW, INNER, INNER, ROW, ROW, room, turning, *same.nothing * 4, 0, 0, 0, 'false',
-                  *same.nothing * 2, 0, *same.nothing * 4]
-
-@same.launch('z2b_mxfp8_decode_tide_sma_kernel')
-def tide(l):
-    x, scales, view, out, m, n, k, *rest = l.arguments
-    is_bf16, _, high, room, _, is_odd, turns, _, early = l.template
-    assert (is_bf16, is_odd, turns, n, k) == ('false', 'true', '0', str(ROW), str(INNER))
-    room = int(room[:-1]) + 8
-    l.grid, l.shared = '160', str(16 * room)
-    return unpacked(l, f'tide_{high}_odd' + '_early' * (early == 'true'), x, scales, view, out, m, room, 'false')
-
-@same.launch('z2b_mxfp8_decode_wide_allwarp_kernel')
-def many(l):
-    x, scales, view, out, m, *rest = l.arguments
-    is_bf16, warps, tiles, room, _, early = l.template
-    assert (is_bf16, warps, early) == ('false', '4', 'false')
-    room = [648, 1608, 256][int(room)]
-    l.shared = str(16 * room)
-    return unpacked(l, f'many_{16 * int(tiles)}_any', x, scales, view, out, m, room, str(room == 256).lower())
-
-@same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
-def dense(l):
-    x, scales, w, w_scales, out, m, n, k, *rest = l.arguments
-    if (l.template[5], n, k) != ('0', str(ROW), str(INNER)): return '?attention', []
-    assert l.template[1:5] == ['4', '2', '6', '2'] and rest[:8] == ['0', '0', k, k, '0', n, '0', '0']
-    m, steps = int(m), INNER // 32
-    return f'floats_{l.template[8]}_by_6', [*middle(x, scales, m, 16), *matrix(w, w_scales, ROW, 1), out, m * ROW, m, n,
-                                            steps, 0, 0, steps, steps, 0, n, 0, 0, 1]
 
 # ---------------------------------------------------------------- the start
 for layer in range(40): same.name(f'device{1508 + layer}', f'layers.{layer}.ffn.experts.w2.words')
@@ -269,13 +227,5 @@ for layer in range(40): same.name(f'device{1508 + layer}', f'layers.{layer}.ffn.
 def table_of_scales(l):
     words, scales, starts = l.arguments
     return 'table_of_scales', [words, EXPERTS, f'{words}+{8 * EXPERTS}', EXPERTS * ROW, *tables(scales, starts)]
-
-@same.launch('z2b_verify_roundtrip_gpu_kernel')
-def compare_unpacked(l):
-    view, weight, scale, wrong = l.arguments
-    if '.shared_experts.w2.' not in view: return '?attention', []
-    name, extra, small, frequent = packed(view)
-    return 'compare_unpacked', [*extra, *same.nothing, *small, frequent, INNER, 1, 'true', weight, ROW * INNER // 4,
-                                scale, ROW * INNER // 1024, f'{name}.wrong', 1]
 
 same.only('rust', r'^record ev_w1w3_pdl\[', "`cuda-core` has no launch with an event that the kernel itself signals")

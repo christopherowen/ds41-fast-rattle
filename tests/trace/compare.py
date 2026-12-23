@@ -33,6 +33,7 @@ class Rules:
 
     def __init__(self):
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
+        self.renamed_there = []
         self.mixed, self.covered, self.moved, self.said = {}, [], [], []
 
     def launch(self, name):
@@ -70,9 +71,11 @@ class Rules:
         """Lines that may come at another place of the same phase."""
         self.moved.append((re.compile(pattern), reason, re.compile(phases)))
 
-    def name(self, cpp, rust, offset=0):
-        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on."""
-        self.renamed[cpp] = rust, offset
+    def name(self, cpp, rust, offset=0, phases=None):
+        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on. If that
+        is so only in some phases, this goes before what holds for all."""
+        if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
+        else: self.renamed[cpp] = rust, offset
 
 def split(text):
     """Arguments at the commas that are in no brackets."""
@@ -153,7 +156,7 @@ def main():
 
     def renamed(line):
         def other(m):
-            name, offset = rules.renamed.get(m[1], (m[1], 0))
+            name, offset = renamed_here.get(m[1]) or rules.renamed.get(m[1], (m[1], 0))
             offset += int(m[2] or 0)
             return name + (f'+{offset}' if offset else '')
         return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
@@ -231,6 +234,7 @@ def main():
     show = int(options['--show'])
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
+        renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
         theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]
