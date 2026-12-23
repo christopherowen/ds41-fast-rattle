@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.shares_run.crate.given as given
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { loop-at = λ _. ⊤; loop-count = λ _. ⊤; }
+
+abbrev pub list {𝓁} : given.list-given {𝓁, _}
+list = record { loop-left = λ _. ⊤; }

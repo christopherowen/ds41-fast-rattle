@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Shares rows out for tests/shares_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "shares_run",
+    deps = [
+        "//shares",
+        "@rattle//library/std",
+    ],
+)

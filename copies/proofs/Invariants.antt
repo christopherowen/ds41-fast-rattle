@@ -35,7 +35,8 @@ abbrev pub impl-Text-matched {𝓁} : given.impl-Text-matched-given {𝓁, _}
 impl-Text-matched = record {
   loop-same = λ now.
       (now.same ≤ now.most)
-        × (now.same + specs.run now.self.now.tokens now.tail.now (now.most - now.same) (now.at - now.same) (now.last - now.same)
+        × (now.same + specs.run now.self.now.tokens now.tail.now (now.most - now.same) (now.at - now.same)
+          (now.last - now.same)
             ≡ specs.run now.self.now.tokens now.tail.now now.most now.at now.last);
   loop-same-measure = λ now. now.most - now.same;
 }

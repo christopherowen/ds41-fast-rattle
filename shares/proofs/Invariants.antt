@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.shares.crate.given as given
+use Rattle.shares.specs as specs
+from Rattle.shares.crate.proofs.Steps use Given
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length, replicate, take
+from std.List use List
+from std.Path use ◌≡◌
+
+abbrev pub pick {𝓁} : given.pick-given {𝓁, _}
+pick = record {
+  loop-left = λ now.
+      (now.left < length now.offers.now) × (now.slot < length now.offers.now) × (now.best < length now.offers.now)
+        × (now.slot ≡ specs.turned (length now.offers.now) now.first (length now.offers.now - 1 - now.left))
+        × (now.best ≡ specs.wins now.offers.now now.taken.now now.first (length now.offers.now - 1 - now.left));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub share {𝓁} : given.share-given {𝓁, _}
+share = record {
+  loop-taken = λ now.
+      (length now.taken ≤ now.slots) × (now.taken ≡ replicate (length now.taken) 0)
+        × (now.offers ≡ specs.offers_of now.chances.now 0 now.taken);
+  loop-taken-measure = λ now. now.slots - length now.taken;
+  loop-slots = λ now.
+      Given now.chances.now now.cap now.fixed now.first now.slots now.taken now.offers now.order now.keep now.value
+          now.kept
+        now.cost;
+  loop-slots-measure = λ now. now.cap - now.slots - length now.order;
+}
+
+abbrev pub count {𝓁} : given.count-given {𝓁, _}
+count = record {
+  loop-taken = λ now. (length now.taken ≤ now.slots) × (now.taken ≡ replicate (length now.taken) 0);
+  loop-taken-measure = λ now. now.slots - length now.taken;
+  loop-at = λ now.
+      (now.at ≤ now.keep) × (length now.taken ≡ now.slots)
+        × (now.taken ≡ specs.counts (replicate now.slots 0) (take now.at now.order.now))
+        × (specs.sum_of now.taken ≤ now.at);
+  loop-at-measure = λ now. now.keep - now.at;
+}

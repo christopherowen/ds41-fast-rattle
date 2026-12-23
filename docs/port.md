@@ -101,6 +101,11 @@ Not in it yet:
   prefill without the shortcut for the last 20 layers (`DS41_CED_PREFILL=0`).
 - **`copies`, a text that grows.** It keeps the tokens in one list with a link for each, and the C++ in a ring of 65,536.
   Both look at the same tokens. The list takes 8 bytes for each token of the answer.
+- **`shares`, whole numbers.** Chances are parts of 2^30, and times are in units of 10 ns. The C++ counts in floats. Where
+  two ways to share the rows are as good as each other up to rounding, the answers could differ. In 100,000 passes none
+  did.
+- **`shares`, what it leaves out.** The sweep over all sizes for measurements (`DS41_PROFILED_BUDGET_SWEEP`), and other
+  prices than the default ones.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that

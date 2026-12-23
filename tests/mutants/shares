@@ -1,0 +1,108 @@
+pub const DRAFTS: usize = 8;
+=>
+pub const DRAFTS: usize = 7;
+----
+pub const ROWS: u32 = 192;
+=>
+pub const ROWS: u32 = 193;
+----
+286, 442, 487, 650,
+=>
+286, 442, 478, 650,
+----
+if a < b { a } else { b }
+=>
+if a < b { b } else { a }
+----
+rows <= 24 || rows == 28
+=>
+rows <= 25 || rows == 28
+----
+(5, (rows - 24) * 14)
+=>
+(5, (rows - 24) * 13)
+----
+    } else if rows == 17 {
+        (3, 112)
+=>
+
+----
+(1, (slots - 4) * 2)
+=>
+(1, (slots - 4) * 4)
+----
+(112 - far) * PRICES[at] + far * PRICES[at + 1]
+=>
+far * PRICES[at] + (112 - far) * PRICES[at + 1]
+----
+(rows - some) * 7168
+=>
+rows * 7168
+----
++ lesser(fixed, FIXED)
+=>
++ fixed % FIXED
+----
+    if taken == 8 {
+        return 0;
+    }
+=>
+
+----
+    lesser(chances[8 * slot + taken as usize], before)
+=>
+    chances[8 * slot + taken as usize]
+----
+old < new || (old == new && few < many)
+=>
+old <= new || (old == new && few < many)
+----
+old < new || (old == new && few < many)
+=>
+old < new || (old == new && many < few)
+----
+(first, first, slots - 1)
+=>
+(first, first, slots)
+----
+if slot + 1 == slots { 0 } else { slot + 1 }
+=>
+if slot + 1 == slots { first } else { slot + 1 }
+----
+turn as usize % slots;
+=>
+0;
+----
+    if slots == 0 || cap <= slots {
+=>
+    if slots == 0 || cap < slots {
+----
+        if chance == 0 {
+            break;
+        }
+=>
+
+----
+offers[slot] = chance_of(chances, slot, taken[slot], chance);
+=>
+offers[slot] = chance_of(chances, slot, taken[slot], SURE);
+----
+if kept * (next as u64) < value * (cost as u64) {
+=>
+if kept * (cost as u64) < value * (next as u64) {
+----
+                cost = next;
+=>
+
+----
+        if is_size(now) {
+=>
+        if now <= ROWS {
+----
+count(order.as_slice(), keep, slots)
+=>
+count(order.as_slice(), order.len(), slots)
+----
+    while at < keep {
+=>
+    while at + 1 < keep {
