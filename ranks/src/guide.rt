@@ -3,10 +3,12 @@
 //! The engine has one thread, and rests in one `ppoll` for all: it waits for `interests` together with its own sockets,
 //! until `due` at most, and tells `hears` which are ready.
 
-ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, went_well };
+ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, heeds, went_well };
 ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from Prim.Native.Nat use ◌+◌ };
 ghost { from RattleGenerated.Prelude use cond };
 ghost { from native.List use length };
+ghost { from std.List use ◌∷◌ };
 
 use crate::ring::{self, Apart};
 use crate::{after, NEVER};
@@ -21,6 +23,9 @@ use links::wait::{Interest, READABLE};
 use orders::{Answer, Order};
 use pipes::Pipes;
 use std::vec::Vec;
+
+/// No file. Linux passes over it.
+const NOBODY: u32 = 4_294_967_295;
 
 #[derive(Drop)]
 pub struct Guide {
@@ -120,17 +125,26 @@ impl Guide {
         }
     }
 
-    /// What to wait for: its own mover first, and then each other rank, rank 1 first.
+    /// What to wait for: its own mover first, and then each other rank, rank 1 first. Those that have done `Stop` may close
+    /// their files before the last one has, so nobody waits for them.
     #[total]
     pub fn interests(&self) -> Vec<Interest>
         ensures { (0 < length result) × (length result ≤ self.now.links.ranks) }
+        ensures those { result ≡ heeds self.now.root 0 (self.now.pipes.answers ∷ self.now.links.sockets) }
     {
         let mut those = Vec::new();
-        those.push(Interest { file: self.pipes.answers, events: READABLE });
+        those.push(self.interest(0, self.pipes.answers));
         for &file in self.links.descriptors() {
-            those.push(Interest { file, events: READABLE });
+            those.push(self.interest(those.len(), file));
         }
         those
+    }
+
+    #[total]
+    fn interest(&self, rank: usize, file: u32) -> Interest
+        ensures { (rest : _) → result ∷ heeds self.now.root (rank + 1) rest ≡ heeds self.now.root rank (file ∷ rest) }
+    {
+        Interest { file: if self.root.may_leave(rank) { NOBODY } else { file }, events: READABLE }
     }
 
     /// Until when to wait. After that, `late` says which ranks aren't ready.

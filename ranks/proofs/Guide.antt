@@ -10,14 +10,14 @@ from Rattle.crew.types use reply-Reply as Reply, root-News as News, root-Phase a
 from Rattle.links.specs.Relay use Comes, PassesOn
 from Rattle.links.specs.Round use after_turn
 from Rattle.links.specs.Silent use Silent, comes_is_silent, passes_is_silent, silent_then, timely_is_silent
-from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links
+from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links, wait-Interest as Interest
 from Rattle.orders.specs use message_fits, message_words, suits
 from Rattle.orders.types use Answer, Order
 from Rattle.pipes.specs use Given
 from Rattle.pipes.types use Pipes
 use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Guide use
-    Leads, Writes, breaks, given_of, led_by, leads_then, nothing_led, nothing_written, one_written, sent_gives, still_led,
+    Leads, Writes, breaks, given_of, heeds, led_by, leads_then, nothing_led, nothing_written, one_written, sent_gives, still_led,
     then_written, undo_gives, went_well
 from Rattle.ranks.specs.Then use asking_is_silent, nothing_done, reading_is_silent, took_is_silent
 from Rattle.ranks.types use guide-Guide as Guide
@@ -25,12 +25,49 @@ from Rattle.std.specs.System.Io use Exchange, WritesOn, joined
 from Rattle.wire.specs use bytes
 from RattleGenerated.Prelude use cond
 from RattleStatements.Proofs.OwnCalls use own_steps
-from native.List use length, length-set, set
+from native.List use length, length-append, length-set, set
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Whom to wait for
+
+one_more : (me : Root) (those : List Interest) (one : Interest) (file : ℕ) (rest : List ℕ) {all : List Interest}
+    → ((later : List ℕ) → one ∷ heeds me (length those + 1) later ≡ heeds me (length those) (file ∷ later))
+    → those ++ heeds me (length those) (file ∷ rest) ≡ all
+    → (those ++ [ one ]) ++ heeds me (length (those ++ [ one ])) rest ≡ all
+one_more me those one file rest is so_far =
+    let longer : length (those ++ [ one ]) ≡ length those + 1 = grind (length-append those [ one ]) in
+    ap (λ at. (those ++ [ one ]) ++ heeds me at rest) longer
+      ∙ append_assoc those [ one ] (heeds me (length those + 1) rest)
+      ∙ ap (λ later. those ++ later) (is rest)
+      ∙ so_far
+
+pub guide-impl-Guide-interests-loop-file-preserved : goal.guide-impl-Guide-interests-loop-file-preserved-goal
+guide-impl-Guide-interests-loop-file-preserved it =
+    let (some_there, count, so_far) = it.loop-file.invariant in
+    let next : it.in-Some.field-0.now ∷ it.borrow-next.new ≡ it.loop-file.file-iterator =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let pushed = it.push-2.ensures.value in
+    let longer = length-append it.loop-file.those [ it.interest-2.result ] in
+    let at = it.len.ensures.value in
+    let same = one_more it.args.self.now.root it.loop-file.those it.interest-2.result it.in-Some.field-0.now it.borrow-next.new
+      (subst (λ at. (later : List ℕ) → it.interest-2.result ∷ heeds it.args.self.now.root (at + 1) later
+          ≡ heeds it.args.self.now.root at (it.in-Some.field-0.now ∷ later)) at it.interest-2.ensures.value)
+      (ap (λ files. it.loop-file.those ++ heeds it.args.self.now.root (length it.loop-file.those) files) next ∙ so_far) in
+    (grind (pushed, longer),
+      grind (pushed, longer, ap length next, count),
+      ap (λ those. those ++ heeds it.args.self.now.root (length those) it.borrow-next.new) pushed ∙ same)
+
+pub guide-impl-Guide-interests-returns-clause-those : goal.guide-impl-Guide-interests-returns-clause-those-goal
+guide-impl-Guide-interests-returns-clause-those it =
+    let (_, _, so_far) = it.loop-file.invariant in
+    let done : it.loop-file.file-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    sym (append-nil it.loop-file.those)
+      ∙ ap (λ files. it.loop-file.those ++ heeds it.args.self.now.root (length it.loop-file.those) files) (sym done)
+      ∙ so_far
 
 -- ## There are always as many places for replies as other ranks
 

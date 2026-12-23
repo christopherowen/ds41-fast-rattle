@@ -1,10 +1,11 @@
 -- What rank 0's own mover is given, in the bytes of its pipe.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.crew.specs.History use RootMet, root_history, root_meets, sends, sent_words, undoes_in
-from Rattle.crew.specs.Root use gives_in, hears_in, nobody, own_in
+from Rattle.crew.specs.Root use gives_in, hears_in, may_leave, nobody, own_in
 from Rattle.crew.types use reply-Reply as Reply, root-News as News, root-Root as Root, root-Sent as Sent
 from Rattle.links.specs.Silent use Silent
+from Rattle.links.types use wait-Interest as Interest
 from Rattle.orders.types use Answer, Order
 from Rattle.ranks.specs.Then use bytes_joined, list_assoc, wrote
 from Rattle.ranks.types use guide-Gave as Gave, guide-Guide as Guide, guide-Now as Now
@@ -53,6 +54,13 @@ given_of _ = []
 -- The pipe is the same, and so is how many ranks there are.
 abbrev pub Stays : (old new : Guide) → Type 0
 Stays old new = (new.pipes ≡ old.pipes) × (new.links.ranks ≡ old.links.ranks)
+
+-- What rank 0 listens to: these files, of which the first is that of `rank`. Linux passes over the file 4294967295, which is
+-- -1. It stands for a rank that has done `Stop`, since that one closes its file, and nothing is wrong then.
+abbrev pub heeds : (me : Root) (rank : ℕ) (files : List ℕ) → List Interest
+heeds me rank [] = []
+heeds me rank (file ∷ files) =
+    record { file = cond (may_leave me.phase me.replies rank) 4294967295 file; events = 1; } ∷ heeds me (rank + 1) files
 
 -- ## One after another
 
