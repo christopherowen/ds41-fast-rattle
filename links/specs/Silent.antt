@@ -1,0 +1,115 @@
+-- Which bytes a rank writes into a file with `write`. The links write none: they only send to sockets.
+
+from Prim.Native.Nat use ℕ
+from Rattle.links.specs.Relay use Comes, ComesNot
+from Rattle.links.specs.Round use Breaks, Closes, Passed, Says, Talks, ToldPart, and_then, nobody_yet
+from Rattle.links.specs.Talk use
+    IsQuick, IsWait, Talk, Timely, asks_after, asks_each, binds, closes, connects, gives_up, hurries, lets_in, listens, looked, looks, makes,
+    nothing_yet, quick, rested, reuses, sends, sent, silent, takes, took, waited, waits, watches
+use Rattle.links.specs.Talk as talk
+from Rattle.links.types use relay-Next as Next, star-Links as Links
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing, joined_append
+from Rattle.std.specs.System.Io use Exchange, bytes_out, joined, output_of
+from RattleDenotation.Platform use SystemRequest
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Nothing more is written into any file.
+pub record Silent (before after : List Exchange) : Type 0 where
+  pub same : (file : ℕ) → bytes_out file after ≡ bytes_out file before
+
+pub silent_then : {before middle after : List Exchange} → Silent before middle → Silent middle after → Silent before after
+silent_then first rest = record { same = λ file. rest.same file ∙ first.same file }
+
+one_more : (file : ℕ) (before : List Exchange) (call : Exchange)
+    → bytes_out file (before ++ [ call ]) ≡ bytes_out file before ++ output_of file call
+one_more file [] call = append_nothing (output_of file call)
+one_more file (first ∷ rest) call =
+    ap (output_of file first ++◌) (one_more file rest call) ∙ sym (append_assoc (output_of file first) _ _)
+
+-- One more call that writes nothing.
+pub silent_call : (before : List Exchange) (call : Exchange) → ((file : ℕ) → output_of file call ≡ []) → Silent before (before ++ [ call ])
+silent_call before call nothing =
+    record { same = λ file. one_more file before call ∙ ap (bytes_out file before ++◌) (nothing file) ∙ append_nothing _ }
+
+-- One that is this request.
+pub silent_request : {before after : List Exchange} (asked : SystemRequest) (call : Exchange)
+    → call.request ≡ asked → ((file : ℕ) → output_of file (record call { request = asked }) ≡ []) → before ++ [ call ] ≡ after
+    → Silent before after
+silent_request {before} asked call is nothing next =
+    subst (Silent before) next
+      (silent_call before call λ file. ap (λ it. output_of file (record call { request = it })) is ∙ nothing file)
+
+-- The same for the last one in a log.
+silent_next : {now : List Exchange} (asked : SystemRequest) (call : Exchange)
+    → call.request ≡ asked → ((file : ℕ) → output_of file (record call { request = asked }) ≡ []) → Silent now (now ++ [ call ])
+silent_next {now} asked call is nothing = silent_request {before = now} asked call is nothing refl
+
+quick_is_silent : (call : Exchange) (asked : SystemRequest) → IsQuick asked → (file : ℕ) → output_of file (record call { request = asked }) ≡ []
+quick_is_silent _ _ talk.looks_at_clock _ = refl
+quick_is_silent _ _ talk.sends_some _ = refl
+quick_is_silent _ _ talk.takes_some _ = refl
+quick_is_silent _ _ talk.closes_one _ = refl
+quick_is_silent _ _ talk.makes_one _ = refl
+quick_is_silent _ _ talk.sets_reuse _ = refl
+quick_is_silent _ _ talk.sets_hurry _ = refl
+quick_is_silent _ _ talk.sets_watch _ = refl
+quick_is_silent _ _ talk.sets_after _ = refl
+quick_is_silent _ _ talk.sets_each _ = refl
+quick_is_silent _ _ talk.sets_end _ = refl
+quick_is_silent _ _ talk.binds_one _ = refl
+quick_is_silent _ _ talk.listens_on _ = refl
+quick_is_silent _ _ talk.lets_one_in _ = refl
+quick_is_silent _ _ talk.connects_one _ = refl
+
+mod _ {deadline : ℕ} where
+  wait_is_silent : {now : List Exchange} (clock call : Exchange) → IsWait deadline clock call → Silent now (now ++ [ call ])
+  wait_is_silent {now} clock call it = silent_next (waits it.count it.entry it.span) call it.is_wait (λ _. refl)
+
+  -- Whatever the links do, they do it with these calls.
+  pub timely_is_silent : {before : List Exchange} {now : List Exchange} → Timely deadline before now → Silent before now
+  timely_is_silent nothing_yet = record { same = λ _. refl }
+  timely_is_silent (quick call earlier is) =
+      silent_then (timely_is_silent earlier) (silent_call _ call (quick_is_silent call call.request is))
+  timely_is_silent (waited clock call earlier is) = silent_then (timely_is_silent earlier) (wait_is_silent clock call is)
+
+  pub talk_is_silent : {before : List Exchange} {socket : ℕ} {went came : List ℕ} {now : List Exchange}
+      → Talk socket deadline before went came now → Silent before now
+  talk_is_silent silent = record { same = λ _. refl }
+  talk_is_silent (looked call earlier is) = silent_then (talk_is_silent earlier) (silent_next looks call is (λ _. refl))
+  talk_is_silent (rested clock call earlier is) = silent_then (talk_is_silent earlier) (wait_is_silent clock call is)
+  talk_is_silent {socket} (sent call {bytes} earlier is) =
+      silent_then (talk_is_silent earlier) (silent_next (sends socket bytes) call is (λ _. refl))
+  talk_is_silent {socket} (took call {size} earlier is) =
+      silent_then (talk_is_silent earlier) (silent_next (takes socket size) call is (λ _. refl))
+
+  pub talks_are_silent : {before : List Exchange} {those : List Passed} {now : List Exchange}
+      → Talks deadline before those now → Silent before now
+  talks_are_silent nobody_yet = record { same = λ _. refl }
+  talks_are_silent (and_then _ earlier it) = silent_then (talks_are_silent earlier) (talk_is_silent it)
+
+pub closes_is_silent : (sockets : List ℕ) {before after : List Exchange} → Closes sockets before after → Silent before after
+closes_is_silent [] same = record { same = λ file. ap (bytes_out file) (sym same) }
+closes_is_silent (socket ∷ rest) {before} (call, is, later) =
+    silent_then (silent_request {before = before} (closes socket) call is (λ _. refl) refl) (closes_is_silent rest later)
+
+pub breaks_is_silent : (links : Links) {Wrong : (before after : List Exchange) → Type 0} {before after : List Exchange}
+    → Breaks links Wrong before after → ((middle : List Exchange) → Wrong before middle → Silent before middle) → Silent before after
+breaks_is_silent _ (inl (_, same)) _ = record { same = λ file. ap (bytes_out file) (sym same) }
+breaks_is_silent links (inr (middle, it, closed)) wrong = silent_then (wrong middle it) (closes_is_silent links.sockets closed)
+
+pub comes_is_silent : {first last kind place : ℕ} {old counted new : Links} {before after : List Exchange} (result : Next)
+    → Comes first last kind place old counted new before after result → Silent before after
+comes_is_silent (Next.Got _) it = let (_, _, _, _, talked) = it.outcome in talk_is_silent talked
+comes_is_silent Next.Nothing it = let (_, _, talked, _) = it.outcome in talk_is_silent talked
+comes_is_silent {last} {kind} {place} {old} Next.Broken it =
+    breaks_is_silent old {Wrong = ComesNot last old.turn kind (get_or old.sockets place 0)} it.outcome.1 (λ _ (_, talked, _). talk_is_silent talked)
+
+pub says_is_silent : {deadline kind : ℕ} {body : List ℕ} {old new : Links} {before after : List Exchange} (result : Bool)
+    → Says deadline kind body old new before after result → Silent before after
+says_is_silent true it = let (_, _, talked) = it.outcome in talks_are_silent talked
+says_is_silent {deadline} {kind} {body} {old} false it =
+    breaks_is_silent old {Wrong = ToldPart deadline old.turn kind body old.sockets} it.outcome.1 (λ _ part. talks_are_silent part.talks)
