@@ -278,7 +278,7 @@ impl Books {
     {
         let asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
         let work = self.others.work(engine, span, parts, which)?;
-        let stage = stage.run(asked.len(), &work)?;
+        let stage = stage.run(asked.as_slice(), &work)?;
         let words = self.others.tell(&work)?;
         Some((stage, Order::Run { as_many, asked, work: words }))
     }
