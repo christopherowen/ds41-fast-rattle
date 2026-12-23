@@ -16,6 +16,10 @@ pub struct Quad(pub u32, pub u32, pub u32, pub u32);
 /// Zero.
 pub const NOTHING: Quad = Quad(0, 0, 0, 0);
 
+/// For the `DisjointSlice`s of a kernel with `domain = 2`: `DisjointSlice<f32, Grid>`. Without it the kernel compiles,
+/// but the mover can't launch it, since the index of a thread in a row of blocks isn't one in a grid.
+pub type Grid = cuda_device::thread::Index2D<1>;
+
 /// One over a ue8m0 scale. 254 and 255 both give the least normal value, as `dev_ue8m0_inv_to_f32` does.
 #[inline(always)]
 pub fn inverse(scale: u32) -> f32 {

@@ -1,8 +1,8 @@
 //! Dense layers on the tensor cores. The paths and lines are those of ds41-fast's src/runtime.
 
-use ds41_common::put;
 use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, wmma};
+use ds41_common::{Grid, put};
 
 /// A sum as it goes to memory.
 macro_rules! store {
@@ -53,7 +53,7 @@ macro_rules! small_batch {
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 2 * x.len() == $k * m, 2 * w.len() == $k * n, y.len() == m * n,
             ))]
-            pub fn $name(x: &[u32], w: &[u32], mut y: DisjointSlice<$out>, scales: &[f32], m: u32, n: u32, scale: f32) {
+            pub fn $name(x: &[u32], w: &[u32], mut y: DisjointSlice<$out, Grid>, scales: &[f32], m: u32, n: u32, scale: f32) {
                 static mut X: SharedArray<u32, 640, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<u32, { 40 * $columns }, 16> = SharedArray::UNINIT;
                 let _ = launch;

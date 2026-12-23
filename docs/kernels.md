@@ -43,6 +43,9 @@ A crate in `kernels/` is a library, since the mover links it and calls the launc
   of the crate would be that of the program.
 - A kernel that starts before the one in front of it has ended has `#[programmatic_dependent_launch]`. If ds41-fast
   launches one both ways, it is two kernels here, made by one macro. `tests/trace/default_variants.txt` tells which.
+- A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`, with `Grid` from `kernels/common`. With `DisjointSlice<T>`
+  it compiles, but the host can't launch it. `&mut [T]` is fine, and so is any slice with `domain = 1`. Nothing with
+  `domain = 3` can be launched. `tests/trace/launchable.py` finds such kernels.
 
 `cargo oxide build` in the crate's folder still writes `ds41_<crate>.ptx`, which `tests/ptx` reads.
 
