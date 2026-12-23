@@ -55,6 +55,8 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
+- Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
+  program `pictures` makes the numbers that the model reads. Nothing calls them yet.
 - How a message gets to the other ranks. `wire` has the formats and the order, and the sockets are left.
 
 ## Where it differs from the C++ on purpose
@@ -90,6 +92,29 @@ Not in it yet:
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
+- **`images`, exact numbers.** The original plans the patches with `f64`. `images` computes each step's `f64` with whole
+  numbers, so the plan is the same for every size.
+- **`images`, the size of a file.** It is read from the header, before any pixel. A file that is wrong further on still
+  gets a size, and `pictures` refuses it later. The original also looks at what stands before the pixels, such as the
+  tables.
+- **`images`, parts before the size.** There may be 1000 of them. The original has no such limit.
+- **`images`, a side over 16384 pixels.** The reason is always that the image is too large. For some PNGs the original
+  says that the header is wrong.
+- **`pictures`, a process.** The original decodes in the threads of its requests, two at a time. Here a process of its
+  own does that, one at a time, and the engine doesn't wait for it.
+- **`pictures`, a color past the palette of a PNG.** It is black. The original takes whatever is in memory there.
+- **`pictures`, a JPEG table with all 256 codes of at most 9 bits.** The file is refused. The original ends the whole
+  server.
+- **`pictures`, a PNG of many empty blocks.** The fixed codes are made once. The original makes them for each block, so
+  one file can keep it busy for two minutes.
+- **`gallery`, features have numbers.** The mover has their bytes. The original holds a pointer for as long as a request
+  uses them. Here a number is good until a call says to forget it.
+- **`gallery`, when bytes go.** After every call that adds an image, no more are held than the memory allows, also if
+  that image has no features or they aren't kept. In the original that can take two seconds more.
+- **`gallery`, an image without a source.** There is none. The original has a key of 32 zeros for it, which equals
+  nothing.
+- **`gallery`, how rows after a checkpoint are cut.** As in `resume`, the second way is half of the rest and a whole
+  chunk.
 - **`kernels`, an image's rows.** `place_image` gets for each row of the chunk its row of the image. The C++ has the list
   the other way round, and two blocks would write the same row if it named one twice.
 - **`cut`, whole microseconds.** The C++ counts in fractions of milliseconds. The costs differ by less than 0.01 ms.

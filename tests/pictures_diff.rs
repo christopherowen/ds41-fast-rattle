@@ -123,6 +123,16 @@ fn main() {
             println!("{kind} {number}, random {start}: {size:?} original {found} mine {mine} first {first:?}");
             std::process::exit(1);
         }
+        if !is_damaged && raw.len() < 3000 && random.once(20) {
+            for end in 0..raw.len() {
+                let (size, found) = original(&raw[..end]);
+                let found = if unsafe { original_failed != 0 } { Err(Reason::Damaged) } else { found };
+                let mine = decode(&raw[..end], size.unwrap_or(Size { width: 1, height: 1 }));
+                assert!(mine == found, "{number}, random {start}, cut at {end}");
+                let what = if found.is_ok() { "read" } else { "refused" };
+                *tally.entry(format!("beginnings of whole files: {what}")).or_default() += 1;
+            }
+        }
         let Some(size) = size else { continue };
         // Any size but the right one is refused.
         if found.is_ok() && random.once(20) {

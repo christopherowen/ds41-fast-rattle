@@ -1,8 +1,8 @@
 //! Compares the module `cache` of `gallery` with the original's vision_cache.rs: PROGRAM SEED SESSIONS.
 //!
 //! Two differences are meant. The bytes that are held go down to the target also when new features aren't kept, and
-//! when an image of a request comes without any. The original waits up to two seconds for that. So it trims here at once.
-//! In the first case the mover still has the new features, and the memory that is available doesn't count them.
+//! when an image of a request comes without any. The original waits up to two seconds for that. So it trims here at
+//! once. In the first case the mover still has the new features, and the memory that is available doesn't count them.
 #![allow(dead_code)]
 mod sha256;
 mod vision_cache;
@@ -244,7 +244,8 @@ fn main() {
         let question = talk.ends.partition_point(|&(_, end)| end <= at);
         for asked in question.saturating_sub(5)..=question {
             let from = if asked == 0 { (0, 0) } else { talk.ends[asked - 1] };
-            println!("{:?} has the answer {:?}", &talk.input[from.0..talk.ends[asked].0], &talk.want[from.1..talk.ends[asked].1]);
+            let to = talk.ends[asked];
+            println!("{:?} has the answer {:?}", &talk.input[from.0..to.0], &talk.want[from.1..to.1]);
         }
         println!("word {at} is {:?}, and the original has {:?}", got.get(at), talk.want.get(at));
         std::process::exit(1);

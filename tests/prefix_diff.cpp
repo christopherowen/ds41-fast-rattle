@@ -5,8 +5,8 @@
 //   ./prefix_diff 200000 1 bazel-bin/tests/gallery_run/gallery_run
 //
 // One difference is meant, the same as in tests/resume_diff.cpp: the second way to cut the rows after a checkpoint is
-// half of a whole chunk and the rest, and the C++ has all rows in equal parts. So `go_on` is compared with the C++'s own
-// checks of each way, and the answers that differ from the C++'s are counted.
+// half of a whole chunk and the rest, and the C++ has all rows in equal parts. So `go_on` is compared with the C++'s
+// own checks of each way, and the answers that differ from the C++'s are counted.
 #include "ds41_prefix_image.hpp"
 
 #include <cstdio>
@@ -145,7 +145,8 @@ int main(int argc, char** argv) {
             int32_t first = theirs;
             if (gate.allowed() || gate.verdict == pr::CkptGate::kContinuationClass) {
                 const int32_t rest = (rows - 1) % chunk + 1, both = chunk + rest;
-                const int32_t ways[3] = {rest, rows < chunk ? rest : (both + 1) / 2, std::min(rows, chunk - hit % chunk)};
+                const int32_t half = rows < chunk ? rest : (both + 1) / 2;
+                const int32_t ways[3] = {rest, half, std::min(rows, chunk - hit % chunk)};
                 first = 0;
                 int way = 0;
                 for (; way < 3; ++way) {
@@ -185,11 +186,11 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    std::printf("All answers agree. Limits: %ld at the end of what is common, %ld at an image, %ld at a chunk of another "
-                "kind. Chunks: %ld, and %ld run as ones with images. Checkpoints: %ld, of them %ld go on with the rest "
-                "first, %ld with a half, %ld up to the end of a chunk, and %ld don't, though the slot's rows could be used. "
-                "Against the C++, %ld more go on, %ld fewer, and %ld with another first chunk\n",
-                limits[0], limits[1], limits[2], chunks_asked, with, gates, cuts[0], cuts[1], cuts[2], cuts[3], more, fewer,
-                other);
+    std::printf("All answers agree. Limits: %ld at the end of what is common, %ld at an image, %ld at a chunk of "
+                "another kind. Chunks: %ld, and %ld run as ones with images. Checkpoints: %ld, of them %ld go on with "
+                "the rest first, %ld with a half, %ld up to the end of a chunk, and %ld don't, though the slot's rows "
+                "could be used. Against the C++, %ld more go on, %ld fewer, and %ld with another first chunk\n",
+                limits[0], limits[1], limits[2], chunks_asked, with, gates, cuts[0], cuts[1], cuts[2], cuts[3], more,
+                fewer, other);
     return 0;
 }

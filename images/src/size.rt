@@ -10,8 +10,8 @@ use crate::grid::LONGEST;
 pub const MOST_BYTES: usize = 18_874_368;
 /// `MAX_IMAGE_PIXELS`
 pub const MOST_PIXELS: u64 = 32_000_000;
-/// So many chunks, segments and filling bytes may come before the size. The original has no limit, but with it the engine
-/// soon goes on. Real files have a few of them.
+/// So many chunks, segments and filling bytes may come before the size. The original has no limit, but with it the
+/// engine soon goes on. Real files have a few of them.
 pub const MOST_PARTS: usize = 1000;
 
 #[derive(Clone, Copy)]
@@ -97,7 +97,8 @@ fn png_size(file: &[u8], at: usize) -> Result<Size, Refusal>
     checked(four_at(file, at + 8), four_at(file, at + 12))
 }
 
-/// The size of a PNG. Only the chunk CgBI, which Apple's programs write, may come before IHDR, and `most` parts are read.
+/// The size of a PNG. Only the chunk CgBI, which Apple's programs write, may come before IHDR, and `most` parts are
+/// read.
 #[total]
 fn png(file: &[u8], most: usize) -> Result<Size, Refusal>
     requires { length file.now ≤ 18874368 }
