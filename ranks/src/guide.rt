@@ -147,6 +147,14 @@ impl Guide {
         Interest { file: if self.root.may_leave(rank) { NOBODY } else { file }, events: READABLE }
     }
 
+    /// How many ranks there are, with this one.
+    #[total]
+    pub fn ranks(&self) -> usize
+        ensures { result ≡ self.now.links.ranks }
+    {
+        self.links.ranks() as usize
+    }
+
     /// Until when to wait. After that, `late` says which ranks aren't ready.
     #[total]
     pub fn due(&self) -> u64

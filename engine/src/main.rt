@@ -6,8 +6,13 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+mod lead;
+mod log;
+mod usual;
+
 use cards::{Rails, What};
 use crew::follower::Follower;
+use crate::log::{copy, digit, say};
 use links::clock::{self, SECOND};
 use links::meet::Started;
 use links::star::Links;
@@ -17,7 +22,6 @@ use ranks::ring::{self, Apart};
 use ranks::start;
 use settings::{Settings, Why};
 use std::env;
-use std::io;
 use std::vec::Vec;
 
 const PIPES: Pipes = Pipes { orders: 3, answers: 4 };
@@ -54,8 +58,7 @@ fn main() -> u8
         return 1;
     };
     if links.rank() == 0 {
-        say(&[b"the program for rank 0 isn't written yet"]);
-        return 1;
+        return lead::lead(&settings, links);
     }
     follow_all(&settings, links)
 }
@@ -126,30 +129,6 @@ fn tell(apart: &Apart)
             }
         }
     }
-}
-
-fn digit(rank: usize) -> Vec<u8> {
-    let mut text = Vec::new();
-    text.push(48 + (rank % 10) as u8);
-    text
-}
-
-/// One line for whoever reads the log. Nothing happens if nobody can.
-fn say(parts: &[&[u8]])
-    always io { ⊤ }
-{
-    let mut line = copy(b"engine: ");
-    for &part in parts {
-        line.extend_from_copies(part);
-    }
-    line.push(10);
-    let _ = io::write_all(2, line.as_slice());
-}
-
-fn copy(text: &[u8]) -> Vec<u8> {
-    let mut all = Vec::new();
-    all.extend_from_copies(text);
-    all
 }
 
 fn after(time: u64) -> u64

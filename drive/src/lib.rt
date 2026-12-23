@@ -97,6 +97,14 @@ impl Drive {
         Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing }
     }
 
+    /// How many pages there are, with memory or without.
+    #[total]
+    pub fn pages(&self) -> u32
+        ensures { result ≡ self.now.books.pages }
+    {
+        self.books.pages
+    }
+
     /// A new request, and its number. Nothing if it could never run.
     #[total]
     pub fn enter(&mut self, request: Request) -> Option<u64> {
