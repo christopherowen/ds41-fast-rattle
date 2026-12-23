@@ -341,7 +341,7 @@ mod _ (V : ℕ → Lang → Lang) (value : (which : ℕ) → Through (V which)) 
 word-of : (may : Bool) (word : List ℕ) → Through (Word may word)
 word-of may word K text (is, it) = let (rest, k, f) = begins word K text it in (rest, k, λ L l. (is, f L l))
 
-plain : (node : Node) → Through (Plain node)
+pub plain : (node : Node) → Through (Plain node)
 plain node K text (inl it) = let (rest, k, f) = word-of node.yes [ 116, 114, 117, 101 ] K text it in (rest, k, λ L l. inl (f L l))
 plain node K text (inr (inl it)) =
     let (rest, k, f) = word-of node.no [ 102, 97, 108, 115, 101 ] K text it in (rest, k, λ L l. inr (inl (f L l)))

@@ -3,9 +3,10 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod compile;
 pub mod json;
 pub mod number;
 pub mod read;
-pub mod table;
+mod table;
 pub mod tree;
 pub mod words;

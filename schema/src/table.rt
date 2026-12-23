@@ -47,7 +47,7 @@ fn node_of(plain: Plain, object: Option<Object>, list: Option<List>) -> Node
 
 /// Any value.
 #[total]
-fn any_node() -> Node
+pub(crate) fn any_node() -> Node
     ensures { result ≡ any_node }
 {
     let plain = Plain {
@@ -62,7 +62,7 @@ fn any_node() -> Node
 }
 
 #[total]
-fn from_of(nodes: &[Node], which: usize) -> usize
+pub(crate) fn from_of(nodes: &[Node], which: usize) -> usize
     ensures { result ≡ from_of nodes.now which }
 {
     match nodes.get(which) {
@@ -91,7 +91,7 @@ fn names_from(nodes: &[Node], names: &[Name]) -> usize
 
 /// Adds the nodes of a schema, and gives the number of its own. There is none if there are too many.
 #[total]
-fn add(nodes: &mut Vec<Node>, schema: Schema) -> Option<usize>
+pub(crate) fn add(nodes: &mut Vec<Node>, schema: Schema) -> Option<usize>
     requires { GoodTable nodes.old × (length nodes.old ≤ 1024) × Proper schema }
     ensures few {
         elim result [ None ↦ 1024 < length nodes.old + count_schemas schema | Some _ ↦ length nodes.old + count_schemas schema ≤ 1024 ]

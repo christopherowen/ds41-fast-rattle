@@ -2,3 +2,7 @@
 pub mod Numbers
 pub mod Namings
 pub mod Tables
+pub mod Alike
+pub mod Meanings
+pub mod Propers
+pub mod Compiled
