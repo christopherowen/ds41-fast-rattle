@@ -26,6 +26,10 @@ same.covers('prefill_.*|resume', f'^(?!{BESIDE})')
 # What images put into their rows isn't there yet.
 same.covers('image', rf'^(?!{BESIDE}|.*\bd_(embeds|vis_(chunk_rows|embed_idx))\b)')
 
+same.line(r'^((allocate device|fill) d_topk_phys( 0)?) 786432\b', r'\1 393216', "a decode pass has 192 rows at most")
+same.line(r'^((allocate device|fill) d_mhc_shard_grp_ctr( 0)?) 128\b', r'\1 36',
+          "ds41-fast has room for more than the nine counters")
+
 # Decode passes are whole too, until the drafter gets what it starts from.
 same.covers('(decode|verify)_.*|fork.*', r'^(?!yield |.*(dspark|\bmtp\.))', until='^record ev_fwd_out')
 
@@ -289,7 +293,6 @@ def number_of(number):
     """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there."""
     number = int(number)
     return '~' if number == 16 else number + 2 * (number > 16)
-same.number_of = number_of
 
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):
