@@ -330,7 +330,9 @@ fn are_enough(engine: &Engine, parts: &[Part], given: &[Vec<u32>]) -> bool {
 }
 
 #[total]
-fn end_of(reason: Option<Reason>) -> Option<End> {
+fn end_of(reason: Option<Reason>) -> Option<End>
+    ensures none { result ≡ None → reason ≡ None }
+{
     match reason {
         None => None,
         Some(Reason::End) => Some(End::Stop),
