@@ -760,7 +760,7 @@ macro_rules! route {
         }
     };
 }
-route!(route_row, 1, true, [0]);
+route!(route_one_row, 1, true, [0]);
 route!(route_4_rows, 4, false, [0 1 2 3]);
 route!(route_6_rows, 6, true, [0 1 2 3 4 5]);
 route!(route_8_rows, 8, true, [0 1 2 3 4 5 6 7]);
