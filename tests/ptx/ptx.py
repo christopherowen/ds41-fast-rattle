@@ -30,8 +30,8 @@ def text(it):
 
 
 class Slice:
-    """An array as Rust has it: where it is, and how many elements."""
-    def __init__(self, name, length=None): self.name, self.length = name, length
+    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes."""
+    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset = name, length, offset
 
 
 class At:
@@ -74,7 +74,7 @@ class Module:
         for arg in args:
             p = next_param()
             if isinstance(arg, Slice):
-                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data), p); size = b.nbytes // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
+                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif arg is None: put(bytes(p[2]), p)
@@ -107,6 +107,23 @@ def fresh(array):
     raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
 
 
+def linked(mine, links):
+    """Puts addresses into buffers. `links` has for some buffers {offset: (another buffer, an offset in it)}."""
+    for name, it in links.items():
+        for at, (to, offset) in it.items(): mine[name][at:at + 8] = np.frombuffer(struct.pack('<Q', mine[to].ctypes.data + offset), np.uint8)
+    return mine
+
+
+def unlinked(mine, links):
+    """The buffers to compare. Two runs have theirs at other places, so an address in one that has links becomes the number of its buffer and an offset."""
+    out = dict(mine)
+    for name in links:
+        out[name] = it = mine[name].copy(); words = it[:it.nbytes // 8 * 8].view(np.uint64); was = words.copy()
+        for k, b in enumerate(mine.values()):
+            inside = (was >= b.ctypes.data) & (was < b.ctypes.data + b.nbytes); words[inside] = was[inside] - np.uint64(b.ctypes.data) + np.uint64((0xADD0 + k) << 48)
+    return out
+
+
 def differ(a, b, like):
     """The first place where two buffers differ, in elements of `like`."""
     at = np.flatnonzero(a != b); size = like.dtype.itemsize; k = int(at[0]) // size
@@ -115,26 +132,27 @@ def differ(a, b, like):
 
 
 class Pair:
-    """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, and buffers that may differ."""
+    """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
     def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed = cuda, rust, 0, 0
 
     def once(self, make, seed, flip=None, reverse=False, races=False, **sizes):
         rust_ran = 0
-        buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else ()
+        buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else (); links = rest[1] if len(rest) > 1 else {}
         cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []
         for module, calls in ((self.cuda, cpp), (self.rust, port)):
             if flip and module is self.cuda and self.kept is not None: sides.append(self.kept); continue
-            mine = {n: fresh(b) for n, b in buffers.items()}
+            mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
             for it in calls:
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
-            sides.append(mine)
+            sides.append(unlinked(mine, links))
         self.kept = sides[0]; self.port = port; self.cpp = cpp
         if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
         for n, b in buffers.items():
             if n not in loose and not np.array_equal(sides[0][n], sides[1][n]): return f'{n}: {differ(sides[0][n], sides[1][n], np.ascontiguousarray(b))}'
-        self.changed = [n for n, b in buffers.items() if not np.array_equal(sides[0][n], fresh(b))]
+        first = unlinked(linked({n: fresh(b) for n, b in buffers.items()}, links), links)
+        self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
         return None
 
     def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None):
