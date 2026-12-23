@@ -237,6 +237,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds41-attention"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
 name = "ds41-common"
 version = "0.1.0"
 dependencies = [
@@ -256,6 +266,16 @@ dependencies = [
 
 [[package]]
 name = "ds41-draft-body"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
+name = "ds41-draft-head"
 version = "0.1.0"
 dependencies = [
  "cuda-core",
@@ -291,12 +311,15 @@ dependencies = [
  "cuda-core",
  "cuda-device",
  "cuda-host",
+ "ds41-attention",
  "ds41-common",
  "ds41-core",
  "ds41-draft-body",
+ "ds41-draft-head",
  "ds41-head",
  "ds41-moe",
  "ds41-pending",
+ "ds41-prefill",
  "ds41-ring",
  "ds41-streams",
  "libc",
@@ -304,6 +327,16 @@ dependencies = [
 
 [[package]]
 name = "ds41-pending"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
+name = "ds41-prefill"
 version = "0.1.0"
 dependencies = [
  "cuda-core",
