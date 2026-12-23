@@ -319,7 +319,8 @@ struct Run {
                 if (ranks[who].replied) { said = ask({6, who, 1, 1}); break; }            // Nobody asked it.
                 [[fallthrough]];
             case 3: named = 0; said = ask({5, 5, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 'x', 0, 0, 0}); // Its own mover failed.
-                    if (!ranks[0].left.empty() && said == Words{11}) said = ask({10}), said = {34, 0};
+                    // In the middle of another answer, these bytes are nonsense, or a longer answer that never ends.
+                    if (!ranks[0].left.empty() && (said == Words{11} || said == Words{10})) said = ask({10}), said = {34, 0};
                     break;
             case 4: {                                                                     // The time is over.
                 Words missing;
