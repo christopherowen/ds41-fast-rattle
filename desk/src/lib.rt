@@ -14,17 +14,23 @@
 #![total(derives)]
 
 pub mod plan;
+pub mod tally;
 
-ghost { from Prim.Native.Nat use ◌^◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌^◌, ◌≤◌ };
 ghost { from Rattle.ask.specs use IsFine };
 ghost { from Rattle.desk.specs.Apart use IsNew };
-ghost { from Rattle.desk.specs use IsSound, IsWanted, all_seated, become, share_all, tick_all, view_desk, view_places };
+ghost {
+    from Rattle.desk.specs use
+        IsKnown, IsSound, IsWanted, all_seated, become, share_all, share_tally, tick_all, tick_tally, view_desk,
+        view_places
+};
 ghost { from Rattle.http.specs use endless };
 ghost { from Rattle.intake.types use Task as TaskOf };
 ghost { from Rattle.seat.specs use moment, view, view_after };
 
 use ask::salts::Salts;
 use drive::request::{End, News, Request};
+use gauges::{Front, Outcome};
 use intake::{read, Draft, Task};
 use job::fault::Fault;
 use pace::rule::Rule;
@@ -33,6 +39,7 @@ use pace::{News as Paced, Pace};
 use plan::{no_room, plan, Facts, Plan};
 use seat::{sooner, After, Done, Event, Limits, Seat, Work};
 use std::vec::Vec;
+use tally::Tally;
 use tokens::vocabulary::Vocabulary;
 
 /// What the server takes.
@@ -107,6 +114,8 @@ pub struct Desk {
     places: Vec<Place>,
     pace: Pace,
     salts: Salts,
+    /// What `/metrics` says of the requests.
+    tally: Tally,
     /// Whether the engine works.
     ready: bool,
     /// Whether clients may still come.
@@ -115,6 +124,7 @@ pub struct Desk {
     ghost fine: { IsFine salts },
     ghost small: { hall.limits.request ≤ endless },
     ghost sound: { IsSound next places },
+    ghost known: { IsKnown tally.runs (view_places places) },
 }
 
 /// Where a connection is.
@@ -260,6 +270,58 @@ fn paced(news: &[News]) -> Vec<Paced>
     out
 }
 
+/// Whether there are tokens for a request.
+#[total]
+fn has_any(id: Option<u64>, sent: &[Sent]) -> bool
+    ensures { result ≡ specs.has_any id sent.now }
+{
+    let Some(id) = id else {
+        return false;
+    };
+    for one in sent {
+        if one.id == id {
+            return true;
+        }
+    }
+    false
+}
+
+/// How a request ends if its connection doesn't wait for it after the news. `behind`: the client takes too little.
+#[total]
+fn outcome_in(id: Option<u64>, news: &[News], behind: bool) -> Outcome
+    ensures { result ≡ specs.outcome_in id news.now behind }
+{
+    let done = match id {
+        Some(id) => done_of(id, news),
+        None => None,
+    };
+    match done {
+        None => if behind { Outcome::Cancelled } else { Outcome::Whole },
+        Some(Done::Fails(Fault::Cancelled)) => Outcome::Cancelled,
+        Some(Done::Fails(_)) => Outcome::Failed,
+        Some(_) => Outcome::Whole,
+    }
+}
+
+/// Whether the engine is asked for something.
+#[total]
+fn is_ask(event: &Event<'_>) -> bool
+    ensures { (now : ℕ) → result ≡ specs.is_ask (moment event.now now) }
+{
+    matches!(event, Event::Ask(_))
+}
+
+/// Whether a connection still waits for the engine.
+#[total]
+fn works_after(after: &After) -> bool
+    ensures { result ≡ specs.works_after (view_after after.now).0 }
+{
+    match &after.seat {
+        Some(seat) => seat.works(),
+        None => false,
+    }
+}
+
 /// What has become of a connection: it goes on or is over.
 #[total]
 fn settle(number: u64, after: After, places: &mut Vec<Place>, acts: &mut Vec<Act>)
@@ -313,6 +375,7 @@ impl Desk {
             places: Vec::new(),
             pace: Pace::new(rule),
             salts: Salts::new(),
+            tally: Tally::new(),
             ready: true,
             lets_in: true,
             acts: Vec::new(),
@@ -336,6 +399,14 @@ impl Desk {
         self.ready = ready;
     }
 
+    /// What the server has counted, for `gauges::page`.
+    #[total]
+    pub fn front(&self) -> &Front
+        ensures { result.now ≡ (view_desk self.now).tally.front }
+    {
+        self.tally.front()
+    }
+
     /// Nobody is connected.
     #[total]
     pub fn is_empty(&self) -> bool
@@ -348,7 +419,7 @@ impl Desk {
     #[total]
     fn tell(&mut self, number: u64, event: Event<'_>, now: u64)
         requires new { IsNew (moment event now) (view_places self.old.places) }
-        ensures { view_desk self.new ≡ specs.tell number (moment event now) (view_desk self.old) }
+        ensures { view_desk self.new ≡ specs.tell number (moment event now) now (view_desk self.old) }
     {
         let Some(at) = place_of(self.places.as_slice(), number) else {
             return;
@@ -356,7 +427,10 @@ impl Desk {
         let Some(seat) = self.places[at].seat.take() else {
             return;
         };
-        let After { seat, cancel } = seat.step(&self.vocabulary, event, now, &self.hall.limits);
+        let asks = is_ask(&event);
+        let after = seat.step(&self.vocabulary, event, now, &self.hall.limits);
+        self.tally.goes(number, asks, false, works_after(&after), Outcome::Failed, now);
+        let After { seat, cancel } = after;
         match seat {
             Some(seat) => self.places[at].seat = Some(seat),
             None => {
@@ -395,7 +469,7 @@ impl Desk {
     /// These bytes came from a client.
     #[total]
     pub fn came(&mut self, number: u64, bytes: &[u8], now: u64)
-        ensures { view_desk self.new ≡ specs.tell number (specs.Came bytes.now now) (view_desk self.old) }
+        ensures { view_desk self.new ≡ specs.tell number (specs.Came bytes.now now) now (view_desk self.old) }
     {
         self.tell(number, Event::Came(bytes), now);
     }
@@ -417,15 +491,15 @@ impl Desk {
     /// The socket took so many of them.
     #[total]
     pub fn took(&mut self, number: u64, count: usize, now: u64)
-        ensures { view_desk self.new ≡ specs.tell number (specs.Took count now) (view_desk self.old) }
+        ensures { view_desk self.new ≡ specs.tell number (specs.Took count now) now (view_desk self.old) }
     {
         self.tell(number, Event::Took(count), now);
     }
 
     /// The client has gone, or its socket is broken. The connection is closed, and its request is cancelled.
     #[total]
-    pub fn closed(&mut self, number: u64)
-        ensures { view_desk self.new ≡ specs.closed number (view_desk self.old) }
+    pub fn closed(&mut self, number: u64, now: u64)
+        ensures { view_desk self.new ≡ specs.closed number now (view_desk self.old) }
     {
         let Some(at) = place_of(self.places.as_slice(), number) else {
             return;
@@ -434,6 +508,7 @@ impl Desk {
         let Some(seat) = seat else {
             return;
         };
+        self.tally.ends(number, Outcome::Cancelled, now);
         self.acts.push(Act::Close(number));
         if let Some(id) = seat.number() {
             self.acts.push(Act::Cancel(id));
@@ -464,8 +539,11 @@ impl Desk {
     #[total]
     fn shares(&mut self, sent: &[Sent], news: &[News], now: u64)
         ensures {
-            view_desk self.new ≡ become (view_desk self.old)
-              (share_all self.old.vocabulary self.old.hall.limits now sent.now news.now (view_places self.old.places))
+            let old = self.old in
+            let spots = view_places old.places in
+            let tally = share_tally old.vocabulary old.hall.limits now sent.now news.now spots old.tally in
+            view_desk self.new ≡ become (record (view_desk old) { tally = tally; })
+              (share_all old.vocabulary old.hall.limits now sent.now news.now spots)
         }
     {
         let places = std::mem::replace(&mut self.places, Vec::new());
@@ -474,7 +552,11 @@ impl Desk {
             let Some(seat) = seat else {
                 continue;
             };
+            let id = seat.number();
+            let behind = seat.waiting().len() > self.hall.limits.waits;
             let after = share(&self.vocabulary, &self.hall.limits, seat, sent, news, now);
+            let outcome = outcome_in(id, news, behind);
+            self.tally.goes(number, false, has_any(id, sent), works_after(&after), outcome, now);
             settle(number, after, &mut self.places, &mut self.acts);
         }
     }
@@ -483,8 +565,11 @@ impl Desk {
     #[total]
     fn ticks(&mut self, now: u64)
         ensures {
-            view_desk self.new ≡ become (view_desk self.old)
-              (tick_all self.old.vocabulary self.old.hall.limits now (view_places self.old.places))
+            let old = self.old in
+            let spots = view_places old.places in
+            let tally = tick_tally old.vocabulary old.hall.limits now spots old.tally in
+            view_desk self.new ≡ become (record (view_desk old) { tally = tally; })
+              (tick_all old.vocabulary old.hall.limits now spots)
         }
     {
         let places = std::mem::replace(&mut self.places, Vec::new());
@@ -493,7 +578,9 @@ impl Desk {
             let Some(seat) = seat else {
                 continue;
             };
+            let outcome = if seat.is_stuck(now) { Outcome::Cancelled } else { Outcome::Failed };
             let after = seat.step(&self.vocabulary, Event::Tick, now, &self.hall.limits);
+            self.tally.goes(number, false, false, works_after(&after), outcome, now);
             settle(number, after, &mut self.places, &mut self.acts);
         }
     }
@@ -654,7 +741,7 @@ impl Desk {
     /// The answer to a connection that waits for its pictures or for a page. It is a whole answer with its head.
     #[total]
     pub fn say(&mut self, number: u64, answer: Vec<u8>, now: u64)
-        ensures { view_desk self.new ≡ specs.tell number (specs.Said answer now) (view_desk self.old) }
+        ensures { view_desk self.new ≡ specs.tell number (specs.Said answer now) now (view_desk self.old) }
     {
         self.tell(number, Event::Say(answer), now);
     }
@@ -676,6 +763,7 @@ impl Desk {
         if let Some(id) = id {
             if !is_used(self.places.as_slice(), id) {
                 if self.pace.admit(id, streams, prompt) {
+                    self.tally.admits(prompt);
                     self.tell(number, Event::Enter(id), now);
                     return;
                 }

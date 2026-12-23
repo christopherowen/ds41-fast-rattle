@@ -2,9 +2,11 @@
 
 pub mod Plan
 pub mod State
+pub mod Tally
 pub mod Step
 pub mod Apart
 pub mod Views
 pub from Plan use *
 pub from State use *
 pub from Step use *
+pub from Tally use *

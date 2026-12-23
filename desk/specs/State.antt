@@ -2,7 +2,8 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
 from Rattle.ask.specs use Kept, kept_of
-from Rattle.desk.types use Act, Desk, Hall, Place
+from Rattle.desk.specs.Tally use nobody
+from Rattle.desk.types use Act, Desk, Hall, Place, tally-Tally as Tally
 from Rattle.pace.types use Pace, rule-Rule as Rule
 from Rattle.seat.specs use Place as Seated, number_in, view
 from Rattle.seat.types use Seat
@@ -33,6 +34,7 @@ pub record State : Type 0 where
   pub spots : List Spot
   pub pace : Pace
   pub salts : Kept
+  pub tally : Tally
   pub ready : Bool
   pub lets_in : Bool
   pub acts : List Act
@@ -45,6 +47,7 @@ view_desk desk = record {
   spots = view_places desk.places;
   pace = desk.pace;
   salts = kept_of desk.salts;
+  tally = desk.tally;
   ready = desk.ready;
   lets_in = desk.lets_in;
   acts = desk.acts;
@@ -58,6 +61,7 @@ start hall vocabulary rule = record {
   spots = [];
   pace = record { rule = rule; streams = []; };
   salts = ([], 1);
+  tally = nobody;
   ready = true;
   lets_in = true;
   acts = [];

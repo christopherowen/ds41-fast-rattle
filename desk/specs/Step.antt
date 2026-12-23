@@ -3,8 +3,12 @@
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌/◌
 from Rattle.desk.specs.Plan use no_room, planned
 from Rattle.desk.specs.State use Spot, State, spot_in, view_places, waits_for
-from Rattle.desk.types use Act, Asked, Hall, Place, plan-Facts as Facts, plan-Plan as Plan
+from Rattle.desk.specs.Tally use admits, ends, goes, is_known
+from Rattle.desk.types use
+    Act, Asked, Hall, Place, plan-Facts as Facts, plan-Plan as Plan, tally-Run as Run,
+    tally-Tally as Tally
 from Rattle.drive.types use request-End as End, request-News as News
+from Rattle.gauges.types use Outcome
 from Rattle.intake.specs use IsTask, settled as settled_draft
 from Rattle.intake.types use Draft, Task
 from Rattle.job.specs use streams
@@ -13,7 +17,7 @@ from Rattle.pace.specs use admitted, after_all, earliest, given, left as left_in
 from Rattle.pace.types use News as Paced, Pace, stream-Sent as Sent
 from Rattle.seat.specs use
     Ask, Enter, Look, Moment, News as Heard, Place as Seated, Say, Tick, asks, drafted, due as due_of, fresh, full,
-    is_reading, is_whole, looks, number_in, on, requested, sooner, step
+    is_reading, is_stuck, is_whole, looks, number_in, on, requested, sooner, step, works
 from Rattle.seat.specs.Play use Came as came, Took as took
 from Rattle.seat.types use Answer, Done, Fails, Fresh, Length, Limits, Probe, Seat, Stop, Work
 from Rattle.tokens.specs.Words use Vocabulary
@@ -71,13 +75,35 @@ told vocabulary limits number event (spot ∷ rest) =
 abbrev pub become : State → List Spot × List Act → State
 become state after = record state { spots = after.0; acts = state.acts ++ after.1; }
 
-abbrev pub tell : (number : ℕ) → Moment → State → State
-tell number event state =
-    become state (told state.vocabulary state.hall.limits number event state.spots)
-
 abbrev pub find : (number : ℕ) → List Spot → Option Seated
 find _ [] = None
 find number (spot ∷ rest) = cond (eqb spot.number number) (Some spot.place) (find number rest)
+
+abbrev pub works_after : Option Seated → Bool
+works_after None = false
+works_after (Some place) = works place.stage
+
+-- A request is known exactly as long as its connection waits for the engine. So each one ends once in the count.
+abbrev pub IsKnown : List Run → List Spot → Type 0
+IsKnown runs spots = (number : ℕ) → is_known number runs ≡ works_after (find number spots)
+
+abbrev pub is_ask : Moment → Bool
+is_ask (Ask _) = true
+is_ask _ = false
+
+-- If the engine doesn't take a request, that counts as a failure.
+abbrev pub told_tally : Vocabulary → Limits → (number : ℕ) → Moment → (now : ℕ) → List Spot → Tally → Tally
+told_tally vocabulary limits number event now spots tally = elim (find number spots) [
+  | None ↦ tally
+  | Some place ↦
+      goes number (is_ask event) false (works_after (step vocabulary limits place event).0) Outcome.Failed now tally
+]
+
+abbrev pub tell : (number : ℕ) → Moment → (now : ℕ) → State → State
+tell number event now state =
+    let tally = told_tally state.vocabulary state.hall.limits number event now state.spots state.tally in
+    become (record state { tally = tally; })
+      (told state.vocabulary state.hall.limits number event state.spots)
 
 abbrev pub waiting : (number : ℕ) → List Spot → List ℕ
 waiting number spots = elim (find number spots) [ None ↦ [] | Some place ↦ place.line.left ]
@@ -109,8 +135,16 @@ without number (spot ∷ rest) =
     cond (eqb spot.number number) (rest, Act.Close spot.number ∷ cancel_after (number_in spot.place.stage))
       (spot ∷ all.0, all.1)
 
-abbrev pub closed : (number : ℕ) → State → State
-closed number state = become state (without number state.spots)
+-- A request whose client goes away counts as cancelled.
+abbrev pub gone_tally : (number now : ℕ) → List Spot → Tally → Tally
+gone_tally number now spots tally = elim (find number spots) [
+  | None ↦ tally
+  | Some _ ↦ ends number Outcome.Cancelled now tally
+]
+
+abbrev pub closed : (number now : ℕ) → State → State
+closed number now state =
+    become (record state { tally = gone_tally number now state.spots state.tally; }) (without number state.spots)
 
 abbrev pub read_ones : List Spot → List Spot × List Act
 read_ones [] = ([], [])
@@ -181,13 +215,53 @@ share_all vocabulary limits now sent news (spot ∷ rest) =
     let all = share_all vocabulary limits now sent news rest in
     (one.0 ++ all.0, one.1 ++ all.1)
 
+abbrev pub has_any : Option ℕ → List Sent → Bool
+has_any None _ = false
+has_any (Some _) [] = false
+has_any (Some id) (one ∷ rest) = eqb one.id id || has_any (Some id) rest
+
+-- How a request ends whose connection goes on without the engine. The engine says so, or the answer was whole before.
+-- `behind`: the client takes too little, and the connection is closed.
+abbrev pub outcome_for : Option Done → (behind : Bool) → Outcome
+outcome_for None behind = cond behind Outcome.Cancelled Outcome.Whole
+outcome_for (Some Stop) _ = Outcome.Whole
+outcome_for (Some Length) _ = Outcome.Whole
+outcome_for (Some (Fails Fault.Cancelled)) _ = Outcome.Cancelled
+outcome_for (Some (Fails _)) _ = Outcome.Failed
+
+abbrev pub outcome_in : Option ℕ → List News → (behind : Bool) → Outcome
+outcome_in None _ behind = outcome_for None behind
+outcome_in (Some id) news behind = outcome_for (done_of id news) behind
+
+-- All connections go on, one after the other. `to` says what becomes of each, `gets` whether it gets tokens, and
+-- `outcome` how its request ends if that is its end.
+abbrev pub each_tally : (to : Seated → Option Seated × Option ℕ) (gets : Seated → Bool) (outcome : Seated → Outcome)
+    → (now : ℕ) → List Spot → Tally → Tally
+each_tally _ _ _ _ [] tally = tally
+each_tally to gets outcome now (spot ∷ rest) tally =
+    each_tally to gets outcome now rest
+      (goes spot.number false (gets spot.place) (works_after (to spot.place).0) (outcome spot.place) now tally)
+
+abbrev pub share_gets : List Sent → Seated → Bool
+share_gets sent place = has_any (number_in place.stage) sent
+
+abbrev pub share_outcome : Limits → List News → Seated → Outcome
+share_outcome limits news place =
+    outcome_in (number_in place.stage) news (ltb limits.waits (length place.line.left))
+
+abbrev pub share_tally : Vocabulary → Limits → (now : ℕ) → List Sent → List News → List Spot → Tally → Tally
+share_tally vocabulary limits now sent news =
+    each_tally (share_one vocabulary limits now sent news) (share_gets sent) (share_outcome limits news) now
+
 -- `pace` says which tokens go out now, and keeps the others.
 abbrev pub hear : List News → (now : ℕ) → State → State
 hear news now state =
     let rule = state.pace.rule in
     let all = after_all now (paced news) state.pace.streams in
-    become (record state { pace = record { rule = rule; streams = left_in rule now all; }; })
-      (share_all state.vocabulary state.hall.limits now (given rule now all) news state.spots)
+    let sent = given rule now all in
+    let tally = share_tally state.vocabulary state.hall.limits now sent news state.spots state.tally in
+    become (record state { pace = record { rule = rule; streams = left_in rule now all; }; tally = tally; })
+      (share_all state.vocabulary state.hall.limits now sent news state.spots)
 
 -- ## Time
 
@@ -198,10 +272,22 @@ tick_all vocabulary limits now (spot ∷ rest) =
     let all = tick_all vocabulary limits now rest in
     (one.0 ++ all.0, one.1 ++ all.1)
 
+-- A request that takes too long counts as a failure, and one whose client takes nothing as cancelled.
+abbrev pub tick_one : Vocabulary → Limits → (now : ℕ) → Seated → Option Seated × Option ℕ
+tick_one vocabulary limits now place = step vocabulary limits place (Tick now)
+
+abbrev pub tick_outcome : (now : ℕ) → Seated → Outcome
+tick_outcome now place = cond (is_stuck now place.line) Outcome.Cancelled Outcome.Failed
+
+abbrev pub tick_tally : Vocabulary → Limits → (now : ℕ) → List Spot → Tally → Tally
+tick_tally vocabulary limits now =
+    each_tally (tick_one vocabulary limits now) (λ _. false) (tick_outcome now) now
+
 abbrev pub tick : (now : ℕ) → State → State
 tick now state =
     let after = hear [] now state in
-    become after (tick_all state.vocabulary state.hall.limits now after.spots)
+    let tally = tick_tally state.vocabulary state.hall.limits now after.spots after.tally in
+    become (record after { tally = tally; }) (tick_all state.vocabulary state.hall.limits now after.spots)
 
 abbrev pub first_due : Option ℕ → List Spot → Option ℕ
 first_due first [] = first
@@ -259,9 +345,10 @@ abbrev pub do_act : Act → State → State
 do_act act state = record state { acts = state.acts ++ (act ∷ []); }
 
 abbrev pub carry_out : (number now : ℕ) → Plan → State → State
-carry_out number now (Plan.Say said) state = tell number (Say said now) state
-carry_out number _ (Plan.Look draft) state = tell number (Look draft) (do_act (Act.Look number) state)
-carry_out number _ (Plan.Ask work request) state = tell number (Ask work) (do_act (Act.Enter number request) state)
+carry_out number now (Plan.Say said) state = tell number (Say said now) now state
+carry_out number now (Plan.Look draft) state = tell number (Look draft) now (do_act (Act.Look number) state)
+carry_out number now (Plan.Ask work request) state =
+    tell number (Ask work) now (do_act (Act.Enter number request) state)
 carry_out number _ Plan.Page state = do_act (Act.Page number) state
 
 abbrev pub begin : (number : ℕ) → Task → (now created seed : ℕ) → State → State
@@ -326,15 +413,16 @@ abbrev pub let_in : (number id now : ℕ) → Asked → State → State
 let_in number id now one state =
     let rule = state.pace.rule in
     let (streams, is_new) = admitted rule state.pace.streams id one.streams one.prompt in
-    cond (waits_for id state.spots) (tell number (Say one.refusal now) state)
-      (tell number (cond is_new (Enter id now) (Say one.refusal now))
-        (record state { pace = record { rule = rule; streams = streams; }; }))
+    let tally = cond is_new (admits one.prompt state.tally) state.tally in
+    cond (waits_for id state.spots) (tell number (Say one.refusal now) now state)
+      (tell number (cond is_new (Enter id now) (Say one.refusal now)) now
+        (record state { pace = record { rule = rule; streams = streams; }; tally = tally; }))
 
 abbrev pub enter : (number : ℕ) (id : Option ℕ) (now : ℕ) → State → State
 enter number id now state = elim (asked_of (asks_in (find number state.spots)) state.ready) [
   | None ↦ record state { acts = state.acts ++ cancel_after id; }
   | Some one ↦ elim id [
-    | None ↦ tell number (Say one.refusal now) state
+    | None ↦ tell number (Say one.refusal now) now state
     | Some id ↦ let_in number id now one state
   ]
 ]
