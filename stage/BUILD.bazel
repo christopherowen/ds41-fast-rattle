@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "stage",
+    deps = [
+        "//orders",
+        "//pool",
+        "//share",
+        "@rattle//library/std",
+    ],
+)

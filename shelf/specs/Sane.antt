@@ -1,0 +1,109 @@
+-- What always holds of a shelf in memory. Start at `Sane`.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.shelf.specs.Calls use
+    blocks_of, is_describing, is_full, is_working_on, mark_at, owner_of, place_at, what_of
+from Rattle.shelf.specs.Steps use after_zeroed
+from Rattle.shelf.types use
+    Behind, Bits, Clean, Clear, Data, Describing, Entry, Held, Idle, Job, Kept, Mark, Owner, Place, Progress, Record,
+    Same, Shelf, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
+from RattleGenerated.Prelude use ⊤
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- A record that an entry can describe.
+pub record Fits (what : Record) : Type 0 where
+  pub named : what.meta.uid ≢ 0
+  pub some_blocks : 0 < length what.blocks
+  pub few_blocks : length what.blocks ≤ 1024
+  pub room : what.meta.bytes ≤ length what.blocks * 1048576
+  pub sums : length what.sums ≤ length what.blocks
+
+-- Each block has one owner, and what an entry says about its blocks is the same as what the blocks say.
+pub record Owned (places : List Place) (owners : List (Option Owner)) : Type 0 where
+  pub owns : (entry index block : ℕ) → get_elem? (blocks_of (place_at entry places)) index ≡ some block
+      → owner_of block owners ≡ some (record { entry = entry; index = index; })
+  pub owned : (block : ℕ) (owner : Owner) → owner_of block owners ≡ some owner
+      → get_elem? (blocks_of (place_at owner.entry places)) owner.index ≡ some block
+
+-- No two records or jobs have the same name or number.
+pub record Named (places : List Place) (seq : ℕ) : Type 0 where
+  pub names : (one other : ℕ) (what that : Record) → what_of (place_at one places) ≡ some what
+      → what_of (place_at other places) ≡ some that → what.meta.uid ≡ that.meta.uid → one ≡ other
+  pub numbers : (one other : ℕ) (what that : Record) → what_of (place_at one places) ≡ some what
+      → what_of (place_at other places) ≡ some that → what.meta.seq ≡ that.meta.seq → one ≡ other
+  pub counted : (entry : ℕ) (what : Record) → what_of (place_at entry places) ≡ some what → what.meta.seq ≤ seq
+  pub fits : (entry : ℕ) (what : Record) → what_of (place_at entry places) ≡ some what → Fits what
+  pub whole : (entry : ℕ) (kept : Kept) → place_at entry places ≡ Stored kept
+      → length kept.what.sums ≡ length kept.what.blocks
+
+-- The entry of a stored record is on the disk.
+abbrev pub Settled : List Place → List Mark → Type 0
+Settled places marks = (entry : ℕ) (kept : Kept) → place_at entry places ≡ Stored kept → mark_at entry marks ≡ Clean
+
+-- The job that is being written.
+pub record Working (places : List Place) (marks : List Mark) (full : List Bool) (bits : Progress) (stage : Stage) :
+    Type 0 where
+  pub job : (entry : ℕ) → is_working_on entry stage ≡ true → (one : Job) × (place_at entry places ≡ Held one)
+  -- Its blocks are marked before anything is written.
+  pub ready : (entry index block : ℕ) → is_working_on entry stage ≡ true
+      → get_elem? (blocks_of (place_at entry places)) index ≡ some block → is_full block full ≡ true
+  pub writing : (entry : ℕ) → stage ≡ Writing entry → (mark_at entry marks ≡ Clean) × (bits ≡ Same)
+  pub describing : (entry : ℕ) → is_describing entry stage ≡ true → (mark_at entry marks ≡ Clean) × (bits ≡ Same)
+  pub written : (entry : ℕ) (what : Record) → is_describing entry stage ≡ true → what_of (place_at entry places)
+      ≡ some what
+      → length what.sums ≡ length what.blocks
+
+-- Nothing of a job is written yet.
+pub record Before (stage : Stage) : Type 0 where
+  pub writing : (entry : ℕ) → stage ≢ Writing entry
+  pub describing : (entry : ℕ) → is_describing entry stage ≡ false
+
+-- The step is the next one of the job.
+pub record Next (seq index block : ℕ) (places : List Place) (stage : Stage) : Type 0 where
+  pub entry : ℕ
+  pub what : Record
+  pub writing : stage ≡ Writing entry
+  pub there : what_of (place_at entry places) ≡ some what
+  pub seq_is : seq ≡ what.meta.seq
+  pub index_is : index ≡ length what.sums
+  pub block_is : get_elem? what.blocks index ≡ some block
+
+-- The step that is being carried out is one that the stage asks for, unless its job was cancelled meanwhile.
+abbrev pub Suits : Option Step → List Place → List Mark → List Bool → Progress → (zeroed : List ℕ) → Stage → Type 0
+Suits none _ _ _ _ _ _ = ⊤
+Suits (some (Clear entry)) _ marks _ _ _ stage = (mark_at entry marks ≡ Stale) × (entry < 512) × Before stage
+Suits (some Bits) _ _ _ bits _ stage = (bits ≡ Behind) × Before stage
+Suits (some Sync) places _ _ _ _ stage =
+    ((entry : ℕ) → stage ≢ Describing entry)
+    × ((entry : ℕ) (what : Record) → stage ≡ Writing entry → what_of (place_at entry places) ≡ some what
+      → length what.sums ≡ length what.blocks)
+Suits (some (Data seq _ index block)) places _ full _ zeroed stage =
+    (is_full block full ≡ true) × (zeroed ≡ []) × ((stage ≡ Idle) ⊎ Next seq index block places stage)
+Suits (some (Entry entry)) _ _ _ _ _ stage = stage ≡ Describing entry
+Suits (some (Zero block)) _ _ full _ zeroed stage =
+    (stage ≡ Idle) × (is_full block full ≡ true) × (after_zeroed zeroed 0 ≤ block)
+Suits (some Usage) _ _ _ _ _ stage = stage ≡ Idle
+
+pub record Sane (shelf : Shelf) : Type 0 where
+  pub entries : length shelf.places ≡ 512
+  pub marked : length shelf.marks ≡ 512
+  pub bitmap : length shelf.full ≡ length shelf.owners
+  pub few : length shelf.owners < 4294967296
+  pub owned : Owned shelf.places shelf.owners
+  pub named : Named shelf.places shelf.seq
+  pub settled : Settled shelf.places shelf.marks
+  pub working : Working shelf.places shelf.marks shelf.full shelf.bits shelf.stage
+  pub zeroed : (index block : ℕ) → get_elem? shelf.zeroed index ≡ some block → is_full block shelf.full ≡ true
+  -- No sum of a job is there before its data is written.
+  pub fresh : (entry : ℕ) (job : Job) → place_at entry shelf.places ≡ Held job → shelf.stage ≢ Writing entry
+      → is_describing entry shelf.stage ≡ false → job.what.sums ≡ []
+  -- They get zeros from the first to the last.
+  pub risen : (index block : ℕ) → get_elem? shelf.zeroed index ≡ some block → block < after_zeroed shelf.zeroed 0
+  -- Zeros are written only while there is no job.
+  pub calm : shelf.stage ≢ Idle → shelf.zeroed ≡ []
+  pub suits : Suits shelf.doing shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage

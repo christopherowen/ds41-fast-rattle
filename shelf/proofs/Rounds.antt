@@ -1,0 +1,76 @@
+-- One round of a loop over the entries keeps the shelf in order.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rounds ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.shelf.crate.proofs.Vacating use sane-timed, sane-vacated, stored-rests, true-or-not
+from Rattle.shelf.specs.Calls use
+    aged_place, is_describing, is_old, listed, may_cancel, place_at, retained_at, retained_place, timed, vacated
+from Rattle.shelf.specs.Load use earlier, ranked_at
+from Rattle.shelf.specs.Sane use Sane
+from Rattle.shelf.types use Empty, Held, Kept, Live, Place, Shelf, Stored
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub sane-aged-place : (now entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
+    → Sane (aged_place now entry (place_at entry shelf.places) shelf)
+sane-aged-place now entry {shelf} here sane = on (place_at entry shelf.places) refl
+  where
+    on : (place : Place) → place_at entry shelf.places ≡ place → Sane (aged_place now entry place shelf)
+    on Empty _ = sane
+    on (Held _) _ = sane
+    on (Stored kept) there = ways (ltb now kept.last) (is_old shelf.ttl now kept.last)
+      where
+        ways : (early old : Bool)
+            → Sane (cond early (timed entry kept.used now shelf) (cond old (vacated entry true shelf) shelf))
+        ways true _ = sane-timed entry kept.used now here sane
+        ways false true = sane-vacated entry true here (inl (stored-rests entry sane there)) sane
+        ways false false = sane
+
+pub sane-retained-at : (list : List Live) (entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
+    → Sane (retained_at list entry (place_at entry shelf.places) shelf)
+sane-retained-at list entry {shelf} here sane = on (place_at entry shelf.places) refl
+  where
+    on : (place : Place) → place_at entry shelf.places ≡ place → Sane (retained_at list entry place shelf)
+    on Empty _ = sane
+    on (Held _) _ = sane
+    on (Stored kept) there = ways (listed kept.what.meta.uid list none)
+      where
+        same : (last : ℕ) → (test : Bool) → Sane (cond test shelf (timed entry kept.used last shelf))
+        same _ true = sane
+        same last false = sane-timed entry kept.used last here sane
+        ways : (found : Option ℕ) → Sane (retained_place found entry kept shelf)
+        ways none = sane-vacated entry true here (inl (stored-rests entry sane there)) sane
+        ways (some last) = same last (eqb last kept.last)
+
+pub sane-cancelled-at : (slot : Option ℕ) (entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
+    → Sane (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places)) (vacated entry false shelf) shelf)
+sane-cancelled-at slot entry {shelf} here sane =
+    on (true-or-not (may_cancel slot entry shelf.stage (place_at entry shelf.places)))
+  where
+    allowed : (place : Place) → may_cancel slot entry shelf.stage place ≡ true → is_describing entry shelf.stage ≡ false
+    allowed Empty never = absurd (grind only never)
+    allowed (Stored _) never = absurd (grind only never)
+    allowed (Held job) is = grind only is
+    on : (may_cancel slot entry shelf.stage (place_at entry shelf.places) ≡ true)
+        ⊎ (may_cancel slot entry shelf.stage (place_at entry shelf.places) ≡ false)
+        → Sane (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places))
+            (vacated entry false shelf) shelf)
+    on (inr isnt) = subst (λ test. Sane (cond test (vacated entry false shelf) shelf)) (sym isnt) sane
+    on (inl is) =
+        subst (λ test. Sane (cond test (vacated entry false shelf) shelf)) (sym is)
+          (sane-vacated entry false here (inl (allowed (place_at entry shelf.places) is)) sane)
+
+pub sane-ranked-at : (entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
+    → Sane (ranked_at entry (place_at entry shelf.places) shelf)
+sane-ranked-at entry {shelf} here sane = on (place_at entry shelf.places)
+  where
+    on : (place : Place) → Sane (ranked_at entry place shelf)
+    on Empty = sane
+    on (Held _) = sane
+    on (Stored kept) = sane-timed entry (earlier kept.last kept.what.meta.seq shelf.places) kept.last here sane

@@ -13,8 +13,8 @@ def library():
                         '-Wall', '-Wno-misleading-indentation', '-Wno-parentheses', source, '-o', f'{made}.{os.getpid()}', '-lpthread'], check=True)
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
-    for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64
+    for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early px_alone px_sums px_traced'.split(): getattr(lib, name).restype = c.c_char_p
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = None; lib.px_trace.restype = None
     return lib
 
 
@@ -30,8 +30,8 @@ def text(it):
 
 
 class Slice:
-    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes."""
-    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset = name, length, offset
+    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes. The parameter of a `DisjointSlice` doesn't say how large its elements are. Then they are those of the buffer, `size` bytes each."""
+    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset, self.size = name, length, offset, 1
 
 
 class At:
@@ -69,10 +69,14 @@ class Module:
         n = LIB.px_set(self.handle, variable.encode(), bytes(data), c.c_uint64(len(data)))
         if n < 1: raise Wrong(f'no variable {variable}')
 
+    def align(self, name, variable, n):
+        """Places an array of a kernel in shared memory better than its declaration asks for. Before its first launch."""
+        if LIB.px_align(self.handle, self.kernel(name), variable.encode(), c.c_uint64(n)) != 1: raise Wrong(f'{name} has no variable {variable}')
+
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0):
         """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
         `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer.
-        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may."""
+        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may. With 3 it's as `ways` said."""
         def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
         params = self.params(name); data = bytearray(); k = 0
         def next_param():
@@ -85,7 +89,7 @@ class Module:
         for arg in args:
             p = next_param()
             if isinstance(arg, Slice):
-                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
+                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // (p[4] if p[4] > 1 else arg.size) if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif isinstance(arg, Struct): put(arg.raw(buffers), p)
@@ -111,12 +115,25 @@ class Module:
     def cover(self, name, reset=False): return LIB.px_cover(self.handle, self.kernel(name), int(reset)).decode()
     def line(self, name, at): return LIB.px_line(self.handle, self.kernel(name), at).decode()
     def fusable(self, name): return LIB.px_fusable(self.handle, self.kernel(name))
+    def alone(self, name): return LIB.px_alone(self.handle, self.kernel(name)).decode()
+
+    def sums(self, name):
+        """The sums that ptxas may fuse with a product: (the instruction, its line in `alone`, and for both operands (what, the product, its line)). See `px_sums`."""
+        out = []
+        for line in text(LIB.px_sums(self.handle, self.kernel(name))).splitlines():
+            at, line, *w = line.split(); out.append((int(at), int(line), [(w[k], int(w[k + 1]), int(w[k + 2])) for k in (0, 3)]))
+        return out
+
+    def ways(self, name, how):
+        """Says for `fuse=3` which product each sum is fused with: {instruction: 1 or 2}."""
+        size = len(self.cover(name)); LIB.px_ways(self.handle, self.kernel(name), bytes(48 + how.get(k, 0) for k in range(size)))
+    def rounded(self, name, at): return LIB.px_rounded(self.handle, self.kernel(name), at)
     def has_result(self, name, at): return bool(LIB.px_dest(self.handle, self.kernel(name), at))
 
 
 class Call:
-    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time."""
-    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs = name, grid, block, list(args), shared, only, sets, jobs
+    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time. `aligned` names arrays in shared memory that the C++ accesses in larger pieces than it declares them for, and says how large."""
+    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None, aligned=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs, self.aligned = name, grid, block, list(args), shared, only, sets, jobs, aligned or {}
 
 
 def fresh(array):
@@ -185,6 +202,9 @@ class Pair:
             if flip and module is self.cuda and self.kept is not None: sides.append(self.kept[0]); hinted.append(self.kept[1]); continue
             hinted.append(0); mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
             for it in calls:
+                for a in it.args:
+                    if isinstance(a, Slice): a.size = buffers[a.name].itemsize
+                for a, n in it.aligned.items(): module.align(it.name, a, n)
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 hinted[-1] += module.hinted; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
@@ -206,8 +226,8 @@ class Pair:
         self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, and `early` why it may do otherwise than the C++ while the kernel before still runs. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None):
+        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, and `pairs` why it doesn't matter what `pairs.py` can't tell. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.notes = set()
         try:
             for sizes in cases:
@@ -232,9 +252,10 @@ class Pair:
         self.ran += 1; print(f'ok   {name}: {len(cases) * seeds} runs, ran {share}, {caught}, {time.time() - start:.1f} s', flush=True); return True
 
     def has(self, name):
-        """Whether a test compared this C++ kernel, with these template arguments."""
+        """Whether a test compared this C++ kernel, with these template arguments. The trace has just the number of an enum's value, and a kernel's full name has its type too."""
         try: return self.cuda.kernel(name) in self.variants
-        except Wrong: return False
+        except Wrong: number = lambda it: re.sub(r'\((?:\w+::)*\w+\)(?=-?\d)', '', it)
+        return any(self.cuda.kernel(it) in self.variants for it in self.cuda.names() if f'::{name}(' in number(it))
 
     def cover(self):
         out = []

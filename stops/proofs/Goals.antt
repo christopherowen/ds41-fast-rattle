@@ -1,0 +1,161 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.stops.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.calls.types use Letter
+from Rattle.stops.crate.proofs.Meaning use
+    ends-held, ends-more, ends-sent, ends-stop, known, length-more, one-ends, one-over, one-tells, one-used, over-takes, soon, step-meets, step-says, takes-more, true_or_not
+from Rattle.stops.specs use after, ends, has_end, is_end, is_full, is_some, joined, meets, says, shortest, starts, step, takes, takes_one, tells
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, get_elem?, length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+drop-found : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one
+    → drop at all ≡ one ∷ drop (suc at) all
+drop-found [] _ never = absurd (grind only never)
+drop-found (_ ∷ _) zero found = grind only found
+drop-found (_ ∷ rest) (suc at) found = drop-found rest at found
+
+empty-or-full : {A : Type 0} (list : List A) → length list ≡ 0 → is_full list ≡ false
+empty-or-full [] _ = refl
+empty-or-full (_ ∷ _) never = absurd (omega only never)
+
+full-or-empty : {A : Type 0} (list : List A) → ¬ (length list ≡ 0) → is_full list ≡ true
+full-or-empty [] never = absurd (never refl)
+full-or-empty (_ ∷ _) _ = refl
+
+one-back : {A : Type 0} (all : List A) (at : ℕ) {one : A} → 0 < at → get_elem? all (at - 1) ≡ Some one
+    → drop (at - 1) all ≡ one ∷ drop at all
+one-back all zero never _ = absurd (omega only never)
+one-back all (suc at) {one = one} _ found =
+    let same : suc at - 1 ≡ at = omega only in
+    subst (λ it. drop it all ≡ one ∷ drop (suc at) all) (sym same)
+      (drop-found all at {one = one} (subst (λ it. get_elem? all it ≡ Some one) same found))
+
+pub shortest-loop-at-preserved : goal.shortest-loop-at-preserved-goal
+shortest-loop-at-preserved it =
+    let stop = it.element-stops.value in
+    let here : drop it.at.result it.args.stops.now ≡ stop ∷ drop it.loop-at.at it.args.stops.now =
+      grind (one-back it.args.stops.now it.loop-at.at {one = stop}) in
+    let none : (is_full stop && starts it.args.text.now stop) ≡ false = elim it.after-if-len-eq0-2.branch [
+      | inl way ↦ grind (empty-or-full stop, way)
+      | inr way ↦ grind way
+    ] in
+    grind (here, none, it.loop-at.invariant)
+
+pub shortest-loop-at-preserved-2 : goal.shortest-loop-at-preserved-2-goal
+shortest-loop-at-preserved-2 it =
+    let stop = it.element-stops.value in
+    let here : drop it.at.result it.args.stops.now ≡ stop ∷ drop it.loop-at.at it.args.stops.now =
+      grind (one-back it.args.stops.now it.loop-at.at {one = stop}) in
+    let yes : (is_full stop && starts it.args.text.now stop) ≡ true = grind (full-or-empty stop) in
+    grind (here, yes, it.loop-at.invariant, it.match-best.branch, it.if-shorter.branch)
+
+pub impl-Filter-push-loop-letter-preserved : goal.impl-Filter-push-loop-letter-preserved-goal
+impl-Filter-push-loop-letter-preserved it =
+    let now = it.loop-letter.self in
+    let letter = it.in-Some.field-0.now in
+    let next = step now letter in
+    let sofar = it.loop-letter.out in
+    let waits = it.ranges-loop-letter.self-invariant.waits in
+    let iterates : it.loop-letter.letter-iterator ≡ letter ∷ it.borrow-next.new = grind in
+    let then : it.borrow-letter-2.new ≡ next.1 = grind in
+    let found : it.borrow-letter.new ≡ sofar ++ next.0 = grind in
+    let (sent_so, last_so, says_so, meets_so) = it.loop-letter.invariant in
+    ( grind (sent_so, iterates, then, found, append_assoc sofar next.0 (after next.1 it.borrow-next.new).0),
+      grind (last_so, iterates, then),
+      (λ rest. says_so rest
+        ∙ ap (λ those. sofar ++ says now (those ++ rest)) iterates
+        ∙ ap (sofar ++◌) (step-says now letter (it.borrow-next.new ++ rest) waits)
+        ∙ sym (append_assoc sofar next.0 (says next.1 (it.borrow-next.new ++ rest)))
+        ∙ rw (then, found) refl),
+      (λ rest. meets_so rest
+        ∙ ap (λ those. meets now (those ++ rest)) iterates
+        ∙ step-meets now letter (it.borrow-next.new ++ rest) waits
+        ∙ rw then refl) )
+
+pub impl-Filter-push-returns-clause-soon : goal.impl-Filter-push-returns-clause-soon-goal
+impl-Filter-push-returns-clause-soon it letter all = soon it.args.self.new letter (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
+
+pub impl-Filter-push-returns-clause-known : goal.impl-Filter-push-returns-clause-known-goal
+impl-Filter-push-returns-clause-known it stop all = known it.args.self.new stop (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
+
+pub impl-Filter-finish-returns-clause-found : goal.impl-Filter-finish-returns-clause-found-goal
+impl-Filter-finish-returns-clause-found it =
+    let old = it.args.self.old in grind (ends-sent old.stops old.held, append-nil old.held)
+
+pub impl-Filter-finish-returns-clause-stop : goal.impl-Filter-finish-returns-clause-stop-goal
+impl-Filter-finish-returns-clause-stop it =
+    let old = it.args.self.old in grind (ends-stop old.stops old.held, append-nil old.held)
+
+pub impl-Filter-finish-returns-clause-over : goal.impl-Filter-finish-returns-clause-over-goal
+impl-Filter-finish-returns-clause-over it = let old = it.args.self.old in grind (ends-held old.stops old.held)
+
+pub impl-Filter-finish-returns-clause-then : goal.impl-Filter-finish-returns-clause-then-goal
+impl-Filter-finish-returns-clause-then it =
+    let old = it.args.self.old in
+    let hit : it.args.self.new.hit ≡ meets old [] = grind (ends-stop old.stops old.held, append-nil old.held) in
+    let held : it.args.self.new.held ≡ [] = grind (ends-held old.stops old.held) in
+    grind (hit, held)
+
+pub impl-Run-step-loop-token-preserved : goal.impl-Run-step-loop-token-preserved-goal
+impl-Run-step-loop-token-preserved it =
+    let run = it.loop-token.self in
+    let token = it.in-Some.field-0.now in
+    let next = takes_one run token in
+    let sofar = it.loop-token.out in
+    let waits = it.ranges-loop-token.self-filter-invariant.waits in
+    let iterates : it.loop-token.token-iterator ≡ token ∷ it.borrow-next.new = grind in
+    let going : run.end ≡ None = grind in
+    let then : it.borrow-token-2.new ≡ next.1 = grind in
+    let found : it.borrow-token.new ≡ sofar ++ next.0 = grind in
+    let (last_so, tells_so, ends_so, end_so, used_so, thought_so) = it.loop-token.invariant in
+    ( grind (last_so, iterates, then, going),
+      (λ rest. tells_so rest
+        ∙ ap (λ those. sofar ++ tells run (those ++ rest)) iterates
+        ∙ ap (sofar ++◌) (one-tells run token (it.borrow-next.new ++ rest) waits going)
+        ∙ sym (append_assoc sofar next.0 (tells next.1 (it.borrow-next.new ++ rest)))
+        ∙ rw (then, found) refl),
+      (λ rest. ends_so rest
+        ∙ ap (λ those. ends run (those ++ rest)) iterates
+        ∙ one-ends run token (it.borrow-next.new ++ rest) waits going
+        ∙ rw then refl),
+      (λ ends_here. let either = end_so ends_here in
+        elim (true_or_not (is_end token)) [
+          | inl last ↦ grind only (then, one-over run token last)
+          | inr more ↦ grind only (either, going, iterates, more)
+        ]),
+      (let more : length it.loop-token.token-iterator ≡ suc (length it.borrow-next.new) = rw iterates refl in
+        let one = (one-used run token).0 in
+        let now : it.borrow-token-2.new.used ≡ next.1.used = ap (λ it. it.used) then in
+        omega only (more, one, now, used_so)),
+      rw then ((one-used run token).1 thought_so) )
+
+pub rehearse-loop-step-preserved : goal.rehearse-loop-step-preserved-goal
+rehearse-loop-step-preserved it =
+    let run = it.loop-step.run in
+    let next = it.borrow-step-2.new in
+    let tokens = it.as_slice.result.now in
+    let more = joined it.borrow-next.new in
+    let iterates : joined it.loop-step.step-iterator ≡ tokens ++ more = grind in
+    let (last_so, tells_so, ends_so, end_so, used_so, thought_so) = it.loop-step.invariant in
+    ( last_so ∙ ap (λ those. (takes run those).1) iterates ∙ takes-more run tokens more ∙ ap (λ those. (takes those more).1) (grind),
+      tells_so ∙ ap (λ those. it.loop-step.found ++ tells run those) iterates ∙ it.step.ensures.same more,
+      ends_so ∙ ap (ends run) iterates ∙ it.step.ensures.stop more,
+      (λ ends_here. let either = rw (iterates, ends-more tokens more) at (end_so ends_here) in
+        elim (true_or_not (is_some run.end)) [
+          | inl over ↦
+              let same : next ≡ run = it.step.ensures.then ∙ ap (λ those. those.1) (over-takes run tokens over) in
+              rw (same, over) refl
+          | inr going ↦ elim (true_or_not (has_end tokens)) [
+              | inl last ↦ rw (it.step.ensures.over last) refl
+              | inr not_yet ↦ let later : has_end more ≡ true = grind only (either, going, not_yet) in grind only later
+            ]
+        ]),
+      (let long = ap length iterates ∙ length-more tokens more in
+        let used = it.step.ensures.used in
+        omega only (long, used, used_so)),
+      it.step.ensures.thought )

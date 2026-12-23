@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cxxabi.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <deque>
@@ -149,7 +150,8 @@ enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS 
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
 struct Ins {
     Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false, open = false;
-    int keep = -1; struct Way { int keep = -1; u8 sign = 0; } ways[2];  // for `fuse_pairs`
+    int keep = -1; struct Way { int keep = -1; u8 sign = 0; bool open = false, exact = false; int from = -1; } ways[2];  // for `fuse_pairs`
+    u8 way = 0; size_t at = 0; std::atomic<u32> rounded{0};  // which product `px_ways` fuses this sum with, its place in the module's text, and how often fusing mattered
     int guard = -1; bool gneg = false; int dw = 4;
     vector<int> d, s;           // slots
     i64 off = 0; int target = -1; vector<int> targets; vector<int> extra;
@@ -158,7 +160,7 @@ struct Ins {
     Ins(const Ins& o) { *this = o; }
     Ins& operator=(const Ins& o) {
         op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
-        guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra;
+        guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra; way = o.way; at = o.at;
         text = o.text; scope = o.scope; label = o.label; return *this;
     }
 };
@@ -174,6 +176,7 @@ struct Param { string name; u64 at, size, align; bool ptr; u64 ptr_align; };
 struct Program {
     string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants;
     std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0; int reqntid[3] = {0, 0, 0};
+    std::map<string, u64> shared_at;
 };
 
 constexpr u64 TAG_SHARED = 1ull << 56, TAG_LOCAL = 2ull << 56, TAG_PARAM = 3ull << 56, TAG_MASK = 0xFFull << 56;
@@ -195,7 +198,8 @@ static vector<string_view> split(string_view s, char c) {
 static bool word(char c) { return isalnum((unsigned char)c) || c == '_' || c == '$' || c == '%'; }
 
 struct Module {
-    string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty;
+    string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty; std::map<std::pair<string, string>, u64> better;
+    std::unordered_map<string, std::pair<size_t, size_t>> spans; size_t head = string::npos;  // where each kernel, function and variable is in the text, and where the first one starts
     std::map<string, std::unique_ptr<Program>> programs; std::mutex lock;
 
     explicit Module(const string& path) {
@@ -214,7 +218,7 @@ struct Module {
                 size_t open = text.find_first_of("{;", p);  // a declaration ends with ;
                 if (!entry) { p = text.find_first_not_of(" \t\n", p); if (text[p] == '(') p = text.find(')', p) + 1; p = text.find_first_not_of(" \t\n", p); }
                 size_t q = p; while (q < n && word(text[q])) ++q;
-                string name = text.substr(p, q - p);
+                string name = text.substr(p, q - p); head = std::min(head, i);
                 if (text[open] == '{') {
                     (entry ? entries : funcs)[name] = p; if (entry) names.push_back(name);
                     int depth = 0; size_t j = open;
@@ -224,16 +228,18 @@ struct Module {
                         if (c == '"') { j = text.find('"', j + 1); continue; }
                         if (c == '{') ++depth; else if (c == '}' && --depth == 0) break;
                     }
-                    i = j + 1;
+                    spans[name] = {i, j + 1}; i = j + 1;
                 } else i = open + 1;
                 continue;
             }
             if (l.find(".shared") != l.npos || l.find(".global") != l.npos || l.find(".const") != l.npos) {
-                size_t end = text.find(';', i); variable(string_view(text).substr(i, end - i), vars); i = end + 1; continue;
+                size_t end = text.find(';', i), eq = std::min(end, text.find('=', i)); variable(string_view(text).substr(i, end - i), vars); head = std::min(head, i);
+                for (size_t p = i; p < eq; ) { size_t q = p; while (q < eq && word(text[q])) ++q; if (q > p) { string name = text.substr(p, q - p); if (vars.count(name)) spans[name] = {i, end + 1}; } p = q + 1; }
+                i = end + 1; continue;
             }
             i = e + 1;
         }
-        for (auto& s : names) { int st; char* d = abi::__cxa_demangle(s.c_str(), nullptr, nullptr, &st); pretty.push_back(st == 0 ? d : s); free(d); }
+        for (auto& s : names) { int st; char* d = abi::__cxa_demangle(s.c_str(), nullptr, nullptr, &st); string it = st == 0 ? d : s; free(d); for (size_t at; (at = it.find("(anonymous namespace)::")) != it.npos;) it.erase(at, 23); pretty.push_back(it); }
     }
     // `.shared .align 4 .b8 name[16]` or several names, and perhaps `= {1, 2}`
     static void variable(string_view l, std::map<string, Var>& to, u64* local = nullptr) {
@@ -283,7 +289,17 @@ struct Module {
     string find(const string& want) const {
         // By name, by `name<args>`, or by the whole mangled name.
         vector<string> hits; string plain, args; size_t lt = want.find('<'); plain = want.substr(0, lt); if (lt != string::npos) args = want.substr(lt);
-        auto squeeze = [](string s) { std::erase_if(s, [](char c) { return c == ' '; }); return s; };
+        // Without spaces, the `u` of a number and the type of an enum's value: `<224u, (Layout)2>` is also `<224, 2>`.
+        auto squeeze = [](const string& s) {
+            string to;
+            for (size_t i = 0; i < s.size(); ++i) {
+                char before = to.empty() ? 0 : to.back(), after = i + 1 < s.size() ? s[i + 1] : 0;
+                if (s[i] == ' ' || s[i] == 'u' && isdigit(before) && (after == ',' || after == '>')) continue;
+                if (s[i] == '(' && (before == ',' || before == '<')) { i = std::min(s.find(')', i), s.size()); continue; }
+                to += s[i];
+            }
+            return to;
+        };
         for (size_t i = 0; i < names.size(); ++i) {
             if (names[i] == want) return want;
             string_view p = pretty[i]; size_t at = 0; bool hit = false;
@@ -299,6 +315,21 @@ struct Module {
         fail((hits.empty() ? "no kernel " : "more than one kernel ") + want + all);
     }
     Program& program(const string& name);
+    // A part of the text with each statement on a line of its own, so that a line says which one it is.
+    string spread(size_t a, size_t z) const {
+        string out; bool comment = false;
+        for (size_t k = a; k < z; ++k) { out += text[k]; if (text[k] == '\n') comment = false; else if (text[k] == '/' && k + 1 < z && text[k + 1] == '/') comment = true; else if (text[k] == ';' && !comment && k + 1 < text.size() && text[k + 1] != '\n') out += '\n'; }
+        return out;
+    }
+    // What a file needs to have this kernel alone: the parts of the text, in their order.
+    vector<std::pair<size_t, size_t>> parts(const string& name) const {
+        std::set<std::pair<size_t, size_t>> all; vector<std::pair<size_t, size_t>> left{spans.at(name)};
+        while (!left.empty()) {
+            auto it = left.back(); left.pop_back(); if (!all.insert(it).second) continue;
+            for (size_t p = it.first; p < it.second; ) { size_t q = p; while (q < it.second && word(text[q])) ++q; if (q - p > 3) if (auto x = spans.find(text.substr(p, q - p)); x != spans.end() && !entries.count(x->first)) left.push_back(x->second); p = q + 1; }
+        }
+        all.erase(spans.at(name)); vector<std::pair<size_t, size_t>> out(all.begin(), all.end()); out.push_back(spans.at(name)); return out;
+    }
 };
 
 struct Compiler {
@@ -327,13 +358,14 @@ struct Compiler {
         auto it = m.vars.find(n); return it == m.vars.end() ? nullptr : &it->second;
     }
     // Where a variable is. Those of the module get their place in shared memory when a kernel first names them.
-    std::map<string, u64> shared_at;
     u64 place(const string& name, const Var& v) {
         if (v.sp == LOCAL) return v.at;
         if (v.sp != SHARED) return u64(reinterpret_cast<uintptr_t>(v.init.data()));
-        auto it = shared_at.find(name); if (it != shared_at.end()) return it->second;
-        if (v.open) return shared_at[name] = ~0ull;  // after all others, see finish
-        u64 at = (p.shared_bytes + v.align - 1) / v.align * v.align; p.shared_bytes = at + v.size; return shared_at[name] = at;
+        auto it = p.shared_at.find(name); if (it != p.shared_at.end()) return it->second;
+        if (v.open) return p.shared_at[name] = ~0ull;  // after all others, see finish
+        u64 align = v.align;
+        for (auto& [of, n] : m.better) if (of.first == p.name && name.ends_with(of.second)) align = std::max(align, n);
+        u64 at = (p.shared_bytes + align - 1) / align * align; p.shared_bytes = at + v.size; return p.shared_at[name] = at;
     }
     vector<int> open_uses;  // constants that wait for the place of dynamic shared memory
     int symbol(string_view s, T* type = nullptr) {
@@ -373,7 +405,8 @@ struct Compiler {
         Slot tmp; if (auto* r = reg(base, tmp)) return r->at;
         return symbol(base);
     }
-    void emit(const Ins& i) { p.code.push_back(i); p.code.back().scope = stack.empty() ? 0 : stack.back(); }
+    size_t now = 0;  // where the statement is
+    void emit(const Ins& i) { p.code.push_back(i); p.code.back().at = now; p.code.back().scope = stack.empty() ? 0 : stack.back(); }
 
     // The parameters in ( ), from i on. Returns their names, sizes and places.
     static vector<Param> signature(string_view s) {
@@ -424,7 +457,10 @@ struct Compiler {
                 size_t e = s.find(';', i); string_view all = string_view(s).substr(j, e - j);
                 if (w == ".reg") registers(all);
                 else if (w == ".local") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars, &p.local_bytes);
-                else if (w == ".shared") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars);
+                else if (w == ".shared") {  // in the order of the declarations: PTX leaves it open, and some kernels need more than the alignment that they ask for
+                    std::map<string, Var> these; Module::variable(string_view(s).substr(i, e - i), these);
+                    for (auto& [n, v] : these) { auto& kept = scopes[stack.back()].vars[n] = v; if (!kept.open) place(n, kept); }
+                }
                 else if (w == ".param") { for (auto& q : signature(string_view(s).substr(i, e - i))) { Var v; v.sp = LOCAL; v.size = q.size; v.align = q.align; p.local_bytes = (p.local_bytes + 15) / 16 * 16; v.at = p.local_bytes; p.local_bytes += q.size; scopes[stack.back()].vars[q.name] = v; } }
                 else if (w == ".pragma" || w == ".noreturn") {}
                 else fail("unknown directive " + string(w));
@@ -438,7 +474,7 @@ struct Compiler {
                 else scopes[stack.back()].labels[label] = int(p.code.size());
                 continue;
             }
-            size_t e = s.find(';', i); string_view st = trim(string_view(s).substr(i, e - i));
+            size_t e = s.find(';', i); string_view st = trim(string_view(s).substr(i, e - i)); now = i;
             try { statement(st); } catch (std::exception& x) { fail(string(x.what()) + " in `" + string(st.substr(0, 200)) + "`"); }
             i = e + 1;
         }
@@ -595,7 +631,7 @@ struct Compiler {
             I.op = O_CPASYNC; i64 a, b; I.extra = {address(o[0], a, SHARED), address(o[1], b, GLOBAL), source(o[2])}; if (o.size() > 3 && isdigit((unsigned char)o[3][0])) I.extra.push_back(source(o[3])); else if (o.size() > 4) I.extra.push_back(source(o[3])); I.targets = {int(a), int(b)}; emit(I); return;
         }
         if (k == "mbarrier") {
-            I.op = O_MBAR; I.sub = has("init") ? 0 : has("arrive") ? (has("expect_tx") ? 2 : 1) : has("expect_tx") ? 3 : has("test_wait") || has("try_wait") ? 4 : 9; if (I.sub == 9) fail("mbarrier");
+            I.op = O_MBAR; I.sub = has("init") ? 0 : has("arrive") ? (has("expect_tx") ? 2 : 1) : has("expect_tx") ? 3 : has("test_wait") || has("try_wait") ? 4 : 9; if (I.sub == 9) fail("mbarrier"); I.bop = has("relaxed");
             size_t q = 0; if (o[0][0] != '[') I.d = {dest(o[q++])}; I.extra = {address(o[q++], I.off, SHARED)}; for (; q < o.size(); ++q) I.s.push_back(source(o[q])); emit(I); return;
         }
         if (k == "nanosleep") { I.op = O_YIELD; emit(I); return; }
@@ -610,18 +646,41 @@ struct Compiler {
 };
 
 // ptxas may fuse a multiply with the sum or difference that uses it if neither names a rounding mode, which changes the last bit.
-// This finds such pairs. The multiply then keeps its factors, and the sum knows where. `Run::fuse` says whether to use them.
+// This finds such pairs, and those that can't be fused because they name one. The multiply then keeps its factors, and the sum
+// knows where. `Run::fuse` says whether to use them.
 static void fuse_pairs(Program& p) {
-    vector<const Ins*> made(p.slots, nullptr); vector<int> times(p.slots, 0);
+    vector<const Ins*> made(p.slots, nullptr); vector<int> times(p.slots, 0); std::unordered_map<int, u64> known(p.constants.begin(), p.constants.end());
     for (auto& i : p.code) for (int d : i.d) if (d >= 0 && d < int(times.size())) { made[d] = &i; ++times[d]; }
-    for (auto& i : p.code) if (i.open && (i.op == O_ADD || i.op == O_SUB)) for (int k = 0; k < 2; ++k) {
+    // How many bits a number of type `t` needs at most. A product is exact, so that fusing it changes nothing, if its factors need
+    // no more together than the type has, or if one is a power of two. This leaves out products that are too small for the type.
+    auto bits = [&](auto& self, int at, T t, int turn) -> int {
+        const int all = t == F32 ? 24 : 53;
+        if (auto k = known.find(at); k != known.end()) { u64 m = k->second << (t == F32 ? 41 : 12); return m ? 65 - std::countr_zero(m) : 1; }
+        if (turn > 8 || at < 0 || at >= int(times.size()) || times[at] != 1) return all;
+        const Ins& i = *made[at];
+        if (i.op == O_CVT) return i.t != t ? all : i.t2 == F32 ? 24 : i.t2 == F16 ? 11 : i.t2 == BF16 ? 8 : is_float(i.t2) ? all : std::min(all, 8 * bytes_of(i.t2));
+        if ((i.op == O_MOV && !i.sub && i.s.size() == 1) || (i.t == t && (i.op == O_NEG || i.op == O_ABS))) return self(self, i.s[0], t, turn + 1);
+        return all;
+    };
+    auto exact = [&](const Ins& mul) {
+        if (mul.t != F32 && mul.t != F64) return false; int a = bits(bits, mul.s[0], mul.t, 0), b = bits(bits, mul.s[1], mul.t, 0);
+        return a == 1 || b == 1 || a + b <= (mul.t == F32 ? 24 : 53);
+    };
+    // Adding a product to zero or to infinity comes to the same too, fused or not.
+    auto neutral = [&](int at, T t) {
+        for (int turn = 0; turn < 8 && at >= 0 && at < int(times.size()) && times[at] == 1 && made[at]->op == O_MOV && !made[at]->sub && made[at]->s.size() == 1; ++turn) at = made[at]->s[0];
+        auto k = known.find(at); if (k == known.end() || (t != F32 && t != F64)) return false;
+        u64 m = k->second << (t == F32 ? 33 : 1); return m == 0 || m == (t == F32 ? 0xFFull << 56 : 0x7FFull << 53);
+    };
+    for (auto& i : p.code) if ((i.t == F32 || i.t == F64 || i.t == F32X2) && i.rnd == RN && !i.sat && (i.op == O_ADD || i.op == O_SUB)) for (int k = 0; k < 2; ++k) {
         int at = i.s[k]; u8 sign = k == 1 && i.op == O_SUB; const Ins* from = nullptr;
         for (int turn = 0; turn < 8 && at >= 0 && at < int(times.size()) && times[at] == 1; ++turn) {
             from = made[at]; if (from->op == O_NEG && from->t == i.t) sign ^= 1; else if (from->op != O_MOV || from->sub || from->s.size() != 1) break;
             at = from->s[0]; from = nullptr;
         }
-        if (!from || from->op != O_MUL || !from->open || from->t != i.t) continue;
-        Ins& mul = const_cast<Ins&>(*from); if (mul.keep < 0) { mul.keep = p.slots; p.slots += 2; } i.ways[k] = {mul.keep, sign};
+        if (!from || from->op != O_MUL || from->rnd != RN || from->sat || from->t != i.t) continue;
+        Ins& mul = const_cast<Ins&>(*from); if (mul.keep < 0) { mul.keep = p.slots; p.slots += 2; }
+        i.ways[k] = {mul.keep, sign, i.open && mul.open, exact(mul) || neutral(i.s[1 - k], i.t), int(&mul - p.code.data())};
     }
 }
 
@@ -637,17 +696,35 @@ struct Group { int pc; u32 mask; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
     vector<Copy> copies; int groups[32] = {}; u32 carry = 0; u32 waited = 0;  // `waited` has the lanes that waited for the kernel before
-    vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0;
+    vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0; u32 phase = 1;  // `phase` is the number of the last barrier it passed
     struct Red { int slot, op; }; vector<std::pair<const Ins*, u32>> reds;
 };
-struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote, read; u32 phase = 1; int index = 0; std::map<u64, vector<Copy>> bulk; bool made = false; u32 cta[3]; };
-struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; };
+// `known` has for each two warps the number of the last barrier of the second of which the first knows, by barriers that they or others passed together.
+// `handed` has the same for a barrier in shared memory: what those know who arrived in this phase, and in the one that ended last.
+// `read` has for each four bytes of shared memory and each warp the number of the last barrier it had passed when it read them.
+struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote; vector<u32> read; u32 phase = 1; vector<u32> known; int index = 0; std::map<u64, vector<Copy>> bulk; std::map<u32, std::array<vector<u32>, 2>> handed; bool made = false; u32 cta[3]; };
+// `swizzle` has the bytes in which a row's parts of 16 bytes change places, or 0.
+struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; u32 swizzle, unused; };
+
+// What the sums of two kernels come to that have the same factors and the same third number. The first runs, with `mode` 1, note
+// those of the sums that ptxas may fuse, where it matters. The next, with 2, note what every sum of a product and a number makes
+// of them, in either kernel.
+struct Trace {
+    struct Seen { const Module* module; const Program* program; int ins; u64 result; };
+    static constexpr size_t MOST = 1 << 22;
+    int mode = 0; std::mutex lock; std::unordered_map<u64, vector<Seen>> sums;
+    static u64 mix(u64 x) { x = (x ^ x >> 31) * 0x9E3779B97F4A7C15ull; x = (x ^ x >> 29) * 0xBF58476D1CE4E5B9ull; return x ^ x >> 32; }
+};
+static Trace g_trace;
 
 struct Run {
     Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1, fuse = 0; bool reverse = false, races = false; u64 seed = 0;
     std::atomic<u64> done_ins{0}; std::mutex lock; string error; std::atomic<bool> stop{false}; std::set<string> notes; std::atomic<int> finished{0};
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
     vector<int> only;  // the blocks to run, or none for all
+    const Module* module = nullptr; Trace* trace = nullptr;
+    void act(Block& b, Warp& w, Ins& i, u32 m);
+    template <class V> void compare_sum(Ins& i, u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, const u64* made, bool ask);
     explicit Run(Program& p) : p(p) {}
     std::atomic<bool> waits{false}, goes{false};  // Some lane waited for the kernel before (`griddepcontrol.wait`), or let the next one start.
     std::atomic<u64> hinted{0};  // A sum over the cache lines that were prefetched, whose order doesn't matter.
@@ -662,21 +739,39 @@ struct Run {
     [[noreturn]] void bad(const Ins& i, const Block& b, const Warp& w, int lane, const string& what) {
         char at[160]; snprintf(at, sizeof at, " [block %u,%u,%u warp %d lane %d]", b.cta[0], b.cta[1], b.cta[2], w.id, lane); fail(what + at + " at `" + i.text.substr(0, 220) + "` (instruction " + std::to_string(&i - p.code.data()) + ")");
     }
-    // Who touched each byte last, as the block, the warp and how many barriers it had passed. Two warps of a block are in
-    // order if a barrier is between them, and two blocks never are. Accesses that are atomic or volatile don't count,
+    // Who touched each byte last, as the block, the warp and the number of the last barrier it had passed. Two warps of a block
+    // are in order if a barrier of both is between them, also one in shared memory, and two blocks never are. Accesses that are atomic or volatile don't count,
     // so a kernel that hands data over with a flag gets a note that someone has to judge.
-    static u64 mark(const Block& b, const Warp& w) { return u64(b.index + 1) << 32 | u64(w.id) << 24 | (b.phase & 0xFFFFFF); }
-    static bool apart(u64 a, u64 b) { return a && a != b && (a >> 32 != b >> 32 || (a >> 24 != b >> 24 && (a & 0xFFFFFF) == (b & 0xFFFFFF))); }
+    static u64 mark(const Block& b, const Warp& w) { return u64(b.index + 1) << 32 | u64(w.id) << 24 | (w.phase & 0xFFFFFF); }
+    // Whether nothing orders what was done at `a` before what the warp does now. Warp 255 stands for several.
+    static bool apart(u64 a, const Block& b, const Warp& w) {
+        if (!a) return false;
+        if (a >> 32 != u64(b.index + 1)) return true;
+        u32 its = a >> 24 & 0xFF, phase = a & 0xFFFFFF; size_t n = b.warps.size(); const u32* known = &b.known[w.id * n];
+        if (its != 0xFF) return its != u32(w.id) && known[its] <= phase;
+        for (size_t v = 0; v < n; ++v) if (v != size_t(w.id) && known[v] <= phase) return true;
+        return false;
+    }
     void touch(const Ins& i, const Block& b, const Warp& w, int lane, u64* wrote, u64* read, u64 at, u64 n, bool write, const string& where) {
         constexpr u64 BLOCKS = ~0ull, WARPS = 0xFFull << 24; u64 me = mark(b, w);  // many blocks, and many warps of one
         for (u64 k = at; k < at + n; ++k) {
-            u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED), seen = __atomic_load_n(&read[k], __ATOMIC_RELAXED); bool after = apart(last, me);
-            if (after || (write && apart(seen, me))) {
+            u64 last = __atomic_load_n(&wrote[k], __ATOMIC_RELAXED), seen = __atomic_load_n(&read[k], __ATOMIC_RELAXED); bool after = apart(last, b, w);
+            if (after || (write && apart(seen, b, w))) {
                 u64 it = after ? last : seen; string who = it == BLOCKS ? "other blocks" : "block " + std::to_string(int(it >> 32) - 1) + ((it & WARPS) == WARPS ? " warps" : " warp " + std::to_string(it >> 24 & 255));
                 note_race(i, "race: block " + std::to_string(b.index) + " warp " + std::to_string(w.id) + " lane " + std::to_string(lane) + (write ? " writes" : " reads") + " what " + who + (after ? " wrote" : " read") + ", at " + where + "+" + std::to_string(k) + " in `" + i.text.substr(0, 120) + "`"); return;
             }
             if (write) __atomic_store_n(&wrote[k], me, __ATOMIC_RELAXED);
-            else if (seen != me && seen != BLOCKS) __atomic_store_n(&read[k], seen && seen >> 32 != me >> 32 ? BLOCKS : apart(seen, me) ? me | WARPS : me, __ATOMIC_RELAXED);
+            else if (seen != me && seen != BLOCKS) __atomic_store_n(&read[k], seen && seen >> 32 != me >> 32 ? BLOCKS : apart(seen, b, w) ? (me & ~0xFFFFFFull) | WARPS | std::max(me & 0xFFFFFF, seen & 0xFFFFFF) : me, __ATOMIC_RELAXED);
+        }
+    }
+    // The same for shared memory, where each warp that read is known.
+    void touch_shared(const Ins& i, Block& b, const Warp& w, int lane, u64 at, u64 n, bool write) {
+        const size_t all = b.warps.size(); const u32* known = &b.known[w.id * all]; u64 me = mark(b, w);
+        auto race = [&](int its, const char* what, u64 k) { string of = " block " + std::to_string(b.index) + " warp "; note_race(i, "race:" + of + std::to_string(w.id) + " lane " + std::to_string(lane) + (write ? " writes" : " reads") + " what" + of + std::to_string(its) + what + ", at shared+" + std::to_string(k) + " in `" + i.text.substr(0, 120) + "`"); };
+        for (u64 k = at; k < at + n; ++k) { if (apart(b.wrote[k], b, w)) return race(b.wrote[k] >> 24 & 255, " wrote", k); if (write) b.wrote[k] = me; }
+        for (u64 k = at / 4; k <= (at + n - 1) / 4; ++k) {
+            u32* its = &b.read[k * all]; if (!write) { its[w.id] = w.phase; continue; }
+            for (size_t v = 0; v < all; ++v) if (v != size_t(w.id) && its[v] && known[v] <= its[v]) return race(int(v), " read", k * 4);
         }
     }
     std::set<const Ins*> raced; int race_count = 0;
@@ -692,7 +787,7 @@ struct Run {
         if (sp == SHARED) a = u32(a); else if (sp == LOCAL) a = u32(a);
         if (sp == GENERIC || sp == GLOBAL) { u64 tag = a & TAG_MASK; if (tag == TAG_SHARED) { sp = SHARED; a &= ~TAG_MASK; } else if (tag == TAG_LOCAL) { sp = LOCAL; a &= ~TAG_MASK; } else if (tag == TAG_PARAM) { a &= ~TAG_MASK; if (a + n > params.size() || write) bad(i, b, w, lane, "outside of the parameters"); return params.data() + a; } }
         u64 al = std::min<u64>(n, 16); if (a % al) bad(i, b, w, lane, "misaligned address " + std::to_string(a));
-        if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch(i, b, w, lane, b.wrote.data(), b.read.data(), a, n, write, "shared"); return b.shared.data() + a; }
+        if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch_shared(i, b, w, lane, a, n, write); return b.shared.data() + a; }
         if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_bytes + a; }
         auto seen = [&](Buffer& q) { early(q, w, lane, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
         int c = i.cache.load(std::memory_order_relaxed);
@@ -703,8 +798,8 @@ struct Run {
     }
     void make(Block& b, int index) {
         b.cta[0] = index % grid[0]; b.cta[1] = index / grid[0] % grid[1]; b.cta[2] = index / grid[0] / grid[1];
-        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign(b.shared.size(), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = u8(x >> 56); }
-        int n = threads_in_block; b.warps.resize((n + 31) / 32);
+        b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / 4 + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = u8(x >> 56); }
+        int n = threads_in_block; b.warps.resize((n + 31) / 32); b.known.assign(b.warps.size() * b.warps.size(), 0);
         for (size_t q = 0; q < b.warps.size(); ++q) {
             Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); w.local.assign(p.local_bytes * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
             for (int l = 0; l < 32; ++l) {
@@ -717,10 +812,13 @@ struct Run {
         }
         b.made = true;
     }
+    // Lanes end. Others that wait at a `sync` instruction don't wait for them, so they look again.
+    static void end(Warp& w, u32 mask) { w.alive &= ~mask; for (auto& g : w.parked) put(w.run, g.pc, g.mask); w.parked.clear(); }
     static void put(vector<Group>& g, int pc, u32 mask) { for (auto& x : g) if (x.pc == pc) { x.mask |= mask; return; } g.push_back({pc, mask}); }
 
     void step(Block& b, Warp& w, Ins& i, u32 m);  // everything that isn't control
     void sync(Block& b, Warp& w, Ins& i, u32 m);
+    void hand(Block& b, Warp& w, u64 at, bool over);
     void arrive(Ins& i, Block& b, Warp& w, int lane, u64 at, int count, i64 bytes);
     void late(Ins& i, Block& b, Warp& w, int lane, u64 bar, u64 to, u64 from, u64 n, bool in = true);
     void land(Ins& i, Block& b, Warp& w, u64 bar);
@@ -729,30 +827,41 @@ struct Run {
     bool warp(Block& b, Warp& w, u64 quantum, u64& used) {
         while (!w.run.empty()) {
             size_t at = 0; for (size_t q = 1; q < w.run.size(); ++q) if (w.run[q].pc < w.run[at].pc) at = q;
-            if (w.turn && w.run.size() > 1) { at = w.turn % w.run.size(); }
+            if (w.turn) at = 0;  // After lanes looked in vain, those go on that have waited for their turn the longest. They may be what the others wait for.
             Group c = w.run[at]; w.run.erase(w.run.begin() + at); int next = INT32_MAX; if (!w.turn) for (auto& x : w.run) next = std::min(next, x.pc);
             for (;;) {
                 if (c.pc >= next) { put(w.run, c.pc, c.mask); break; }
                 if (used >= quantum) { put(w.run, c.pc, c.mask); ++w.turn; return true; }
-                if (size_t(c.pc) >= p.code.size()) { w.alive &= ~c.mask; break; }
+                if (size_t(c.pc) >= p.code.size()) { end(w, c.mask); break; }
                 Ins& i = p.code[c.pc]; u32 m = c.mask; ++used;
                 if (i.guard >= 0) { u32 t = 0; const u64* g = &w.r[size_t(i.guard) * 32]; for (int l = 0; l < 32; ++l) t |= u32((g[l] & 1) ^ i.gneg) << l; m &= t; }
                 if (i.op == O_BRA) { i.hits.store(1, std::memory_order_relaxed); u32 stay = c.mask & ~m; if (!m) { ++c.pc; continue; } if (!stay) { if (i.target < c.pc && w.turn) { put(w.run, i.target, m); w.turn = 0; break; } c.pc = i.target; continue; } put(w.run, c.pc + 1, stay); put(w.run, i.target, m); break; }
                 if (!m) { ++c.pc; continue; }
                 i.hits.store(1, std::memory_order_relaxed);
                 if (i.op == O_BRX) { u32 stay = c.mask & ~m; if (stay) put(w.run, c.pc + 1, stay); for (u32 x = m; x; x &= x - 1) { int l = __builtin_ctz(x); u64 v = u32(w.r[size_t(i.s[0]) * 32 + l]); if (v >= i.targets.size()) bad(i, b, w, l, "no such branch"); put(w.run, i.targets[v], 1u << l); } break; }
-                if (i.op == O_RET) { w.alive &= ~m; if (c.mask & ~m) { c.mask &= ~m; ++c.pc; continue; } progress = true; break; }
+                if (i.op == O_RET) { end(w, m); if (c.mask & ~m) { c.mask &= ~m; ++c.pc; continue; } progress = true; break; }
                 if (i.op == O_TRAP) bad(i, b, w, __builtin_ctz(m), "trap");
                 if (i.op == O_BAR || i.op == O_BARRED) { if (c.mask & ~m) put(w.run, c.pc + 1, c.mask & ~m); put(w.barred, c.pc + 1, m); if (i.op == O_BARRED) w.reds.push_back({&i, m}); break; }
                 if (i.op == O_YIELD) { put(w.run, c.pc + 1, c.mask); used += 200; if (used >= quantum) { ++w.turn; return true; } break; }
                 if (i.sync) {
                     u32 all = m; for (size_t q = 0; q < w.parked.size();) if (w.parked[q].pc == c.pc) { all |= w.parked[q].mask; w.parked.erase(w.parked.begin() + q); } else ++q;
-                    u32 want = ~0u; if (i.op == O_SHFLSYNC) want = u32(w.r[size_t(i.s[3]) * 32 + __builtin_ctz(m)]); else if (i.op == O_WARPBAR) want = u32(w.r[size_t(i.s[0]) * 32 + __builtin_ctz(m)]); else if (i.op == O_VOTE || i.op == O_REDUX || i.op == O_MATCH) want = u32(w.r[size_t(i.s[1]) * 32 + __builtin_ctz(m)]);
-                    if (want & ~w.alive && i.op != O_WARPBAR) note("an ended lane is in the mask of `" + i.text.substr(0, 90) + "`");
-                    if ((want & w.alive) & ~all) { put(w.parked, c.pc, all); if (c.mask & ~m) put(w.run, c.pc + 1, c.mask & ~m); break; }
-                    c.mask |= all; sync(b, w, i, all); if (flip == int(&i - p.code.data())) damage(w, i, all); ++c.pc; continue;
+                    // Lanes go on together with those that have the same member mask, once all of these are there.
+                    const int at = i.op == O_SHFLSYNC ? 3 : i.op == O_WARPBAR ? 0 : i.op == O_VOTE || i.op == O_REDUX || i.op == O_MATCH ? 1 : -1; u32 gone = 0;
+                    auto mask = [&](int l) { return at < 0 ? ~0u : u32(w.r[size_t(i.s[at]) * 32 + l]); };
+                    for (u32 left = all; left;) {
+                        u32 want = mask(__builtin_ctz(left)), same = 0; for (u32 x = left; x; x &= x - 1) if (mask(__builtin_ctz(x)) == want) same |= x & -x;
+                        left &= ~same;
+                        if (want & ~w.alive && i.op != O_WARPBAR) note("an ended lane is in the mask of `" + i.text.substr(0, 90) + "`");
+                        if ((want & w.alive) & ~same) continue;
+                        sync(b, w, i, same); if (flip == int(&i - p.code.data())) damage(w, i, same); gone |= same;
+                    }
+                    if (all & ~gone) put(w.parked, c.pc, all & ~gone);
+                    c.mask = (c.mask & ~m) | gone; if (!c.mask) break;
+                    ++c.pc; continue;
                 }
                 step(b, w, i, m); if (flip == int(&i - p.code.data())) damage(w, i, m); ++c.pc;
+                // A look at a barrier of a copy that isn't ready takes long, so that a warp doesn't look thousands of times in its turn.
+                if (i.op == O_MBAR && i.sub == 4) { u64 ready = 0; for (u32 x = m; x; x &= x - 1) ready |= w.r[size_t(i.d[0]) * 32 + __builtin_ctz(x)]; if (!(ready & 1)) used += 40000; }
             }
         }
         return false;
@@ -763,14 +872,43 @@ struct Run {
         if (!i.d.empty()) for (u32 x = m; x; x &= x - 1) w.r[size_t(i.d[0]) * 32 + __builtin_ctz(x)] ^= by;
     }
 
-    // Lets lanes go that all wait at the barrier.
+    // The warps `who` have passed a barrier together: each now knows what any of them knew, and all that they did before.
+    void together(Block& b, u64 who) {
+        size_t n = b.warps.size(); vector<u32> all(n, 0); ++b.phase; progress = true;
+        for (size_t v = 0; v < n; ++v) { for (size_t u = 0; u < n; ++u) if (who >> u & 1) all[v] = std::max(all[v], b.known[u * n + v]); if (who >> v & 1) all[v] = b.phase; }
+        for (size_t u = 0; u < n; ++u) if (who >> u & 1) { std::copy(all.begin(), all.end(), b.known.begin() + u * n); b.warps[u].phase = b.phase; b.warps[u].turn = 0; }
+    }
+    // Lets lanes go that wait at a barrier for which enough have come: all that haven't ended, or as many threads as it names.
+    // A barrier that names a number counts whole warps, and the others of the block don't matter to it.
     bool release(Block& b) {
-        int alive = 0, bar = 0; for (auto& w : b.warps) { alive += __builtin_popcount(w.alive); for (auto& g : w.barred) bar += __builtin_popcount(g.mask); }
-        if (!bar || bar != alive) return false;
-        u32 all = 1, any = 0, count = 0; bool red = false;
-        for (auto& w : b.warps) for (auto& [i, m] : w.reds) { red = true; const u64* v = &w.r[size_t(i->s[0]) * 32]; for (u32 x = m; x; x &= x - 1) { u32 t = v[__builtin_ctz(x)] & 1; all &= t; any |= t; count += t; } }
-        for (auto& w : b.warps) { if (red) for (auto& [i, m] : w.reds) for (u32 x = m; x; x &= x - 1) w.r[size_t(i->d[0]) * 32 + __builtin_ctz(x)] = i->sub == 0 ? all : i->sub == 1 ? any : count; w.reds.clear(); for (auto& g : w.barred) put(w.run, g.pc, g.mask); w.barred.clear(); w.turn = 0; }
-        progress = true; ++b.phase; return true;
+        int alive = 0, bar = 0, count[16] = {}, want[16] = {}; bool some = false;
+        auto named = [&](const Warp& w, const Group& g) { const Ins& i = p.code[g.pc - 1]; if (i.op != O_BAR || i.s.size() < 2) return -1; int l = __builtin_ctz(g.mask), id = int(w.r[size_t(i.s[0]) * 32 + l] & 15); want[id] = int(u32(w.r[size_t(i.s[1]) * 32 + l])); return id; };
+        for (auto& w : b.warps) {
+            u32 at[16] = {}; alive += __builtin_popcount(w.alive);
+            for (auto& g : w.barred) { int id = named(w, g); if (id < 0) bar += __builtin_popcount(g.mask); else at[id] |= g.mask; }
+            for (int id = 0; id < 16; ++id) if (at[id]) count[id] += at[id] == w.alive ? 32 : __builtin_popcount(at[id]);
+        }
+        for (int id = 0; id < 16; ++id) if (count[id] && count[id] >= want[id]) {
+            if (count[id] > want[id]) fail("barrier " + std::to_string(id) + " waits for " + std::to_string(want[id]) + " threads, and " + std::to_string(count[id]) + " have come");
+            u64 who = 0; some = true;
+            for (auto& w : b.warps) for (size_t q = 0; q < w.barred.size();) if (named(w, w.barred[q]) == id) { put(w.run, w.barred[q].pc, w.barred[q].mask); w.barred.erase(w.barred.begin() + q); who |= 1ull << w.id; } else ++q;
+            together(b, who);
+        }
+        if (!bar || bar != alive) return some;
+        u32 all = 1, any = 0, yes = 0; bool red = false;
+        for (auto& w : b.warps) for (auto& [i, m] : w.reds) { red = true; const u64* v = &w.r[size_t(i->s[0]) * 32]; for (u32 x = m; x; x &= x - 1) { u32 t = v[__builtin_ctz(x)] & 1; all &= t; any |= t; yes += t; } }
+        u64 who = 0;
+        for (auto& w : b.warps) { if (red) for (auto& [i, m] : w.reds) for (u32 x = m; x; x &= x - 1) w.r[size_t(i->d[0]) * 32 + __builtin_ctz(x)] = i->sub == 0 ? all : i->sub == 1 ? any : yes; w.reds.clear(); for (auto& g : w.barred) put(w.run, g.pc, g.mask); w.barred.clear(); if (w.alive) who |= 1ull << w.id; }
+        together(b, who); return true;
+    }
+    // Where the lanes of a block are.
+    string where(const Block& b) const {
+        string at;
+        for (auto& w : b.warps) {
+            char s[80]; auto one = [&](const Group& g, const char* how, int pc) { snprintf(s, sizeof s, "\n  warp %d lanes %08x %s `", w.id, g.mask, how); at += s + p.code[pc].text.substr(0, 120) + "` (instruction " + std::to_string(pc) + ")"; };
+            for (auto& g : w.run) one(g, "before", g.pc); for (auto& g : w.parked) one(g, "at", g.pc); for (auto& g : w.barred) one(g, "at", g.pc - 1); if (at.size() > 2500) break;
+        }
+        return at;
     }
     // Runs a block for a while. True when it has ended.
     bool run_block(Block& b, u64 quantum, u64& used) {
@@ -783,8 +921,7 @@ struct Run {
             if (release(b)) { if (used - start >= quantum) return false; continue; }
             if (!any || !spins) {
                 bool runnable = false; for (auto& w : b.warps) runnable |= !w.run.empty(); if (runnable) continue;
-                string at; for (auto& w : b.warps) { for (auto& g : w.parked) { char s[64]; snprintf(s, sizeof s, "\n  warp %d lanes %08x at `", w.id, g.mask); at += s + p.code[g.pc].text.substr(0, 120) + "`"; } for (auto& g : w.barred) { char s[80]; snprintf(s, sizeof s, "\n  warp %d lanes %08x at the barrier before instruction %d", w.id, g.mask, g.pc); at += s; } if (at.size() > 1500) break; }
-                fail("lanes wait for each other" + at);
+                fail("lanes wait for each other" + where(b));
             }
             if (used - start >= quantum) return false;
         }
@@ -799,8 +936,8 @@ struct Run {
                     else { std::lock_guard<std::mutex> g(lock); if (!later.empty()) { b = std::move(later.front()); later.pop_front(); } }
                     if (!b) { std::this_thread::yield(); continue; }
                     u64 used = 0; bool ended = run_block(*b, limit ? std::min<u64>(3000000, limit) : 3000000, used); u64 sum = done_ins += used;
+                    if (limit && sum > limit) fail("no end after " + std::to_string(sum) + " instructions of a warp" + (ended ? "" : where(*b)));
                     if (ended) --left; else { std::lock_guard<std::mutex> g(lock); later.push_back(std::move(b)); }
-                    if (limit && sum > limit) fail("no end after " + std::to_string(sum) + " instructions of a warp");
                 }
             } catch (std::exception& e) { std::lock_guard<std::mutex> g(lock); if (error.empty()) error = e.what(); stop = true; }
         };
@@ -838,7 +975,35 @@ static u64 as_int(double v, T t, Rnd r) {
 }
 static bool pair(T t) { return t == F16X2 || t == BF16X2; }
 
+// Looks at a sum of the product of `x` and `y` and of `z`. It is the same one if the factors are swapped, or if all signs are.
+template <class V> void Run::compare_sum(Ins& i, u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, const u64* made, bool ask) {
+    auto as = [&](u64 v) { V o; if constexpr (sizeof(V) == 4) { o = f(v); if (i.ftz) o = flush(o); } else o = g(v); return o; }; Rounding r(RN);
+    LANES(V p = as(x[l]), q = as(y[l]), o = as(z[l]); bool neg = (std::signbit(p) != std::signbit(q)) != bool(minus); if (less) o = -o;
+          p = std::fabs(p); q = std::fabs(q); if (p > q) std::swap(p, q); if (neg) o = -o;
+          V one = fma_(p, q, o), two = add_(mul_(p, q), o); if (of(one) == of(two) || !std::isfinite(two)) continue;
+          i.rounded.fetch_add(1, std::memory_order_relaxed); if (trace->mode == 1 && !ask) continue;
+          u64 key = Trace::mix(of(p) + sizeof(V)); key = Trace::mix(key ^ of(q)); key = Trace::mix(key ^ of(o)); u64 got = of(as(made[l]) == 0 ? V(0) : neg ? -as(made[l]) : as(made[l]));
+          if (trace->mode == 1) { std::lock_guard<std::mutex> a(trace->lock); if (trace->sums.size() < Trace::MOST) trace->sums[key]; continue; }
+          auto it = trace->sums.find(key); if (it == trace->sums.end()) continue;
+          std::lock_guard<std::mutex> a(trace->lock); int n = int(&i - this->p.code.data()); bool had = false; for (auto& q : it->second) had |= q.program == &this->p && q.ins == n && q.result == got; if (!had) it->second.push_back({module, &this->p, n, got}));
+}
 void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
+    const bool sum = (i.op == O_ADD || i.op == O_SUB) && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0);
+    if (!trace || (i.t != F32 && i.t != F64) || !(sum || (i.op == O_FMA && i.rnd == RN && !i.sat))) return act(b, w, i, m);
+    vector<u64> in(i.s.size() * 32); for (size_t k = 0; k < i.s.size(); ++k) memcpy(&in[k * 32], S(k), 256);  // the result may take the place of one
+    act(b, w, i, m);
+    u32 others = m; auto look = [&](u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, bool ask) { i.t == F32 ? compare_sum<float>(i, m, x, y, minus, z, less, D(0), ask) : compare_sum<double>(i, m, x, y, minus, z, less, D(0), ask); };
+    if (!sum) return look(m, &in[0], &in[32], 0, &in[64], false, false);
+    auto kept = [&](int k) { return i.ways[k].keep < 0 ? nullptr : &w.r[size_t(i.ways[k].keep) * 32]; };
+    if (const u64 *x = kept(0), *y = kept(1); x && y && fuse == 3 && i.way > 0) {
+        // Where both products have the same factors, one sum looks like the other, but has the other sign. Only the fused one counts.
+        auto size = [&](u64 v) { return v & ~(i.t == F32 ? 1ull << 31 : 1ull << 63); }; u32 same = 0;
+        for (int l = 0; l < 32; ++l) { u64 a = size(x[l]), b = size(x[l + 32]), c = size(y[l]), d = size(y[l + 32]); if ((a == c && b == d) || (a == d && b == c)) same |= 1u << l; }
+        others = m & ~same;
+    }
+    for (int k = 0; k < 2; ++k) if (const u64* x = kept(k)) look(k == i.way - 1 ? m : others, x, x + 32, i.ways[k].sign, &in[(1 - k) * 32], k == 0 && i.op == O_SUB, i.ways[k].open && !i.ways[k].exact);
+}
+void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
     const T t = i.t; const int n = bytes_of(t); const u64 mk = mask_of(n); const bool sg = is_signed(t);
 #define FLOAT2(fn32, fn64) { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (t == F32) { Rounding r(i.rnd); LANES(float x = f(a[l]), y = f(c[l]); if (i.ftz) x = flush(x), y = flush(y); float z = fn32(x, y); if (i.ftz) z = flush(z); if (i.sat) z = fmin_(fmax_(z, 0.0f), 1.0f); d[l] = of(z)); } \
         else if (t == F64) { Rounding r(i.rnd); LANES(d[l] = of(fn64(g(a[l]), g(c[l])))); } \
@@ -846,9 +1011,9 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         else if (pair(t)) LANES(d[l] = shrink(t, fn64(small(t, u32(a[l])), small(t, u32(c[l]))), i.rnd, false) | u64(shrink(t, fn64(small(t, u32(a[l] >> 16)), small(t, u32(c[l] >> 16))), i.rnd, false)) << 16); \
         else LANES(d[l] = shrink(t, fn64(small(t, u32(a[l])), small(t, u32(c[l]))), i.rnd, false)); return; }
     const bool fl = is_float(t) || pair(t) || t == F32X2;
-    if (fuse && i.open && i.op == O_MUL && i.keep >= 0) { const u64 *a = S(0), *c = S(1); u64 *x = &w.r[size_t(i.keep) * 32], *y = x + 32; LANES(x[l] = a[l]; y[l] = c[l]); }
-    if (fuse && i.open && i.op != O_MUL && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0)) {
-        const int k = i.ways[fuse - 1].keep >= 0 ? fuse - 1 : 2 - fuse; const u64 *x = &w.r[size_t(i.ways[k].keep) * 32], *y = x + 32, *z = S(1 - k); u64* d = D(0); Rounding r(RN);
+    if (fuse && i.op == O_MUL && i.keep >= 0) { const u64 *a = S(0), *c = S(1); u64 *x = &w.r[size_t(i.keep) * 32], *y = x + 32; LANES(x[l] = a[l]; y[l] = c[l]); }
+    if (fuse == 3 ? i.way > 0 : fuse && i.op != O_MUL && (i.ways[0].open || i.ways[1].open)) {
+        const int k = fuse == 3 ? i.way - 1 : i.ways[fuse - 1].open ? fuse - 1 : 2 - fuse; const u64 *x = &w.r[size_t(i.ways[k].keep) * 32], *y = x + 32, *z = S(1 - k); u64* d = D(0); Rounding r(RN);
         const u64 bit = t == F32 ? 1ull << 31 : t == F64 ? 1ull << 63 : 1ull << 63 | 1ull << 31, minus = i.ways[k].sign ? bit : 0, less = k == 0 && i.op == O_SUB ? bit : 0;
         if (t == F32) LANES(float q = f(x[l] ^ minus), u = f(y[l]), v = f(z[l] ^ less); if (i.ftz) q = flush(q), u = flush(u), v = flush(v); float o = fma_(q, u, v); d[l] = of(i.ftz ? flush(o) : o));
         else if (t == F64) LANES(d[l] = of(fma_(g(x[l] ^ minus), g(y[l]), g(z[l] ^ less))));
@@ -985,28 +1150,39 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         case O_CPTENSOR: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = &w.r[size_t(i.extra[1]) * 32], *e = &w.r[size_t(i.extra[2]) * 32];
             LANES(Tmap tm; for (u64 q = 0; q < sizeof tm; q += 8) memcpy(reinterpret_cast<u8*>(&tm) + q, mem(i, b, w, l, GENERIC, c[l] + q, 8, false), 8); if (tm.magic != 0x74656e736f72ull) bad(i, b, w, l, "not a tensor map");
                   if (tm.rank != 2) bad(i, b, w, l, "rank"); i64 x0 = i32(S(0)[l]), y0 = i32(S(1)[l]); u64 row = u64(tm.box[0]) * tm.elem; u64 to = a[l] + u64(i.off);
-                  for (u32 y = 0; y < tm.box[1]; ++y) for (u32 x = 0; x < tm.box[0]; ++x) { u64 q = to + y * row + u64(x) * tm.elem; i64 gx = x0 + x, gy = y0 + y; bool in = gx >= 0 && gy >= 0 && gx < tm.dims[0] && gy < tm.dims[1]; late(i, b, w, l, u32(e[l] + u64(i.dw)), q, tm.base + u64(gy) * tm.stride[0] + u64(gx) * tm.elem, tm.elem, in); }); return; }
-        case O_MBAR: { const u64* a = &w.r[size_t(i.extra[0]) * 32];
-            LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); } else if (i.sub == 1) arrive(i, b, w, l, at, 1, 0); else if (i.sub == 2) arrive(i, b, w, l, at, 1, i64(u32(S(0)[l]))); else if (i.sub == 3) arrive(i, b, w, l, at, 0, i64(u32(S(0)[l])));
-                  else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); }); return; }
+                  u64 turn = tm.swizzle > 16 ? tm.swizzle / 16 - 1 : 0; if (to % 128 || turn && (to % (8 * tm.swizzle) || row > tm.swizzle)) bad(i, b, w, l, "a tensor copy to an address or of a width that its map doesn't allow");
+                  for (u32 y = 0; y < tm.box[1]; ++y) for (u64 x = 0, k; x < row; x += k) {
+                      i64 gx = x0 + i64(x / tm.elem), gy = y0 + y; auto inside = [&](i64 at) { return at >= 0 && gy >= 0 && at < tm.dims[0] && gy < tm.dims[1]; };
+                      k = x % 16 == 0 && x + 16 <= row && inside(gx) && inside(gx + 16 / tm.elem - 1) ? 16 : tm.elem; u64 q = y * row + x; q ^= (q >> 7 & turn) << 4;
+                      late(i, b, w, l, u32(e[l] + u64(i.dw)), to + q, tm.base + u64(gy) * tm.stride[0] + u64(gx) * tm.elem, k, inside(gx)); }); return; }
+        case O_MBAR: { const u64* a = &w.r[size_t(i.extra[0]) * 32]; const bool gives = (i.sub == 1 || i.sub == 2) && !i.bop; if (gives) w.phase = ++b.phase;
+            LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); b.handed.erase(u32(at)); } else if (gives) hand(b, w, at, false);
+                  if (i.sub == 0) {} else if (i.sub == 1) arrive(i, b, w, l, at, 1, 0); else if (i.sub == 2) arrive(i, b, w, l, at, 1, i64(u32(S(0)[l]))); else if (i.sub == 3) arrive(i, b, w, l, at, 0, i64(u32(S(0)[l])));
+                  else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); if ((D(0)[l] & 1) && !i.bop) hand(b, w, at, true); }); return; }
         // Prefetched lines of 128 bytes are counted in a buffer `prefetched NAME`, a byte for each, if the test has one.
         case O_DISCARD: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(u64 k = c[l]; for (u64 q = 0; q < k; q += 16) memset(mem(i, b, w, l, GLOBAL, a[l] + u64(i.off) + q, 16, true), 0xDB, 16)); return; }
         default: bad(i, b, w, __builtin_ctz(m), "not modelled");
     }
+}
+// What the warp did before it arrives at a barrier in shared memory is known to those who see the end of the phase.
+void Run::hand(Block& b, Warp& w, u64 at, bool over) {
+    size_t n = b.warps.size(); auto& its = b.handed[u32(at)][over]; its.resize(n); u32* known = &b.known[w.id * n];
+    if (over) { for (size_t v = 0; v < n; ++v) known[v] = std::max(known[v], its[v]); return; }
+    for (size_t v = 0; v < n; ++v) its[v] = std::max(its[v], int(v) == w.id ? w.phase : known[v]);
 }
 // Arrivals and bytes at a barrier in shared memory. Copies end when they are issued, so their bytes only count down.
 // Bits 0 to 11 have how many arrive in a phase, 12 to 23 how many are left, 24 to 62 the bytes, and 63 the phase.
 void Run::arrive(Ins& i, Block& b, Warp& w, int lane, u64 at, int count, i64 bytes) {
     u8* q = mem(i, b, w, lane, SHARED, at, 8, true); u64 v; memcpy(&v, q, 8); u64 want = v & 0xFFF; i64 left = i64(v >> 12 & 0xFFF) - count, tx = i64(v >> 24 & 0x7FFFFFFFFFull) - (1ll << 29) + bytes; u64 phase = v >> 63;
     if (left < 0) bad(i, b, w, lane, "more arrivals than the barrier has");
-    if (left == 0 && tx == 0) { phase ^= 1; left = i64(want); }
+    if (left == 0 && tx == 0) { phase ^= 1; left = i64(want); auto& its = b.handed[u32(at)]; its[1] = std::move(its[0]); its[0].clear(); }
     v = want | u64(left) << 12 | u64(tx + (1ll << 29)) << 24 | phase << 63; memcpy(q, &v, 8);
 }
 
 // A copy that a barrier in shared memory counts. Its bytes are there once somebody looks at the barrier, and spoiled before.
 void Run::late(Ins& i, Block& b, Warp& w, int lane, u64 bar, u64 to, u64 from, u64 n, bool in) {
     to = u32(to); if (to + n > b.shared.size()) bad(i, b, w, lane, "copies past the end of shared memory"); memset(b.shared.data() + to, 0xA5, n);
-    if (races) { std::fill_n(b.wrote.begin() + to, n, 0); std::fill_n(b.read.begin() + to, n, 0); }
+    if (races) { std::fill_n(b.wrote.begin() + to, n, 0); std::fill_n(b.read.begin() + to / 4 * b.warps.size(), (n + 3) / 4 * b.warps.size(), 0); }
     if (in) mem(i, b, w, lane, GLOBAL, from, n > 16 ? 16 : n, false);
     b.bulk[bar].push_back({to, from, u32(n), u32(in ? n : 0), 0, &i, lane});
 }
@@ -1088,10 +1264,18 @@ const char* px_params(void* m, const char* kernel) {
     catch (std::exception& e) { g_error = e.what(); return nullptr; }
 }
 int px_set(void* m, const char* var, const void* data, u64 n) { auto& v = static_cast<Module*>(m)->vars; int hit = 0; for (auto& [k, x] : v) if (k.find(var) != string::npos && x.sp != SHARED) { if (n > x.init.size()) { g_error = "too long"; return -1; } memcpy(x.init.data(), data, n); ++hit; } return hit; }
+// Places a kernel's own variable in shared memory whose name ends in `var` at a multiple of `n`, though it is declared for less.
+int px_align(void* m, const char* kernel, const char* var, u64 n) {
+    auto& M = *static_cast<Module*>(m); M.better[{kernel, var}] = n;
+    try { for (auto& [name, at] : M.program(kernel).shared_at) if (name.ends_with(var)) return at % n == 0; }
+    catch (std::exception& e) { g_error = e.what(); }
+    return 0;
+}
 // The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
 // In the next launch a sum of two products, or of one and something else, is fused with its first (1) or its second (2) if ptxas may do so.
+// With 3, `px_ways` says which.
 static int g_fuse = 0;
 void px_fuse(int which) { g_fuse = which; }
 // Returns 0, or 1 with px_error. `out` gets the count of instructions.
@@ -1099,7 +1283,7 @@ int px_run(void* m, const char* kernel, const int* grid, const int* block, const
     try {
         Module& M = *static_cast<Module*>(m); Program& p = M.program(kernel); Run r(p); memcpy(r.grid, grid, 12); memcpy(r.block, block, 12);
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
-        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
+        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
@@ -1116,6 +1300,44 @@ const char* px_notes() { return g_text.c_str(); }
 const char* px_cover(void* m, const char* kernel, int reset) { auto& p = static_cast<Module*>(m)->program(kernel); g_text.clear(); for (auto& i : p.code) { g_text += i.hits.load() ? '1' : '0'; if (reset) i.hits = 0; } return g_text.c_str(); }
 const char* px_line(void* m, const char* kernel, int at) { auto& p = static_cast<Module*>(m)->program(kernel); g_text = p.code[at].text; return g_text.c_str(); }
 // How many of the sums that ran ptxas may fuse with a product.
-int px_fusable(void* m, const char* kernel) { int n = 0; for (auto& i : static_cast<Module*>(m)->program(kernel).code) n += i.op != O_MUL && i.hits.load() && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0); return n; }
+int px_fusable(void* m, const char* kernel) { int n = 0; for (auto& i : static_cast<Module*>(m)->program(kernel).code) n += i.hits.load() && (i.ways[0].open || i.ways[1].open); return n; }
+// A file with this kernel alone and what it needs. `px_sums` gives lines of it.
+const char* px_alone(void* m, const char* kernel) {
+    auto& M = *static_cast<Module*>(m); g_text.clear(); for (auto w : split(string_view(M.text).substr(0, M.head), '\n')) if (w.starts_with(".version") || w.starts_with(".target") || w.starts_with(".address_size")) g_text += string(w) + "\n";
+    for (auto [a, z] : M.parts(kernel)) g_text += M.spread(a, z) + "\n"; return g_text.c_str();
+}
+// The sums that name no rounding mode and may use a product that names none: the instruction, its line, and for both operands what
+// it is: `-` no such product, `?` one of several values, of which one is such a product, `=` an exact one, `*` another one. Then the product's
+// instruction and line.
+const char* px_sums(void* m, const char* kernel) {
+    try {
+        auto& M = *static_cast<Module*>(m); auto& p = M.program(kernel); std::map<size_t, std::pair<size_t, int>> starts; int line = 3; std::ostringstream o;
+        auto lines = [&](size_t a, size_t z) { string part = M.spread(a, z); return int(std::count(part.begin(), part.end(), '\n')); };
+        for (auto [a, z] : M.parts(kernel)) { starts[a] = {z, line}; line += lines(a, z) + 1; }
+        auto line_of = [&](const Ins& i) { auto it = std::prev(starts.upper_bound(i.at)); return it->second.second + lines(it->first, i.at) + 1; };
+        std::set<int> loose; for (int turn = 0; turn < 4; ++turn) for (auto& i : p.code) if ((i.op == O_MUL && i.open) || (((i.op == O_MOV && !i.sub) || i.op == O_NEG) && i.s.size() == 1 && loose.count(i.s[0]))) loose.insert(i.d[0]);
+        for (auto& i : p.code) if (i.open && (i.op == O_ADD || i.op == O_SUB)) {
+            string out; bool any = false;
+            for (int k = 0; k < 2; ++k) { auto& y = i.ways[k]; bool q = y.keep < 0 && loose.count(i.s[k]); any |= y.open || q; out += y.open ? y.exact ? " =" : " *" : q ? " ?" : " -"; out += " " + std::to_string(y.from) + " " + std::to_string(y.open ? line_of(p.code[y.from]) : 0); }
+            if (any) o << &i - p.code.data() << " " << line_of(i) << out << "\n";
+        }
+        g_text = o.str(); return g_text.c_str();
+    } catch (std::exception& e) { g_error = e.what(); return nullptr; }
+}
+// For runs with `px_fuse(3)`: a character for each instruction, `1` or `2` for a sum that is fused with its first or its second product.
+void px_ways(void* m, const char* kernel, const char* how) { auto& c = static_cast<Module*>(m)->program(kernel).code; for (size_t k = 0; k < c.size() && how[k]; ++k) { c[k].way = u8(how[k] - '0'); c[k].rounded = 0; } }
+int px_rounded(void* m, const char* kernel, int at) { return int(std::min<u32>(static_cast<Module*>(m)->program(kernel).code[at].rounded, INT32_MAX)); }
+// See `Trace`. 0 forgets all.
+void px_trace(int mode) { g_trace.mode = mode; if (!mode) g_trace.sums.clear(); }
+// For each sum of either kernel: how many times the other kernel had the same result, another one, and never this sum at all. Then a sum of the other's that differs.
+const char* px_traced(void* mine) {
+    std::map<std::pair<const Program*, int>, std::array<u64, 5>> all; std::map<std::pair<const Program*, int>, std::pair<const Program*, int>> other;
+    for (auto& [key, seen] : g_trace.sums) for (auto& x : seen) {
+        bool met = false, same = false; const Trace::Seen* at = nullptr; for (auto& y : seen) if (y.module != x.module) { met = true; same |= y.result == x.result; at = &y; }
+        auto who = std::pair(x.program, x.ins); ++all[who][same ? 0 : met ? 1 : 2]; all[who][3] = x.module == mine; if (met && !same) other.emplace(who, std::pair(at->program, at->ins));
+    }
+    std::ostringstream o; for (auto& [who, n] : all) { auto it = other.find(who); o << (n[3] ? 0 : 1) << " " << who.first->name << " " << who.second << " " << n[0] << " " << n[1] << " " << n[2] << " " << (it == other.end() ? "-" : it->second.first->name) << " " << (it == other.end() ? -1 : it->second.second) << "\n"; }
+    g_text = o.str(); return g_text.c_str();
+}
 int px_dest(void* m, const char* kernel, int at) { auto& i = static_cast<Module*>(m)->program(kernel).code[at]; return i.d.empty() ? 0 : i.op == O_CVTA_TO || i.op == O_CVTA_FROM ? 0 : 1; }
 }

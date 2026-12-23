@@ -246,7 +246,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         lists.len() == ranks * drafts, ranks >= 1, ranks <= 4, step < 512,
     ))]
-    pub fn choose(
+    pub fn choose_drafts(
         lists: &[Found], seeds: &[u64], positions: &[u64], temperatures: &[f32], most_likely: &[f32], sure: &[f32],
         mut choices: DisjointSlice<Choice>, mut previous: DisjointSlice<i32>, mailbox: &[Mailbox],
         publication: &[Publication], weights: &[u16], context: &[f32], slope_below: f64, bias_below: f64,
@@ -377,21 +377,23 @@ pub mod kernels {
                         let it = sort(unsafe { TAKEN[lane] }.pick(), lane);
                         unsafe { TAKEN[lane] = Place { value: it.value, token: it.token } };
                     }
-                    let exponent = |it: Pick| {
-                        if it.token >= 0 { product_f64(it.value as f64, by) } else { f64::NEG_INFINITY }
-                    };
-                    let mine = [exponent(mine[0]), exponent(mine[1])];
-                    let mut most = if mine[0] > mine[1] { mine[0] } else { mine[1] };
+                    let scaled = [product_f64(mine[0].value as f64, by), product_f64(mine[1].value as f64, by)];
+                    let exponent = |k: usize| if mine[k].token >= 0 { scaled[k] } else { f64::NEG_INFINITY };
+                    let (one, two) = (exponent(0), exponent(1));
+                    let mut most = if one > two { one } else { two };
                     each!(OTHER in [16 8 4 2 1] {
                         let its = warp::shuffle_xor_f64(most, OTHER as u32);
                         most = if its > most { its } else { most };
                     });
                     if finite_f64(most) {
-                        let of = |it: f64| if finite_f64(it) { exp_or_zero(it - most) } else { 0.0 };
+                        let of = |k: usize| {
+                            let there = mine[k].token >= 0 && finite_f64(scaled[k]);
+                            if there { exp_or_zero(scaled[k] - most) } else { 0.0 }
+                        };
                         unsafe {
-                            EXPONENTIALS[lane] = of(mine[0]);
+                            EXPONENTIALS[lane] = of(0);
                             if lane < 16 {
-                                EXPONENTIALS[lane + 32] = of(mine[1]);
+                                EXPONENTIALS[lane + 32] = of(1);
                             }
                         }
                         sync();

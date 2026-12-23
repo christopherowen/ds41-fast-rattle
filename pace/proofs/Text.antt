@@ -1,0 +1,77 @@
+-- What the settings say.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.pace.specs use
+    are_blank, at_most_many, digit, is_blank, is_empty, many, trimmed, value, without_end, without_start
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from native.Nat use mul-le-mul
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Blanks
+
+blank-more : (text : List ℕ) (last : ℕ) → are_blank (text ++ [ last ]) ≡ are_blank text && is_blank last
+blank-more [] _ = grind
+blank-more (_ ∷ rest) last = grind (blank-more rest last)
+
+pub end-blank : (text : List ℕ) (last : ℕ) → is_blank last ≡ true → without_end (text ++ [ last ]) ≡ without_end text
+end-blank [] last is = grind (is)
+end-blank (code ∷ rest) last is = grind (is, blank-more rest last, end-blank rest last is)
+
+pub end-plain : (text : List ℕ) (last : ℕ) → is_blank last ≡ false → without_end (text ++ [ last ]) ≡ text ++ [ last ]
+end-plain [] last is = grind (is)
+end-plain (code ∷ rest) last is = grind (is, blank-more rest last, end-plain rest last is)
+
+start-blank : (text : List ℕ) → are_blank (without_start text) ≡ are_blank text
+start-blank [] = refl
+start-blank (code ∷ rest) = grind (start-blank rest)
+
+end-empty : (text : List ℕ) → is_empty (without_end text) ≡ are_blank text
+end-empty [] = refl
+end-empty (code ∷ rest) = grind
+
+empty-length : (text : List ℕ) → ltb 0 (length text) ≡ not (is_empty text)
+empty-length [] = refl
+empty-length (_ ∷ _) = grind
+
+pub says : (text : List ℕ) → ltb 0 (length (trimmed text)) ≡ not (are_blank text)
+says text =
+    empty-length (trimmed text) ∙ ap not (end-empty (without_start text) ∙ start-blank text)
+
+-- ## Large numbers
+
+-- From 2^32 on, all numbers count as the same, and they stay that large with more digits.
+many-next : (base one other code : ℕ) → 8 ≤ base → many one ≡ many other
+    → many (one * base + code) ≡ many (other * base + code)
+many-next base one other code large same = by (ltb one 4294967296) (ltb other 4294967296) refl refl
+  where
+    by : (a b : Bool) → ltb one 4294967296 ≡ a → ltb other 4294967296 ≡ b
+        → many (one * base + code) ≡ many (other * base + code)
+    by false false a b =
+        let one_large : 4294967296 * 8 ≤ one * base = mul-le-mul {n₁ = 4294967296} {n₂ = one} (grind only a) large in
+        let other_large : 4294967296 * 8 ≤ other * base =
+              mul-le-mul {n₁ = 4294967296} {n₂ = other} (grind only b) large in
+        grind (one_large, other_large)
+    by true _ a _ = ap (λ it. many (it * base + code)) (grind (same, a))
+    by false true _ b = ap (λ it. many (it * base + code)) (grind (same, b))
+
+pub value-many : (base one other : ℕ) (digits : List ℕ) → 8 ≤ base → many one ≡ many other
+    → at_most_many (value base one digits) ≡ at_most_many (value base other digits)
+value-many _ _ _ [] _ same = ap Some same
+value-many base one other (code ∷ rest) large same =
+    by (ltb (digit code) base) refl
+      (value-many base (one * base + digit code) (other * base + digit code) rest large
+        (many-next base one other (digit code) large same))
+  where
+    by : (is : Bool) → ltb (digit code) base ≡ is
+        → at_most_many (value base (one * base + digit code) rest)
+          ≡ at_most_many (value base (other * base + digit code) rest)
+        → at_most_many (value base one (code ∷ rest)) ≡ at_most_many (value base other (code ∷ rest))
+    by true is others = grind (is, others)
+    by false is _ = grind (is)
+
+pub many-many : (size : ℕ) → many (many size) ≡ many size
+many-many size = grind

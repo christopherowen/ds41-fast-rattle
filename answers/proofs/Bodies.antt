@@ -1,0 +1,19 @@
+-- What is known of the parts of a body.
+
+mod Bodies where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.answers.specs use calls_field, field, openai_calls
+from Rattle.calls.types use Call
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub calls-some : (tidied : List ℕ → List ℕ) (id : ℕ) (calls : List Call) → 0 < length calls
+    → calls_field tidied id calls ≡ [ field "tool_calls" (openai_calls tidied id calls) ]
+calls-some _ _ [] never = absurd (omega only never)
+calls-some _ _ (_ ∷ _) _ = refl
+
+pub calls-none : (tidied : List ℕ → List ℕ) (id : ℕ) (calls : List Call) → length calls ≤ 0
+    → calls_field tidied id calls ≡ []
+calls-none _ _ [] _ = refl
+calls-none _ _ (_ ∷ _) never = absurd (omega only never)

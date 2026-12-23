@@ -1,0 +1,65 @@
+//! Answers the questions of `tests/reads_diff.cpp` with `mover_disk::rules`, as `tests/reads_run` does with the Rattle
+//! package. That program says what the words mean.
+
+#![forbid(unsafe_code)]
+
+use mover_disk::rules::{Answer, Batch, Heard, Read, fillers_for, split};
+use std::io::{Read as _, Write as _};
+
+struct Words(std::vec::IntoIter<u32>);
+
+impl Words {
+    fn next(&mut self) -> u32 {
+        self.0.next().unwrap_or(0)
+    }
+
+    fn long(&mut self) -> u64 {
+        u64::from(self.next()) | u64::from(self.next()) << 32
+    }
+
+    fn many<T>(&mut self, one: impl Fn(&mut Self) -> T) -> Vec<T> {
+        let count = self.next();
+        (0..count).map(|_| one(self)).collect()
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input)?;
+    let words: Vec<u32> =
+        input.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])).collect();
+    let (mut words, mut output) = (Words(words.into_iter()), Vec::<u32>::new());
+    while words.0.len() > 0 {
+        match words.next() {
+            0 => {
+                let (most, room) = (words.next(), words.long());
+                let reads = words.many(|words| Read { from: words.long(), to: words.long(), len: words.next() });
+                match split(&reads, most, room) {
+                    None => output.push(0),
+                    Some(pieces) => {
+                        output.extend([1, pieces.len() as u32]);
+                        for Read { from, to, len } in pieces {
+                            output.extend([from as u32, (from >> 32) as u32, to as u32, (to >> 32) as u32, len]);
+                        }
+                    }
+                }
+            }
+            1 => output.push(fillers_for(words.next(), words.next())),
+            _ => {
+                let (first, fillers) = (words.long(), words.next());
+                let pieces = words.many(|words| Read { from: 0, to: 0, len: words.next() });
+                let mut batch = Batch::new(&pieces, first, fillers);
+                for answer in words.many(|words| Answer { name: words.long(), got: words.next() }) {
+                    output.push(match batch.hear(answer) {
+                        Heard::Whole => 0,
+                        Heard::Broken => 1,
+                        Heard::Filler => 2,
+                        Heard::Unknown => 3,
+                    });
+                }
+                output.extend([u32::from(batch.is_over()), u32::from(batch.is_good())]);
+            }
+        }
+    }
+    std::io::stdout().write_all(&output.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>())
+}

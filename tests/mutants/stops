@@ -1,0 +1,130 @@
+    letter.control && letter.code == '>'
+=>
+    letter.code == '>'
+----
+        let [first, rest @ ..] = text else { return false };
+=>
+        let [first, rest @ ..] = text else { return true };
+----
+    stop.len() > 0
+}
+=>
+    true
+}
+----
+    let mut at = stops.len();
+=>
+    let mut at = stops.len().saturating_sub(1);
+----
+            Some(other) => stop.len() <= other.len(),
+=>
+            Some(other) => stop.len() >= other.len(),
+----
+        if goes_on(text, stop.as_slice()) {
+            return true;
+        }
+=>
+        return goes_on(text, stop.as_slice());
+----
+        self.settle(held.as_slice(), true, out);
+=>
+        self.settle(held.as_slice(), false, out);
+----
+        if self.thinks {
+            out.push(letter);
+            self.thinks = !ends_thought(letter);
+            return;
+        }
+=>
+        if self.thinks {
+            out.push(letter);
+            self.thinks = false;
+            return;
+        }
+----
+        held.push(letter);
+        self.settle(held.as_slice(), false, out);
+=>
+        self.settle(held.as_slice(), false, out);
+        out.push(letter);
+----
+            if hit.is_some() {
+                self.hit = hit;
+                return;
+            }
+=>
+            if hit.is_some() {
+                self.hit = hit;
+                out.push(*first);
+                return;
+            }
+----
+            if !ends && could(self.stops.as_slice(), rest) {
+                self.held.extend_from_copies(rest);
+                return;
+            }
+=>
+            if !ends && could(self.stops.as_slice(), rest) {
+                return;
+            }
+----
+            out.push(*first);
+            rest = after;
+=>
+            rest = after;
+----
+            if self.end.is_some() {
+                return;
+            }
+=>
+
+----
+        let cancelled = matches!(token.done, Some(CANCELLED));
+=>
+        let cancelled = token.done.is_some();
+----
+pub const CANCELLED: u8 = 3;
+=>
+pub const CANCELLED: u8 = 2;
+----
+            if self.filter.thinks {
+                self.thought += 1;
+            }
+        }
+        self.filter.push(token.letters.as_slice(), out);
+=>
+        }
+        self.filter.push(token.letters.as_slice(), out);
+        if !cancelled && self.filter.thinks {
+            self.thought += 1;
+        }
+----
+            self.filter.finish(out);
+            self.runs = false;
+=>
+            self.runs = false;
+----
+            self.filter.finish(out);
+            self.runs = false;
+=>
+            self.filter.finish(out);
+----
+            Some(stop) => Some(End::Stop(stop)),
+            None => match token.done {
+                Some(reason) => Some(End::Done(reason)),
+                None => None,
+            },
+=>
+            Some(stop) => match token.done {
+                Some(reason) => Some(End::Done(reason)),
+                None => Some(End::Stop(stop)),
+            },
+            None => match token.done {
+                Some(reason) => Some(End::Done(reason)),
+                None => None,
+            },
+----
+    filter.push(text, &mut found);
+    filter.finish(&mut found);
+=>
+    filter.push(text, &mut found);

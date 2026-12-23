@@ -10,6 +10,7 @@ use crate::check;
 use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
+use crate::model::HIDDEN;
 use ds41_ring::state::{self, op};
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
@@ -49,6 +50,16 @@ pub enum Sent {
 }
 
 impl Sent {
+    /// How a decode pass sends the rows of half a layer.
+    pub fn of(ring: &dyn Ring, rows: usize, experts: bool) -> Result<Self> {
+        let way = ring.way(rows * HIDDEN)?;
+        Ok(match rows {
+            ..=8 => Self::placed(way),
+            ..=64 if experts => Self::TwoWaves,
+            _ => Self::Waves { halves: way.op == op::SCATTER_THEN_GATHER },
+        })
+    }
+
     /// What `Ring::way` said to the kernel that has placed the rows.
     pub fn placed(way: Way) -> Self {
         Self::Placed { halves: way.op == op::SCATTER_THEN_GATHER }

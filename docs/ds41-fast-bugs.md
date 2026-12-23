@@ -1,7 +1,7 @@
 # Bugs found in ds41-fast
 
 What the port found in the original's C++, at `6ada186` (v0.15.0), and one that it missed. A place in the code is a file
-and a line of that commit. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
+and a line of that commit, or from 15 on, of `d29e908`. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
 something, and say how you know. When upstream fixes one, name the commit here and keep the entry.
 Kernels that nothing launches have [a list of their own](#kernels-that-nothing-launches).
 
@@ -26,6 +26,15 @@ Kernels that nothing launches have [a list of their own](#kernels-that-nothing-l
 | 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time |
 | 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user, and fixed upstream | Yes, with sparknet, when a command has 113 to 9,101 rows |
 | 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built |
+| 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` |
+| 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error |
+| 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync |
+| 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file |
+| 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` |
+| 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up |
+| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring |
+| 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time |
+| 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank |
 
 ## 1. Some long continuations are refused
 
@@ -161,6 +170,90 @@ lane can read the new one. Only lane 0 uses `w_norm`, and it reads before it wri
 
 A fix: only lane 0 reads the sum.
 
+## 15. A dropped conversation is erased while it still counts
+
+`include/ds41_nvme_kv_tier.hpp:516`, `sweep`. It first clears the entries of dropped conversations, and then erases their
+blocks, 64 at a time, until none is left. A conversation that is dropped in the meantime joins the blocks to erase, but
+its entry is cleared only by the next sweep. If the node crashes in between, the file has a valid entry whose blocks are
+zeros. Expiry, a failed restore and an eviction can each drop one at that moment. `halt_sweep` would stop the sweep, but
+only a wipe and the shutdown call it.
+
+A restore notices, because the checksums are wrong. So the cost is a restore that fails.
+
+Found by the crash test of `shelf`, and shown with the original's `CrashHook`: one conversation in the file, 3 of 3 blocks zeros.
+A fix: clear the entries again before each 64 blocks.
+
+## 16. An entry that can't be read counts as free
+
+`include/ds41_nvme_kv_store.hpp:761`, `load`. When a sector of the directory can't be read, it goes on with the next one.
+The place then counts as empty, and so do the blocks of its conversation, which others may take. If the sector can be read at a
+later start, its entry is valid and names blocks with another conversation's data. The checksums notice that at a restore.
+
+A fix: write zeros there before the place or its blocks are used again. `shelf` does that.
+
+## 17. A failed sync forgets which entries to clear
+
+`include/ds41_nvme_kv_store.hpp:470`, `flush_clears`. It empties `clear_pending_`, and writes zeros over the entries. The caller
+syncs after that (`include/ds41_nvme_kv_tier.hpp:435` and `:524`). If the sync fails, the zeros may never have reached the disk, but
+nothing remembers that, and the blocks are erased or used again later. A crash then gives what 15 or 16 describes.
+
+A fix: forget them only after the sync.
+
+## 18. A failed wipe leaves data that nothing erases
+
+`include/ds41_nvme_kv_store.hpp:580`, `wipe`. It first clears what it knows of the file in memory, also which blocks have data.
+Then it reads the superblock and formats the file. If either fails, the blocks still have their data, and nothing knows of it
+until another wipe works.
+
+A fix: clear the memory at the end, and leave all blocks marked until then.
+
+## 19. The search on the disk ignores short continuations
+
+`include/ds41_nvme_kv_tier.hpp:127`, `rows_left`. It asks `checkpoint_gate` without the last argument, which is false by default.
+The admission passes `prefix_micro_cont_enabled` there (`src/engine/14_c_api.cuh:2033`), which is on by default. So a stored
+conversation with at most 1024 rows after its checkpoint seems not to help, and a worse one or none is restored. The same
+function rates the parked slots, so a restore may also happen that wasn't needed.
+
+Found by the comparison of `recall`. A fix: pass the setting on.
+
+## 20. A rank that stops during the setup leaves the others waiting
+
+`src/rdma_direct4.cpp:804`, `tcp_open`, and `:833`, `tcp_xchg`. Two ranks agree on their queue pairs over a socket. `accept` and
+the reads from it have no time limit. If the other rank has ended before it connects, `accept` waits for ever, and so the rank
+never says what is wrong.
+
+Found when one call failed in one rank: of 28 rings with the original's code, 13 ended with ranks that hang.
+
+A fix: a time limit for the whole setup. `mover-ring` has 180 seconds.
+
+## 21. Two faults of the ring make a third
+
+`src/gpu_direct_ring.cpp:2106` puts a fault into the ring's word with `ring_host_or_release_u32`, which is a bitwise OR. But the
+codes are the numbers 1 to 5 (`include/ds41_gpu_direct_ring.hpp:398`) and not bits. A time limit (5) after wrong bounds (2) reads as 7,
+which is no code, and a failed transport (3) after a shutdown (4) does too.
+
+It still isn't 0, so everybody stops as they should. Only the reason is wrong. A fix: keep the first code.
+
+## 22. Reads that hang are never cancelled
+
+`include/ds41_engram_uring.hpp:1466` has the code that cancels reads after the time limit, between `#if
+defined(IORING_OP_ASYNC_CANCEL)` and `#endif`. But that name is a value of an `enum` in `linux/io_uring.h` and not a macro, so the
+condition is always false and the code is never compiled. After a read that hangs, the ring is closed while the read is
+still open. The buffer can't be used again, since the kernel may still write to it, and the reader is given up.
+
+Without the `#if` there would be a second bug. A read that is in the queue, but which the kernel hasn't taken yet, would be begun by
+the call that is meant to cancel it.
+
+A fix: test for the kernel's version or `IORING_ASYNC_CANCEL_ALL`, which is a macro, and take back what the kernel hasn't taken first.
+`mover-disk` does that.
+
+## 23. A bad score in an image leaves old values
+
+`flash_attn_noncausal_d64_kernel` (`vision/ds41_vision_kernels.cu:452`) writes a row of its result only if the sum of the
+weights is above zero. If a score is infinite or no number, the sum isn't a number, and the row keeps what an earlier layer
+left in the buffer. Then the image goes on with numbers that look fine. The kernel for images on several ranks had the same
+fault: it writes zeros there now, and a comment says why (`:526`). The fix is the same.
+
 ## Kernels that nothing launches
 
 This is dead code and no bug: it makes no output wrong. 115 of the kernels, with about 9,500 lines, are never launched
@@ -171,6 +264,11 @@ How we know: in the object files there is no way from the library's functions to
 either no launch of them exists, or only in functions that nobody calls. For `ds41_ring_wait_and_reduce4_f32_kernel`,
 `ds41_ring_wait_and_unpack_bf16ag_kernel` and `ds41_ring_wait_and_unpack_allgather_bf16_kernel` it is another branch of an `#if`:
 `DS41_RING_HAS_1THREAD_WAIT` is always defined (`include/ds41_gpu_direct_ring.hpp:33`).
+
+Two more are launched in the source, but nothing can get there. `rt_mhc_project_and_pre_mix_fused_f32_kernel`
+(`src/runtime/05_embed_mhc.cuh:1147`) and `rt_mhc_post_update_next_fused_f32_kernel` (`:906`) only run if a layer has weights that
+weren't split. With `DS41_MHC_ONTHEFLY_FP32=0` the start splits the weights of all layers, or it fails
+(`src/runtime/22_init_lifecycle.cuh:1565`), and with the default they aren't used. They stay out too.
 
 Kernels that only run with a switch that is off by default aren't here.
 

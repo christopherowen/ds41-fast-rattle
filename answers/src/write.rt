@@ -1,0 +1,136 @@
+//! Writes JSON into a buffer of bytes. The package `json` has the same rules for whole values.
+
+use std::vec::Vec;
+
+ghost { from Rattle.answers.specs use escape, escapes, hex_digit, quoted, read_text };
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost { from Rattle.core.specs.Text.Utf8 use encode, encode_all };
+ghost { from RattleGenerated.Prelude use Some };
+
+/// Adds a number in decimal.
+#[total]
+pub fn push_number(out: &mut Vec<u8>, n: u64)
+    ensures { out.new ≡ out.old ++ of_natural n }
+{
+    if n >= 10 {
+        push_number(out, n / 10);
+    }
+    out.push(b'0' + (n % 10) as u8);
+}
+
+#[total]
+fn as_hex(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ hex_digit value }
+{
+    if value < 10 { b'0' + value } else { b'a' - 10 + value }
+}
+
+#[total]
+fn push_escape(out: &mut Vec<u8>, c: u8)
+    ensures { out.new ≡ out.old ++ escape c }
+{
+    if c == b'"' || c == b'\\' {
+        out.push(b'\\');
+        out.push(c);
+        return;
+    }
+    if c >= 0x20 {
+        out.push(c);
+        return;
+    }
+    out.push(b'\\');
+    if c == 8 {
+        out.push(b'b');
+    } else if c == 12 {
+        out.push(b'f');
+    } else if c == b'\n' {
+        out.push(b'n');
+    } else if c == b'\r' {
+        out.push(b'r');
+    } else if c == b'\t' {
+        out.push(b't');
+    } else {
+        out.push(b'u');
+        out.push(b'0');
+        out.push(b'0');
+        out.push(as_hex(c / 16));
+        out.push(as_hex(c % 16));
+    }
+}
+
+/// `push_json_escaped`. `reads_back`: whoever reads the text as JSON, up to the quote after it, gets it back.
+#[total]
+pub fn push_escaped(out: &mut Vec<u8>, text: &[u8])
+    ensures spells { out.new ≡ out.old ++ escapes text.now }
+    ensures reads_back { (rest : List ℕ) → read_text (escapes text.now ++ b'"' ∷ rest) ≡ Some (text.now, rest) }
+{
+    for &c in text {
+        push_escape(out, c);
+    }
+}
+
+#[total]
+fn push_character(out: &mut Vec<u8>, c: char)
+    ensures { out.new ≡ out.old ++ escapes (encode c) }
+{
+    if (c as u32) < 0x80 {
+        push_escape(out, c as u8);
+    } else {
+        out.extend_from_copies(c.encode_utf8(&mut [0; 4]).as_bytes());
+    }
+}
+
+/// `push_json_escaped` for a text in characters.
+#[total]
+pub fn push_escaped_text(out: &mut Vec<u8>, text: &[char])
+    ensures { out.new ≡ out.old ++ escapes (encode_all text.now) }
+{
+    for &c in text {
+        push_character(out, c);
+    }
+}
+
+/// Adds a name that is made of a start and a number, such as `msg_ds41_7`, as a text.
+#[total]
+pub fn push_name(out: &mut Vec<u8>, start: &[u8], n: u64)
+    requires { escapes start.now ≡ start.now }
+    ensures { out.new ≡ out.old ++ quoted (start.now ++ of_natural n) }
+{
+    out.push(b'"');
+    out.extend_from_copies(start);
+    push_number(out, n);
+    out.push(b'"');
+}
+
+/// Adds a name that is made of a start and two numbers, such as `call_7_0`, as a text.
+#[total]
+pub fn push_name_of_two(out: &mut Vec<u8>, start: &[u8], n: u64, at: u64)
+    requires { escapes start.now ≡ start.now }
+    ensures { out.new ≡ out.old ++ quoted (start.now ++ (of_natural n ++ b'_' ∷ of_natural at)) }
+{
+    out.push(b'"');
+    out.extend_from_copies(start);
+    push_number(out, n);
+    out.push(b'_');
+    push_number(out, at);
+    out.push(b'"');
+}
+
+#[total]
+pub fn push_quoted(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ quoted text.now }
+{
+    out.push(b'"');
+    push_escaped(out, text);
+    out.push(b'"');
+}
+
+#[total]
+pub fn push_quoted_text(out: &mut Vec<u8>, text: &[char])
+    ensures { out.new ≡ out.old ++ quoted (encode_all text.now) }
+{
+    out.push(b'"');
+    push_escaped_text(out, text);
+    out.push(b'"');
+}
