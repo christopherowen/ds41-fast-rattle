@@ -133,7 +133,7 @@ static Settings choose(Rng &rng) {
     one.slabs = (pages + one.slab - 1) / one.slab;
     one.all = one.slab * one.slabs;
     one.words = rng.once_in(3) ? 2 : rng.within(2, 60);
-    one.bad_once = rng.once_in(4) ? rng.within(20, 400) : 0;
+    one.bad_once = rng.once_in(3) ? rng.within(rng.once_in(2) ? 5 : 20, rng.once_in(2) ? 60 : 400) : 0;
     one.salts = rng.once_in(3) ? rng.within(2, 3) : 1;
     one.line = 4;
     one.mib = 256;
