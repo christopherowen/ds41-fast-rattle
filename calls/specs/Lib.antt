@@ -1,0 +1,402 @@
+-- What the model's text means. Start at `read`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.calls.types use Answer, Call, Event, Letter, Open, Param, Place, Reader, Segment, Sign, State
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use encode
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## Signs
+
+abbrev pub ordinary : List ℕ → List Letter
+ordinary [] = []
+ordinary (code ∷ rest) = record { code = code; control = false } ∷ ordinary rest
+
+abbrev pub control : List ℕ → List Letter
+control [] = []
+control (code ∷ rest) = record { code = code; control = true } ∷ control rest
+
+-- `｜DSML｜`
+abbrev pub dsml : List Letter
+dsml = control [ 0xff5c, b'D', b'S', b'M', b'L', 0xff5c ]
+
+abbrev pub text_of : Sign → List Letter
+text_of Sign.EndThought = control [ b'<', b'/', b't', b'h', b'i', b'n', b'k', b'>' ]
+text_of Sign.OpenCalls = ordinary [ b'<' ] ++ (dsml ++ ordinary [ b' ', b'c', b'a', b'l', b'l', b's', b'>' ])
+text_of Sign.CloseCalls = ordinary [ b'<', b'/' ] ++ (dsml ++ ordinary [ b' ', b'c', b'a', b'l', b'l', b's', b'>' ])
+text_of Sign.OpenCall = ordinary [ b'<' ] ++ (dsml ++ ordinary [ b' ', b'i', b'n', b'v', b'o', b'k', b'e' ])
+text_of Sign.CloseCall =
+    ordinary [ b'<', b'/' ] ++ (dsml ++ ordinary [ b' ', b'i', b'n', b'v', b'o', b'k', b'e', b'>' ])
+text_of Sign.NameIs = ordinary [ b' ', b'n', b'a', b'm', b'e', b'=', b'"' ]
+text_of Sign.EndName = ordinary [ b'"', b'>' ]
+text_of Sign.OpenTag = ordinary [ b'<' ] ++ dsml
+text_of Sign.TagCall = ordinary [ b' ', b'i', b'n', b'v', b'o', b'k', b'e' ]
+text_of Sign.TagKey =
+    ordinary [ b' ', b'p', b'a', b'r', b'a', b'm', b'e', b't', b'e', b'r', b' ', b'n', b'a', b'm', b'e', b'=', b'"' ]
+text_of Sign.EndKey = ordinary [ b'"', b' ', b's', b't', b'r', b'i', b'n', b'g', b'=', b'"' ]
+text_of Sign.IsText = ordinary [ b't', b'r', b'u', b'e', b'"', b'>' ]
+text_of Sign.IsJson = ordinary [ b'f', b'a', b'l', b's', b'e', b'"', b'>' ]
+text_of Sign.CloseValue =
+    ordinary [ b'<', b'/' ] ++ (dsml ++ ordinary [ b' ', b'p', b'a', b'r', b'a', b'm', b'e', b't', b'e', b'r', b'>' ])
+text_of Sign.OpenKey =
+    ordinary [ b'<' ] ++ (dsml ++ ordinary [ b' ', b'p', b'a', b'r', b'a', b'm', b'e', b't', b'e', b'r' ])
+
+-- The signs that mean something at a place. Everything else is a character like any other.
+abbrev pub signs : (tools : Bool) → Place → List Sign
+signs _ Place.InThought = [ Sign.EndThought ]
+signs true Place.InText = [ Sign.OpenCalls ]
+signs false Place.InText = []
+signs _ Place.InCalls = [ Sign.OpenCall, Sign.CloseCalls ]
+signs _ Place.AtCall = [ Sign.NameIs ]
+signs _ Place.InName = [ Sign.EndName, Sign.OpenCall, Sign.CloseCalls ]
+signs _ Place.InCall = [ Sign.CloseCall, Sign.CloseCalls, Sign.OpenTag ]
+signs _ Place.AtTag = [ Sign.TagCall, Sign.TagKey ]
+signs _ Place.InKey = [ Sign.EndKey, Sign.OpenCall, Sign.CloseCall, Sign.CloseCalls ]
+signs _ Place.AtKind = [ Sign.IsText, Sign.IsJson ]
+signs _ Place.InValue = [ Sign.CloseValue, Sign.CloseCall, Sign.CloseCalls, Sign.OpenCall, Sign.OpenKey ]
+
+abbrev pub same : Letter → Letter → Bool
+same a b = eqb a.code b.code && cond a.control b.control (not b.control)
+
+abbrev pub begins : (text start : List Letter) → Bool
+begins _ [] = true
+begins [] (_ ∷ _) = false
+begins (first ∷ text) (wanted ∷ start) = same first wanted && begins text start
+
+-- Whether the text is the beginning of this, and not all of it.
+abbrev pub could_be : (text whole : List Letter) → Bool
+could_be text whole = ltb (length text) (length whole) && begins whole text
+
+-- Which of the signs the text begins with.
+abbrev pub find : List Sign → (text : List Letter) → Option Sign
+find [] _ = None
+find (sign ∷ rest) text = cond (begins text (text_of sign)) (Some sign) (find rest text)
+
+abbrev pub could : List Sign → (text : List Letter) → Bool
+could [] _ = false
+could (sign ∷ rest) text = could_be text (text_of sign) || could rest text
+
+-- ## What a sign and a character do
+
+-- What is over too early if the model stops here, or if the calls end.
+abbrev pub fault : Place → List Event
+fault Place.InThought = []
+fault Place.InText = []
+fault Place.InCalls = []
+fault Place.AtCall = [ Event.Nameless ]
+fault Place.InName = [ Event.Nameless ]
+fault Place.InCall = [ Event.Ended false ]
+fault Place.AtTag = [ Event.Ended false ]
+fault Place.InKey = [ Event.Ended false ]
+fault Place.AtKind = [ Event.Ended false ]
+fault Place.InValue = [ Event.Ended false ]
+
+abbrev pub go : State → Place → State
+go state place = record state { place = place }
+
+abbrev pub same_text : (a b : List ℕ) → Bool
+same_text [] [] = true
+same_text [] (_ ∷ _) = false
+same_text (_ ∷ _) [] = false
+same_text (a ∷ one) (b ∷ other) = eqb a b && same_text one other
+
+abbrev pub has_name : (names : List (List ℕ)) → (word : List ℕ) → Bool
+has_name [] _ = false
+has_name (name ∷ names) word = same_text name word || has_name names word
+
+abbrev pub begin_value : State → (is_text : Bool) → List Event × State
+begin_value state is_text =
+    ([ Event.Given state.word is_text ], record state { place = Place.InValue; names = state.names ++ [ state.word ] })
+
+-- Whether a call that ends here is whole.
+abbrev pub close : Place → List Event
+close Place.InCall = [ Event.Ended true ]
+close Place.InThought = []
+close Place.InText = []
+close Place.InCalls = []
+close Place.AtCall = [ Event.Nameless ]
+close Place.InName = [ Event.Nameless ]
+close Place.AtTag = [ Event.Ended false ]
+close Place.InKey = [ Event.Ended false ]
+close Place.AtKind = [ Event.Ended false ]
+close Place.InValue = [ Event.Ended false ]
+
+abbrev pub sign_at : State → Sign → List Event × State
+sign_at state Sign.EndThought = ([], record state { place = Place.InText; started = false })
+sign_at state Sign.OpenCalls = ([], go state Place.InCalls)
+sign_at state Sign.CloseCalls = (fault state.place, go state Place.InText)
+sign_at state Sign.OpenCall = (fault state.place, go state Place.AtCall)
+sign_at state Sign.CloseCall = (close state.place, go state Place.InCalls)
+sign_at state Sign.NameIs = ([], record state { place = Place.InName; word = [] })
+sign_at state Sign.EndName = ([ Event.Called state.word ], record state { place = Place.InCall; names = [] })
+sign_at state Sign.OpenTag = ([], go state Place.AtTag)
+sign_at state Sign.TagCall = (fault state.place, go state Place.AtCall)
+sign_at state Sign.TagKey = ([], record state { place = Place.InKey; word = [] })
+sign_at state Sign.EndKey =
+    cond (has_name state.names state.word) (fault state.place, go state Place.InCalls) ([], go state Place.AtKind)
+sign_at state Sign.IsText = begin_value state true
+sign_at state Sign.IsJson = begin_value state false
+sign_at state Sign.CloseValue = ([ Event.Whole ], go state Place.InCall)
+sign_at state Sign.OpenKey = (fault state.place, go state Place.InCalls)
+
+abbrev pub said : List ℕ → List Event
+said [] = []
+said (code ∷ rest) = Event.Said code ∷ said rest
+
+abbrev pub in_word : State → Letter → List Event × State
+in_word state letter =
+    cond letter.control (fault state.place, go state Place.InCalls)
+      ([], record state { word = state.word ++ [ letter.code ] })
+
+-- A character that is no part of a sign.
+abbrev pub plain_at : Place → State → Letter → List Event × State
+plain_at Place.InThought state letter =
+    cond (state.started || not (eqb letter.code 10))
+      ([ Event.Thought letter.code ], record state { started = true }) ([], state)
+plain_at Place.InText state letter =
+    cond (is_whitespace letter.code)
+      ([], cond state.started (record state { spaces = state.spaces ++ [ letter.code ] }) state)
+      (said state.spaces ++ [ Event.Said letter.code ], record state { spaces = []; started = true })
+plain_at Place.InName state letter = in_word state letter
+plain_at Place.InKey state letter = in_word state letter
+plain_at Place.InValue state letter = ([ Event.Part letter.code ], state)
+plain_at _ state _ = ([], state)
+
+abbrev pub plain : State → Letter → List Event × State
+plain state letter = plain_at state.place state letter
+
+-- ## What a text means
+
+-- Whether only a sign can stand here.
+abbrev pub is_strict : Place → Bool
+is_strict Place.AtCall = true
+is_strict Place.AtTag = true
+is_strict Place.AtKind = true
+is_strict _ = false
+
+abbrev pub is_some : Option Sign → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- If a sign has to come and none does, the call is broken, and the reader looks for the next one.
+abbrev pub settle : State → (text : List Letter) → List Event × State
+settle state text =
+    cond (is_strict state.place && not (is_some (find (signs state.tools state.place) text)))
+      (fault state.place, go state Place.InCalls) ([], state)
+
+-- What the next character does, and how many more belong to its sign.
+abbrev pub turn_for : State → Letter → Option Sign → List Event × State × ℕ
+turn_for state _ (Some sign) = ((sign_at state sign).0, (sign_at state sign).1, length (text_of sign) - 1)
+turn_for state letter None = ((plain state letter).0, (plain state letter).1, 0)
+
+abbrev pub look : State → (first : Letter) (rest : List Letter) → List Event × State × ℕ
+look state first rest = turn_for state first (find (signs state.tools state.place) (first ∷ rest))
+
+-- All that the text means from this state on. The first `skip` characters belong to a sign that has been seen.
+abbrev pub read : State → (skip : ℕ) → (text : List Letter) → List Event
+read state _ [] = fault state.place
+read state (suc skip) (_ ∷ text) = read state skip text
+read state zero (first ∷ text) =
+    let (broken, now) = settle state (first ∷ text) in
+    let (found, next, skip) = look now first text in
+    broken ++ (found ++ read next skip text)
+
+-- The state before the first character.
+abbrev pub state_for : (thinks tools : Bool) → State
+state_for thinks tools = record {
+  tools = tools;
+  place = cond thinks Place.InThought Place.InText;
+  started = false;
+  spaces = [];
+  names = [];
+  word = [];
+}
+
+-- ## A character at a time
+
+abbrev pub plains : State → List Letter → List Event × State
+plains state [] = ([], state)
+plains state (letter ∷ rest) =
+    let (found, next) = plain state letter in let (more, last) = plains next rest in (found ++ more, last)
+
+-- What was held is no sign.
+abbrev pub pass : State → (held : List Letter) → List Event × State
+pass state held = cond (is_strict state.place) (fault state.place, go state Place.InCalls) (plains state held)
+
+abbrev pub again : State → Letter → List Event × State × List Letter
+again state letter =
+    cond (could (signs state.tools state.place) [ letter ]) ([], state, [ letter ])
+      ((plain state letter).0, (plain state letter).1, [])
+
+abbrev pub step_for : State → (held : List Letter) → Letter → Option Sign → List Event × State × List Letter
+step_for state _ _ (Some sign) = ((sign_at state sign).0, (sign_at state sign).1, [])
+step_for state held letter None =
+    cond (could (signs state.tools state.place) (held ++ [ letter ])) ([], state, held ++ [ letter ])
+      (let (broken, now) = pass state held in
+        let (found, next, kept) = again now letter in
+        (broken ++ found, next, kept))
+
+abbrev pub step : State → (held : List Letter) → Letter → List Event × State × List Letter
+step state held letter = step_for state held letter (find (signs state.tools state.place) (held ++ [ letter ]))
+
+abbrev pub Waits : State → (held : List Letter) → Type 0
+Waits state held = (held ≡ [])
+    ⊎ ((find (signs state.tools state.place) held ≡ None) × (could (signs state.tools state.place) held ≡ true))
+
+-- What a reader makes of the rest, whatever it is.
+abbrev pub means : Reader → (rest : List Letter) → List Event
+means reader rest = read reader.state 0 (reader.held ++ rest)
+
+abbrev pub first : List Event → Option Event
+first [] = None
+first (event ∷ _) = Some event
+
+abbrev pub is_broken : Event → Bool
+is_broken Event.Nameless = true
+is_broken (Event.Ended whole) = not whole
+is_broken _ = false
+
+-- ## Pieces
+
+-- The UTF-8 of a text.
+abbrev pub spelled : List Letter → List ℕ
+spelled [] = []
+spelled (letter ∷ rest) = encode letter.code ++ spelled rest
+
+abbrev pub all_are : (control : Bool) → List Letter → Bool
+all_are _ [] = true
+all_are control (letter ∷ rest) = cond control letter.control (not letter.control) && all_are control rest
+
+abbrev pub joined : List (List Letter) → List Letter
+joined [] = []
+joined (piece ∷ pieces) = piece ++ joined pieces
+
+-- ## A whole answer
+
+abbrev pub no_param : Param
+no_param = record { name = []; is_text = false; value = [] }
+
+abbrev pub no_call : (name : List ℕ) → Open
+no_call name = record { call = record { name = name; params = [] }; param = no_param }
+
+-- A character goes to the text before it, unless a call stands between them.
+abbrev pub say : List Segment → (code : ℕ) → List Segment
+say [] code = [ Segment.Text [ code ] ]
+say (Segment.Text text ∷ []) code = [ Segment.Text (text ++ [ code ]) ]
+say (Segment.Use at ∷ []) code = [ Segment.Use at, Segment.Text [ code ] ]
+say (segment ∷ (next ∷ rest)) code = segment ∷ say (next ∷ rest) code
+
+abbrev pub gather_one : Answer → Open → Event → Answer × Open
+gather_one answer open_one (Event.Thought code) = (record answer { thought = answer.thought ++ [ code ] }, open_one)
+gather_one answer open_one (Event.Said code) =
+    (record answer { said = answer.said ++ [ code ]; segments = say answer.segments code }, open_one)
+gather_one answer open_one Event.Nameless = (record answer { broken = true }, open_one)
+gather_one answer _ (Event.Called name) = (answer, no_call name)
+gather_one answer open_one (Event.Given name is_text) =
+    (answer, record open_one { param = record { name = name; is_text = is_text; value = [] } })
+gather_one answer open_one (Event.Part code) =
+    (answer, record open_one { param.value = open_one.param.value ++ [ code ] })
+gather_one answer open_one Event.Whole =
+    (answer, record open_one { call.params = open_one.call.params ++ [ open_one.param ]; param = no_param })
+gather_one answer open_one (Event.Ended true) =
+    (record answer {
+        segments = answer.segments ++ [ Segment.Use (length answer.calls) ];
+        calls = answer.calls ++ [ open_one.call ];
+      },
+      no_call [])
+gather_one answer open_one (Event.Ended false) = (record answer { broken = true }, open_one)
+
+abbrev pub gather_all : Answer → Open → List Event → Answer
+gather_all answer _ [] = answer
+gather_all answer open_one (event ∷ rest) =
+    let (next, now) = gather_one answer open_one event in gather_all next now rest
+
+abbrev pub gather : List Event → Answer
+gather events =
+    gather_all (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) events
+
+-- ## The order of what is found
+
+pub data Depth : Type 0 where
+  NoCall : Depth
+  InsideCall : Depth
+  InsideValue : Depth
+
+-- What may come next, and where that leads. A call's parts come only in a call, and a value's only in a value.
+abbrev pub follow : Depth → Event → Option Depth
+follow Depth.NoCall (Event.Thought _) = Some Depth.NoCall
+follow Depth.NoCall (Event.Said _) = Some Depth.NoCall
+follow Depth.NoCall Event.Nameless = Some Depth.NoCall
+follow Depth.NoCall (Event.Called _) = Some Depth.InsideCall
+follow Depth.InsideCall (Event.Given _ _) = Some Depth.InsideValue
+follow Depth.InsideCall (Event.Ended _) = Some Depth.NoCall
+follow Depth.InsideValue (Event.Part _) = Some Depth.InsideValue
+follow Depth.InsideValue Event.Whole = Some Depth.InsideCall
+follow Depth.InsideValue (Event.Ended false) = Some Depth.NoCall
+follow _ _ = None
+
+abbrev pub goes_on : Option Depth → (Depth → Option Depth) → Option Depth
+goes_on None _ = None
+goes_on (Some depth) next = next depth
+
+abbrev pub follows : Depth → List Event → Option Depth
+follows depth [] = Some depth
+follows depth (event ∷ rest) = goes_on (follow depth event) (λ next. follows next rest)
+
+-- All calls are over in the end, and nothing is where it can't be.
+abbrev pub InOrder : List Event → Type 0
+InOrder events = follows Depth.NoCall events ≡ Some Depth.NoCall
+
+-- ## How the model should write its calls
+
+-- A name ends at a quote, so it can't have one. A value may have anything, also text that looks like a sign, because
+-- the signs around it have the control token `｜DSML｜` in them.
+abbrev pub written_param : Param → List Letter
+written_param param =
+    text_of Sign.OpenTag ++ (text_of Sign.TagKey ++ (ordinary param.name ++ (text_of Sign.EndKey
+      ++ (text_of (cond param.is_text Sign.IsText Sign.IsJson) ++ (ordinary param.value ++ (text_of Sign.CloseValue
+      ++ ordinary [ 10 ]))))))
+
+abbrev pub written_params : List Param → List Letter
+written_params [] = []
+written_params (param ∷ rest) = written_param param ++ written_params rest
+
+abbrev pub written_call : Call → List Letter
+written_call call =
+    text_of Sign.OpenCall ++ (text_of Sign.NameIs ++ (ordinary call.name ++ (text_of Sign.EndName ++ (ordinary [ 10 ]
+      ++ (written_params call.params ++ (text_of Sign.CloseCall ++ ordinary [ 10 ]))))))
+
+abbrev pub written_calls : List Call → List Letter
+written_calls [] = []
+written_calls (call ∷ rest) = written_call call ++ written_calls rest
+
+abbrev pub written : List Call → List Letter
+written calls = text_of Sign.OpenCalls ++ (ordinary [ 10 ] ++ (written_calls calls ++ text_of Sign.CloseCalls))
+
+-- What ends the thinking, if there is any.
+abbrev pub before_calls : (thinks : Bool) → List Letter
+before_calls thinks = cond thinks (text_of Sign.EndThought) []
+
+abbrev pub quoteless : List ℕ → Bool
+quoteless [] = true
+quoteless (code ∷ rest) = not (eqb code 34) && quoteless rest
+
+-- No parameter has a name that is there already.
+abbrev pub new_names : (names : List (List ℕ)) → List Param → Bool
+new_names _ [] = true
+new_names names (param ∷ rest) =
+    (quoteless param.name && not (has_name names param.name)) && new_names (names ++ [ param.name ]) rest
+
+abbrev pub writable : List Call → Bool
+writable [] = true
+writable (call ∷ rest) = (quoteless call.name && new_names [] call.params) && writable rest
+
+-- An answer without the order of its parts.
+abbrev pub parts_of : Answer → List Call × List ℕ × List ℕ × Bool
+parts_of answer = (answer.calls, answer.thought, answer.said, answer.broken)

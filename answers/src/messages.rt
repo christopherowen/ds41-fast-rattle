@@ -1,0 +1,128 @@
+//! `/v1/messages`
+
+use crate::reason::push_message_reason;
+use crate::tools::{has_calls, push_arguments, Tidy};
+use crate::usage::{push_anthropic_usage, Counts};
+use crate::write::{push_name, push_name_of_two, push_quoted_text};
+use calls::{Answer, Call, Segment};
+use std::vec::Vec;
+use stops::End;
+
+ghost { from RattleGenerated.Prelude use cond };
+ghost {
+    from Rattle.answers.specs use
+        blocks_left, laters, listed, message_answer, message_blocks, segment_block, stop_field, text_block,
+        thinking_block, tool_block
+};
+
+#[total]
+fn push_thinking_block(out: &mut Vec<u8>, text: &[char])
+    ensures { out.new ≡ out.old ++ thinking_block text.now }
+{
+    out.extend_from_copies(b"{\"type\":\"thinking\",\"thinking\":");
+    push_quoted_text(out, text);
+    out.push(b'}');
+}
+
+#[total]
+fn push_text_block(out: &mut Vec<u8>, text: &[char])
+    ensures { out.new ≡ out.old ++ text_block text.now }
+{
+    out.extend_from_copies(b"{\"type\":\"text\",\"text\":");
+    push_quoted_text(out, text);
+    out.push(b'}');
+}
+
+#[total]
+fn push_tool_block<T: Tidy>(out: &mut Vec<u8>, id: u64, at: u64, call: &Call)
+    ensures { out.new ≡ out.old ++ tool_block T-Tidy.tidied id at call.now }
+{
+    out.extend_from_copies(b"{\"type\":\"tool_use\",\"id\":");
+    push_name_of_two(out, b"toolu_", id, at);
+    out.extend_from_copies(b",\"name\":");
+    push_quoted_text(out, call.name.as_slice());
+    out.extend_from_copies(b",\"input\":");
+    push_arguments::<T>(out, call);
+    out.push(b'}');
+}
+
+#[total]
+fn push_comma(out: &mut Vec<u8>, first: bool)
+    ensures { out.new ≡ out.old ++ cond first [] [ b',' ] }
+{
+    if !first {
+        out.push(b',');
+    }
+}
+
+/// Adds the block of a segment, if it has one, with a comma before it unless it is the first one. Says whether the next
+/// one is the first one.
+#[total]
+fn push_segment<T: Tidy>(out: &mut Vec<u8>, first: bool, id: u64, calls: &[Call], segment: &Segment) -> bool
+    ensures {
+        (later : List (List ℕ))
+          → out.old ++ blocks_left first (segment_block T-Tidy.tidied id calls.now segment.now ++ later)
+            ≡ out.new ++ blocks_left result later
+    }
+{
+    match segment {
+        Segment::Text(text) => {
+            if text.len() == 0 {
+                return first;
+            }
+            push_comma(out, first);
+            push_text_block(out, text.as_slice());
+        }
+        Segment::Use(at) => {
+            let Some(call) = calls.get(*at) else { return first };
+            push_comma(out, first);
+            push_tool_block::<T>(out, id, *at as u64, call);
+        }
+    }
+    false
+}
+
+/// The blocks of an answer in their order. There is always one.
+#[total]
+fn push_blocks<T: Tidy>(out: &mut Vec<u8>, id: u64, answer: &Answer)
+    ensures { out.new ≡ out.old ++ listed (message_blocks T-Tidy.tidied id answer.now) }
+{
+    let mut first = answer.thought.len() == 0;
+    if !first {
+        push_thinking_block(out, answer.thought.as_slice());
+    }
+    for segment in &answer.segments {
+        first = push_segment::<T>(out, first, id, answer.calls.as_slice(), segment);
+    }
+    if first {
+        push_text_block(out, &[]);
+    }
+}
+
+#[total]
+pub fn push_stop_field(out: &mut Vec<u8>, end: &End)
+    ensures { out.new ≡ out.old ++ laters (stop_field end.now) }
+{
+    if let End::Stop(text) = end {
+        out.extend_from_copies(b",\"stop_sequence\":");
+        push_quoted_text(out, text.as_slice());
+    }
+}
+
+/// The body of `format_anthropic_message_response_with_stop`.
+#[total]
+pub fn push_answer<T: Tidy>(out: &mut Vec<u8>, id: u64, answer: &Answer, end: &End, counts: &Counts)
+    ensures { out.new ≡ out.old ++ message_answer T-Tidy.tidied id answer.now end.now counts.now }
+{
+    out.extend_from_copies(b"{\"id\":");
+    push_name(out, b"msg_ds41_", id);
+    out.extend_from_copies(b",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"DeepSeek-V4.1-Flash-1214\",\
+      \"content\":[");
+    push_blocks::<T>(out, id, answer);
+    out.extend_from_copies(b"],\"stop_reason\":");
+    push_message_reason(out, end, answer.broken, has_calls(answer));
+    push_stop_field(out, end);
+    out.extend_from_copies(b",\"usage\":");
+    push_anthropic_usage(out, counts.prompt, counts.cached, counts.written);
+    out.push(b'}');
+}

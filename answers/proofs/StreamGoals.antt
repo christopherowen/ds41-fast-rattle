@@ -1,0 +1,252 @@
+-- What each function that streams owes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod StreamGoals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.answers.crate.needs {𝓁} as goal
+from Rattle.answers.crate.proofs.Frames use
+    apart, plain-anthropic-usage, plain-append, plain-chat, plain-chat-end, plain-escapes, plain-message-end,
+      plain-moves,
+    plain-number, frames-append, plain-text-chunk, plain-text-end
+from Rattle.answers.crate.proofs.Turns use turns
+from Rattle.answers.specs use
+    anthropic_error, chat_end, chat_frames, message_end, message_start, move_frames,
+    openai_error, text_end, text_frames
+from Rattle.answers.specs.ChatStream use chat_change
+from Rattle.answers.specs.Frames use named
+from Rattle.answers.specs.MessageStream use move_frame, moved, moves, last_moves
+from Rattle.answers.specs.Messages use stop_field
+from Rattle.answers.types use message_stream-Kind as Kind
+from Rattle.answers.crate.proofs.Lists use true_or_not
+from std.List use [], append-nil, append_assoc, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl
+
+pub chat_stream-push_chunk-returns : goal.chat_stream-push_chunk-returns-goal
+chat_stream-push_chunk-returns it =
+    elim (true_or_not it.args.begun) [
+      | inl is ↦ simp (is, it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_role.ensures.value,
+          it.push_change.ensures.value, it.extend_from_copies-2.ensures.value, append_assoc)
+      | inr is ↦ simp (is, it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_role.ensures.value,
+          it.push_change.ensures.value, it.extend_from_copies-2.ensures.value, append_assoc)
+    ]
+
+pub chat_stream-impl-Chat-finish-returns-clause-tells : goal.chat_stream-impl-Chat-finish-returns-clause-tells-goal
+chat_stream-impl-Chat-finish-returns-clause-tells it =
+    simp (it.push_role_chunk.ensures.value, it.push_reason_chunk.ensures.value, it.push_usage_chunk.ensures.value,
+      it.extend_from_copies.ensures.value, frames-append, append_assoc)
+
+pub frames-push_anthropic_error-returns-clause-tells : goal.frames-push_anthropic_error-returns-clause-tells-goal
+unfolding named
+frames-push_anthropic_error-returns-clause-tells it =
+    simp (it.extend_from_copies.ensures.value, it.push_quoted.ensures.value, it.extend_from_copies-2.ensures.value,
+      append_assoc)
+
+pub message_stream-push_think-returns : goal.message_stream-push_think-returns-goal
+unfolding move_frame named
+message_stream-push_think-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      append_assoc)
+
+pub message_stream-push_say-returns : goal.message_stream-push_say-returns-goal
+unfolding move_frame named
+message_stream-push_say-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      append_assoc)
+
+pub message_stream-push_use-returns : goal.message_stream-push_use-returns-goal
+unfolding move_frame named
+message_stream-push_use-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_name_of_two.ensures.value, it.extend_from_copies-3.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub message_stream-push_more_thought-returns : goal.message_stream-push_more_thought-returns-goal
+unfolding move_frame named
+message_stream-push_more_thought-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_quoted_text.ensures.value, it.extend_from_copies-3.ensures.value, append_assoc)
+
+pub message_stream-push_more_said-returns : goal.message_stream-push_more_said-returns-goal
+unfolding move_frame named
+message_stream-push_more_said-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_quoted_text.ensures.value, it.extend_from_copies-3.ensures.value, append_assoc)
+
+pub message_stream-push_more_args-returns : goal.message_stream-push_more_args-returns-goal
+unfolding move_frame named
+message_stream-push_more_args-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_quoted.ensures.value, it.extend_from_copies-3.ensures.value, append_assoc)
+
+pub message_stream-push_close-returns : goal.message_stream-push_close-returns-goal
+unfolding move_frame named
+message_stream-push_close-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      append_assoc)
+
+pub message_stream-push_message_start-returns-clause-tells :
+  goal.message_stream-push_message_start-returns-clause-tells-goal
+unfolding named
+message_stream-push_message_start-returns-clause-tells it =
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_anthropic_usage.ensures.value, it.extend_from_copies-3.ensures.value, append_assoc)
+
+pub message_stream-push_message_end-returns-clause-tells :
+  goal.message_stream-push_message_end-returns-clause-tells-goal
+unfolding named
+message_stream-push_message_end-returns-clause-tells it =
+    simp (it.extend_from_copies.ensures.value, it.push_message_reason.ensures.value, it.push_stop_field.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_anthropic_usage.ensures.value,
+      it.extend_from_copies-3.ensures.value, append_assoc)
+
+pub text_stream-finish-returns-clause-tells : goal.text_stream-finish-returns-clause-tells-goal
+text_stream-finish-returns-clause-tells it =
+    simp (it.push_reason_chunk.ensures.value, it.push_usage_chunk.ensures.value, it.extend_from_copies.ensures.value,
+      frames-append, append_assoc)
+
+pub chat_stream-impl-Chat-push-returns-clause-apart : goal.chat_stream-impl-Chat-push-returns-clause-apart-goal
+chat_stream-impl-Chat-push-returns-clause-apart it =
+    apart (chat_frames it.args.self.old.head it.args.self.old.begun it.args.delta.now)
+      (plain-chat it.args.self.old.head it.args.self.old.begun it.args.delta.now)
+
+pub chat_stream-impl-Chat-finish-returns-clause-apart : goal.chat_stream-impl-Chat-finish-returns-clause-apart-goal
+chat_stream-impl-Chat-finish-returns-clause-apart it =
+    apart (chat_end it.args.self.head it.args.self.begun it.args.end.now it.args.broken it.args.calls
+      it.args.counts.now)
+      (plain-chat-end it.args.self.head it.args.self.begun it.args.end.now it.args.broken it.args.calls
+        it.args.counts.now)
+
+pub frames-push_openai_error-returns-clause-apart : goal.frames-push_openai_error-returns-clause-apart-goal
+frames-push_openai_error-returns-clause-apart it =
+    apart [ openai_error it.args.code.now it.args.message.now ] (simp (plain-append, plain-escapes))
+
+pub frames-push_anthropic_error-returns-clause-apart : goal.frames-push_anthropic_error-returns-clause-apart-goal
+unfolding named
+frames-push_anthropic_error-returns-clause-apart it =
+    apart [ anthropic_error it.args.message.now ] (simp (plain-append, plain-escapes))
+
+pub message_stream-push_message_start-returns-clause-apart :
+  goal.message_stream-push_message_start-returns-clause-apart-goal
+unfolding named
+message_stream-push_message_start-returns-clause-apart it =
+    apart [ message_start it.args.id it.args.prompt it.args.cached ]
+      (simp (plain-append, plain-escapes, plain-anthropic-usage))
+
+pub message_stream-push_message_end-returns-clause-apart :
+  goal.message_stream-push_message_end-returns-clause-apart-goal
+message_stream-push_message_end-returns-clause-apart it =
+    apart (message_end it.args.end.now it.args.broken it.args.calls it.args.counts.now)
+      (plain-message-end it.args.end.now it.args.broken it.args.calls it.args.counts.now)
+
+pub text_stream-push_text-returns-clause-apart : goal.text_stream-push_text-returns-clause-apart-goal
+text_stream-push_text-returns-clause-apart it =
+    apart (text_frames it.args.head it.args.text.now) (plain-text-chunk it.args.head it.args.text.now)
+
+pub text_stream-finish-returns-clause-apart : goal.text_stream-finish-returns-clause-apart-goal
+text_stream-finish-returns-clause-apart it =
+    apart (text_end it.args.head it.args.end.now it.args.wanted it.args.counts.now)
+      (plain-text-end it.args.head it.args.end.now it.args.wanted it.args.counts.now)
+
+pub message_stream-impl-Blocks-push-returns-clause-apart :
+  goal.message_stream-impl-Blocks-push-returns-clause-apart-goal
+message_stream-impl-Blocks-push-returns-clause-apart it =
+    apart (move_frames it.args.id (moves it.args.self.old it.args.delta.now))
+      (plain-moves it.args.id (moves it.args.self.old it.args.delta.now))
+
+pub message_stream-impl-Blocks-finish-returns-clause-apart :
+  goal.message_stream-impl-Blocks-finish-returns-clause-apart-goal
+message_stream-impl-Blocks-finish-returns-clause-apart it =
+    apart (move_frames it.args.id (last_moves it.args.self)) (plain-moves it.args.id (last_moves it.args.self))
+
+pub message_stream-impl-Blocks-new-returns-clause-in_turn :
+  goal.message_stream-impl-Blocks-new-returns-clause-in_turn-goal
+message_stream-impl-Blocks-new-returns-clause-in_turn _ deltas =
+    turns (record { next = 0; kind = Kind.Nothing }) deltas (λ never. absurd (grind only never))
+
+pub message_stream-impl-Blocks-think-returns-in-Thinking-clause-then :
+  goal.message_stream-impl-Blocks-think-returns-in-Thinking-clause-then-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-think-returns-in-Thinking-clause-then it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-think-returns-in-Thinking-clause-tells :
+  goal.message_stream-impl-Blocks-think-returns-in-Thinking-clause-tells-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-think-returns-in-Thinking-clause-tells it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-think-returns-clause-then :
+  goal.message_stream-impl-Blocks-think-returns-clause-then-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-think-returns-clause-then it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-think-returns-clause-tells :
+  goal.message_stream-impl-Blocks-think-returns-clause-tells-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-think-returns-clause-tells it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-say-returns-in-Text-clause-then :
+  goal.message_stream-impl-Blocks-say-returns-in-Text-clause-then-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-say-returns-in-Text-clause-then it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-say-returns-in-Text-clause-tells :
+  goal.message_stream-impl-Blocks-say-returns-in-Text-clause-tells-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-say-returns-in-Text-clause-tells it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-say-returns-clause-then : goal.message_stream-impl-Blocks-say-returns-clause-then-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-say-returns-clause-then it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-say-returns-clause-tells : goal.message_stream-impl-Blocks-say-returns-clause-tells-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-say-returns-clause-tells it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-push-returns-clause-then : goal.message_stream-impl-Blocks-push-returns-clause-then-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-push-returns-clause-then it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-push-returns-clause-few : goal.message_stream-impl-Blocks-push-returns-clause-few-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-push-returns-clause-few it = grind (append_assoc)
+
+pub message_stream-impl-Blocks-finish-returns-clause-tells :
+  goal.message_stream-impl-Blocks-finish-returns-clause-tells-goal
+unfolding moves moved last_moves
+message_stream-impl-Blocks-finish-returns-clause-tells it = grind (append_assoc)
+
+pub chat_stream-push_change-returns : goal.chat_stream-push_change-returns-goal
+unfolding chat_change
+chat_stream-push_change-returns it = elim it.match-delta.branch [
+  | inl way ↦ simp (way.in-Thought.is, way.push_quoted_text.ensures.value, way.extend_from_copies.ensures.value,
+      way.as_slice.ensures.value, append_assoc)
+  | inr (inl way) ↦ simp (way.in-Said.is, way.push_quoted_text-in-Said.ensures.value,
+      way.extend_from_copies-in-Said.ensures.value, way.as_slice-in-Said.ensures.value, append_assoc)
+  | inr (inr (inl way)) ↦
+      simp (way.in-Called.is, way.push_called.ensures.value, way.as_slice-in-Called.ensures.value, append_assoc)
+  | inr (inr (inr (inl way))) ↦
+      simp (way.in-Args.is, way.push_args.ensures.value, way.as_slice-in-Args.ensures.value, append_assoc)
+  | inr (inr (inr (inr way))) ↦ simp (way.in-Ended.is, way.end-out, append-nil)
+]
+
+pub message_stream-impl-Blocks-push-returns-clause-tells :
+    goal.message_stream-impl-Blocks-push-returns-clause-tells-goal
+unfolding moves
+message_stream-impl-Blocks-push-returns-clause-tells it = elim it.match-delta.branch [
+  | inl way ↦ simp (way.in-Thought.is, way.think.ensures.tells, way.as_slice.ensures.value)
+  | inr (inl way) ↦ simp (way.in-Said.is, way.say.ensures.tells, way.as_slice-in-Said.ensures.value)
+  | inr (inr (inl way)) ↦ grind (way, append_assoc)
+  | inr (inr (inr (inl way))) ↦ elim way.after-match-kind.branch [
+      | inl call ↦ elim call.if-open-call.branch [
+          | inl same ↦ grind (way.in-Args.is, call.in-Call.is, same, append-nil)
+          | inr other ↦ grind (way.in-Args.is, call.in-Call.is, other, append-nil)
+        ]
+      | inr others ↦ grind (way.in-Args.is, others, append-nil)
+    ]
+  | inr (inr (inr (inr way))) ↦ elim way.after-match-kind-in-Ended.branch [
+      | inl call ↦ elim call.if-open-call-in-Call.branch [
+          | inl same ↦ grind (way.in-Ended.is, call.in-Call-kind.is, same, append-nil)
+          | inr other ↦ grind (way.in-Ended.is, call.in-Call-kind.is, other, append-nil)
+        ]
+      | inr others ↦ grind (way.in-Ended.is, others, append-nil)
+    ]
+]

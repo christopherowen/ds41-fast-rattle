@@ -1,0 +1,263 @@
+//! Which rows each layer of a pass works on, where they are, and with which kernels. `forward_tokens` finds this out
+//! layer by layer; here it is decided before anything is launched.
+//!
+//! The upper layers of a prompt only fill the window of the last 128 tokens, and bring the last row to the head. So each
+//! of them needs 127 rows less than the one below it, counted from the end of the prompt. Rows that no layer needs any
+//! more are left out, and in most chunks of a long prompt no layer from 20 on runs at all.
+
+use crate::check;
+use crate::error::Result;
+use crate::model::{ENGRAM_LAYERS, LAYERS, RANKS};
+use crate::work::Kind;
+use std::ops::Range;
+
+/// The most rows of a decode pass. `kDecodeGraphMaxM`.
+pub const FEW: usize = 192;
+/// The most rows of several prompts in one pass. `kPrefillBatchMaxRows`.
+pub const TOGETHER: usize = 2048;
+/// From so many rows on the ranks share them. `kSpMinRows`.
+pub const SHARED: usize = 640;
+/// As long as a layer needs so many rows, it stays with fourths. `env_ced_c4_cont_min_m`.
+const STILL_SHARED: usize = 500;
+/// From so many rows on, the layers of two batches overlap. `kMinPingPongChunkTokens`.
+pub const LONG: usize = 7168;
+/// The layer that compresses all rows for those above it, which only work on the last ones.
+pub const TRIMS: usize = 20;
+/// All ranks have all rows again from this layer on, since the drafter wants their states. `env_ced_c4_exit_layer`.
+const WHOLE: usize = 37;
+
+/// How the rows of a layer are spread over the ranks, and which kernels run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// The rows of slots that write. Each rank has all of them, and kernels for a few rows run.
+    Few,
+    /// The rows of prompts, however few these are. Each rank has all of them.
+    Many,
+    /// Each rank has a block of a quarter of the rows. `sp_active`.
+    Blocks,
+    /// The rows of a long prompt in two batches, each in blocks. `long.rs` runs all layers of this form at once, and
+    /// one batch computes while the bytes of the other are on their way. `forward_prefill_pingpong_range`.
+    Two,
+    /// Each rank has every fourth row, so that leaving out the first ones moves nothing. `sp_cyclic4`.
+    Fourths,
+}
+
+/// What a layer has to do. The rows are counted from the first one of the pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Halves {
+    pub layer: usize,
+    pub form: Form,
+    /// The end of the rows: how many the pass has.
+    pub end: usize,
+    /// The first row that goes in, since the window needs it. `cur_off`.
+    pub from: usize,
+    /// The first row that comes out. There may be none, and then the layer only fills the window. `off_q_layer`.
+    pub first: usize,
+    /// Whether the layer has to make its input from the streams. Otherwise the layer before has done it.
+    pub starts: bool,
+    /// Whether its end makes the input of the next layer.
+    pub goes_on: bool,
+}
+
+impl Halves {
+    /// How many rows go in. `M`.
+    pub fn rows(&self) -> usize {
+        self.end - self.from
+    }
+
+    /// How many rows come out. `M_q`.
+    pub fn kept(&self) -> usize {
+        self.end - self.first
+    }
+
+    /// Whether `Passes` has compressed all rows for this layer already. `kv_source_already_written`.
+    pub fn is_compressed(&self) -> bool {
+        self.layer == TRIMS && self.form != Form::Few
+    }
+
+    /// Where a rank has the rows from `first` on in the buffers of the streams.
+    pub fn own(&self, rank: usize, first: usize) -> Range<usize> {
+        own(self.form, rank, first, self.end)
+    }
+}
+
+/// Where a rank has the rows from `first` to `end`, in the buffers of the streams. In blocks these are at their own
+/// places. Of the fourths, row `n` is the one at `n / 4` of rank `n % 4`.
+pub fn own(form: Form, rank: usize, first: usize, end: usize) -> Range<usize> {
+    let before = |row: usize| (row + RANKS - 1 - rank) / RANKS;
+    match form {
+        Form::Few | Form::Many => first..end,
+        Form::Blocks | Form::Two => {
+            let each = (end - first).div_ceil(RANKS);
+            let at = |rank: usize| (first + rank * each).min(end);
+            at(rank)..at(rank + 1)
+        }
+        Form::Fourths => before(first)..before(end),
+    }
+}
+
+/// How many tokens at the end of a prompt go into a layer. As many come out as go into the next one.
+/// `ced_exact_win_tail_for_layer` and `ced_exact_compute_tail_for_layer`.
+fn tail(layer: usize) -> usize {
+    1 + 127 * (LAYERS - layer)
+}
+
+/// The layers of a pass with so many rows. For a prompt that is alone in it, `after` says how many of its tokens come in
+/// later passes. If the layers end before `TRIMS`, that one still compresses all rows, and nothing else is left to do.
+pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>> {
+    check!(rows > 0, "a pass without rows");
+    let mut form = match kind {
+        Kind::Decode => {
+            check!(rows <= FEW && after.is_none(), "{rows} rows of slots that write");
+            Form::Few
+        }
+        Kind::Prompt | Kind::PromptEnd => {
+            check!(after.is_some() || rows <= TOGETHER, "{rows} rows of several prompts");
+            check!(kind == Kind::Prompt || after.is_none_or(|after| after == 0), "the end of a prompt that goes on");
+            match rows {
+                LONG.. if after.is_some() => Form::Two,
+                SHARED.. => Form::Blocks,
+                _ => Form::Many,
+            }
+        }
+    };
+    // The first row that a layer needs.
+    let needs = |layer: usize| match after {
+        Some(after) if layer >= TRIMS => (rows + after).saturating_sub(tail(layer)).min(rows),
+        _ => 0,
+    };
+    let mut layers: Vec<Halves> = Vec::with_capacity(LAYERS);
+    for layer in 0..LAYERS {
+        let (from, first) = (needs(layer), if layer < TRIMS { 0 } else { needs(layer + 1) });
+        if from == rows {
+            break;
+        }
+        form = match form {
+            Form::Two | Form::Blocks if layer >= TRIMS && after.is_some() => match rows - from {
+                _ if first == 0 && layer < WHOLE => form,
+                SHARED.. if layer < WHOLE => Form::Fourths,
+                _ => Form::Many,
+            },
+            Form::Fourths if layer >= WHOLE || rows - from < STILL_SHARED => Form::Many,
+            _ => form,
+        };
+        if let Some(before) = layers.last_mut() {
+            // Something else happens to the streams first: they change places, the Engram adds to them, or all rows are
+            // compressed, for which another kernel makes the input in every form.
+            let compresses = layer == TRIMS && form != Form::Few;
+            before.goes_on = before.form == form && !ENGRAM_LAYERS.contains(&layer) && !compresses;
+        }
+        let starts = layers.last().is_none_or(|before| !before.goes_on);
+        layers.push(Halves { layer, form, end: rows, from, first, starts, goes_on: false });
+        if first == rows {
+            break;
+        }
+    }
+    Ok(layers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Form::*;
+
+    /// The layers at which something changes: layer, form, first row in, and first row out.
+    fn changes(kind: Kind, rows: usize, after: Option<usize>) -> Vec<(usize, Form, usize, usize)> {
+        let layers = plan(kind, rows, after).unwrap();
+        let mut found: Vec<(usize, Form, usize, usize)> = Vec::new();
+        for (number, half) in layers.iter().enumerate() {
+            assert_eq!((half.layer, half.end), (number, rows));
+            if found.last().is_none_or(|last| (last.1, last.2, last.3) != (half.form, half.from, half.first)) {
+                found.push((number, half.form, half.from, half.first));
+            }
+        }
+        found
+    }
+
+    /// The layers that make their input themselves.
+    fn starting(kind: Kind, rows: usize, after: Option<usize>) -> Vec<usize> {
+        let layers = plan(kind, rows, after).unwrap();
+        for pair in layers.windows(2) {
+            assert_eq!(pair[0].goes_on, !pair[1].starts);
+        }
+        assert!(!layers.last().unwrap().goes_on);
+        layers.iter().filter(|half| half.starts).map(|half| half.layer).collect()
+    }
+
+    // The rows of the prompts are those in the trace of ds41-fast.
+
+    #[test]
+    fn a_decode_pass_works_on_all_rows() {
+        assert_eq!(changes(Kind::Decode, 192, None), [(0, Few, 0, 0)]);
+        assert_eq!(starting(Kind::Decode, 6, None), [0, 1, 14]);
+        plan(Kind::Decode, 193, None).unwrap_err();
+    }
+
+    #[test]
+    fn a_short_prompt_only_ends_with_one_row() {
+        assert_eq!(changes(Kind::PromptEnd, 100, Some(0)), [(0, Many, 0, 0), (39, Many, 0, 99)]);
+        assert_eq!(changes(Kind::PromptEnd, 1, Some(0)), [(0, Many, 0, 0)]);
+        assert_eq!(starting(Kind::PromptEnd, 100, Some(0)), [0, 1, 14, 20]);
+    }
+
+    #[test]
+    fn the_last_layers_need_fewer_rows() {
+        assert_eq!(
+            changes(Kind::PromptEnd, 600, Some(0)),
+            [
+                (0, Many, 0, 0), (35, Many, 0, 91), (36, Many, 91, 218), (37, Many, 218, 345), (38, Many, 345, 472),
+                (39, Many, 472, 599),
+            ]
+        );
+        assert_eq!(starting(Kind::PromptEnd, 600, Some(0)), [0, 1, 14, 20]);
+    }
+
+    #[test]
+    fn blocks_become_fourths_when_rows_are_left_out() {
+        assert_eq!(
+            changes(Kind::PromptEnd, 1000, Some(0)),
+            [
+                (0, Blocks, 0, 0), (32, Fourths, 0, 110), (33, Fourths, 110, 237), (34, Fourths, 237, 364),
+                (35, Fourths, 364, 491), (36, Fourths, 491, 618), (37, Many, 618, 745), (38, Many, 745, 872),
+                (39, Many, 872, 999),
+            ]
+        );
+        assert_eq!(starting(Kind::PromptEnd, 1000, Some(0)), [0, 1, 14, 20, 32, 37]);
+        let long = changes(Kind::PromptEnd, 5000, Some(0));
+        assert_eq!(long[..3], [(0, Blocks, 0, 0), (20, Fourths, 2459, 2586), (21, Fourths, 2586, 2713)]);
+        assert_eq!(changes(Kind::PromptEnd, 9000, Some(0))[..2], [(0, Two, 0, 0), (20, Fourths, 6459, 6586)]);
+    }
+
+    #[test]
+    fn chunks_far_from_the_end_stop_early() {
+        for (rows, after, form) in [(16384, 23616, Two), (16384, 7232, Two), (2000, 2541, Blocks), (12, 5000, Many)] {
+            assert_eq!(changes(Kind::Prompt, rows, Some(after)), [(0, form, 0, 0)]);
+            assert_eq!(plan(Kind::Prompt, rows, Some(after)).unwrap().len(), TRIMS);
+        }
+        // Layer 20 fills the window with 41 rows, and nobody needs what comes out of it.
+        assert_eq!(changes(Kind::Prompt, 1000, Some(2500)), [(0, Blocks, 0, 0), (20, Many, 959, 1000)]);
+        assert_eq!(changes(Kind::Prompt, 1000, Some(2000))[1..3], [(20, Many, 459, 586), (21, Many, 586, 713)]);
+        let near = changes(Kind::Prompt, 1000, Some(1800));
+        assert_eq!(near[1..4], [(20, Fourths, 259, 386), (21, Fourths, 386, 513), (22, Many, 513, 640)]);
+    }
+
+    #[test]
+    fn several_prompts_keep_all_rows() {
+        assert_eq!(changes(Kind::PromptEnd, 900, None), [(0, Blocks, 0, 0)]);
+        assert_eq!(changes(Kind::PromptEnd, 24 * 64, None), [(0, Blocks, 0, 0)]);
+        assert_eq!(starting(Kind::PromptEnd, 900, None), [0, 1, 14, 20]);
+        plan(Kind::PromptEnd, 2049, None).unwrap_err();
+        plan(Kind::PromptEnd, 100, Some(1)).unwrap_err();
+    }
+
+    #[test]
+    fn each_row_has_one_rank() {
+        for (form, first, end) in [(Blocks, 0, 1001), (Fourths, 110, 1000), (Fourths, 0, 1), (Fourths, 7, 7)] {
+            let parts = [0, 1, 2, 3].map(|rank| own(form, rank, first, end));
+            assert_eq!(parts.iter().map(|part| part.len()).sum::<usize>(), end - first);
+        }
+        assert_eq!([0, 1, 2, 3].map(|rank| own(Fourths, rank, 110, 1000).len()), [222, 222, 223, 223]);
+        assert_eq!(own(Blocks, 3, 0, 1001), 753..1001);
+        assert_eq!(own(Many, 3, 5, 9), 5..9);
+    }
+}

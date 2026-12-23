@@ -1,0 +1,64 @@
+//! Why an answer is over, in the words of each interface.
+
+use crate::write::push_quoted;
+use std::vec::Vec;
+use stops::End;
+
+ghost { from Rattle.answers.specs use chat_reason, message_reason, text_reason, word };
+
+/// The `finish_reason` of a chat. `calls` says whether the answer has a whole call, and `broken` whether it has one
+/// that isn't.
+#[total]
+pub fn push_chat_reason(out: &mut Vec<u8>, end: &End, broken: bool, calls: bool)
+    ensures { out.new ≡ out.old ++ word (chat_reason end.now broken calls) }
+{
+    let reason: &[u8] = match end {
+        End::Stop(_) => b"stop",
+        End::Done(code) => {
+            if broken {
+                b"length"
+            } else if calls {
+                b"tool_calls"
+            } else if *code == 1 {
+                b"stop"
+            } else {
+                b"length"
+            }
+        }
+    };
+    push_quoted(out, reason);
+}
+
+/// The `finish_reason` of a completion.
+#[total]
+pub fn push_text_reason(out: &mut Vec<u8>, end: &End)
+    ensures { out.new ≡ out.old ++ word (text_reason end.now) }
+{
+    let reason: &[u8] = match end {
+        End::Done(code) if *code != 1 => b"length",
+        _ => b"stop",
+    };
+    push_quoted(out, reason);
+}
+
+/// The `stop_reason` of a message.
+#[total]
+pub fn push_message_reason(out: &mut Vec<u8>, end: &End, broken: bool, calls: bool)
+    ensures { out.new ≡ out.old ++ word (message_reason end.now broken calls) }
+{
+    let reason: &[u8] = match end {
+        End::Stop(_) => b"stop_sequence",
+        End::Done(code) => {
+            if broken {
+                b"max_tokens"
+            } else if calls && *code != 3 {
+                b"tool_use"
+            } else if *code == 1 {
+                b"end_turn"
+            } else {
+                b"max_tokens"
+            }
+        }
+    };
+    push_quoted(out, reason);
+}

@@ -1,0 +1,50 @@
+-- The calls of tools. `tidied` says how the value of a parameter that isn't text is written.
+
+from Prim.Native.Nat use suc, ℕ
+from Rattle.answers.specs.Write use array, ascii, escapes, field, listed, object, quoted, word
+from Rattle.calls.types use Answer, Call, Param
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from RattleGenerated.Prelude use cond
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+
+unfoldable pub has_calls : Answer → Bool
+has_calls answer = ltb 0 (length answer.calls)
+
+abbrev pub param_value : (tidied : List ℕ → List ℕ) → Param → List ℕ
+param_value tidied param = cond param.is_text (quoted (encode_all param.value)) (tidied param.value)
+
+abbrev pub param_field : (tidied : List ℕ → List ℕ) → Param → List ℕ
+param_field tidied param = quoted (encode_all param.name) ++ b':' ∷ param_value tidied param
+
+abbrev pub param_fields : (tidied : List ℕ → List ℕ) → List Param → List (List ℕ)
+param_fields _ [] = []
+param_fields tidied (param ∷ rest) = param_field tidied param ∷ param_fields tidied rest
+
+abbrev pub arguments : (tidied : List ℕ → List ℕ) → Call → List ℕ
+arguments tidied call = object (param_fields tidied call.params)
+
+-- What a call of an OpenAI answer is named: the request's number, and the call's place in the answer.
+abbrev pub call_name : (id at : ℕ) → List ℕ
+call_name id at = quoted (ascii "call_" ++ (of_natural id ++ b'_' ∷ of_natural at))
+
+-- The arguments are a text that has JSON in it.
+abbrev pub openai_call : (tidied : List ℕ → List ℕ) (id at : ℕ) → Call → List ℕ
+openai_call tidied id at call = object [
+  field "id" (call_name id at),
+  field "type" (word "function"),
+  field "function" (object [
+    field "name" (quoted (encode_all call.name)),
+    field "arguments" (quoted (arguments tidied call))
+  ])
+]
+
+abbrev pub openai_calls_from : (tidied : List ℕ → List ℕ) (id at : ℕ) → List Call → List (List ℕ)
+openai_calls_from _ _ _ [] = []
+openai_calls_from tidied id at (call ∷ rest) = openai_call tidied id at call ∷ openai_calls_from tidied id (suc at) rest
+
+abbrev pub openai_calls : (tidied : List ℕ → List ℕ) (id : ℕ) → List Call → List ℕ
+openai_calls tidied id calls = array (openai_calls_from tidied id 0 calls)
