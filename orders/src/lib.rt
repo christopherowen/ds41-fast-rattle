@@ -180,7 +180,7 @@ pub fn order_of(words: &[u32]) -> Option<Order>
     Some(order)
 }
 
-/// The answer that these bytes begin with.
+/// The answer that these bytes begin with. `More` says how many bytes there have to be before it is worth asking again.
 #[total]
 pub fn take(from: &[u8]) -> Taken
     ensures an_answer {
@@ -198,6 +198,7 @@ pub fn take(from: &[u8]) -> Taken
         → (count : ℕ) × (result ≡ Taken.More count) × (length from.now < count)
             × (count ≤ length (bytes (answer_message answer)))
     }
+    ensures some_are_missing { (count : ℕ) → result ≡ Taken.More count → (length from.now < count) × (count ≤ 67108872) }
 {
     if from.len() < 8 {
         return Taken::More(8);
