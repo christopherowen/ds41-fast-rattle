@@ -1,6 +1,196 @@
 //! What several kernels of the drafter use. Most are macros, because Lean follows no call that is left in a kernel.
 
-use cuda_device::{convert, float, warp};
+use core::cell::UnsafeCell;
+use cuda_device::shared::cvta_generic_to_shared_u32;
+use cuda_device::{convert, float, ptx_asm, warp};
+use ds41_common::Quad;
+
+/// Repeats a block for each number. The number is a constant, so that arrays which it indexes stay in registers.
+macro_rules! each {
+    ($i:ident in [$($n:literal)*] $body:block) => {
+        $({
+            #[allow(dead_code)]
+            const $i: usize = $n;
+            $body
+        })*
+    };
+}
+
+/// A word that other blocks, the CPU or the network card write, though not while this block reads it. What makes sure of
+/// that is a counter or the order of the kernels, which `tests/ptx` checks.
+#[repr(transparent)]
+pub struct Word<T>(UnsafeCell<T>);
+
+// SAFETY: see above.
+unsafe impl<T> Sync for Word<T> {}
+
+impl<T: Copy> Word<T> {
+    /// Reads it.
+    #[inline(always)]
+    pub fn get(&self) -> T {
+        // SAFETY: nobody writes it meanwhile.
+        unsafe { *self.0.get() }
+    }
+
+    /// Writes it.
+    #[inline(always)]
+    pub fn set(&self, value: T) {
+        // SAFETY: nobody reads or writes it meanwhile.
+        unsafe { *self.0.get() = value }
+    }
+}
+
+impl Word<f32> {
+    /// Reads it past the L1 cache, which may have what was there before.
+    #[inline(always)]
+    pub fn past_l1(&self) -> f32 {
+        let it: f32;
+        unsafe { ptx_asm!("ld.global.cg.f32 %0, [%1];", out("=f") it, in("l") self.0.get(), clobber("memory")) };
+        it
+    }
+}
+
+impl Word<u8> {
+    /// Writes it with a policy for the L2 cache.
+    #[inline(always)]
+    pub fn set_by(&self, value: u32, policy: u64) {
+        unsafe {
+            ptx_asm!(
+                "st.global.L2::cache_hint.u8 [%0], %1, %2;",
+                in("l") self.0.get(), in("h") value as u16, in("l") policy, clobber("memory")
+            );
+        }
+    }
+}
+
+impl Word<Quad> {
+    /// Reads it past the L1 cache, which may have what was there before.
+    #[inline(always)]
+    pub fn past_l1(&self) -> Quad {
+        let (a, b, c, d): (u32, u32, u32, u32);
+        unsafe {
+            ptx_asm!(
+                "ld.global.cg.v4.b32 {%0, %1, %2, %3}, [%4];",
+                out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("l") self.0.get(), clobber("memory")
+            );
+        }
+        Quad(a, b, c, d)
+    }
+
+    /// Reads it past the L1 cache, with a policy for the L2 cache.
+    #[inline(always)]
+    pub fn past_l1_by(&self, policy: u64) -> Quad {
+        let (a, b, c, d): (u32, u32, u32, u32);
+        unsafe {
+            ptx_asm!(
+                "ld.global.cg.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;",
+                out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("l") self.0.get(), in("l") policy,
+                clobber("memory")
+            );
+        }
+        Quad(a, b, c, d)
+    }
+
+    /// Writes it past the L1 cache, with a policy for the L2 cache.
+    #[inline(always)]
+    pub fn set_by(&self, it: [f32; 4], policy: u64) {
+        unsafe {
+            ptx_asm!(
+                "st.global.cg.L2::cache_hint.v4.f32 [%0], {%1, %2, %3, %4}, %5;",
+                in("l") self.0.get(), in("f") it[0], in("f") it[1], in("f") it[2], in("f") it[3], in("l") policy,
+                clobber("memory")
+            );
+        }
+    }
+
+    /// Writes one of its four numbers, while others may write the others.
+    #[inline(always)]
+    pub fn set_part(&self, part: usize, value: f32) {
+        // SAFETY: there are four.
+        unsafe { (self.0.get() as *mut f32).add(part % 4).write(value) }
+    }
+}
+
+/// A product that `ptxas` may still fuse with a sum that uses it, as nvcc leaves it. LLVM would fuse the two itself.
+#[inline(always)]
+pub fn product(a: f32, b: f32) -> f32 {
+    let it: f32;
+    unsafe { ptx_asm!("mul.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
+    it
+}
+
+/// The same for `f64`.
+#[inline(always)]
+pub fn product_f64(a: f64, b: f64) -> f64 {
+    let it: f64;
+    unsafe { ptx_asm!("mul.f64 %0, %1, %2;", out("=d") it, in("d") a, in("d") b, options(register_only)) };
+    it
+}
+
+/// The four numbers of a `Quad`.
+#[inline(always)]
+pub fn floats(it: Quad) -> [f32; 4] {
+    [f32::from_bits(it.0), f32::from_bits(it.1), f32::from_bits(it.2), f32::from_bits(it.3)]
+}
+
+/// A policy for lines that the L2 cache may drop first, because they are read once.
+#[inline(always)]
+pub fn evict_first() -> u64 {
+    let policy: u64;
+    unsafe { ptx_asm!("createpolicy.fractional.L2::evict_first.b64 %0, 1.0;", out("=l") policy) };
+    policy
+}
+
+/// A policy for lines that the L2 cache should keep.
+#[inline(always)]
+pub fn evict_last() -> u64 {
+    let policy: u64;
+    unsafe { ptx_asm!("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;", out("=l") policy) };
+    policy
+}
+
+/// Loads 16 bytes with a policy for the L2 cache.
+#[inline(always)]
+pub fn load_16(from: &Quad, policy: u64) -> Quad {
+    let (a, b, c, d): (u32, u32, u32, u32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;",
+            out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("l") from as *const Quad, in("l") policy,
+            clobber("memory")
+        );
+    }
+    Quad(a, b, c, d)
+}
+
+/// Starts to copy 16 bytes to shared memory, with a policy for the L2 cache.
+///
+/// # Safety
+/// Nobody touches the 16 bytes at `to` until the copy has arrived.
+#[inline(always)]
+pub unsafe fn copy_16<T>(to: *mut u32, from: &T, policy: u64) {
+    const { assert!(size_of::<T>() == 16 && align_of::<T>() == 16) };
+    unsafe {
+        ptx_asm!(
+            "cp.async.cg.shared.global.L2::cache_hint [%0], [%1], 16, %2;",
+            in("r") cvta_generic_to_shared_u32(to as *const u8), in("l") from as *const T, in("l") policy,
+            clobber("memory")
+        );
+    }
+}
+
+/// Loads 8 bytes with a policy for the L2 cache.
+#[inline(always)]
+pub fn load_8(from: &u64, policy: u64) -> u64 {
+    let it: u64;
+    unsafe {
+        ptx_asm!(
+            "ld.global.L2::cache_hint.u64 %0, [%1], %2;",
+            out("=l") it, in("l") from as *const u64, in("l") policy, clobber("memory")
+        );
+    }
+    it
+}
 
 /// An element of a dense tensor, which is either `$wide` or `$narrow`. The other one is empty.
 macro_rules! dense {

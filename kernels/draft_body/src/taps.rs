@@ -4,7 +4,7 @@
 use cuda_device::atomic::{AtomicOrdering::{Relaxed, Release}, SystemAtomicU32};
 use cuda_device::grid::dependency;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread,
+    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm, thread,
     verify, warp,
 };
 use ds41_common::{HIDDEN, put};
@@ -52,6 +52,17 @@ macro_rules! look {
             }
         }
     };
+}
+
+/// Lowers a word that the CPU sees too to `value`, if that is less. cuda-oxide's own `fetch_min` leaves out the `.sys`.
+#[inline(always)]
+fn lower(word: &SystemAtomicU32, value: u32) {
+    let _seen: u32;
+    // SAFETY: the address is that of an atomic word.
+    unsafe {
+        ptx_asm!("atom.global.sys.min.u32 %0, [%1], %2;", out("=r") _seen, in("l") word as *const SystemAtomicU32,
+            in("r") value, clobber("memory"));
+    }
 }
 
 #[cuda_module]
@@ -232,7 +243,8 @@ mod kernels {
             let slot = if row < slots.len() { slots[row] } else { slot } as usize;
             if slot < faults.len() {
                 if slot < fault_at.len() {
-                    fault_at[slot].fetch_min(if position >= 0 { position as u32 } else { 0 }, Relaxed);
+                    lower(&fault_at[slot], if position >= 0 { position as u32 } else { 0 });
+                    fence::threadfence_system();
                 }
                 faults[slot].store(if passes.len() > 0 { passes[0].load(Relaxed) } else { pass }, Release);
             }

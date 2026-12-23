@@ -1,9 +1,10 @@
 //! What the drafter does with its logits: their scales, the Markov head's part, the confidence, and the two best
 //! tokens for a fork. The paths and lines are those of ds41-fast.
 
+use crate::parts::product_f64;
 use cuda_core::DeviceCopy;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
 use ds41_common::{HIDDEN, put};
 
@@ -292,9 +293,9 @@ mod kernels {
             push(if there { logit * coupled_by } else { LOWEST }, token as i32, &mut scaled, &mut plain_tokens);
             let mut score = if there { logit } else { LOWEST };
             if !greedy {
-                let base = if there { float::mul_rn_f64(logit, by) } else { LOWEST };
+                let base = if there { product_f64(logit, by) } else { LOWEST };
                 let noise = noise(seed, position.wrapping_add(step as u64), token);
-                score = base + float::mul_rn_f64(coupling, noise);
+                score = base + product_f64(coupling, noise);
             }
             push(score, token as i32, &mut scores, &mut tokens);
             at += 256;
@@ -338,7 +339,7 @@ mod kernels {
             let mut at = thread;
             while at < vocabulary {
                 if row[at].is_finite() {
-                    let below = float::mul_rn_f64(row[at] as f64, coupled_by) - most;
+                    let below = product_f64(row[at] as f64, coupled_by) - most;
                     if below > -745.0 {
                         sum += below.exp();
                     }

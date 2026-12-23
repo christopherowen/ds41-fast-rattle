@@ -6,12 +6,17 @@
 mod parts;
 mod adapter;
 mod attention;
+mod experts;
 mod extras;
 mod forks;
+mod keys;
 mod logits;
+mod products;
+mod ring;
 mod routing;
 mod rows;
-mod keys;
+mod streams;
 mod taps;
+mod three;
 
 fn main() {}

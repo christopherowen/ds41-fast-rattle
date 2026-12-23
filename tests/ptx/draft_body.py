@@ -404,4 +404,246 @@ def _(rng, ratio, first, wide, count=2, source=1, pages=2, pool=10):
         Call('share_entries', 8, 256, [Slice('forks', 1), Slice('tables'), Slice('key', pool * 16384), Slice('fp4', pool * 4608), Slice('wide', pool * 4096 * wide), Slice('index', pool * 1088), source, ratio, pages])
 
 
+# ---------------------------------------------------------------- streams.rs
+@test('start_streams', cases=[dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF')])
+def _(rng, kinds, known=6):
+    e, w = (('wide' if k == 'F' else 'narrow') for k in kinds); n = 4
+    b = dict(tokens=i32(3, -1, 6, 5), wide_e=floats(rng, (known, HIDDEN), -9, 3), narrow_e=bf16(rng, (known, HIDDEN), -9, 3), wide_w=floats(rng, HIDDEN, -2, 2), narrow_w=bf16(rng, HIDDEN, -2, 2), streams=junk(rng, (n, 4, HIDDEN), np.uint16),
+             scales=junk(rng, n, np.float32), normed=junk(rng, (n, HIDDEN), np.uint16), codes=junk(rng, (n, HIDDEN), np.uint8), code_scales=junk(rng, (n, HIDDEN // 32), np.uint8)); o = [*b][5:]
+    return b, Call('dspark_dedup_embed_mhc_init_norm_quant_kernel', n, 256, ['tokens', f'{e}_e', int(e != 'wide'), f'{w}_w', int(w != 'wide'), *o, n, HIDDEN, known, EPS]), \
+        Call('start_streams', n, 256, [Slice('tokens'), some('wide_e', e == 'wide'), some('narrow_e', e != 'wide'), some('wide_w', w == 'wide'), some('narrow_w', w != 'wide'), Slice('streams', n * 2560), Slice('scales', n), Slice('normed', n * 1280),
+                                       Slice('codes', n * 1280), Slice('code_scales', n * 160), EPS])
+
+
+BY_COUNTER = 'the last block to arrive reads what the others wrote'
+
+
+def projected(rng, n, kinds):
+    f, o = (('wide' if k == 'F' else 'narrow') for k in kinds); pick = lambda n, k: [some(f'{x}_{n}', x == k) for x in ('wide', 'narrow')]
+    b = dict(scales=np.abs(floats(rng, n, -2, 1, 0)), parts=floats(rng, (n, 24, 8), -6, -1), arrived=np.zeros(1, np.uint32), wide_f=floats(rng, 3, -1, 1), narrow_f=bf16(rng, 3, -1, 1), wide_o=floats(rng, 24, -2, 2), narrow_o=bf16(rng, 24, -2, 2),
+             before=junk(rng, (n, 4), np.float32), after=junk(rng, (n, 4), np.float32), matrix=junk(rng, (n, 16), np.float32)); o3 = ['before', 'after', 'matrix']
+    return b, [f'{f}_f', int(f != 'wide'), f'{o}_o', int(o != 'wide')], o3, [*pick('f', f), *pick('o', o)], outs(b, *o3)
+
+
+for wide, name in ((True, 'project_streams_wide'), (False, 'project_streams_narrow')):
+    @test(name, cases=[dict(n=5), dict(n=8, kinds='BB'), dict(n=11, flips=0), dict(n=1, kinds='FB')], handover=BY_COUNTER)
+    def _(rng, n, kinds='FF', wide=wide, name=name, flips=0):
+        b, cpp, theirs, port, ours = projected(rng, n, kinds); b['parts'] = junk(rng, (n, 24, 8), np.float32)
+        b |= dict(streams=bf16(rng, (n, 4 * HIDDEN), -9, 1), weights=(floats if wide else bf16)(rng, (24, 4 * HIDDEN), -11, -4))
+        return b, Call(f'dspark_mhc_project_sinkhorn_kernel<{int(not wide)}, 8>'.replace('<1', '<true').replace('<0', '<false'), (24, 1, 8), 128, ['streams', 'weights', 'scales', 'parts', 'arrived' if n <= 8 else None, *cpp, *theirs, n, 4 * HIDDEN]), \
+            Call(name, 192, 128, [Slice('streams', n * 5120), Slice('weights', 24 * 5120), Slice('scales', n), Slice('parts', n * 48), Slice('arrived', 1), *port, *ours])
+
+
+@test('balance_mixes', cases=[dict(n=11), dict(n=16, kinds='BB')])
+def _(rng, n, kinds='FF'):
+    b, cpp, theirs, port, ours = projected(rng, n, kinds); return b, Call('dspark_sinkhorn_tiles_kernel', 2, 128, ['parts', 'scales', *cpp, *theirs, n]), Call('balance_mixes', 2, 128, [Slice('parts', n * 48), Slice('scales', n), *port, *ours])
+
+
+def updated(rng, mode, kind, drafts=2, length=3):
+    n = drafts * length; there = drafts + 1 if mode == 'first' else n; w, name, both = dense(rng, HIDDEN, kind); last = mode in ('mixed', 'plain')
+    b = dict(streams=bf16(rng, (there, 4, HIDDEN), -9, 2), after=floats(rng, (there, 4), -1, 1), matrix=floats(rng, (there, 16), -4, 0), before=floats(rng, (there, 4), -2, 1), **w, out=junk(rng, (n, 4, HIDDEN), np.uint16),
+             scales=junk(rng, n, np.float32), normed=junk(rng, (n, HIDDEN), np.uint16), codes=junk(rng, (n, HIDDEN), np.uint8), code_scales=junk(rng, (n, HIDDEN // 32), np.uint8), mixed=junk(rng, (n, HIDDEN), np.uint16))
+    b['streams'][0, 0, :9] = [0x7F00, 0x0100, 0x0080, 0x2000, 0x5F80, 0x2080, 0x5F7F, 0x8001, 0xDF80]
+    a = lambda it, there: it if there else None; o = [a('out', not last), a('scales', not last), 'normed', a('codes', not last), a('code_scales', not last), a('mixed', mode == 'mixed')]; sizes = [n * 2560, n, n * 1280, n * 1280, n * 160, n * 640]
+    flags = f'{mode == "first"}, {not last}, {mode == "mixed"}>'.lower(); slots = [drafts, length]
+    return b, flags, ['streams', 'after', 'matrix', 'before', name, DTYPE[kind], *o, n, *slots, HIDDEN, EPS], [Slice('streams', there * 2560), *slices('after', 'matrix', 'before'), *both, *[Slice(x or y, k if x else 0) for x, y, k in zip(o, ('out', 'scales', 'normed', 'codes', 'code_scales', 'mixed'), sizes)],
+                                                                                                       drafts, length if mode == 'first' else 0, EPS], n
+
+
+MODES = [dict(mode='first', kind='F32'), dict(mode='codes', kind='BF16'), dict(mode='mixed', kind='F32'), dict(mode='plain', kind='BF16')]
+
+
+@test('update_streams', cases=MODES)
+def _(rng, mode, kind):
+    b, flags, cpp, port, n = updated(rng, mode, kind); b['output'] = floats(rng, (n, HIDDEN), -8, 1)
+    return b, Call(f'dspark_mhc_post_update_norm_quant_256t_kernel<false, {flags}', n, 256, [cpp[0], 'output', *cpp[1:]]), Call('update_streams', n, 256, [Slice('output'), *port])
+
+
+class Buffers:
+    """The state of a ring whose three slots have four buffers each: this rank's, and those of the others."""
+    def __init__(self, rng, rank, each, make, own, lag=0, failed=0):
+        self.slab = make(rng, 12 * each // (4 if make is floats else 2), -8, 1); self.state = np.zeros(640, np.uint8); word = lambda at, *it: self.state.__setitem__(slice(at, at + 8 * len(it)), np.array(it, np.uint64).view(np.uint8))
+        word(0, 1007, 1000, rank | failed << 32); self.links = {(24 if own == 'send' else 120) + 8 * slot: ('slab', slot * 4 * each) for slot in range(3)} | {48 + 24 * slot + 8 * k: ('slab', (slot * 4 + 1 + k) * each) for slot in range(3) for k in range(3)}
+
+
+def ringed(rng, quarters, mode, kind, rank, failed=0):
+    b, flags, cpp, port, n = updated(rng, mode, kind); r = Buffers(rng, rank, n * HIDDEN * (2 if quarters else 4) // (4 if quarters else 1), bf16 if quarters else floats, 'aux' if quarters else 'send', failed=failed); b |= dict(state=r.state, slab=r.slab)
+    return b, Call(f'dspark_ring_fused_mhc_epilogue_256t_kernel<{str(quarters).lower()}, {flags}', n, 256, [None, 'state', np.uint64(0), None, *cpp]), \
+        Call('update_streams_from_quarters' if quarters else 'update_streams_from_sums', n, 256, [Slice('state', 1), Slice('slab', r.slab.nbytes // 16), *port]), (), dict(state=r.links)
+
+
+RANKS = [dict(rank=k, **it) for k, it in enumerate(MODES)] + [dict(rank=2, failed=1, **MODES[1])]
+
+
+@test('update_streams_from_sums', cases=RANKS)
+def _(rng, **how): return ringed(rng, False, **how)
+@test('update_streams_from_quarters', cases=RANKS)
+def _(rng, **how): return ringed(rng, True, **how)
+
+
+# ---------------------------------------------------------------- three.rs
+def scored(rng, n, experts): return dict(states=bf16(rng, (n, HIDDEN), -6, 1), weights=bf16(rng, (experts, HIDDEN), -8, -2, 0), scores=junk(rng, (n, experts), np.float32))
+
+
+@test('score_few', cases=[dict(n=5), dict(n=16), dict(n=12, wide=1), dict(n=7, early=True), dict(n=6, early=False)])
+def _(rng, n, wide=0, experts=24, early=None):
+    b = scored(rng, n, experts); b['states'][0, :wide * 2560] = 0x3F80; b['weights'][:3, :wide * 2560] = 0x3C80
+    cpp = 'warp_kernel<5120>' if early is None else f'warp_pdl_kernel<5120, {str(early).lower()}>'
+    return b, Call('dspark_router_' + cpp, experts // 8, 32, ['states', 'weights', 'scores', n, experts]), Call('score_few', experts // 8, 32, [*slices('states', 'weights'), *outs(b, 'scores'), n, experts, bool(early)])
+
+
+@test('score_many', cases=[dict(n=20), dict(n=37)])
+def _(rng, n, experts=16):
+    b = scored(rng, n, experts); grid = (experts // 8, -(-n // 32)); b['states'][0, :2560] = 0x3F80; b['weights'][:3, :2560] = 0x3C80
+    return b, Call('dspark_router_bf16_tc_kernel<2>', grid, 128, ['states', 'weights', 'scores', n, experts, HIDDEN]), Call('score_many', grid, 128, [*slices('states', 'weights'), *outs(b, 'scores'), n, experts])
+
+
+@test('route_three', cases=[dict(kind='F32', n=9), dict(kind='BF16', n=70), dict(kind='F32', n=250, few=1), dict(kind='F32', n=9, experts=100)])
+def _(rng, **how): return routed(rng, **how)
+@test('route_three_early', cases=[dict(kind='F32', n=16, early=True), dict(kind='BF16', n=8, most=8, early=False), dict(kind='F32', n=8, most=8, early=True), dict(kind='BF16', n=12, early=False)])
+def _(rng, **how): return routed(rng, **how)
+
+
+def routed(rng, kind, n, experts=128, few=0, early=None, most=16):
+    bias, name, both = dense(rng, experts, kind, -6, -2); m = 3 * n
+    b = dict(scores=(1 / (1 + np.exp(-rng.normal(-2, 2, (n, experts))))).astype(np.float32), **bias, chosen=junk(rng, m, np.int32), weights=junk(rng, m, np.float32), actives=junk(rng, experts, np.int32), starts=junk(rng, experts + 1, np.int32), listed=junk(rng, m, np.int32),
+             pair_weights=junk(rng, m, np.float32), pair_of=junk(rng, m, np.int32), turns=junk(rng, m, np.uint8), active_count=junk(rng, 1, np.int32), counters=junk(rng, 2, np.uint32)); s = b['scores']; o = [*b][3:]
+    s[:, 40:] *= 1 - 0.9 * few; s[1] = np.nan; s[2] = np.nan; s[2, 5] = 0.5; s[3, rng.integers(0, experts, 40)] = np.nan; s[4] = np.round(s[4] * 4) / 4; s[5, 40:42] = np.inf; s[6] = -np.inf; s[6, 33] = 1; s[7] = np.nan; s[7, 1:3] = 0.25; s[8] = -b[name][:].astype(np.float32) * (kind == 'F32')
+    cpp = 'kernel' if early is None else f'pdl_kernel<{str(early).lower()}, {most}>'
+    return b, Call('dspark_router_topk3_csr_' + cpp, 1, 256, ['scores', name, DTYPE[kind], *o, n, experts]), Call('route_three' + '_early' * (early is not None), 1, 256, [Slice('scores'), *both, *outs(b, *o), n, experts, *([] if early is None else [early])])
+
+
+# ---------------------------------------------------------------- products.rs
+def coded(rng, rows, width, low=118, high=124):
+    """e4m3 codes, and scales for 32 of them."""
+    return fp8(rng, (rows, width)), rng.integers(low, high, (rows, width // 32)).astype(np.uint8)
+
+
+@test('first_queries_16', cases=[dict(drafts=2), dict(drafts=15, length=2), dict(drafts=1, length=1)])
+def _(rng, **how): return first_queries(rng, 16, **how)
+@test('first_queries_32', cases=[dict(drafts=18, length=2)])
+def _(rng, **how): return first_queries(rng, 32, **how)
+
+
+def first_queries(rng, rows, drafts, length=5, width=1024, inner=512):
+    a, a_scale = coded(rng, drafts + 1, inner); w, w_scale = coded(rng, width, inner); w_scale = w_scale[::32]; n = drafts * length; threads = 8 * rows
+    b = dict(rows=a, row_scales=a_scale, weights=w, weight_scales=w_scale.copy(), positions=places(rng, n), frequencies=np.exp(-np.arange(32) / 4).astype(np.float32), queries=junk(rng, (n, width), np.uint16)); names = ['rows', 'row_scales', 'weights', 'weight_scales', 'positions', 'frequencies']
+    return b, Call(f'dspark_dedup_wq_b_rope_kernel<{rows // 16}, 4, 8, 2>', width // 32, threads, [*names, 'queries', drafts, length, width, inner, 0]), Call(f'first_queries_{rows}', width // 32, threads, [*slices(*names), Slice('queries', n * width // 2), drafts, length, width, inner // 32])
+
+
+@test('shared_expert', cases=[dict(n=20), dict(n=40)], handover=BY_COUNTER)
+def _(rng, n, width=64):
+    a, a_scale = coded(rng, n, HIDDEN); (g, g_scale), (u, u_scale) = coded(rng, width, HIDDEN), coded(rng, width, HIDDEN); grid = (width // 4, -(-n // 32))
+    b = dict(rows=a, row_scales=a_scale, gate=g, gate_scales=g_scale[::32].copy(), up=u, up_scales=u_scale[::32].copy(), sums=junk(rng, (2, n, width), np.float32), arrived=np.zeros(grid[1] * width // 32, np.uint32), codes=junk(rng, (n, width), np.uint8), code_scales=junk(rng, (n, width // 32), np.uint8))
+    return b, Call('dspark_shared_w1w3_swiglu_quant_m32_kernel<16, 2>', grid, 128, [*b, n, width, HIDDEN]), Call('shared_expert', grid, 128, [*slices(*[*b][:8]), *outs(b, 'codes', 'code_scales'), n, width])
+
+
+# ---------------------------------------------------------------- experts.rs
+def packed_rows(rng, rows, count):
+    """Rows of `count` scales, each packed as a least one and one or two bits for each, or as plain bytes, and where each begins."""
+    out, at = [], []
+    for row in range(rows):
+        kind = int(rng.integers(0, 3)); at.append(sum(map(len, out))); least = int(rng.integers(118, 125))
+        if kind == 0: out.append(bytes([0]) + rng.integers(118, 128, count).astype(np.uint8).tobytes()); continue
+        out.append(bytes([kind, least]) + np.packbits(rng.integers(0, 2, count * kind).astype(np.uint8), bitorder='little').tobytes())
+    return np.frombuffer(b''.join(out) + bytes(8), np.uint8).copy(), np.array(at, np.uint32)
+
+
+class Experts:
+    """Rows and the three experts that each has, listed by expert, and the experts' weights. Some experts share theirs, since a test needs only a few."""
+    def __init__(self, rng, n, pool, packed):
+        self.b, self.links, self.rng, self.packed = {}, {}, rng, packed; self.ids = sorted(int(e) for e in rng.choice(128, pool, replace=False)); weight = 1 / (1 + rng.permutation(pool)); weight = weight / weight.sum()
+        pairs = sorted((int(e), row, slot) for row in range(n) for slot, e in enumerate(sorted(rng.choice(self.ids, 3, replace=False, p=weight)))); active = sorted({p[0] for p in pairs}); rest = 128 - len(active); self.pairs = len(pairs)
+        self.b |= dict(rows=np.array([p[1] for p in pairs], np.uint32), slots=np.array([p[2] for p in pairs], np.uint8), shares=rng.uniform(0.02, 1.5, len(pairs)).astype(np.float32), active=np.array(active + [0] * rest, np.uint32), count=np.array([len(active)], np.uint32),
+                       starts=np.array([sum(p[0] < e for p in pairs) for e in active] + [len(pairs)] * (rest + 1), np.uint32))
+
+    def table(self, name, parts, size):
+        """Pointers to an array for each expert, as C++ has them in `name_at`, and with lengths in elements of `size` bytes in `name_of` for Rust."""
+        at, of = np.zeros(128, np.uint64), np.zeros((128, 2), np.uint64); self.b |= {name: np.concatenate(parts), name + '_at': at, name + '_of': of}; self.links |= {name + '_at': {}, name + '_of': {}}; starts = np.cumsum([0] + [it.nbytes for it in parts])
+        for k, e in enumerate(self.ids):
+            which = k % len(parts); of[e, 1] = parts[which].nbytes // size; self.links[name + '_at'][8 * e] = self.links[name + '_of'][16 * e] = (name, int(starts[which]))
+
+    def layer(self, w, s, o, rows, columns, odd=0):
+        """The weights of a layer, and its scales, which are packed or not."""
+        count = columns // 32; blobs = [packed_rows(self.rng, rows, count) if self.packed else (self.rng.integers(118, 128, rows * count + odd).astype(np.uint8), None) for _ in range(3)]
+        self.table(w, [raw(self.rng, rows * columns // 2) for _ in range(3)], 16); self.table(s, [np.concatenate([it, np.zeros(-len(it) % 16, np.uint8)]) for it, _ in blobs], 1)
+        if self.packed: self.table(o, [at for _, at in blobs], 4)
+
+    def tables(self, *names):
+        """The tables' arguments for C++, and those for Rust."""
+        return [n + '_at' if n in self.b else None for n in names], [Slice(n + '_of', 128) if n in self.b else Slice('active', 0) for n in names]
+
+
+BY_TURNS = 'a row and its columns have a number that says whose turn it is'
+
+
+class Wire:
+    """The ring's control block and the GPU's state before a collective is sent, and its buffers. `way`: a credit that is there, one that the card's flag gives, no flags from the card, a fault known or not, and the first use of the state."""
+    def __init__(self, rng, way, n, width):
+        size = n * width * 4; self.b = b = dict(control=np.zeros(29312, np.uint8), state=np.zeros(640, np.uint8), slab=junk(rng, 3 * size // 4, np.float32), waves=np.zeros(128, np.uint8)); last, first = (1001, 1000) if way == 'first' else (1007, 1000)
+        def word(name, at, value, kind=np.uint64): b[name][at:at + kind().nbytes] = np.array([value], kind).view(np.uint8)
+        word('state', 0, last); word('state', 8, first); word('state', 16, 2, np.uint32); word('state', 20, way == 'known', np.uint32); word('state', 160, {'first': 0xFFFFFFFF, 'plain': 0}.get(way, 1), np.uint32)
+        word('state', 224, last + (way == 'there')); word('state', 232, last + (way == 'there')); word('control', 28, 5 * (way == 'fault'), np.uint32); word('control', 32, 1, np.uint32); word('control', 36, 1, np.uint32); word('control', 40, 4096)
+        for slot in range(3): word('control', 128 + 9728 * slot + 384, last - 2)
+        self.links = dict(state={24 + 8 * slot: ('slab', slot * size) for slot in range(3)}); self.cpp = [Struct('QQQIIi4x', 'control', 'state', 'waves', 3, 1 << 31 | 5, n)]
+        self.port = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * size // 16), Slice('waves', 1, 80), 3, 1 << 31 | 5]
+
+
+WAYS = ['there', 'card', 'plain', 'first', 'fault', 'known']
+
+
+def wired(rng, way, n, width):
+    """The buffers and arguments of a kernel that may send its sums."""
+    if way is None: return {}, {}, [bytes(40)], [], 'false'
+    it = Wire(rng, way, n, width); return it.b, it.links, it.cpp, it.port, 'true'
+
+
+def last_layers(name, rows, cases):
+    @test(name, cases=cases, handover=BY_TURNS)
+    def _(rng, n, pool=9, packed=True, shared=True, way=None, width=128, grid=5, odd=0):
+        it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width)
+        b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=rng.integers(118, 128, (it.pairs, 18)).astype(np.uint8), sums=junk(rng, (n, width), np.float32), turns=np.zeros((n, width // 64), np.uint32), counter=np.zeros(1, np.uint32)) | more
+        if shared: b['shared'] = floats(rng, (n, width))
+        theirs, mine = it.tables('w', 's', 'o'); del b['shares']
+        return b, Call(f'dspark_moe_w2_fused_combine_kernel<576, {rows // 16}, 2, 3, {sent}>', grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'sums', width, 'counter', 'rows', 'slots', 'shared' if shared else None, 'turns', *cpp]), \
+            Call(name, grid, 128, [Slice('codes'), *slices('scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots'), Slice('shared') if shared else Slice('codes', 0), Slice('sums', n * width // 4), *slices('turns', 'counter'), width, *port]), (), it.links | links
+
+
+last_layers('last_layers_16', 16, [dict(n=5), dict(n=40, shared=False), dict(n=3, packed=False)])
+last_layers('last_layers_32', 32, [dict(n=60), dict(n=50, packed=False, shared=False)])
+last_layers('last_layers_16_to_ring', 16, [dict(n=5, way=way) for way in WAYS])
+last_layers('last_layers_32_to_ring', 32, [dict(n=50, way=way) for way in ('there', 'card')])
+
+
+def first_layers(name, most, cases):
+    @test(name, cases=cases)
+    def _(rng, n, early, pool=9, packed=True, width=96, grid=5, odd=0):
+        it = Experts(rng, n, pool, packed); it.layer('g', 'gs', 'go', width, HIDDEN, odd); it.layer('u', 'us', 'uo', width, HIDDEN, odd); x, x_scales = coded(rng, n, HIDDEN); m = it.pairs; b = it.b | dict(x=x, x_scales=x_scales)
+        for layer in 'gate', 'up': w, scale = coded(rng, width, HIDDEN); b |= {f'shared_{layer}': w, f'shared_{layer}_scales': scale[::32].copy()}
+        b |= dict(shared_codes=junk(rng, (n, width), np.uint8), shared_scales=junk(rng, (n, width // 32), np.uint8), codes=junk(rng, (m, width), np.uint8), scales=junk(rng, (m, width // 32), np.uint8), counter=np.zeros(1, np.uint32)); del b['slots']
+        theirs, mine = it.tables('g', 'gs', 'go', 'u', 'us', 'uo'); head = ['x', 'x_scales', 'shared_gate', 'shared_gate_scales', 'shared_up', 'shared_up_scales', 'shared_codes', 'shared_scales', 'rows', 'shares', 'starts', 'active']; e = str(early).lower()
+        return b, Call(f'dspark_moe_w1w3_fused_pdl_kernel<{e}, {most}>', grid, 128, [*head, *theirs, 'codes', 'scales', n, HIDDEN, width, 'count', 'counter']), \
+            Call(name, grid, 128, [*slices(*head[:6]), *outs(b, *head[6:8]), *slices(*head[8:]), *mine, *outs(b, 'codes', 'scales'), n, width, *slices('count', 'counter'), early]), (), it.links
+
+
+first_layers('first_layers_8', 8, [dict(n=3, early=True), dict(n=8, early=False, packed=False), dict(n=5, early=True, packed=False, odd=1)])
+first_layers('first_layers_16', 16, [dict(n=11, early=True), dict(n=16, early=False, packed=False)])
+
+
+def all_last_layers(name, most, cases):
+    @test(name, cases=cases)
+    def _(rng, n, early, pool=7, packed=True, way=None, width=96, odd=0):
+        it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width); w, w_scales = coded(rng, width, 576); shared, shared_scales = coded(rng, n, 576); scale = lambda *n: rng.integers(118, 128, n).astype(np.uint8)
+        b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=scale(it.pairs, 18), shared_codes=shared, shared_scales=shared_scales, shared_w=w, shared_w_scales=w_scales[::32].copy(), sums=junk(rng, (n, width), np.float32)) | more; del b['shares']
+        theirs, mine = it.tables('w', 's', 'o'); tail = ['shared_codes', 'shared_scales', 'shared_w', 'shared_w_scales']; e = str(early).lower()
+        return b, Call(f'dspark_moe_w2_compact_pdl_kernel<{e}, {sent}, {most}>', width // 32, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'rows', 'slots', *tail, 'sums', n, width, *cpp]), \
+            Call(name, width // 32, 128, [*slices('codes', 'scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots', *tail), Slice('sums', n * width // 4), n, width, early, *port]), (), it.links | links
+
+
+all_last_layers('all_last_layers_8', 8, [dict(n=5, early=True), dict(n=8, early=False, packed=False)])
+all_last_layers('all_last_layers_16', 16, [dict(n=11, early=True), dict(n=16, early=False, packed=False)])
+all_last_layers('all_last_layers_8_to_ring', 8, [dict(n=5, early=True, way='there'), dict(n=8, early=False, way='card'), dict(n=4, early=True, way='known')])
+all_last_layers('all_last_layers_16_to_ring', 16, [dict(n=11, early=True, way='there'), dict(n=16, early=False, way='card'), dict(n=9, early=True, way='fault')])
+
+
 if __name__ == '__main__': main('draft_body')

@@ -1,6 +1,6 @@
 //! The drafter's attention, and the rotations next to it. The paths and lines are those of ds41-fast.
 
-use crate::parts::{e4m3x2, scale_for, sin_cos};
+use crate::parts::{e4m3x2, product, scale_for, sin_cos};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
 };
@@ -42,7 +42,7 @@ macro_rules! each {
     (@ $i:ident, $body:expr, $($at:literal)+) => { $({ let $i: usize = $at; $body; })+ };
 }
 
-/// The logit of a key, in base two. The product isn't fused with the difference that follows.
+/// The logit of a key, in base two. It is for `ptxas` to fuse the product with the difference that follows.
 #[inline(always)]
 fn logit(query: &[f32; 16], key: &[f32; 16], by: f32) -> f32 {
     let mut sum = 0.0f32;
@@ -52,7 +52,7 @@ fn logit(query: &[f32; 16], key: &[f32; 16], by: f32) -> f32 {
     sum += warp::shuffle_xor_f32(sum, 4);
     sum += warp::shuffle_xor_f32(sum, 2);
     sum += warp::shuffle_xor_f32(sum, 1);
-    float::mul_rn_f32(sum, by)
+    product(sum, by)
 }
 
 /// A softmax over keys that come one after another. All weights are relative to the largest logit so far.
@@ -134,7 +134,7 @@ macro_rules! attend {
                 let query = sixteen(queries[place], queries[place + 32]);
                 let by = scale * LOG2_E;
                 let nothing = dense!(wide, narrow, (first_head + head) as usize);
-                let mut it = Attending { most: float::mul_rn_f32(nothing, LOG2_E), total: 1.0, out: [0.0; 16] };
+                let mut it = Attending { most: product(nothing, LOG2_E), total: 1.0, out: [0.0; 16] };
 
                 let span = spans[draft] as u32;
                 let count = span & 255;
