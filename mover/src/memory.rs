@@ -69,6 +69,7 @@ shared! {
     cuda_device::atomic::SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
+    ds41_streams::wire::Waves
 }
 
 /// Bytes on the GPU, as cuda-core wants to know them.

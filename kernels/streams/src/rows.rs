@@ -3,7 +3,7 @@
 //! The paths and lines are those of ds41-fast's src/runtime.
 
 use crate::tools::floats;
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, verify,
 };
@@ -26,7 +26,7 @@ macro_rules! prefetch {
 // The C++ loops of the copies go on from the last block with the first thread, for grids that the host limits. Here the
 // host launches as many blocks as there are words, so that a thread has one.
 #[cuda_module]
-mod copies {
+pub mod copies {
     use super::*;
 
     /// `rt_sp_wo_a2a_pack_kernel` (03_device_mem_mma.cuh:69): puts a row's codes and scales side by side, and fills the
@@ -53,8 +53,8 @@ mod copies {
         };
     }
 
-    /// `rt_sp_wo_a2a_unpack_kernel` (03_device_mem_mma.cuh:96): takes the codes and the scales of `rows` rows from each of
-    /// four ranks apart. A rank's part of `packed` has room for `stride` rows.
+    /// `rt_sp_wo_a2a_unpack_kernel` (03_device_mem_mma.cuh:96): takes the codes and the scales of `rows` rows from each
+    /// of four ranks apart. A rank's part of `packed` has room for `stride` rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -97,8 +97,8 @@ mod copies {
         }
     }
 
-    /// `rt_sp_pack_moe_ag_kernel` (03_device_mem_mma.cuh:236): puts a row's codes, scales, experts and their weights side
-    /// by side, in `wide` words of 16 bytes. The words after the first 333 are zeros.
+    /// `rt_sp_pack_moe_ag_kernel` (03_device_mem_mma.cuh:236): puts a row's codes, scales, experts and their weights
+    /// side by side, in `wide` words of 16 bytes. The words after the first 333 are zeros.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -132,8 +132,8 @@ mod copies {
         put!(packed, at, word);
     }
 
-    /// `rt_sp_unpack_moe_ag_kernel` (03_device_mem_mma.cuh:277): takes such rows apart, but for those of rank `own`, which
-    /// are in place. A rank has `stride` rows. `own` is over 3 if none is in place.
+    /// `rt_sp_unpack_moe_ag_kernel` (03_device_mem_mma.cuh:277): takes such rows apart, but for those of rank `own`,
+    /// which are in place. A rank has `stride` rows. `own` is over 3 if none is in place.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -180,8 +180,9 @@ mod copies {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
     ))]
-    pub fn pack_streams(
-        streams: &[Quad], mixes: &[Quad], mut packed: DisjointSlice<Quad>, firsts: &[u32], counts: &[u32], room: u32,
+    pub fn pack_stream_rows(
+        streams: &[Quad], mixes: &[Quad], mut packed: DisjointSlice<Quad, Grid>, firsts: &[u32], counts: &[u32],
+        room: u32,
     ) {
         let _ = launch;
         let rank = thread::blockIdx_y() as usize;
@@ -198,15 +199,15 @@ mod copies {
         );
     }
 
-    /// `rt_sp_ced_unpack_h4_ranges_kernel` (03_device_mem_mma.cuh:350): puts such rows into place, but for those of rank
-    /// `own`. Row `base` is the first of `streams`.
+    /// `rt_sp_ced_unpack_h4_ranges_kernel` (03_device_mem_mma.cuh:350): puts such rows into place, but for those of
+    /// rank `own`. Row `base` is the first of `streams`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
     ))]
-    pub fn unpack_streams(
-        packed: &[Quad], mut streams: DisjointSlice<Quad>, mut mixes: DisjointSlice<Quad>, firsts: &[u32],
+    pub fn unpack_stream_rows(
+        packed: &[Quad], mut streams: DisjointSlice<Quad, Grid>, mut mixes: DisjointSlice<Quad, Grid>, firsts: &[u32],
         counts: &[u32], room: u32, base: u32, own: u32,
     ) {
         let _ = launch;
@@ -228,11 +229,11 @@ mod copies {
 }
 
 #[cuda_module]
-mod prefetches {
+pub mod prefetches {
     use super::*;
 
-    /// `rt_l2_prefetch_paced_kernel` (03_device_mem_mma.cuh:387): one warp asks the L2 cache for 8 KiB at a time, with a
-    /// pause of `pause` nanoseconds after each.
+    /// `rt_l2_prefetch_paced_kernel` (03_device_mem_mma.cuh:387): one warp asks the L2 cache for 8 KiB at a time, with
+    /// a pause of `pause` nanoseconds after each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (from.len() >= 1))]
