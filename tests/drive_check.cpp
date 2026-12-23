@@ -1,0 +1,541 @@
+// Plays the clients and the movers of four ranks for the engine's main loop, and checks what each request gets.
+//
+//   g++ -std=c++17 -O2 drive_check.cpp -o drive_check
+//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word] ./drive_run
+//
+// `play/mover.hpp` has the movers. They get the words of the engine's orders, as they would come through the pipes, and
+// refuse what a mover may not be asked. Their model is a toy that needs all that a slot has. What a request should get is
+// computed apart from them, one token at a time.
+//
+// A schedule has settings of its own, and requests that come and go at any time, also while a pass runs. Many begin like
+// another one or go on from it, wait until it is further, or can't have a slot before one ends. For each request the tokens
+// are compared, and why it ends. Nothing may come after its end, no pass may run for it then, and it may not use entries of
+// a request with another salt. The engine may not rest or give up while requests are left.
+//
+// Three kinds of settings take turns: short texts with few slots and few pages, texts long enough to be kept as
+// checkpoints, and texts so long that a slot can run again from the middle on.
+//
+// In some schedules a row has numbers that aren't any now and then. No token comes from it, or from what depends on it. The
+// request has to end with an error if it needs such a token, and not otherwise.
+//
+// The last argument but one breaks a single thing in each schedule, to see whether this notices. Each schedule runs twice
+// for it. The first run counts how often there was something to break, and the second one breaks one of these.
+
+#include "play/mover.hpp"
+
+#include <cinttypes>
+#include <cstdlib>
+#include <fcntl.h>
+#include <random>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+using namespace play;
+
+static bool loud = false;
+
+struct Failure { std::string why; };
+static void fail_unless(bool so, const std::string &why) { if (!so) throw Failure{why}; }
+
+// ---- The engine
+
+struct Program {
+    int to, from;
+    pid_t child;
+    explicit Program(const char *path) {
+        int in[2], out[2];
+        if (pipe2(in, O_CLOEXEC) || pipe2(out, O_CLOEXEC)) exit(2);
+        child = fork();
+        if (child == 0) {
+            dup2(in[0], 0); dup2(out[1], 1);
+            execl(path, path, (char *)nullptr);
+            _exit(127);
+        }
+        close(in[0]); close(out[1]);
+        to = in[1]; from = out[0];
+    }
+    Program(const Program &) = delete;
+    ~Program() {
+        close(to); close(from);
+        kill(child, SIGKILL);
+        waitpid(child, nullptr, 0);
+    }
+    void all(bool out, void *data, size_t size) {
+        char *p = (char *)data;
+        while (size) {
+            const ssize_t n = out ? write(to, p, size) : read(from, p, size);
+            fail_unless(n > 0, "the engine ended");
+            p += n; size -= n;
+        }
+    }
+    void send(const List &message) {
+        List framed{(u32)message.size()};
+        framed.insert(framed.end(), message.begin(), message.end());
+        all(true, framed.data(), 4 * framed.size());
+    }
+    List receive() {
+        u32 count;
+        all(false, &count, 4);
+        List message(count);
+        all(false, message.data(), 4 * (size_t)count);
+        return message;
+    }
+};
+
+// ---- All ranks
+
+// The four movers, and the ring between them. All get the same orders, but only rank 0 is asked for experts.
+struct Ring {
+    std::vector<Mover> ranks;
+    explicit Ring(Breaker *breaker) { for (int rank = 0; rank < kRanks; ++rank) ranks.emplace_back(breaker); }
+    void load(u32 most, u32 pages, u32 slab, const std::string &pack) {
+        for (u32 rank = 0; rank < kRanks; ++rank) {
+            List words{rank, most, pages, slab, 1, (u32)pack.size()};
+            words.resize(words.size() + (pack.size() + 3) / 4);
+            memcpy(&words[6], pack.data(), pack.size());
+            ranks[rank].obey(message(kLoad, words));
+        }
+    }
+    // Rank 0's answer.
+    List obey(const List &order) {
+        const int count = !order.empty() && order[0] == kExperts ? 1 : kRanks;
+        std::vector<u64> sums;
+        for (int rank = 0; rank < count; ++rank) add(sums, tried(rank, [&] { return ranks[rank].obey(order); }), rank);
+        while (!sums.empty()) {
+            std::vector<u64> next;
+            for (int rank = 0; rank < count; ++rank) add(next, tried(rank, [&] { return ranks[rank].hear(sums); }), rank);
+            sums = next;
+        }
+        for (int rank = 1; rank < count; ++rank) fail_unless(ranks[rank].answer()[0] == ranks[0].answer()[0], "two ranks answer in other ways");
+        return ranks[0].answer();
+    }
+
+private:
+    template <class F> static std::vector<u64> tried(int rank, F work) {
+        try { return work(); } catch (const Refused &refused) { throw Failure{text("the mover of rank %d refuses: ", rank) + refused.why}; }
+    }
+    static void add(std::vector<u64> &sums, const std::vector<u64> &more, int rank) {
+        if (rank == 0) sums.assign(more.size(), 0);
+        fail_unless(sums.size() == more.size(), "two ranks want other sums");
+        for (size_t at = 0; at < sums.size(); ++at) sums[at] += more[at];
+    }
+};
+
+// ---- The clients
+
+struct Settings {
+    u32 slots, pages, longest;
+    u32 shortest_first, max_turns, shorts, max_short, chunk, min_rows, grace;
+    u32 parallel, paired, wide, most, all, slab, slabs;
+    u32 words, few, bad_once, salts;
+    u32 kind;
+};
+
+struct Rng {
+    std::mt19937_64 all;
+    explicit Rng(u64 seed) : all(seed) {}
+    u64 operator()() { return all(); }
+    u32 below(u32 n) { return all() % n; }
+    u32 within(u32 least, u32 most) { return least + below(most - least + 1); }
+    bool once_in(u32 n) { return below(n) == 0; }
+    // Small ones are as likely as large ones.
+    u32 scaled(u32 most) { u32 top = most; while (top > 1 && below(3)) top = (top + 1) / 2; return within(1, top); }
+};
+
+static Settings choose(Rng &rng) {
+    Settings one{};
+    one.kind = rng.below(3);
+    if (one.kind == 0) {
+        one.longest = rng.within(20, 900);
+        one.chunk = 1 + rng.scaled(400);
+        one.shorts = rng.once_in(4) ? 0 : rng.scaled(one.chunk);
+        one.min_rows = rng.within(2, 100);
+    } else if (one.kind == 1) {
+        one.longest = rng.within(700, 5000);
+        one.chunk = rng.once_in(3) ? 128 * rng.within(2, 20) : rng.within(300, 2600);
+        one.shorts = rng.within(0, 512);
+        one.min_rows = rng.within(193, 1024);
+    } else {
+        one.longest = rng.within(6000, 14000);
+        one.chunk = 128 * rng.within(21, 64);
+        one.shorts = rng.within(0, 1024);
+        one.min_rows = rng.within(193, 2048);
+    }
+    one.few = one.min_rows - 1;
+    one.slots = rng.once_in(3) ? rng.within(1, 2) : rng.once_in(3) ? rng.within(8, 32) : rng.within(2, 7);
+    one.pages = one.longest * (rng.once_in(3) ? 1 : rng.within(1, 4)) + rng.below(one.longest);
+    one.shortest_first = rng.below(2);
+    one.max_turns = rng.within(0, 6);
+    one.max_short = rng.within(1, 8);
+    one.grace = rng.once_in(2) ? 0 : rng.below(400000);
+    one.parallel = 640;
+    one.paired = 7168;
+    one.wide = 14336;
+    one.most = 8192;
+    const u32 pages = ((u32)(((u64)5 * one.pages + 1) / 2) + kPage - 1) / kPage + 4 * one.slots;
+    one.slab = rng.once_in(3) ? 1 : rng.within(1, 64);
+    one.slabs = (pages + one.slab - 1) / one.slab;
+    one.all = one.slab * one.slabs;
+    one.words = rng.once_in(3) ? 2 : rng.within(2, 60);
+    one.bad_once = rng.once_in(4) ? rng.within(20, 400) : 0;
+    one.salts = rng.once_in(3) ? rng.within(2, 3) : 1;
+    return one;
+}
+
+struct Request {
+    List prompt, given, wanted;
+    std::vector<u64> texts;  // the hash of each front of the prompt and what comes after it
+    Sample sample{};
+    u32 most = 0, stop = 0, reason = 0;
+    u64 salt = 0, id = 0;
+    bool has_stop = false, entered = false, cancelled = false, bad = false, done = false;
+    bool spoiled = false;    // whether its slot has rows without numbers, which the engine may not know yet
+    u32 end = 0;
+    u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
+};
+
+static void compute(Request &one, u32 words) {
+    Alone alone;
+    one.texts.assign(1, kStart);
+    auto add = [&](u32 token) { alone.add(token); one.texts.push_back(text_with(one.texts.back(), token)); };
+    for (u32 token : one.prompt) add(token);
+    while (true) {
+        const u32 token = alone.next(one.sample, words);
+        one.wanted.push_back(token);
+        if (one.has_stop && token == one.stop) one.reason = 1;
+        else if (one.wanted.size() == one.most) one.reason = 2;
+        if (one.reason) return;
+        add(token);
+    }
+}
+
+struct Counts {
+    u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0, keeps = 0;
+    u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, caught = 0;
+    u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
+    u64 ends[6] = {};
+    double most_orders = 0;
+};
+
+class Schedule {
+public:
+    Schedule(u64 seed, u32 requests, const char *path, Breaker *breaker, Counts &counts)
+        : rng_(seed), seed_(seed), count_(requests), set_(choose(rng_)), engine_(path), ring_(breaker), counts_(counts) {}
+
+    void play() {
+        Settings &s = set_;
+        if (loud) printf("slots %u, pages for %u tokens, texts up to %u; shortest first %u, %u turns; short up to %u, %u of them, chunk %u; stops from %u rows, grace %u; most %u, %u pages, slabs of %u; %u tokens, bad once in %u\n", s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk, s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once);
+        ring_.load(s.most, s.all, s.slab, text("toy %u %u", s.words, s.few));
+        Mover &first = ring_.ranks[0];
+        first.watch = [this](const Seen &seen) { look(seen); };
+        first.told = [this](u32 which, bool bad) { if (bad) request(which).bad = true; };
+        for (Mover &rank : ring_.ranks) { rank.bad_once = s.bad_once; rank.chance = seed_; }
+        engine_.send({s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk, s.min_rows, s.grace,
+                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.all, s.slab, s.slabs});
+        fail_unless(ring_.obey(engine_.receive())[0] == kDone, "no memory");
+        const u32 bases = rng_.within(1, 4);
+        for (u32 at = 0; at < bases; ++at) bases_.push_back(some_tokens(s.longest));
+        hurry_ = rng_.within(1, 12);
+        u64 idle = 0;
+        while (true) {
+            // Now and then the requests stay away until all is done.
+            if (made_ < count_ && (living_ == 0 || rng_.once_in(hurry_))) {
+                for (u32 more = rng_.once_in(6) ? rng_.within(1, 12) : 1; more > 0 && made_ < count_; --more) enter();
+            }
+            if (living_ > 0 && rng_.once_in(20)) cancel();
+            const List next = ask_next();
+            if (next[0] == 0) {
+                fail_unless(living_ == 0, text("the engine rests, and %u requests are left", living_));
+                if (made_ == count_) break;
+                fail_unless(++idle < 1000, "no request can run");
+                continue;
+            }
+            Words from(next);
+            from.one();
+            const List order = from.list();
+            obey(order);
+            fail_unless(orders_ <= bound_, text("%" PRIu64 " orders, and requests are left", orders_));
+        }
+        for (const Request &one : all_) fail_unless(!one.entered || one.done, "a request has no end");
+        done();
+    }
+
+private:
+    Rng rng_;
+    u64 seed_;
+    u32 count_;
+    Settings set_;
+    Program engine_;
+    Ring ring_;
+    Counts &counts_;
+    std::vector<List> bases_;
+    std::vector<Request> all_;
+    std::map<u64, u32> ids_;
+    u32 made_ = 0, living_ = 0, hurry_ = 1;
+    u64 now_ = 1000000, orders_ = 0, bound_ = 100;
+
+    List some_tokens(u32 count) {
+        List made(count);
+        const u32 kinds = rng_.once_in(3) ? 2 : kImage;
+        for (u32 &token : made) token = rng_.below(kinds);
+        return made;
+    }
+
+    // The number in the seed of a sample says which request it is.
+    Request &request(u32 which) {
+        fail_unless(which > 0 && which <= all_.size(), "a sample of nobody");
+        return all_[which - 1];
+    }
+
+    void enter() {
+        const Settings &s = set_;
+        Request one;
+        const u32 room = std::min(s.longest, s.pages);
+        // How it begins: anew, like a text that others begin with too, or like an earlier request, also with its answer.
+        u32 length = s.kind == 0 || rng_.once_in(3) ? rng_.scaled(room) : rng_.within(1, room);
+        if (!all_.empty() && !rng_.once_in(3)) {
+            const Request &old = all_[rng_.once_in(3) ? all_.size() - 1 : rng_.below(all_.size())];
+            List whole = old.prompt;
+            if (rng_.below(2)) whole.insert(whole.end(), old.given.begin(), old.given.end());
+            if (rng_.once_in(3)) whole.resize(rng_.within(1, whole.size()));
+            one.prompt = whole;
+            const u32 kind = rng_.below(4);
+            if (kind > 0) {
+                const List more = some_tokens(kind == 1 ? 1 : kind == 2 ? rng_.scaled(64) : rng_.scaled(room));
+                one.prompt.insert(one.prompt.end(), more.begin(), more.end());
+            }
+            if (one.prompt.size() > room && !rng_.once_in(10)) one.prompt.resize(rng_.within(1, room));
+        } else {
+            one.prompt = bases_[rng_.below(bases_.size())];
+            if (rng_.below(2)) length = one.prompt.size();
+            one.prompt.resize(length);
+            const u32 same = rng_.within(0, length);
+            if (rng_.below(2)) { const List more = some_tokens(length - same); std::copy(more.begin(), more.end(), one.prompt.begin() + same); }
+        }
+        const u32 left = one.prompt.size() < room ? room - one.prompt.size() : 0;
+        one.most = left == 0 || rng_.once_in(12) ? rng_.scaled(room) : rng_.within(1, std::min(left, rng_.once_in(4) ? left : 40));
+        if (rng_.once_in(100)) one.most = 0;
+        if (rng_.once_in(100)) one.prompt.clear();
+        if (!one.prompt.empty() && rng_.once_in(100)) one.prompt[rng_.below(one.prompt.size())] = kVocabulary + rng_.below(3);
+        one.has_stop = rng_.below(2);
+        one.stop = rng_.below(rng_.below(2) ? s.words : 200);
+        one.sample = {(u32)all_.size() + 1, (u32)rng_(), 0, as_word(1.0f), 0};
+        if (rng_.below(2)) { one.sample[2] = as_word(0.7f); one.sample[3] = as_word(0.9f); one.sample[4] = rng_.below(50); }
+        one.salt = rng_.below(s.salts) * 0x100000001ull;
+        ++made_;
+        // These could never run.
+        bool possible = !one.prompt.empty() && one.most > 0 && one.prompt.size() + one.most <= room;
+        for (u32 token : one.prompt) possible &= token < kVocabulary;
+        List event{0, one.most, one.has_stop, one.has_stop ? one.stop : 0};
+        event.insert(event.end(), one.sample.begin(), one.sample.end());
+        event.push_back((u32)one.salt);
+        event.push_back(one.salt >> 32);
+        put(event, one.prompt);
+        engine_.send(event);
+        const List heard = engine_.receive();
+        const bool taken = heard.at(0) == 1;
+        if (loud) printf("request %zu: %zu tokens and %u more, stop %d, salt %u: %s\n", all_.size() + 1, one.prompt.size(), one.most, one.has_stop ? (int)one.stop : -1, (u32)one.salt, taken ? "taken" : "refused");
+        fail_unless(taken == possible, taken ? "a request that can never run was taken" : text("a request with %zu tokens and %u more was refused", one.prompt.size(), one.most));
+        ++counts_.requests;
+        if (!taken) { ++counts_.refused; news(heard, 1); return; }
+        compute(one, s.words);
+        one.entered = true;
+        one.id = heard.at(1) | (u64)heard.at(2) << 32;
+        fail_unless(ids_.emplace(one.id, all_.size() + 1).second, "two requests with a number");
+        // Each turn makes a token of each request or a chunk, and what comes before a request's first turn has a bound too.
+        const u64 least = std::max(1u, std::min(s.chunk, 512u));
+        bound_ += 40 + 6 * (one.most + one.prompt.size() / least);
+        all_.push_back(one);
+        ++living_;
+        news(heard, 3);
+    }
+
+    void cancel() {
+        std::vector<u32> left;
+        for (u32 at = 0; at < all_.size(); ++at) if (!all_[at].done && !all_[at].cancelled) left.push_back(at);
+        if (left.empty()) return;
+        Request &one = all_[left[rng_.once_in(2) ? left.size() - 1 : rng_.below(left.size())]];
+        if (loud) printf("request %u isn't wanted any more\n", one.sample[0]);
+        one.cancelled = true;
+        one.unwanted = orders_;
+        engine_.send({1, (u32)one.id, (u32)(one.id >> 32)});
+        news(engine_.receive(), 0);
+    }
+
+    List ask_next() {
+        now_ += rng_.scaled(20000);
+        const u32 slack = rng_.once_in(3) ? 0 : rng_.scaled(300000);
+        engine_.send({2, (u32)now_, (u32)(now_ >> 32), slack, rng_.below(2)});
+        const List heard = engine_.receive();
+        if (heard.at(0) == 2) throw Failure{text("the engine gives up because of its fault %u", heard.at(1))};
+        news(heard, heard[0] == 0 ? 1 : 2 + heard.at(1));
+        return heard;
+    }
+
+    void obey(const List &order) {
+        ++orders_;
+        if (loud) show(order);
+        if (order[0] == kRun) count_writers(order);
+        const List answer = ring_.obey(order);
+        if (loud && answer[0] == kTokens && answer[2] > 0) { printf("   tokens"); for (size_t at = 3; at < answer.size(); ++at) printf(" %d", (int)answer[at]); printf("\n"); }
+        // The clients don't wait for the movers.
+        if (made_ < count_ && rng_.once_in(3 * hurry_)) enter();
+        if (living_ > 0 && rng_.once_in(25)) { cancel(); ++counts_.during; }
+        const u32 us = rng_.scaled(rng_.below(2) ? 50000 : 2000000);
+        now_ += us;
+        List event{3, us};
+        put(event, answer);
+        engine_.send(event);
+        const List heard = engine_.receive();
+        if (heard.at(0) == 2) throw Failure{text("the engine gives up after an answer because of its fault %u", heard.at(1))};
+        news(heard, 1);
+    }
+
+    // What the requests got.
+    void news(const List &heard, size_t at) {
+        Words from(heard);
+        from.at = at;
+        for (u32 left = from.one(); left > 0; --left) {
+            const u32 low = from.one();
+            const u64 id = low | (u64)from.one() << 32;
+            const u32 end = from.one();
+            const List tokens = from.list();
+            fail_unless(ids_.count(id), "news of a request that nobody knows");
+            const u32 which = ids_[id];
+            Request &one = request(which);
+            fail_unless(!one.done, text("news of request %u after its end", which));
+            for (u32 token : tokens) {
+                const size_t place = one.given.size();
+                fail_unless(place < one.wanted.size(), text("request %u gets more than %zu tokens", which, place));
+                fail_unless(one.wanted[place] == token, text("request %u gets token %u at %zu, and should get %u", which, token, place, one.wanted[place]));
+                one.given.push_back(token);
+            }
+            counts_.tokens += tokens.size();
+            if (end == 0) continue;
+            if (loud) printf("request %u ends with %u after %zu tokens\n", which, end, one.given.size());
+            const bool all = one.given.size() == one.wanted.size();
+            if (end == 1 || end == 2) fail_unless(all && one.reason == end, text("request %u ends with %u after %zu tokens, and should with %u after %zu", which, end, one.given.size(), one.reason, one.wanted.size()));
+            else if (end == 3) fail_unless(one.cancelled, text("request %u ends as if nobody wanted it", which));
+            else if (end == 5) fail_unless(one.bad, text("request %u ends with an error, and all its rows had numbers", which));
+            else throw Failure{text("request %u ends with %u", which, end)};
+            fail_unless(end == 3 || end == 5 || !one.bad, text("request %u goes on after a row without numbers", which));
+            one.done = true;
+            one.end = end;
+            if (one.cancelled) counts_.late = std::max(counts_.late, orders_ - one.unwanted);
+            --living_;
+            ++counts_.ends[end];
+        }
+        from.end();
+    }
+
+    // Compares a part of a pass with the request that it is for.
+    void look(const Seen &seen) {
+        const u32 which = seen.part.sample[0], length = seen.part.from + seen.part.rows();
+        Request &one = request(which);
+        fail_unless(!one.done, text("a pass runs %u rows for request %u after its end", seen.part.rows(), which));
+        fail_unless(seen.part.sample == one.sample, text("request %u has another sample in a pass", which));
+        fail_unless(length < one.texts.size() && seen.text == one.texts[length], text("slot %u has another text than request %u at %u", seen.part.slot, which, length));
+        fail_unless(seen.work.kind == kDecode || seen.part.prompt == one.prompt.size(), text("request %u has a prompt of %zu tokens, and a pass says %u", which, one.prompt.size(), seen.part.prompt));
+        for (u32 other : seen.others) fail_unless(request(other).salt == one.salt, text("request %u uses entries of request %u, which has another salt", which, other));
+        if (seen.spoiled) {
+            // The engine can't know of these rows before a token is missing. After that nobody else may begin with them,
+            // unless they are also in the slot of a request that the engine still takes for a good one.
+            bool open = request(seen.spoiled).end != 5;
+            for (const Request &other : all_) open |= &other != &one && other.spoiled && other.end != 5;
+            fail_unless(open, text("request %u begins with entries of request %u, which had no numbers", which, seen.spoiled));
+            ++counts_.caught;
+        }
+        one.spoiled |= seen.bad;
+        counts_.rows += seen.part.rows();
+        if (seen.starts) ++counts_.shared;
+        if (seen.work.kind != kDecode) {
+            ++counts_.prompts;
+            counts_.prompt_rows += seen.part.rows();
+        } else {
+            counts_.decode_rows += seen.part.rows();
+            if (seen.part.rows() > 1) ++counts_.several;
+        }
+    }
+
+    // How many requests have a token that could run, beside those that do in a decode pass.
+    void count_writers(const List &order) {
+        const size_t kind = 5 + 6 * order[3];
+        if (kind >= order.size() || order[kind] != kDecode) return;
+        ++counts_.decodes;
+        for (const Request &one : all_) counts_.could += !one.done && !one.given.empty();
+    }
+
+    static void show(const List &order) {
+        static const char *names[] = {"?", "Load", "Map", "Unmap", "Warm", "Run", "Draft", "Shorten", "Fork", "Join", "Keep", "Restore", "Forget", "Reset", "Replay", "Choose", "Ahead", "Stop"};
+        printf(" %s", names[order[0] <= 17 ? order[0] : 0]);
+        for (size_t at = 2; at < order.size() && at < 80; ++at) printf(" %d", (int)order[at]);
+        printf("\n");
+    }
+
+    void done() {
+        const Mover &first = ring_.ranks[0];
+        ++counts_.schedules;
+        counts_.orders += orders_;
+        counts_.passes += first.passes;
+        counts_.stops += first.stops;
+        counts_.copies += first.copies;
+        counts_.keeps += first.keeps;
+        counts_.restores += first.restores;
+        counts_.replays += first.replays;
+        counts_.most_orders = std::max(counts_.most_orders, (double)orders_ / bound_);
+    }
+};
+
+int main(int count, char **words) {
+    if (count < 5) {
+        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word] ./drive_run\n", words[0]);
+        return 2;
+    }
+    signal(SIGPIPE, SIG_IGN);
+    loud = getenv("LOUD") != nullptr;
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    const u32 schedules = atoi(words[1]), requests = atoi(words[2]);
+    const u64 seed = strtoull(words[3], nullptr, 10);
+    const char *path = words[count - 1];
+    const std::string broken = count > 5 ? words[4] : "";
+    Counts counts;
+    u32 failed = 0, breaks = 0;
+    std::map<std::string, u32> reasons;
+    for (u64 at = seed; at < seed + schedules; ++at) {
+        Breaker breaker;
+        breaker.kind = broken;
+        try {
+            Schedule(at, requests, path, &breaker, counts).play();
+            if (broken.empty() || breaker.seen == 0) continue;
+        } catch (const Failure &failure) {
+            printf("schedule %" PRIu64 ": %s\n", at, failure.why.c_str());
+            if (++failed >= 20 && broken.empty()) break;
+            continue;
+        }
+        breaker.which = mix(at, 99) % breaker.seen;
+        breaker.seen = 0;
+        ++breaks;
+        try {
+            Counts others;
+            Schedule(at, requests, path, &breaker, others).play();
+            ++reasons["nobody noticed"];
+        } catch (const Failure &failure) {
+            ++reasons[failure.why.find("refuses") != std::string::npos ? "a mover refused" : failure.why.find("gets") != std::string::npos ? "wrong tokens" : "something else"];
+        }
+    }
+    printf("%" PRIu64 " schedules, %" PRIu64 " requests of which %" PRIu64 " can never run; %" PRIu64 " end with a token, %" PRIu64 " with their length, %" PRIu64 " cancelled, %" PRIu64 " with an error\n",
+           counts.schedules, counts.requests, counts.refused, counts.ends[1], counts.ends[2], counts.ends[3], counts.ends[5]);
+    printf("%" PRIu64 " tokens; %" PRIu64 " orders, %" PRIu64 " passes, %" PRIu64 " rows, %" PRIu64 " of them of prompts in %" PRIu64 " parts; %" PRIu64 " stops, %" PRIu64 " copies, %" PRIu64 " starts with entries, %" PRIu64 " checkpoints, %" PRIu64 " restored, %" PRIu64 " replays\n",
+           counts.tokens, counts.orders, counts.passes, counts.rows, counts.prompt_rows, counts.prompts, counts.stops, counts.copies, counts.shared, counts.keeps, counts.restores, counts.replays);
+    printf("%" PRIu64 " decode passes with %" PRIu64 " rows for %" PRIu64 " tokens that could run, %" PRIu64 " parts with several rows; %" PRIu64 " requests began with rows without numbers; %" PRIu64 " cancelled during a pass, and at most %" PRIu64 " orders came before the end of one\n",
+           counts.decodes, counts.decode_rows, counts.could, counts.several, counts.caught, counts.during, counts.late);
+    printf("at most %.2f of the orders that are allowed\n", counts.most_orders);
+    if (!broken.empty()) {
+        printf("%u times %s was wrong:", breaks, broken.c_str());
+        for (const auto &[why, times] : reasons) printf(" %s %u,", why.c_str(), times);
+        printf("\n");
+    }
+    printf("%s\n", failed ? "failed" : "all is as it should be");
+    return failed != 0;
+}

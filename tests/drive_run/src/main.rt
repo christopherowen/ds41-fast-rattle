@@ -1,0 +1,288 @@
+//! Runs `drive` for a program that plays its clients and its movers, `tests/drive_check.cpp`.
+//!
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list is
+//! its count and its items. A 64-bit number is its low half and its high half.
+//!
+//! The first message has what doesn't change:
+//!
+//! - the slots, the tokens that the pool has room for, and the most tokens of a text;
+//! - for `order` whether the shortest prompt goes first, how many turns it may pass others over, how long a short one is,
+//!   how many of these run together, and the chunk of a long one;
+//! - for `cut` how many rows make a chunk that may stop, and how soon a prompt must end so that it doesn't;
+//! - for `resume` the most rows of a chunk, and from how many rows on the ranks share it, two halves of it take turns, and
+//!   the wide kernels run;
+//! - for `stage` the most rows of a pass, the pages, those of a slab, and the slabs.
+//!
+//! The answer to it is the first order for the movers, which gives memory to all pages. An order is its message, as the
+//! mover gets it. Later messages begin with their kind.
+//!
+//! - 0, a new request: the most tokens to make, 1 and the token that ends the text or 0 and 0, the seed (64 bits), the
+//!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. The answer is 1 and its number (64 bits), or 0 if
+//!   it could never run.
+//! - 1, a request's number (64 bits): nobody wants it any more. The answer is empty.
+//! - 2, what comes next, with the time (64 bits), the time until a token is late, and whether the server says so. The
+//!   answer is 0 if there is nothing to do, 1 and a list with the order's message, or 2 and why the engine can't go on.
+//! - 3, how many microseconds the last order took, and a list with the mover's answer as it sends it. The answer is 0, or 2
+//!   and why the engine can't go on.
+//!
+//! After all of these comes what the requests got since the last time: a count, and for each its number (64 bits), 0 or why
+//! it ends, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any more, 4
+//! if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the program ends.
+
+#![targets("x86_64-linux")]
+
+use cut::Config;
+use drive::books::Settings;
+use drive::request::{End, Request};
+use drive::{Drive, Fault, Next};
+use order::{Order as Rule, Shape};
+use orders::{message, take, Order, Sample, Taken};
+use resume::Engine as Rules;
+use stage::Stage;
+use std::io;
+use std::vec::Vec;
+use step::Times;
+use wire::words::{number, push_wide, to_bytes};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(first) = read_message() else {
+        return 1;
+    };
+    let mut at = 0;
+    let (slots, pages, longest) = (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
+    let rule = Rule { shortest_first: next(&first, &mut at) != 0, max_turns: next(&first, &mut at) };
+    let turn = Shape { short: next(&first, &mut at), max_short: next(&first, &mut at), chunk: next(&first, &mut at) };
+    let cuts = Config { min_rows: next(&first, &mut at), grace: next(&first, &mut at) };
+    let rules = Rules {
+        chunk: next(&first, &mut at),
+        parallel_rows: next(&first, &mut at),
+        paired_rows: next(&first, &mut at),
+        wide_rows: next(&first, &mut at),
+    };
+    let (most, all, slab, slabs) =
+        (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
+    if slots > 64 || pages >= 2147483648 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
+        return 2;
+    }
+    let mut numbers = Vec::new();
+    let mut one = 0;
+    while one < slabs {
+        numbers.push(one);
+        one += 1;
+    }
+    let map = Order::Map { slabs: numbers };
+    let (Some(stage), Some(words)) = (Stage::new(most, all, slab, slabs).give(&map), message(&map)) else {
+        return 2;
+    };
+    let mut drive = Drive::new(Settings { slots, pages, longest, rule, turn, cuts }, rules, stage);
+    if !write_message(&words) {
+        return 3;
+    }
+    loop {
+        let Some(message) = read_message() else {
+            return 0;
+        };
+        let mut at = 0;
+        let mut answer = Vec::new();
+        let kind = next(&message, &mut at);
+        if kind == 0 {
+            match drive.enter(read_request(&message, &mut at)) {
+                Some(id) => {
+                    answer.push(1);
+                    push_wide(&mut answer, id);
+                }
+                None => answer.push(0),
+            }
+        } else if kind == 1 {
+            drive.cancel(next_wide(&message, &mut at));
+        } else {
+            let after = if kind == 2 {
+                go_on(drive, &message, &mut at, &mut answer)
+            } else {
+                hear(drive, &message, &mut at, &mut answer)
+            };
+            let Some(after) = after else {
+                return if write_message(&answer) { 0 } else { 3 };
+            };
+            drive = after;
+        }
+        write_news(&mut answer, &mut drive);
+        if !write_message(&answer) {
+            return 3;
+        }
+    }
+}
+
+// What comes next. Nothing is left if the engine can't go on.
+fn go_on(drive: Drive, text: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) -> Option<Drive> {
+    let now = next_wide(text, at);
+    let times = Times { now, slack: next(text, at), paced: next(text, at) != 0 };
+    match drive.next(&times) {
+        Next::Rest(after) => {
+            answer.push(0);
+            Some(after)
+        }
+        Next::Order(after, order) => {
+            let Some(words) = message(&order) else {
+                answer.push(2);
+                answer.push(9);
+                return None;
+            };
+            answer.push(1);
+            write_list(answer, words.as_slice());
+            Some(after)
+        }
+        Next::Fault(fault) => {
+            answer.push(2);
+            answer.push(number_of(fault));
+            None
+        }
+    }
+}
+
+// The mover's answer.
+fn hear(drive: Drive, text: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) -> Option<Drive> {
+    let us = next(text, at);
+    let bytes = to_bytes(read_list(text, at).as_slice());
+    let Taken::Whole(heard, count) = take(bytes.as_slice()) else {
+        answer.push(2);
+        answer.push(8);
+        return None;
+    };
+    if count != bytes.len() {
+        answer.push(2);
+        answer.push(8);
+        return None;
+    }
+    match drive.heard(&heard, us) {
+        Ok(after) => {
+            answer.push(0);
+            Some(after)
+        }
+        Err(fault) => {
+            answer.push(2);
+            answer.push(number_of(fault));
+            None
+        }
+    }
+}
+
+fn number_of(fault: Fault) -> u32 {
+    match fault {
+        Fault::Order => 1,
+        Fault::Answer => 2,
+        Fault::Stall => 3,
+    }
+}
+
+fn read_request(text: &Vec<u32>, at: &mut usize) -> Request {
+    let most = next(text, at);
+    let (has_stop, stop) = (next(text, at), next(text, at));
+    let seed = next_wide(text, at);
+    let sample = Sample { seed, temperature: next(text, at), top_p: next(text, at), top_k: next(text, at) };
+    let salt = next_wide(text, at);
+    let stop = if has_stop == 0 { None } else { Some(stop) };
+    Request { prompt: read_list(text, at), most, stop, sample, salt }
+}
+
+fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
+    let news = drive.news();
+    answer.push(low(news.len() as u64));
+    for one in news {
+        push_wide(answer, one.id);
+        answer.push(match one.end {
+            None => 0,
+            Some(End::Stop) => 1,
+            Some(End::Length) => 2,
+            Some(End::Cancelled) => 3,
+            Some(End::Refused) => 4,
+            Some(End::Fault) => 5,
+        });
+        write_list(answer, one.tokens.as_slice());
+    }
+}
+
+// All numbers here are small. A larger one would be sent as the largest.
+fn low(value: u64) -> u32 {
+    if value > 4294967295 { 4294967295 } else { value as u32 }
+}
+
+// The next number of a message, or 0 after its end.
+fn next(message: &Vec<u32>, at: &mut usize) -> u32 {
+    if *at >= message.len() {
+        return 0;
+    }
+    let one = message[*at];
+    *at += 1;
+    one
+}
+
+fn next_wide(message: &Vec<u32>, at: &mut usize) -> u64 {
+    let (low, high) = (next(message, at), next(message, at));
+    low as u64 + 4294967296 * high as u64
+}
+
+fn read_list(message: &Vec<u32>, at: &mut usize) -> Vec<u32> {
+    let (mut list, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        list.push(next(message, at));
+        left -= 1;
+    }
+    list
+}
+
+fn write_list(answer: &mut Vec<u32>, list: &[u32]) {
+    answer.push(low(list.len() as u64));
+    answer.extend_from_copies(list);
+}
+
+// One message, without its count. The other side waits for an answer to it, so nothing comes after it.
+#[unconfined]
+fn read_message() -> Option<Vec<u32>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return None;
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+        if input.len() >= 4 {
+            let wanted = u32::from_le_bytes([input[0], input[1], input[2], input[3]]) as usize;
+            if input.len() / 4 > wanted {
+                return Some(words_of(&input));
+            }
+        }
+    }
+}
+
+// The words after the first one.
+fn words_of(input: &Vec<u8>) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), 1);
+    while at < input.len() / 4 {
+        words.push(u32::from_le_bytes([input[4 * at], input[4 * at + 1], input[4 * at + 2], input[4 * at + 3]]));
+        at += 1;
+    }
+    words
+}
+
+#[unconfined]
+fn write_message(message: &Vec<u32>) -> bool {
+    let mut output = Vec::new();
+    output.extend_from_copies(&low(message.len() as u64).to_le_bytes());
+    let mut at = 0;
+    while at < message.len() {
+        output.extend_from_copies(&message[at].to_le_bytes());
+        at += 1;
+    }
+    let mut rest = output.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}

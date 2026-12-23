@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs what the engine does next for tests/drive_check.cpp, which plays its clients and its movers. The engine doesn't
+# have it.
+rattle_binary(
+    name = "drive_run",
+    deps = [
+        "//cut",
+        "//drive",
+        "//order",
+        "//orders",
+        "//resume",
+        "//stage",
+        "//step",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)
