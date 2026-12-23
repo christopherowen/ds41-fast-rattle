@@ -5,8 +5,8 @@ use crate::device::*;
 use crate::packed::{ROW, place_of_x};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify,
-    warp, wmma,
+    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, verify, warp, wmma,
 };
 use ds41_common::put;
 
@@ -220,6 +220,7 @@ pub mod seed_rows {
     /// `g16_seed_kernel` (16b_lm_head_g16.cuh:441): the exact scores of a row's eight best tokens of a scan. The one at
     /// `top`, counted from 1, is a lower bound for the row's score of that rank, and goes to the other ranks as an f32.
     /// With `top` 0 the bound is open. `all` gets the eight scores, if it isn't empty.
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 61696, requires = (
@@ -311,6 +312,7 @@ macro_rules! join_bounds {
             use super::*;
 
             #[doc = $doc]
+            #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
@@ -350,6 +352,7 @@ macro_rules! score_list {
             use super::*;
 
             #[doc = $doc]
+            #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = $bytes, requires = (
@@ -415,6 +418,7 @@ pub mod best_of_list {
     /// `g16_final_kernel` (16b_lm_head_g16.cuh:539): the `top` best tokens of a list for each row, `stride` places to a
     /// row. `room` is 16 for `g16_final_kernel<16>` and 64 for `<64>`. A row whose tokens all lost to those of other
     /// ranks gets -1e300, and one that breaks the certificate an infinity, which is reported if there is where to.
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
