@@ -96,14 +96,19 @@ impl Order {
         learn(&mut self.0.borrow_mut().lines[stream].known, moment);
     }
 
+    /// Whether a stream has waited for all that another one was given.
+    pub fn is_behind(&self, stream: usize, other: usize) -> bool {
+        let state = self.0.borrow();
+        // A stream that was given nothing yet has no count.
+        let [known, given] = [stream, other].map(|line| state.lines[line].known.get(other).copied().unwrap_or(0));
+        known >= given
+    }
+
     /// Fails if a stream hasn't waited for all that the others were given.
     pub fn has_waited(&self, stream: usize, others: &[usize]) -> Result<()> {
-        let state = self.0.borrow();
         for &other in others {
-            // A stream that was given nothing yet has no count.
-            let [known, given] = [stream, other].map(|line| state.lines[line].known.get(other).copied().unwrap_or(0));
-            let [name, its] = [stream, other].map(|line| state.lines[line].name);
-            crate::check!(known >= given, "{name} ends a graph without waiting for {its}");
+            let [name, its] = [stream, other].map(|line| self.0.borrow().lines[line].name);
+            crate::check!(self.is_behind(stream, other), "{name} ends a graph without waiting for {its}");
         }
         Ok(())
     }

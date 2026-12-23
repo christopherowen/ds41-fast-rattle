@@ -109,6 +109,14 @@ for source in range(4):
     same.only('rust', rf'^copy-async h2d d_page_tables\+{start} <- h_page_tables\+\d+ {4 * end + 4} ', why, 'resume')
 same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", 'resume')
 same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these isn't here",
-          'resume|image|prefill_(24x64|sliced)|decode_grammar')
+          'resume|image|prefill_(24x64|sliced)')
+same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "
+          "pages that it had there, and the GPU still has these in its table", 'image')
 same.only('rust', '^copy-async h2d d_page_tables', "ds41-fast sends these in two halves",
           'prefill_(9000|16384|40000|sliced)')
+# The branches after the first ones: slots 40 and 41 start over, and get nearly the pages that they had.
+branch = f'({"|".join(str(4 * (slot * 4 + source) * 16384) for slot in (40, 41) for source in range(4))})'
+same.only('cpp', rf'^copy-async h2d d_page_tables\+{branch} <- h_page_tables\+\1 (284|568) ',
+          "ds41-fast sends a branch all of its pages, and here those that the GPU has in its table don't come again",
+          'fork_(deep|whole|second|nothing)')
+same.only('rust', r'^copy-async h2d d_page_tables\+\d+ <- h_page_tables\+\d+ 4 ', "the same", 'fork_deep')

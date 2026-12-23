@@ -12,7 +12,7 @@ use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
 use crate::orders::Branch;
 use crate::pages::Pages;
-use crate::pass::Branched;
+use crate::pass::{Branched, Drafts};
 use crate::work::{LONGEST, Rows, SLOTS, Work};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -166,6 +166,15 @@ struct Kept {
 }
 
 impl Slots {
+    /// Whether any slot has rows that may be taken back. `has_active_fork` and `has_any_spec_snapshot`.
+    pub fn drafts(&self) -> Drafts {
+        match self.branched {
+            Some(_) => Drafts::Branches,
+            None if self.known.iter().any(|slot| slot.unsure.is_some()) => Drafts::Yes,
+            None => Drafts::No,
+        }
+    }
+
     /// `pages` come and go by `slab` at a time. None of them is there yet.
     pub fn new(device: &Device, pages: usize, slab: usize) -> Result<Self> {
         let mut all = Pages::new(device, pages, slab)?;

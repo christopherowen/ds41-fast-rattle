@@ -23,9 +23,10 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from |
 | `ring.rs` | what the ranks do together, as a trait |
 | `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs` | only where they start |
-| `bin/traced.rs` | runs what is ported with the stand-ins of `tests/trace` |
+| `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 
-An order for something that isn't ported fails with a message that says so, and the mover ends.
+What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
+goes on without it (`leave_out_what_is_missing`), so that all the rest is in the trace.
 
 ## Launching a kernel
 
@@ -76,6 +77,9 @@ of a phase needs none.
   launched with and without it, and have to be two, made by one macro. `tests/trace/default_variants.txt` says how each
   kernel is launched.
 
+No two crates may have a kernel of the same name, or the mover can't be linked. `tests/trace/launchable.py` finds that
+too.
+
 A kernel that isn't ported yet gets a stand-in in `kernels/pending`, with the signature and the contract that the port
 will have. It stops the GPU. Add a file for your part of the mover. When the port is there, delete the stand-in and
 change the name of the crate at the launch.
@@ -83,7 +87,8 @@ change the name of the crate at the launch.
 ## Checking a port without a GPU
 
 `tests/trace` has stand-ins for `libcuda.so.1` that write down each call. `original.cu` runs ds41-fast's `Tp4Runtime`
-with them, and `bin/traced.rs` runs the mover. `compare.py` compares the two traces line by line, with all arguments.
+with them, and `bin/traced.rs` runs the mover: it gives it the orders that an engine would give for the same
+phases. `compare.py` compares the two traces line by line, with all arguments.
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`, with the tree of ds41-fast in ORIG.
@@ -113,7 +118,7 @@ To port a phase:
    the lines of `src/runtime` that ran. Port those and leave out the others. The list only knows the phases of
    `original.cu`. If the engine can reach a line in another way by default, add a phase there first. For what the ring
    and the disk do there are only stand-ins, so what follows their errors isn't in the list.
-2. Write it, and add the phase to `bin/traced.rs` with the same name.
+2. Write it where its `not_ported!` is. If a phase is new, add its orders to `bin/traced.rs`.
 3. Write `tests/trace/same/YOURS.py`. `same.launch` says how a launch of the C++ kernel looks here, with each slice as
    its buffer and its length. A launch without such a rule is compared by its buffers only, and `compare.py` says so.
 4. Say with `same.covers` which lines of a phase are ported. When all are, take it out.
@@ -121,7 +126,7 @@ To port a phase:
    reason.
 
 `layers/mixes.rs` is the example: its functions, `kernels/pending/src/mixes.rs` with the kernels that aren't ported,
-`mix_layers` and `mix_decode` in `bin/traced.rs`, and `tests/trace/same/mixes.py`. They cover all that mixes the streams
+and `tests/trace/same/mixes.py`. They cover all that mixes the streams
 in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`, which run in graphs.
 
 A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. What kernels
@@ -282,7 +287,7 @@ It seems better that the mover refuses to start then, but that is for the owner 
 ## What is left
 
 Five packages, which can be worked on at the same time. Each has its own files here, in `kernels/pending/src` and in
-`tests/trace/same`. In shared files each only adds lines: a phase in `bin/traced.rs`, a module in `lib.rs` and in
+`tests/trace/same`. In shared files each only adds lines: orders in `bin/traced.rs`, a module in `lib.rs` and in
 `kernels/pending/src/lib.rs`, a crate in `kernels.rs`, and a buffer in `Rows`. "Lines" are those of the code that ran by
 default, of all that are code (`tests/trace/default_lines.txt`).
 
@@ -318,17 +323,24 @@ Notes for them:
 - A pass calls the Engram so (3). Before the layers comes `Engram::begin`, which takes `Slots::fours`. A decode pass is
   cut before layers 1 and 14, and calls `Engram::bring` before each of its three graphs. `Engram::way` belongs to the
   key of a graph, since layer 14 needs fewer launches if its rows were made early. After a prompt's last wait comes
-  `Engram::end`. `look_up` and `mix_decode` in `bin/traced.rs` do all of this. In ds41-fast a decode pass with grammars
-  runs without graphs, and with a kernel for prompts (`decode_grammar`), which gives the same numbers.
+  `Engram::end`. In ds41-fast a decode pass with grammars runs without graphs, and with a kernel for prompts
+  (`decode_grammar`), which gives the same numbers.
 - `Early::read_layer_0` comes after the drafter's tokens are on their way to the host (4). `engram::join` puts the
   ranks' quarters of some rows together.
 - `Rows` has the memory that attention, the Engram and the experts take turns with (`shared`), and that for the quarters
-  of up to 192 rows (`quarter`, `quarters`). `pass.images` has the marks of rows that images fill, once they are ported.
+  of up to 192 rows (`quarter`, `quarters`). `pass.images()` has the marks of rows that images fill, if there are any.
+- `Gpu` has what all work needs: the device, the main stream, the streams beside it (`Side`), the ring and the kernels.
+  `gpu.on()` lends it as an `On`. Who gives work to `side.aux` may leave the wait for it to `side.join`, which each
+  graph and each pass ends with.
+- A decode pass runs `run_few` of attention and of the experts, in graphs that are kept (`passes/graphs.rs`). A graph is
+  found by its first layer, by `Engram::way`, and by `Alike`: what the kernels are chosen by. What is launched in a
+  decode pass may depend on nothing else, and everything that the mover remembers has to be as before after a graph,
+  since nothing of it happens when the graph runs again.
 - 3 owns the graphs. `Stream::capture` records what a stream is given. Another stream joins when it waits for an event
   that was recorded in the graph, and from then on its work is in the graph too. In the end the first stream has to
   have waited for all of that. What would go wrong is refused: work on a stream that isn't in the graph, a wait in the
-  graph for an event outside of it, and a wait outside for an event of the graph. `mix_drafts` in `bin/traced.rs` shows
-  how it is done. Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
+  graph for an event outside of it, and a wait outside for an event of the graph. `drafter::draft` shows how it is
+  done. Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
 - `Rows::sum_and_go_on` is the end of a half in decode passes, for 1 and 2. The drafter has its own, in two calls:
   `Ring::wait_for_draft`, and `Ring::sum_and_mix_draft` after the stream has waited for the mixes (4).
 - Many kernels of 1, 2 and 4 read the ring's own memory. `on.ring.memory()?` lends it: `control`, `state`, `waves`, and
@@ -337,8 +349,6 @@ Notes for them:
   takes `op` and `flags`, which `Ring::way` gives.
 - Only `rt_moe_decode_w1w3_lpt_redasync_kernel` signals an event while it runs. cuda-core has no launch for that. A
   plain event after it is right, but it waits longer (2).
-- `embed_tokens` of `kernels/core` doesn't clear `d_comp_topk_n` and `d_cand_count`, and `rt_embed_mhc_init_kernel`
-  does. Either 3 clears them with fills, or the kernel gets them back.
 - `Slots::hide` and `Slots::show` go around the writes of a source's entries (1). They do something only while a slot
   runs a part again.
 - `Slots::cut` and `Slots::join` end in `drafter::take_rows`, the rows that the drafter needs (4). It is only called
