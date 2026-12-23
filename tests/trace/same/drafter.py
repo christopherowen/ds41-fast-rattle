@@ -46,12 +46,13 @@ def unpack_batch(l):
 
 @same.launch('dspark_dedup_embed_mhc_init_norm_quant_kernel')
 def start_streams(l):
-    tokens, wide, is_bf16, norm, norm_is_bf16, streams, scale, x, codes, scales, m, row, vocabulary, epsilon = l.arguments
+    (tokens, wide, is_bf16, norm, norm_is_bf16, streams, scale, x, codes, scales, m, row, vocabulary,
+     epsilon) = l.arguments
     assert (is_bf16, norm_is_bf16, row, vocabulary) == ('1', '1', str(ROW), str(TOKENS))
     m = int(m)
     return 'start_streams', [
-        tokens, m, *same.nothing, wide, TOKENS * ROW // 8, *same.nothing, norm, ROW // 4, streams, m * ROW // 2, scale, m,
-        x, m * ROW // 4, *coded(codes, scales, m, ROW, 4), epsilon]
+        tokens, m, *same.nothing, wide, TOKENS * ROW // 8, *same.nothing, norm, ROW // 4, streams, m * ROW // 2, scale,
+        m, x, m * ROW // 4, *coded(codes, scales, m, ROW, 4), epsilon]
 
 # ---------------------------------------------------------------- the streams
 def grid(l, *blocks):
@@ -137,8 +138,8 @@ def spread_keys(l):
     keys, norm, is_bf16, positions, turns, out, drafts, length, epsilon = l.arguments
     assert is_bf16 == '1'
     m = int(drafts) * int(length)
-    return 'spread_keys', [keys, (int(drafts) + 1) * KEY, *same.nothing, norm, KEY, positions, m, turns, 32, out, m * KEY,
-                           drafts, length, epsilon]
+    return 'spread_keys', [keys, (int(drafts) + 1) * KEY, *same.nothing, norm, KEY, positions, m, turns, 32, out,
+                           m * KEY, drafts, length, epsilon]
 
 @same.launch('rt_dspark_kv_norm_rope_qdq_scatter_kernel')
 def finish_keys(l):
@@ -189,7 +190,8 @@ def score_many(l):
     return 'score_many', [x, m * ROW // 8, gate, EXPERTS * ROW // 8, scores, m * EXPERTS, m, experts]
 
 def chosen(l):
-    (scores, bias, bf16, ids, weights, active, starts, rows, shares, places, slots, count, work, m, experts) = l.arguments
+    (scores, bias, bf16, ids, weights, active, starts, rows, shares, places, slots, count, work, m,
+     experts) = l.arguments
     assert (bf16, experts) == ('0', str(EXPERTS))
     m = int(m)
     return [scores, m * EXPERTS, bias, EXPERTS, *same.nothing, *pairs(m, ids, weights), active, EXPERTS, starts,
@@ -277,8 +279,8 @@ def multiply(l):
     x, head, scales, out, m, rows, row, *extra = l.arguments
     assert (extra, rows, row) == (['0'] * 3, str(OWN), str(ROW))
     m = int(m)
-    return f'int8_tiles{l.template[0]}', [x, m * ROW // 8, head, OWN * ROW // 16, *same.nothing, scales, OWN, out, m * OWN,
-                                          *same.nothing * 3, m, rows]
+    return f'int8_tiles{l.template[0]}', [x, m * ROW // 8, head, OWN * ROW // 16, *same.nothing, scales, OWN, out,
+                                          m * OWN, *same.nothing * 3, m, rows]
 
 @same.launch('unpack_head7_kernel')
 def unpack_head(l):
@@ -374,12 +376,13 @@ def commit_staged(l):
 # These come before a pass that would lose what they need, or after one. What drafts have made waits in a graph's
 # buffer until the slots are cut.
 same.covers('(prefill|decode|verify)_.*|fork.*|resume|image',
-            r'\bd_(dspark_seed_(slot|pos|x|act_fp8|kv)|seed_stage)\b|\brt_dspark_commit_staged|^([|>] )?ring gather_bf16 ')
+            r'\bd_(dspark_seed_(slot|pos|x|act_fp8|kv)|seed_stage)\b|\brt_dspark_commit_staged|'
+            r'^([|>] )?ring gather_bf16 ')
 same.host(r'(?<=<- )h_dspark_seed(\+\d+)?', "ds41-fast sends these from vectors")
 
 # How the slot chooses its tokens is still there from its draft.
-same.only('cpp', r'^copy-async h2d d_sample_(seeds|temps|pos|top_ps) <- h_dspark_', "ds41-fast sends these again before "
-          "it follows another token", 'draft_follow.*')
+same.only('cpp', r'^copy-async h2d d_sample_(seeds|temps|pos|top_ps) <- h_dspark_', "ds41-fast sends these again "
+          "before it follows another token", 'draft_follow.*')
 
 # ---------------------------------------------------------------- the start
 same.only('rust', r'^(allocate device|fill) d_(token_ids|positions|sample_(seeds|pos|temps|top_ps)) ',

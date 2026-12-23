@@ -181,8 +181,8 @@ fn write(to: &mut setup::Batch, shape: Shape, slots: &[(Drafting, Known)]) -> Re
         check!((slot.token as usize) < VOCABULARY, "there is no token {}", slot.token);
         check!(0 < position && position <= i32::MAX as u32 - length as u32, "a draft at position {position}");
         check!(1 <= slot.depth && slot.depth as usize <= depth, "{} drafts of {depth}", slot.depth);
-        // The window has to end where the draft begins, or it has nothing but the row before. If it has all rows that it
-        // can have, their order doesn't matter.
+        // The window has to end where the draft begins, or it has nothing but the row before. If it has all rows that
+        // it can have, their order doesn't matter.
         let all = position.min(WINDOW as u32);
         let count = known.count.clamp(1, all);
         let own = if shape.drafts > 1 && depth > LEAST { slot.depth as usize } else { 0 };
@@ -275,12 +275,13 @@ mod tests {
     #[test]
     fn a_window_may_be_full_or_almost_empty() {
         let (mut it, shape) = (batch(), Shape { drafts: 1, depth: 7 });
-        for (position, count, first, seen) in [(300, 128, 0, 128), (300, 0, 299 % 128, 1), (1, 1, 0, 1), (90, 127, 0, 90)] {
+        let cases = [(300, 128, 0, 128), (300, 0, 299 % 128, 1), (1, 1, 0, 1), (90, 127, 0, 90)];
+        for (position, count, first, seen) in cases {
             write(&mut it, shape, &[(drafting(0, 1, position, 7), known(position, count))]).unwrap();
             assert_eq!((it.firsts[0], it.counts[0]), (first, seen | 1 << 16), "{count} rows before {position}");
         }
-        let wrong = [drafting(0, VOCABULARY as u32, 9, 7), drafting(0, 1, 0, 7), drafting(0, 1, 9, 8), drafting(0, 1, 9, 0)];
-        for wrong in wrong {
+        for (token, position, depth) in [(VOCABULARY as u32, 9, 7), (1, 0, 7), (1, 9, 8), (1, 9, 0)] {
+            let wrong = drafting(0, token, position, depth);
             assert!(write(&mut it, shape, &[(wrong, known(9, 9))]).is_err(), "{wrong:?}");
         }
     }

@@ -262,8 +262,8 @@ mod tests {
         assert_eq!(some_columns(&matrix, 8, 0..8), matrix);
     }
 
-    /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from a
-    /// program with its `encode_mxfp8` and the same weights.
+    /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from
+    /// a program with its `encode_mxfp8` and the same weights.
     const THEIRS: [(usize, usize, usize, u64); 4] = [
         (64, 576, 33024, 0x5753_f601_9f74_6044),
         (32, 1280, 36608, 0xd8ec_f5a8_ff7f_a14b),

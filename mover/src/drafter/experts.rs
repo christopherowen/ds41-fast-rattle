@@ -317,8 +317,8 @@ impl Body {
         let sizes = Sizes::whole(count, HIDDEN, INNER);
         let to = stream.write(&mut rows.shared, ..count * HIDDEN * size_of::<f32>())?;
         if count > PACKED {
-            let mut to = to.of()?;
-            product!(on, streams.floats_64_by_6, prepare_floats_64_by_6, [16, 64], 256, x, &its.w2, sizes, [&mut *to], 1);
+            let (mut to, w2) = (to.of()?, &its.w2);
+            product!(on, streams.floats_64_by_6, prepare_floats_64_by_6, [16, 64], 256, x, w2, sizes, [&mut *to], 1);
             return Ok(());
         }
         let mut to = to.of()?;

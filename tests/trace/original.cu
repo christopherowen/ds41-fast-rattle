@@ -217,7 +217,8 @@ static void wide(int count, How how = {}) {
         add(rows, slot, rt.kv_pool().slot_seq_len(slot), std::min(6, count - static_cast<int>(rows.slots.size())));
     forward(rows, how);
 }
-static void draft(const std::vector<int32_t>& slots, int k) {
+// `own` says how many of the `k` guesses each slot has asked for, if not all.
+static void draft(const std::vector<int32_t>& slots, int k, const std::vector<int32_t>& own = {}) {
     const int b = static_cast<int>(slots.size());
     std::vector<int32_t> tokens(b, 1000), last(b), out(b * k);
     std::vector<float> confidence(b * k);
@@ -228,15 +229,15 @@ static void draft(const std::vector<int32_t>& slots, int k) {
     need(rt.set_proposal_scales(1.0f, 1.0f, false), "set_proposal_scales");
     rt.prepare_dspark_stream_mailbox(b, k);
     need(rt.draft_dspark_block(slots.data(), tokens.data(), last.data(), b, k, params(b), 1.0, out.data(), &error,
-                               confidence.data()),
+                               confidence.data(), false, false, own.empty() ? nullptr : own.data()),
          "draft");
 }
 // Drafts what comes after `token` instead of the guess at place `before` of the last draft, which had one slot.
 static void follow(int slot, int before, int token, int wanted) {
     int32_t tokens[2];
     double sure[2];
-    need(rt.draft_dspark_fork_continuation(before, token, wanted, rt.kv_pool().slot_seq_len(slot) - 1, params(1)[0], 1.0,
-                                           tokens, sure, &error),
+    const int last = rt.kv_pool().slot_seq_len(slot) - 1;
+    need(rt.draft_dspark_fork_continuation(before, token, wanted, last, params(1)[0], 1.0, tokens, sure, &error),
          "follow");
 }
 // Checks `k` drafts per slot, and keeps `kept` of each.
@@ -426,13 +427,18 @@ int main(int argc, char** argv) {
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });
     run("draft_follow_one", [] { follow(9, 2, 2001, 1); });
-    for (int slots : {2, 4, 8, 16, 32}) run("draft_" + std::to_string(slots) + "_of_3", [&] {
-        std::vector<int32_t> list(slots);
-        for (int i = 0; i < slots; ++i) list[i] = i;
-        draft(list, 3);
-    });
-    // More guesses than usual, in a batch.
-    run("draft_4_of_7", [] { draft({0, 1, 2, 3}, 7); });
+    // The number of rows chooses the kernels, and many slots have shorter blocks.
+    const std::pair<int, int> shapes[] = {{2, 3}, {4, 3}, {8, 3}, {16, 3}, {32, 3}, {4, 7}, {3, 7},
+                                          {6, 5}, {8, 1}, {12, 2}, {12, 5}, {20, 4}, {24, 7}, {32, 6}};
+    for (const auto& shape : shapes) {
+        const int slots = shape.first, k = shape.second;
+        run("draft_" + std::to_string(slots) + "_of_" + std::to_string(k), [&] {
+            std::vector<int32_t> list(slots);
+            for (int i = 0; i < slots; ++i) list[i] = i;
+            draft(list, k);
+        });
+    }
+    run("draft_uneven", [] { draft({0, 1, 2, 3}, 7, {7, 3, 6, 5}); });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

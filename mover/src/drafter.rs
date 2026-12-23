@@ -90,8 +90,8 @@ fn run(all: &mut Loaded, shape: Shape, slots: &[Drafting]) -> Result<()> {
     let mut known = Vec::with_capacity(slots.len());
     let mut missing = Vec::new();
     for one in slots {
-        let position = one.position;
-        check!(position > 0 && position == its.length(one.slot as usize), "slot {} doesn't end at {position}", one.slot);
+        let (position, length) = (one.position, its.length(one.slot as usize));
+        check!(position > 0 && position == length, "slot {} doesn't end at {position}", one.slot);
         let of = window.known(its, one.slot);
         if of.end != position || of.count == 0 {
             missing.push(Row { slot: one.slot, position: position - 1 });
@@ -161,8 +161,8 @@ fn add(to: &mut Drafts, choices: &[Choice], shape: Shape) -> Result<()> {
     Ok(())
 }
 
-/// The second and the third token of each guess for a single slot, and what would come after the second one of the first
-/// guess.
+/// The second and the third token of each guess for a single slot, and what would come after the second one of the
+/// first guess.
 fn others(choices: &[Choice], depth: usize) -> Result<(Vec<Guess>, Vec<Guess>)> {
     let guess = |token, chance: f32| -> Result<Guess> {
         let token = token_of(token)?;

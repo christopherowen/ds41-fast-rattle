@@ -443,10 +443,15 @@ impl Engine {
 
     /// The drafter guesses so many tokens for each of the slots.
     fn draft(&mut self, slots: &[u32], count: u32) -> Result<()> {
-        let of = |&slot: &u32| Drafting {
-            slot, token: 1000, position: self.length(slot) as u32 - 1, depth: count, sample: SAMPLE,
+        self.draft_uneven(slots, count, &vec![count; slots.len()])
+    }
+
+    /// The same if some slots have asked for fewer.
+    fn draft_uneven(&mut self, slots: &[u32], count: u32, own: &[u32]) -> Result<()> {
+        let of = |(&slot, &depth): (&u32, &u32)| Drafting {
+            slot, token: 1000, position: self.length(slot) as u32 - 1, depth, sample: SAMPLE,
         };
-        let slots = slots.iter().map(of).collect();
+        let slots = slots.iter().zip(own).map(of).collect();
         self.order(Order::Draft { count, slots })?;
         Ok(())
     }
@@ -727,12 +732,15 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
     all.phase("draft_follow_one");
     all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
-    for count in [2, 4, 8, 16, 32] {
-        all.phase(&format!("draft_{count}_of_3"));
-        all.draft(&(0..count).collect::<Vec<_>>(), 3)?;
+    for (count, depth) in [
+        (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7),
+        (6, 5), (8, 1), (12, 2), (12, 5), (20, 4), (24, 7), (32, 6),
+    ] {
+        all.phase(&format!("draft_{count}_of_{depth}"));
+        all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
     }
-    all.phase("draft_4_of_7");
-    all.draft(&[0, 1, 2, 3], 7)?;
+    all.phase("draft_uneven");
+    all.draft_uneven(&[0, 1, 2, 3], 7, &[7, 3, 6, 5])?;
     // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare.
     all.phase("draft_in_two");
     all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
