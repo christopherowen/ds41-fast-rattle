@@ -3,6 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.decimal.specs.Nearest use IsNearest, infinity, units
 from Rattle.decimal.specs.Number use Parts, den, num
+from Rattle.decimal.types use Both
 from RattleGenerated.Prelude use None, Some
 from native.Bool use eqb
 from native.List use length
@@ -34,3 +35,11 @@ FloatOf _ _ _ _ _ none (Some _) = ⊥
 FloatOf hidden low ones sign _ (some n) (Some bits) =
     (size : ℕ) × (bits ≡ cond n.negative sign 0 + size) × IsNearest hidden low ones (num n) (den n) size
 FloatOf _ _ _ _ text (some n) None = (4294967296 < length text) ⊎ (1100 < length (significant n.digits))
+
+-- A number as both floats, each the nearest one to the text itself. Their sizes are the bits without the sign.
+abbrev pub BothOf : (text : List ℕ) → Option Parts → RattleGenerated.Prelude.Option Both → Type 0
+BothOf _ none None = Unit {0}
+BothOf _ none (Some _) = ⊥
+BothOf _ (some n) (Some both) =
+    (both.negative ≡ n.negative) × IsNearest 4503599627370496 1074 2047 (num n) (den n) both.double × IsNearest 8388608 149 255 (num n) (den n) both.single
+BothOf text (some n) None = (4294967296 < length text) ⊎ (1100 < length (significant n.digits))

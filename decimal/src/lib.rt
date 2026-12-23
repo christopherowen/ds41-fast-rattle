@@ -9,3 +9,12 @@ pub mod float;
 pub mod integer;
 pub mod nearest;
 pub mod number;
+
+/// A number as both floats. `double` and `single` are their bits without the sign.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Both {
+    pub negative: bool,
+    pub double: u64,
+    pub single: u32,
+}

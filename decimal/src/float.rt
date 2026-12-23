@@ -2,13 +2,14 @@
 
 ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
 ghost { from Rattle.core.specs.Numbers.Decimal use AreDigits };
-ghost { from Rattle.decimal.specs use FloatOf, IsUsual, Parts, Sees, SizeOf, big, number };
+ghost { from Rattle.decimal.specs use BothOf, FloatOf, IsUsual, Parts, Sees, SizeOf, big, number };
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.Option use some };
 
 use crate::big::times;
 use crate::nearest::{nearest, Format, DOUBLE, SINGLE};
 use crate::number::{read, Number};
+use crate::Both;
 use std::vec::Vec;
 
 /// So many digits are read, without the zeros in front.
@@ -108,4 +109,20 @@ pub fn single_of(text: &[u8]) -> Option<u32>
     }
     let size = size_bits(SINGLE, &number)? as u32;
     Some(if number.negative { 2_147_483_648 + size } else { size })
+}
+
+/// Both of them at once.
+///
+/// The `f32` is the nearest one to the text. If it is made from the `f64` instead, it is rounded twice, and may be the next one.
+#[total]
+pub fn both_of(text: &[u8]) -> Option<Both>
+    ensures { BothOf text.now (number text.now) result }
+{
+    let number = read(text)?;
+    if text.len() > MOST_BYTES {
+        return None;
+    }
+    let double = size_bits(DOUBLE, &number)?;
+    let single = size_bits(SINGLE, &number)? as u32;
+    Some(Both { negative: number.negative, double, single })
 }

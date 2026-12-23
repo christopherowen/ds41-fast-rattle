@@ -11,7 +11,7 @@ use crate::{Access, Head};
 
 /// Where the bytes end that begin at a place and aren't this mark.
 #[total]
-fn mark_end(text: &[u8], at: usize, mark: u8) -> usize
+pub fn mark_end(text: &[u8], at: usize, mark: u8) -> usize
     requires { at ≤ length text.now }
     ensures { drop result text.now ≡ behind (isnt mark) (drop at text.now) }
     ensures run { drop at (take result text.now) ≡ front (isnt mark) (drop at text.now) }

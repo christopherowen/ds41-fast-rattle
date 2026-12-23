@@ -16,7 +16,7 @@ for file, names in re.findall(r"^//! original (\S+): (.*)$", diff.read_text(), r
         if len(start) != 1:
             sys.exit(f"{file} has {name} {len(start)} times")
         end = start[0]
-        if not lines[end].endswith((";", "}")):
+        if not lines[end].split(" // ")[0].endswith((";", "}")):
             end += 1
             while not lines[end].startswith(("}", "]", ")")) or lines[end].endswith("{"):
                 end += 1

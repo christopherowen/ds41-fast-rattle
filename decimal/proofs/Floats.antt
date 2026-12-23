@@ -6,7 +6,7 @@ from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
 from Rattle.decimal.crate.proofs.Near use units-grow
 from Rattle.decimal.types use number-Number
-from Rattle.decimal.specs use FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit, num, den, downs, significant, units, ups
+from Rattle.decimal.specs use BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit, num, den, downs, significant, units, ups
 from RattleGenerated.Prelude use Bool, None, Some, cond, false, inl, inr, true
 from native.List use drop, length
 from native.Nat use mul-le-mul, mul_assoc, pow-add, pow-le-pow_right
@@ -112,3 +112,21 @@ mod _ (hidden low ones : ℕ) (found : Option Parts) (seen : number-Number) (is 
 pub float-long : (hidden low ones sign : ℕ) (text : List ℕ) (found : Option Parts) → 4294967296 < length text → FloatOf hidden low ones sign text found None
 float-long _ _ _ _ _ none _ = tt
 float-long _ _ _ _ _ (some _) long = inl long
+
+-- ---- Both floats at once
+
+pub both-is : (found : Option Parts) (seen : number-Number) → Sees found (Some seen) → (double single : ℕ) (text : List ℕ)
+    → ((n : Parts) → Sees (some n) (Some seen) → SizeOf 4503599627370496 1074 2047 n (Some double))
+    → ((n : Parts) → Sees (some n) (Some seen) → SizeOf 8388608 149 255 n (Some single))
+    → BothOf text found (Some (record { negative = seen.negative; double = double; single = single; }))
+both-is none _ never _ _ _ _ _ = absurd never
+both-is (some n) seen is double single text long short = (is.0, long n is, short n is)
+
+pub both-isnt : (found : Option Parts) (seen : number-Number) → Sees found (Some seen) → (text : List ℕ) (hidden low ones : ℕ)
+    → ((n : Parts) → Sees (some n) (Some seen) → SizeOf hidden low ones n None) → BothOf text found None
+both-isnt none _ never _ _ _ _ _ = absurd never
+both-isnt (some n) seen is _ _ _ _ long = inr (long n is)
+
+pub both-long : (text : List ℕ) (found : Option Parts) → 4294967296 < length text → BothOf text found None
+both-long _ none _ = tt
+both-long _ (some _) long = inl long
