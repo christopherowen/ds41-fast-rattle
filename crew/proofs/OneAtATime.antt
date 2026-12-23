@@ -97,7 +97,7 @@ settle_waits me order (some own) back place lacks =
 fails_waits : (me : Root) (place rank : ℕ) → StillWaits place (undoes_in (fails me rank))
 fails_waits _ _ _ = (refl, inl refl)
 
-if_true : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (test ≡ true → goal one) → goal other
+pub if_true : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (test ≡ true → goal one) → goal other
     → goal (cond test one other)
 if_true _ true one _ = one refl
 if_true _ false _ other = other
@@ -246,7 +246,7 @@ all_lack (suc count) zero _ = (omega, refl)
 all_lack (suc count) (suc place) within =
     let (inside, is_none) = all_lack count place (omega only within) in (omega only inside, is_none)
 
-long_nobody : (count : ℕ) → length (nobody count) ≡ count
+pub long_nobody : (count : ℕ) → length (nobody count) ≡ count
 long_nobody zero = refl
 long_nobody (suc count) = ap suc (long_nobody count)
 

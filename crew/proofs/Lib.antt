@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod History
 pub mod Inbox
 pub mod Memory
+pub mod Missing
 pub mod OneAtATime
 pub mod Replies
 pub mod RootHistory
