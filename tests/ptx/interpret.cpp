@@ -233,7 +233,7 @@ struct Module {
             }
             i = e + 1;
         }
-        for (auto& s : names) { int st; char* d = abi::__cxa_demangle(s.c_str(), nullptr, nullptr, &st); pretty.push_back(st == 0 ? d : s); free(d); }
+        for (auto& s : names) { int st; char* d = abi::__cxa_demangle(s.c_str(), nullptr, nullptr, &st); string it = st == 0 ? d : s; free(d); for (size_t at; (at = it.find("(anonymous namespace)::")) != it.npos;) it.erase(at, 23); pretty.push_back(it); }
     }
     // `.shared .align 4 .b8 name[16]` or several names, and perhaps `= {1, 2}`
     static void variable(string_view l, std::map<string, Var>& to, u64* local = nullptr) {
