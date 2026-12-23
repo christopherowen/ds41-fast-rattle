@@ -1,0 +1,9 @@
+PTX 33_settings_on_first_use_weak_load
+"weakened: a relaxed load of the flag"
+{ s=0; on=0; P1:r0=0; P2:r1=0; }
+ P0@cta 0,gpu 0       | P1@cta 1,gpu 0        | P2@cta 1,gpu 0 ;
+ st.weak s, 1         | ld.relaxed.gpu r0, on |                ;
+ st.release.gpu on, 1 | bar.cta.sync 1        | bar.cta.sync 1 ;
+                      |                       | ld.weak r1, s  ;
+exists
+(P1:r0 == 1 /\ P2:r1 == 0)
