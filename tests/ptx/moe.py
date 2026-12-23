@@ -1,6 +1,6 @@
 """The dense layers and the MoE, kernels/moe."""
 from inputs import *
-from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, fixed, main, test
 from ring import OPS, Ring
 
 TESTS.clear()  # Those of the ring run with their own crate.
@@ -232,7 +232,7 @@ class Experts:
 
     def table(self, name, parts, sizes, size, missing=()):
         """Pointers to an array for each expert in the first 384 numbers of `name_of`, as C++ has them. Then once more with lengths in elements of `size` bytes, for Rust. It is one buffer so that the check of early reads compares both."""
-        of = np.zeros(3 * 384, np.uint64); self.b |= {name: parts, name + '_of': of}; links = self.links[name + '_of'] = {}
+        of = np.zeros(3 * 384, np.uint64); self.b |= {name: fixed(parts), name + '_of': fixed(of)}; links = self.links[name + '_of'] = {}
         starts = np.concatenate([[0], np.cumsum(sizes)])
         for k, e in enumerate(self.ids):
             which = k % len(sizes)
