@@ -1,0 +1,16 @@
+-- Reading a text byte by byte.
+
+from Prim.Native.Nat use ℕ
+from Rattle.grammar.specs.Step use start, step
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub run_from : Grammar → Option State → List ℕ → Option State
+run_from g it [] = it
+run_from g none (_ ∷ _) = none
+run_from g (some state) (c ∷ rest) = run_from g (step g state c) rest
+
+-- The state after a text, if a text that is accepted begins like this one.
+abbrev pub run : Grammar → List ℕ → Option State
+run g text = run_from g (some (start g)) text
