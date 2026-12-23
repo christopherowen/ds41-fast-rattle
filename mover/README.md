@@ -18,7 +18,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `kernels.rs` | the kernels, and how a launch is prepared |
 | `pack.rs`, `sha256.rs`, `weights.rs`, `model.rs` | the weights and their shapes |
 | `work.rs`, `pass.rs`, `slots.rs` | the work of a pass, what the GPU knows of its rows, and what each slot has |
-| `layers/` | a layer; `layers/mixes.rs` is the example for a port |
+| `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
 | `ring.rs` | what the ranks do together, as a trait |
 | `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs`, `branches.rs`, `engram.rs` | only where they start |
 | `bin/traced.rs` | runs what is ported with the stand-ins of `tests/trace` |
@@ -252,11 +252,14 @@ Notes for them:
   where the second forms of the weights are made that only it uses: `z2b` for `wo_b`, `wq_b` and `wo_a` (1), for the
   shared `w2` and the tables of `build_w2_table` (2), the INT8 head (3), and the drafter's heads (4). `destroy` (520
   lines) needs no port.
-- 1 and 2 have a form for a few rows, one for prompts of up to 640 rows, and one in which the ranks share the rows.
-  Start with `prefill_100`: it has no graph, and `Layers::run` is written for it.
-- 3 decides which of the forms a pass takes, as `forward_tokens` does, and gives it to the layers. Agree on that first:
-  `Halves` in `layers/mod.rs` is the place for it.
-- 5 comes to `28_prefill_pingpong` last, because that calls what 1 and 2 make. It takes prompts from 7,168 rows on.
+- `layers/plan.rs` decides before a pass starts which rows each layer works on, and in which form, and `Layers::run`
+  gets a `Halves` for each layer. `Few` is for slots that write. Prompts have the other forms, which run the kernels
+  for many rows (`force_prefill_kernels`) whatever the count is: `Many`, where each rank has all rows, and `Blocks` and
+  `Fourths`, where the ranks share them. `own` says where a rank has its rows. The upper layers of a prompt need fewer
+  and fewer rows, and may only have to fill the window: then no row comes out. Start with `prefill_100`: it has no
+  graph, and `Layers::run` is written for it.
+- 5 comes to `28_prefill_pingpong` last, because that calls what 1 and 2 make. It takes the layers of the form `Two`:
+  those below 20 in chunks from 7,168 rows on.
 - cuBLASLt needs `unsafe`. Keep it in `products.rs`, with one safe function that takes `Read` and `Write` (1). The
   Engram's product uses it too (5). `same/base.py` leaves its lines at the start out until then.
 - 3 owns the graphs. `Stream::capture` records what a stream is given. Another stream joins when it waits for an event

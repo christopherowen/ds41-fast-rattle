@@ -3,18 +3,20 @@
 pub mod attention;
 pub mod experts;
 pub mod mixes;
+pub mod plan;
 
 use crate::device::Device;
 use crate::engram::Engram;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::Buffer;
-use crate::model::{ENGRAM_LAYERS, HIDDEN, SOURCES};
+use crate::model::HIDDEN;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
 use attention::Attention;
 use experts::Experts;
+pub use plan::{Form, Halves};
 
 /// The smallest epsilon of the norms. `kRmsNormEps`.
 pub const EPSILON: f32 = 1e-20;
@@ -75,16 +77,6 @@ impl Rows {
     }
 }
 
-/// What one half of a layer has to do.
-#[derive(Clone, Copy, Debug)]
-pub struct Halves {
-    pub layer: usize,
-    /// The rows that go in, and how many of the last ones come out. In the last layer of a prompt's end that is one,
-    /// and in all others all.
-    pub rows: usize,
-    pub kept: usize,
-}
-
 /// The buffers of all layers.
 pub struct Layers {
     pub rows: Rows,
@@ -101,19 +93,18 @@ impl Layers {
         })
     }
 
-    /// One layer for up to 128 rows, as `forward_single_layer_impl` runs it for a prompt. The end of a layer already
-    /// makes the input of the next one, but for `starts`. Decode passes run the ends of both halves inside of the
-    /// ring's kernels, and prompts of more rows use other kernels.
+    /// One layer for up to 128 rows, as `forward_single_layer_impl` runs it for a prompt. Decode passes run the ends of
+    /// both halves inside of the ring's kernels, and prompts of more rows use other kernels.
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
         engram: &mut Engram,
     ) -> Result<()> {
-        let Halves { layer: number, rows: count, kept } = half;
+        let (number, count, kept) = (half.layer, half.rows(), half.kept());
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
         if layer.engram.is_some() {
             engram.run(on, number, weights, pass, rows)?;
         }
-        if starts(number) {
+        if half.starts {
             rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;
         }
         if kept < count {
@@ -128,15 +119,10 @@ impl Layers {
         rows.go_on(on, &layer.forward_mix, count, true)?;
         self.experts.run(on, half, weights, pass, rows)?;
         rows.share(on, &layer.forward_mix, count, count)?;
-        match weights.layers.get(number + 1) {
-            Some(next) if !starts(number + 1) => rows.go_on(on, &next.attention_mix, count, next.chooser.is_some()),
-            _ => rows.update(on, 0, count),
+        if !half.goes_on {
+            return rows.update(on, 0, count);
         }
+        let next = &weights.layers[number + 1];
+        rows.go_on(on, &next.attention_mix, count, next.chooser.is_some())
     }
-}
-
-/// Whether something else happens to the streams before a layer, so that the layer before it can't make its input: they
-/// come from the tokens, the Engram adds to them, or layer 20 compresses them first.
-pub fn starts(layer: usize) -> bool {
-    layer == 0 || ENGRAM_LAYERS.contains(&layer) || layer == SOURCES[3]
 }

@@ -1,11 +1,13 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
 
+use cuda_core::DeviceBuffer;
+use ds41_ring::state::{BALANCE, op};
 use mover::check;
 use mover::device::{Device, Event, Named, Stream};
 use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
-use mover::layers;
+use mover::layers::{self, plan::plan};
 use mover::memory::Write;
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::orders::{Asked, Branch, Sample};
@@ -15,8 +17,6 @@ use mover::ring::{DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way}
 use mover::slots::Slots;
 use mover::weights::Weights;
 use mover::work::{Kind, Rows, Work};
-use cuda_core::DeviceBuffer;
-use ds41_ring::state::{BALANCE, op};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::swap;
@@ -183,11 +183,12 @@ impl Pages {
 /// order too.
 fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
     let (stream, numbers) = (on.stream, ..length * HIDDEN);
-    for (number, layer) in weights.layers.iter().enumerate() {
-        if number == 20 {
+    for half in plan(Kind::PromptEnd, length, Some(0))? {
+        let (number, layer) = (half.layer, &weights.layers[half.layer]);
+        if half.is_compressed() {
             rows.norm(on, &layer.attention_mix.norm, 0, length)?;
         }
-        if layers::starts(number) {
+        if half.starts {
             rows.start(on, &layer.attention_mix, length, layer.chooser.is_some())?;
         }
         let Some(next) = weights.layers.get(number + 1) else {
@@ -205,10 +206,10 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
         on.ring.begin_waves(stream, length, true, false)?;
         on.ring.sum_waves(stream, &mut stream.write(&mut rows.output, numbers)?, true, None)?;
         rows.share(on, &layer.forward_mix, length, length)?;
-        if layers::starts(number + 1) {
-            rows.update(on, 0, length)?;
-        } else {
+        if half.goes_on {
             rows.go_on(on, &next.attention_mix, length, next.chooser.is_some())?;
+        } else {
+            rows.update(on, 0, length)?;
         }
     }
     Ok(())
