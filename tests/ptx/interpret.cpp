@@ -148,7 +148,8 @@ enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
 enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS };
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
 struct Ins {
-    Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false;
+    Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false, open = false;
+    int keep = -1; struct Way { int keep = -1; u8 sign = 0; } ways[2];  // for `fuse_pairs`
     int guard = -1; bool gneg = false; int dw = 4;
     vector<int> d, s;           // slots
     i64 off = 0; int target = -1; vector<int> targets; vector<int> extra;
@@ -156,7 +157,7 @@ struct Ins {
     Ins() = default;
     Ins(const Ins& o) { *this = o; }
     Ins& operator=(const Ins& o) {
-        op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft;
+        op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
         guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra;
         text = o.text; scope = o.scope; label = o.label; return *this;
     }
@@ -510,6 +511,7 @@ struct Compiler {
         if (k == "addc" || k == "madc" || ((k == "add" || k == "mad") && has("cc"))) {  // sums of more than one word: the carry goes from one to the next
             if (has("wide") || is_float(I.t)) fail("carry"); I.sub = k[0] == 'a' ? 0 : has("hi") ? 2 : 1; I.bop = (k.back() == 'c') | (has("cc") << 1); return simple(O_CARRY); }
         if (k == "subc" || (k == "sub" && has("cc"))) fail("borrow");
+        I.open = (I.t == F32 || I.t == F64 || I.t == F32X2) && !has("rn") && !has("rz") && !has("rm") && !has("rp") && !I.sat;
         if (k == "add") return simple(O_ADD); if (k == "sub") return simple(O_SUB);
         if (k == "mul") return simple(has("wide") ? O_MULWIDE : has("hi") ? O_MULHI : O_MUL);
         if (k == "mad") return simple(has("wide") ? O_MADWIDE : has("hi") ? O_MADHI : is_float(I.t) ? O_FMA : O_MAD);
@@ -606,9 +608,25 @@ struct Compiler {
     const Var* local_param(const string& n) { for (int s = stack.back(); s >= 0; s = scopes[s].parent) { auto it = scopes[s].vars.find(n); if (it != scopes[s].vars.end()) return &it->second; } return nullptr; }
 };
 
+// ptxas may fuse a multiply with the sum or difference that uses it if neither names a rounding mode, which changes the last bit.
+// This finds such pairs. The multiply then keeps its factors, and the sum knows where. `Run::fuse` says whether to use them.
+static void fuse_pairs(Program& p) {
+    vector<const Ins*> made(p.slots, nullptr); vector<int> times(p.slots, 0);
+    for (auto& i : p.code) for (int d : i.d) if (d >= 0 && d < int(times.size())) { made[d] = &i; ++times[d]; }
+    for (auto& i : p.code) if (i.open && (i.op == O_ADD || i.op == O_SUB)) for (int k = 0; k < 2; ++k) {
+        int at = i.s[k]; u8 sign = k == 1 && i.op == O_SUB; const Ins* from = nullptr;
+        for (int turn = 0; turn < 8 && at >= 0 && at < int(times.size()) && times[at] == 1; ++turn) {
+            from = made[at]; if (from->op == O_NEG && from->t == i.t) sign ^= 1; else if (from->op != O_MOV || from->sub || from->s.size() != 1) break;
+            at = from->s[0]; from = nullptr;
+        }
+        if (!from || from->op != O_MUL || !from->open || from->t != i.t) continue;
+        Ins& mul = const_cast<Ins&>(*from); if (mul.keep < 0) { mul.keep = p.slots; p.slots += 2; } i.ways[k] = {mul.keep, sign};
+    }
+}
+
 Program& Module::program(const string& name) {
     std::lock_guard<std::mutex> g(lock); auto& p = programs[name];
-    if (!p) { auto q = std::make_unique<Program>(); q->name = name; if (!entries.count(name)) fail("no kernel " + name); Compiler c(*this, *q); c.entry(name); p = std::move(q); }
+    if (!p) { auto q = std::make_unique<Program>(); q->name = name; if (!entries.count(name)) fail("no kernel " + name); Compiler c(*this, *q); c.entry(name); fuse_pairs(*q); p = std::move(q); }
     return *p;
 }
 
@@ -625,7 +643,7 @@ struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote, read; u
 struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; };
 
 struct Run {
-    Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1; bool reverse = false, races = false; u64 seed = 0;
+    Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1, fuse = 0; bool reverse = false, races = false; u64 seed = 0;
     std::atomic<u64> done_ins{0}; std::mutex lock; string error; std::atomic<bool> stop{false}; std::set<string> notes; std::atomic<int> finished{0};
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
     vector<int> only;  // the blocks to run, or none for all
@@ -824,6 +842,15 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         else if (pair(t)) LANES(d[l] = shrink(t, fn64(small(t, u32(a[l])), small(t, u32(c[l]))), i.rnd, false) | u64(shrink(t, fn64(small(t, u32(a[l] >> 16)), small(t, u32(c[l] >> 16))), i.rnd, false)) << 16); \
         else LANES(d[l] = shrink(t, fn64(small(t, u32(a[l])), small(t, u32(c[l]))), i.rnd, false)); return; }
     const bool fl = is_float(t) || pair(t) || t == F32X2;
+    if (fuse && i.open && i.op == O_MUL && i.keep >= 0) { const u64 *a = S(0), *c = S(1); u64 *x = &w.r[size_t(i.keep) * 32], *y = x + 32; LANES(x[l] = a[l]; y[l] = c[l]); }
+    if (fuse && i.open && i.op != O_MUL && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0)) {
+        const int k = i.ways[fuse - 1].keep >= 0 ? fuse - 1 : 2 - fuse; const u64 *x = &w.r[size_t(i.ways[k].keep) * 32], *y = x + 32, *z = S(1 - k); u64* d = D(0); Rounding r(RN);
+        const u64 bit = t == F32 ? 1ull << 31 : t == F64 ? 1ull << 63 : 1ull << 63 | 1ull << 31, minus = i.ways[k].sign ? bit : 0, less = k == 0 && i.op == O_SUB ? bit : 0;
+        if (t == F32) LANES(float q = f(x[l] ^ minus), u = f(y[l]), v = f(z[l] ^ less); if (i.ftz) q = flush(q), u = flush(u), v = flush(v); float o = fma_(q, u, v); d[l] = of(i.ftz ? flush(o) : o));
+        else if (t == F64) LANES(d[l] = of(fma_(g(x[l] ^ minus), g(y[l]), g(z[l] ^ less))));
+        else LANES(u64 q = x[l] ^ minus, v = z[l] ^ less; d[l] = of(fma_(f(q), f(y[l]), f(v))) | of(fma_(f(q >> 32), f(y[l] >> 32), f(v >> 32))) << 32);
+        return;
+    }
     switch (i.op) {
         case O_NOP: return;
         case O_PREFETCH: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(hint(a[l] + u64(i.off), c[l])); return; }
@@ -1054,12 +1081,15 @@ int px_set(void* m, const char* var, const void* data, u64 n) { auto& v = static
 // The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
+// In the next launch a sum of two products, or of one and something else, is fused with its first (1) or its second (2) if ptxas may do so.
+static int g_fuse = 0;
+void px_fuse(int which) { g_fuse = which; }
 // Returns 0, or 1 with px_error. `out` gets the count of instructions.
 int px_run(void* m, const char* kernel, const int* grid, const int* block, const void* params, u64 nparams, u64 dyn, const u64* bufs, int nbufs, const char* names, int jobs, u64 limit, int flip, int reverse, int races, u64 seed, u64* out) {
     try {
         Module& M = *static_cast<Module*>(m); Program& p = M.program(kernel); Run r(p); memcpy(r.grid, grid, 12); memcpy(r.block, block, 12);
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
-        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
+        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
@@ -1073,5 +1103,7 @@ const char* px_notes() { return g_text.c_str(); }
 // Which instructions ran: a character for each, and with `reset` a new count.
 const char* px_cover(void* m, const char* kernel, int reset) { auto& p = static_cast<Module*>(m)->program(kernel); g_text.clear(); for (auto& i : p.code) { g_text += i.hits.load() ? '1' : '0'; if (reset) i.hits = 0; } return g_text.c_str(); }
 const char* px_line(void* m, const char* kernel, int at) { auto& p = static_cast<Module*>(m)->program(kernel); g_text = p.code[at].text; return g_text.c_str(); }
+// How many of the sums that ran ptxas may fuse with a product.
+int px_fusable(void* m, const char* kernel) { int n = 0; for (auto& i : static_cast<Module*>(m)->program(kernel).code) n += i.op != O_MUL && i.hits.load() && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0); return n; }
 int px_dest(void* m, const char* kernel, int at) { auto& i = static_cast<Module*>(m)->program(kernel).code[at]; return i.d.empty() ? 0 : i.op == O_CVTA_TO || i.op == O_CVTA_FROM ? 0 : 1; }
 }

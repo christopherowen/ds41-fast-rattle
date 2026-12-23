@@ -6,6 +6,7 @@ from ptx import At, Call, Slice, main, test
 def blocks(n, of=256): return -(-n // of)
 def some(name, there): return name if there else None
 def part(name, there): return Slice(name, None if there else 0)
+def weights(rng, shape): return rng.normal(0.25, 0.4, shape).astype(np.float32)
 
 
 # ---------------------------------------------------------------- vision.rs
@@ -170,6 +171,24 @@ steer('project_many_wide_rows', 'ds41_glp_project_rows_f32_bf16canon_kernel', 1,
 
 @test('squares')
 def _(rng, n=3): return dict(x=bf16(rng, (n, 4 * HIDDEN), -60, 2), parts=junk(rng, (n, 8), np.float64)), Call('rt_glp_rsqrt_part_kernel', (8, n), 32, ['x', 'parts', n]), Call('squares', (8, n), 32, [Slice('x'), Slice('parts')])
+
+
+@test('update_fold_and_norm', cases=[dict(alpha=0.85), dict(alpha=0.0)])
+def _(rng, alpha, n=3):
+    x, sub = bf16(rng, (n, 4 * HIDDEN), -4, 3), floats(rng, (n, HIDDEN), -6, 3); x[1] = 0; sub[1] = 0
+    return dict(x=x, sub=sub, post=weights(rng, (n, 4)), mix=weights(rng, (n, 16)), new=junk(rng, (n, 4 * HIDDEN), np.uint16), along=direction(rng), pre=weights(rng, (n, 4)), norm=bf16(rng, HIDDEN, -2, 1),
+                out=junk(rng, (n, HIDDEN), np.uint16), codes=junk(rng, (n, HIDDEN), np.uint8), scales=junk(rng, (n, HIDDEN // 32), np.uint8)), \
+        Call('rt_glp_ffn_post_fold_premix_kernel', n, 256, ['x', 'sub', 'post', 'mix', 'new', 'along', alpha, 'pre', 'norm', 'out', 'codes', 'scales', n, 1e-6]), \
+        Call('update_fold_and_norm', n, 256, [Slice('x'), Slice('sub'), Slice('post'), Slice('mix'), Slice('new'), Slice('along'), alpha, Slice('pre'), Slice('norm'), Slice('out'), Slice('codes'), Slice('scales'), 1e-6])
+
+
+@test('update_twice_and_fold', cases=[dict(alpha=0.85), dict(alpha=0.0), dict(alpha=0.85, band=1280, stride=5), dict(alpha=0.85, band=2560, stride=0)])
+def _(rng, alpha, band=0, stride=0, n=3):
+    x, attention = bf16(rng, (n, 4 * HIDDEN), -4, 3), bf16(rng, (n, HIDDEN), -6, 3); experts = bf16(rng, max(n, stride) * HIDDEN, -6, 3)
+    if not band: x[1] = 0; attention[1] = 0; experts.reshape(n, HIDDEN)[1] = 0
+    return dict(x=x, attention=attention, post1=weights(rng, (n, 4)), mix1=weights(rng, (n, 16)), experts=experts, post2=weights(rng, (n, 4)), mix2=weights(rng, (n, 16)), along=direction(rng)), \
+        Call('rt_glp_pp_post_update_fold_kernel', n, 256, ['x', 'attention', 'post1', 'mix1', 'experts', 'post2', 'mix2', 'along', alpha, n, band, stride]), \
+        Call('update_twice_and_fold', n, 256, [Slice('x'), Slice('attention'), Slice('post1'), Slice('mix1'), Slice('experts'), Slice('post2'), Slice('mix2'), Slice('along'), alpha, (band or HIDDEN) // 256, stride or n])
 
 
 if __name__ == '__main__': main('streams')
