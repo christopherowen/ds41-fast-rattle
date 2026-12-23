@@ -2,10 +2,12 @@
 //!
 //! This program only builds the kernels. `tests/ptx/attention.py` compares them with those of ds41-fast.
 
+mod bounded_keys;
 mod caches;
 mod key_scores;
 mod norms;
 mod prim;
+mod search_keys;
 mod top_keys;
 mod verify;
 

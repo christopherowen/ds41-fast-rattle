@@ -43,13 +43,21 @@ pub struct Index<'a> {
     pub pages_per_slot: u32,
 }
 
+impl Index<'_> {
+    /// Where the page table of a row's slot begins.
+    #[inline(always)]
+    pub fn table(&self, row: usize) -> usize {
+        (self.slots[row] as usize * SOURCES + self.source as usize) * self.pages_per_slot as usize
+    }
+}
+
 /// A lane's part of a query for the tensor cores. `values` and `scales` have those of heads 0 to 15 for the lower half
 /// of the dimensions and the upper one, and then the same of heads 16 to 31. Its rows are heads `g` and `g + 8`.
 #[derive(Clone, Copy)]
 pub struct Part {
     values: [[u32; 4]; 4],
     scales: [u32; 4],
-    weights: [f32; 4],
+    pub weights: [f32; 4],
 }
 
 impl Part {
@@ -74,12 +82,12 @@ impl Part {
     }
 }
 
-/// Two pages in shared memory. The four words of a key's fragment go around with its number, so that lanes read from
-/// different banks.
-pub type Values = *mut [Quad; 512];
-pub type Scales = *mut [u32; 128];
+/// Two pages in shared memory.
+type Values = *mut [Quad; 512];
+type Scales = *mut [u32; 128];
 
-/// A key's place for its dimensions from `32 * part` on.
+/// A key's place for its dimensions from `32 * part` on. The four go around with the key's number, so that the lanes of
+/// a warp read from different banks.
 #[inline(always)]
 pub fn place_of(buffer: usize, key: usize, part: usize) -> usize {
     buffer * 256 + key * 4 + (part ^ (key >> 1 & 3))
@@ -87,10 +95,14 @@ pub fn place_of(buffer: usize, key: usize, part: usize) -> usize {
 
 /// A lane's part of a key, and the key's scales.
 #[inline(always)]
-fn key_part(values: Values, scales: Scales, buffer: usize, key: usize) -> ([[u32; 2]; 2], u32) {
+fn key_part<const N: usize, const M: usize>(
+    values: *mut [Quad; N], scales: *mut [u32; M], buffer: usize, key: usize,
+) -> ([[u32; 2]; 2], u32) {
     let t = warp::lane_id() as usize & 3;
-    let words = values as *mut [u32; 2048];
-    let word = |part: usize| unsafe { (*words)[place_of(buffer, key, part) * 4 + t] };
+    let word = |part: usize| unsafe {
+        let four = (&raw mut (*values)[place_of(buffer, key, part)]) as *mut [u32; 4];
+        (*four)[t]
+    };
     ([[word(0), word(1)], [word(2), word(3)]], unsafe { (*scales)[buffer * 64 + key] })
 }
 
@@ -112,7 +124,9 @@ fn weigh(part: &Part, low: [f32; 4], high: [f32; 4]) -> (f32, f32) {
 
 /// The scores of eight keys from `key` on, two in each of the four lowest lanes. All lanes must come here.
 #[inline(always)]
-pub fn score_8(part: &Part, values: Values, scales: Scales, buffer: usize, first: usize) -> (f32, f32) {
+pub fn score_8<const N: usize, const M: usize>(
+    part: &Part, values: *mut [Quad; N], scales: *mut [u32; M], buffer: usize, first: usize,
+) -> (f32, f32) {
     let (key, scale) = key_part(values, scales, buffer, first + (warp::lane_id() as usize >> 2));
     let zero = [0.0; 4];
     let low = multiply(zero, part, 0, key[0], scale);
@@ -129,9 +143,12 @@ pub fn score_8(part: &Part, values: Values, scales: Scales, buffer: usize, first
     (even, odd)
 }
 
-/// The weighted sums of a lane's four keys among sixteen from `first` on.
+/// A lane's part of the products of all heads with sixteen keys from `first` on: heads 0 to 15 with the first eight
+/// keys, heads 16 to 31 with these, and the same for the other eight. Each has two heads, `g` and `g + 8`, by two keys.
 #[inline(always)]
-fn sums_16(part: &Part, values: Values, scales: Scales, buffer: usize, first: usize) -> (f32, f32, f32, f32) {
+pub fn products_16<const N: usize, const M: usize>(
+    part: &Part, values: *mut [Quad; N], scales: *mut [u32; M], buffer: usize, first: usize,
+) -> [[f32; 4]; 4] {
     let g = warp::lane_id() as usize >> 2;
     let (key_a, scale_a) = key_part(values, scales, buffer, first + g);
     let (key_b, scale_b) = key_part(values, scales, buffer, first + 8 + g);
@@ -144,17 +161,25 @@ fn sums_16(part: &Part, values: Values, scales: Scales, buffer: usize, first: us
     let high_a = multiply(high_a, part, 3, key_a[1], scale_a >> 16);
     let low_b = multiply(low_b, part, 1, key_b[1], scale_b >> 16);
     let high_b = multiply(high_b, part, 3, key_b[1], scale_b >> 16);
-    let (a, b) = weigh(part, low_a, high_a);
-    let (c, d) = weigh(part, low_b, high_b);
-    (a, b, c, d)
+    [low_a, high_a, low_b, high_b]
 }
 
 /// The score of one of sixteen keys from `first` on, for a lane whose group `lane >> 2` is even. `key_of_lane` says which
 /// one. The sum over the groups has the order of `score_8`, but each group only passes on what the next one needs.
 #[inline(always)]
-pub fn score_16(part: &Part, values: Values, scales: Scales, buffer: usize, first: usize) -> f32 {
+pub fn score_16<const N: usize, const M: usize>(
+    part: &Part, values: *mut [Quad; N], scales: *mut [u32; M], buffer: usize, first: usize,
+) -> f32 {
+    let [low_a, high_a, low_b, high_b] = products_16(part, values, scales, buffer, first);
+    let (a, b) = weigh(part, low_a, high_a);
+    let (c, d) = weigh(part, low_b, high_b);
+    scatter_16(a, b, c, d)
+}
+
+/// Adds up over the warp's eight groups what each has for its four keys `a` to `d`, for `score_16`.
+#[inline(always)]
+pub fn scatter_16(a: f32, b: f32, c: f32, d: f32) -> f32 {
     let g = warp::lane_id() >> 2;
-    let (a, b, c, d) = sums_16(part, values, scales, buffer, first);
     let lower = g < 4;
     let (mine_0, mine_1, other_0, other_1) = if lower { (a, b, c, d) } else { (c, d, a, b) };
     let sum_0 = mine_0 + warp::shuffle_xor_f32(other_0, 16);
@@ -170,23 +195,6 @@ pub fn key_of_lane() -> usize {
     let lane = warp::lane_id() as usize;
     let g = lane >> 2;
     (g & 4) << 1 | (lane & 3) << 1 | g >> 1 & 1
-}
-
-/// The scores of sixteen keys from `first` on, four in each of the four lowest lanes.
-#[inline(always)]
-pub fn score_16_whole(
-    part: &Part, values: Values, scales: Scales, buffer: usize, first: usize,
-) -> (f32, f32, f32, f32) {
-    let (mut a, mut b, mut c, mut d) = sums_16(part, values, scales, buffer, first);
-    let mut by = 16;
-    while by >= 4 {
-        a += warp::shuffle_xor_f32(a, by);
-        b += warp::shuffle_xor_f32(b, by);
-        c += warp::shuffle_xor_f32(c, by);
-        d += warp::shuffle_xor_f32(d, by);
-        by >>= 1;
-    }
-    (a, b, c, d)
 }
 
 /// The largest of four scales. One that is far from 1 or no number at all counts as the highest.
@@ -286,7 +294,7 @@ mod score_candidates {
             if next < n {
                 load(next, buffer ^ 1);
             }
-            let (even, odd) = score_8(&query, shared!(VALUES), shared!(SCALES), buffer, warp * 8);
+            let (even, odd) = score_8::<512, 128>(&query, shared!(VALUES), shared!(SCALES), buffer, warp * 8);
             // The first four lanes have eight scores in order. In the last block some may be of no key, and nothing
             // reads these.
             let at = first + warp * 8 + (lane & 3) * 2;

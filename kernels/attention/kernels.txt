@@ -11,9 +11,9 @@ include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_final_kernel ported
 include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_part_kernel ported verify::fork_part off DS41_SPEC_VERIFY_MODE
 include/ds41_csa2_longctx.cuh lctx_cand_radix_kernel ported top_keys::choose_candidates
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_serial3_kernel todo 492 lines
-include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_splitk_kernel never 629 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_splitk_kernel todo 629 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_kernel todo 6 lines
-include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_pdl_kernel never 6 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_pdl_kernel todo 6 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_cand_mxf4_kernel ported key_scores::score_candidates (<true>, the only one launched)
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_decode_mxf4_splitk_kernel never
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_grouped_radix_score_kernel ported key_scores::score_groups (<512, false>), key_scores::score_groups_screened (<512, true>)
@@ -31,7 +31,7 @@ include/ds41_csa2_longctx.cuh lctx_pack_iq_bf16_to_mxf4_kernel ported top_keys::
 include/ds41_csa2_longctx.cuh lctx_radix_topk_filter_kernel ported top_keys::filter_keys
 include/ds41_csa2_longctx.cuh lctx_radix_topk_finalize_kernel ported top_keys::finish_keys (<512, false>), top_keys::finish_part (<512, true>)
 include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_kernel ported top_keys::find_entries
-include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_pdl_kernel never 3 lines
+include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_pdl_kernel todo 3 lines
 include/ds41_csa2_longctx.cuh lctx_scale_index_weights_kernel ported top_keys::scale_weights
 include/ds41_csa2_longctx.cuh lctx_select_l20_blocks_kernel ported top_keys::choose_blocks
 include/ds41_csa2_longctx.cuh lctx_unpack_idx_k_pages_kernel never 14 lines
@@ -39,7 +39,7 @@ include/ds41_csa2_prefill_prune.cuh csa2_build_page_certs_kernel todo 139 lines
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel todo 519 lines
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel todo 324 lines
 include/ds41_prefill_attn_opt.cuh rt_prefill_bf16_64x128_k64_opt_kernel todo 0 lines
-include/ds41_prefill_attn_opt.cuh rt_prefill_csa2_flash_attn_opt_kernel todo 373 lines
+include/ds41_prefill_attn_opt.cuh rt_prefill_csa2_flash_attn_opt_kernel never (only its attributes are set)
 include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_128x128_k64_s3_kernel todo 345 lines
 include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_narrow_k64_s4_kernel todo 202 lines
 include/ds41_prefill_attn_opt.cuh rt_prefill_shared_w1w3_128x64_k64_s3_kernel todo 219 lines

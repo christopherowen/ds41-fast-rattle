@@ -2,7 +2,7 @@
 //!
 //! The paths and lines are those of ds41-fast's src/runtime.
 
-use crate::prim::{fp8x2, fp8x4, inverse_pair, largest, of_fp8x2, scale_for_fp8, sin_cos};
+use crate::prim::{fp8x2, fp8x4, inverse_pair, largest, min_for_all, of_fp8x2, scale_for_fp8, sin_cos};
 use crate::take;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
@@ -271,7 +271,7 @@ mod norm_rows {
             if slot < SLOTS {
                 if first.len() > 0 {
                     let position = if positions.len() > 0 { positions[row].max(0) as u32 } else { 0 };
-                    first[slot].fetch_min(position, Relaxed);
+                    min_for_all(&first[slot], position);
                     fence::threadfence_system();
                 }
                 faults[slot].store(if mark.len() > 0 { mark[0] } else { number }, Relaxed);

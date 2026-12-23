@@ -459,5 +459,29 @@ def _(rng, ratio=2, parts=3):
     b = dict(index(rng, keys, ratio, [0, 1, 2, 3, 0, 1], pages=270), blocks=blocks, n=n, low=junk(rng, (m, 8192), np.uint32), high=junk(rng, (m, 8192), np.uint32))
     return b, Call('lctx_csa2_indexer_cand_mxf4_kernel<true>', (parts, m), 256, INDEX + ['blocks', 'n', None, 'low', None, None, m, 1, ratio, 270, parts, 'high']), Call('score_candidates', (parts, m), 256, [*index_slices(b), Slice('blocks'), Slice('n'), Slice('low'), Slice('high'), 1, ratio, 270, parts])
 
+# ---------------------------------------------------------------- search_keys.rs
+def searches(rng, keys, ratio, pages, rows, hot=0.1):
+    """Rows of one slot in each block of `rows`, with the outputs of a search. Some pages have larger keys, so that the best ones are not all over."""
+    b = index(rng, keys, ratio, np.repeat(rng.integers(0, 4, len(keys)), rows)[:len(keys)], pages, low=1 - hot); m = len(keys)
+    return dict(b, tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32))
+
+
+def search(name, rows, room, cpp, threads=256, blocks=True):
+    def make(rng, keys, ratio=2, layer=20, pages=48, rising=False, four=False):
+        m = len(keys); b = searches(rng, keys, ratio, pages, rows); grid = (m + rows - 1) // rows; args = INDEX + ['tops', 'n', *([None, 'blocks', m, layer] if blocks else [m]), 1, ratio, pages]
+        if rising: b['keys'][b['pages'], 4096:] = (110 + np.arange(pages) // 8)[None, None, :, None]
+        return b, Call(SEARCH_4, (m + 3) // 4, 256, args + [0, 1, None, None], shared=41472) if four or rows == 4 else Call(cpp, grid, threads, args, shared=room), \
+            Call(name, grid, threads, [*index_slices(b), Slice('tops'), Slice('n'), *([Slice('blocks'), layer] if blocks else []), 1, ratio, pages], shared=room + rows * 8)
+    return make
+
+
+SEARCH_4 = 'lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel'
+LONG = (2816, 2300, 2751, 900, 1200, 513, 2100, 512, 0)
+SEARCHES = [dict(keys=LONG), dict(keys=(512, 3, 500, 100, 7)), dict(keys=(2816,) * 5, rising=True, layer=8), dict(keys=(700, 2799, 2799, 2800, 1, 2, 3, 4, 2049), ratio=1)]
+test('search_4', cases=SEARCHES, flips=16)(search('search_4', 4, 41472, SEARCH_4))
+# The C++ kernel for eight rows loses keys here, but for short rows. One warp counts new keys while another still reads whether to merge. So the longer rows are compared with those that the kernel for four rows finds.
+test('search_8', cases=[dict(keys=(640, 600, 513, 577, 640, 512, 3, 576, 620)), SEARCHES[1], *(dict(it, four=True) for it in SEARCHES)], flips=16)(search('search_8', 8, 49664, 'lctx_csa2_indexer_prefill_mxf4_kernel<1,8>'))
+test('search_pairs', cases=SEARCHES, flips=16)(search('search_pairs', 8, 82944, 'lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel', 512, False))
+
 
 if __name__ == '__main__': main('attention')

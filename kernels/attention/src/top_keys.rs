@@ -132,13 +132,44 @@ fn lower(thread: usize, j: u32) -> usize {
     (thread >> j << (j + 1)) + (thread & ((1 << j) - 1))
 }
 
-/// Sorts 512 pairs of a score and a place, the best first. 256 threads come here.
+/// Calls `swap(a, b)` for the pairs of a thread in a list of `N`, `1 << j` apart. `THREADS` threads share the list.
 #[inline(always)]
-pub fn sort_best(scores: *mut [f32; TOP], places: *mut [i32; TOP], thread: usize) {
+fn pairs<const N: usize, const THREADS: usize>(thread: usize, j: u32, active: bool, swap: impl Fn(usize, usize)) {
+    let mut p = thread;
+    if 2 * THREADS >= N {
+        if active && p < N / 2 {
+            swap(lower(p, j), lower(p, j) + (1 << j));
+        }
+        return;
+    }
+    while active && p < N / 2 {
+        swap(lower(p, j), lower(p, j) + (1 << j));
+        p += THREADS;
+    }
+}
+
+/// The barrier after step `j` of stage `k`. One warp has all of the 64 elements around a pair that is up to 32 apart, so
+/// only longer steps and the last one before them need the other warps.
+#[inline(always)]
+fn step_barrier(k: u32, j: u32) {
+    if j >= 6 || j == 0 && k >= 6 {
+        thread::sync_threads();
+    } else {
+        warp::sync_mask(u32::MAX);
+    }
+}
+
+/// Sorts a list of up to 512 pairs of a score and a place, the best first. The block's threads all come here, and those
+/// that share a list number `THREADS`, whole warps. Without `active` they only take part in the barriers.
+#[inline(always)]
+pub fn sort_best<const N: usize, const THREADS: usize>(
+    scores: *mut [f32; N], places: *mut [i32; N], thread: usize, active: bool,
+) {
     let step = |k: u32, j: u32| {
-        let a = lower(thread, j);
-        let b = a + (1 << j);
-        unsafe {
+        if 1 << k > N {
+            return;
+        }
+        pairs::<N, THREADS>(thread, j, active, |a, b| unsafe {
             let (score_a, score_b, at_a, at_b) = ((*scores)[a], (*scores)[b], (*places)[a], (*places)[b]);
             if (a & 1 << k == 0) != before(score_a, at_a, score_b, at_b) {
                 (*scores)[a] = score_b;
@@ -146,59 +177,48 @@ pub fn sort_best(scores: *mut [f32; TOP], places: *mut [i32; TOP], thread: usize
                 (*places)[a] = at_b;
                 (*places)[b] = at_a;
             }
-        }
-        if j >= 6 || j == 0 && k >= 6 && k < 9 {
-            thread::sync_threads();
-        } else {
-            warp::sync_mask(u32::MAX);
-        }
+        });
+        step_barrier(k, j);
     };
     sort_steps!(step);
 }
 
-/// Sorts 512 places, the lowest first. 256 threads come here.
+/// Sorts 512 places, the lowest first, as `sort_best` does.
 #[inline(always)]
-pub fn sort_places(places: *mut [i32; TOP], thread: usize) {
+pub fn sort_places<const THREADS: usize>(places: *mut [i32; TOP], thread: usize, active: bool) {
     let step = |k: u32, j: u32| {
-        let a = lower(thread, j);
-        let b = a + (1 << j);
-        unsafe {
+        pairs::<TOP, THREADS>(thread, j, active, |a, b| unsafe {
             let (at_a, at_b) = ((*places)[a], (*places)[b]);
             if if a & 1 << k == 0 { at_a > at_b } else { at_a < at_b } {
                 (*places)[a] = at_b;
                 (*places)[b] = at_a;
             }
-        }
-        if j >= 6 || j == 0 && k >= 6 && k < 9 {
-            thread::sync_threads();
-        } else {
-            warp::sync_mask(u32::MAX);
-        }
+        });
+        step_barrier(k, j);
     };
     sort_steps!(step);
-    thread::sync_threads();
 }
 
-/// Takes the best 512 of two sorted lists into the first one, sorted. 256 threads come here.
+/// Takes the best 512 of a sorted list and another one of `N` into the first, sorted. Threads come as for `sort_best`.
 #[inline(always)]
-pub fn merge_best(
-    scores: *mut [f32; TOP], places: *mut [i32; TOP], other_scores: *mut [f32; TOP], other_places: *mut [i32; TOP],
-    thread: usize,
+pub fn merge_best<const N: usize, const THREADS: usize>(
+    scores: *mut [f32; TOP], places: *mut [i32; TOP], other_scores: *mut [f32; N], other_places: *mut [i32; N],
+    thread: usize, active: bool,
 ) {
-    let take = |at: usize| unsafe {
-        let from = TOP - 1 - at;
-        if before((*other_scores)[from], (*other_places)[from], (*scores)[at], (*places)[at]) {
-            (*scores)[at] = (*other_scores)[from];
-            (*places)[at] = (*other_places)[from];
+    let mut i = thread;
+    while active && i < N {
+        let (to, from) = (TOP - N + i, N - 1 - i);
+        unsafe {
+            if before((*other_scores)[from], (*other_places)[from], (*scores)[to], (*places)[to]) {
+                (*scores)[to] = (*other_scores)[from];
+                (*places)[to] = (*other_places)[from];
+            }
         }
-    };
-    take(thread);
-    take(256 + thread);
+        i += THREADS;
+    }
     thread::sync_threads();
     let step = |j: u32| {
-        let a = lower(thread, j);
-        let b = a + (1 << j);
-        unsafe {
+        pairs::<TOP, THREADS>(thread, j, active, |a, b| unsafe {
             let (score_a, score_b, at_a, at_b) = ((*scores)[a], (*scores)[b], (*places)[a], (*places)[b]);
             if !before(score_a, at_a, score_b, at_b) {
                 (*scores)[a] = score_b;
@@ -206,12 +226,8 @@ pub fn merge_best(
                 (*places)[a] = at_b;
                 (*places)[b] = at_a;
             }
-        }
-        if j >= 6 {
-            thread::sync_threads();
-        } else {
-            warp::sync_mask(u32::MAX);
-        }
+        });
+        step_barrier(9, j);
     };
     step(8);
     step(7);
@@ -222,7 +238,6 @@ pub fn merge_best(
     step(2);
     step(1);
     step(0);
-    thread::sync_threads();
 }
 
 /// The sum of `x` over the threads before this one. 256 threads come here.
@@ -1098,7 +1113,7 @@ mod finish_keys {
             row_scores, &mut histogram, &mut finer, tie_ranks, tie_places, &mut tied, &mut tops,
             None, row, 0, keys, &room,
         );
-        sort_places(room.top, thread);
+        sort_places::<256>(room.top, thread, true);
         put!(tops, row * TOP + thread, unsafe { CHOSEN[thread] });
         put!(tops, row * TOP + 256 + thread, unsafe { CHOSEN[256 + thread] });
         if thread == 0 {
@@ -1166,8 +1181,7 @@ mod finish_part {
                 Some(&mut values), row, first, keys, &room,
             );
         }
-        sort_best(room.values, room.top, thread);
-        thread::sync_threads();
+        sort_best::<TOP, 256>(room.values, room.top, thread, true);
         #[unroll]
         for half in 0..2 {
             let i = half * 256 + thread;
@@ -1240,10 +1254,12 @@ mod merge_ranks {
                 }
             }
             thread::sync_threads();
-            merge_best(shared!(VALUES), shared!(PLACES), shared!(NEXT_VALUES), shared!(NEXT_PLACES), thread);
+            merge_best::<TOP, 256>(
+                shared!(VALUES), shared!(PLACES), shared!(NEXT_VALUES), shared!(NEXT_PLACES), thread, true,
+            );
             rank += 1;
         }
-        sort_places(shared!(PLACES), thread);
+        sort_places::<256>(shared!(PLACES), thread, true);
         put!(tops, row * TOP + thread, unsafe { PLACES[thread] });
         put!(tops, row * TOP + 256 + thread, unsafe { PLACES[256 + thread] });
         if thread == 0 {
