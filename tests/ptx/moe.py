@@ -1,6 +1,6 @@
 """The dense layers and the MoE, kernels/moe."""
 from inputs import *
-from ptx import Call, Slice, main, test
+from ptx import At, Call, Slice, Struct, main, test
 
 
 DTYPE = dict(F32=0, BF16=1)
@@ -201,6 +201,100 @@ def route(name, most, exact, m):
 
 
 route('route_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
+
+
+# ---------------------------------------------------------------- experts.rs
+def packed_rows(rng, rows, count):
+    """Rows of `count` scales, each packed as a least one and one or two bits for each, or as plain bytes, and where each begins."""
+    out, at = [], []
+    for row in range(rows):
+        kind = int(rng.integers(0, 3)); at.append(sum(map(len, out))); base = int(rng.integers(118, 129))
+        if kind == 0: out.append(bytes([0]) + scales(rng, count).tobytes()); continue
+        bits = np.packbits(rng.integers(0, 2, count * kind).astype(np.uint8), bitorder='little'); out.append(bytes([kind, base]) + bits.tobytes())
+    return np.frombuffer(b''.join(out) + bytes(rng.integers(0, 256, 8, np.uint8)), np.uint8).copy(), np.array(at, np.uint32)
+
+
+class Experts:
+    """Rows and the six experts that each picks, listed by expert, and the experts' weights. Some experts share theirs, since a test needs only a few."""
+    def __init__(self, rng, m, inner, width, pool=9, kinds=(False, True, True), odd=0):
+        self.b, self.links, self.rng, self.kinds, self.m, self.inner, self.width = {}, {}, rng, kinds, m, inner, width
+        ids = np.sort(rng.choice(384, pool, replace=False)); weight = 1 / (1 + rng.permutation(pool)) ** 1.3
+        picks = np.array([np.sort(rng.choice(ids, 6, replace=False, p=weight / weight.sum())) for _ in range(m)])
+        pairs = sorted((int(e), row, slot) for row in range(m) for slot, e in enumerate(picks[row])); active = sorted({e for e, _, _ in pairs}); self.n = len(active)
+        starts = [sum(p[0] < e for p in pairs) for e in active] + [len(pairs)]; self.ids = [int(e) for e in ids]; self.odd = odd
+        self.b |= dict(rows=np.array([p[1] for p in pairs], np.uint32), slots=np.array([p[2] for p in pairs], np.uint8), shares=rng.uniform(0.02, 1.5, len(pairs)).astype(np.float32),
+                       starts=np.array(starts + [7] * (384 - self.n), np.uint32), active=np.array(active + [9999] * (384 - self.n), np.uint32), count=np.array([self.n], np.uint32))
+
+    def table(self, name, parts, sizes, size, missing=()):
+        """Pointers to an array for each expert, as C++ has them in `name_at`, and with lengths in elements of `size` bytes in `name_of` for Rust."""
+        at, of = np.zeros(384, np.uint64), np.zeros((384, 2), np.uint64); self.b |= {name: parts, name + '_at': at, name + '_of': of}; self.links |= {name + '_at': {}, name + '_of': {}}
+        starts = np.concatenate([[0], np.cumsum(sizes)])
+        for k, e in enumerate(self.ids):
+            which = k % len(sizes)
+            if which in missing: continue
+            of[e, 1] = sizes[which] // size; self.links[name + '_at'][8 * e] = self.links[name + '_of'][16 * e] = (name, int(starts[which]))
+
+    def layer(self, w, s, o, rows, columns):
+        """The weights of a layer, and its scales, packed or not."""
+        blobs, offsets = [], []; count = columns // 32
+        for packed in self.kinds:
+            blob, at = packed_rows(self.rng, rows, count) if packed else (np.concatenate([scales(self.rng, rows * count), np.zeros(self.odd, np.uint8)]), np.zeros(0, np.uint32))
+            blobs.append(np.concatenate([blob, np.zeros(-len(blob) % 16, np.uint8)])); offsets.append(at)
+        self.table(w, raw(self.rng, (len(self.kinds), rows * columns // 2)), [rows * columns // 2] * len(self.kinds), 16)
+        self.table(s, np.concatenate(blobs), [len(it) for it in blobs], 1)
+        starts = np.cumsum([0] + [len(it) for it in blobs]); self.b[s + '_starts'] = np.concatenate([np.full(len(at), start) for at, start in zip(offsets, starts)] + [np.zeros(0)]).astype(np.uint32)
+        self.table(o, np.concatenate([*offsets, np.zeros(1, np.uint32)]), [it.nbytes for it in offsets], 4, [k for k, it in enumerate(self.kinds) if not it])
+
+    def tables(self, *names):
+        """The tables' arguments for C++, and those for Rust."""
+        return [n + '_at' for n in names], [Slice(n + '_of', 384) for n in names]
+
+
+def up(rust, cpp, cases, words=1, **how):
+    @test(rust, cases=cases, **{'seeds': 1, 'flips': 16} | how)
+    def _(rng, m, grid=5, early=False, inner=96, **more):
+        it = Experts(rng, m, inner, HIDDEN, **more); pairs = 6 * m; b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32)))
+        it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); b |= it.b
+        b |= dict(codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8), state=np.zeros(784, np.uint32)); theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3')
+        return b, Call(cpp(early), grid, 128, ['x', 'xs', 'rows', 'shares', 'starts', 'active', *theirs, 'codes', 'scales', HIDDEN, inner, 'count', 'state', bytes(48)]), \
+            port(b, rust, grid, 128, [Slice('x'), Slice('xs'), Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *mine, Slice('codes'), Slice('scales'), inner, Slice('count'), Slice('state'), early], x=16, xs=16), (), it.links
+
+
+# Eight rows or fewer, more than 16 for an expert, and experts of all sizes.
+up('up_16', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, false, false>", [dict(m=19), dict(m=3, early=True)])
+up('up_full', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<true, {'true' if early else 'false'}, 0, false, false>", [dict(m=19), dict(m=3, early=True)])
+up('up_8', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, true, false>", [dict(m=8, pool=38), dict(m=3, early=True)])
+up('up_mixed', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, false, true>", [dict(m=19), dict(m=3, early=True)])
+
+
+def down(rust, cpp, cases, inner=576, late=False, **how):
+    @test(rust, cases=cases, **{'seeds': 1, 'flips': 16} | how)
+    def _(rng, m, grid=5, width=128, described=False, shared=True, **more):
+        it = Experts(rng, m, inner, width, **more); pairs = 6 * m; b = it.b | dict(codes=fp8(rng, (pairs, inner)), scales=scales(rng, (pairs, inner // 32)))
+        it.layer('w', 's', 'o', width, inner); b |= it.b
+        if described: describe(b)
+        b |= dict(pairs=junk(rng, (pairs, width), np.float32), sums=junk(rng, (m, width), np.float32), arrived=np.zeros((m, width // 64), np.uint32), state=np.array([3, 0, 0, 0, 1, 1, 7, 7] + [9] * 776, np.uint32))
+        if shared: b['shared'] = floats(rng, (m, width))
+        theirs, mine = it.tables('w', 's', 'o')
+        return b, Call(cpp, grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs[:2], Struct('QB7x', theirs[2], described), 'rows', 'slots', 'shared' if shared else None, 'pairs', 'sums', 'arrived', 'state', width, bytes(48)]), \
+            port(b, rust, grid, 128, [Slice('codes'), Slice('scales'), Slice('starts'), Slice('active'), Slice('count'), *mine, described, Slice('rows'), Slice('slots'), *([Slice('shared')] if shared else EMPTY), Slice('pairs'), Slice('sums'), Slice('arrived'), Slice('state'), width],
+                 codes=16, shared=16, pairs=16, sums=16), (), it.links
+
+
+def describe(b):
+    """Puts packed rows of a least scale and a bit for each into their offsets, as `inline_w2::pack` does."""
+    for link in range(len(b['o']) - 1):
+        blob = b['s'][int(b['s_starts'][link]) + int(b['o'][link]):]; bits = int(blob[2]) | int(blob[3]) << 8 | (int(blob[4]) & 3) << 16
+        b['o'][link] = int(blob[1]) << 18 | bits if blob[0] == 1 else 1 << 31 | int(b['o'][link])
+    del b['s_starts']
+
+
+for name, way, sizes in (('down_16', '576, false, false, false, 0, false, false', (19, 3)), ('down_8', '576, false, false, false, 0, true, false', (8, 3)), ('down_mixed', '576, false, false, false, 0, false, true', (19, 3)),
+                         ('down_32', '576, false, true, false, 0, false, false', (40, 3)), ('down_32_mixed', '576, false, true, false, 0, false, true', (40, 3)), ('down_full', '576, true, true, false, 0, false, false', (40, 3)),
+                         ('turns_16', '576, false, false, true, 0, false, false', (19, 3)), ('turns_32', '576, false, true, true, 0, false, false', (40, 3)), ('turns_full', '576, true, true, true, 0, false, false', (40, 3)),
+                         ('down_512', '512, false, false, false, 0, false, false', (19, 3)), ('down_512_32', '512, false, true, false, 0, false, false', (40, 3)), ('down_512_full', '512, true, true, false, 0, false, false', (40, 3)),
+                         ('turns_512', '512, false, false, true, 0, false, false', (19, 3)), ('turns_512_32', '512, false, true, true, 0, false, false', (40, 3)), ('turns_512_full', '512, true, true, true, 0, false, false', (40, 3))):
+    down(name, f'rt_moe_decode_w2_lpt_kernel<{way}>', [dict(m=sizes[0], described='512' not in name), dict(m=sizes[1], shared=False, width=64)], inner=512 if '512' in name else 576)
 
 
 if __name__ == '__main__': main('moe')

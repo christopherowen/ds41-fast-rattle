@@ -9,14 +9,10 @@
 
 use crate::each;
 use crate::linear::{add_eight, total};
-use crate::tools::{evict_first, load_16, load_past_l1, words};
+use crate::tools::{EXPERTS, PICKS, evict_first, load_16, load_past_l1, words};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::{HIDDEN, put};
-
-/// The experts that a row chooses from, and how many it takes.
-pub const EXPERTS: usize = 384;
-pub const PICKS: usize = 6;
 
 /// The id for a pick that found no expert.
 const NONE: u32 = 1 << 29;

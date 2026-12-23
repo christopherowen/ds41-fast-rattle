@@ -1,8 +1,13 @@
 //! Instructions that cuda_device lacks, and loops that must not stay loops.
 
-use cuda_device::wmma::mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3;
+use cuda_device::prmt::prmt;
+use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
 use cuda_device::{convert, ptx_asm};
 use cuda_device::shared::cvta_generic_to_shared_u32;
+
+/// The experts that a row chooses from, and how many it takes.
+pub const EXPERTS: usize = 384;
+pub const PICKS: usize = 6;
 
 /// Repeats a block for each number. The number is a constant, so that arrays which it indexes stay in registers.
 #[macro_export]
@@ -164,4 +169,107 @@ pub fn load_past_l1(from: &f32) -> f32 {
         ptx_asm!("ld.global.cg.f32 %0, [%1];", out("=f") value, in("l") from as *const f32 as u64, clobber("memory"))
     };
     value
+}
+
+/// Loads 16 bytes that another block wrote, past the L1 cache, with a policy for the L2 cache.
+#[inline(always)]
+pub fn load_16_cg(from: &u128, policy: u64) -> [u32; 4] {
+    let (a, b, c, d): (u32, u32, u32, u32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.cg.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;",
+            out("=r") a, out("=r") b, out("=r") c, out("=r") d,
+            in("l") from as *const u128 as u64,
+            in("l") policy,
+            clobber("memory")
+        );
+    }
+    [a, b, c, d]
+}
+
+/// Loads four bytes that another block wrote, past the L1 cache.
+#[inline(always)]
+pub fn word_cg(from: &u32) -> u32 {
+    let value: u32;
+    unsafe {
+        ptx_asm!("ld.global.cg.u32 %0, [%1];", out("=r") value, in("l") from as *const u32 as u64, clobber("memory"))
+    };
+    value
+}
+
+/// Loads two bytes that another block wrote, past the L1 cache.
+#[inline(always)]
+pub fn half_cg(from: &u16) -> u16 {
+    let value: u16;
+    unsafe {
+        ptx_asm!("ld.global.cg.u16 %0, [%1];", out("=h") value, in("l") from as *const u16 as u64, clobber("memory"))
+    };
+    value
+}
+
+/// Stores a byte with a policy for the L2 cache.
+#[inline(always)]
+pub fn store_byte(to: &mut u8, value: u32, policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "st.global.L2::cache_hint.u8 [%0], %1, %2;",
+            in("l") to as *mut u8 as u64,
+            in("h") value as u16,
+            in("l") policy,
+            clobber("memory")
+        );
+    }
+}
+
+/// Stores two floats past the L1 cache, with a policy for the L2 cache.
+#[inline(always)]
+pub fn store_pair_cg(to: &mut [f32; 2], a: f32, b: f32, policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "st.global.cg.L2::cache_hint.v2.f32 [%0], {%1, %2}, %3;",
+            in("l") to as *mut [f32; 2] as u64,
+            in("f") a, in("f") b,
+            in("l") policy,
+            clobber("memory")
+        );
+    }
+}
+
+/// Drops 128 bytes from the L2 cache without writing them to memory.
+#[inline(always)]
+pub fn discard(line: &mut [u128; 8]) {
+    unsafe { ptx_asm!("discard.global.L2 [%0], 128;", in("l") line as *mut [u128; 8] as u64, clobber("memory")) };
+}
+
+/// Adds the products of a 16 x 8 tile, 32 of the inner elements, in e4m3 and e2m1. The scales have four blocks each, of
+/// which `block` counts.
+///
+/// # Safety
+/// All lanes of the warp have to call it together.
+#[inline(always)]
+pub unsafe fn mma_mixed(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scales: [u32; 2], block: u16) -> [f32; 4] {
+    unsafe { mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1(sums, a, b, scales[0], block, 0, scales[1], block, 0) }
+}
+
+/// Eight e2m1 codes of four bits, as the tensor cores take them: a byte each.
+#[inline(always)]
+pub fn spread(codes: u32) -> [u32; 2] {
+    let (low, high) = ((codes & 0x0F0F_0F0F) << 2, (codes & 0xF0F0_F0F0) >> 2);
+    [prmt(low, high, 0x5140), prmt(low, high, 0x7362)]
+}
+
+/// Waits for the kernel before, if that lets this one start early.
+#[inline(always)]
+pub fn wait_for_kernel(early: bool) {
+    if early {
+        unsafe { ptx_asm!("griddepcontrol.wait;", clobber("memory")) };
+    }
+}
+
+/// Lets the next kernel start, once all blocks have come this far.
+#[inline(always)]
+pub fn start_next_kernel(early: bool) {
+    if early {
+        unsafe { ptx_asm!("griddepcontrol.launch_dependents;", clobber("memory")) };
+    }
 }
