@@ -651,6 +651,12 @@ static void fuse_pairs(Program& p) {
         if (mul.t != F32 && mul.t != F64) return false; int a = bits(bits, mul.s[0], mul.t, 0), b = bits(bits, mul.s[1], mul.t, 0);
         return a == 1 || b == 1 || a + b <= (mul.t == F32 ? 24 : 53);
     };
+    // Adding a product to zero or to infinity comes to the same too, fused or not.
+    auto neutral = [&](int at, T t) {
+        for (int turn = 0; turn < 8 && at >= 0 && at < int(times.size()) && times[at] == 1 && made[at]->op == O_MOV && !made[at]->sub && made[at]->s.size() == 1; ++turn) at = made[at]->s[0];
+        auto k = known.find(at); if (k == known.end() || (t != F32 && t != F64)) return false;
+        u64 m = k->second << (t == F32 ? 33 : 1); return m == 0 || m == (t == F32 ? 0xFFull << 56 : 0x7FFull << 53);
+    };
     for (auto& i : p.code) if ((i.t == F32 || i.t == F64 || i.t == F32X2) && i.rnd == RN && !i.sat && (i.op == O_ADD || i.op == O_SUB)) for (int k = 0; k < 2; ++k) {
         int at = i.s[k]; u8 sign = k == 1 && i.op == O_SUB; const Ins* from = nullptr;
         for (int turn = 0; turn < 8 && at >= 0 && at < int(times.size()) && times[at] == 1; ++turn) {
@@ -659,7 +665,7 @@ static void fuse_pairs(Program& p) {
         }
         if (!from || from->op != O_MUL || from->rnd != RN || from->sat || from->t != i.t) continue;
         Ins& mul = const_cast<Ins&>(*from); if (mul.keep < 0) { mul.keep = p.slots; p.slots += 2; }
-        i.ways[k] = {mul.keep, sign, i.open && mul.open, exact(mul), int(&mul - p.code.data())};
+        i.ways[k] = {mul.keep, sign, i.open && mul.open, exact(mul) || neutral(i.s[1 - k], i.t), int(&mul - p.code.data())};
     }
 }
 
