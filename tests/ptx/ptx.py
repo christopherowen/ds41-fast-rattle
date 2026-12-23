@@ -1,5 +1,5 @@
 """Runs kernels from PTX on the CPU, and compares two of them. See README.md."""
-import ctypes as c, os, struct, subprocess, sys, tempfile, time, zlib
+import ctypes as c, os, re, struct, subprocess, sys, tempfile, time, zlib
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +14,7 @@ def library():
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
     for name in 'px_error px_find px_names px_params px_notes px_cover px_line'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64
     return lib
 
 
@@ -30,8 +30,8 @@ def text(it):
 
 
 class Slice:
-    """An array as Rust has it: where it is, and how many elements."""
-    def __init__(self, name, length=None): self.name, self.length = name, length
+    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes."""
+    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset = name, length, offset
 
 
 class At:
@@ -69,8 +69,10 @@ class Module:
         n = LIB.px_set(self.handle, variable.encode(), bytes(data), c.c_uint64(len(data)))
         if n < 1: raise Wrong(f'no variable {variable}')
 
-    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=()):
-        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran."""
+    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0):
+        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
+        `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer.
+        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may."""
         def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
         params = self.params(name); data = bytearray(); k = 0
         def next_param():
@@ -83,7 +85,7 @@ class Module:
         for arg in args:
             p = next_param()
             if isinstance(arg, Slice):
-                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data), p); size = b.nbytes // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
+                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif isinstance(arg, Struct): put(arg.raw(buffers), p)
@@ -95,26 +97,47 @@ class Module:
             else: put((int(arg) & (1 << 8 * p[2]) - 1).to_bytes(p[2], 'little'), p)
         if k != len(params): raise Wrong(f'{name} has {len(params)} parameters, not {k}: {[p[0][-12:] + ":" + str(p[2]) for p in params]}')
         flat = [x for n, b in buffers.items() for x in (b.ctypes.data, b.nbytes, int(n not in constant))]
-        out = c.c_uint64()
+        for variable, name_of in (sets or {}).items(): self.set(variable, struct.pack('<Q', buffers[name_of].ctypes.data))
+        out = c.c_uint64(); LIB.px_only((c.c_int * len(only or ()))(*(only or ())), len(only or ()))
+        LIB.px_fuse(fuse)
         bad = LIB.px_run(self.handle, self.kernel(name), three(grid), three(block), bytes(data), c.c_uint64(len(data)), c.c_uint64(shared), (c.c_uint64 * len(flat))(*flat),
                          len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
-        self.notes = LIB.px_notes().decode().strip()
+        for variable in sets or {}: self.set(variable, bytes(8))
+        self.notes = LIB.px_notes().decode().strip(); self.hinted = LIB.px_hinted()
         if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
         return out.value
 
     def cover(self, name, reset=False): return LIB.px_cover(self.handle, self.kernel(name), int(reset)).decode()
     def line(self, name, at): return LIB.px_line(self.handle, self.kernel(name), at).decode()
+    def fusable(self, name): return LIB.px_fusable(self.handle, self.kernel(name))
     def has_result(self, name, at): return bool(LIB.px_dest(self.handle, self.kernel(name), at))
 
 
 class Call:
-    """One launch: the kernel, its grid and block, and its arguments."""
-    def __init__(self, name, grid, block, args, shared=0): self.name, self.grid, self.block, self.args, self.shared = name, grid, block, list(args), shared
+    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time."""
+    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs = name, grid, block, list(args), shared, only, sets, jobs
 
 
 def fresh(array):
     """A copy at an address that is a multiple of 128."""
     raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
+
+
+def linked(mine, links):
+    """Puts addresses into buffers. `links` has for some buffers {offset: (another buffer, an offset in it)}."""
+    for name, it in links.items():
+        for at, (to, offset) in it.items(): mine[name][at:at + 8] = np.frombuffer(struct.pack('<Q', mine[to].ctypes.data + offset), np.uint8)
+    return mine
+
+
+def unlinked(mine, links):
+    """The buffers to compare. Two runs have theirs at other places, so an address in one that has links becomes the number of its buffer and an offset."""
+    out = dict(mine)
+    for name in links:
+        out[name] = it = mine[name].copy(); words = it[:it.nbytes // 8 * 8].view(np.uint64); was = words.copy()
+        for k, b in enumerate(mine.values()):
+            inside = (was >= b.ctypes.data) & (was < b.ctypes.data + b.nbytes); words[inside] = was[inside] - np.uint64(b.ctypes.data) + np.uint64((0xADD0 + k) << 48)
+    return out
 
 
 def differ(a, b, like):
@@ -124,38 +147,73 @@ def differ(a, b, like):
     return f'{len(set((at // size).tolist()))} of {like.size} elements differ, the first at {np.unravel_index(k, like.shape)}: {show(a)!r} in C++, {show(b)!r} in Rust'
 
 
-class Pair:
-    """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, and buffers that may differ."""
-    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed = cuda, rust, 0, 0
+SCOPES = dict(cta=1, cluster=2, gpu=3, gl=3, sys=4); SEMS = 'relaxed volatile mmio acquire release acq_rel sc'.split()
 
-    def once(self, make, seed, flip=None, reverse=False, races=False, **sizes):
+
+def orders(lines):
+    """What the instructions do for the order of memory, as (what, scope): the operators of atomics, acquires, releases, fences, and single loads and stores that aren't plain."""
+    out = set()
+    for line in lines:
+        w = re.sub(r'^@\S+\s+', '', line.strip()).split()[0].rstrip(';').split('.'); near = 'shared' in w
+        if 'proxy' in w or w[0] not in ('atom', 'red', 'ld', 'st', 'membar', 'fence'): continue
+        sem = next((x for x in w[1:] if x in SEMS), None); scope = next((SCOPES[x] for x in w[1:] if x in SCOPES), 1 if near else 4 if sem == 'volatile' else 3)
+        if near: scope = 1
+        if w[0] in ('membar', 'fence'): out |= {('acquire', scope), ('release', scope), ('fence', scope)} | ({('full fence', scope)} if w[0] == 'membar' or sem == 'sc' else set()); continue
+        if w[0] in ('atom', 'red'): out |= {('atomic ' + x, scope) for x in w[1:] if x in 'and or xor cas exch add inc dec min max'.split()}
+        elif sem: out.add(({'ld': 'load', 'st': 'store'}[w[0]] + ' not plain', scope))
+        if sem in ('acquire', 'acq_rel', 'sc'): out.add(('acquire', scope))
+        if sem in ('release', 'acq_rel', 'sc'): out.add(('release', scope))
+    return out
+
+
+def weaker(cpp, rust):
+    """What the C++ asks of the order of memory and the Rust doesn't. No comparison of bytes would notice it."""
+    names = {v: k for k, v in SCOPES.items() if k != 'gl'}
+    return [f'{what} at scope {names[scope]}' for what, scope in sorted(cpp) if not any(w == what and x >= scope for w, x in rust)]
+
+
+class Pair:
+    """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
+    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared = cuda, rust, 0, 0, set()
+
+    def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, **sizes):
         rust_ran = 0
-        buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else ()
-        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []
+        buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else (); links = rest[1] if len(rest) > 1 else {}
+        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []; hinted = []
         for module, calls in ((self.cuda, cpp), (self.rust, port)):
-            if flip and module is self.cuda and self.kept is not None: sides.append(self.kept); continue
-            mine = {n: fresh(b) for n, b in buffers.items()}
+            if flip and module is self.cuda and self.kept is not None: sides.append(self.kept[0]); hinted.append(self.kept[1]); continue
+            hinted.append(0); mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
             for it in calls:
-                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000)
+                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
+                hinted[-1] += module.hinted
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
-            sides.append(mine)
-        self.kept = sides[0]; self.port = port; self.cpp = cpp
+            sides.append(unlinked(mine, links))
+        self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}
+        if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
         if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
         for n, b in buffers.items():
             if n not in loose and not np.array_equal(sides[0][n], sides[1][n]): return f'{n}: {differ(sides[0][n], sides[1][n], np.ascontiguousarray(b))}'
-        self.changed = [n for n, b in buffers.items() if not np.array_equal(sides[0][n], fresh(b))]
+        first = unlinked(linked({n: fresh(b) for n, b in buffers.items()}, links), links)
+        self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; changes = False; self.races = [set(), set()]; self.notes = set()
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None):
+        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, and `fused` why it doesn't matter what ptxas fuses. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+        start = time.time(); self.longest = 0; self.hints = hints; changes = False; self.races = [set(), set()]; self.notes = set()
         try:
             for sizes in cases:
                 for seed in range(seeds):
-                    self.kept = None; wrong = self.once(make, seed, reverse=seed % 2 == 1, races=seed == 0, **sizes); changes |= bool(wrong or self.changed)
+                    self.kept = None; wrong = self.once(make, seed, reverse=seed % 2 == 1, races=seed == 0, **sizes); changes |= bool(wrong or self.changed or hints and self.kept[1])
                     if wrong: raise Wrong(f'{wrong} (case {sizes}, seed {seed})')
             if not changes: raise Wrong('the kernel changes nothing')
+            free = [sum(m.fusable(n) for n in {x.name for x in calls}) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))]
+            for sizes in cases if any(free) and not fused else ():
+                for fuse in 1, 2:
+                    self.kept = None; wrong = self.once(make, 0, fuse=fuse, **sizes)
+                    if wrong: raise Wrong(f'ptxas may fuse {free[0]} sums of the C++ and {free[1]} of the Rust with a product, and then {wrong} (case {sizes})')
+            weak = weaker(*(orders(m.line(n, i) for n in {x.name for x in calls} for i, x in enumerate(m.cover(n)) if x == '1' or m is self.rust) for m, calls in ((self.cuda, self.cpp), (self.rust, self.port))))
+            if weak and not order: raise Wrong('orders memory less than the C++: no ' + ', no '.join(weak))
             if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
@@ -212,4 +270,8 @@ def main(crate):
         if only and not any(it in name for it in only): continue
         if module not in pairs: pairs[module] = Pair(Module(f'{os.environ["CPP"]}/{module}.ptx'), rust)
         n += 1; bad += not pairs[module].check(name, make, **how)
+    if not only:
+        said = [line.split()[1] for line in open(f'{os.environ["RUST"]}/{crate}/kernels.txt') if ' ported' in line]
+        alone = [it for it in said if not any(it in pair.compared for pair in pairs.values())]
+        if alone: bad += 1; print('FAIL: the list calls these ported, and no test compared them: ' + ', '.join(alone))
     print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))

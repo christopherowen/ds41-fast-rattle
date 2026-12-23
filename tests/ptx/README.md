@@ -11,6 +11,8 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
+| `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
+| `lists.py` | Checks the lists in `kernels/*/kernels.txt` against that |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -24,12 +26,18 @@ What a test does, for each of its cases:
   whose result depends on that shows it.
 - The first run has a detector for races. It fails if two warps of a block touch the same byte without a barrier between
   them, or two blocks at all, and one of them writes. Atomics and volatile accesses don't count. For the C++ it only says so.
+- It fails if the C++ asks more of the order of memory than the Rust: an atomic operation, an acquire, a release, a fence, or a
+  load or store that isn't plain, at a wider scope. The bytes would be the same here either way. `order='...'` says why it's fine.
+- `ptxas` may make one instruction of a multiply and the sum that uses it when neither names a rounding mode (`mul.f32`, not
+  `mul.rn.f32`), which changes the last bit. If either kernel has such a pair, both run again with the pairs fused, with the
+  first and with the second product of a sum, and have to agree there too. `fused='...'` says why it's fine.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
 - Then it spoils results of the Rust kernel's instructions, one at a time, and counts how many of them change the outcome. If few
   do, the inputs are too tame.
 - It says how much of either kernel ran.
+- A run of all tests fails if the crate's list calls a kernel ported that no test compared.
 
 What it can't show: how fast a kernel is; what the GPU's `ex2`, `lg2`, `rcp`, `rsqrt`, `sin` and `cos` give, since here they give
-the nearest float (both kernels get the same from them); and how a GPU orders two accesses to memory, for which
-`tests/litmus` is there.
+the nearest float (both kernels get the same from them); how a GPU orders two accesses to memory, for which
+`tests/litmus` is there; and whether `ptxas` treats a pair that it may fuse the same way in both.
