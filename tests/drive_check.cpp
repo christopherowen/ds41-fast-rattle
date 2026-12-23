@@ -89,12 +89,14 @@ struct Program {
 struct Settings {
     u32 slots, pages, longest;
     u32 shortest_first, max_turns, shorts, max_short, chunk, min_rows, grace;
-    u32 parallel, paired, wide, most, all, slab, slabs;
+    u32 parallel, paired, wide, most, all, slab;
+    u32 floor, cost, weather;  // the MiB that always stay free, those of a slab, and how the memory of the ranks goes
     u32 line, mib;  // how many parked slots a conversation may have, and the memory of checkpoints
     u32 words, few, bad_once, salts;
     u32 kind;
 };
 
+// The mover stops only in chunks whose rows the ranks share, so none has fewer than 640.
 static Settings choose(Rng &rng) {
     Settings one{};
     one.kind = (rng.below(5) + 1) / 2;
@@ -102,18 +104,18 @@ static Settings choose(Rng &rng) {
         one.longest = rng.within(20, 900);
         one.chunk = 1 + rng.scaled(400);
         one.shorts = rng.once_in(4) ? 0 : rng.scaled(one.chunk);
-        one.min_rows = rng.within(2, 100);
+        one.min_rows = rng.within(640, 1000);
     } else if (one.kind == 1) {
         one.longest = rng.within(700, 5000);
         one.chunk = rng.once_in(5) ? rng.within(200, 1024) : rng.once_in(3) ? rng.within(1025, 2600)
             : 128 * rng.within(9, 40);
         one.shorts = rng.within(0, 512);
-        one.min_rows = rng.within(193, 1024);
+        one.min_rows = rng.within(640, 1024);
     } else {
         one.longest = rng.within(9000, 20000);
         one.chunk = 128 * (rng.below(2) ? rng.within(21, 32) : rng.within(21, 64));
         one.shorts = rng.within(0, 1024);
-        one.min_rows = rng.within(193, 2048);
+        one.min_rows = rng.within(640, 2048);
         if (rng.once_in(6)) {
             one.longest = rng.within(20000, 40000);
             one.chunk = 128 * rng.within(56, 128);
@@ -131,10 +133,11 @@ static Settings choose(Rng &rng) {
     one.paired = 7168;
     one.wide = 14336;
     one.most = one.chunk > 8192 || rng.once_in(4) ? 16384 : 8192;
-    const u32 pages = ((u32)(((u64)5 * one.pages + 1) / 2) + kPage - 1) / kPage + 4 * one.slots;
-    one.slab = rng.once_in(3) ? 1 : rng.within(1, 64);
-    one.slabs = (pages + one.slab - 1) / one.slab;
-    one.all = one.slab * one.slabs;
+    one.all = ((u32)(((u64)5 * one.pages + 1) / 2) + kPage - 1) / kPage + 4 * one.slots;
+    one.slab = std::max(1u, rng.once_in(5) ? rng.within(1, 64) : one.all / rng.within(1, 40));
+    one.floor = rng.once_in(3) ? 0 : rng.within(1, 5000);
+    one.cost = rng.once_in(3) ? rng.within(1, 20) : rng.within(100, 1500);
+    one.weather = rng.below(3);
     one.words = rng.once_in(3) ? 2 : rng.within(2, 60);
     one.bad_once = rng.once_in(3) ? rng.within(rng.once_in(2) ? 5 : 20, rng.once_in(2) ? 60 : 400) : 0;
     one.salts = rng.once_in(3) ? rng.within(2, 3) : 1;
@@ -161,6 +164,7 @@ struct Request {
     std::vector<u32> from;   // the requests whose entries or checkpoints it began with
     u64 barred = 0;          // the order after which nobody may begin with its entries any more, or 0
     u32 end = 0;
+    u32 ran = 0;             // how many tokens of its prompt ran
     u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
 };
 
@@ -184,7 +188,7 @@ struct Counts {
     u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0,
         keeps = 0;
     u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, adopted = 0, running = 0,
-        caught = 0, innocent = 0, line = 0, most_kept = 0, limits = 0;
+        caught = 0, innocent = 0, line = 0, most_kept = 0, limits = 0, maps = 0, full = 0, unmaps = 0, no_memory = 0;
     u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
     u64 ends[6] = {};
     double most_orders = 0;
@@ -201,9 +205,11 @@ public:
         Settings &s = set_;
         if (loud) printf("slots %u, pages for %u tokens, texts up to %u; shortest first %u, %u turns; short up to %u, "
             "%u of them, chunk %u; stops from %u rows, grace %u; most %u, %u pages, slabs of %u; %u tokens, bad once "
-            "in %u; %u parked of a conversation, %u MiB\n", s.slots, s.pages, s.longest, s.shortest_first, s.max_turns,
+            "in %u; %u parked of a conversation, %u MiB; a slab has %u MiB, %u stay free, weather %u\n", s.slots,
+                s.pages, s.longest, s.shortest_first, s.max_turns,
                 s.shorts, s.max_short, s.chunk,
-            s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib);
+            s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib, s.cost,
+                s.floor, s.weather);
         const std::vector<List> loads = Ring::loads(s.most, s.all, s.slab, text("toy %u %u %u %u %" PRIu64, s.words,
             s.few, ~0u, s.bad_once, seed_));
         ring_.load(loads);
@@ -227,8 +233,12 @@ public:
         };
         engine_.send({s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace,
-                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.all, s.slab, s.slabs, s.line, s.mib});
-        fail_unless(movers(engine_.receive())[0] == kDone, "no memory");
+                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.slab, s.floor, s.line, s.mib});
+        engine_.receive();
+        ring_.memory.slab = s.cost;
+        ring_.memory.floor = s.floor;
+        blind_ = rng_.once_in(12) ? ~0ull : rng_.below(4);
+        for (int rank = 0; rank < kRanks; ++rank) change_memory(rank);
         const u32 bases = rng_.within(1, 4);
         for (u32 at = 0; at < bases; ++at) bases_.push_back(some_tokens(s.longest));
         hurry_ = rng_.within(1, 12);
@@ -245,7 +255,7 @@ public:
         u64 idle = 0;
         while (true) {
             // Now and then the requests stay away until all is done.
-            if (made_ < count_ && (living_ == 0 || rng_.once_in(hurry_))) {
+            if (made_ < count_ && ((living_ == 0 && rests_ == 0) || rng_.once_in(hurry_))) {
                 const u32 more = !dialog_ && rng_.once_in(crowd_ ? 2 : 6) ? rng_.within(1, 12) : 1;
                 for (u32 at = 0; at < more && made_ < count_; ++at) enter(at > 0 && rng_.below(4) < twins_);
             }
@@ -254,8 +264,11 @@ public:
             if (next[0] == 0) {
                 if (ended_) check_limits();
                 fail_unless(living_ == 0, text("the engine rests, and %u requests are left", living_));
+                fail_unless(++idle < 5000, "no request can run");
+                // It is asked again now and then, to give memory back.
+                if (rests_ > 0) { --rests_; now_ += rng_.below(1000000); continue; }
                 if (made_ == count_) break;
-                fail_unless(++idle < 1000, "no request can run");
+                rests_ = made_ + 1 >= count_ || rng_.once_in(4) ? rng_.within(1, 12) : 0;
                 continue;
             }
             Words from(next);
@@ -301,6 +314,10 @@ private:
     u32 hurry_ = 1, calm_ = 1, talk_ = 0, twins_ = 0;
     bool crowd_ = false, dialog_ = false;
     u32 prompted_ = 0;  // the request that last ran a part of its prompt
+    bool known_ = true;  // whether the engine was told so the last time
+    u64 blind_ = 0;     // for how many orders nobody knows how much memory there is
+    u32 rests_ = 0;     // how often the engine is asked again before the next request
+    u32 full_ = 0;      // how often a rank had no memory
     u64 now_ = 1000000, orders_ = 0, bound_ = 100;
 
     List some_tokens(u32 count) {
@@ -428,7 +445,11 @@ private:
     List ask_next() {
         now_ += rng_.scaled(20000);
         const u32 slack = rng_.once_in(3) ? 0 : rng_.scaled(300000);
-        engine_.send({2, (u32)now_, (u32)(now_ >> 32), slack, rng_.below(2)});
+        if (set_.weather == 2 && rng_.once_in(20)) change_memory(rng_.below(kRanks));
+        const u64 free = blind_ > 0 ? 0 : ring_.least();
+        known_ = blind_ == 0;
+        if (blind_ > 0 && blind_ != ~0ull) --blind_;
+        engine_.send({2, (u32)now_, (u32)(now_ >> 32), slack, rng_.below(2), (u32)free, (u32)(free >> 32)});
         const List heard = engine_.receive();
         if (heard.at(0) == 2) throw Failure{text("the engine gives up because of its fault %u", heard.at(1))};
         news(heard, heard[0] == 0 ? 1 : 2 + heard.at(1));
@@ -437,8 +458,42 @@ private:
 
     List movers(const List &order) {
         const List answer = ring_.obey(order);
-        if (apart_) fail_unless(apart_->obey(order) == answer, "the processes answer something else");
+        if (apart_) for (const auto &[ranks, one] : ring_.given) {
+            const List other = ranks ? apart_->obey(ranks, one) : answer;
+            fail_unless(other == answer || ring_.given.size() > 1, "the processes answer something else");
+        }
         return answer;
+    }
+
+    // A rank's memory is enough for all slabs, or always for some of them, or it comes and goes.
+    void change_memory(int rank) {
+        const u64 all = (set_.all + set_.slab - 1) / set_.slab, spare = set_.floor + rng_.below(3000);
+        ring_.memory.have[rank] = set_.weather == 0 ? 2048 + spare + all * set_.cost
+            : spare + rng_.below(all + 1) * set_.cost + (set_.weather == 1 && rng_.below(2) ? 1024 : 0);
+    }
+
+    // The pages of a source for a prompt and all that a request may get.
+    static u32 pages_for(u32 tokens, int source) {
+        return ((halves(source) ? tokens / 2 : tokens) + kPage - 1) / kPage;
+    }
+
+    // Nobody can have memory for this request, even if all others were gone.
+    void check_refused(const Request &one, u32 which) {
+        const Mover &first = ring_.ranks[0];
+        u32 pages = 0;
+        u64 left = ring_.least() > set_.floor ? (ring_.least() - set_.floor) / set_.cost : 0;
+        for (u32 slab = 0; slab * set_.slab < set_.all; ++slab) {
+            if (!first.has(slab) && left == 0) continue;
+            if (!first.has(slab)) --left;
+            pages += std::min(set_.slab, set_.all - slab * set_.slab);
+        }
+        u32 needs = 0;
+        for (int source = 0; source < kSources; ++source) needs += pages_for(one.prompt.size() + one.most, source);
+        fail_unless(known_ ? pages < needs : full_ > 0,
+            text("request %u is refused, although it needs %u pages and "
+            "could have %u", which, needs, pages));
+        for (const Request &other : all_) fail_unless(&other == &one || other.done || other.ran == 0,
+            text("request %u is refused, although request %u runs", which, other.sample[0]));
     }
 
     void begin_slot(u32 slot) {
@@ -514,6 +569,10 @@ private:
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) restored_.erase(order[at]);
         if (order[0] == kChoose && kept_by_.count(order[3])) take_from(order[5], kept_by_[order[3]], orders_);
         const List answer = movers(order);
+        full_ += answer[0] == kFull;
+        if (loud && answer[0] == kFull) printf("   no memory: some rank has %" PRIu64 " MiB\n", ring_.least());
+        if (order[0] == kMap) { ++(answer[0] == kFull ? counts_.full : counts_.maps); }
+        if (order[0] == kUnmap) ++counts_.unmaps;
         if (loud && answer[0] == kTokens && answer[2] > 0) {
             printf("   tokens");
             for (size_t at = 3; at < answer.size(); ++at) printf(" %d", (int)answer[at]);
@@ -540,7 +599,7 @@ private:
         for (u32 left = from.one(); left > 0; --left) {
             const u32 low = from.one();
             const u64 id = low | (u64)from.one() << 32;
-            const u32 end = from.one();
+            const u32 end = from.one(), cached = from.one();
             const List tokens = from.list();
             fail_unless(ids_.count(id), "news of a request that nobody knows");
             const u32 which = ids_[id];
@@ -554,6 +613,9 @@ private:
                 one.given.push_back(token);
             }
             counts_.tokens += tokens.size();
+            if (end == 0 || end == 1 || end == 2 || end == 5) fail_unless(one.ran + cached == one.prompt.size(),
+                text("request %u has %zu tokens, %u of them ran, and %u are said not to", which, one.prompt.size(),
+                one.ran, cached));
             if (end == 0) continue;
             if (loud) printf("request %u ends with %u after %zu tokens\n", which, end, one.given.size());
             const bool all = one.given.size() == one.wanted.size();
@@ -563,8 +625,9 @@ private:
             else if (end == 3) fail_unless(one.cancelled, text("request %u ends as if nobody wanted it", which));
             else if (end == 5) fail_unless(one.bad, text("request %u ends with an error, and all its rows had numbers",
                 which));
+            else if (end == 4) { check_refused(one, which); ++counts_.no_memory; }
             else throw Failure{text("request %u ends with %u", which, end)};
-            fail_unless(end == 3 || end == 5 || !one.bad, text("request %u goes on after a row without numbers",
+            fail_unless(end >= 3 || !one.bad, text("request %u goes on after a row without numbers",
                 which));
             one.done = true;
             one.end = end;
@@ -657,6 +720,13 @@ private:
             "other kernels than a whole chunk's", which, seen.unusual));
         one.struck |= seen.struck;
         counts_.rows += seen.part.rows();
+        if (seen.part.from < one.prompt.size()) one.ran += std::min<u32>(length, one.prompt.size()) - seen.part.from;
+        for (int source = 0; source < kSources; ++source) {
+            const u32 tokens = one.prompt.size() + one.most;
+            fail_unless(seen.part.tables[source].size() == pages_for(tokens, source),
+                text("request %u has %zu pages of "
+                "source %d, for %u tokens", which, seen.part.tables[source].size(), source, tokens));
+        }
         u32 &last = in_slots_[seen.part.slot];
         if (last != which && seen.part.from > 0 && !seen.starts) ++counts_.adopted;
         if (last != which) link(seen.part.slot);
@@ -715,6 +785,7 @@ int main(int count, char **words) {
     }
     signal(SIGPIPE, SIG_IGN);
     loud = getenv("LOUD") != nullptr;
+    if (loud) setvbuf(stdout, nullptr, _IOLBF, 0);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     const u32 schedules = atoi(words[1]), requests = atoi(words[2]);
     const u64 seed = strtoull(words[3], nullptr, 10);
@@ -770,6 +841,9 @@ int main(int count, char **words) {
                counts.during, counts.late);
     printf("%" PRIu64 " times there were no more parked slots than may be, and at most %" PRIu64 " of a conversation "
         "and %" PRIu64 " checkpoints\n", counts.limits, counts.line, counts.most_kept);
+    printf("%" PRIu64 " times slabs got memory, %" PRIu64 " times some rank had none, %" PRIu64 " times slabs lost it, "
+        "and %" PRIu64 " requests were refused for want of it\n", counts.maps, counts.full, counts.unmaps,
+        counts.no_memory);
     printf("at most %.2f of the orders that are allowed\n", counts.most_orders);
     if (!broken.empty()) {
         printf("%u times %s was wrong:", breaks, broken.c_str());

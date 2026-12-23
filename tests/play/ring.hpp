@@ -22,9 +22,20 @@ struct Rng {
     u32 scaled(u32 most) { u32 top = most; while (top > 1 && below(3)) top = (top + 1) / 2; return within(1, top); }
 };
 
-// The four movers, and the ring between them. All get the same orders, but only rank 0 is asked for experts.
+// The memory of each rank in MiB, without that of the slabs. `docs/engine.md` says what an engine does with it: before
+// its mover gets a `Map`, it looks if so much would stay free.
+struct Memory {
+    std::array<u64, kRanks> have{~0ull >> 1, ~0ull >> 1, ~0ull >> 1, ~0ull >> 1};
+    u64 slab = 0, floor = 0;  // what a slab takes, and what always stays free
+};
+
+// The four movers, and the ring between them. All get the same orders, but only rank 0 is asked for experts. And if a
+// rank has no memory for a `Map`, those that have done it get an `Unmap`.
 struct Ring {
     std::vector<Mover> ranks;
+    Memory memory;
+    // What the last order became: which ranks got it, as bits, and what they got.
+    std::vector<std::pair<u32, List>> given;
     explicit Ring(Breaker *breaker) { for (int rank = 0; rank < kRanks; ++rank) ranks.emplace_back(breaker); }
     // The first order of each rank.
     static std::vector<List> loads(u32 most, u32 pages, u32 slab, const std::string &pack) {
@@ -40,8 +51,37 @@ struct Ring {
     void load(const std::vector<List> &orders) {
         for (u32 rank = 0; rank < kRanks; ++rank) ranks[rank].obey(orders[rank]);
     }
+    // The memory of a rank, and of the one that has the least.
+    u64 free(int rank) const {
+        const u64 taken = ranks[rank].slabs() * memory.slab;
+        return memory.have[rank] > taken ? memory.have[rank] - taken : 0;
+    }
+    u64 least() const {
+        u64 least = free(0);
+        for (int rank = 1; rank < kRanks; ++rank) least = std::min(least, free(rank));
+        return least;
+    }
+
     // Rank 0's answer.
     List obey(const List &order) {
+        given.assign(1, {!order.empty() && order[0] == kExperts ? 1 : (1 << kRanks) - 1, order});
+        if (order.empty() || order[0] != kMap) return all_obey(order);
+        u32 can = 0;
+        for (int rank = 0; rank < kRanks; ++rank) {
+            if ((u64)order.at(2) * memory.slab + memory.floor <= free(rank)) can |= 1 << rank;
+        }
+        if (can == (1 << kRanks) - 1) return all_obey(order);
+        const List back = message(kUnmap, List(order.begin() + 2, order.end()));
+        for (int rank = 0; rank < kRanks; ++rank) {
+            if (!(can >> rank & 1)) continue;
+            for (const List &one : {order, back}) tried(rank, [&] { return ranks[rank].obey(one); });
+        }
+        given = {{can, order}, {can, back}};
+        return message(kFull, {});
+    }
+
+private:
+    List all_obey(const List &order) {
         const int count = !order.empty() && order[0] == kExperts ? 1 : kRanks;
         std::vector<u64> sums;
         for (int rank = 0; rank < count; ++rank) add(sums, tried(rank, [&] { return ranks[rank].obey(order); }), rank);
@@ -56,7 +96,6 @@ struct Ring {
         return ranks[0].answer();
     }
 
-private:
     template <class F> static std::vector<u64> tried(int rank, F work) {
         try { return work(); } catch (const Refused &refused) {
             throw Failure{text("the mover of rank %d refuses: ", rank) + refused.why}; }

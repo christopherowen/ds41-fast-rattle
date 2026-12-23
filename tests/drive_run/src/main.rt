@@ -11,23 +11,23 @@
 //! - for `cut` how many rows make a chunk that may stop, and how soon a prompt must end so that it doesn't;
 //! - for `resume` the most rows of a chunk, and from how many rows on the ranks share it, two halves of it take turns,
 //!   and the wide kernels run;
-//! - for `stage` the most rows of a pass, the pages, those of a slab, and the slabs;
+//! - the most rows of a pass, the pages of a slab, and how many MiB each rank always keeps free;
 //! - for `begin` how many parked slots a conversation may have, and the memory of checkpoints in MiB.
 //!
-//! The answer to it is the first order for the movers, which gives memory to all pages. An order is its message, as the
-//! mover gets it. Later messages begin with their kind.
+//! The answer to it is empty. Later messages begin with their kind. An order is its message, as the mover gets it.
 //!
 //! - 0, a new request: the most tokens to make, 1 and the token that ends the text or 0 and 0, the seed (64 bits), the
 //!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. The answer is 1 and its number (64 bits), or 0
 //!   if it could never run.
 //! - 1, a request's number (64 bits): nobody wants it any more. The answer is empty.
-//! - 2, what comes next, with the time (64 bits), the time until a token is late, and whether the server says so. The
-//!   answer is 0 if there is nothing to do, 1 and a list with the order's message, or 2 and why the engine can't go on.
+//! - 2, what comes next, with the time (64 bits), the time until a token is late, whether the server says so, and the
+//!   least memory that any rank has in MiB (64 bits). The answer is 0 if there is nothing to do, 1 and a list with the
+//!   order's message, or 2 and why the engine can't go on.
 //! - 3, how many microseconds the last order took, and a list with the mover's answer as it sends it. The answer is 0,
 //!   or 2 and why the engine can't go on.
 //!
 //! After all of these comes what the requests got since the last time: a count, and for each its number (64 bits), 0 or
-//! why it ends, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any
+//! why it ends, how many tokens of its prompt didn't have to run, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any
 //! more, 4 if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the
 //! program ends.
 
@@ -39,9 +39,9 @@ use drive::books::Settings;
 use drive::request::{End, Request};
 use drive::{Drive, Fault, Next};
 use order::{Order as Rule, Shape};
-use orders::{message, take, Order, Sample, Taken};
+use orders::{message, take, Sample, Taken};
 use resume::Engine as Rules;
-use stage::Stage;
+use slabs::usual;
 use std::io;
 use std::vec::Vec;
 use step::Times;
@@ -63,24 +63,14 @@ fn main() -> u8 {
         paired_rows: next(&first, &mut at),
         wide_rows: next(&first, &mut at),
     };
-    let (most, all, slab, slabs) =
-        (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
+    let (most, slab) = (next(&first, &mut at), next(&first, &mut at));
+    let memory = usual(next(&first, &mut at));
     let parked = limits(next(&first, &mut at), next(&first, &mut at));
     if slots > 64 || pages >= 2147483648 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
         return 2;
     }
-    let mut numbers = Vec::new();
-    let mut one = 0;
-    while one < slabs {
-        numbers.push(one);
-        one += 1;
-    }
-    let map = Order::Map { slabs: numbers };
-    let (Some(stage), Some(words)) = (Stage::new(most, all, slab, slabs).give(&map), message(&map)) else {
-        return 2;
-    };
-    let mut drive = Drive::new(Settings { slots, pages, longest, rule, turn, cuts, parked }, rules, stage);
-    if !write_message(&words) {
+    let mut drive = Drive::new(Settings { slots, pages, longest, rule, turn, cuts, slab, memory, parked }, rules, most);
+    if !write_message(&Vec::new()) {
         return 3;
     }
     loop {
@@ -122,7 +112,7 @@ fn main() -> u8 {
 fn go_on(drive: Drive, text: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) -> Option<Drive> {
     let now = next_wide(text, at);
     let times = Times { now, slack: next(text, at), paced: next(text, at) != 0 };
-    match drive.next(&times) {
+    match drive.next(&times, next_wide(text, at)) {
         Next::Rest(after) => {
             answer.push(0);
             Some(after)
@@ -203,6 +193,7 @@ fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
             Some(End::Refused) => 4,
             Some(End::Fault) => 5,
         });
+        answer.push(one.cached);
         write_list(answer, one.tokens.as_slice());
     }
 }

@@ -281,6 +281,9 @@ public:
     // For each token that is asked for: the low half of its sample's seed, after how many tokens it comes, what all
     // ranks say about it, and whether the row had no numbers.
     std::function<void(u32, u32, u64, bool)> told;
+    // How many slabs have memory, and whether this one has.
+    u32 slabs() const { return mapped_; }
+    bool has(u32 slab) const { return (u64)slab * slab_ < count_ && pages_[slab * slab_] != nullptr; }
     // The slots whose checkpoints there are, if they go by the slot's number, and the first page of a slot.
     List kept() const { List all; for (const auto &[name, one] : kept_) all.push_back(name); return all; }
     u32 first_page(u32 slot) const { return slots_[slot].tables[3].empty() ? ~0u : slots_[slot].tables[3][0]; }
@@ -373,7 +376,7 @@ private:
         const std::string pack = from.letters();
         need(rank_ < kRanks && checks <= 1, "a rank or a switch that isn't one");
         need(most_ == 8192 || most_ == 16384, "a pass has up to 8,192 or 16,384 rows");
-        PLAY_NEED(slab_ > 0 && count_ > 0 && count_ % slab_ == 0, "%u pages, and %u in a slab", count_, slab_);
+        PLAY_NEED(slab_ > 0 && count_ > 0, "%u pages, and %u in a slab", count_, slab_);
         // How many tokens there are, how many rows a chunk may have that can't stop, how many slabs have
         // memory, and how often a row has no numbers.
         unsigned long long chance = this->chance;
@@ -388,23 +391,28 @@ private:
         const List slabs = from.list();
         need(!slabs.empty(), "no slabs");
         for (size_t at = 0; at < slabs.size(); ++at) {
-            PLAY_NEED(slabs[at] < count_ / slab_ && (at == 0 || slabs[at - 1] < slabs[at]), "slab %u isn't in order",
+            PLAY_NEED(slabs[at] < (count_ + slab_ - 1) / slab_ && (at == 0 || slabs[at - 1] < slabs[at]),
+                "slab %u isn't in order",
                 slabs[at]);
             PLAY_NEED((pages_[slabs[at] * slab_] != nullptr) == have, "slab %u has %s memory", slabs[at], have ? "no"
                 : "its");
         }
         return slabs;
     }
+    // The last slab may have fewer pages.
+    u32 end_of(u32 slab) const { return std::min<u64>(count_, ((u64)slab + 1) * slab_); }
     void map(Words &from) {
         const List slabs = some_slabs(from, false);
         if (slabs.size() > memory_ - mapped_) { answer_ = message(kFull, {}); return; }
         mapped_ += slabs.size();
-        for (u32 slab : slabs) for (u32 at = 0; at < slab_; ++at) pages_[slab * slab_ + at] = std::make_unique<Page>();
+        for (u32 slab : slabs) {
+            for (u32 at = slab * slab_; at < end_of(slab); ++at) pages_[at] = std::make_unique<Page>();
+        }
     }
     void unmap(Words &from) {
         for (u32 slab : some_slabs(from, true)) {
             --mapped_;
-            for (u32 at = 0; at < slab_; ++at) pages_[slab * slab_ + at] = nullptr;
+            for (u32 at = slab * slab_; at < end_of(slab); ++at) pages_[at] = nullptr;
         }
     }
     Page &page(u32 number, const char *what) {

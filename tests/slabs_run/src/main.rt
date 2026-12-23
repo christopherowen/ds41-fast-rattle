@@ -1,0 +1,125 @@
+//! Chooses the slabs of pages that get memory and lose it, for a comparison with the C++.
+//!
+//! The input is a list of questions, and the output has the answers. Both have numbers of four bytes, the lowest first. An
+//! answer is a count and so many numbers. A question is a number that says which, and then:
+//!
+//! - 0: how many pages there are, and how many a slab has; and `first`, `least`, `more`, `slack`, `pause` and `short` of the
+//!   settings. From now on it is about such a pool, where nothing has memory. The answer is what gets it first.
+//! - 1: how many pages are missing, and the free memory of the rank that has the least. The answer is what gets memory.
+//! - 2: a slab. It has memory now. The answer has a 1, or a 0 if it had some already.
+//! - 3: the time in milliseconds. The last slabs got their memory then. The answer is empty.
+//! - 4: how many slabs were refused, and how much memory was free. The answer is empty.
+//! - 5: whether nobody runs, the free memory, the time, and for each slab whether a page of it is used. The answer is what
+//!   can lose its memory.
+//! - 6: a slab. It has no memory now. The answer has a 1, or a 0 if it had none.
+//! - 7: slabs have lost their memory. The answer is empty.
+
+#![targets("x86_64-linux")]
+
+use pool::Pool;
+use slabs::{Config, Slabs};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1;
+    };
+    let (mut output, mut at) = (Vec::new(), 0);
+    let mut count = 0;
+    let mut pool = Pool::bare(0, 1, 0);
+    let mut slabs = Slabs::new(slabs::usual(0));
+    while at < input.len() {
+        let kind = next(&input, &mut at);
+        let mut answer = Vec::new();
+        if kind == 0 {
+            count = next(&input, &mut at);
+            let slab = next(&input, &mut at);
+            let config = Config {
+                first: next(&input, &mut at),
+                least: next(&input, &mut at),
+                more: next(&input, &mut at),
+                slack: next(&input, &mut at),
+                pause: next(&input, &mut at) as u64,
+                short: next(&input, &mut at) as u64,
+            };
+            if slab == 0 {
+                return 2;
+            }
+            pool = Pool::bare(count, slab, 0);
+            slabs = Slabs::new(config);
+            answer = slabs.first(pool.backing(), count);
+        } else if kind == 1 {
+            let (lacks, free) = (next(&input, &mut at), next(&input, &mut at));
+            answer = slabs.wanted(pool.backing(), count, lacks as usize, free as u64);
+        } else if kind == 2 {
+            answer.push(pool.add_slab(next(&input, &mut at)) as u32);
+        } else if kind == 3 {
+            slabs.got(next(&input, &mut at) as u64);
+        } else if kind == 4 {
+            let (some, free) = (next(&input, &mut at), next(&input, &mut at));
+            slabs.refused(some, free as u64);
+        } else if kind == 5 {
+            let (idle, free, now) = (next(&input, &mut at) != 0, next(&input, &mut at), next(&input, &mut at));
+            let (mut used, mut slab) = (Vec::new(), 0);
+            while slab < pool.backing().mapped.len() {
+                used.push(next(&input, &mut at) != 0);
+                slab += 1;
+            }
+            answer = slabs.spare(pool.backing(), used.as_slice(), idle, free as u64, now as u64);
+        } else if kind == 6 {
+            answer.push(pool.take_slab(next(&input, &mut at)) as u32);
+        } else if kind == 7 {
+            slabs.lost();
+        } else {
+            return 2;
+        }
+        put(&mut output, if answer.len() < 4294967296 { answer.len() as u32 } else { 4294967295 });
+        for &one in answer.as_slice() {
+            put(&mut output, one);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+// The next number of the input, or 0 after its end.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if input.len() < 4 || *at > input.len() - 4 {
+        *at = input.len();
+        return 0;
+    }
+    let first = *at;
+    *at = first + 4;
+    u32::from_le_bytes([input[first], input[first + 1], input[first + 2], input[first + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

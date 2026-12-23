@@ -37,13 +37,16 @@ public:
         for (int rank = 0; rank < kRanks; ++rank) send(rank, orders[rank]);
         for (int rank = 0; rank < kRanks; ++rank) fail_unless(receive(rank)[0] == kDone, "a process can't load");
     }
-    // Rank 0's answer.
-    List obey(const List &order) {
-        const int count = order[0] == kExperts ? 1 : kRanks;
-        for (int rank = 0; rank < count; ++rank) send(rank, order);
-        const List first = receive(0);
-        for (int rank = 1; rank < count; ++rank) fail_unless(receive(rank)[0] == first[0],
-            "two processes answer in other ways");
+    // The answer of the first of these ranks.
+    List obey(u32 ranks, const List &order) {
+        List first;
+        for (int rank = 0; rank < kRanks; ++rank) if (ranks >> rank & 1) send(rank, order);
+        for (int rank = 0; rank < kRanks; ++rank) {
+            if (!(ranks >> rank & 1)) continue;
+            const List answer = receive(rank);
+            if (first.empty()) first = answer;
+            fail_unless(answer[0] == first[0], "two processes answer in other ways");
+        }
         return first;
     }
 
