@@ -18,6 +18,7 @@ ghost { from Rattle.http.specs use endless };
 
 use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
+use gauges::Front;
 use links::wait::{Interest, READABLE, WRITABLE};
 use pace::rule::Rule;
 use seat::said::crowded;
@@ -267,7 +268,7 @@ impl Door {
                 }
             }
             Went::Nothing => {}
-            Went::Gone => self.desk.closed(line.number),
+            Went::Gone => self.desk.closed(line.number, now),
         }
     }
 
@@ -283,7 +284,7 @@ impl Door {
         match went(linux::sendto(line.socket, waiting, DONT_WAIT_NOR_SIGNAL, None, 0)) {
             Went::Some(count) => self.desk.took(line.number, count, now),
             Went::Nothing => {}
-            Went::Gone => self.desk.closed(line.number),
+            Went::Gone => self.desk.closed(line.number, now),
         }
     }
 
@@ -389,5 +390,11 @@ impl Door {
     #[total]
     pub fn is_empty(&self) -> bool {
         self.desk.is_empty()
+    }
+
+    /// What the server has counted, for `gauges::page`.
+    #[total]
+    pub fn front(&self) -> &Front {
+        self.desk.front()
     }
 }
