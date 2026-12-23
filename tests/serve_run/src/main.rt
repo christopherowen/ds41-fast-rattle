@@ -137,8 +137,8 @@ fn main() -> u8
                 Machine::Turns(stepper) => {
                     let (now, slack) = (next(&message, &mut at) as u64, next(&message, &mut at));
                     let times = Times { now, slack, paced: next(&message, &mut at) != 0 };
-                    let drafts = read_all(&message, &mut at);
                     let firsts = read_list(&message, &mut at);
+                    let drafts = read_all(&message, &mut at);
                     match stepper.next(&order, &shape, drafts.as_slice(), firsts.as_slice(), &times) {
                         Next::Layers(after, piece) => {
                             let mut after = after;

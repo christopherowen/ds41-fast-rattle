@@ -441,7 +441,7 @@ impl Pass {
 
 /// Whether two lists have the same first `count` items.
 #[total]
-fn starts_same(one: &[u32], other: &[u32], count: usize) -> bool
+pub fn starts_same(one: &[u32], other: &[u32], count: usize) -> bool
     ensures { result ≡ starts_same count one.now other.now }
 {
     if one.len() < count || other.len() < count {
