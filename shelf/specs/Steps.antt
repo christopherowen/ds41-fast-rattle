@@ -1,0 +1,268 @@
+-- Which step comes next, and what it changes in the shelf.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.shelf.specs.Calls use
+    dropped, is_describing, is_full, is_none, mark_at, owner_of, place_at, tick, vacated
+from Rattle.shelf.types use
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Mark, Owner, Place, Progress,
+    Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Looking for work
+
+-- The job that waits the longest has the lowest number.
+abbrev pub waiting : (entry : ℕ) → List Place → (best : Option ℕ) → (least : ℕ) → Option ℕ
+waiting _ [] best _ = best
+waiting entry (Empty ∷ rest) best least = waiting (suc entry) rest best least
+waiting entry (Stored _ ∷ rest) best least = waiting (suc entry) rest best least
+waiting entry (Held job ∷ rest) best least =
+    cond (is_none best || ltb job.what.meta.seq least) (waiting (suc entry) rest (some entry) job.what.meta.seq)
+      (waiting (suc entry) rest best least)
+
+abbrev pub stale_at : (entry : ℕ) → List Mark → Option ℕ
+stale_at _ [] = none
+stale_at entry (Clean ∷ rest) = stale_at (suc entry) rest
+stale_at entry (Cleared ∷ rest) = stale_at (suc entry) rest
+stale_at entry (Stale ∷ _) = some entry
+
+abbrev pub any_cleared : List Mark → Bool
+any_cleared [] = false
+any_cleared (Clean ∷ rest) = any_cleared rest
+any_cleared (Stale ∷ rest) = any_cleared rest
+any_cleared (Cleared ∷ _) = true
+
+abbrev pub is_empty : {A : Type 0} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- What has to be done before a job may write: the entries of earlier records have to be gone, and the bitmap has to be
+-- there.
+abbrev pub unsettled_bits : Progress → (cleared : Bool) → Option Step
+unsettled_bits Behind _ = some Bits
+unsettled_bits Written _ = some Sync
+unsettled_bits Same cleared = cond cleared (some Sync) none
+
+abbrev pub unsettled_at : Option ℕ → Progress → (cleared : Bool) → Option Step
+unsettled_at (some entry) _ _ = some (Clear entry)
+unsettled_at none bits cleared = unsettled_bits bits cleared
+
+abbrev pub unsettled : Shelf → Option Step
+unsettled shelf = unsettled_at (stale_at 0 shelf.marks) shelf.bits (any_cleared shelf.marks)
+
+-- ## A job
+
+abbrev pub filled : (blocks : List ℕ) → List Bool → List Bool
+filled [] full = full
+filled (block ∷ rest) full = filled rest (set full block true)
+
+abbrev pub all_full : (blocks : List ℕ) → List Bool → Bool
+all_full [] _ = true
+all_full (block ∷ rest) full = is_full block full && all_full rest full
+
+abbrev pub begun_place : Place → (entry : ℕ) → Shelf → Shelf
+begun_place Empty _ shelf = shelf
+begun_place (Stored _) _ shelf = shelf
+begun_place (Held job) entry shelf = record shelf {
+  full = filled job.what.blocks shelf.full;
+  bits = cond (all_full job.what.blocks shelf.full) shelf.bits Behind;
+  stage = Clearing entry;
+}
+
+-- The next block of the job, or the sync after the last one.
+abbrev pub next_data : Place → Step
+next_data Empty = Sync
+next_data (Stored _) = Sync
+next_data (Held job) =
+    let at = length job.what.sums in
+    cond (ltb at (length job.what.blocks)) (Data job.what.meta.seq job.slot at (get_or job.what.blocks at 0)) Sync
+
+abbrev pub cleared_at : Option Step → (entry : ℕ) → Shelf → Shelf × Option Step
+cleared_at (some step) _ shelf = (shelf, some step)
+cleared_at none entry shelf = (record shelf { stage = Writing entry; }, some (next_data (place_at entry shelf.places)))
+
+abbrev pub worked_on : Stage → Shelf → Shelf × Option Step
+worked_on Idle shelf = (shelf, none)
+worked_on (Clearing entry) shelf = cleared_at (unsettled shelf) entry shelf
+worked_on (Writing entry) shelf = (shelf, some (next_data (place_at entry shelf.places)))
+worked_on (Describing entry) shelf = (shelf, some (Entry entry))
+worked_on (Sealing entry) shelf = (shelf, some Sync)
+
+-- ## Without a job
+
+-- The first block from `block` on that may have data and belongs to nobody.
+abbrev pub waste : (left block : ℕ) → List (Option Owner) → List Bool → Option ℕ
+waste zero _ _ _ = none
+waste (suc left) block owners full =
+    cond (is_none (owner_of block owners) && is_full block full) (some block) (waste left (suc block) owners full)
+
+abbrev pub after_zeroed : (zeroed : List ℕ) → (from : ℕ) → ℕ
+after_zeroed [] from = from
+after_zeroed (block ∷ rest) _ = after_zeroed rest (block + 1)
+
+abbrev pub wasted_at : Option ℕ → Shelf → Shelf × Option Step
+wasted_at (some block) shelf = (shelf, some (Zero block))
+wasted_at none shelf = cond (is_empty shelf.zeroed) (record shelf { tidy = false; }, none) (shelf, some Sync)
+
+abbrev pub found_waste : Shelf → Option ℕ
+found_waste shelf =
+    let from = after_zeroed shelf.zeroed 0 in waste (length shelf.owners - from) from shelf.owners shelf.full
+
+abbrev pub is_same : Progress → Bool
+is_same Behind = false
+is_same Written = false
+is_same Same = true
+
+-- No block gets zeros before the entries of all records that were given up are gone and the bitmap is there.
+abbrev pub swept_on : Shelf → Shelf × Option Step
+swept_on shelf =
+    cond shelf.late (record shelf { late = false; }, some Usage)
+      (cond (any_cleared shelf.marks || (not (is_same shelf.bits) || leb 64 (length shelf.zeroed))) (shelf, some Sync)
+        (wasted_at (found_waste shelf) shelf))
+
+abbrev pub swept_bits : Progress → Shelf → Shelf × Option Step
+swept_bits Behind shelf = (shelf, some Bits)
+swept_bits Written shelf = swept_on shelf
+swept_bits Same shelf = swept_on shelf
+
+abbrev pub swept_at : Option ℕ → Shelf → Shelf × Option Step
+swept_at (some entry) shelf = (shelf, some (Clear entry))
+swept_at none shelf = swept_bits shelf.bits shelf
+
+abbrev pub swept : Shelf → Shelf × Option Step
+swept shelf = cond shelf.tidy (swept_at (stale_at 0 shelf.marks) shelf) (shelf, none)
+
+-- ## The next step
+
+abbrev pub started : Option ℕ → Shelf → Shelf × Option Step
+started none shelf = swept shelf
+started (some entry) shelf =
+    cond (is_empty shelf.zeroed)
+      (let begun = begun_place (place_at entry shelf.places) entry shelf in worked_on begun.stage begun) (shelf, some Sync)
+
+abbrev pub chosen_step : Stage → Shelf → Shelf × Option Step
+chosen_step Idle shelf = started (waiting 0 shelf.places none 0) shelf
+chosen_step (Clearing entry) shelf = worked_on (Clearing entry) shelf
+chosen_step (Writing entry) shelf = worked_on (Writing entry) shelf
+chosen_step (Describing entry) shelf = worked_on (Describing entry) shelf
+chosen_step (Sealing entry) shelf = worked_on (Sealing entry) shelf
+
+abbrev pub doing_it : Shelf × Option Step → Shelf × Option Step
+doing_it (shelf, step) = (record shelf { doing = step; }, step)
+
+abbrev pub next : Shelf → Shelf × Option Step
+next shelf = cond (is_none shelf.doing) (doing_it (chosen_step shelf.stage shelf)) (shelf, none)
+
+-- ## What a step leaves
+
+abbrev pub unsynced : Mark → Mark
+unsynced Clean = Clean
+unsynced Stale = Stale
+unsynced Cleared = Stale
+
+abbrev pub synced : Mark → Mark
+synced Clean = Clean
+synced Stale = Stale
+synced Cleared = Clean
+
+abbrev pub all_marks : (Mark → Mark) → (left entry : ℕ) → List Mark → List Mark
+all_marks _ zero _ marks = marks
+all_marks change (suc left) entry marks =
+    all_marks change left (suc entry) (set marks entry (change (mark_at entry marks)))
+
+abbrev pub unwritten : Progress → Progress
+unwritten Behind = Behind
+unwritten Written = Behind
+unwritten Same = Same
+
+-- What a step that failed leaves undone.
+abbrev pub undone : Step → Shelf → Shelf
+undone Sync shelf = record shelf { marks = all_marks unsynced 512 0 shelf.marks; bits = unwritten shelf.bits; zeroed = []; }
+undone Usage shelf = record shelf { late = true; }
+undone _ shelf = shelf
+
+abbrev pub given_up : Stage → Shelf → Shelf
+given_up Idle shelf = record shelf { tidy = false; }
+given_up (Clearing entry) shelf = vacated entry false shelf
+given_up (Writing entry) shelf = vacated entry false shelf
+given_up (Describing entry) shelf = vacated entry true shelf
+given_up (Sealing entry) shelf = vacated entry true shelf
+
+abbrev pub failed : Step → Shelf → Shelf
+failed step shelf = given_up shelf.stage (undone step shelf)
+
+abbrev pub all_dropped : (uids : List ℕ) → (but : ℕ) → Shelf → Shelf
+all_dropped [] _ shelf = shelf
+all_dropped (uid ∷ rest) but shelf = all_dropped rest but (cond (eqb uid but) shelf (dropped uid shelf))
+
+abbrev pub published : (entry : ℕ) → Place → Shelf → Shelf
+published _ Empty shelf = shelf
+published _ (Stored _) shelf = shelf
+published entry (Held job) shelf = all_dropped job.replaces job.what.meta.uid (record shelf {
+  places = set shelf.places entry (Stored (record {
+    what = job.what;
+    used = tick shelf.clock;
+    last = job.what.meta.created;
+  }));
+  stage = Idle;
+  clock = tick shelf.clock;
+  late = true;
+  tidy = true;
+})
+
+abbrev pub sealed : Stage → Shelf → Shelf
+sealed Idle shelf = shelf
+sealed (Clearing _) shelf = shelf
+sealed (Writing entry) shelf = record shelf { stage = Describing entry; }
+sealed (Describing _) shelf = shelf
+sealed (Sealing entry) shelf = published entry (place_at entry shelf.places) shelf
+
+abbrev pub emptied : (blocks : List ℕ) → List Bool → List Bool
+emptied [] full = full
+emptied (block ∷ rest) full = emptied rest (set full block false)
+
+abbrev pub settled_bits : (zeroed : List ℕ) → Progress → Progress
+settled_bits [] Behind = Behind
+settled_bits [] Written = Same
+settled_bits [] Same = Same
+settled_bits (_ ∷ _) _ = Behind
+
+abbrev pub settled : Shelf → Shelf
+settled shelf = record shelf {
+  marks = all_marks synced 512 0 shelf.marks;
+  bits = settled_bits shelf.zeroed shelf.bits;
+  full = emptied shelf.zeroed shelf.full;
+  zeroed = [];
+}
+
+abbrev pub summed : Sum → Place → Place
+summed sum Empty = Empty
+summed sum (Stored kept) = Stored kept
+summed sum (Held job) = Held (record job { what = record job.what { sums = job.what.sums ++ [ sum ]; }; })
+
+-- The job may have been cancelled while its block was written.
+abbrev pub written : Stage → Sum → Shelf → Shelf
+written (Writing entry) sum shelf =
+    record shelf { places = set shelf.places entry (summed sum (place_at entry shelf.places)); }
+written _ _ shelf = shelf
+
+abbrev pub worked : Step → Sum → Shelf → Shelf
+worked (Clear entry) _ shelf = record shelf { marks = set shelf.marks entry Cleared; }
+worked Bits _ shelf = record shelf { bits = Written; }
+worked Sync _ shelf = sealed shelf.stage (settled shelf)
+worked (Data _ _ _ _) sum shelf = written shelf.stage sum shelf
+worked (Entry entry) _ shelf = record shelf { stage = Sealing entry; }
+worked (Zero block) _ shelf = record shelf { zeroed = shelf.zeroed ++ [ block ]; }
+worked Usage _ shelf = shelf
+
+abbrev pub done_with : Option Step → (worked : Bool) → Sum → Shelf → Shelf
+done_with none _ _ shelf = shelf
+done_with (some step) true sum shelf = worked step sum (record shelf { doing = none; })
+done_with (some step) false _ shelf = failed step (record shelf { doing = none; })
+
+abbrev pub done : (worked : Bool) → Sum → Shelf → Shelf
+done worked sum shelf = done_with shelf.doing worked sum shelf

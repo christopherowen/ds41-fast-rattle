@@ -1,0 +1,190 @@
+-- What a shelf is made of when the engine starts. Start at `loaded`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.shelf.specs.Calls use given, is_full, is_none, is_named, owner_of, place_at, timed
+from Rattle.shelf.specs.Disk use Cell, Content, Image, Junk, May, Of, Zeros
+from Rattle.shelf.specs.Steps use all_full, filled
+from Rattle.shelf.types use
+    Behind, Broken, Clean, Empty, Found, Held, Idle, Kept, Live, Mark, Nothing, Owner, Place, Progress, Record, Same, Shelf, Stale,
+    Stored, Valid
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Before any record
+
+abbrev pub many : {A : Type 0} → (count : ℕ) → A → List A
+many zero _ = []
+many (suc count) one = one ∷ many count one
+
+-- A record has to be cleared, unless it gets its place.
+abbrev pub first_mark : Found → Mark
+first_mark Nothing = Clean
+first_mark Broken = Stale
+first_mark (Valid _) = Stale
+
+abbrev pub first_marks : List Found → List Mark
+first_marks [] = []
+first_marks (found ∷ rest) = first_mark found ∷ first_marks rest
+
+-- If the bitmap can't be read, any block may have data.
+abbrev pub first_full : (blocks : ℕ) → Option (List Bool) → List Bool
+first_full blocks none = many blocks true
+first_full blocks (some bits) = cond (eqb (length bits) blocks) bits (many blocks true)
+
+abbrev pub first_bits : (blocks : ℕ) → Option (List Bool) → Progress
+first_bits _ none = Behind
+first_bits blocks (some bits) = cond (eqb (length bits) blocks) Same Behind
+
+abbrev pub opened : (blocks ttl : ℕ) → Option (List Bool) → List Found → Shelf
+opened blocks ttl bits found = record {
+  places = many 512 Empty;
+  marks = first_marks found;
+  owners = many blocks none;
+  full = first_full blocks bits;
+  bits = first_bits blocks bits;
+  zeroed = [];
+  stage = Idle;
+  doing = none;
+  late = false;
+  tidy = true;
+  next = 0;
+  seq = 0;
+  clock = 0;
+  ttl = ttl;
+}
+
+-- ## The records
+
+-- The valid one with the highest number.
+abbrev pub newest : (entry : ℕ) → List Found → (best : Option ℕ) → (most : ℕ) → Option ℕ
+newest _ [] best _ = best
+newest entry (Nothing ∷ rest) best most = newest (suc entry) rest best most
+newest entry (Broken ∷ rest) best most = newest (suc entry) rest best most
+newest entry (Valid what ∷ rest) best most =
+    cond (is_none best || ltb most what.meta.seq) (newest (suc entry) rest (some entry) what.meta.seq)
+      (newest (suc entry) rest best most)
+
+abbrev pub is_whole : Record → Bool
+is_whole what =
+    not (eqb what.meta.uid 0)
+      && (ltb 0 (length what.blocks)
+        && (leb (length what.blocks) 1024
+          && (eqb (length what.sums) (length what.blocks) && leb what.meta.bytes (length what.blocks * 1048576))))
+
+abbrev pub is_numbered : (seq : ℕ) → List Place → Bool
+is_numbered _ [] = false
+is_numbered seq (Empty ∷ rest) = is_numbered seq rest
+is_numbered seq (Stored kept ∷ rest) = eqb kept.what.meta.seq seq || is_numbered seq rest
+is_numbered seq (Held job ∷ rest) = eqb job.what.meta.seq seq || is_numbered seq rest
+
+abbrev pub is_in : (block : ℕ) → List ℕ → Bool
+is_in _ [] = false
+is_in block (one ∷ rest) = eqb one block || is_in block rest
+
+-- The blocks are in the file, nobody has them, and none is there twice.
+abbrev pub are_free : (blocks : List ℕ) → List (Option Owner) → Bool
+are_free [] _ = true
+are_free (block ∷ rest) owners =
+    (ltb block (length owners) && is_none (owner_of block owners)) && (not (is_in block rest) && are_free rest owners)
+
+abbrev pub takes : Record → Shelf → Bool
+takes what shelf =
+    is_whole what && (not (is_named what.meta.uid shelf.places || is_numbered what.meta.seq shelf.places) && are_free what.blocks shelf.owners)
+
+abbrev pub kept_at : (entry : ℕ) → Record → (last : ℕ) → Shelf → Shelf
+kept_at entry what last shelf = record shelf {
+  places = set shelf.places entry (Stored (record { what = what; used = 0; last = last; }));
+  marks = set shelf.marks entry Clean;
+  owners = given entry 0 what.blocks shelf.owners;
+  full = filled what.blocks shelf.full;
+  bits = cond (all_full what.blocks shelf.full) shelf.bits Behind;
+}
+
+abbrev pub put : (entry : ℕ) → Record → (last : ℕ) → Shelf → Shelf
+put entry what last shelf =
+    let counted = record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; } in
+    cond (takes what shelf) (kept_at entry what last counted) counted
+
+-- When the usage table says that the record was used last, or else when it was made.
+abbrev pub last_in : Option Live → Record → ℕ
+last_in none what = what.meta.created
+last_in (some live) what = cond (eqb live.uid what.meta.uid) live.last what.meta.created
+
+abbrev pub put_found : (entry : ℕ) → Found → List Live → Shelf → Shelf
+put_found _ Nothing _ shelf = shelf
+put_found _ Broken _ shelf = shelf
+put_found entry (Valid what) usage shelf = put entry what (last_in (get_elem? usage entry) what) shelf
+
+abbrev pub found_at : (entry : ℕ) → List Found → Found
+found_at entry found = get_or found entry Nothing
+
+abbrev pub put_newest : Option ℕ → List Found → List Live → Shelf → Shelf
+put_newest none _ _ shelf = shelf
+put_newest (some entry) found usage shelf = put_found entry (found_at entry found) usage shelf
+
+abbrev pub without : Option ℕ → List Found → List Found
+without none found = found
+without (some entry) found = set found entry Nothing
+
+abbrev pub placed : (left : ℕ) → List Found → List Live → Shelf → Shelf
+placed zero _ _ shelf = shelf
+placed (suc left) found usage shelf =
+    placed left (without (newest 0 found none 0) found) usage (put_newest (newest 0 found none 0) found usage shelf)
+
+-- ## Their order
+
+-- How many were used before that. The number decides if the times are the same.
+abbrev pub earlier : (last seq : ℕ) → List Place → ℕ
+earlier _ _ [] = 0
+earlier last seq (Empty ∷ rest) = earlier last seq rest
+earlier last seq (Held _ ∷ rest) = earlier last seq rest
+earlier last seq (Stored kept ∷ rest) =
+    cond (ltb kept.last last || (eqb kept.last last && ltb kept.what.meta.seq seq)) 1 0 + earlier last seq rest
+
+abbrev pub ranked_at : (entry : ℕ) → Place → Shelf → Shelf
+ranked_at _ Empty shelf = shelf
+ranked_at _ (Held _) shelf = shelf
+ranked_at entry (Stored kept) shelf = timed entry (earlier kept.last kept.what.meta.seq shelf.places) kept.last shelf
+
+abbrev pub ranked : (left entry : ℕ) → Shelf → Shelf
+ranked zero _ shelf = shelf
+ranked (suc left) entry shelf = ranked left (suc entry) (ranked_at entry (place_at entry shelf.places) shelf)
+
+-- ## All of it
+
+abbrev pub loaded : (blocks ttl : ℕ) → Option (List Bool) → List Found → List Live → Shelf
+loaded blocks ttl bits found usage =
+    record (ranked 512 0 (placed 512 found usage (opened blocks ttl bits found))) { late = false; clock = 512; }
+
+-- What was read says this of the disk. `Broken` says nothing: it couldn't be read, or it isn't valid.
+abbrev pub Tells : Found → Option Record → Type 0
+Tells Nothing entry = entry ≡ none
+Tells Broken _ = ⊤
+Tells (Valid what) entry = entry ≡ some what
+
+pub record Reads (blocks : ℕ) (bits : Option (List Bool)) (found : List Found) (image : Image) : Type 0 where
+  pub entries : (entry : ℕ) → entry < 512 → Tells (found_at entry found) (image.entries entry)
+  -- There are no more.
+  pub few : (entry : ℕ) → 512 ≤ entry → image.entries entry ≡ none
+  pub bitmap : (list : List Bool) → bits ≡ some list → (block : ℕ) → image.bits block ≡ is_full block list
+  pub small : (block : ℕ) → blocks ≤ block → image.blocks block ≡ Zeros
+
+-- Data with a number that this shelf gives out later is something else.
+abbrev pub known_content : (seq : ℕ) → Content → Content
+known_content _ Zeros = Zeros
+known_content _ Junk = Junk
+known_content seq (Of number index sum) = cond (leb number seq) (Of number index sum) Junk
+
+abbrev pub known : (seq : ℕ) → Image → Image
+known seq image = record image { blocks = λ block. known_content seq (image.blocks block); }
+
+-- All records that were read are here.
+abbrev pub Finds : List Found → List Place → Type 0
+Finds found places = (entry : ℕ) (what : Record) → found_at entry found ≡ Valid what
+    → (kept : Kept) × (place_at entry places ≡ Stored kept) × (kept.what ≡ what)

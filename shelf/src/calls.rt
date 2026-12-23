@@ -1,0 +1,225 @@
+//! What the engine asks for while the disk is busy.
+
+ghost {
+    from Rattle.shelf.specs.Calls use
+        Below, aged, aged_names, blocks_of, dropped, freed, held_lives, is_describing, is_old, is_working_on, listed, place_at, retained,
+        stored_lives, tick, timed, touched, vacated
+};
+ghost { from Rattle.shelf.specs.Disk use Disk };
+ghost { from Rattle.shelf.specs.Safe use Safe };
+ghost { from Rattle.shelf.specs.Sane use Sane };
+ghost { from native.List use length };
+
+use crate::{Live, Mark, Owner, Place, Shelf, Stage};
+use std::mem;
+use std::vec::Vec;
+
+/// Whether the job of this stage is at `entry`.
+#[total]
+pub fn is_working_on(entry: u32, stage: Stage) -> bool
+    ensures { result ≡ is_working_on entry stage }
+{
+    match stage {
+        Stage::Idle => false,
+        Stage::Clearing(one) | Stage::Writing(one) | Stage::Describing(one) | Stage::Sealing(one) => one == entry,
+    }
+}
+
+/// Whether the disk may have the entry of this job.
+#[total]
+pub fn is_describing(entry: u32, stage: Stage) -> bool
+    ensures { result ≡ is_describing entry stage }
+{
+    match stage {
+        Stage::Idle | Stage::Clearing(_) | Stage::Writing(_) => false,
+        Stage::Describing(one) | Stage::Sealing(one) => one == entry,
+    }
+}
+
+#[total]
+fn free(owners: &mut Vec<Option<Owner>>, blocks: &[u32])
+    requires { Below (length owners.old) blocks.now }
+    ensures { owners.new ≡ freed blocks.now owners.old }
+{
+    for &block in blocks {
+        owners[block as usize] = None;
+    }
+}
+
+/// `ttl_expired`.
+#[total]
+fn is_old(ttl: u64, now: u64, last: u64) -> bool
+    ensures { result ≡ is_old ttl now last }
+{
+    ttl > 0 && now >= last && now - last >= ttl
+}
+
+impl Shelf {
+    /// Gives an entry up. `stale` says that the disk may have it.
+    #[total]
+    pub fn vacate(&mut self, entry: u32, stale: bool)
+        requires { Sane self.old }
+        requires here { entry < 512 }
+        ensures { self.new ≡ vacated entry stale self.old }
+    {
+        let place = mem::replace(&mut self.places[entry as usize], Place::Empty);
+        if stale {
+            self.marks[entry as usize] = Mark::Stale;
+        }
+        match place {
+            Place::Empty => {}
+            Place::Stored(kept) => free(&mut self.owners, &kept.what.blocks),
+            Place::Held(job) => free(&mut self.owners, &job.what.blocks),
+        }
+        if is_working_on(entry, self.stage) {
+            self.stage = Stage::Idle;
+        }
+        self.tidy = true;
+    }
+
+    #[total]
+    pub fn count(&mut self)
+        ensures { self.new ≡ record self.old { clock = tick self.old.clock; } }
+    {
+        if self.clock < 18_446_744_073_709_551_615 {
+            self.clock += 1;
+        }
+    }
+
+    /// Sets the times of a stored record.
+    #[total]
+    pub(crate) fn time(&mut self, entry: u32, used: u64, last: u64)
+        requires { Sane self.old }
+        requires here { entry < 512 }
+        ensures { self.new ≡ timed entry used last self.old }
+    {
+        if let Place::Stored(kept) = &mut self.places[entry as usize] {
+            kept.used = used;
+            kept.last = last;
+        }
+        self.late = true;
+    }
+
+    /// `drop`: forgets a stored record. Its blocks can be used again at once, but nothing is written to them before the
+    /// entry is gone from the disk.
+    #[total]
+    pub fn forget(&mut self, uid: u64)
+        requires { Sane self.old }
+        ensures { self.new ≡ dropped uid self.old }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        if let Some(entry) = self.find(uid) {
+            self.vacate(entry, true);
+        }
+    }
+
+    /// `touch`: the record was used.
+    #[total]
+    pub fn touch(&mut self, uid: u64, now: u64)
+        requires { Sane self.old }
+        ensures { self.new ≡ touched uid now self.old }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        if let Some(entry) = self.find(uid) {
+            self.count();
+            self.time(entry, self.clock, now);
+        }
+    }
+
+    /// `expire`: gives up what wasn't used for so long, and says which records that were.
+    #[total]
+    pub fn expire(&mut self, now: u64) -> Vec<u64>
+        requires { Sane self.old }
+        ensures { self.new ≡ aged 512 0 now self.old }
+        ensures names { result ≡ aged_names self.old.ttl now self.old.places }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        let mut names = Vec::new();
+        let mut entry: u32 = 0;
+        while entry < 512 {
+            if let Place::Stored(kept) = &self.places[entry as usize] {
+                let (uid, used, last) = (kept.what.meta.uid, kept.used, kept.last);
+                if now < last {
+                    self.time(entry, used, now);
+                } else if is_old(self.ttl, now, last) {
+                    names.push(uid);
+                    self.vacate(entry, true);
+                }
+            }
+            entry += 1;
+        }
+        names
+    }
+
+    /// `retain`: keeps only what rank 0 has, with its times. What wasn't stored yet stays.
+    #[total]
+    pub fn retain(&mut self, list: &[Live])
+        requires { Sane self.old }
+        ensures { self.new ≡ retained 512 0 list.now self.old }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        let mut entry: u32 = 0;
+        while entry < 512 {
+            if let Place::Stored(kept) = &self.places[entry as usize] {
+                let (uid, used, last) = (kept.what.meta.uid, kept.used, kept.last);
+                match listed(uid, list) {
+                    None => self.vacate(entry, true),
+                    Some(time) => {
+                        if time != last {
+                            self.time(entry, used, time);
+                        }
+                    }
+                }
+            }
+            entry += 1;
+        }
+    }
+
+    /// `live`: the stored records, and then those that are being written.
+    #[total]
+    pub fn live(&self, now: u64) -> Vec<Live>
+        ensures { result ≡ stored_lives self.now.places ++ held_lives now self.now.places }
+    {
+        let mut list = Vec::new();
+        for place in &self.places {
+            if let Place::Stored(kept) = place {
+                list.push(Live { uid: kept.what.meta.uid, last: kept.last });
+            }
+        }
+        for place in &self.places {
+            if let Place::Held(job) = place {
+                list.push(Live { uid: job.what.meta.uid, last: now });
+            }
+        }
+        list
+    }
+
+    /// Looks for something to clean up again.
+    #[total]
+    pub fn kick(&mut self)
+        requires { Sane self.old }
+        ensures { self.new ≡ record self.old { tidy = true; } }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        self.tidy = true;
+    }
+}
+
+/// When rank 0 says that a record was used last.
+#[total]
+fn listed(uid: u64, list: &[Live]) -> Option<u64>
+    ensures { result ≡ listed uid list.now None }
+{
+    let mut found = None;
+    for live in list {
+        if live.uid == uid {
+            found = Some(live.last);
+        }
+    }
+    found
+}

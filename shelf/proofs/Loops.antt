@@ -1,0 +1,211 @@
+-- One round of each loop.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loops ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.shelf.crate.proofs.Owning use inside, owner-inside
+from Rattle.shelf.specs.Calls use
+    Below, aged, aged_name, aged_names, aged_place, blocks_of, cancelled, chosen, dropped_at, evicted, fits, is_full, is_none, is_old, is_owned,
+    mark_at, may_cancel, oldest, owner_of, place_at, retained, retained_at, room, timed, turn, vacated
+from Rattle.shelf.specs.Sane use Sane
+from Rattle.shelf.specs.Steps use after_zeroed, all_marks, filled, found_waste, synced, unsynced, waste
+from Rattle.shelf.specs.Load use many, newest, placed, put_newest, ranked, ranked_at, without
+from Rattle.shelf.types use Clean, Cleared, Empty, Found, Held, Live, Mark, Owner, Place, Shelf, Stale, Stored
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use ltb
+from native.List use drop, drop-eq-get_or-cons, drop-set_of_lt, get_elem?, get_or, get_or-eq_default, length, set, set-get_or
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub get-is : {A : Type 0} (list : List A) (index : ℕ) (default : A) {x : A} → get_elem? list index ≡ some x → get_or list index default ≡ x
+get-is [] _ _ never = absurd (grind only never)
+get-is (_ ∷ _) zero _ is = grind only is
+get-is (_ ∷ rest) (suc index) default is = get-is rest index default is
+
+pub below-all : (count : ℕ) (blocks : List ℕ) → ((index block : ℕ) → get_elem? blocks index ≡ some block → block < count) → Below count blocks
+below-all _ [] _ = tt
+below-all count (block ∷ rest) all = (all 0 block refl, below-all count rest (λ index. all (suc index)))
+
+pub below-same : (count count' : ℕ) (blocks : List ℕ) → count' ≡ count → Below count blocks → Below count' blocks
+below-same count count' blocks same = subst (λ n. Below n blocks) (sym same)
+
+-- The blocks of an entry are in the file.
+pub below-place : (entry : ℕ) {shelf : Shelf} → Sane shelf → Below (length shelf.owners) (blocks_of (place_at entry shelf.places))
+below-place entry {shelf} sane =
+    below-all (length shelf.owners) (blocks_of (place_at entry shelf.places))
+      (λ index block there. owner-inside shelf.owners block (sane.owned.owns entry index block there))
+
+pub below-zeroed : {shelf : Shelf} → Sane shelf → Below (length shelf.full) shelf.zeroed
+below-zeroed {shelf} sane =
+    below-all (length shelf.full) shelf.zeroed
+      (λ index block there. inside shelf.full block false (λ not_full. absurd (grind only (not_full, sane.zeroed index block there))))
+
+next-left : (entry : ℕ) → entry < 512 → 512 - entry ≡ suc (512 - (entry + 1))
+next-left entry more = omega only more
+
+next-entry : (entry : ℕ) → suc entry ≡ entry + 1
+next-entry _ = omega only
+
+pub aged-step : (entry now : ℕ) (shelf : Shelf) → entry < 512
+    → aged (512 - entry) entry now shelf ≡ aged (512 - (entry + 1)) (entry + 1) now (aged_place now entry (place_at entry shelf.places) shelf)
+aged-step entry now shelf more =
+    ap (λ n. aged n entry now shelf) (next-left entry more)
+      ∙ ap (λ e. aged (512 - (entry + 1)) e now (aged_place now entry (place_at entry shelf.places) shelf)) (next-entry entry)
+
+pub names-step : (ttl now entry : ℕ) (places : List Place) → entry < length places
+    → aged_names ttl now (drop entry places) ≡ aged_name ttl now (place_at entry places) ++ aged_names ttl now (drop (entry + 1) places)
+names-step ttl now entry places here =
+    ap (aged_names ttl now) (drop-eq-get_or-cons places entry Empty here)
+      ∙ ap (λ e. aged_name ttl now (place_at entry places) ++ aged_names ttl now (drop e places)) (next-entry entry)
+
+pub retained-step : (entry : ℕ) (list : List Live) (shelf : Shelf) → entry < 512
+    → retained (512 - entry) entry list shelf
+      ≡ retained (512 - (entry + 1)) (entry + 1) list (retained_at list entry (place_at entry shelf.places) shelf)
+retained-step entry list shelf more =
+    ap (λ n. retained n entry list shelf) (next-left entry more)
+      ∙ ap (λ e. retained (512 - (entry + 1)) e list (retained_at list entry (place_at entry shelf.places) shelf)) (next-entry entry)
+
+pub cancelled-step : (entry : ℕ) (slot : Option ℕ) (shelf : Shelf) → entry < 512
+    → cancelled (512 - entry) entry slot shelf
+      ≡ cancelled (512 - (entry + 1)) (entry + 1) slot
+          (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places)) (vacated entry false shelf) shelf)
+cancelled-step entry slot shelf more =
+    ap (λ n. cancelled n entry slot shelf) (next-left entry more)
+      ∙ ap (λ e. cancelled (512 - (entry + 1)) e slot
+          (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places)) (vacated entry false shelf) shelf)) (next-entry entry)
+
+pub marks-step : (change : Mark → Mark) (entry : ℕ) (marks : List Mark) → entry < 512
+    → all_marks change (512 - entry) entry marks
+      ≡ all_marks change (512 - (entry + 1)) (entry + 1) (set marks entry (change (mark_at entry marks)))
+marks-step change entry marks more =
+    ap (λ n. all_marks change n entry marks) (next-left entry more)
+      ∙ ap (λ e. all_marks change (512 - (entry + 1)) e (set marks entry (change (mark_at entry marks)))) (next-entry entry)
+
+pub evicted-step : (left need : ℕ) (shelf : Shelf) → 0 < left
+    → evicted left need shelf ≡ cond (fits need shelf) shelf (evicted (left - 1) need (dropped_at (oldest 0 shelf.places none 0) shelf))
+evicted-step zero _ _ never = absurd (omega only never)
+evicted-step (suc left) need shelf _ =
+    ap (λ n. cond (fits need shelf) shelf (evicted n need (dropped_at (oldest 0 shelf.places none 0) shelf))) (same left)
+  where
+    same : (left : ℕ) → left ≡ suc left - 1
+    same _ = omega only
+
+pub turn-step : (left block count : ℕ) → 0 < left
+    → turn left block count ≡ block ∷ turn (left - 1) (Rattle.shelf.specs.Calls.after_block block count) count
+turn-step zero _ _ never = absurd (omega only never)
+turn-step (suc left) block count _ = ap (λ n. block ∷ turn n (Rattle.shelf.specs.Calls.after_block block count) count) (same left)
+  where
+    same : (left : ℕ) → left ≡ suc left - 1
+    same _ = omega only
+
+pub waste-step : (block : ℕ) (owners : List (Option Owner)) (full : List Bool) → block < length owners
+    → waste (length owners - block) block owners full
+      ≡ cond (is_none (owner_of block owners) && is_full block full) (some block) (waste (length owners - (block + 1)) (block + 1) owners full)
+waste-step block owners full more =
+    ap (λ n. waste n block owners full) (left (length owners) more)
+      ∙ ap (λ e. cond (is_none (owner_of block owners) && is_full block full) (some block) (waste (length owners - (block + 1)) e owners full))
+          (next-entry block)
+  where
+    left : (count : ℕ) → block < count → count - block ≡ suc (count - (block + 1))
+    left _ more = omega only more
+
+pub after-zeroed : (zeroed : List ℕ) (from last : ℕ) → get_elem? zeroed (length zeroed - 1) ≡ some last → after_zeroed zeroed from ≡ last + 1
+after-zeroed [] _ _ never = absurd (grind only never)
+after-zeroed (one ∷ []) _ last is = grind only is
+after-zeroed (one ∷ two ∷ rest) _ last is =
+    after-zeroed (two ∷ rest) (one + 1) last (ap (λ n. get_elem? (one ∷ two ∷ rest) n) (same (length rest)) ∙ is)
+  where
+    same : (n : ℕ) → suc (suc n - 1) ≡ suc (suc n) - 1
+    same _ = omega only
+
+-- What is full already stays as it is.
+pub set-same : (full : List Bool) (block : ℕ) → is_full block full ≡ true → set full block true ≡ full
+set-same [] _ _ = refl
+set-same (_ ∷ rest) zero is = ap (λ flag. flag ∷ rest) (sym is)
+set-same (flag ∷ rest) (suc block) is = ap (λ list. flag ∷ list) (set-same rest block is)
+
+pub ranked-step : (entry : ℕ) (shelf : Shelf) → entry < 512
+    → ranked (512 - entry) entry shelf ≡ ranked (512 - (entry + 1)) (entry + 1) (ranked_at entry (place_at entry shelf.places) shelf)
+ranked-step entry shelf more =
+    ap (λ n. ranked n entry shelf) (next-left entry more)
+      ∙ ap (λ e. ranked (512 - (entry + 1)) e (ranked_at entry (place_at entry shelf.places) shelf)) (next-entry entry)
+
+pub placed-step : (left : ℕ) (found : List Found) (usage : List Live) (shelf : Shelf) → 0 < left
+    → placed left found usage shelf
+      ≡ placed (left - 1) (without (newest 0 found none 0) found) usage (put_newest (newest 0 found none 0) found usage shelf)
+placed-step zero _ _ _ never = absurd (omega only never)
+placed-step (suc left) found usage shelf _ =
+    ap (λ n. placed n (without (newest 0 found none 0) found) usage (put_newest (newest 0 found none 0) found usage shelf)) (same left)
+  where
+    same : (left : ℕ) → left ≡ suc left - 1
+    same _ = omega only
+
+pub many-step : {A : Type 0} (left : ℕ) (one : A) → 0 < left → many left one ≡ one ∷ many (left - 1) one
+many-step zero _ never = absurd (omega only never)
+many-step (suc left) one _ = ap (λ n. one ∷ many n one) (same left)
+  where
+    same : (left : ℕ) → left ≡ suc left - 1
+    same _ = omega only
+
+-- ## What the code reads
+
+pub read-is : {A : Type 0} (list : List A) (index : ℕ) (default : A) {seen : List A} {x : A} → seen ≡ list
+    → get_elem? seen index ≡ some x → get_or list index default ≡ x
+read-is list index default {x = x} same is = get-is list index default (subst (λ l. get_elem? l index ≡ some x) same is)
+
+pub outside : (places : List Place) (entry : ℕ) → (entry < length places → ⊥) → place_at entry places ≡ Empty
+outside places entry never = get_or-eq_default places Empty (omega only never)
+
+-- ## What a round leaves alone
+
+pub timed-rest : (entry used last : ℕ) (shelf : Shelf) → drop (entry + 1) (timed entry used last shelf).places ≡ drop (entry + 1) shelf.places
+timed-rest entry _ _ shelf = drop-set_of_lt (entry + 1) shelf.places entry _ (omega only)
+
+pub vacated-rest : (entry : ℕ) (stale : Bool) (shelf : Shelf)
+    → drop (entry + 1) (vacated entry stale shelf).places ≡ drop (entry + 1) shelf.places
+vacated-rest entry _ shelf = drop-set_of_lt (entry + 1) shelf.places entry Empty (omega only)
+
+abbrev pub Leaves : (entry : ℕ) → Shelf → Shelf → Type 0
+Leaves entry shelf after = (drop (entry + 1) after.places ≡ drop (entry + 1) shelf.places) × (after.ttl ≡ shelf.ttl)
+
+pub aged-rest : (now entry : ℕ) (place : Place) (shelf : Shelf) → Leaves entry shelf (aged_place now entry place shelf)
+aged-rest _ _ Empty _ = (refl, refl)
+aged-rest _ _ (Held _) _ = (refl, refl)
+aged-rest now entry (Stored kept) shelf = on (ltb now kept.last) (is_old shelf.ttl now kept.last)
+  where
+    on : (early old : Bool)
+        → Leaves entry shelf (cond early (timed entry kept.used now shelf) (cond old (vacated entry true shelf) shelf))
+    on true _ = (timed-rest entry kept.used now shelf, refl)
+    on false true = (vacated-rest entry true shelf, refl)
+    on false false = (refl, refl)
+
+-- A time that is still to come isn't old.
+pub early-young : (ttl now last : ℕ) → now < last → is_old ttl now last ≡ false
+early-young ttl now last early = grind only early
+
+pub turned : (worked : Bool) (entry : ℕ) (marks : List Mark) {mark : Mark} → mark_at entry marks ≡ mark → (mark ≡ Cleared → ⊥)
+    → set marks entry (cond worked synced unsynced (mark_at entry marks)) ≡ marks
+turned worked entry marks {mark} is other = ap (set marks entry) (same worked mark is other) ∙ set-get_or marks entry Clean
+  where
+    same : (worked : Bool) (mark : Mark) → mark_at entry marks ≡ mark → (mark ≡ Cleared → ⊥)
+        → cond worked synced unsynced (mark_at entry marks) ≡ mark_at entry marks
+    same true Clean is _ = rw is refl
+    same true Stale is _ = rw is refl
+    same true Cleared _ other = absurd (other refl)
+    same false Clean is _ = rw is refl
+    same false Stale is _ = rw is refl
+    same false Cleared _ other = absurd (other refl)
+
+pub nothing-zeroed : (zeroed : List ℕ) → (0 < length zeroed → ⊥) → after_zeroed zeroed 0 ≡ 0
+nothing-zeroed [] _ = refl
+nothing-zeroed (_ ∷ _) never = absurd (never (omega only))
+
+pub room-step : (places : List Place) (owner : Option Owner) (rest : List (Option Owner)) {held : Bool} → held ≡ is_owned places owner
+    → (held ≡ true → room places (owner ∷ rest) ≡ room places rest) × (held ≡ false → room places (owner ∷ rest) ≡ room places rest + 1)
+room-step places owner rest {held} is =
+    (λ yes. ap (λ b. cond b 0 1 + room places rest) (sym is ∙ yes) ∙ omega only,
+      λ no_one. ap (λ b. cond b 0 1 + room places rest) (sym is ∙ no_one) ∙ omega only)

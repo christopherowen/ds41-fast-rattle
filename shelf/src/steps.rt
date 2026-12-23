@@ -1,0 +1,388 @@
+//! What the disk has to do.
+
+ghost {
+    from Rattle.shelf.specs.Steps use
+        all_dropped, all_full, all_marks, any_cleared, begun_place, done, emptied, failed, filled, found_waste, is_empty, next, next_data,
+        published, settled, stale_at, swept, synced, unsettled, unsynced, waiting, waste, worked_on
+};
+ghost { from Rattle.shelf.specs.Calls use Below, place_at };
+ghost { from Rattle.shelf.specs.Disk use Disk };
+ghost { from Rattle.shelf.specs.Safe use Safe, begun, ended };
+ghost { from Rattle.shelf.specs.Sane use Sane };
+ghost { from Rattle.shelf.types use Sealing };
+ghost { from RattleGenerated.Prelude use cond };
+ghost { from native.List use length };
+
+use crate::{ENTRIES, Job, Kept, Mark, Place, Progress, Record, Shelf, Stage, Step, Sum};
+use std::mem;
+use std::vec::Vec;
+
+/// These blocks may have data now. Says whether all of them had that already.
+#[total]
+pub(crate) fn fill(full: &mut Vec<bool>, blocks: &[u32]) -> bool
+    requires { Below (length full.old) blocks.now }
+    ensures { full.new ≡ filled blocks.now full.old }
+    ensures says { result ≡ all_full blocks.now full.old }
+{
+    let mut all = true;
+    for &block in blocks {
+        if !full[block as usize] {
+            full[block as usize] = true;
+            all = false;
+        }
+    }
+    all
+}
+
+/// These blocks have zeros now.
+#[total]
+fn empty(full: &mut Vec<bool>, blocks: &[u32])
+    requires { Below (length full.old) blocks.now }
+    ensures { full.new ≡ emptied blocks.now full.old }
+{
+    for &block in blocks {
+        full[block as usize] = false;
+    }
+}
+
+/// After a sync, whether it has worked or not.
+#[total]
+fn turn(marks: &mut Vec<Mark>, worked: bool)
+    requires { length marks.old ≡ 512 }
+    ensures { marks.new ≡ all_marks (cond worked synced unsynced) 512 0 marks.old }
+{
+    let mut entry: u32 = 0;
+    while entry < ENTRIES {
+        if matches!(marks[entry as usize], Mark::Cleared) {
+            marks[entry as usize] = if worked { Mark::Clean } else { Mark::Stale };
+        }
+        entry += 1;
+    }
+}
+
+impl Shelf {
+    /// The job that waits the longest.
+    #[total]
+    fn waiting(&self) -> Option<u32>
+        requires { length self.now.places ≡ 512 }
+        ensures { result ≡ waiting 0 self.now.places None 0 }
+    {
+        let (mut best, mut least) = (None, 0);
+        let mut entry: u32 = 0;
+        for place in &self.places {
+            if let Place::Held(job) = place && (best.is_none() || job.what.meta.seq < least) {
+                best = Some(entry);
+                least = job.what.meta.seq;
+            }
+            entry += 1;
+        }
+        best
+    }
+
+    #[total]
+    fn stale(&self) -> Option<u32>
+        requires { length self.now.marks ≡ 512 }
+        ensures { result ≡ stale_at 0 self.now.marks }
+    {
+        let mut entry: u32 = 0;
+        for mark in &self.marks {
+            if matches!(mark, Mark::Stale) {
+                return Some(entry);
+            }
+            entry += 1;
+        }
+        None
+    }
+
+    #[total]
+    fn any_cleared(&self) -> bool
+        ensures { result ≡ any_cleared self.now.marks }
+    {
+        for mark in &self.marks {
+            if matches!(mark, Mark::Cleared) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[total]
+    fn unsettled(&self) -> Option<Step>
+        requires { length self.now.marks ≡ 512 }
+        ensures { result ≡ unsettled self.now }
+    {
+        if let Some(entry) = self.stale() {
+            return Some(Step::Clear { entry });
+        }
+        match self.bits {
+            Progress::Behind => Some(Step::Bits),
+            Progress::Written => Some(Step::Sync),
+            Progress::Same => if self.any_cleared() { Some(Step::Sync) } else { None },
+        }
+    }
+
+    /// Marks the blocks of a job, so that a crash can't leave data that nobody knows of.
+    #[total]
+    fn begin(&mut self, entry: u32)
+        requires { Sane self.old }
+        requires here { entry < 512 }
+        ensures { self.new ≡ begun_place (place_at entry self.old.places) entry self.old }
+    {
+        if let Place::Held(job) = &self.places[entry as usize] {
+            if !fill(&mut self.full, &job.what.blocks) {
+                self.bits = Progress::Behind;
+            }
+            self.stage = Stage::Clearing(entry);
+        }
+    }
+
+    #[total]
+    fn next_data(&self, entry: u32) -> Step
+        requires { Sane self.now }
+        requires here { entry < 512 }
+        ensures { result ≡ next_data (place_at entry self.now.places) }
+    {
+        if let Place::Held(job) = &self.places[entry as usize] {
+            let index = job.what.sums.len();
+            if index < job.what.blocks.len() {
+                return Step::Data {
+                    seq: job.what.meta.seq,
+                    slot: job.slot,
+                    index: index as u32,
+                    block: job.what.blocks[index],
+                };
+            }
+        }
+        Step::Sync
+    }
+
+    #[total]
+    fn work_on(&mut self) -> Option<Step>
+        requires { Sane self.old }
+        requires idle { self.old.doing ≡ None }
+        ensures { (self.new, result) ≡ worked_on self.old.stage self.old }
+    {
+        match self.stage {
+            Stage::Idle => None,
+            Stage::Clearing(entry) => {
+                let step = self.unsettled();
+                if step.is_some() {
+                    return step;
+                }
+                self.stage = Stage::Writing(entry);
+                Some(self.next_data(entry))
+            }
+            Stage::Writing(entry) => Some(self.next_data(entry)),
+            Stage::Describing(entry) => Some(Step::Entry { entry }),
+            Stage::Sealing(_) => Some(Step::Sync),
+        }
+    }
+
+    /// The next block that needs zeros.
+    #[total]
+    fn waste(&self) -> Option<u32>
+        requires { Sane self.now }
+        ensures { result ≡ found_waste self.now }
+    {
+        let mut block = match self.zeroed.last() {
+            None => 0,
+            Some(&block) => block as usize + 1,
+        };
+        while block < self.owners.len() {
+            if self.owners[block].is_none() && self.full[block] {
+                return Some(block as u32);
+            }
+            block += 1;
+        }
+        None
+    }
+
+    #[total]
+    fn sweep(&mut self) -> Option<Step>
+        requires { Sane self.old }
+        ensures { (self.new, result) ≡ swept self.old }
+    {
+        if !self.tidy {
+            return None;
+        }
+        if let Some(entry) = self.stale() {
+            return Some(Step::Clear { entry });
+        }
+        if matches!(self.bits, Progress::Behind) {
+            return Some(Step::Bits);
+        }
+        if self.late {
+            self.late = false;
+            return Some(Step::Usage);
+        }
+        if self.any_cleared() || (!matches!(self.bits, Progress::Same) || self.zeroed.len() >= 64) {
+            return Some(Step::Sync);
+        }
+        if let Some(block) = self.waste() {
+            return Some(Step::Zero { block });
+        }
+        if !self.zeroed.is_empty() {
+            return Some(Step::Sync);
+        }
+        self.tidy = false;
+        None
+    }
+
+    /// The next thing to do with the file, or nothing if one is being done already or there is no more. `done` has to come
+    /// before the next one.
+    #[total]
+    pub fn next(&mut self) -> Option<Step>
+        requires { Sane self.old }
+        ensures { (self.new, result) ≡ next self.old }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new (begun result self.new disk) }
+    {
+        self.choose_step()
+    }
+
+    #[total]
+    fn choose_step(&mut self) -> Option<Step>
+        requires { Sane self.old }
+        ensures { (self.new, result) ≡ next self.old }
+    {
+        if self.doing.is_some() {
+            return None;
+        }
+        let step = if !matches!(self.stage, Stage::Idle) {
+            self.work_on()
+        } else if let Some(entry) = self.waiting() {
+            if self.zeroed.is_empty() {
+                self.begin(entry);
+                self.work_on()
+            } else {
+                Some(Step::Sync)
+            }
+        } else {
+            self.sweep()
+        };
+        self.doing = step;
+        step
+    }
+
+    /// Whether the step that `next` gave has worked. `sum` is that of the block, if it was one.
+    #[total]
+    pub fn done(&mut self, worked: bool, sum: Sum)
+        requires { Sane self.old }
+        ensures { self.new ≡ done worked sum self.old }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new (ended self.old.doing worked sum disk) }
+    {
+        self.finish(worked, sum);
+    }
+
+    #[total]
+    fn finish(&mut self, worked: bool, sum: Sum)
+        requires { Sane self.old }
+        ensures { self.new ≡ done worked sum self.old }
+    {
+        let Some(step) = self.doing else {
+            return;
+        };
+        self.doing = None;
+        if !worked {
+            self.fail(step);
+            return;
+        }
+        match step {
+            Step::Clear { entry } => self.marks[entry as usize] = Mark::Cleared,
+            Step::Bits => self.bits = Progress::Written,
+            Step::Sync => {
+                self.settle();
+                match self.stage {
+                    Stage::Writing(entry) => self.stage = Stage::Describing(entry),
+                    Stage::Sealing(entry) => self.publish(entry),
+                    _ => {}
+                }
+            }
+            Step::Data { .. } => {
+                if let Stage::Writing(entry) = self.stage && let Place::Held(job) = &mut self.places[entry as usize] {
+                    job.what.sums.push(sum);
+                }
+            }
+            Step::Entry { entry } => self.stage = Stage::Sealing(entry),
+            Step::Zero { block } => self.zeroed.push(block),
+            Step::Usage => {}
+        }
+    }
+
+    #[total]
+    fn fail(&mut self, step: Step)
+        requires { Sane self.old }
+        requires idle { self.old.doing ≡ None }
+        ensures { self.new ≡ failed step self.old }
+    {
+        match step {
+            Step::Sync => {
+                turn(&mut self.marks, false);
+                if matches!(self.bits, Progress::Written) {
+                    self.bits = Progress::Behind;
+                }
+                self.zeroed = Vec::new();
+            }
+            Step::Usage => self.late = true,
+            _ => {}
+        }
+        match self.stage {
+            Stage::Idle => self.tidy = false,
+            Stage::Clearing(entry) | Stage::Writing(entry) => self.vacate(entry, false),
+            Stage::Describing(entry) | Stage::Sealing(entry) => self.vacate(entry, true),
+        }
+    }
+
+    #[total]
+    fn forget_all(&mut self, uids: &[u64], but: u64)
+        requires { Sane self.old }
+        ensures { self.new ≡ all_dropped uids.now but self.old }
+    {
+        for &uid in uids {
+            if uid != but {
+                self.forget(uid);
+            }
+        }
+    }
+
+    /// A sync has worked.
+    #[total]
+    fn settle(&mut self)
+        requires { Sane self.old }
+        ensures { self.new ≡ settled self.old }
+    {
+        turn(&mut self.marks, true);
+        let zeroed = mem::replace(&mut self.zeroed, Vec::new());
+        self.bits = match self.bits {
+            Progress::Behind => Progress::Behind,
+            _ => if zeroed.is_empty() { Progress::Same } else { Progress::Behind },
+        };
+        empty(&mut self.full, &zeroed);
+    }
+
+    /// `publish`.
+    #[total]
+    fn publish(&mut self, entry: u32)
+        requires { Sane self.old }
+        requires here { entry < 512 }
+        requires idle { self.old.doing ≡ None }
+        requires sealing { self.old.stage ≡ Sealing entry }
+        ensures { self.new ≡ published entry (place_at entry self.old.places) self.old }
+    {
+        match mem::replace(&mut self.places[entry as usize], Place::Empty) {
+            Place::Empty => {}
+            Place::Stored(kept) => self.places[entry as usize] = Place::Stored(kept),
+            Place::Held(job) => {
+                self.count();
+                let Job { what, replaces, .. } = job;
+                let (uid, last) = (what.meta.uid, what.meta.created);
+                self.places[entry as usize] = Place::Stored(Kept { what, used: self.clock, last });
+                self.stage = Stage::Idle;
+                self.late = true;
+                self.tidy = true;
+                self.forget_all(&replaces, uid);
+            }
+        }
+    }
+}

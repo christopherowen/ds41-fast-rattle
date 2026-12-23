@@ -1,0 +1,139 @@
+-- The steps of a job, and those without one.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Working ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_back, has_some, same_or_not
+from Rattle.shelf.crate.proofs.Naming use
+    alone-same, before-clearing, before-idle, is-describing, is-writing, mark-here, mark-other, named-change, suits-idle,
+    suits-same, working-idle, working-same
+from Rattle.shelf.crate.proofs.Owning use inside, owned-same, place-here, place-other
+from Rattle.shelf.crate.proofs.Vacating use sane-dropped, sane-flags, sane-vacated, true-or-not
+from Rattle.shelf.specs.Calls use
+    blocks_of, dropped, is_describing, is_full, is_none, is_working_on, mark_at, owner_of, place_at, tick, vacated, what_of
+from Rattle.shelf.specs.Sane use Before, Next, Sane, Settled, Suits, Working
+from Rattle.shelf.specs.Steps use
+    all_dropped, all_full, all_marks, any_cleared, begun_place, emptied, failed, filled, given_up, published, sealed, settled,
+    settled_bits, stale_at, summed, synced, undone, unsettled, unsettled_at, unsettled_bits, unsynced, unwritten, waiting, waste,
+    worked, written
+from Rattle.shelf.types use
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place, Progress,
+    Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Flags of blocks
+
+pub filled-length : (blocks : List ℕ) (full : List Bool) → length (filled blocks full) ≡ length full
+filled-length [] _ = refl
+filled-length (block ∷ rest) full = filled-length rest (set full block true) ∙ length-set full block true
+
+pub emptied-length : (blocks : List ℕ) (full : List Bool) → length (emptied blocks full) ≡ length full
+emptied-length [] _ = refl
+emptied-length (block ∷ rest) full = emptied-length rest (set full block false) ∙ length-set full block false
+
+flag-set : (full : List Bool) (one block : ℕ) → is_full block full ≡ true → is_full block (set full one true) ≡ true
+flag-set full one block is = elim (same_or_not block one) [
+  | inl same ↦ ap (λ b. is_full b (set full one true)) same
+      ∙ get_or-set_same full one true false (inside full one false (λ not_full. absurd (grind only (not_full, same, is))))
+  | inr differs ↦ get_or-set-ne full one block true false (λ same. differs (sym same)) ∙ is
+]
+
+pub filled-stays : (blocks : List ℕ) (full : List Bool) (block : ℕ) → is_full block full ≡ true
+    → is_full block (filled blocks full) ≡ true
+filled-stays [] _ _ is = is
+filled-stays (one ∷ rest) full block is = filled-stays rest (set full one true) block (flag-set full one block is)
+
+pub filled-has : (blocks : List ℕ) (full : List Bool) (index block : ℕ) → block < length full
+    → get_elem? blocks index ≡ some block → is_full block (filled blocks full) ≡ true
+filled-has [] _ _ _ _ never = absurd (grind only never)
+filled-has (one ∷ rest) full zero block here is =
+    filled-stays rest (set full one true) block
+      (ap (λ b. is_full block (set full b true)) (grind only is) ∙ get_or-set_same full block true false here)
+filled-has (one ∷ rest) full (suc index) block here is =
+    filled-has rest (set full one true) index block (rw (length-set full one true) here) is
+
+pub filled-was : (blocks : List ℕ) (full : List Bool) (block : ℕ) → is_full block (filled blocks full) ≡ true
+    → (is_full block full ≡ true) ⊎ ((index : ℕ) × (get_elem? blocks index ≡ some block))
+filled-was [] _ _ is = inl is
+filled-was (one ∷ rest) full block is = elim (filled-was rest (set full one true) block is) [
+  | inl before ↦ elim (same_or_not block one) [
+      | inl same ↦ inr (0, ap some (sym same))
+      | inr differs ↦ inl (sym (get_or-set-ne full one block true false λ same. differs (sym same)) ∙ before)
+    ]
+  | inr (index, there) ↦ inr (suc index, there)
+]
+
+false-there : (full : List Bool) (block : ℕ) → is_full block (set full block false) ≡ false
+false-there [] _ = refl
+false-there (_ ∷ _) zero = refl
+false-there (_ ∷ rest) (suc block) = false-there rest block
+
+pub emptied-was : (blocks : List ℕ) (full : List Bool) (block : ℕ) → is_full block (emptied blocks full) ≡ true
+    → (is_full block full ≡ true) × ((index : ℕ) → get_elem? blocks index ≢ some block)
+emptied-was [] _ _ is = (is, λ _ never. absurd (grind only never))
+emptied-was (one ∷ rest) full block is =
+    let (before, others) = emptied-was rest (set full one false) block is in
+    elim (same_or_not block one) [
+      | inl same ↦ absurd (grind only (ap (λ b. is_full b (set full one false)) same ∙ false-there full one, before))
+      | inr differs ↦ (sym (get_or-set-ne full one block false false λ same. differs (sym same)) ∙ before,
+          λ index. at-each index differs others)
+    ]
+  where
+    at-each : (index : ℕ) → block ≢ one → ((index : ℕ) → get_elem? rest index ≢ some block)
+        → get_elem? (one ∷ rest) index ≢ some block
+    at-each zero differs _ there = differs (grind only there)
+    at-each (suc index) _ others there = others index there
+
+pub emptied-stays : (blocks : List ℕ) (full : List Bool) (block : ℕ) → ((index : ℕ) → get_elem? blocks index ≢ some block)
+    → is_full block (emptied blocks full) ≡ is_full block full
+emptied-stays [] _ _ _ = refl
+emptied-stays (one ∷ rest) full block others =
+    emptied-stays rest (set full one false) block (λ index. others (suc index))
+      ∙ get_or-set-ne full one block false false λ same. others zero (grind only same)
+
+-- ## Marks
+
+pub all-length : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) → length (all_marks change left entry marks) ≡ length marks
+all-length _ zero _ _ = refl
+all-length change (suc left) entry marks = all-length change left (suc entry) _ ∙ length-set marks entry _
+
+all-before : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) (other : ℕ) → other < entry
+    → mark_at other (all_marks change left entry marks) ≡ mark_at other marks
+all-before _ zero _ _ _ _ = refl
+all-before change (suc left) entry marks other before =
+    all-before change left (suc entry) _ other (omega only before) ∙ mark-other marks entry other _ (λ same. omega only (same, before))
+
+all-from : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) (other : ℕ) → entry + left ≡ length marks → entry ≤ other
+    → other < length marks → mark_at other (all_marks change left entry marks) ≡ change (mark_at other marks)
+all-from _ zero _ _ _ size from here = absurd (omega only (size, from, here))
+all-from change (suc left) entry marks other size from here = elim (same_or_not other entry) [
+  | inl same ↦
+      all-before change left (suc entry) _ other (omega only same)
+        ∙ ap (λ e. mark_at e (set marks entry (change (mark_at entry marks)))) same
+        ∙ mark-here marks entry _ (omega only (same, here)) ∙ ap (λ e. change (mark_at e marks)) (sym same)
+  | inr differs ↦
+      let there : suc entry ≤ other = omega only (from, differs) in
+      all-from change left (suc entry) _ other (omega only (size, length-set marks entry (change (mark_at entry marks)))) there
+          (omega only (here, length-set marks entry (change (mark_at entry marks))))
+        ∙ ap change (mark-other marks entry other _ differs)
+]
+
+pub all-marks : (change : Mark → Mark) (marks : List Mark) (entry : ℕ) → change Clean ≡ Clean → length marks ≡ 512
+    → mark_at entry (all_marks change 512 0 marks) ≡ change (mark_at entry marks)
+all-marks change marks entry clean size = on (is-inside (length marks))
+  where
+    is-inside : (count : ℕ) → (entry < count) ⊎ (count ≤ entry)
+    is-inside count = grind only
+    beyond : (list : List Mark) → length list ≡ length marks → length marks ≤ entry → mark_at entry list ≡ Clean
+    beyond list same out = native.List.get_or-eq_default list Clean (omega only (same, out))
+    on : (entry < length marks) ⊎ (length marks ≤ entry)
+        → mark_at entry (all_marks change 512 0 marks) ≡ change (mark_at entry marks)
+    on (inl here) = all-from change 512 0 marks entry (omega only size) (omega only) here
+    on (inr out) = beyond _ (all-length change 512 0 marks) out ∙ sym clean ∙ ap change (sym (beyond marks refl out))

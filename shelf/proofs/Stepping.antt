@@ -1,0 +1,343 @@
+-- What holds in memory still holds after each step.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stepping ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, same_or_not
+from Rattle.shelf.crate.proofs.Naming use
+    alone-same, before-clearing, before-idle, is-describing, is-writing, mark-here, mark-other, named-change, working-idle, working-same
+from Rattle.shelf.crate.proofs.Owning use inside, owned-same, place-here, place-other
+from Rattle.shelf.crate.proofs.Vacating use sane-dropped, sane-flags, sane-vacated, true-or-not
+from Rattle.shelf.crate.proofs.Working use
+    all-length, all-marks, emptied-length, emptied-stays, filled-has, filled-length, filled-stays
+from Rattle.shelf.specs.Calls use
+    blocks_of, is_describing, is_full, is_none, is_working_on, mark_at, owner_of, place_at, tick, vacated, what_of
+from Rattle.shelf.specs.Sane use Before, Fits, Next, Sane, Settled, Suits, Working
+from Rattle.shelf.specs.Steps use
+    after_zeroed, all_dropped, all_full, all_marks, any_cleared, begun_place, chosen_step, cleared_at, doing_it, done, done_with, emptied,
+    failed, filled, found_waste, given_up, is_empty, next, next_data, published, sealed, settled, settled_bits, stale_at, started,
+    summed, swept, swept_at, swept_bits, swept_on, synced, undone, unsettled, unsettled_at, unsettled_bits, unsynced, unwritten,
+    waiting, waste, wasted_at, worked, worked_on, written
+from Rattle.shelf.types use
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Owner, Place,
+    Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What is found
+
+pub waiting-at : (entry : ℕ) (places : List Place) (best : Option ℕ) (least : ℕ) {found : ℕ}
+    → waiting entry places best least ≡ some found
+    → (best ≡ some found) ⊎ ((at : ℕ) × (job : Job) × (found ≡ entry + at) × (place_at at places ≡ Held job))
+waiting-at _ [] _ _ is = inl is
+waiting-at entry (Empty ∷ rest) best least is = elim (waiting-at (suc entry) rest best least is) [
+  | inl was ↦ inl was
+  | inr (at, job, sum, there) ↦ inr (suc at, job, omega only sum, there)
+]
+waiting-at entry (Stored _ ∷ rest) best least is = elim (waiting-at (suc entry) rest best least is) [
+  | inl was ↦ inl was
+  | inr (at, job, sum, there) ↦ inr (suc at, job, omega only sum, there)
+]
+waiting-at entry (Held first ∷ rest) best least {found} is =
+    on (is_none best || ltb first.what.meta.seq least) is (waiting-at (suc entry) rest (some entry) first.what.meta.seq)
+      (waiting-at (suc entry) rest best least)
+  where
+    Found : Type 0
+    Found = (at : ℕ) × (job : Job) × (found ≡ entry + at) × (place_at at (Held first ∷ rest) ≡ Held job)
+    Later : Option ℕ → Type 0
+    Later best = (best ≡ some found) ⊎ ((at : ℕ) × (job : Job) × (found ≡ suc entry + at) × (place_at at rest ≡ Held job))
+    on : (better : Bool)
+        → cond better (waiting (suc entry) rest (some entry) first.what.meta.seq) (waiting (suc entry) rest best least) ≡ some found
+        → (waiting (suc entry) rest (some entry) first.what.meta.seq ≡ some found → Later (some entry))
+        → (waiting (suc entry) rest best least ≡ some found → Later best) → (best ≡ some found) ⊎ Found
+    on true is one _ = elim (one is) [
+      | inl this ↦ inr (0, first, grind only this, refl)
+      | inr (at, job, sum, there) ↦ inr (suc at, job, omega only sum, there)
+    ]
+    on false is _ other = elim (other is) [
+      | inl was ↦ inl was
+      | inr (at, job, sum, there) ↦ inr (suc at, job, omega only sum, there)
+    ]
+
+pub waiting-held : {shelf : Shelf} {entry : ℕ} → length shelf.places ≡ 512 → waiting 0 shelf.places none 0 ≡ some entry
+    → (entry < 512) × (job : Job) × (place_at entry shelf.places ≡ Held job)
+waiting-held {shelf} {entry} size is = elim (waiting-at 0 shelf.places none 0 is) [
+  | inl never ↦ absurd (grind only never)
+  | inr (at, job, sum, there) ↦
+      let same : at ≡ entry = omega only sum in
+      (omega only (inside shelf.places at Empty (λ none_there. absurd (grind only (none_there, there))), size, same),
+        job, ap (λ e. place_at e shelf.places) (sym same) ∙ there)
+]
+
+pub stale-there : (entry : ℕ) (marks : List Mark) {found : ℕ} → stale_at entry marks ≡ some found
+    → (at : ℕ) × (found ≡ entry + at) × (at < length marks) × (mark_at at marks ≡ Stale)
+stale-there _ [] never = absurd (grind only never)
+stale-there entry (Clean ∷ rest) is =
+    let (at, sum, here, there) = stale-there (suc entry) rest is in (suc at, omega only sum, omega only here, there)
+stale-there entry (Cleared ∷ rest) is =
+    let (at, sum, here, there) = stale-there (suc entry) rest is in (suc at, omega only sum, omega only here, there)
+stale-there entry (Stale ∷ _) is = (0, grind only is, omega only, refl)
+
+pub stale-found : {marks : List Mark} {found : ℕ} → length marks ≡ 512 → stale_at 0 marks ≡ some found
+    → (mark_at found marks ≡ Stale) × (found < 512)
+stale-found {marks} {found} size is =
+    let (at, sum, here, there) = stale-there 0 marks is in
+    let same : at ≡ found = omega only sum in
+    (ap (λ e. mark_at e marks) (sym same) ∙ there, omega only (here, size, same))
+
+-- With nothing left to do, all entries are as they should be.
+pub all-clean : (entry : ℕ) (marks : List Mark) → stale_at entry marks ≡ none → any_cleared marks ≡ false → (at : ℕ)
+    → mark_at at marks ≡ Clean
+all-clean _ [] _ _ _ = refl
+all-clean entry (Clean ∷ rest) no_stale no_cleared zero = refl
+all-clean entry (Clean ∷ rest) no_stale no_cleared (suc at) = all-clean (suc entry) rest no_stale no_cleared at
+all-clean _ (Stale ∷ _) never _ _ = absurd (grind only never)
+all-clean _ (Cleared ∷ _) _ never _ = absurd (grind only never)
+
+pub waste-at : (left block : ℕ) (owners : List (Option Owner)) (full : List Bool) {found : ℕ}
+    → waste left block owners full ≡ some found → (owner_of found owners ≡ none) × (is_full found full ≡ true) × (block ≤ found)
+waste-at zero _ _ _ never = absurd (grind only never)
+waste-at (suc left) block owners full {found} is =
+    on (owner_of block owners) (is_full block full) refl refl is (waste-at left (suc block) owners full)
+  where
+    on : (owner : Option Owner) (flag : Bool) → owner_of block owners ≡ owner → is_full block full ≡ flag
+        → cond (is_none owner && flag) (some block) (waste left (suc block) owners full) ≡ some found
+        → (waste left (suc block) owners full ≡ some found
+          → (owner_of found owners ≡ none) × (is_full found full ≡ true) × (suc block ≤ found))
+        → (owner_of found owners ≡ none) × (is_full found full ≡ true) × (block ≤ found)
+    on none true free is_flag is _ =
+        let same : block ≡ found = grind only is in
+        (ap (λ b. owner_of b owners) (sym same) ∙ free, ap (λ b. is_full b full) (sym same) ∙ is_flag, omega only same)
+    on none false _ _ is later = let (free, is_flag, after) = later is in (free, is_flag, omega only after)
+    on (some _) _ _ _ is later = let (free, is_flag, after) = later is in (free, is_flag, omega only after)
+
+-- ## The next step
+
+pub sane-doing : (step : Option Step) {shelf : Shelf}
+    → Suits step shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage → Sane shelf → Sane (record shelf { doing = step; })
+sane-doing _ suits sane = record {
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named = sane.named;
+  settled = sane.settled; working = sane.working; zeroed = sane.zeroed; fresh = sane.fresh; risen = sane.risen;
+  calm = sane.calm; suits = suits;
+}
+
+pub working-inside : (entry : ℕ) {shelf : Shelf} → Sane shelf → is_working_on entry shelf.stage ≡ true → entry < 512
+working-inside entry {shelf} sane works =
+    let (job, held) = sane.working.job entry works in
+    omega only (inside shelf.places entry Empty (λ none_there. absurd (grind only (none_there, held))), sane.entries)
+
+sync-suits : (shelf : Shelf) {stage : Stage} → ((entry : ℕ) → stage ≢ Writing entry) → ((entry : ℕ) → stage ≢ Describing entry)
+    → Suits (some Sync) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed stage
+sync-suits _ not_writing not_describing = (not_describing, λ entry _ is _. absurd (not_writing entry is))
+
+pub data-suits : (entry : ℕ) {shelf : Shelf} → Sane shelf → shelf.stage ≡ Writing entry
+    → Suits (some (next_data (place_at entry shelf.places))) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+data-suits entry {shelf} sane is =
+    let works = is-writing is in
+    let (job, held) = sane.working.job entry works in
+    on job held (true-or-not (ltb (length job.what.sums) (length job.what.blocks)))
+  where
+    Good : Place → Type 0
+    Good place = Suits (some (next_data place)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+    on : (job : Job) → place_at entry shelf.places ≡ Held job
+        → (ltb (length job.what.sums) (length job.what.blocks) ≡ true) ⊎ (ltb (length job.what.sums) (length job.what.blocks) ≡ false)
+        → Good (place_at entry shelf.places)
+    on job held (inl more) =
+        let at = length job.what.sums in
+        let here : at < length job.what.blocks = grind only more in
+        let there = get_elem?-eq-get_or job.what.blocks 0 here in
+        rw held (rw more (
+          sane.working.ready entry at (get_or job.what.blocks at 0) (is-writing is) (ap (λ p. get_elem? (blocks_of p) at) held ∙ there),
+          sane.calm (λ never. grind only (is, never)),
+          inr (record {
+            entry = entry; what = job.what; writing = is; there = ap what_of held; seq_is = refl; index_is = refl; block_is = there;
+          })))
+    on job held (inr no_more) =
+        rw held (rw no_more (
+          (λ other describes. grind only (is, describes)),
+          λ other what writes that.
+            let same : other ≡ entry = grind only (is, writes) in
+            let this : what ≡ job.what = grind only (ap (λ e. what_of (place_at e shelf.places)) same, held, that) in
+            let few = (sane.named.fits entry job.what (ap what_of held)).sums in
+            ap (λ w. length w.sums) this ∙ omega only (few, not-less no_more) ∙ ap (λ w. length w.blocks) (sym this)))
+      where
+        not-less : ltb (length job.what.sums) (length job.what.blocks) ≡ false → length job.what.blocks ≤ length job.what.sums
+        not-less is = grind only is
+
+abbrev pub Doing : Shelf × Option Step → Type 0
+Doing pair = Sane (doing_it pair).0
+
+unsettled-suits : {shelf : Shelf} {step : Step} → Sane shelf → Before shelf.stage → unsettled shelf ≡ some step
+    → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+unsettled-suits {shelf} {step} sane before is = on (stale_at 0 shelf.marks) refl shelf.bits refl (any_cleared shelf.marks) is
+  where
+    no-describing : (entry : ℕ) → shelf.stage ≢ Describing entry
+    no-describing entry is = grind only (before.describing entry, ap (is_describing entry) is)
+    it-suits : (this : Step) → some this ≡ some step → Suits (some this) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+        → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+    it-suits this is = subst (λ s. Suits s shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is
+    on : (stale : Option ℕ) → stale_at 0 shelf.marks ≡ stale → (bits : Progress) → shelf.bits ≡ bits → (cleared : Bool)
+        → unsettled_at stale bits cleared ≡ some step → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+    on (some entry) found _ _ _ is =
+        let (stale, here) = stale-found sane.marked found in
+        it-suits (Clear entry) is (stale, here, before)
+    on none _ Behind behind _ is =
+        it-suits Bits is (behind, before)
+    on none _ Written _ _ is =
+        it-suits Sync is (sync-suits shelf before.writing no-describing)
+    on none _ Same _ true is =
+        it-suits Sync is (sync-suits shelf before.writing no-describing)
+    on none _ Same _ false never = absurd (grind only never)
+
+-- Nothing is left to do before the job writes.
+pub unsettled-none : {shelf : Shelf} → unsettled shelf ≡ none
+    → (shelf.bits ≡ Same) × ((entry : ℕ) → mark_at entry shelf.marks ≡ Clean)
+unsettled-none {shelf} is = on (stale_at 0 shelf.marks) refl shelf.bits refl (any_cleared shelf.marks) refl is
+  where
+    on : (stale : Option ℕ) → stale_at 0 shelf.marks ≡ stale → (bits : Progress) → shelf.bits ≡ bits → (cleared : Bool)
+        → any_cleared shelf.marks ≡ cleared → unsettled_at stale bits cleared ≡ none
+        → (shelf.bits ≡ Same) × ((entry : ℕ) → mark_at entry shelf.marks ≡ Clean)
+    on (some _) _ _ _ _ _ never = absurd (grind only never)
+    on none _ Behind _ _ _ never = absurd (grind only never)
+    on none _ Written _ _ _ never = absurd (grind only never)
+    on none _ Same _ true _ never = absurd (grind only never)
+    on none no_stale Same same false no_cleared _ = (same, all-clean 0 shelf.marks no_stale no_cleared)
+
+pub sane-writing : (entry : ℕ) {shelf : Shelf} → Sane shelf → shelf.doing ≡ none → shelf.stage ≡ Clearing entry
+    → unsettled shelf ≡ none → Sane (record shelf { stage = Writing entry; })
+sane-writing entry {shelf} sane idle is nothing =
+    let (same, clean) = unsettled-none {shelf = shelf} nothing in
+    record {
+      entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named = sane.named;
+      settled = sane.settled;
+      working = record {
+        job = λ other works. sane.working.job other (rw is works);
+        ready = λ other index block works. sane.working.ready other index block (rw is works);
+        writing = λ other _. (clean other, same);
+        describing = λ _ never. absurd (grind only never);
+        written = λ _ _ never _. absurd (grind only never);
+      };
+      zeroed = sane.zeroed;
+      fresh = λ other job held _ _. sane.fresh other job held (rw is λ never. grind only never) (rw is refl);
+      risen = sane.risen;
+      calm = λ _. sane.calm (rw is λ never. grind only never);
+      suits = rw idle tt;
+    }
+
+pub sane-worked-on : {shelf : Shelf} → Sane shelf → shelf.doing ≡ none → Doing (worked_on shelf.stage shelf)
+sane-worked-on {shelf} sane idle = on shelf.stage refl
+  where
+    on : (stage : Stage) → shelf.stage ≡ stage → Doing (worked_on stage shelf)
+    on Idle _ = sane-doing none tt sane
+    on (Clearing entry) is = settle (unsettled shelf) refl
+      where
+        settle : (step : Option Step) → unsettled shelf ≡ step → Doing (cleared_at step entry shelf)
+        settle (some step) found =
+            sane-doing (some step) (unsettled-suits sane (rw is (before-clearing entry)) found) sane
+        settle none nothing =
+            let writing = sane-writing entry sane idle is nothing in
+            sane-doing (some (next_data (place_at entry shelf.places))) (data-suits entry writing refl) writing
+    on (Writing entry) is = sane-doing (some (next_data (place_at entry shelf.places))) (data-suits entry sane is) sane
+    on (Describing entry) is = sane-doing (some (Entry entry)) is sane
+    on (Sealing entry) is =
+        sane-doing (some Sync) (sync-suits shelf (λ _ writes. grind only (is, writes)) (λ _ describes. grind only (is, describes))) sane
+
+all-full-bits : (blocks : List ℕ) (full : List Bool) (bits : Progress) → cond (all_full blocks full) bits Behind ≡ Same → bits ≡ Same
+all-full-bits blocks full bits is = grind only is
+
+pub sane-begun : (entry : ℕ) {shelf : Shelf} {job : Job} → entry < 512 → place_at entry shelf.places ≡ Held job
+    → shelf.stage ≡ Idle → shelf.doing ≡ none → shelf.zeroed ≡ [] → Sane shelf
+    → Sane (begun_place (Held job) entry shelf)
+sane-begun entry {shelf} {job} here held idle calm no_zeroed sane = record {
+  entries = sane.entries; marked = sane.marked;
+  bitmap = filled-length job.what.blocks shelf.full ∙ sane.bitmap;
+  few = sane.few; owned = sane.owned; named = sane.named; settled = sane.settled;
+  working = record {
+    job = λ other works.
+        let same : entry ≡ other = grind only works in (job, ap (λ e. place_at e shelf.places) (sym same) ∙ held);
+    ready = λ other index block works there.
+        let same : entry ≡ other = grind only works in
+        let mine : get_elem? job.what.blocks index ≡ some block =
+            ap (λ p. get_elem? (blocks_of p) index) (sym held ∙ ap (λ e. place_at e shelf.places) same) ∙ there in
+        let owner = sane.owned.owns other index block there in
+        filled-has job.what.blocks shelf.full index block
+          (omega only (inside shelf.owners block none (λ no_owner. absurd (grind only (no_owner, owner))), sane.bitmap)) mine;
+    writing = λ _ never. absurd (grind only never);
+    describing = λ _ never. absurd (grind only never);
+    written = λ _ _ never _. absurd (grind only never);
+  };
+  zeroed = λ index block there. absurd (grind only (no_zeroed, there));
+  fresh = λ other that there _ _. sane.fresh other that there (rw idle λ never. grind only never) (rw idle refl);
+  risen = sane.risen;
+  calm = λ _. no_zeroed;
+  suits = rw calm tt;
+}
+
+sane-swept : {shelf : Shelf} → Sane shelf → shelf.doing ≡ none → shelf.stage ≡ Idle → Doing (swept shelf)
+sane-swept {shelf} sane idle is = on shelf.tidy
+  where
+    at-idle : (step : Step) → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed Idle → Doing (shelf, some step)
+    at-idle step suits = sane-doing (some step) (rw is suits) sane
+    sync : Suits (some Sync) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed Idle
+    sync = sync-suits shelf
+        (λ _ never. grind only never) (λ _ never. grind only never)
+    nothing : Doing (record shelf { tidy = false; }, none)
+    nothing = sane-doing none tt (sane-flags shelf.late false shelf.clock sane)
+    wasted : (found : Option ℕ) → found_waste shelf ≡ found → Doing (wasted_at found shelf)
+    wasted (some block) found =
+        let (_, is_flag, after) = waste-at (length shelf.owners - after_zeroed shelf.zeroed 0) (after_zeroed shelf.zeroed 0) shelf.owners shelf.full found in
+        at-idle (Zero block) (refl, is_flag, after)
+    wasted none _ = rest (is_empty shelf.zeroed)
+      where
+        rest : (empty : Bool) → Doing (cond empty (record shelf { tidy = false; }, none) (shelf, some Sync))
+        rest false = at-idle Sync sync
+        rest true = nothing
+    more : (late full : Bool) → Doing (cond late (record shelf { late = false; }, some Usage)
+        (cond full (shelf, some Sync) (wasted_at (found_waste shelf) shelf)))
+    more true _ = sane-doing (some Usage) (rw is refl) (sane-flags false shelf.tidy shelf.clock sane)
+    more false true = at-idle Sync sync
+    more false false = wasted (found_waste shelf) refl
+    bits : (progress : Progress) → shelf.bits ≡ progress → Doing (swept_bits progress shelf)
+    bits Behind behind = at-idle Bits (behind, before-idle)
+    bits Written _ = more shelf.late _
+    bits Same _ = more shelf.late _
+    clears : (found : Option ℕ) → stale_at 0 shelf.marks ≡ found → Doing (swept_at found shelf)
+    clears (some entry) found =
+        let (stale, here) = stale-found sane.marked found in at-idle (Clear entry) (stale, here, before-idle)
+    clears none _ = bits shelf.bits refl
+    on : (tidy : Bool) → Doing (cond tidy (swept_at (stale_at 0 shelf.marks) shelf) (shelf, none))
+    on false = sane-doing none tt sane
+    on true = clears (stale_at 0 shelf.marks) refl
+
+pub sane-next : {shelf : Shelf} → Sane shelf → Sane (next shelf).0
+sane-next {shelf} sane = on shelf.doing refl
+  where
+    stages : shelf.doing ≡ none → (stage : Stage) → shelf.stage ≡ stage → Doing (chosen_step stage shelf)
+    stages idle Idle is = jobs (waiting 0 shelf.places none 0) refl
+      where
+        begins : (entry : ℕ) (job : Job) → entry < 512 → place_at entry shelf.places ≡ Held job → (zeroed : List ℕ)
+            → shelf.zeroed ≡ zeroed
+            → Doing (cond (is_empty zeroed)
+                (let begun = begun_place (Held job) entry shelf in worked_on begun.stage begun) (shelf, some Sync))
+        begins entry job here held [] no_zeroed = sane-worked-on (sane-begun entry here held is idle no_zeroed sane) idle
+        begins _ _ _ _ (_ ∷ _) _ =
+            sane-doing (some Sync) (rw is (sync-suits shelf (λ _ never. grind only never) (λ _ never. grind only never))) sane
+        jobs : (found : Option ℕ) → waiting 0 shelf.places none 0 ≡ found → Doing (started found shelf)
+        jobs none _ = sane-swept sane idle is
+        jobs (some entry) found =
+            let (here, job, held) = waiting-held {shelf = shelf} sane.entries found in
+            rw held (begins entry job here held shelf.zeroed refl)
+    stages idle (Clearing entry) is = subst (λ s. Doing (worked_on s shelf)) is (sane-worked-on sane idle)
+    stages idle (Writing entry) is = subst (λ s. Doing (worked_on s shelf)) is (sane-worked-on sane idle)
+    stages idle (Describing entry) is = subst (λ s. Doing (worked_on s shelf)) is (sane-worked-on sane idle)
+    stages idle (Sealing entry) is = subst (λ s. Doing (worked_on s shelf)) is (sane-worked-on sane idle)
+    on : (doing : Option Step) → shelf.doing ≡ doing
+        → Sane (cond (is_none doing) (doing_it (chosen_step shelf.stage shelf)) (shelf, none)).0
+    on none idle = stages idle shelf.stage refl
+    on (some _) _ = sane

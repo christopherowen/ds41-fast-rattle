@@ -1,0 +1,658 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.shelf.crate.needs {𝓁} as goal
+from Rattle.shelf.crate.proofs.Calling use good-aged, good-cancelled, good-dropped, good-retained, safe-reserved, safe-touched
+from Rattle.shelf.crate.proofs.Ending use sane-done, sane-settled, sane-stored, sane-undone
+from Rattle.shelf.crate.proofs.Finishing use safe-done
+from Rattle.shelf.crate.proofs.Loading use
+    Loads, finds-loaded, found-inside, loads-opened, loads-round, newest-valid, safe-loaded, sane-loaded, takes-below, without-length
+from Rattle.shelf.crate.proofs.Loops use
+    after-zeroed, aged-rest, aged-step, below-place, below-same, below-zeroed, cancelled-step, early-young, evicted-step, get-is, marks-step,
+    names-step, nothing-zeroed, outside, placed-step, ranked-step, read-is, retained-step, room-step, set-same, turned
+from Rattle.shelf.crate.proofs.Nexting use safe-next
+from Rattle.shelf.crate.proofs.Owning use given-length
+from Rattle.shelf.crate.proofs.Reserving use evicted-done, is-ready, oldest-found, picked-is, ready-below, sane-reserved, sane-round
+from Rattle.shelf.crate.proofs.Rounds use sane-aged-place, sane-cancelled-at, sane-ranked-at, sane-retained-at
+from Rattle.shelf.crate.proofs.Stepping use sane-begun, sane-doing, sane-next, sane-writing, waiting-held, working-inside
+from Rattle.shelf.crate.proofs.Vacating use sane-dropped, sane-touched, stored-inside
+from Rattle.shelf.specs.Calls use
+    Below, aged, aged_name, aged_names, aged_place, blocks_of, cancelled, dropped, dropped_at, empty_at, evicted, fits, is_full, is_held, is_owned,
+    mark_at, needed, oldest, picked, place_at, reserved, retained, retained_at, room, tick, timed, touched, what_of
+from Rattle.shelf.specs.Disk use start
+from Rattle.shelf.specs.Load use Finds, found_at, known, last_in, loaded, newest, opened, placed, put, put_newest, ranked, ranked_at, without
+from Rattle.shelf.specs.Safe use Safe
+from Rattle.shelf.specs.Sane use Sane
+from Rattle.shelf.specs.Steps use
+    after_zeroed, all_full, begun_place, done, filled, next, synced, undone, unsettled, unsynced, waste
+from Rattle.shelf.types use Clean, Cleared, Empty, Held, Idle, Nothing, Place, Sealing, Stored, Valid
+from RattleGenerated.Prelude use cond
+from native.List use drop, drop-length, get_elem?, get_elem?-eq-none, length, length-set, set, set-get_or, set-set
+from std.Bool use false, true, ◌&&◌
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Shelf-place-returns : goal.impl-Shelf-place-returns-goal
+impl-Shelf-place-returns it =
+    let places = it.args.self.now.places in
+    elim it.if-entry-len.branch [
+      | inl way ↦
+          let there = subst (λ l. get_elem? l it.args.entry ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+          rw way.value-is (sym there)
+      | inr way ↦
+          rw way.value-is (sym (get_elem?-eq-none places (omega only (way.if-entry-len.is, it.len.ensures.value))))
+    ]
+
+-- ## Calls
+
+pub calls-impl-Shelf-vacate-free-requires : goal.calls-impl-Shelf-vacate-free-requires-goal
+calls-impl-Shelf-vacate-free-requires it =
+    let there = read-is it.args.self.old.places it.args.entry Empty it.deref_mut.ensures.before it.element-value.is in
+    let kind : it.element-value.value ≡ Stored it.in-Stored.field-0 = grind only (it.replace-place.ensures, it.in-Stored.is) in
+    let is : blocks_of (place_at it.args.entry it.args.self.old.places) ≡ it.deref.result.now =
+        ap blocks_of (there ∙ kind) ∙ sym it.deref.ensures.value in
+    subst (Below (length it.args.self.old.owners)) is (below-place it.args.entry it.requires.unnamed-1)
+
+pub calls-impl-Shelf-vacate-free-in-Held-requires : goal.calls-impl-Shelf-vacate-free-in-Held-requires-goal
+calls-impl-Shelf-vacate-free-in-Held-requires it =
+    let there = read-is it.args.self.old.places it.args.entry Empty it.deref_mut.ensures.before it.element-value.is in
+    let kind : it.element-value.value ≡ Held it.in-Held.field-0 = grind only (it.replace-place.ensures, it.in-Held.is) in
+    let is : blocks_of (place_at it.args.entry it.args.self.old.places) ≡ it.deref-in-Held.result.now =
+        ap blocks_of (there ∙ kind) ∙ sym it.deref-in-Held.ensures.value in
+    subst (Below (length it.args.self.old.owners)) is (below-place it.args.entry it.requires.unnamed-1)
+
+pub calls-impl-Shelf-forget-vacate-requires-clause-here : goal.calls-impl-Shelf-forget-vacate-requires-clause-here-goal
+calls-impl-Shelf-forget-vacate-requires-clause-here it = grind (stored-inside {shelf = it.args.self.old})
+
+pub calls-impl-Shelf-forget-returns-clause-sane : goal.calls-impl-Shelf-forget-returns-clause-sane-goal
+calls-impl-Shelf-forget-returns-clause-sane it = grind (sane-dropped it.args.uid it.requires)
+
+pub calls-impl-Shelf-forget-returns-clause-safe : goal.calls-impl-Shelf-forget-returns-clause-safe-goal
+calls-impl-Shelf-forget-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ dropped it.args.uid it.args.self.old = grind in
+    subst (λ s. Safe s disk) (sym is) (good-dropped it.args.uid (it.requires, safe)).1
+
+pub calls-impl-Shelf-touch-time-requires-clause-here : goal.calls-impl-Shelf-touch-time-requires-clause-here-goal
+calls-impl-Shelf-touch-time-requires-clause-here it = grind (stored-inside {shelf = it.args.self.old})
+
+pub calls-impl-Shelf-touch-returns-clause-sane : goal.calls-impl-Shelf-touch-returns-clause-sane-goal
+calls-impl-Shelf-touch-returns-clause-sane it = grind (sane-touched it.args.uid it.args.now it.requires)
+
+pub calls-impl-Shelf-touch-returns-clause-safe : goal.calls-impl-Shelf-touch-returns-clause-safe-goal
+calls-impl-Shelf-touch-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ touched it.args.uid it.args.now it.args.self.old = grind in
+    subst (λ s. Safe s disk) (sym is) (safe-touched it.args.uid it.args.now (it.requires, safe))
+
+pub calls-impl-Shelf-expire-loop-entry-preserved : goal.calls-impl-Shelf-expire-loop-entry-preserved-goal
+calls-impl-Shelf-expire-loop-entry-preserved it =
+    let entry = it.loop-entry.entry in
+    let shelf = it.loop-entry.self in
+    let (rest, names, _, sane) = it.loop-entry.invariant in
+    let more : entry < 512 = it.loop-entry-test.is in
+    let there : place_at entry shelf.places ≡ it.element-value.value =
+        read-is shelf.places entry Empty it.deref.ensures.value it.element-value.is in
+    let (is, named) :
+        (it.after-match-deref.self ≡ aged_place it.args.now entry it.element-value.value shelf)
+          × (it.after-match-deref.names ≡ it.loop-entry.names ++ aged_name shelf.ttl it.args.now it.element-value.value) =
+        elim it.after-match-deref.branch [
+          | inl way ↦
+              let young = early-young shelf.ttl it.args.now way.in-Stored.field-0.last in
+              (rw way.in-Stored.is (grind only (way.self-is, way.if-now-last.branch)),
+                rw way.in-Stored.is (grind only (way.names-is, way.if-now-last.branch, young, append-nil it.loop-entry.names)))
+          | inr way ↦
+              (grind only (way.self-is, way.in_default.is),
+                grind only (way.names-is, way.in_default.is, append-nil it.loop-entry.names))
+        ] in
+    let after : it.after-match-deref.self ≡ aged_place it.args.now entry (place_at entry shelf.places) shelf =
+        is ∙ ap (λ p. aged_place it.args.now entry p shelf) (sym there) in
+    let (same, ttl) = aged-rest it.args.now entry (place_at entry shelf.places) shelf in
+    let name = aged_name shelf.ttl it.args.now (place_at entry shelf.places) in
+    let left = aged_names shelf.ttl it.args.now (drop (entry + 1) shelf.places) in
+    (rw it.entry.is (rw after (sym (aged-step entry it.args.now shelf more) ∙ rest)),
+      rw it.entry.is (rw after (rw same (rw ttl
+        (rw (named ∙ ap (λ p. it.loop-entry.names ++ aged_name shelf.ttl it.args.now p) (sym there))
+          (append_assoc it.loop-entry.names name left
+            ∙ ap (λ l. it.loop-entry.names ++ l) (sym (names-step shelf.ttl it.args.now entry shelf.places (omega only (more, sane.entries))))
+            ∙ names))))),
+      omega only (it.entry.is, more),
+      subst Sane (sym after) (sane-aged-place it.args.now entry more sane))
+
+pub calls-impl-Shelf-expire-returns-clause-names : goal.calls-impl-Shelf-expire-returns-clause-names-goal
+calls-impl-Shelf-expire-returns-clause-names it =
+    let shelf = it.loop-entry.self in
+    let (_, names, most, sane) = it.loop-entry.invariant in
+    let ends : it.loop-entry.entry ≡ length shelf.places = omega only (it.loop-entry-test.is, most, sane.entries) in
+    let rest : drop it.loop-entry.entry shelf.places ≡ [] = ap (λ n. drop n shelf.places) ends ∙ drop-length shelf.places in
+    sym (append-nil it.loop-entry.names)
+      ∙ sym (ap (λ l. it.loop-entry.names ++ aged_names shelf.ttl it.args.now l) rest) ∙ names
+
+pub calls-impl-Shelf-expire-returns-clause-safe : goal.calls-impl-Shelf-expire-returns-clause-safe-goal
+calls-impl-Shelf-expire-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ aged 512 0 it.args.now it.args.self.old = grind in
+    subst (λ s. Safe s disk) (sym is) (good-aged 512 0 it.args.now (omega only) (it.requires, safe)).1
+
+pub calls-impl-Shelf-retain-loop-entry-preserved : goal.calls-impl-Shelf-retain-loop-entry-preserved-goal
+calls-impl-Shelf-retain-loop-entry-preserved it =
+    let entry = it.loop-entry.entry in
+    let shelf = it.loop-entry.self in
+    let (rest, _, sane) = it.loop-entry.invariant in
+    let more : entry < 512 = it.loop-entry-test.is in
+    let there : place_at entry shelf.places ≡ it.element-value.value =
+        read-is shelf.places entry Empty it.deref.ensures.value it.element-value.is in
+    let is : it.after-match-deref.self ≡ retained_at it.args.list.now entry it.element-value.value shelf =
+        elim it.after-match-deref.branch [
+          | inl way ↦ rw way.in-Stored.is (grind only (way))
+          | inr way ↦ grind only (way.self-is, way.in_default.is)
+        ] in
+    let after : it.after-match-deref.self ≡ retained_at it.args.list.now entry (place_at entry shelf.places) shelf =
+        is ∙ ap (λ p. retained_at it.args.list.now entry p shelf) (sym there) in
+    (rw it.entry.is (rw after (sym (retained-step entry it.args.list.now shelf more) ∙ rest)),
+      omega only (it.entry.is, more),
+      subst Sane (sym after) (sane-retained-at it.args.list.now entry more sane))
+
+pub calls-impl-Shelf-retain-returns-clause-safe : goal.calls-impl-Shelf-retain-returns-clause-safe-goal
+calls-impl-Shelf-retain-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ retained 512 0 it.args.list.now it.args.self.old = grind in
+    subst (λ s. Safe s disk) (sym is) (good-retained 512 0 it.args.list.now (omega only) (it.requires, safe)).1
+
+-- ## Jobs
+
+pub jobs-impl-Shelf-cancel-loop-entry-preserved : goal.jobs-impl-Shelf-cancel-loop-entry-preserved-goal
+jobs-impl-Shelf-cancel-loop-entry-preserved it =
+    grind (cancelled-step it.loop-entry.entry it.args.slot it.loop-entry.self it.loop-entry-test.is,
+      sane-cancelled-at it.args.slot it.loop-entry.entry {shelf = it.loop-entry.self} it.loop-entry-test.is)
+
+pub jobs-impl-Shelf-cancel-returns-clause-safe : goal.jobs-impl-Shelf-cancel-returns-clause-safe-goal
+jobs-impl-Shelf-cancel-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ cancelled 512 0 it.args.slot it.args.self.old = grind in
+    subst (λ s. Safe s disk) (sym is) (good-cancelled 512 0 it.args.slot (omega only) (it.requires, safe)).1
+
+pub jobs-impl-Shelf-make_room-vacate-requires-clause-here : goal.jobs-impl-Shelf-make_room-vacate-requires-clause-here-goal
+jobs-impl-Shelf-make_room-vacate-requires-clause-here it = grind (oldest-found {places = it.loop-left.self.places})
+
+pub jobs-impl-Shelf-make_room-loop-left-preserved : goal.jobs-impl-Shelf-make_room-loop-left-preserved-goal
+jobs-impl-Shelf-make_room-loop-left-preserved it =
+    let shelf = it.loop-left.self in
+    let (rest, few, sane) = it.loop-left.invariant in
+    let too_few : fits it.args.need shelf ≡ false =
+        grind only (it.not-then-is_some.branch, it.is_some.ensures.value, it.first_empty.ensures.value) in
+    let after : it.after-match-oldest.self ≡ dropped_at (oldest 0 shelf.places none 0) shelf =
+        grind only (it.oldest.ensures.value, it.after-match-oldest.branch) in
+    let step = evicted-step it.loop-left.left it.args.need shelf it.if-left-gt0.is in
+    (rw it.left.is (rw after (sym (step ∙ rw too_few refl) ∙ rest)), omega only (it.left.is, few),
+      subst Sane (sym after) (sane-round sane))
+
+pub jobs-impl-Shelf-make_room-returns : goal.jobs-impl-Shelf-make_room-returns-goal
+jobs-impl-Shelf-make_room-returns it =
+    let shelf = it.loop-left.self in
+    let ends : (it.loop-left.left ≡ 0) ⊎ (fits it.args.need shelf ≡ true) = elim it.not-then-left-gt0.branch [
+        | inl way ↦ inl (omega only way.if-left-gt0.is)
+        | inr way ↦ inr (grind only (way.if-is_some.is, way.is_some.ensures.value, way.first_empty.ensures.value, way.free_blocks.ensures.value,
+            way.if-need-free_blocks.is))
+      ] in
+    it.end-self ∙ sym (evicted-done it.loop-left.left it.args.need shelf ends) ∙ it.loop-left.invariant.0
+
+pub jobs-impl-Shelf-room-loop-owner-preserved : goal.jobs-impl-Shelf-room-loop-owner-preserved-goal
+jobs-impl-Shelf-room-loop-owner-preserved it =
+    let places = it.args.self.now.places in
+    let owner = it.in-Some.field-0.now in
+    let next : it.loop-owner.owner-iterator ≡ owner ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let held : it.after-match-owner.is_held ≡ is_owned places owner = elim it.after-match-owner.branch [
+        | inl way ↦
+            let at = way.in-Some-owner.field-0.entry in
+            let is : way.matches!after-match-get.is_held ≡ is_held (place_at at places) = elim way.matches!after-match-get.branch [
+                | inl one ↦
+                    let (_, there) : (at < length places) × (get_elem? places at ≡ some one.matches!in-Some.field-0.now) =
+                        grind only (way.matches!get.ensures.value, way.matches!deref.ensures.value, one.matches!in-Some.is) in
+                    grind only (one.is_held-is, one.matches!in-Held.is, get-is places at Empty there)
+                | inr one ↦ elim one.matches!not-in-Some.branch [
+                    | inl two ↦
+                        let never : (at < length places) → ⊥ =
+                            grind only (way.matches!get.ensures.value, way.matches!deref.ensures.value, two.matches!in-None.is) in
+                        grind only (one.is_held-is, outside places at never)
+                    | inr two ↦
+                        let (_, there) : (at < length places) × (get_elem? places at ≡ some two.matches!in-Some.field-0.now) =
+                            grind only (way.matches!get.ensures.value, way.matches!deref.ensures.value, two.matches!in-Some.is) in
+                        grind only (one.is_held-is, two.matches!in_default.is, get-is places at Empty there)
+                  ]
+              ] in
+            way.is_held-is ∙ is ∙ sym (ap (is_owned places) way.in-Some-owner.is)
+        | inr way ↦ way.is_held-is ∙ sym (ap (is_owned places) way.in-None.is)
+      ] in
+    let (same, more) = room-step places owner it.borrow-next.new held in
+    let long : length it.loop-owner.owner-iterator ≡ 1 + length it.borrow-next.new = ap length next ∙ omega only in
+    let (sum, few) = it.loop-owner.invariant in
+    elim it.if-not-is_held.branch [
+      | inl way ↦
+          let step = ap (room places) next ∙ more way.if-not-is_held.is in
+          (omega only (sum, step, way.count-is, way.count.is), omega only (few, long, way.count-is, way.count.is))
+      | inr way ↦
+          let step = ap (room places) next ∙ same way.if-not-is_held.is in
+          (omega only (sum, step, way.count-is), omega only (few, long, way.count-is))
+    ]
+
+pub jobs-impl-Shelf-hold-give-requires-clause-unnamed-1 : goal.jobs-impl-Shelf-hold-give-requires-clause-unnamed-1-goal
+jobs-impl-Shelf-hold-give-requires-clause-unnamed-1 it =
+    let ready = is-ready it.args.meta it.requires.unnamed-1 it.requires.fits in
+    let after : it.borrow-make_room.new ≡ evicted 512 (needed it.args.meta.bytes) it.args.self.old =
+        it.make_room.ensures.value ∙ ap (λ n. evicted 512 n it.args.self.old) it.needed-need.ensures.value in
+    let blocks : it.borrow-choose-2.new ≡ picked (needed it.args.meta.bytes) it.borrow-make_room.new =
+        picked-is it.needed-need.ensures.value it.borrow-make_room.new it.new-blocks.ensures.value it.choose.ensures.value it.choose-2.ensures.value in
+    ready-below it.args.meta ready after (it.deref.ensures.value ∙ blocks)
+
+pub jobs-impl-Shelf-hold-cast-next : goal.jobs-impl-Shelf-hold-cast-next-goal
+jobs-impl-Shelf-hold-cast-next it =
+    let size : it.len.result ≡ length it.borrow-make_room.new.owners =
+        it.len.ensures.value ∙ ap length it.give.ensures.value ∙ given-length it.in-Some.field-0 0 it.deref.result.now it.borrow-make_room.new.owners in
+    omega only (size, it.make_room.ensures.sane.few)
+
+pub jobs-impl-Shelf-hold-after_last-next-requires : goal.jobs-impl-Shelf-hold-after_last-next-requires-goal
+jobs-impl-Shelf-hold-after_last-next-requires it =
+    let ready = is-ready it.args.meta it.requires.unnamed-1 it.requires.fits in
+    let after : it.borrow-make_room.new ≡ evicted 512 (needed it.args.meta.bytes) it.args.self.old =
+        it.make_room.ensures.value ∙ ap (λ n. evicted 512 n it.args.self.old) it.needed-need.ensures.value in
+    let blocks : it.borrow-choose-2.new ≡ picked (needed it.args.meta.bytes) it.borrow-make_room.new =
+        picked-is it.needed-need.ensures.value it.borrow-make_room.new it.new-blocks.ensures.value it.choose.ensures.value it.choose-2.ensures.value in
+    let size : it.len.result ≡ length it.borrow-make_room.new.owners =
+        it.len.ensures.value ∙ ap length it.give.ensures.value ∙ given-length it.in-Some.field-0 0 it.deref.result.now it.borrow-make_room.new.owners in
+    subst (λ n. Below n it.deref-2.result.now) (sym size) (ready-below it.args.meta ready after (it.deref-2.ensures.value ∙ blocks))
+
+pub jobs-impl-Shelf-hold-overflow_add-seq : goal.jobs-impl-Shelf-hold-overflow_add-seq-goal
+jobs-impl-Shelf-hold-overflow_add-seq it =
+    let ready = is-ready it.args.meta it.requires.unnamed-1 it.requires.fits in
+    let after : it.borrow-make_room.new ≡ evicted 512 (needed it.args.meta.bytes) it.args.self.old =
+        it.make_room.ensures.value ∙ ap (λ n. evicted 512 n it.args.self.old) it.needed-need.ensures.value in
+    let last : it.borrow-make_room.new.seq ≢ 18446744073709551615 = λ is. ready.not_last (ap (λ s. s.seq) (sym after) ∙ is) in
+    omega only (last, it.ranges-returned-self.self-seq)
+
+pub jobs-impl-Shelf-hold-in_bounds-value : goal.jobs-impl-Shelf-hold-in_bounds-value-goal
+jobs-impl-Shelf-hold-in_bounds-value it =
+    let ready = is-ready it.args.meta it.requires.unnamed-1 it.requires.fits in
+    let after : it.borrow-make_room.new ≡ evicted 512 (needed it.args.meta.bytes) it.args.self.old =
+        it.make_room.ensures.value ∙ ap (λ n. evicted 512 n it.args.self.old) it.needed-need.ensures.value in
+    let found : it.in-Some.field-0 ≡ ready.entry =
+        grind only (ap (λ s. empty_at 0 s.places) after, ready.found, it.first_empty-entry.ensures.value, it.in-Some.is) in
+    omega only (found, ready.here, ap length it.deref_mut.ensures.before, it.make_room.ensures.sane.entries)
+
+pub jobs-impl-Shelf-hold-returns : goal.jobs-impl-Shelf-hold-returns-goal
+jobs-impl-Shelf-hold-returns it =
+    let ready = is-ready it.args.meta it.requires.unnamed-1 it.requires.fits in
+    let after : it.borrow-make_room.new ≡ evicted 512 (needed it.args.meta.bytes) it.args.self.old =
+        it.make_room.ensures.value ∙ ap (λ n. evicted 512 n it.args.self.old) it.needed-need.ensures.value in
+    let blocks : it.borrow-choose-2.new ≡ picked (needed it.args.meta.bytes) it.borrow-make_room.new =
+        picked-is it.needed-need.ensures.value it.borrow-make_room.new it.new-blocks.ensures.value it.choose.ensures.value it.choose-2.ensures.value in
+    let found : it.in-Some.field-0 ≡ ready.entry =
+        grind only (ap (λ s. empty_at 0 s.places) after, ready.found, it.first_empty-entry.ensures.value, it.in-Some.is) in
+    let size : it.len.result ≡ length it.borrow-make_room.new.owners =
+        it.len.ensures.value ∙ ap length it.give.ensures.value ∙ given-length it.in-Some.field-0 0 it.deref.result.now it.borrow-make_room.new.owners in
+    rw it.requires.fits (rw (sym after) (rw (sym it.first_empty-entry.ensures.value) (rw it.in-Some.is
+      (grind only (it.end-self, it.deref_mut.ensures, it.end-value, it.new.ensures.value, it.give.ensures.value, it.deref.ensures.value, it.deref-2.ensures.value, blocks,
+        it.after_last-next.ensures.value, size)))))
+
+pub jobs-impl-Shelf-reserve-returns-clause-sane : goal.jobs-impl-Shelf-reserve-returns-clause-sane-goal
+jobs-impl-Shelf-reserve-returns-clause-sane it =
+    grind (sane-reserved it.args.meta it.args.slot it.args.replaces it.requires)
+
+pub jobs-impl-Shelf-reserve-returns-clause-safe : goal.jobs-impl-Shelf-reserve-returns-clause-safe-goal
+jobs-impl-Shelf-reserve-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ reserved it.args.meta it.args.slot it.args.replaces it.args.self.old = grind in
+    subst (λ s. Safe s disk) (sym is) (safe-reserved it.args.meta it.args.slot it.args.replaces (it.requires, safe))
+
+-- ## Steps
+
+pub steps-fill-loop-block-preserved : goal.steps-fill-loop-block-preserved-goal
+steps-fill-loop-block-preserved it =
+    let full = it.loop-block.full in
+    let block = it.in-Some.field-0.now in
+    let (rest, says, below) = it.loop-block.invariant in
+    let next : it.loop-block.block-iterator ≡ block ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let (here, below') = subst (Below (length full)) next below in
+    let was : is_full block full ≡ it.element-value.value = read-is full block false it.deref.ensures.value it.element-value.is in
+    let after : it.if-not-deref.full ≡ set full block true = elim it.if-not-deref.branch [
+        | inl way ↦ way.full-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ l. set l block true) way.deref_mut.ensures.before
+        | inr way ↦ way.full-is ∙ sym (set-same full block (was ∙ way.if-not-deref.is))
+      ] in
+    let all : (it.if-not-deref.all && all_full it.borrow-next.new it.if-not-deref.full)
+          ≡ (it.loop-block.all && (is_full block full && all_full it.borrow-next.new full)) = elim it.if-not-deref.branch [
+        | inl way ↦ grind only (way.all-is, was, way.if-not-deref.is)
+        | inr way ↦ grind only (way.all-is, way.full-is, was, way.if-not-deref.is)
+      ] in
+    (ap (filled it.borrow-next.new) after ∙ sym (ap (λ l. filled l full) next) ∙ rest,
+      all ∙ sym (ap (λ l. it.loop-block.all && all_full l full) next) ∙ says,
+      below-same (length full) (length it.if-not-deref.full) it.borrow-next.new (ap length after ∙ length-set full block true) below')
+
+pub steps-turn-loop-entry-preserved : goal.steps-turn-loop-entry-preserved-goal
+steps-turn-loop-entry-preserved it =
+    let marks = it.loop-entry.marks in
+    let entry = it.loop-entry.entry in
+    let change = cond it.args.worked synced unsynced in
+    let (rest, _, size) = it.loop-entry.invariant in
+    let more : entry < 512 = it.loop-entry-test.is in
+    let there : mark_at entry marks ≡ it.element-value.value =
+        read-is marks entry Clean it.matches!deref.ensures.value it.element-value.is in
+    let after : it.if-matches.marks ≡ set marks entry (change (mark_at entry marks)) = elim it.if-matches.branch [
+        | inl way ↦
+            let cleared : it.element-value.value ≡ Cleared = grind only (way.if-matches.is, it.matches!match-deref.branch) in
+            let turns : way.if-worked.value ≡ change (mark_at entry marks) =
+                rw (there ∙ cleared) (grind only (way.if-worked.branch)) in
+            way.marks-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ l. set l entry way.if-worked.value) way.deref_mut.ensures.before
+              ∙ ap (set marks entry) turns
+        | inr way ↦
+            let other : it.element-value.value ≡ Cleared → ⊥ = λ is. grind only (is, way.if-matches.is, it.matches!match-deref.branch) in
+            way.marks-is ∙ sym (turned it.args.worked entry marks there other)
+      ] in
+    (rw it.entry.is (rw after (sym (marks-step change entry marks more) ∙ rest)), omega only (it.entry.is, more),
+      ap length after ∙ length-set marks entry (change (mark_at entry marks)) ∙ size)
+
+pub steps-impl-Shelf-begin-fill-requires : goal.steps-impl-Shelf-begin-fill-requires-goal
+steps-impl-Shelf-begin-fill-requires it =
+    let shelf = it.args.self.old in
+    let sane = it.requires.unnamed-1 in
+    let there : place_at it.args.entry shelf.places ≡ Held it.in-Held.field-0 =
+        read-is shelf.places it.args.entry Empty it.deref.ensures.value it.element-value.is ∙ it.in-Held.is in
+    below-same (length shelf.owners) (length shelf.full) it.deref-in-Held.result.now sane.bitmap
+      (subst (Below (length shelf.owners)) (ap blocks_of there ∙ sym it.deref-in-Held.ensures.value) (below-place it.args.entry sane))
+
+pub steps-impl-Shelf-next_data-cast-result : goal.steps-impl-Shelf-next_data-cast-result-goal
+steps-impl-Shelf-next_data-cast-result it =
+    let shelf = it.args.self.now in
+    let there : place_at it.args.entry shelf.places ≡ Held it.in-Held.field-0 =
+        read-is shelf.places it.args.entry Empty it.deref.ensures.value it.element-value.is ∙ it.in-Held.is in
+    let fits = it.requires.unnamed-1.named.fits it.args.entry it.in-Held.field-0.what (ap what_of there) in
+    omega only (it.if-index-len.is, it.len.ensures.value, fits.few_blocks)
+
+pub steps-impl-Shelf-work_on-next_data-requires-clause-unnamed-1 : goal.steps-impl-Shelf-work_on-next_data-requires-clause-unnamed-1-goal
+steps-impl-Shelf-work_on-next_data-requires-clause-unnamed-1 it =
+    let nothing : unsettled it.args.self.old ≡ none =
+        grind only (it.unsettled-step.ensures.value, it.is_some.ensures.value, it.if-is_some.is) in
+    sane-writing it.in-Clearing.field-0 it.requires.unnamed-1 it.requires.idle it.in-Clearing.is nothing
+
+pub steps-impl-Shelf-work_on-next_data-requires-clause-here : goal.steps-impl-Shelf-work_on-next_data-requires-clause-here-goal
+steps-impl-Shelf-work_on-next_data-requires-clause-here it =
+    working-inside it.in-Clearing.field-0 it.requires.unnamed-1 (rw it.in-Clearing.is (grind only))
+
+pub steps-impl-Shelf-work_on-next_data-in-Writing-requires-clause-here : goal.steps-impl-Shelf-work_on-next_data-in-Writing-requires-clause-here-goal
+steps-impl-Shelf-work_on-next_data-in-Writing-requires-clause-here it =
+    working-inside it.in-Writing.field-0 it.requires.unnamed-1 (rw it.in-Writing.is (grind only))
+
+pub steps-impl-Shelf-waste-loop-block-init : goal.steps-impl-Shelf-waste-loop-block-init-goal
+steps-impl-Shelf-waste-loop-block-init it =
+    let shelf = it.args.self.now in
+    let from : it.match-last.block ≡ after_zeroed shelf.zeroed 0 = elim it.match-last.branch [
+        | inl way ↦
+            let never : (0 < length shelf.zeroed) → ⊥ = grind only (it.last.ensures.value, way.in-None.is, it.deref.ensures.value) in
+            way.block-is ∙ sym (nothing-zeroed shelf.zeroed never)
+        | inr way ↦
+            let (_, there) : (0 < length shelf.zeroed) × (get_elem? shelf.zeroed (length shelf.zeroed - 1) ≡ some way.in-Some.field-0.now) =
+                grind only (it.last.ensures.value, way.in-Some.is, it.deref.ensures.value) in
+            way.block-is ∙ way.block.is ∙ sym (after-zeroed shelf.zeroed 0 way.in-Some.field-0.now there)
+      ] in
+    ap (λ b. waste (length shelf.owners - b) b shelf.owners shelf.full) from
+
+pub steps-impl-Shelf-choose_step-begin-requires-clause-here : goal.steps-impl-Shelf-choose_step-begin-requires-clause-here-goal
+steps-impl-Shelf-choose_step-begin-requires-clause-here it =
+    (waiting-held {shelf = it.args.self.old} it.requires.entries (sym it.waiting.ensures.value ∙ it.in-Some.is)).0
+
+pub steps-impl-Shelf-choose_step-work_on-step-then-is_empty-requires-clause-unnamed-1 : goal.steps-impl-Shelf-choose_step-work_on-step-then-is_empty-requires-clause-unnamed-1-goal
+steps-impl-Shelf-choose_step-work_on-step-then-is_empty-requires-clause-unnamed-1 it =
+    let shelf = it.args.self.old in
+    let (here, job, held) = waiting-held {shelf = it.args.self.old} it.requires.entries (sym it.waiting.ensures.value ∙ it.in-Some.is) in
+    let idle : shelf.doing ≡ none = grind only (it.is_some.ensures.value, it.if-is_some.is) in
+    let rests : shelf.stage ≡ Idle = grind only (it.if-not-matches.is, it.matches!match-stage.branch) in
+    let empty : shelf.zeroed ≡ [] = grind only (it.is_empty.ensures.value, it.if-is_empty.is) in
+    subst Sane (ap (λ p. begun_place p it.in-Some.field-0 shelf) (sym held) ∙ sym it.begin.ensures.value)
+      (sane-begun it.in-Some.field-0 here held rests idle empty it.requires)
+
+pub steps-impl-Shelf-finish-publish-requires-clause-unnamed-1 : goal.steps-impl-Shelf-finish-publish-requires-clause-unnamed-1-goal
+steps-impl-Shelf-finish-publish-requires-clause-unnamed-1 it =
+    subst Sane (sym it.settle.ensures.value) (sane-settled refl (sane-doing none tt it.requires))
+
+pub steps-impl-Shelf-finish-publish-requires-clause-here : goal.steps-impl-Shelf-finish-publish-requires-clause-here-goal
+steps-impl-Shelf-finish-publish-requires-clause-here it =
+    let is : it.args.self.old.stage ≡ Sealing it.in-Sealing.field-0 = ap (λ s. s.stage) (sym it.settle.ensures.value) ∙ it.in-Sealing.is in
+    working-inside it.in-Sealing.field-0 it.requires (rw is (grind only))
+
+pub steps-impl-Shelf-finish-in_bounds-value-2 : goal.steps-impl-Shelf-finish-in_bounds-value-2-goal
+steps-impl-Shelf-finish-in_bounds-value-2 it =
+    let here = working-inside it.in-Writing-stage.field-0 it.requires (rw it.in-Writing-stage.is (grind only)) in
+    omega only (here, ap length it.deref_mut-in-Writing.ensures.before, it.requires.entries)
+
+pub steps-impl-Shelf-fail-vacate-requires-clause-unnamed-1 : goal.steps-impl-Shelf-fail-vacate-requires-clause-unnamed-1-goal
+steps-impl-Shelf-fail-vacate-requires-clause-unnamed-1 it =
+    let is : (record it.args.self.old {
+          marks = it.match-step.self-marks; bits = it.match-step.self-bits; zeroed = it.match-step.self-zeroed; late = it.match-step.self-late;
+        }) ≡ undone it.args.step it.args.self.old = elim it.match-step.branch [
+        | inl way ↦ rw way.in-Sync.is (grind only (way.self-marks-is, way.self-bits-is, way.self-zeroed-is, way.self-late-is, way.turn.ensures.value,
+            way.if-matches.branch, way.matches!match-bits.branch, way.new-zeroed.ensures.value))
+        | inr (inl way) ↦ rw way.in-Usage.is (grind only (way.self-marks-is, way.self-bits-is, way.self-zeroed-is, way.self-late-is))
+        | inr (inr way) ↦ grind only (way.in_default.is, way.self-marks-is, way.self-bits-is, way.self-zeroed-is, way.self-late-is)
+      ] in
+    subst Sane (sym is) (sane-undone it.args.step it.requires.idle it.requires.unnamed-1)
+
+pub steps-impl-Shelf-fail-vacate-requires-clause-here : goal.steps-impl-Shelf-fail-vacate-requires-clause-here-goal
+steps-impl-Shelf-fail-vacate-requires-clause-here it =
+    working-inside it.after-match-stage-3.entry it.requires.unnamed-1 (grind only (it.after-match-stage-3.branch))
+
+pub steps-impl-Shelf-fail-vacate-2-requires-clause-unnamed-1 : goal.steps-impl-Shelf-fail-vacate-2-requires-clause-unnamed-1-goal
+steps-impl-Shelf-fail-vacate-2-requires-clause-unnamed-1 it =
+    let is : (record it.args.self.old {
+          marks = it.match-step.self-marks; bits = it.match-step.self-bits; zeroed = it.match-step.self-zeroed; late = it.match-step.self-late;
+        }) ≡ undone it.args.step it.args.self.old = elim it.match-step.branch [
+        | inl way ↦ rw way.in-Sync.is (grind only (way.self-marks-is, way.self-bits-is, way.self-zeroed-is, way.self-late-is, way.turn.ensures.value,
+            way.if-matches.branch, way.matches!match-bits.branch, way.new-zeroed.ensures.value))
+        | inr (inl way) ↦ rw way.in-Usage.is (grind only (way.self-marks-is, way.self-bits-is, way.self-zeroed-is, way.self-late-is))
+        | inr (inr way) ↦ grind only (way.in_default.is, way.self-marks-is, way.self-bits-is, way.self-zeroed-is, way.self-late-is)
+      ] in
+    subst Sane (sym is) (sane-undone it.args.step it.requires.idle it.requires.unnamed-1)
+
+pub steps-impl-Shelf-fail-vacate-2-requires-clause-here : goal.steps-impl-Shelf-fail-vacate-2-requires-clause-here-goal
+steps-impl-Shelf-fail-vacate-2-requires-clause-here it =
+    working-inside it.after-match-stage-2.entry it.requires.unnamed-1 (grind only (it.after-match-stage-2.branch))
+
+pub steps-impl-Shelf-settle-empty-requires : goal.steps-impl-Shelf-settle-empty-requires-goal
+steps-impl-Shelf-settle-empty-requires it =
+    subst (Below (length it.args.self.old.full)) (sym (it.deref.ensures.value ∙ it.replace-zeroed.ensures.value)) (below-zeroed it.requires)
+
+pub steps-impl-Shelf-publish-forget_all-requires : goal.steps-impl-Shelf-publish-forget_all-requires-goal
+steps-impl-Shelf-publish-forget_all-requires it =
+    let shelf = it.args.self.old in
+    let entry = it.args.entry in
+    let there : place_at entry shelf.places ≡ it.element-value.value =
+        read-is shelf.places entry Empty it.deref_mut.ensures.before it.element-value.is in
+    let empty : it.borrow-deref_mut.new ≡ set shelf.places entry Empty =
+        grind only (it.deref_mut.ensures, it.end-value, it.replace.ensures) in
+    let held : place_at entry shelf.places ≡ Held it.in-Held.field-0 = grind only (there, it.replace.ensures, it.in-Held.is) in
+    let places : it.borrow-deref_mut-in-Held.new ≡ set shelf.places entry
+          (Stored (record { what = it.in-Held.field-0.what; used = tick shelf.clock; last = it.in-Held.field-0.what.meta.created; })) =
+        grind only (it.deref_mut-in-Held.ensures, it.end-value-2, it.count.ensures.value, empty, set-set shelf.places entry Empty _) in
+    let is = sane-stored entry it.in-Held.field-0 it.requires.idle it.requires.sealing held it.requires.unnamed-1 in
+    subst Sane (grind only (places, it.count.ensures.value)) is
+
+pub steps-impl-Shelf-publish-returns : goal.steps-impl-Shelf-publish-returns-goal
+steps-impl-Shelf-publish-returns it =
+    let shelf = it.args.self.old in
+    let entry = it.args.entry in
+    let there : place_at entry shelf.places ≡ it.element-value.value =
+        read-is shelf.places entry Empty it.deref_mut.ensures.before it.element-value.is in
+    let empty : it.borrow-deref_mut.new ≡ set shelf.places entry Empty =
+        grind only (it.deref_mut.ensures, it.end-value, it.replace.ensures) in
+    elim it.match-replace.branch [
+      | inl way ↦
+          let none_there : place_at entry shelf.places ≡ Empty = grind only (there, it.replace.ensures, way.in-Empty.is) in
+          let same : set shelf.places entry Empty ≡ shelf.places =
+              ap (set shelf.places entry) (sym none_there) ∙ set-get_or shelf.places entry Empty in
+          rw none_there (grind only (way.end-self, empty, same))
+      | inr (inl way) ↦
+          let stored : place_at entry shelf.places ≡ Stored way.in-Stored.field-0 = grind only (there, it.replace.ensures, way.in-Stored.is) in
+          let same : set shelf.places entry (Stored way.in-Stored.field-0) ≡ shelf.places =
+              ap (set shelf.places entry) (sym stored) ∙ set-get_or shelf.places entry Empty in
+          rw stored (grind only (way.end-self, way.deref_mut-in-Stored.ensures, way.end-value-2, empty,
+            set-set shelf.places entry Empty (Stored way.in-Stored.field-0), same))
+      | inr (inr way) ↦
+          let held : place_at entry shelf.places ≡ Held way.in-Held.field-0 = grind only (there, it.replace.ensures, way.in-Held.is) in
+          let last : Place = Stored (record { what = way.in-Held.field-0.what; used = tick shelf.clock; last = way.in-Held.field-0.what.meta.created; }) in
+          rw held (grind only (way.forget_all.ensures.value, way.deref.ensures.value, way.deref_mut-in-Held.ensures, way.end-value-2,
+            way.count.ensures.value, empty, set-set shelf.places entry Empty last))
+    ]
+
+pub steps-impl-Shelf-next-returns-clause-sane : goal.steps-impl-Shelf-next-returns-clause-sane-goal
+steps-impl-Shelf-next-returns-clause-sane it = grind (sane-next it.requires)
+
+pub steps-impl-Shelf-next-returns-clause-safe : goal.steps-impl-Shelf-next-returns-clause-safe-goal
+steps-impl-Shelf-next-returns-clause-safe it disk safe = grind (safe-next {disk = disk} (it.requires, safe))
+
+pub steps-impl-Shelf-done-returns-clause-sane : goal.steps-impl-Shelf-done-returns-clause-sane-goal
+steps-impl-Shelf-done-returns-clause-sane it = grind (sane-done it.args.worked it.args.sum it.requires)
+
+pub steps-impl-Shelf-done-returns-clause-safe : goal.steps-impl-Shelf-done-returns-clause-safe-goal
+steps-impl-Shelf-done-returns-clause-safe it disk safe =
+    let is : it.args.self.new ≡ done it.args.worked it.args.sum it.args.self.old = grind in
+    grind (safe-done it.args.worked it.args.sum {disk = disk} (it.requires, safe))
+
+-- ## Loading
+
+pub load-load-loop-left-init : goal.load-load-loop-left-init-goal
+load-load-loop-left-init it =
+    let shelf : it.open-shelf.result ≡ opened it.args.blocks it.args.ttl it.args.bits it.args.found =
+        it.open-shelf.ensures.value ∙ ap (opened it.args.blocks it.args.ttl it.args.bits) it.deref.ensures.value in
+    (refl, omega only,
+      subst (Loads it.args.found) (sym shelf)
+        (loads-opened it.args.blocks it.args.ttl it.args.bits it.args.found it.requires (omega only it.ranges.blocks)),
+      it.requires)
+
+pub load-load-in_bounds-value : goal.load-load-in_bounds-value-goal
+load-load-in_bounds-value it =
+    let (what, valid) = newest-valid it.loop-left.found
+        (sym (it.newest.ensures.value ∙ ap (λ l. newest 0 l none 0) it.deref-2.ensures.value) ∙ it.in-Some.is) in
+    omega only (found-inside it.loop-left.found it.in-Some.field-0 valid, ap length it.deref_mut.ensures.before)
+
+pub load-load-put-requires-clause-here : goal.load-load-put-requires-clause-here-goal
+load-load-put-requires-clause-here it =
+    let (what, valid) = newest-valid it.loop-left.found
+        (sym (it.newest.ensures.value ∙ ap (λ l. newest 0 l none 0) it.deref-2.ensures.value) ∙ it.in-Some.is) in
+    (it.loop-left.invariant.2.waits it.in-Some.field-0 what valid).0
+
+pub load-load-loop-left-preserved : goal.load-load-loop-left-preserved-goal
+load-load-loop-left-preserved it =
+    let found = it.loop-left.found in
+    let shelf = it.loop-left.shelf in
+    let usage = it.args.usage.now in
+    let best : it.newest.result ≡ newest 0 found none 0 =
+        it.newest.ensures.value ∙ ap (λ l. newest 0 l none 0) it.deref-2.ensures.value in
+    let (rest, few, loads, size) = it.loop-left.invariant in
+    let (found', shelf') :
+        (it.after-match-newest.found ≡ without (newest 0 found none 0) found)
+          × (it.after-match-newest.shelf ≡ put_newest (newest 0 found none 0) found usage shelf) =
+        elim it.after-match-newest.branch [
+          | inl way ↦
+              let one = way.in-Some.field-0 in
+              let is : newest 0 found none 0 ≡ some one = sym best ∙ way.in-Some.is in
+              let there : found_at one found ≡ Valid way.in-Valid.field-0 =
+                  read-is found one Nothing way.deref_mut.ensures.before way.element-value.is
+                    ∙ grind only (way.replace.ensures, way.in-Valid.is) in
+              (rw is (way.found-is ∙ grind only (way.deref_mut.ensures, way.end-value, way.replace.ensures)),
+                rw is (rw there (way.shelf-is ∙ way.put.ensures.value
+                  ∙ ap (λ last. put one way.in-Valid.field-0 last shelf) way.last_in-last.ensures.value)))
+          | inr way ↦ elim way.not-in-Some.branch [
+              | inl none_left ↦
+                  let is : newest 0 found none 0 ≡ none = sym best ∙ none_left.in-None.is in
+                  (rw is (way.found-is ∙ none_left.found-is), rw is way.shelf-is)
+              | inr one ↦
+                  let (what, valid) = newest-valid found (sym best ∙ one.in-Some.is) in
+                  let there = read-is found one.in-Some.field-0 Nothing one.deref_mut.ensures.before one.element-value.is in
+                  absurd (grind only (valid, there, one.replace.ensures, one.in_default.is))
+            ]
+        ] in
+    (rw it.left.is (rw found' (rw shelf' (sym (placed-step it.loop-left.left found usage shelf it.loop-left-test.is) ∙ rest))),
+      omega only (it.left.is, few),
+      rw found' (rw shelf' (loads-round usage loads)),
+      ap length found' ∙ without-length (newest 0 found none 0) found ∙ size)
+
+pub load-load-returns-clause-sane : goal.load-load-returns-clause-sane-goal
+load-load-returns-clause-sane it =
+    let ends : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    let all : it.loop-left.shelf ≡ placed 512 it.args.found it.args.usage.now (opened it.args.blocks it.args.ttl it.args.bits it.args.found) =
+        sym (ap (λ n. placed n it.loop-left.found it.args.usage.now it.loop-left.shelf) ends) ∙ it.loop-left.invariant.0
+          ∙ ap (placed 512 it.args.found it.args.usage.now)
+              (it.open-shelf.ensures.value ∙ ap (opened it.args.blocks it.args.ttl it.args.bits) it.deref.ensures.value) in
+    let is : (record it.borrow-rank.new { late = false; clock = 512; })
+          ≡ loaded it.args.blocks it.args.ttl it.args.bits it.args.found it.args.usage.now =
+        ap (λ s. record s { late = false; clock = 512; }) (it.rank.ensures.value ∙ ap (ranked 512 0) all) in
+    subst Sane (sym is)
+      (sane-loaded it.args.blocks it.args.ttl it.args.bits it.args.found it.args.usage.now it.requires (omega only it.ranges.blocks))
+
+pub load-load-returns-clause-safe : goal.load-load-returns-clause-safe-goal
+load-load-returns-clause-safe it image seq right reads counted =
+    let ends : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    let all : it.loop-left.shelf ≡ placed 512 it.args.found it.args.usage.now (opened it.args.blocks it.args.ttl it.args.bits it.args.found) =
+        sym (ap (λ n. placed n it.loop-left.found it.args.usage.now it.loop-left.shelf) ends) ∙ it.loop-left.invariant.0
+          ∙ ap (placed 512 it.args.found it.args.usage.now)
+              (it.open-shelf.ensures.value ∙ ap (opened it.args.blocks it.args.ttl it.args.bits) it.deref.ensures.value) in
+    let is : (record it.borrow-rank.new { late = false; clock = 512; })
+          ≡ loaded it.args.blocks it.args.ttl it.args.bits it.args.found it.args.usage.now =
+        ap (λ s. record s { late = false; clock = 512; }) (it.rank.ensures.value ∙ ap (ranked 512 0) all) in
+    subst (λ s. Safe s (start (known seq image))) (sym is)
+      (safe-loaded it.args.blocks it.args.ttl seq it.args.bits it.args.found it.args.usage.now it.requires (omega only it.ranges.blocks) reads right
+        counted)
+
+pub load-load-returns-clause-finds : goal.load-load-returns-clause-finds-goal
+load-load-returns-clause-finds it image right reads =
+    let ends : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    let all : it.loop-left.shelf ≡ placed 512 it.args.found it.args.usage.now (opened it.args.blocks it.args.ttl it.args.bits it.args.found) =
+        sym (ap (λ n. placed n it.loop-left.found it.args.usage.now it.loop-left.shelf) ends) ∙ it.loop-left.invariant.0
+          ∙ ap (placed 512 it.args.found it.args.usage.now)
+              (it.open-shelf.ensures.value ∙ ap (opened it.args.blocks it.args.ttl it.args.bits) it.deref.ensures.value) in
+    let is : (record it.borrow-rank.new { late = false; clock = 512; })
+          ≡ loaded it.args.blocks it.args.ttl it.args.bits it.args.found it.args.usage.now =
+        ap (λ s. record s { late = false; clock = 512; }) (it.rank.ensures.value ∙ ap (ranked 512 0) all) in
+    subst (λ s. Finds it.args.found s.places) (sym is)
+      (finds-loaded it.args.blocks it.args.ttl it.args.bits it.args.found it.args.usage.now it.requires (omega only it.ranges.blocks) reads right)
+
+pub load-last_in-returns : goal.load-last_in-returns-goal
+load-last_in-returns it =
+    elim it.after-match-get.branch [
+      | inl way ↦
+          let (_, there) : (it.args.entry < length it.args.usage.now) × (get_elem? it.args.usage.now it.args.entry ≡ some way.in-Some.field-0.now) =
+              grind only (it.get.ensures.value, way.in-Some.is) in
+          rw there (grind only (way.value-is, way.if-uid-uid.is))
+      | inr way ↦ elim way.not-in-Some.branch [
+          | inl one ↦
+              let never : (it.args.entry < length it.args.usage.now) → ⊥ = grind only (it.get.ensures.value, one.in-None.is) in
+              rw (get_elem?-eq-none it.args.usage.now (omega only never)) way.value-is
+          | inr one ↦
+              let (_, there) : (it.args.entry < length it.args.usage.now) × (get_elem? it.args.usage.now it.args.entry ≡ some one.in-Some.field-0.now) =
+                  grind only (it.get.ensures.value, one.in-Some.is) in
+              rw there (grind only (way.value-is, one.if-uid-uid.is))
+        ]
+    ]
+
+pub load-impl-Shelf-put-give-requires-clause-unnamed-1 : goal.load-impl-Shelf-put-give-requires-clause-unnamed-1-goal
+load-impl-Shelf-put-give-requires-clause-unnamed-1 it =
+    subst (Below (length it.args.self.old.owners)) (sym it.deref.ensures.value)
+      (takes-below it.args.what {shelf = it.args.self.old} (sym it.takes-takes.ensures.value ∙ it.if-not-takes.is))
+
+pub load-impl-Shelf-put-fill-requires : goal.load-impl-Shelf-put-fill-requires-goal
+load-impl-Shelf-put-fill-requires it =
+    below-same (length it.args.self.old.owners) (length it.args.self.old.full) it.deref-2.result.now it.requires.unnamed-1.bitmap
+      (subst (Below (length it.args.self.old.owners)) (sym it.deref-2.ensures.value)
+        (takes-below it.args.what {shelf = it.args.self.old} (sym it.takes-takes.ensures.value ∙ it.if-not-takes.is)))
+
+pub load-impl-Shelf-rank-loop-entry-preserved : goal.load-impl-Shelf-rank-loop-entry-preserved-goal
+load-impl-Shelf-rank-loop-entry-preserved it =
+    let entry = it.loop-entry.entry in
+    let shelf = it.loop-entry.self in
+    let (rest, _, sane) = it.loop-entry.invariant in
+    let more : entry < 512 = it.loop-entry-test.is in
+    let there : place_at entry shelf.places ≡ it.element-value.value =
+        read-is shelf.places entry Empty it.deref.ensures.value it.element-value.is in
+    let is : it.after-match-deref.self ≡ ranked_at entry it.element-value.value shelf = elim it.after-match-deref.branch [
+        | inl way ↦ rw way.in-Stored.is (way.self-is ∙ way.time.ensures.value
+            ∙ ap (λ used. timed entry used way.in-Stored.field-0.last shelf) way.earlier-used.ensures.value)
+        | inr way ↦ grind only (way.self-is, way.in_default.is)
+      ] in
+    let after : it.after-match-deref.self ≡ ranked_at entry (place_at entry shelf.places) shelf =
+        is ∙ ap (λ p. ranked_at entry p shelf) (sym there) in
+    (rw it.entry.is (rw after (sym (ranked-step entry shelf more) ∙ rest)), omega only (it.entry.is, more),
+      subst Sane (sym after) (sane-ranked-at entry more sane))

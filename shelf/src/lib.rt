@@ -1,0 +1,271 @@
+//! The directory of the file with parked conversations, and the steps that change the file.
+//!
+//! A port of `Store` in `include/ds41_nvme_kv_store.hpp`, and of `Writer` in `include/ds41_nvme_kv_tier.hpp` without its
+//! thread. `next` says what has to be done with the file, one step at a time, and `done` hears whether it worked. The
+//! engine may make any calls in between. Whoever carries the steps out moves the bytes, and decides nothing.
+//!
+//! A crash may come at any time, also within a step. Then a part of what was written since the last sync is on the disk,
+//!
+//! - Each entry that is valid describes blocks that have all the data of its record.
+//! - Each block that isn't zero has its bit set. So nothing of a conversation is forgotten on the disk.
+//! - Each record that is stored is still there, unless it was given up.
+//! - No block and no entry belongs to two records.
+//!
+//! `load` makes a shelf of what a crash left, and the same holds of that.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from Rattle.shelf.specs.Calls use stored, what_of };
+ghost { from Rattle.shelf.specs.Sane use Sane };
+ghost { from native.List use get_elem? };
+ghost { from std.Option use map };
+
+mod calls;
+mod jobs;
+mod load;
+mod steps;
+
+pub use load::{is_whole, load};
+
+use std::mem;
+use std::vec::Vec;
+
+/// `kMaxRecords`, the entries of the directory.
+pub const ENTRIES: u32 = 512;
+/// `kMaxBlocks`, the most blocks of a record.
+pub const MOST: u32 = 1024;
+/// `kBlockBytes`.
+pub const BLOCK: u64 = 1_048_576;
+
+/// `BlockCrc`: a CRC32C of each quarter of a block.
+#[derive(Clone, Copy)]
+pub struct Sum {
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+}
+
+/// `SnapMeta`: the numbers of a checkpoint. What doesn't fit is −1, which is 2³² − 1 here.
+#[derive(Clone, Copy)]
+pub struct Snap {
+    pub layers: u32,
+    pub taps: u32,
+    pub held: [u32; 4],
+    pub carry: [u32; 3],
+    pub drafter_layers: u32,
+    pub drafter_last: u32,
+    pub drafter_valid: u32,
+}
+
+/// `RecordMeta`, without what follows from the rest.
+#[derive(Clone, Copy)]
+pub struct Meta {
+    /// Rank 0 chooses it, and it is the same on every rank.
+    pub uid: u64,
+    /// A hash of all tokens.
+    pub tokens: u64,
+    pub space: u64,
+    /// Counts the records of this file. No two have the same.
+    pub seq: u64,
+    /// In seconds since 1970, as all times here.
+    pub created: u64,
+    /// The bytes of its data.
+    pub bytes: u64,
+    /// A hash of the tokens before the checkpoint.
+    pub start: u64,
+    pub len: u32,
+    /// Where the checkpoint is, or 0.
+    pub checkpoint: u32,
+    pub strict_end: u32,
+    pub strict_chunk: u32,
+    pub strict_frozen: u32,
+    pub relaxed_end: u32,
+    pub snap: Snap,
+}
+
+/// A parked conversation, as its entry describes it.
+#[derive(Drop)]
+pub struct Record {
+    pub meta: Meta,
+    pub blocks: Vec<u32>,
+    /// Of each block. A job has only those of the blocks that are written.
+    pub sums: Vec<Sum>,
+}
+
+/// A record that is on the disk.
+#[derive(Drop)]
+pub struct Kept {
+    pub what: Record,
+    /// The higher, the later it was used.
+    pub used: u64,
+    /// When it was used last.
+    pub last: u64,
+}
+
+/// A record that has to be written.
+#[derive(Drop)]
+pub struct Job {
+    pub what: Record,
+    /// The slot whose memory has the data.
+    pub slot: u32,
+    /// The records that aren't needed any more once this one is there.
+    pub replaces: Vec<u64>,
+}
+
+/// Who an entry of the directory belongs to.
+#[derive(Drop)]
+pub enum Place {
+    Empty,
+    Stored(Kept),
+    Held(Job),
+}
+
+/// What an entry of the disk may still have of an earlier record.
+#[derive(Clone, Copy)]
+pub enum Mark {
+    /// Nothing.
+    Clean,
+    /// It has to be cleared.
+    Stale,
+    /// It was cleared, and no sync came after that.
+    Cleared,
+}
+
+/// How far the bitmap on the disk is.
+#[derive(Clone, Copy)]
+pub enum Progress {
+    /// It has to be written.
+    Behind,
+    /// It was written, and no sync came after that.
+    Written,
+    /// It is the same.
+    Same,
+}
+
+/// A block is number `index` of the record at `entry`.
+#[derive(Clone, Copy)]
+pub struct Owner {
+    pub entry: u32,
+    pub index: u32,
+}
+
+/// What the job that is being written has to do next.
+#[derive(Clone, Copy)]
+pub enum Stage {
+    /// There is none.
+    Idle,
+    /// Nothing may be left of earlier records, and its blocks' bits have to be there.
+    Clearing(u32),
+    /// Its data, and then a sync.
+    Writing(u32),
+    /// Its entry.
+    Describing(u32),
+    /// The sync after its entry.
+    Sealing(u32),
+}
+
+/// One thing to do with the file.
+#[derive(Clone, Copy)]
+pub enum Step {
+    /// Zeros over the first 4096 bytes of an entry.
+    Clear { entry: u32 },
+    /// The bitmap.
+    Bits,
+    /// `fdatasync`.
+    Sync,
+    /// Block `index` of a job's data, which is in the memory of `slot`, and zeros after its end.
+    Data { seq: u64, slot: u32, index: u32, block: u32 },
+    /// The entry of a job.
+    Entry { entry: u32 },
+    /// Zeros over a block.
+    Zero { block: u32 },
+    /// The usage table.
+    Usage,
+}
+
+/// A record that rank 0 still has, and when it was used last.
+#[derive(Clone, Copy)]
+pub struct Live {
+    pub uid: u64,
+    pub last: u64,
+}
+
+/// What was read of an entry of the directory when the engine started.
+#[derive(Drop)]
+pub enum Found {
+    /// It doesn't begin as an entry does.
+    Nothing,
+    /// It begins as one, but it isn't valid, or it couldn't be read.
+    Broken,
+    Valid(Record),
+}
+
+#[derive(Drop)]
+pub struct Shelf {
+    places: Vec<Place>,
+    marks: Vec<Mark>,
+    owners: Vec<Option<Owner>>,
+    /// The blocks that may hold data. This is the bitmap.
+    full: Vec<bool>,
+    bits: Progress,
+    /// The blocks that got zeros since the last sync.
+    zeroed: Vec<u32>,
+    stage: Stage,
+    /// The step that is being carried out.
+    doing: Option<Step>,
+    /// Whether the usage table has to be written.
+    late: bool,
+    /// Whether to look for something to clean up.
+    tidy: bool,
+    /// Where the search for free blocks begins.
+    next: u32,
+    seq: u64,
+    clock: u64,
+    /// How long a record stays after its last use, or 0 for ever.
+    ttl: u64,
+}
+
+impl Shelf {
+    /// The entry that has the stored record `uid`.
+    #[total]
+    pub fn find(&self, uid: u64) -> Option<u32>
+        requires { Sane self.now }
+        ensures { result ≡ stored uid 0 self.now.places }
+    {
+        let mut entry: u32 = 0;
+        for place in &self.places {
+            if let Place::Stored(kept) = place && kept.what.meta.uid == uid {
+                return Some(entry);
+            }
+            entry += 1;
+        }
+        None
+    }
+
+    /// What an entry has now, or is going to have.
+    #[total]
+    pub fn place(&self, entry: u32) -> Option<&Place>
+        ensures { map (λ place. place.now) result ≡ get_elem? self.now.places entry }
+    {
+        if (entry as usize) < self.places.len() { Some(&self.places[entry as usize]) } else { None }
+    }
+
+    /// What each entry has, for the usage table.
+    #[total]
+    pub fn places(&self) -> &[Place]
+        ensures { result.now ≡ self.now.places }
+    {
+        &self.places
+    }
+
+    /// Which blocks may hold data, for the bitmap.
+    #[total]
+    pub fn full(&self) -> &[bool]
+        ensures { result.now ≡ self.now.full }
+    {
+        &self.full
+    }
+}
