@@ -173,6 +173,10 @@ REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # wi
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
   and with which arguments. No kernel runs there.
 
+`four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
+did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Three
+things haven't run yet: `start` with the weights since its first failure was corrected, `real.sh`, and the mutants.
+
 ## The pipes
 
 Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints
