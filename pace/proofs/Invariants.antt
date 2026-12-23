@@ -1,0 +1,87 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.pace.crate.given as given
+use Rattle.pace.specs as specs
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Bool use true
+from RattleGenerated.Prelude use Some
+from std.List use []
+from std.Path use ◌≡◌
+
+abbrev pub rule-impl-Rule-covers {𝓁} : given.rule-impl-Rule-covers-given {𝓁, _}
+rule-impl-Rule-covers = record {
+  loop-count = λ now.
+      (now.all ≡ specs.covers now.self.now now.count) × (now.count ≤ now.held) × (now.all ≤ now.count * 1000000);
+  loop-count-measure = λ now. now.held - now.count;
+}
+
+abbrev pub place {𝓁} : given.place-given {𝓁, _}
+place = record {
+  loop-stream = λ now.
+      (specs.place_of now.id now.streams.now ≡ specs.later now.at (specs.place_of now.id now.stream-iterator))
+      × (now.at + length now.stream-iterator ≡ length now.streams.now);
+}
+
+abbrev pub waits {𝓁} : given.waits-given {𝓁, _}
+waits = record {
+  loop-stream = λ now. specs.is_awaiting now.streams.now ≡ specs.is_awaiting now.stream-iterator;
+}
+
+abbrev pub settle {𝓁} : given.settle-given {𝓁, _}
+settle = record {
+  loop-stream = λ now.
+      let all = specs.settled now.rule.now now.waits now.now now.args.streams in
+      let more = specs.settled now.rule.now now.waits now.now now.stream-iterator in
+      (now.args.out.old ++ all.0 ≡ now.out.old ++ more.0) × (all.1 ≡ now.left ++ more.1);
+}
+
+abbrev pub stream-impl-Stream-give {𝓁} : given.stream-impl-Stream-give-given {𝓁, _}
+stream-impl-Stream-give = record {
+  loop-rest = λ now.
+      (now.args.out.old ++ specs.sent now.args.self.old.id now.held
+        ≡ now.out.old ++ specs.sent now.args.self.old.id now.rest.now)
+      × (now.paced ≡ true → (now.rest.now ≡ now.held) × (now.out.old ≡ now.args.out.old))
+      × (now.self.old ≡ record now.args.self.old { held = []; last_out = Some now.now });
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub impl-Pace-step {𝓁} : given.impl-Pace-step-given {𝓁, _}
+impl-Pace-step = record {
+  loop-one = λ now.
+      let old = now.args.self.old.streams in
+      (specs.after_all now.now now.news.now old ≡ specs.after_all now.now now.one-iterator now.streams)
+      × (specs.are_distinct now.streams ≡ true);
+}
+
+abbrev pub impl-Pace-next {𝓁} : given.impl-Pace-next-given {𝓁, _}
+impl-Pace-next = record {
+  loop-stream = λ now.
+      specs.first_due now.self.now.rule now.waits now.self.now.streams
+        ≡ specs.sooner now.first (specs.first_due now.self.now.rule now.waits now.stream-iterator);
+}
+
+abbrev pub impl-Pace-slack {𝓁} : given.impl-Pace-slack-given {𝓁, _}
+impl-Pace-slack = record {
+  loop-stream = λ now.
+      (specs.first_dry now.self.now.rule now.self.now.streams
+        ≡ specs.sooner now.first (specs.first_dry now.self.now.rule now.stream-iterator))
+      × (specs.all_rest true now.stream-iterator ≡ true);
+}
+
+abbrev pub settings-trimmed {𝓁} : given.settings-trimmed-given {𝓁, _}
+settings-trimmed = record {
+  loop-text = λ now. specs.without_start now.text.now ≡ specs.without_start now.args.text.now;
+  loop-text-measure = λ now. length now.text;
+  loop-text-2 = λ now. specs.without_end now.text.now ≡ specs.trimmed now.args.text.now;
+  loop-text-2-measure = λ now. length now.text;
+}
+
+abbrev pub settings-value {𝓁} : given.settings-value-given {𝓁, _}
+settings-value = record {
+  loop-code = λ now.
+      (specs.at_most_many (specs.value now.base now.size now.code-iterator)
+        ≡ specs.at_most_many (specs.value now.base 0 now.digits.now))
+      × (now.size ≤ 4294967296);
+}

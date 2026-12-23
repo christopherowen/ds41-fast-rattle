@@ -1,0 +1,15 @@
+//! The prompt for a conversation.
+//!
+//! Ports of `front/src/encoding1214.rs`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+mod blocks;
+mod content;
+pub mod message;
+pub mod order;
+mod parts;
+pub mod prompt;
+mod tools;
+mod turns;

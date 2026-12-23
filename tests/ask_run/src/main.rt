@@ -1,0 +1,139 @@
+//! Reads what requests ask for, for a comparison with the original.
+//!
+//! The input is a list of orders. 0 is for a body. Its answer is a 0 if it isn't JSON, and otherwise a 1 and what each
+//! reader finds: a 0 and its values, or a 1 and the whole answer that refuses the request. 1 is for a block with a
+//! picture, with a 0 and its bytes, or a 1 and what is wrong. 2 is for a text, which comes back without its bill.
+
+#![targets("x86_64-linux")]
+
+use ask::fault::{open_said, other_said};
+use ask::image::picture_of;
+use ask::params::{completion_params, open_params, options_of, other_options, other_params};
+use ask::stops::{open_stops, other_stops};
+use ask::text::unbilled;
+use ask::{Fault, Params};
+use frames::{put_frame, put_number, write_output, Input};
+use http::answer::push_answer;
+use http::{Kind, Status};
+use json::read::parse_json;
+use json::write::to_json;
+use json::Json;
+use std::vec::Vec;
+
+fn put_refusal(output: &mut Vec<u8>, body: &Json) {
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::BadRequest, Kind::JsonText, &to_json(body, false));
+    put_number(output, 1);
+    put_frame(output, &out);
+}
+
+fn put_long(output: &mut Vec<u8>, n: u64) {
+    put_number(output, (n % 4_294_967_296) as usize);
+    put_number(output, (n / 4_294_967_296) as usize);
+}
+
+fn put_params(output: &mut Vec<u8>, found: Result<Params, Fault>, open: bool) {
+    match found {
+        Ok(it) => {
+            put_number(output, 0);
+            match it.seed {
+                Some(seed) => {
+                    put_number(output, 1);
+                    put_long(output, seed);
+                }
+                None => {
+                    put_number(output, 0);
+                    put_long(output, 0);
+                }
+            }
+            put_number(output, it.temperature as usize);
+            put_number(output, it.top_p as usize);
+            put_number(output, it.top_k as usize);
+            put_number(output, it.max_tokens as usize);
+            put_number(output, it.effort as usize);
+        }
+        Err(fault) => put_refusal(output, &if open { open_said(fault) } else { other_said(fault) }),
+    }
+}
+
+fn put_stops(output: &mut Vec<u8>, found: Result<Vec<Vec<u8>>, Fault>, open: bool) {
+    match found {
+        Ok(stops) => {
+            put_number(output, 0);
+            put_number(output, stops.len());
+            for stop in &stops {
+                put_frame(output, stop);
+            }
+        }
+        Err(fault) => put_refusal(output, &if open { open_said(fault) } else { other_said(fault) }),
+    }
+}
+
+fn put_options(output: &mut Vec<u8>, root: &Json) {
+    match options_of(root) {
+        Ok(options) => {
+            put_number(output, 0);
+            put_number(output, if options.ignore_eos { 1 } else { 0 });
+            match options.salt {
+                Some(salt) => put_frame(output, &salt),
+                None => put_frame(output, b""),
+            }
+        }
+        Err(fault) => put_refusal(output, &open_said(fault)),
+    }
+    match other_options(root) {
+        None => put_number(output, 0),
+        Some(fault) => put_refusal(output, &other_said(fault)),
+    }
+}
+
+fn put_picture(output: &mut Vec<u8>, is_url: bool, text: &[u8]) {
+    let Ok(item) = parse_json(text) else {
+        put_number(output, 2);
+        return;
+    };
+    match picture_of(is_url, &item) {
+        Ok(bytes) => {
+            put_number(output, 0);
+            put_frame(output, &bytes);
+        }
+        Err(wrong) => {
+            put_number(output, 1);
+            put_frame(output, &wrong);
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut input) = Input::read() else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        match input.number() {
+            0 => {}
+            1 => {
+                let is_url = input.number() == 1;
+                put_picture(&mut output, is_url, &input.frame());
+                continue;
+            }
+            _ => {
+                put_frame(&mut output, &unbilled(&input.frame()));
+                continue;
+            }
+        }
+        let Ok(root) = parse_json(&input.frame()) else {
+            put_number(&mut output, 0);
+            continue;
+        };
+        put_number(&mut output, 1);
+        put_params(&mut output, open_params(&root), true);
+        put_params(&mut output, completion_params(&root), true);
+        put_params(&mut output, other_params(&root), false);
+        put_options(&mut output, &root);
+        put_stops(&mut output, open_stops(&root), true);
+        put_stops(&mut output, other_stops(&root), false);
+    }
+    write_output(&output)
+}

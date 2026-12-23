@@ -1,0 +1,79 @@
+-- `plan_image_grid_1214`, step by step. Each step in doubles is a relation that only one double fulfills.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.images.specs.Double use IsNearest, IsRoot
+from Rattle.images.types use double-Double as Double, grid-Grid as Grid, grid-NoPlan as NoPlan, Empty,
+    TooLarge, TooManyTokens
+from RattleGenerated.Prelude use Err, Ok, Result, leb, ◌⊎◌
+from native.Bool use ltb
+from std.Bool use cond
+from std.Path use ◌≡◌
+
+-- At least 1.
+abbrev pub up : ℕ → ℕ
+up zero = 1
+up (suc n) = suc n
+
+-- Three patches make a token, in each direction. Each row of tokens has one more, and the image has two.
+abbrev pub third : ℕ → ℕ
+third patches = (patches + 2) / 3
+
+abbrev pub tokens : (rows columns : ℕ) → ℕ
+tokens rows columns = third rows * (third columns + 1) + 2
+
+-- An image of less than 544 * 544 pixels is enlarged to that by the square root of what is missing.
+abbrev pub IsEnlarged : (width height width' height' : ℕ) → Type 0
+IsEnlarged width height width' height' = cond (ltb (width * height) 295936)
+    ((missing : Double) × (factor : Double) × (one : Double) × (other : Double)
+      × IsNearest 295936 (width * height) missing × IsRoot missing.whole missing.parts factor
+      × IsNearest (width * factor.whole) factor.parts one × IsNearest (height * factor.whole) factor.parts other
+      × (width' ≡ up (one.whole / one.parts)) × (height' ≡ up (other.whole / other.parts)))
+    ((width' ≡ width) × (height' ≡ height))
+
+-- The patches along a side of `pixels`, after it was made smaller by `factor`.
+abbrev pub IsSide : (pixels : ℕ) (factor : Double) (patches : ℕ) → Type 0
+IsSide pixels factor patches = (size : Double) × (count : Double) × IsNearest (pixels * factor.whole) factor.parts size
+    × IsNearest size.whole (14 * size.parts) count × (patches ≡ up (count.whole / count.parts))
+
+-- The factor is the smaller one of those that make both sides fit.
+abbrev pub IsScaled : (width height across down rows columns : ℕ) → Type 0
+IsScaled width height across down rows columns = (one : Double) × (other : Double)
+    × IsNearest (across * 42) width one × IsNearest (down * 42) height other
+    × IsSide height (cond (leb (one.whole * other.parts) (other.whole * one.parts)) one other) rows
+    × IsSide width (cond (leb (one.whole * other.parts) (other.whole * one.parts)) one other) columns
+
+-- `edge` less 1/2 is how many tokens a row may have, and that times `ratio` is how many rows there may be. No bits are lost by
+-- the 1/2. If one of them is less than 1, the image becomes one token wide or high.
+abbrev pub IsShrunkBy : (width height : ℕ) (ratio edge : Double) (rows columns : ℕ) → Type 0
+IsShrunkBy width height ratio edge rows columns = cond (ltb (2 * edge.whole - edge.parts) (2 * edge.parts))
+    ((rows ≡ 1533) × (columns ≡ 3))
+    ((down : Double) × IsNearest ((2 * edge.whole - edge.parts) * ratio.whole) (2 * edge.parts * ratio.parts) down
+      × cond (ltb down.whole down.parts)
+          ((rows ≡ 3) × (columns ≡ 3063))
+          (IsScaled width height ((2 * edge.whole - edge.parts) / (2 * edge.parts)) (down.whole / down.parts) rows columns))
+
+-- An image with more than 1024 tokens is made smaller. `edge` is the root of 1022 * width / height + 1/4.
+abbrev pub IsShrunk : (width height rows columns : ℕ) → Type 0
+IsShrunk width height rows columns =
+    (ratio : Double) × (inverse : Double) × (sum : Double) × (edge : Double)
+    × IsNearest height width ratio × IsNearest (1022 * ratio.parts) ratio.whole inverse
+    × IsNearest (4 * inverse.whole + inverse.parts) (4 * inverse.parts) sum × IsRoot sum.whole sum.parts edge
+    × IsShrunkBy width height ratio edge rows columns
+
+-- The patches of an image, before it is known that they aren't too many.
+abbrev pub HasPatches : (width height rows columns : ℕ) → Type 0
+HasPatches width height rows columns = (width' : ℕ) × (height' : ℕ) × IsEnlarged width height width' height'
+    × cond (ltb 1024 (tokens ((height' + 13) / 14) ((width' + 13) / 14)))
+        (IsShrunk width' height' rows columns)
+        ((rows ≡ (height' + 13) / 14) × (columns ≡ (width' + 13) / 14))
+
+abbrev pub IsPlan : (width height : ℕ) → Result Grid NoPlan → Type 0
+IsPlan width height (Ok grid) = HasPatches width height grid.rows grid.columns
+    × (grid.height ≡ third grid.rows) × (grid.width ≡ third grid.columns) × (grid.tokens ≡ tokens grid.rows grid.columns)
+    × (0 < grid.rows) × (grid.rows ≤ 1533) × (0 < grid.columns) × (grid.columns ≤ 3063)
+    × (grid.rows * grid.columns ≤ 9189) × (grid.tokens ≤ 1024)
+    × (0 < width) × (width ≤ 16384) × (0 < height) × (height ≤ 16384)
+IsPlan width height (Err Empty) = (width ≡ 0) ⊎ (height ≡ 0)
+IsPlan width height (Err TooLarge) = (0 < width) × (0 < height) × ((16384 < width) ⊎ (16384 < height))
+IsPlan width height (Err TooManyTokens) = (0 < width) × (width ≤ 16384) × (0 < height) × (height ≤ 16384)
+    × ((rows : ℕ) × (columns : ℕ) × HasPatches width height rows columns × (1024 < tokens rows columns))

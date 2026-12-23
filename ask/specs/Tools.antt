@@ -1,0 +1,366 @@
+-- The tools of a request, and the calls of tools in its history.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from Rattle.ask.specs.Blocks use list_of, or_empty, text_of
+from Rattle.ask.specs.Images use Said
+from Rattle.ask.specs.Params use field_of, given, text_in, unless_null
+from Rattle.ask.specs.Python use python_text, pythonic, pythonic_entries
+from Rattle.ask.types use Block, Call, Choice, MayCall, MustCall, MustCallThis, NoTools, Param, Tools
+from Rattle.http.specs use is_same
+from Rattle.json.specs use ascii, document, escapes, once, value_of, written
+from Rattle.json.types use Arr, Entry, Entry-list-back, Entry-list-view, Json, Json-list-view, Null, Obj, Str, make
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb
+from native.List use drop, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+
+-- ---- Names
+
+-- Where the first "::" is.
+abbrev pub colons : List ℕ → Option ℕ
+colons [] = None
+colons (_ ∷ []) = None
+colons (c ∷ d ∷ rest) =
+    cond (eqb c 58 && eqb d 58) (Some 0) (elim (colons (d ∷ rest)) [ None ↦ None | Some at ↦ Some (suc at) ])
+
+abbrev pub has_colons : List ℕ → Bool
+has_colons text = elim (colons text) [ None ↦ false | Some _ ↦ true ]
+
+abbrev pub joined_name : (space bare : List ℕ) → List ℕ
+joined_name space bare = space ++ (58 ∷ 58 ∷ bare)
+
+abbrev pub about_name : (before name : List ℕ) → List ℕ
+about_name before name = before ++ (name ++ [ 39 ])
+
+abbrev pub bare_name : (name : List ℕ) → Said (List ℕ)
+bare_name name = Ok name
+
+abbrev pub spaced_name : (name space bare : List ℕ) → Said (List ℕ)
+spaced_name name space bare =
+    cond (has_colons bare || has_colons space) (Err (about_name (ascii "invalid tool name '") name))
+      (Ok (joined_name space bare))
+
+-- `space` is what is said besides the name. A name with "::" has its own, and both have to be the same.
+abbrev pub qualified : (name : List ℕ) (space : Option (List ℕ)) → Said (List ℕ)
+qualified name space =
+    elim (colons name) [
+      | None ↦ elim space [ None ↦ Ok name | Some space ↦ spaced_name name space name ]
+      | Some at ↦ elim space [
+          | None ↦ spaced_name name (take at name) (drop (suc (suc at)) name)
+          | Some space ↦ cond (is_same (take at name) space)
+            (spaced_name name (take at name) (drop (suc (suc at)) name))
+              (Err (about_name (ascii "conflicting tool namespaces in '") name))
+        ]
+    ]
+
+abbrev pub or_other : (first second : Option (List ℕ)) → Option (List ℕ)
+or_other (Some text) _ = Some text
+or_other None second = second
+
+-- A name space is a text, or an object with a name.
+abbrev pub space_of : Option Json → Said (Option (List ℕ))
+space_of None = Ok None
+space_of (Some value) =
+    elim (or_other (text_in (Some value)) (text_of "name" value))
+      [ None ↦ Err (ascii "invalid tool namespace") | Some space ↦ Ok (Some space) ]
+
+abbrev pub name_with : (name : List ℕ) → Said (Option (List ℕ)) → Said (List ℕ)
+name_with _ (Err wrong) = Err wrong
+name_with name (Ok space) = qualified name space
+
+abbrev pub qualified_name : (name : List ℕ) → Option Json → Said (List ℕ)
+qualified_name name space = name_with name (space_of (unless_null space))
+
+-- ---- Calls
+
+abbrev pub param_of_value : (name : List ℕ) → Json → Param
+param_of_value name (Str text) = record { name = name; is_string = true; value = text; }
+param_of_value name value = record { name = name; is_string = false; value = python_text value; }
+
+abbrev pub entry_param : Entry → Param
+entry_param (make name value) = param_of_value name value
+
+abbrev pub entry_params : List Entry → List Param
+entry_params [] = []
+entry_params (entry ∷ rest) = entry_param entry ∷ entry_params rest
+
+-- What a text says as JSON, if it is JSON.
+abbrev pub opened : Json → Option Json
+opened (Str text) = elim (document text) [ Ok value ↦ Some value | Err _ ↦ None ]
+opened _ = None
+
+abbrev pub params_or : (raw value : Json) → List Param
+params_or raw (Obj entries) = entry_params (Entry-list-view entries)
+params_or raw _ = [ param_of_value (ascii "arguments") raw ]
+
+-- Arguments are an object, or its text, or the text of that. Anything else is one parameter.
+abbrev pub params_of : Option Json → List Param
+params_of None = []
+params_of (Some raw) =
+    elim (opened raw) [ None ↦ params_or raw raw
+      | Some one ↦ elim (opened one) [ None ↦ params_or raw one | Some two ↦ params_or raw two ] ]
+
+abbrev pub or_json : (first second : Option Json) → Option Json
+or_json (Some value) _ = Some value
+or_json None second = second
+
+abbrev pub if_text : Option (List ℕ) → Option (List ℕ)
+if_text (Some (c ∷ text)) = Some (c ∷ text)
+if_text _ = None
+
+abbrev pub or_value : Option Json → Json → Json
+or_value (Some value) _ = value
+or_value None value = value
+
+-- The calls so far, and what they are called by.
+abbrev pub Calls : Type 0
+Calls = List Call × List (List ℕ)
+
+abbrev pub call_from : (call func : Json) → Said (List ℕ) → Calls → Said Calls
+call_from _ _ (Err wrong) _ = Err wrong
+call_from call func (Ok name) (calls, ids) =
+    Ok (calls ++ [ record { name = name; params = params_of
+      (or_json (field_of "arguments" func) (field_of "input" func)); } ],
+      ids ++ [ or_empty (or_other (if_text (text_of "id" call)) (text_of "id" func)) ])
+
+abbrev pub with_call : (call func : Json) → Calls → Said Calls
+with_call call func calls =
+    elim (text_of "name" func) [
+      | None ↦ Ok calls
+      | Some name ↦ call_from call func (qualified_name name
+        (or_json (given "namespace" call) (field_of "namespace" func))) calls
+    ]
+
+abbrev pub with_calls : List Json → Said Calls → Said Calls
+with_calls _ (Err wrong) = Err wrong
+with_calls [] (Ok calls) = Ok calls
+with_calls (call ∷ rest) (Ok calls) = with_calls rest (with_call call (or_value (field_of "function" call) call) calls)
+
+abbrev pub is_use : Json → Bool
+is_use item = elim (text_of "type" item) [ None ↦ false | Some kind ↦ is_same kind (ascii "tool_use") ]
+
+abbrev pub with_uses : List Json → Said Calls → Said Calls
+with_uses _ (Err wrong) = Err wrong
+with_uses [] (Ok calls) = Ok calls
+with_uses (item ∷ rest) (Ok calls) =
+    with_uses rest (cond (is_use item) (with_call item (or_value (field_of "function" item) item) calls) (Ok calls))
+
+abbrev pub calls_of : (message : Json) → Said Calls
+calls_of message =
+    with_uses (list_of (field_of "content" message))
+      (with_calls (list_of (field_of "tool_calls" message)) (Ok ([], [])))
+
+-- ---- Definitions
+
+abbrev pub entry_in : (name : List ℕ) → List Entry → Option Json
+entry_in name entries = elim (value_of name entries) [ none ↦ None | some value ↦ Some value ]
+
+abbrev pub entry_at : (name : String) → List Entry → Option Json
+entry_at name entries = entry_in (ascii name) entries
+
+-- The entries without those of a name, or with a new value for it.
+abbrev pub without : (name : List ℕ) → List Entry → List Entry
+without _ [] = []
+without name (make key value ∷ rest) = cond (is_same key name) (without name rest) (make key value ∷ without name rest)
+
+abbrev pub picked_out : (name : List ℕ) (own : Option Json) → List Entry → Option Json × List Entry
+picked_out name own entries = (or_json own (entry_in name entries), without name entries)
+
+abbrev pub renewed : (name : List ℕ) (new : Json) → List Entry → List Entry
+renewed _ _ [] = []
+renewed name new (make key value ∷ rest) = make key (cond (is_same key name) new value) ∷ renewed name new rest
+
+abbrev pub has : (name : List ℕ) → List Entry → Bool
+has _ [] = false
+has name (make key _ ∷ rest) = is_same key name || has name rest
+
+abbrev pub entry : (name : String) → Json → Entry
+entry name value = make (ascii name) (pythonic value)
+
+abbrev pub optional_entry : (name : String) → Option Json → List Entry
+optional_entry _ None = []
+optional_entry name (Some value) = [ entry name value ]
+
+-- A tool of the other interface is written as a function with the same name, description and parameters.
+abbrev pub plain_fields : (tool : Json) → Said (List Entry)
+plain_fields tool =
+    elim (field_of "name" tool) [
+      | None ↦ Err (ascii "missing tool name")
+      | Some name ↦ elim (field_of "input_schema" tool) [
+          | None ↦ Err (ascii "missing input_schema")
+          | Some schema ↦ Ok ([ entry "name" name ]
+            ++ (optional_entry "description" (field_of "description" tool) ++ [ entry "parameters" schema ]))
+        ]
+    ]
+
+abbrev pub fields_of : (tool : Json) → Said (List Entry)
+fields_of tool =
+    elim (field_of "function" tool) [
+      | None ↦ plain_fields tool
+      | Some (Obj entries) ↦ Ok (Entry-list-view (pythonic_entries entries))
+      | Some _ ↦ Err (ascii "tool function must be an object")
+    ]
+
+-- What a name space says about its tools comes before what each of them says.
+abbrev pub described : (space : Option Json) → List Entry → List Entry
+described space entries =
+    elim (if_text (elim space [ None ↦ None | Some space ↦ text_of "description" space ])) [
+      | None ↦ entries
+      | Some first ↦ let joined : Json = Str (first ++ (10 ∷ or_empty (text_in (entry_at "description" entries)))) in
+          cond (has (ascii "description") entries) (renewed (ascii "description") joined entries)
+            (entries ++ [ make (ascii "description") joined ])
+    ]
+
+-- A line for the model, and the name of the tool.
+abbrev pub Schema : Type 0
+Schema = List ℕ × List ℕ
+
+abbrev pub written_schema : (space : Option Json) (entries : List Entry) → Said (List ℕ) → Said Schema
+written_schema _ _ (Err wrong) = Err wrong
+written_schema space entries (Ok name) =
+    Ok (written true (Obj (Entry-list-back (described space (renewed (ascii "name") (Str name) entries)))), name)
+
+abbrev pub named_schema : (space : Option Json) (entries : List Entry) → Said Schema
+named_schema space entries =
+    elim (if_text (text_in (entry_at "name" entries))) [
+      | None ↦ Err (ascii "missing tool name")
+      | Some name ↦ written_schema space entries (qualified_name name space)
+    ]
+
+abbrev pub schema_from : (tool : Json) → Said (List Entry) → Said Schema
+schema_from _ (Err wrong) = Err wrong
+schema_from tool (Ok entries) =
+    named_schema (or_json (given "namespace" tool) (entry_at "namespace" entries)) (without (ascii "namespace") entries)
+
+abbrev pub schema_of : (tool : Json) → Said Schema
+schema_of tool = schema_from tool (fields_of tool)
+
+-- ---- The tools of a request
+
+-- The lines, with a line end between them.
+abbrev pub with_line : (lines : List ℕ) (is_first : Bool) (line : List ℕ) → List ℕ
+with_line lines is_first line = cond is_first line (lines ++ (10 ∷ line))
+
+abbrev pub is_chosen : (forced : Option (List ℕ)) (name : List ℕ) → Bool
+is_chosen None _ = true
+is_chosen (Some forced) name = is_same forced name
+
+-- The lines so far, and if there are none yet.
+abbrev pub Lines : Type 0
+Lines = List ℕ × Bool
+
+abbrev pub with_schema : (forced : Option (List ℕ)) → Said Schema → Lines → Said Lines
+with_schema _ (Err wrong) _ = Err wrong
+with_schema forced (Ok (line, name)) (lines, is_first) =
+    Ok (cond (is_chosen forced name) (with_line lines is_first line, false) (lines, is_first))
+
+abbrev pub with_schemas : (forced : Option (List ℕ)) → List Json → Said Lines → Said Lines
+with_schemas _ _ (Err wrong) = Err wrong
+with_schemas _ [] (Ok lines) = Ok lines
+with_schemas forced (tool ∷ rest) (Ok lines) = with_schemas forced rest (with_schema forced (schema_of tool) lines)
+
+abbrev pub schemas_of : (forced : Option (List ℕ)) → List Json → Said Lines
+schemas_of forced tools = with_schemas forced tools (Ok ([], true))
+
+abbrev pub kind_of_choice : Option Json → Option (List ℕ)
+kind_of_choice None = None
+kind_of_choice (Some choice) = or_other (text_in (Some choice)) (text_of "type" choice)
+
+abbrev pub forced_from : Option (List ℕ) → Said Choice
+forced_from None = Err (ascii "tool_choice requires a name")
+forced_from (Some name) = Ok (MustCallThis name)
+
+abbrev pub choice_of_kind : (choice : Json) (kind : List ℕ) → Said Choice
+choice_of_kind choice kind =
+    cond (is_same kind (ascii "none")) (Ok NoTools)
+      (cond (is_same kind (ascii "function") || is_same kind (ascii "tool"))
+        (forced_from (text_of "name" (or_value (field_of "function" choice) choice)))
+        (cond (is_same kind (ascii "required") || is_same kind (ascii "any")) (Ok MustCall)
+          (cond (is_same kind (ascii "auto")) (Ok MayCall) (Err (ascii "unsupported tool_choice")))))
+
+abbrev pub choice_of : Option Json → Said Choice
+choice_of None = Ok MayCall
+choice_of (Some choice) =
+    elim (kind_of_choice (Some choice)) [ None ↦ Ok MayCall | Some kind ↦ choice_of_kind choice kind ]
+
+abbrev pub tools_of : Option Json → Said (List Json)
+tools_of None = Ok []
+tools_of (Some Null) = Ok []
+tools_of (Some (Arr items)) = Ok (Json-list-view items)
+tools_of (Some _) = Err (ascii "tools must be an array")
+
+abbrev pub Made : Type 0
+Made = Said (Option Block)
+
+abbrev pub no_match : Made
+no_match = Err (ascii "tool_choice requires a matching tool")
+
+abbrev pub made_forced : (name : List ℕ) → Said Lines → Made
+made_forced _ (Err wrong) = Err wrong
+made_forced name (Ok (lines, is_none)) =
+    cond is_none no_match
+      (Ok (Some (Tools lines (ascii "You MUST call the tool \""
+        ++ (escapes name ++ (ascii "\" in your next response." ++ [ 10 ]))))))
+
+abbrev pub made_any : Said Lines → Made
+made_any (Err wrong) = Err wrong
+made_any (Ok (lines, is_none)) =
+    cond is_none no_match (Ok (Some (Tools lines
+      (ascii "You MUST call at least one tool in your next response." ++ [ 10 ]))))
+
+abbrev pub made_free : Said Lines → Made
+made_free (Err wrong) = Err wrong
+made_free (Ok (lines, is_none)) = cond is_none (Ok None) (Ok (Some (Tools lines [])))
+
+abbrev pub made_this : (tools : List Json) → Said (List ℕ) → Made
+made_this _ (Err wrong) = Err wrong
+made_this tools (Ok name) = made_forced name (schemas_of (Some name) tools)
+
+abbrev pub made_by : Choice → List Json → Made
+made_by NoTools _ = Ok None
+made_by MayCall tools = made_free (schemas_of None tools)
+made_by MustCall tools = made_any (schemas_of None tools)
+made_by (MustCallThis name) tools = made_this tools (qualified name None)
+
+abbrev pub made_with : (root : Json) → Said Choice → Made
+made_with _ (Err wrong) = Err wrong
+made_with _ (Ok NoTools) = Ok None
+made_with root (Ok choice) =
+    elim (tools_of (field_of "tools" root)) [ Err wrong ↦ Err wrong | Ok tools ↦ made_by choice tools ]
+
+-- What the system message gets for the tools of the whole request.
+abbrev pub tools_block : (root : Json) → Made
+tools_block root = made_with root (choice_of (field_of "tool_choice" root))
+
+abbrev pub declares : Json → Bool
+declares value = elim (list_of (field_of "tools" value)) [ [] ↦ false | _ ∷ _ ↦ true ]
+
+abbrev pub any_declares : List Json → Bool
+any_declares [] = false
+any_declares (value ∷ rest) = declares value || any_declares rest
+
+abbrev pub is_none_kind : Option (List ℕ) → Bool
+is_none_kind None = false
+is_none_kind (Some kind) = is_same kind (ascii "none")
+
+abbrev pub has_tools_on : (root : Json) → Bool
+has_tools_on root =
+    not (is_none_kind (kind_of_choice (field_of "tool_choice" root)))
+      && (declares root || any_declares (list_of (field_of "messages" root)))
+
+abbrev pub is_object : Option Json → Bool
+is_object (Some (Obj _)) = true
+is_object _ = false
+
+abbrev pub is_kind : Option (List ℕ) → (name : String) → Bool
+is_kind None _ = false
+is_kind (Some kind) name = is_same kind (ascii name)
+
+abbrev pub must_call : (root : Json) → Bool
+must_call root =
+    let kind = kind_of_choice (field_of "tool_choice" root) in
+    (is_kind kind "required" || (is_kind kind "any" || (is_kind kind "function" || is_kind kind "tool")))
+      || (is_object (field_of "tool_choice" root) && not (is_kind kind "none" || is_kind kind "auto"))

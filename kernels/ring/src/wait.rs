@@ -3,10 +3,9 @@
 //! stop. The lines are those of ds41-fast's include/ds41_gpu_direct_ring.hpp and, where it says so, its
 //! include/ds41_wormhole_roce.cuh.
 
+use crate::arrive::{a_turn, arrival, fetch, first_line, stopped, wait_for_bytes, wait_for_wave};
 use crate::span::Word;
-use crate::state::{
-    Control, Flag, Hints, MOST, STRIPE, Slot, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes,
-};
+use crate::state::{Control, Hints, MOST, STRIPE, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
 use cuda_device::{
     SharedArray, cuda_module, debug, grid, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
@@ -21,43 +20,6 @@ pub struct Cursor {
     pub turns: [Word<u32>; 7],
     pub unused: Word<u32>,
     pub arrival: Word<u64>,
-}
-
-/// Whether the first warp has told the others to stop. Their first lane asks.
-#[inline(always)]
-fn stopped(stop: &BlockAtomicU32) -> bool {
-    warp::any_sync(u32::MAX, warp::lane_id() == 0 && stop.load(Acquire) != 0)
-}
-
-/// The first line of 32 that a warp but the first asks for.
-#[inline(always)]
-fn first_line() -> usize {
-    (thread::threadIdx_x() / 32 * 32) as usize - 32
-}
-
-/// The lines that all warps but the first ask for in a turn, 32 each.
-#[inline(always)]
-fn a_turn() -> usize {
-    thread::blockDim_x() as usize - 32
-}
-
-/// All warps but the first ask for a span, line by line. Returns if they were told to stop.
-/// `ds41_ring_wait_l2_prefetch_span_warps` (:3104).
-#[inline(always)]
-pub fn fetch(span: &[u8], stop: &BlockAtomicU32) -> bool {
-    let lines = span.len().min(MOST).div_ceil(128);
-    let (mut at, mut turn, lane) = (first_line(), 0, warp::lane_id() as usize);
-    while at < lines {
-        if turn % 2 == 0 && stopped(stop) {
-            return true;
-        }
-        if at + lane < lines {
-            prefetch(&span[(at + lane) * 128]);
-        }
-        at += a_turn();
-        turn += 1;
-    }
-    false
 }
 
 /// The first bytes of some rows of weights.
@@ -111,32 +73,6 @@ fn fetch_and_note(first: &[u8], second: &[u8], stop: &BlockAtomicU32, cursor: &C
     if lane == 0 {
         cursor.turns[thread::threadIdx_x() as usize / 32 - 1].set(turn);
     }
-}
-
-/// The flag of a lane for the arrival of data from three peers: two lanes for each, one for each rail.
-#[inline(always)]
-fn arrival<'a>(slot: &'a Slot, lane: u32, both: impl Fn(u32) -> bool) -> Option<&'a Flag> {
-    if lane < 6 && (lane % 2 == 0 || both(lane / 2)) {
-        Some(&slot.arrived[lane as usize / 2][lane as usize % 2])
-    } else {
-        None
-    }
-}
-
-/// The first warp waits for `bytes` from each peer. `ds41_ring_wait_ready_1thread_kernel` (:3281) and
-/// `ds41_ring_wait_peer_flags_1thread_kernel` (:3414).
-#[inline(always)]
-pub fn wait_for_bytes(control: &Control, state: &State, bytes: u64, count: u64, lag: u64, it: Wait) -> bool {
-    let lane = warp::lane_id();
-    if lane == 0 {
-        state.settle(control);
-    }
-    warp::sync_mask(u32::MAX);
-    let seq = state.seq.get().wrapping_sub(lag);
-    let slot = state.slot_of(seq);
-    let both = state.both_rails(bytes, slot);
-    let it = Wait { seq, ..it };
-    state.wait(control, slot, state.has_flags(slot, count), it, |lane| arrival(&control.slots[slot], lane, |_| both))
 }
 
 /// The first warp waits for the second round of a sum of `count` floats, in which each rank sends its quarter as bf16.
@@ -361,21 +297,6 @@ pub mod kernels {
             thread::sync_threads();
         }
     }
-}
-
-/// The first warp waits for a wave of a collective. Lane 6 waits for this rank's own part, if `own`.
-/// `ring_wh_wait_single_wave_warp` (include/ds41_wormhole_roce.cuh:1301).
-#[inline(always)]
-fn wait_for_wave(control: &Control, slot: &Slot, wave: usize, seq: u64, both: bool, own: bool, spins: u32) -> bool {
-    let lane = warp::lane_id() as usize;
-    let mine = if lane < 6 && (lane % 2 == 0 || both) {
-        Some(&slot.wave_arrived[lane / 2][wave][lane % 2])
-    } else if lane == 6 && own {
-        Some(&slot.wave_aux_ready[wave])
-    } else {
-        None
-    };
-    control.wait_for_flags(mine, seq, spins, Hints::none())
 }
 
 /// The first warp waits for all waves of a collective, the last one first, as the others are likely there before it.

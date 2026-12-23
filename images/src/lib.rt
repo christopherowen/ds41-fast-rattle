@@ -1,0 +1,11 @@
+//! Images in requests: how large they are, how they are cut into patches, and where their rows stand in a prompt.
+//!
+//! `pictures` reads the pixels, in a process of its own. All that is decided about an image is decided here.
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod double;
+pub mod grid;
+pub mod limits;
+pub mod size;
+pub mod spans;

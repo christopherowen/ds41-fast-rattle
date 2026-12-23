@@ -1,0 +1,27 @@
+-- A whole number's text is ASCII, so nothing is lost where a text has to be UTF-8.
+from RattleGenerated.Prelude use ThisTarget
+mod Whole where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_ascii, test_out
+from Rattle.core.specs.Numbers.Decimal use AreDigits, IsNumeral, IsSigned, ReadsAs, ReadsAsInteger
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Text.Str use is_utf8
+from RattleGenerated.Prelude use inl, inr, true
+from RattleIntegers.Integer use ℤ
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+digits-utf8 : (text : List ℕ) → AreDigits text → is_utf8 text ≡ true
+digits-utf8 [] _ = refl
+digits-utf8 (c ∷ rest) ((_, high), all) = test_ascii c rest (omega only (high)) ∙ digits-utf8 rest all
+
+signed-utf8 : (sign : ℕ) (text : List ℕ) (n : ℕ) → sign < 128 → IsSigned sign text n → is_utf8 text ≡ true
+signed-utf8 sign text n low (rest, is, (_, all, _)) = ap is_utf8 is ∙ (test_ascii sign rest low ∙ digits-utf8 rest all)
+
+pub natural-utf8 : (text : List ℕ) (n : ℕ) → ReadsAs text n → IsUtf8 text
+natural-utf8 text n (inl (_, all, _)) = test_out text (digits-utf8 text all)
+natural-utf8 text n (inr signed) = test_out text (signed-utf8 43 text n (omega only) signed)
+
+pub integer-utf8 : (most : ℕ) (text : List ℕ) (value : ℤ) → ReadsAsInteger most text value → IsUtf8 text
+integer-utf8 most text value (n, inl (reads, _, _)) = natural-utf8 text n reads
+integer-utf8 most text value (n, inr (signed, _, _)) = test_out text (signed-utf8 45 text n (omega only) signed)

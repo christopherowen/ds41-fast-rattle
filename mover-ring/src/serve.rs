@@ -1,0 +1,562 @@
+//! The thread that posts for the GPU: `GpuDirectRingProxy` of `gpu_direct_ring.cpp`, for four ranks behind a switch.
+//!
+//! A kernel fills a slot and raises `ready`. This thread sees it, writes the pieces into the other ranks' slabs, adds
+//! this rank's share up if there is a sum, and raises `sent` when the cards have read everything. The kernels on the
+//! other side see the flags that the cards raise, so nobody tells them anything else.
+//!
+//! What goes where is up to `rounds`. This file only keeps the order: nothing goes out before its flag is up, and no
+//! slot is given back before all its writes have ended.
+
+use crate::error::{Error, Result};
+use crate::layout::{Flag, PEERS, SLOTS, Slot, fault, reached, slot_of};
+use crate::link::{Direct, PATIENCE, Patience};
+use crate::rounds::{Job, Piece, both_rails, check, halves, turn};
+use crate::slab::{Slab, is_up, raise};
+use crate::sum::{SHARED_OUT, Sum, Summer};
+use crate::{cpu, layout};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How long the thread looks for work without a pause: `kGpuDirectRingEngineIdleSpinNs`.
+const SPIN: Duration = Duration::from_millis(50);
+/// How long it sleeps then, and once nothing has come for two seconds.
+const NAP: Duration = Duration::from_micros(50);
+const LONG_NAP: Duration = Duration::from_millis(1);
+const LONG_IDLE: Duration = Duration::from_secs(2);
+/// How long it waits for the last writes at the end.
+const LAST_WRITES: Duration = Duration::from_millis(200);
+
+/// Which CPUs the thread and its helpers use.
+#[derive(Clone, Copy, Debug)]
+pub struct Cpus {
+    pub ring: usize,
+    pub helpers: Option<[usize; 3]>,
+}
+
+/// What others may see of the thread.
+#[derive(Default)]
+struct Seen {
+    stop: AtomicBool,
+    /// The last operation that this is done with, and the writes that haven't ended.
+    last: AtomicU64,
+    pending: AtomicU32,
+    operations: AtomicU64,
+    writes: AtomicU64,
+    asleep: Mutex<()>,
+    wake: Condvar,
+}
+
+/// How much has been done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub operations: u64,
+    pub writes: u64,
+}
+
+/// The running thread.
+pub struct Server {
+    slab: Arc<Slab>,
+    seen: Arc<Seen>,
+    thread: Option<JoinHandle<[[Direct; 2]; PEERS]>>,
+}
+
+impl Server {
+    /// Starts the thread. `links` has the connections to rank `me ^ 1`, `me ^ 2` and `me ^ 3`. Without `cpus` it runs
+    /// anywhere.
+    pub fn start(me: u32, slab: Arc<Slab>, links: [[Direct; 2]; PEERS], cpus: Option<Cpus>) -> Result<Self> {
+        // The helpers start first, so that they don't take this thread's CPU and priority over.
+        let summer = match cpus {
+            Some(Cpus { helpers: None, .. }) => Summer::alone(),
+            _ => Summer::with_helpers(cpus.and_then(|cpus| cpus.helpers)),
+        };
+        let seen = Arc::new(Seen::default());
+        let (its_slab, its_seen) = (slab.clone(), seen.clone());
+        let run = move || {
+            let mut summer = summer;
+            if let Some(cpus) = cpus {
+                match cpu::stay_on(cpus.ring) {
+                    Ok(()) => cpu::go_first(),
+                    // On a CPU that it shares, waiting for helpers may take longer than their help saves.
+                    Err(_) => summer = Summer::alone(),
+                }
+            }
+            let mut worker = Worker {
+                me,
+                slab: its_slab,
+                links,
+                seen: its_seen,
+                summer,
+                sends: [Sends { seq: 0, pending: 0, posting: false }; SLOTS],
+                pending: [[0; 2]; PEERS],
+                total: 0,
+                last_in_phases: None,
+            };
+            worker.run();
+            worker.links
+        };
+        let thread = std::thread::Builder::new().name("ring".into()).spawn(run);
+        let thread = thread.map_err(|error| Error(format!("can't start the ring's thread: {error}")))?;
+        Ok(Self { slab, seen, thread: Some(thread) })
+    }
+
+    /// Waits until all operations that the kernels have begun are done and all their writes have ended:
+    /// `wait_direct_sends_drained`.
+    pub fn drain(&self) -> Result<()> {
+        let begun = self.slab.control().begun.load(Acquire);
+        let mut patience = Patience::new(PATIENCE);
+        loop {
+            if reached(self.seen.last.load(Acquire), begun) && self.seen.pending.load(Acquire) == 0 {
+                return Ok(());
+            }
+            crate::check!(self.slab.fault() == fault::NONE, "the ring has stopped: fault {}", self.slab.fault());
+            crate::check!(patience.lasts(), "the ring didn't finish in time");
+            crate::check!(
+                self.thread.as_ref().is_some_and(|thread| !thread.is_finished()),
+                "the ring's thread has ended"
+            );
+            cpu::pause();
+        }
+    }
+
+    pub fn counts(&self) -> Counts {
+        Counts { operations: self.seen.operations.load(Acquire), writes: self.seen.writes.load(Acquire) }
+    }
+
+    /// Ends the thread and gives the connections back, unless it died.
+    pub fn stop(mut self) -> Option<[[Direct; 2]; PEERS]> {
+        self.end()
+    }
+
+    fn end(&mut self) -> Option<[[Direct; 2]; PEERS]> {
+        self.seen.stop.store(true, Release);
+        drop(self.seen.asleep.lock());
+        self.seen.wake.notify_all();
+        let links = self.thread.take()?.join().ok();
+        if links.is_none() {
+            self.slab.stop_for(fault::SHUTDOWN);
+        }
+        links
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// The writes of a slot that haven't ended.
+#[derive(Clone, Copy)]
+struct Sends {
+    seq: u64,
+    pending: u32,
+    /// More of them are to come.
+    posting: bool,
+}
+
+/// Why an operation ended early, as a kernel hears it.
+type Step<T = ()> = std::result::Result<T, u32>;
+
+/// How far a wave has come.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wave {
+    /// The kernel still computes it.
+    Waiting,
+    /// This rank's share comes in from the others. What came over each rail may be added up already.
+    Adding([bool; 2]),
+    Done,
+}
+
+struct Worker {
+    me: u32,
+    slab: Arc<Slab>,
+    links: [[Direct; 2]; PEERS],
+    seen: Arc<Seen>,
+    summer: Summer,
+    sends: [Sends; SLOTS],
+    /// Writes to each peer over each rail that haven't ended.
+    pending: [[u32; 2]; PEERS],
+    total: u32,
+    /// The last operation in phases, and whether its pieces used both rails.
+    last_in_phases: Option<(u64, bool)>,
+}
+
+/// `thread_main` does it like this too: the slot in the high bits, the operation in the others.
+const SEQ_BITS: u32 = 60;
+
+impl Worker {
+    fn run(&mut self) {
+        let (mut seq, mut looks, mut active) = (1u64, 0u32, Instant::now());
+        let slab = self.slab.clone();
+        while !self.seen.stop.load(Acquire) {
+            let at = slot_of(seq);
+            let slot = slab.slot(at);
+            // The kernel's flag comes first. Asking the cards takes longer.
+            if is_up(&slot.ready.0, seq) {
+                let ended = match slab.fault() {
+                    fault::NONE => self.serve(slot, at, seq),
+                    why => Err(why),
+                };
+                if let Err(why) = ended {
+                    // `sent` stays down: a card may still read what goes out. Kernels that wait see the fault.
+                    slot.done.status.store(why, Relaxed);
+                    slab.stop_for(why);
+                    raise(&slot.done.seq, seq);
+                }
+                self.seen.operations.fetch_add(1, Release);
+                self.seen.last.store(seq, Release);
+                (seq, looks, active) = (seq.wrapping_add(1), 0, Instant::now());
+                continue;
+            }
+            looks = looks.wrapping_add(1);
+            if self.total > 0 {
+                if self.sends[at].pending > 0 || looks % 4 == 0 {
+                    // A failure raises the fault, and nobody asks again.
+                    let _ = self.reap_all();
+                }
+            } else if looks % 256 == 0 && active.elapsed() >= SPIN {
+                let nap = if active.elapsed() >= LONG_IDLE { LONG_NAP } else { NAP };
+                let guard = self.seen.asleep.lock().unwrap_or_else(|error| error.into_inner());
+                if !self.seen.stop.load(Acquire) {
+                    drop(self.seen.wake.wait_timeout(guard, nap));
+                }
+                continue;
+            }
+            cpu::pause();
+        }
+        let end = Instant::now() + LAST_WRITES;
+        while self.total > 0 && Instant::now() < end && self.reap_all().is_ok() {
+            cpu::pause();
+        }
+    }
+
+    /// One operation: `dispatch_slot`.
+    fn serve(&mut self, slot: &Slot, at: usize, seq: u64) -> Step {
+        let request = &slot.request;
+        let flags = request.flags.load(Relaxed);
+        let job = check(
+            request.op.load(Relaxed),
+            request.items.load(Relaxed),
+            request.width.load(Relaxed),
+            request.extra.load(Relaxed),
+        );
+        let job = job.ok_or(fault::BAD_REQUEST)?;
+        // The kernel waits for `sent` before it fills a slot again, so nothing of the slot should be on its way. If
+        // phases are to keep the ranks apart, then nothing of the other slots may be either.
+        self.wait(|it, looks| {
+            it.reap_now_and_then(looks)?;
+            Ok(it.sends[at].pending == 0
+                && !(job.in_phases && it.total > 0)
+                && !(job.in_phases && it.last_still_comes(seq)))
+        })?;
+        self.sends[at] = Sends { seq, pending: 0, posting: true };
+        let ended = if job.in_phases {
+            self.in_phases(slot, at, seq, &job, flags)
+        } else {
+            self.at_once(slot, at, seq, &job, flags)
+        };
+        self.sends[at].posting = false;
+        ended?;
+        self.reap_all()?;
+        self.give_back(at);
+        Ok(())
+    }
+
+    /// Whether the last piece of the phases before is missing. The sender of the first phase could meet it at the
+    /// switch.
+    fn last_still_comes(&self, seq: u64) -> bool {
+        self.last_in_phases.is_some_and(|(last, both)| {
+            seq.wrapping_sub(last) < SLOTS as u64 && !came(&self.slab.slot(slot_of(last)).came[PEERS - 1], last, both)
+        })
+    }
+
+    /// Everybody sends to everybody, and adds up what has to be: the `run_*` functions without `pairwise` in their
+    /// names.
+    fn at_once(&mut self, slot: &Slot, at: usize, seq: u64, job: &Job, flags: u32) -> Step {
+        let waves = job.waves() as usize;
+        let mut state = [Wave::Done; 4];
+        state[..waves].fill(Wave::Waiting);
+        let one = waves == 1;
+        while state != [Wave::Done; 4] {
+            // Each turn of this loop finishes something, so each one has the whole patience.
+            self.wait(|it, looks| {
+                let mut moved = false;
+                for wave in 0..waves {
+                    if state[wave] == Wave::Waiting && (one || is_up(&slot.wave_ready[wave].0, seq)) {
+                        for step in 0..PEERS as u32 {
+                            let (to, area) = turn(it.me, step, false);
+                            let raised = match (job.has_sum(), one) {
+                                (true, true) => &slot.part_came[area as usize],
+                                (true, false) => &slot.wave_part_came[area as usize][wave],
+                                (false, _) => arrival(slot, area, wave, one),
+                            };
+                            let piece = job.first(wave as u32, to, area);
+                            it.post(at, seq, area, placed(layout::outgoing(at), at, area, piece), raised, flags)?;
+                        }
+                        state[wave] = if job.has_sum() { Wave::Adding([false; 2]) } else { Wave::Done };
+                        moved = true;
+                    }
+                    if let Wave::Adding(added) = &mut state[wave]
+                        && it.add(slot, at, seq, job, wave, flags, added)
+                    {
+                        raise(if one { &slot.summed.0 } else { &slot.wave_summed[wave].0 }, seq);
+                        for step in 0..PEERS as u32 {
+                            let (_, area) = turn(it.me, step, false);
+                            let piece = job.second(wave as u32, it.me);
+                            it.post(
+                                at,
+                                seq,
+                                area,
+                                placed(layout::sums(at), at, area, piece),
+                                arrival(slot, area, wave, one),
+                                flags,
+                            )?;
+                        }
+                        state[wave] = Wave::Done;
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    it.reap_now_and_then(looks)?;
+                }
+                Ok(moved)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Adds up what has come of this rank's share, and says whether that was the last of it. `receive_and_reduce_rsag`
+    ///
+    /// Each rail brings one half of every peer's part. If the halves end at a cache line, then the first one is added
+    /// up while the second one still comes. Long shares wait for both, because the helpers do them in one go.
+    #[allow(clippy::too_many_arguments)]
+    fn add(
+        &mut self,
+        slot: &Slot,
+        at: usize,
+        seq: u64,
+        job: &Job,
+        wave: usize,
+        flags: u32,
+        added: &mut [bool; 2],
+    ) -> bool {
+        let (me, one) = (self.me, job.waves() == 1);
+        let share = job.first(wave as u32, me, 0);
+        let both = both_rails(flags, share.len);
+        let has = |rail: usize| {
+            let flag =
+                |area: usize| if one { &slot.part_came[area][rail] } else { &slot.wave_part_came[area][wave][rail] };
+            (0..PEERS).all(|area| is_up(&flag(area).0, seq))
+        };
+        let (count, sums) = ((share.len / 4) as usize, job.second(wave as u32, me).from as usize);
+        let apart = both && (share.len / 2).is_multiple_of(128) && count < SHARED_OUT;
+        let parts = if apart { [(0, count / 2), (count / 2, count)] } else { [(0, count), (0, 0)] };
+        for rail in 0..2 {
+            let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
+            if added[rail] || !is_there {
+                continue;
+            }
+            let (from, to) = parts[rail];
+            let numbers = |start: u64| start as usize + 4 * from..start as usize + 4 * to;
+            let sum = Sum {
+                parts: std::array::from_fn(|rank| match crate::rounds::source(me, rank as u32) {
+                    Some(area) => self.slab.incoming(at, area as usize, numbers(share.at)).cast_const().cast(),
+                    None => self.slab.outgoing(at, numbers(share.from)).cast_const().cast(),
+                }),
+                to: self.slab.sums(at, sums + 2 * from..sums + 2 * to).cast(),
+                count: to - from,
+            };
+            // SAFETY: `outgoing`, `incoming` and `sums` checked the ranges, and all offsets are multiples of the
+            // numbers' size. The kernel wrote its part before the flag of the slot or wave, and doesn't write again
+            // before `sent`. The peers' cards wrote theirs before the flags that `has` saw, and write again three
+            // operations later, after this one has ended. The sums belong to this thread until `summed` is up, and then
+            // nobody writes to them.
+            unsafe { self.summer.add(&sum) };
+            added[rail] = true;
+        }
+        *added == [true; 2]
+    }
+
+    /// One partner after the other: `run_direct_pairwise_3phase`. A phase starts when both partners are done with the
+    /// one before, so that never two ranks send to a third one at once.
+    fn in_phases(&mut self, slot: &Slot, at: usize, seq: u64, job: &Job, flags: u32) -> Step {
+        let me = self.me;
+        self.post_flag(at, seq, 0, &slot.phase[0])?;
+        self.wait(|it, looks| {
+            let ready = is_up(&slot.phase[0].0, seq);
+            if !ready && looks % 4 == 0 {
+                it.reap(0)?;
+            }
+            Ok(ready)
+        })?;
+        let mut both = false;
+        for step in 0..PEERS as u32 {
+            let (to, area) = turn(me, step, true);
+            let piece = job.first(0, to, area);
+            both = both_rails(flags, piece.len);
+            self.post(at, seq, area, placed(layout::outgoing(at), at, area, piece), &slot.came[area as usize], flags)?;
+            let next = step as usize + 1;
+            if next == PEERS {
+                break;
+            }
+            let mut told = false;
+            self.wait(|it, looks| {
+                let has_come = came(&slot.came[area as usize], seq, both);
+                if has_come && !told {
+                    it.post_flag(at, seq, next as u32, &slot.phase[next])?;
+                    told = true;
+                }
+                if has_come || looks % 4 == 0 {
+                    it.reap(area as usize)?;
+                }
+                Ok(has_come && it.pending[area as usize] == [0; 2] && is_up(&slot.phase[next].0, seq))
+            })?;
+        }
+        self.last_in_phases = Some((seq, both));
+        Ok(())
+    }
+
+    /// Looks until `look` says yes. It gets the count of its calls. Whatever stops the ring ends this too.
+    fn wait(&mut self, mut look: impl FnMut(&mut Self, u32) -> Step<bool>) -> Step {
+        let mut looks = 0u32;
+        let mut patience = None;
+        while !look(self, looks)? {
+            match self.slab.fault() {
+                fault::NONE => {}
+                why => return Err(why),
+            }
+            if self.seen.stop.load(Acquire) {
+                return Err(fault::SHUTDOWN);
+            }
+            if !patience.get_or_insert_with(|| Patience::new(PATIENCE)).lasts() {
+                return Err(fault::TOO_LATE);
+            }
+            looks = looks.wrapping_add(1);
+            cpu::pause();
+        }
+        Ok(())
+    }
+
+    /// Posts a piece for the peer of an area, on one rail or both, each with a flag after it: `post_direct_peer_split`.
+    fn post(&mut self, at: usize, seq: u64, area: u32, piece: Piece, raised: &[Flag; 2], flags: u32) -> Step {
+        let (first, second) = halves(piece, both_rails(flags, piece.len));
+        self.write(at, seq, area, 0, Some(first), &raised[0])?;
+        match second {
+            Some(second) => self.write(at, seq, area, 1, Some(second), &raised[1]),
+            None => Ok(()),
+        }
+    }
+
+    /// Raises a flag at the peer of an area: `post_direct_phase_ack`.
+    fn post_flag(&mut self, at: usize, seq: u64, area: u32, raised: &Flag) -> Step {
+        self.write(at, seq, area, 0, None, raised)
+    }
+
+    fn write(&mut self, at: usize, seq: u64, area: u32, rail: usize, piece: Option<Piece>, raised: &Flag) -> Step {
+        let name = (at as u64) << SEQ_BITS | seq & ((1 << SEQ_BITS) - 1);
+        let (area, flag) = (area as usize, self.slab.offset(&raised.0));
+        self.links[area][rail].write(piece, flag, seq, name).map_err(|error| self.say(&error))?;
+        self.pending[area][rail] += 1;
+        self.sends[at].pending += 1;
+        self.total += 1;
+        self.seen.writes.fetch_add(1, Relaxed);
+        self.seen.pending.store(self.total, Release);
+        Ok(())
+    }
+
+    fn say(&self, error: &Error) -> u32 {
+        eprintln!("rank {}: {error}", self.me);
+        fault::NETWORK
+    }
+
+    /// Takes what has ended with one peer: `reap_peer_send_cqes`.
+    fn reap(&mut self, area: usize) -> Step {
+        for rail in 0..2 {
+            if self.pending[area][rail] == 0 {
+                continue;
+            }
+            let mut names = [0; 16];
+            let count = self.links[area][rail].written(&mut names).map_err(|error| self.say(&error))?;
+            for name in &names[..count] {
+                let at = (name >> SEQ_BITS) as usize;
+                let known = at < SLOTS
+                    && self.sends[at].pending > 0
+                    && self.pending[area][rail] > 0
+                    && (self.sends[at].seq ^ name) << (64 - SEQ_BITS) == 0;
+                if !known {
+                    return Err(self.say(&Error("an unknown write ended".into())));
+                }
+                self.pending[area][rail] -= 1;
+                self.sends[at].pending -= 1;
+                self.total -= 1;
+                self.give_back(at);
+            }
+        }
+        self.seen.pending.store(self.total, Release);
+        Ok(())
+    }
+
+    /// Takes what has ended with all peers. A failure stops the ring.
+    fn reap_all(&mut self) -> Step {
+        for area in 0..PEERS {
+            if let Err(why) = self.reap(area) {
+                self.slab.stop_for(why);
+                return Err(why);
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks one peer's queues every fourth time, so that what else is waited for is seen soon.
+    fn reap_now_and_then(&mut self, looks: u32) -> Step {
+        if self.total > 0 && looks.is_multiple_of(4) { self.reap((looks / 4) as usize % PEERS) } else { Ok(()) }
+    }
+
+    /// Lets the kernels fill the slot again if all its writes have ended.
+    fn give_back(&self, at: usize) {
+        let sends = &self.sends[at];
+        if !sends.posting && sends.pending == 0 && self.slab.fault() == fault::NONE {
+            raise(&self.slab.slot(at).sent.0, sends.seq);
+        }
+    }
+}
+
+/// Whether a peer's piece is there, over each rail that it takes.
+fn came(flags: &[Flag; 2], seq: u64, both: bool) -> bool {
+    is_up(&flags[0].0, seq) && (!both || is_up(&flags[1].0, seq))
+}
+
+/// The flags for what the kernels wait for.
+fn arrival(slot: &Slot, area: u32, wave: usize, one: bool) -> &[Flag; 2] {
+    if one { &slot.came[area as usize] } else { &slot.wave_came[area as usize][wave] }
+}
+
+/// A piece with places in the slab instead of places in its areas. All slabs are alike, and a rank's area for its
+/// partner has the same number as the partner's for it.
+fn placed(outgoing: usize, slot: usize, area: u32, piece: Piece) -> Piece {
+    Piece {
+        from: outgoing as u64 + piece.from,
+        at: layout::incoming(slot, area as usize) as u64 + piece.at,
+        len: piece.len,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::rounds::{partner, turn};
+
+    #[test]
+    fn both_sides_mean_the_same_area() {
+        for me in 0..4 {
+            for step in 0..3 {
+                for in_phases in [false, true] {
+                    let (to, area) = turn(me, step, in_phases);
+                    assert_eq!((partner(me, area), partner(to, area)), (to, me));
+                }
+            }
+        }
+    }
+}

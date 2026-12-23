@@ -50,14 +50,14 @@ def join_rows(l):
     return 'join_rows', [quarters, size, out, size, rows, int(width) // 8]
 
 @same.launch('rt_engram_gate_add_fast_kernel')
-def add_engram_by_products(l):
+def add_engram_rows_by_products(l):
     streams, made, products, one, query, a, b, key, c, d, rows, width, epsilon, sources, images = l.arguments
     assert (l.template, one, a, b, c, d, width) == (['true'], *('1',) * 5, '5120')
     assert (sources, images) == ('0', '0')
     m = int(rows)
     # A grid of one row has no second number in the trace.
-    return 'add_engram_by_products', [streams, 20480 * m, made, MADE * m, products, 20480, rows, epsilon,
-                                      *same.nothing, *same.nothing]
+    return 'add_engram_rows_by_products', [streams, 20480 * m, made, MADE * m, products, 20480, rows,
+                                           epsilon, *same.nothing, *same.nothing]
 
 @same.launch('rt_engram_gate_add_prefill_kernel')
 def add_engram(l):

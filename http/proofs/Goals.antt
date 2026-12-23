@@ -1,0 +1,333 @@
+-- The goals of `http` that need more than their tactic.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+use Rattle.http.crate.needs {𝓁} as goal
+from Rattle.http.crate.proofs.Finding use
+    field-none, field-some, head-nothing, head-there, no-fields, no-target, no-version
+from Rattle.http.crate.proofs.Holding use explains
+from Rattle.http.crate.proofs.Reading use completes
+from Rattle.http.crate.proofs.Runs use
+    lengths-differ, less-blank, more-solid, octet-step, run-next, short-no, solid-front, take-sum, unlike
+from Rattle.http.crate.proofs.Sending use
+    answer-read, error-line, event-heard, keepalive-heard, open-failure-line, other-failure-line, stream-read
+from Rattle.http.crate.proofs.Steps use
+    fed-more, fed-over, fed-taken, first-of, nothing-in, run-body-of, run-data-of, sound-size, taken-all, taken-body,
+    taken-data, taken-one, taken-over
+from Rattle.http.specs use
+    Complete, Explained, behind, end_of_line, event_text, fields_of, front, hear, is_blank, is_octet, is_token, isnt,
+    is_value, is_visible, run, starts, taken, trim, trim_end, version
+from Rattle.json.specs use ascii
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Some, false, inl, inr, true
+from native.List use
+    drop, drop-drop, get_elem?, drop_of_length-le, length, length-append, length-drop, length-take, take,
+    take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Runs of bytes
+
+pub bytes-token_end-loop-end-preserved : goal.bytes-token_end-loop-end-preserved-goal
+bytes-token_end-loop-end-preserved it =
+    let next = run-next is_token it.args.text.now it.args.at it.loop-end.end it.element-text.value
+      (omega) it.element-text.is (grind) it.loop-end.invariant in
+    grind only (next, it.end.is)
+
+pub bytes-visible_end-loop-end-preserved : goal.bytes-visible_end-loop-end-preserved-goal
+bytes-visible_end-loop-end-preserved it =
+    let next = run-next is_visible it.args.text.now it.args.at it.loop-end.end it.element-text.value
+      (omega) it.element-text.is (grind) it.loop-end.invariant in
+    grind only (next, it.end.is)
+
+pub bytes-value_end-loop-end-preserved : goal.bytes-value_end-loop-end-preserved-goal
+bytes-value_end-loop-end-preserved it =
+    let next = run-next is_value it.args.text.now it.args.at it.loop-end.end it.element-text.value
+      (omega) it.element-text.is (grind) it.loop-end.invariant in
+    grind only (next, it.end.is)
+
+pub bytes-stands_at-returns-then-len-len : goal.bytes-stands_at-returns-then-len-len-goal
+bytes-stands_at-returns-then-len-len it =
+    sym (short-no it.args.word.now (drop it.args.at it.args.text.now) (omega (length-drop it.args.at it.args.text.now)))
+
+pub bytes-is_named-returns-then-len-len : goal.bytes-is_named-returns-then-len-len-goal
+bytes-is_named-returns-then-len-len it =
+    sym (unlike it.args.word.now it.args.name.now (λ same. it.if-len-len.is (grind (same))))
+
+-- ---- Texts
+
+not-text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
+not-text bytes isnt = go (is_utf8 bytes) refl
+  where
+    go : (says : Bool) → is_utf8 bytes ≡ says → says ≡ false
+    go true is = absurd (isnt (test_out bytes is))
+    go false _ = refl
+
+pub reader-is_text-returns : goal.reader-is_text-returns-goal
+reader-is_text-returns it = elim it.match-from_utf8.branch [
+  | inl way ↦ grind (test_in, way)
+  | inr way ↦ grind (not-text, way)
+]
+
+pub bytes-trimmed-loop-end-init : goal.bytes-trimmed-loop-end-init-goal
+bytes-trimmed-loop-end-init it =
+    let text = it.args.text.now in
+    let begin = it.loop-begin.begin in
+    let solid : behind is_blank (drop begin text) ≡ drop begin text = elim it.not-then-begin-len.branch [
+          | inl way ↦ solid-front text begin (inl (omega (way.if-begin-len.is)))
+          | inr way ↦ solid-front text begin (inr (way.element-text.value, way.element-text.is,
+            grind (way.is_blank_byte.ensures, way.if-is_blank_byte.is)))
+        ] in
+    let whole : take it.len-end.result text ≡ text = take_of_length-le text {i = it.len-end.result} (omega) in
+    (omega, omega, ap (λ text. trim_end (drop begin text)) whole ∙ ap trim_end (sym solid ∙ it.loop-begin.invariant.1))
+
+pub bytes-trimmed-loop-end-preserved : goal.bytes-trimmed-loop-end-preserved-goal
+bytes-trimmed-loop-end-preserved it =
+    let less = less-blank it.args.text.now it.loop-begin.begin it.end.result it.element-text.value (omega) (omega)
+          (subst (λ at. get_elem? it.args.text.now at ≡ Some it.element-text.value) (sym it.end.is) it.element-text.is)
+            (grind) in
+    let same : suc it.end.result ≡ it.loop-end.end = omega in
+    (omega, omega, less ∙ (ap (λ end. trim_end (drop it.loop-begin.begin (take end it.args.text.now))) same ∙ grind))
+
+pub framing-read_length-returns-then-value-gt576460752303423488 :
+  goal.framing-read_length-returns-then-value-gt576460752303423488-goal
+framing-read_length-returns-then-value-gt576460752303423488 it =
+    grind (value_grows it.value.result)
+
+-- ---- The reader
+
+pub reader-impl-Reader-step-overflow_mul-more : goal.reader-impl-Reader-step-overflow_mul-more-goal
+reader-impl-Reader-step-overflow_mul-more it =
+    let small = sound-size it.args.self.old it.in-InSize.field-0 it.in-InSize.field-1 it.requires (grind) in
+      omega (small)
+
+pub reader-impl-Reader-step-overflow_add-more : goal.reader-impl-Reader-step-overflow_add-more-goal
+reader-impl-Reader-step-overflow_add-more it =
+    let small = sound-size it.args.self.old it.in-InSize.field-0 it.in-InSize.field-1 it.requires (grind) in
+    let digit : it.in-Some.field-0 < 16 = grind (it.hex_digit.ensures, it.in-Some.is) in
+    omega (small, digit)
+
+pub reader-impl-Reader-feed-returns-then-is_over : goal.reader-impl-Reader-feed-returns-then-is_over-goal
+reader-impl-Reader-feed-returns-then-is_over it =
+    grind (fed-over it.args.self.old it.loop-at.self it.args.bytes.now it.loop-at.at)
+
+pub reader-impl-Reader-feed-loop-at-preserved : goal.reader-impl-Reader-feed-loop-at-preserved-goal
+reader-impl-Reader-feed-loop-at-preserved it =
+    let bytes = it.args.bytes.now in
+    let at = it.loop-at.at in
+    let whole : take it.len-2.result bytes ≡ bytes = take_of_length-le bytes {i = it.len-2.result} (omega) in
+    let piece : it.index.result.now ≡ drop at bytes = grind (whole) in
+    let fits : it.at.result ≤ length bytes = omega (length-drop at bytes, ap length piece, it.advance.ensures.range) in
+    let more : it.borrow-advance.new ≡ run it.loop-at.self (take it.advance.result (drop at bytes)) = grind only
+      (it.advance.ensures.value, piece) in
+    let all : taken it.loop-at.self (take it.advance.result (drop at bytes))
+      ≡ it.advance.result = grind only (it.advance.ensures.used, piece) in
+    let count = fed-taken it.args.self.old it.loop-at.self it.borrow-advance.new bytes at it.advance.result
+      (omega (fits)) it.loop-at.invariant.4 all more in
+    (fits, grind, it.advance.ensures.sound, grind
+      (fed-more it.args.self.old it.loop-at.self it.borrow-advance.new bytes at it.advance.result it.loop-at.invariant.3
+        more),
+      grind only (count, it.at.is))
+
+pub reader-impl-Reader-advance-returns-in-InBody-clause-used :
+  goal.reader-impl-Reader-advance-returns-in-InBody-clause-used-goal
+reader-impl-Reader-advance-returns-in-InBody-clause-used it =
+    grind (taken-body it.args.self.old it.in-InBody.field-0 (take it.if-left-len.n it.args.bytes.now),
+      length-take it.if-left-len.n it.args.bytes.now)
+
+pub reader-impl-Reader-advance-returns-in-InData-clause-used :
+  goal.reader-impl-Reader-advance-returns-in-InData-clause-used-goal
+reader-impl-Reader-advance-returns-in-InData-clause-used it =
+    grind (taken-data it.args.self.old it.in-InData.field-0 (take it.if-left-len-in-InData.n it.args.bytes.now),
+      length-take it.if-left-len-in-InData.n it.args.bytes.now)
+
+pub reader-impl-Reader-advance-returns-clause-used : goal.reader-impl-Reader-advance-returns-clause-used-goal
+reader-impl-Reader-advance-returns-clause-used it =
+    grind (first-of it.args.bytes.now it.element-bytes.value, taken-one it.args.self.old it.element-bytes.value)
+
+pub reader-impl-Reader-advance-returns-in-InBody : goal.reader-impl-Reader-advance-returns-in-InBody-goal
+reader-impl-Reader-advance-returns-in-InBody it =
+    grind (run-body-of it.args.self.old it.in-InBody.field-0 (take it.if-left-len.n it.args.bytes.now),
+      length-take it.if-left-len.n it.args.bytes.now)
+
+pub reader-impl-Reader-advance-returns-in-InData : goal.reader-impl-Reader-advance-returns-in-InData-goal
+reader-impl-Reader-advance-returns-in-InData it =
+    grind (run-data-of it.args.self.old it.in-InData.field-0 (take it.if-left-len-in-InData.n it.args.bytes.now),
+      length-take it.if-left-len-in-InData.n it.args.bytes.now)
+
+pub reader-impl-Reader-advance-returns : goal.reader-impl-Reader-advance-returns-goal
+reader-impl-Reader-advance-returns it = grind (first-of it.args.bytes.now it.element-bytes.value)
+
+pub reader-impl-Reader-feed-returns : goal.reader-impl-Reader-feed-returns-goal
+reader-impl-Reader-feed-returns it = grind (take_of_length-le it.args.bytes.now {i = it.loop-at.at})
+
+-- ---- Heads
+
+pub bytes-trimmed-returns : goal.bytes-trimmed-returns-goal
+bytes-trimmed-returns it =
+    let text = it.args.text.now in
+    let begin = it.loop-begin.begin in
+    let end = it.loop-end.end in
+    let solid : trim_end (drop begin (take end text)) ≡ drop begin (take end text) = elim it.not-then-end-begin.branch [
+          | inl way ↦ (
+              let nothing : drop begin (take end text)
+                ≡ [] = drop_of_length-le (take end text) {i = begin}
+                  (omega (way.if-end-begin.is, length-take end text)) in
+              ap trim_end nothing ∙ sym nothing)
+          | inr way ↦ (
+              let last : suc (end - 1) ≡ end = omega (way.if-end-begin.is) in
+              let more = more-solid text begin (end - 1) way.element-text.value (omega (way.if-end-begin.is))
+                (omega (way.if-end-begin.is)) way.element-text.is
+                    (grind (way.is_blank_byte-then-end-begin.ensures, way.if-is_blank_byte-then-end-begin.is)) in
+              subst (λ end. trim_end (drop begin (take end text)) ≡ drop begin (take end text)) last more)
+        ] in
+    grind (solid, it.loop-end.invariant)
+
+pub head-read_field-returns-then-not-stands_at-2 : goal.head-read_field-returns-then-not-stands_at-2-goal
+head-read_field-returns-then-not-stands_at-2 it =
+    let text = it.args.text.now in
+    let raw = drop (suc it.token_end-colon.result) text in
+    let is : drop 1 (behind is_token (drop it.args.at text))
+      ≡ raw = grind (drop-drop 1 it.token_end-colon.result text) in
+    grind (field-none (drop it.args.at text) raw is)
+
+pub head-read_field-returns : goal.head-read_field-returns-goal
+head-read_field-returns it =
+    let text = it.args.text.now in
+    let colon = it.token_end-colon.result in
+    let raw = drop (suc colon) text in
+    let end = it.value_end-end.result in
+    let is : drop 1 (behind is_token (drop it.args.at text)) ≡ raw = grind (drop-drop 1 colon text) in
+    let named : ¬ (front is_token (drop it.args.at text) ≡ []) = λ empty. grind (empty) in
+    let rest : drop 2 (behind is_value raw) ≡ drop (end + 2) text = grind (drop-drop 2 end text) in
+    let ends : starts end_of_line (behind is_value raw) ≡ true = grind in
+    let blank : starts [ 58 ] (behind is_token (drop it.args.at text)) ≡ true = grind in
+    let found = field-some (drop it.args.at text) raw (drop (end + 2) text) named blank is ends rest in
+    let fits : end + 2 ≤ length text = grind in
+    (grind (found), omega, fits)
+
+pub head-read_head-returns-then-end-blank : goal.head-read_head-returns-then-end-blank-goal
+head-read_head-returns-then-end-blank it =
+    let text = it.args.text.now in
+    let raw = drop (suc it.token_end-blank.result) text in
+    let is : drop 1 (behind is_token text) ≡ raw = grind (drop-drop 1 it.token_end-blank.result text) in
+    let empty : front is_visible raw ≡ [] = grind (nothing-in (front is_visible raw)) in
+    sym (head-nothing text raw is (no-target text raw empty))
+
+pub head-read_head-returns-then-not-stands_at-2 : goal.head-read_head-returns-then-not-stands_at-2-goal
+head-read_head-returns-then-not-stands_at-2 it =
+    let text = it.args.text.now in
+    let raw = drop (suc it.token_end-blank.result) text in
+    let is : drop 1 (behind is_token text) ≡ raw = grind (drop-drop 1 it.token_end-blank.result text) in
+    let new : starts (version true) (behind is_visible raw) ≡ false = grind in
+    let old : starts (version false) (behind is_visible raw) ≡ false = grind in
+    sym (head-nothing text raw is (no-version text raw new old))
+
+pub head-read_head-returns-in_err-fields : goal.head-read_head-returns-in_err-fields-goal
+head-read_head-returns-in_err-fields it =
+    let text = it.args.text.now in
+    let raw = drop (suc it.token_end-blank.result) text in
+    let is : drop 1 (behind is_token text) ≡ raw = grind (drop-drop 1 it.token_end-blank.result text) in
+    let nothing : fields_of (length text) (drop 11 (behind is_visible raw))
+      ≡ none = grind (drop-drop 11 it.visible_end-end.result text) in
+    sym (head-nothing text raw is (no-fields text raw nothing))
+
+pub head-read_head-returns : goal.head-read_head-returns-goal
+head-read_head-returns it =
+    let text = it.args.text.now in
+    let raw = drop (suc it.token_end-blank.result) text in
+    let is : drop 1 (behind is_token text) ≡ raw = grind (drop-drop 1 it.token_end-blank.result text) in
+    let named : ¬ (front is_token text ≡ []) = λ empty. grind (empty) in
+    let blank : starts [ 32 ] (behind is_token text) ≡ true = grind in
+    let targeted : ¬ (front is_visible raw ≡ []) = λ empty. grind (empty) in
+    let new : starts (version true) (behind is_visible raw)
+      ≡ it.stands_at-newer.result = grind only (it.stands_at-newer.ensures.value, it.visible_end-end.ensures.value) in
+    let old : it.stands_at-newer.result ≡ false
+      → starts (version false) (behind is_visible raw) ≡ true = λ says. grind (says) in
+    let found : fields_of (length text) (drop 11 (behind is_visible raw))
+      ≡ some it.in_ok-fields.field-0 = grind (drop-drop 11 it.visible_end-end.result text) in
+    grind (head-there text raw it.stands_at-newer.result it.in_ok-fields.field-0 named blank is targeted new old found)
+
+pub reader-impl-Reader-finish-returns-clause-explained : goal.reader-impl-Reader-finish-returns-clause-explained-goal
+reader-impl-Reader-finish-returns-clause-explained it =
+    subst (Explained it.args.self) (sym it.outcome.ensures.value) (explains it.args.self)
+
+pub reader-impl-Reader-finish-returns-clause-complete : goal.reader-impl-Reader-finish-returns-clause-complete-goal
+reader-impl-Reader-finish-returns-clause-complete it =
+    subst (Complete it.args.self) (sym it.outcome.ensures.value) (completes it.args.self)
+
+-- ---- Hosts
+
+pub bytes-is_same-returns-then-len-len : goal.bytes-is_same-returns-then-len-len-goal
+bytes-is_same-returns-then-len-len it = grind only (lengths-differ it.args.one.now it.args.other.now (grind))
+
+pub host-are_octets-loop-dots-preserved : goal.host-are_octets-loop-dots-preserved-goal
+host-are_octets-loop-dots-preserved it =
+    let rest = drop it.loop-dots.at it.args.text.now in
+    let octet : is_octet (front (isnt 46) rest) ≡ true = grind in
+    let dot : starts [ 46 ] (behind (isnt 46) rest) ≡ true = grind in
+    let next : drop 1 (behind (isnt 46) rest) ≡ drop it.at.result it.args.text.now = grind (drop-drop) in
+    grind (octet-step it.loop-dots.dots rest it.loop-dots-test.is octet dot, next)
+
+pub host-are_octets-returns : goal.host-are_octets-returns-goal
+host-are_octets-returns it =
+    let whole : take it.len.result it.args.text.now
+      ≡ it.args.text.now = take_of_length-le it.args.text.now {i = it.len.result} (omega) in
+    let last : it.loop-dots.dots ≡ 0 = omega in grind (whole, last)
+
+pub host-is_local-returns : goal.host-is_local-returns-goal
+host-is_local-returns it =
+    let whole : take it.len.result it.args.name.now
+      ≡ it.args.name.now = take_of_length-le it.args.name.now {i = it.len.result} (omega) in grind (whole)
+
+pub host-is_port-returns : goal.host-is_port-returns-goal
+host-is_port-returns it =
+    let whole : take it.len-2.result it.args.text.now
+      ≡ it.args.text.now = take_of_length-le it.args.text.now {i = it.len-2.result} (omega) in grind (whole)
+
+pub host-is_loopback-returns : goal.host-is_loopback-returns-goal
+host-is_loopback-returns it =
+    let whole : take it.len.result it.args.host.now
+      ≡ it.args.host.now = take_of_length-le it.args.host.now {i = it.len.result} (omega) in grind (whole)
+
+pub host-mark_end-loop-end-preserved : goal.host-mark_end-loop-end-preserved-goal
+host-mark_end-loop-end-preserved it =
+    let next = run-next (isnt it.args.mark) it.args.text.now it.args.at it.loop-end.end it.element-text.value
+      (omega) it.element-text.is (grind) it.loop-end.invariant in
+    grind only (next, it.end.is)
+
+-- ---- Responses and events
+
+pub answer-push_answer-returns-clause-read : goal.answer-push_answer-returns-clause-read-goal
+answer-push_answer-returns-clause-read it = λ small. answer-read it.args.status it.args.kind it.args.body.now small
+
+pub answer-push_stream_head-returns-clause-read : goal.answer-push_stream_head-returns-clause-read-goal
+answer-push_stream_head-returns-clause-read _ = stream-read
+
+pub events-push_event-returns-clause-heard : goal.events-push_event-returns-clause-heard-goal
+events-push_event-returns-clause-heard it = λ listener events so-far.
+    let kind = it.args.kind.now in let text = it.args.text.now in
+    let same : it.args.out.new ≡ it.args.out.old
+      ++ event_text (record { kind = kind; text = text; }) = grind (append_assoc) in
+    ap (λ bytes. hear listener bytes) same ∙ event-heard it.args.out.old kind text it.requires.unnamed-1
+      it.requires.unnamed-2 listener events so-far
+
+pub events-push_keepalive-returns-clause-heard : goal.events-push_keepalive-returns-clause-heard-goal
+events-push_keepalive-returns-clause-heard it = grind (keepalive-heard it.args.out.old)
+
+pub failure-push_open_failure-push_event-requires : goal.failure-push_open_failure-push_event-requires-goal
+failure-push_open_failure-push_event-requires it =
+    grind (error-line, open-failure-line (ascii "server_error") it.args.code.now it.args.message.now)
+
+pub failure-push_other_failure-push_event-requires : goal.failure-push_other_failure-push_event-requires-goal
+failure-push_other_failure-push_event-requires it =
+    grind (error-line, other-failure-line (ascii "api_error") it.args.message.now)
+
+pub sender-impl-Sender-wrote-returns-clause-front : goal.sender-impl-Sender-wrote-returns-clause-front-goal
+sender-impl-Sender-wrote-returns-clause-front it =
+    grind (take-sum it.args.self.old.sent it.args.n it.args.self.old.bytes)

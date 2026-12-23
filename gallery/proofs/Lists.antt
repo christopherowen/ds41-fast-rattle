@@ -1,0 +1,153 @@
+-- Lists of pictures, and what a change at one place does.
+from RattleGenerated.Prelude use ThisTarget
+mod Lists where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.gallery.specs use bytes_of, eldest, emptied, features_at, is_kept, kept_bytes, kept_count, nothing, picture_at, place_of, same
+from Rattle.gallery.types use cache-Picture as Picture
+from RattleGenerated.Prelude use None, Option, Some, not, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use drop, drop-eq-get_or-cons, get_elem?, get_or, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- ---- One picture changes
+
+pub bytes-set : (at : ℕ) (new : Picture) (pictures : List Picture) → at < length pictures
+    → kept_bytes (set pictures at new) + bytes_of (picture_at at pictures) ≡ kept_bytes pictures + bytes_of new
+bytes-set at new [] within = absurd (grind only (within))
+bytes-set zero new (one ∷ rest) _ = grind only
+bytes-set (suc at) new (one ∷ rest) within = grind (bytes-set at new rest (grind only (within)))
+
+pub bytes-have : (at : ℕ) (pictures : List Picture) → at < length pictures → bytes_of (picture_at at pictures) ≤ kept_bytes pictures
+bytes-have at [] within = absurd (grind only (within))
+bytes-have zero (one ∷ rest) _ = grind only
+bytes-have (suc at) (one ∷ rest) within = grind (bytes-have at rest (grind only (within)))
+
+pub bytes-more : (pictures : List Picture) (new : Picture) → kept_bytes (pictures ++ new ∷ []) ≡ kept_bytes pictures + bytes_of new
+bytes-more [] new = grind only
+bytes-more (one ∷ rest) new = grind (bytes-more rest new)
+
+pub count-set : (at : ℕ) (new : Picture) (pictures : List Picture) → at < length pictures
+    → kept_count (set pictures at new) + cond (is_kept (features_at at pictures)) 1 0 ≡ kept_count pictures + cond (is_kept new.features) 1 0
+count-set at new [] within = absurd (grind only (within))
+count-set zero new (one ∷ rest) _ = grind only
+count-set (suc at) new (one ∷ rest) within = grind (count-set at new rest (grind only (within)))
+
+pub count-length : (pictures : List Picture) → kept_count pictures ≤ length pictures
+count-length [] = grind only
+count-length (one ∷ rest) = grind (count-length rest)
+
+pub none-kept : (pictures : List Picture) → kept_count pictures ≤ 0 → kept_bytes pictures ≡ 0
+none-kept [] _ = refl
+none-kept (one ∷ rest) few = grind (none-kept rest, few)
+
+-- ---- What is at a place
+
+pub at-set : (at other : ℕ) (new : Picture) (pictures : List Picture) → at < length pictures
+    → picture_at other (set pictures at new) ≡ cond (eqb at other) new (picture_at other pictures)
+at-set at other new [] within = absurd (grind only (within))
+at-set zero zero new (one ∷ rest) _ = refl
+at-set zero (suc other) new (one ∷ rest) _ = grind only
+at-set (suc at) zero new (one ∷ rest) _ = grind only
+at-set (suc at) (suc other) new (one ∷ rest) within = grind (at-set at other new rest (grind only (within)))
+
+pub at-more : (at : ℕ) (new : Picture) (pictures : List Picture)
+    → picture_at at (pictures ++ new ∷ []) ≡ cond (eqb at (length pictures)) new (picture_at at pictures)
+at-more zero new [] = refl
+at-more (suc zero) new [] = grind only
+at-more (suc (suc at)) new [] = grind only
+at-more zero new (one ∷ rest) = grind only
+at-more (suc at) new (one ∷ rest) = grind (at-more at new rest)
+
+pub at-none : (at : ℕ) (pictures : List Picture) → length pictures ≤ at → picture_at at pictures ≡ nothing
+at-none at [] _ = grind only
+at-none zero (one ∷ rest) past = absurd (grind only (past))
+at-none (suc at) (one ∷ rest) past = grind (at-none at rest (grind only (past)))
+
+is-there : (pictures : List Picture) (at : ℕ) {one : Picture} → get_elem? pictures at ≡ Some one
+    → (picture_at at pictures ≡ one) × at < length pictures
+is-there [] _ never = absurd (grind only (never))
+is-there (_ ∷ _) zero is = (grind only (is), grind only)
+is-there (_ ∷ rest) (suc at) is = let (same, within) = is-there rest at is in (same, grind only (within))
+
+pub read-is : (pictures : List Picture) (at : ℕ) {seen : List Picture} {one : Picture} → seen ≡ pictures
+    → get_elem? seen at ≡ Some one → (picture_at at pictures ≡ one) × at < length pictures
+read-is pictures at {one = one} same is = is-there pictures at (subst (λ list. get_elem? list at ≡ Some one) same is)
+
+-- ---- One round of a search
+
+pub place-step : (hash : List ℕ) (at : ℕ) (pictures : List Picture) → at < length pictures
+    → place_of hash (drop at pictures)
+      ≡ cond (same hash (picture_at at pictures).key.hash) 0 (suc (place_of hash (drop (suc at) pictures)))
+place-step hash at pictures within = ap (place_of hash) (drop-eq-get_or-cons pictures at nothing within)
+
+pub eldest-step : (kept : Bool) (at : ℕ) (pictures : List Picture) (best : Option ℕ) (age : ℕ) → at < length pictures
+    → eldest kept at (drop at pictures) best age
+      ≡ cond ((not kept || is_kept (features_at at pictures)) && (not (is_kept best) || ltb (picture_at at pictures).used age))
+          (eldest kept (suc at) (drop (suc at) pictures) (Some at) (picture_at at pictures).used)
+          (eldest kept (suc at) (drop (suc at) pictures) best age)
+eldest-step kept at pictures best age within =
+    ap (λ list. eldest kept at list best age) (drop-eq-get_or-cons pictures at nothing within)
+
+-- ---- What a search finds
+
+pub either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+-- The best so far, or a later picture. One that has to have features has some.
+pub eldest-is : (kept : Bool) (from : ℕ) (pictures : List Picture) (best : Option ℕ) (age at : ℕ)
+    → eldest kept from pictures best age ≡ Some at
+    → (best ≡ Some at) ⊎ ((n : ℕ) × (at ≡ from + n) × (n < length pictures) × ((not kept || is_kept (features_at n pictures)) ≡ true))
+eldest-is kept from [] best age at is = inl is
+eldest-is kept from (one ∷ rest) best age at is =
+    elim (either ((not kept || is_kept one.features) && (not (is_kept best) || ltb one.used age))) [
+      | inl so ↦
+          elim (eldest-is kept (suc from) rest (Some from) one.used at (grind only (is, so))) [
+            | inl here ↦ inr (0, grind only (here), grind only, grind only (so))
+            | inr (n, there, within, fine) ↦ inr (suc n, omega only (there), grind only (within), fine)
+          ]
+      | inr so ↦
+          elim (eldest-is kept (suc from) rest best age at (grind only (is, so))) [
+            | inl here ↦ inl here
+            | inr (n, there, within, fine) ↦ inr (suc n, omega only (there), grind only (within), fine)
+          ]
+    ]
+
+pub eldest-some : (kept : Bool) (from : ℕ) (pictures : List Picture) (best age : ℕ)
+    → is_kept (eldest kept from pictures (Some best) age) ≡ true
+eldest-some kept from [] best age = refl
+eldest-some kept from (one ∷ rest) best age =
+    grind (eldest-some kept (suc from) rest from one.used, eldest-some kept (suc from) rest best age)
+
+-- Nothing is found only if no picture has features.
+pub eldest-none : (from : ℕ) (pictures : List Picture) (age : ℕ) → is_kept (eldest true from pictures None age) ≡ false
+    → kept_count pictures ≡ 0
+eldest-none from [] age _ = refl
+eldest-none from (one ∷ rest) age is = grind (eldest-some true (suc from) rest from one.used, eldest-none (suc from) rest age, is)
+
+pub any-found : (from : ℕ) (pictures : List Picture) (age : ℕ) → 0 < length pictures
+    → is_kept (eldest false from pictures None age) ≡ true
+any-found from [] age some = absurd (grind only (some))
+any-found from (one ∷ rest) age _ = grind (eldest-some false (suc from) rest from one.used)
+
+-- ---- Keys
+
+pub same-step : (at : ℕ) (one other : List ℕ) {x y : ℕ} → get_elem? one at ≡ Some x → get_elem? other at ≡ Some y
+    → same (drop at one) (drop at other) ≡ (eqb x y && same (drop (suc at) one) (drop (suc at) other))
+same-step at [] other is _ = absurd (grind only (is))
+same-step at (_ ∷ _) [] _ is = absurd (grind only (is))
+same-step zero (a ∷ one) (b ∷ other) is is' = grind only (is, is')
+same-step (suc at) (a ∷ one) (b ∷ other) is is' = same-step at one other is is'
+
+pub same-is : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) never = absurd (grind only (never))
+same-is (_ ∷ _) [] never = absurd (grind only (never))
+same-is (a ∷ one) (b ∷ other) is = grind (same-is one other, is)
+
+pub same-self : (one : List ℕ) → same one one ≡ true
+same-self [] = refl
+same-self (a ∷ one) = grind (same-self one)

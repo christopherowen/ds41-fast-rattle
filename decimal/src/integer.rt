@@ -1,0 +1,32 @@
+//! Whole numbers in a range.
+
+ghost { from Rattle.core.specs.Numbers.Decimal use ReadsAs, ReadsAsInteger };
+ghost { from RattleIntegers.Integer use ◌≤ℤ◌ };
+
+/// The whole number that a text means, if it is one up to `most`. There may be a `+`, and no `-`, point or exponent.
+#[total]
+pub fn natural_in(text: &[u8], most: u64) -> Option<u64>
+    ensures { (n : ℕ) → result ≡ Some n ↔ (ReadsAs text.now n × n ≤ most) }
+{
+    let Ok(text) = std::str::from_utf8(text) else {
+        return None;
+    };
+    let Ok(n) = text.parse::<u64>() else {
+        return None;
+    };
+    if n <= most { Some(n) } else { None }
+}
+
+/// The whole number that a text means, if it is one from `least` to `most`.
+#[total]
+pub fn integer_in(text: &[u8], least: i64, most: i64) -> Option<i64>
+    ensures { (n : _) → result ≡ Some n ↔ (ReadsAsInteger (2 ^ 63 - 1) text.now n × least ≤ℤ n × n ≤ℤ most) }
+{
+    let Ok(text) = std::str::from_utf8(text) else {
+        return None;
+    };
+    let Ok(n) = text.parse::<i64>() else {
+        return None;
+    };
+    if n >= least && n <= most { Some(n) } else { None }
+}

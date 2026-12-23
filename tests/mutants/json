@@ -1,0 +1,127 @@
+            let (means, after) = escaped(text, now)?;
+            push_char(&mut found, means);
+            now = after;
+=>
+            let (means, after) = escaped(text, now)?;
+            push_char(&mut found, means);
+            now = after + 1;
+----
+            if c < 0x20 {
+                return Err(Wrong::Control(c));
+=>
+            if c < 0x1f {
+                return Err(Wrong::Control(c));
+----
+            if is_text(&found) {
+                return Ok((found, now));
+            }
+            return Err(Wrong::NotUtf8);
+=>
+            return Ok((found, now));
+----
+    if 0xdc00 <= high && high < 0xe000 {
+        return Err(Wrong::Scalar);
+    }
+    if high < 0xd800 || 0xe000 <= high {
+=>
+    if high < 0xd800 || 0xdc00 <= high {
+----
+    if low < 0xdc00 || 0xe000 <= low {
+=>
+    if low < 0xd800 || 0xe000 <= low {
+----
+(high - 0xd800) * 1024 + (low - 0xdc00)
+=>
+(high - 0xd800) * 1024 + (low - 0xd800)
+----
+    if c == b'b' {
+        return Ok((8, after));
+=>
+    if c == b'b' {
+        return Ok((9, after));
+----
+    } else if b'A' <= c && c <= b'F' {
+=>
+    } else if b'A' <= c && c <= b'G' {
+----
+    if at < text.len() && text[at] == b'0' {
+        at += 1;
+    } else {
+        at = digits(text, at)?;
+    }
+=>
+    at = digits(text, at)?;
+----
+    if at < text.len() && text[at] == b'.' {
+        at = digits(text, at + 1)?;
+=>
+    if at < text.len() && text[at] == b'.' {
+        at += 1;
+----
+pub const LEVELS: u32 = 65;
+=>
+pub const LEVELS: u32 = 64;
+----
+        if c == b']' {
+            return Ok((Json::Arr(items), now));
+=>
+        if c == b']' || c == b'}' {
+            return Ok((Json::Arr(items), now));
+----
+    if skip_blanks(text, after) != text.len() {
+=>
+    if after != text.len() {
+----
+    if skip_blanks(text, after) != text.len() {
+=>
+    if skip_blanks(text, after) > text.len() {
+----
+        if c != b' ' && c != b'\n' && c != b'\r' && c != b'\t' {
+=>
+        if c != b' ' && c != b'\n' && c != b'\r' && c != b'\t' && c != 11 {
+----
+            Some(&at) => found[at].value = entry.value,
+=>
+            Some(&at) => found[at / 2].value = entry.value,
+----
+            if *name == *entry.key {
+=>
+            if *name != *entry.key {
+----
+    if c == b'"' || c == b'\\' {
+        out.push(b'\\');
+        out.push(c);
+=>
+    if c == b'"' {
+        out.push(b'\\');
+        out.push(c);
+----
+    if c >= 0x20 {
+        out.push(c);
+=>
+    if c >= 0x1f {
+        out.push(c);
+----
+        out.push(as_hex(c / 16));
+        out.push(as_hex(c % 16));
+=>
+        out.push(as_hex(c % 16));
+        out.push(as_hex(c / 16));
+----
+    push_mark(out, b':', spaced);
+=>
+    push_mark(out, b':', true);
+----
+            let mut first = true;
+            for entry in entries {
+=>
+            let mut first = false;
+            for entry in entries {
+----
+        Wrong::NoLow => out.extend_from_copies(b"missing low surrogate"),
+=>
+        Wrong::NoLow => out.extend_from_copies(b"invalid low surrogate"),
+----
+            push_number(&mut out, text.len().saturating_sub(left) as u64);
+=>
+            push_number(&mut out, left as u64);
