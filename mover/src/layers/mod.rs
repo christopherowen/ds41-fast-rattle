@@ -11,6 +11,7 @@ use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::Buffer;
 use crate::model::HIDDEN;
+use crate::not_ported;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
@@ -93,7 +94,7 @@ impl Layers {
         })
     }
 
-    /// One layer. `forward_single_layer_impl`. Prompts of more than 128 rows still need other kernels than these.
+    /// One layer. `forward_single_layer_impl`.
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
         engram: &mut Engram,
@@ -105,6 +106,11 @@ impl Layers {
         }
         if half.form == Form::Few {
             return self.run_few(on, half, weights, slots, pass);
+        }
+        if half.form != Form::Many || count > mixes::PARTED {
+            self.attention.run(on, half, weights, slots, pass, rows)?;
+            self.experts.run(on, half, weights, pass, rows)?;
+            return not_ported!("the ends of a layer for more than 128 rows");
         }
         if half.starts {
             rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;
