@@ -9,6 +9,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod follower;
 pub mod inbox;
 pub mod memory;
 pub mod reply;

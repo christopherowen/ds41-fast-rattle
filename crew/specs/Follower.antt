@@ -1,0 +1,88 @@
+-- What a rank other than 0 does with each order, and with its mover's answer.
+
+from Prim.Native.Nat use ℕ, ◌*◌
+from Rattle.crew.specs.Memory use fits
+from Rattle.crew.specs.Reply use in_mib
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did, reply-Reply as Reply
+from Rattle.orders.specs use message_fits, message_words, suits
+from Rattle.orders.types use Answer, Order
+from Rattle.wire.specs use starts_with
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What it does, and where it stands then.
+abbrev pub Outcome : Type 0
+Outcome = Step × Phase
+
+abbrev pub Follows : Outcome → (old new : Follower) → (result : Step) → Type 0
+Follows outcome old new result = (result ≡ outcome.0) × (new ≡ record old { phase = outcome.1 })
+
+abbrev pub wrong : Outcome
+wrong = (Step.Wrong, Phase.Ended)
+
+-- Only `Load` isn't the same for all ranks: it has the rank's own number and pack.
+abbrev pub own_order : (rank : ℕ) (pack : List ℕ) → Order → Order
+own_order rank pack (Order.Load _ rows pages slab checks _) = Order.Load rank rows pages slab checks pack
+own_order _ _ order = order
+
+-- Whether so many more slabs leave enough memory.
+abbrev pub has_room : (available : Option ℕ) → (floor slab count : ℕ) → Bool
+has_room available floor slab count = ltb (count * slab) 18446744073709551616 && fits available floor (count * slab)
+
+abbrev pub same_slabs : (one other : List ℕ) → Bool
+same_slabs one other = eqb (length one) (length other) && starts_with one other
+
+-- The kinds of `Map` and `Unmap`.
+abbrev pub needs_memory : (words : List ℕ) → Bool
+needs_memory words = eqb (get_or words 0 0) 2 || eqb (get_or words 0 0) 3
+
+abbrev pub says : Did → (available : Option ℕ) → Step
+says did available = Step.Say (record { did = did; available = in_mib available })
+
+abbrev pub gives : Order → Outcome
+gives order = (Step.Give (message_words order), Phase.Busy order)
+
+-- ## An order
+
+abbrev pub first_in : Follower → Order → Outcome
+first_in me (Order.Load _ rows pages slab checks _) =
+    let own = Order.Load me.rank rows pages slab checks me.pack in cond (message_fits own) (gives own) wrong
+first_in _ _ = wrong
+
+abbrev pub goes_on_in : Follower → Order → (available : Option ℕ) → Outcome
+goes_on_in _ (Order.Load _ _ _ _ _ _) _ = wrong
+goes_on_in me (Order.Map slabs) available =
+    cond (has_room available me.floor me.slab (length slabs)) (gives (Order.Map slabs))
+      (says Did.Full available, Phase.Refused slabs)
+goes_on_in _ order _ = gives order
+
+abbrev pub forgets_in : (slabs : List ℕ) → Order → (available : Option ℕ) → Outcome
+forgets_in slabs (Order.Unmap others) available =
+    cond (same_slabs slabs others) (says Did.Done available, Phase.Idle) wrong
+forgets_in _ _ _ = wrong
+
+abbrev pub takes_in : Follower → Phase → Order → (available : Option ℕ) → Outcome
+takes_in me Phase.New order _ = first_in me order
+takes_in me Phase.Idle order available = goes_on_in me order available
+takes_in _ (Phase.Refused slabs) order available = forgets_in slabs order available
+takes_in _ _ _ _ = wrong
+
+-- ## An answer
+
+-- This one suits the order.
+abbrev pub done_in : Order → Answer → Did × Phase
+done_in _ (Answer.Failed _) = (Did.Failed, Phase.Ended)
+done_in (Order.Map slabs) Answer.Full = (Did.Full, Phase.Refused slabs)
+done_in _ Answer.Full = (Did.Failed, Phase.Ended)
+done_in Order.Stop _ = (Did.Done, Phase.Ended)
+done_in _ _ = (Did.Done, Phase.Idle)
+
+abbrev pub answers_in : Phase → Answer → Did × Phase
+answers_in (Phase.Busy order) answer = cond (suits order answer) (done_in order answer) (Did.Failed, Phase.Ended)
+answers_in _ _ = (Did.Failed, Phase.Ended)

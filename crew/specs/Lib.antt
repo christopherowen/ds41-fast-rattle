@@ -1,4 +1,5 @@
 -- One order at a time, the same on all ranks.
 
+pub mod Follower
 pub mod Memory
 pub mod Reply
