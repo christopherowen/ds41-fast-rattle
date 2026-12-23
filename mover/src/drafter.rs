@@ -98,14 +98,18 @@ pub fn seed_prompts(_all: &mut Loaded, _work: &Work, _kept: usize, _later: bool)
 
 /// Does what `seed_prompts` and `take_rows` have put off. It comes before the next pass, as that has rows of its own,
 /// and before `draft` and copies of a slot's state. `flush_pending_dspark_seed`.
+///
+/// As long as those two aren't ported, they stop the mover, and nothing is ever put off.
 pub fn catch_up(_all: &mut Loaded) -> Result<()> {
-    not_ported!("the drafter's window before the next pass")
+    Ok(())
 }
 
 /// The slot has no rows from `from` on any more. What is still to be done for those isn't done, and its window ends
 /// there. `truncate_dspark_window_slot` and `reset_dspark_window_slot`.
+///
+/// As long as nothing puts rows into a window, each window is empty.
 pub fn forget(_all: &mut Loaded, _slot: u32, _from: u32) -> Result<()> {
-    not_ported!("the end of the drafter's window")
+    Ok(())
 }
 
 /// Puts rows of the last pass into the windows of their slots: a slot, its first row in the pass, the position of that,
