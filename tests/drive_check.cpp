@@ -181,7 +181,7 @@ struct Counts {
     u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0,
         keeps = 0;
     u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, adopted = 0, running = 0,
-        caught = 0, innocent = 0, line = 0, most_kept = 0, limits = 0, after_error = 0;
+        caught = 0, innocent = 0, line = 0, most_kept = 0, limits = 0;
     u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
     u64 ends[6] = {};
     double most_orders = 0;
@@ -582,12 +582,8 @@ private:
         if (other == which) return;
         Request &one = request(which);
         const Request &old = request(other);
-        // To be a failure as soon as `begin` marks the slots that have something of a request with an error.
-        if (old.barred && begun > old.barred) {
-            ++counts_.after_error;
-            if (loud) printf("request %u begins with something of request %u, after an error in that one or in one "
-                "before it\n", which, other);
-        }
+        fail_unless(old.barred == 0 || begun <= old.barred, text("request %u begins with something of request %u, "
+            "after an error in that one or in one before it", which, other));
         one.from.push_back(other);
         if (old.barred && !one.barred) one.barred = old.barred;
     }
@@ -745,9 +741,6 @@ int main(int count, char **words) {
                counts.during, counts.late);
     printf("%" PRIu64 " times there were no more parked slots than may be, and at most %" PRIu64 " of a conversation "
         "and %" PRIu64 " checkpoints\n", counts.limits, counts.line, counts.most_kept);
-    printf("%" PRIu64 " times a request began with something of another one after an error in that one or in one "
-        "before "
-        "it\n", counts.after_error);
     printf("at most %.2f of the orders that are allowed\n", counts.most_orders);
     if (!broken.empty()) {
         printf("%u times %s was wrong:", breaks, broken.c_str());
