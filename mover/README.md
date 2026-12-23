@@ -310,7 +310,7 @@ and each step of a batch is a function in `long/`:
   without them is refused, where ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
-- A pass with images can't go in two batches. The plan has to give it another form.
+- A pass with images can't go in two batches. `plan::in_one_batch` gives its layers another form.
 - `Experts::pairs` has the buffers of the sorted pairs. Prompts in one batch use the same ones.
 - The functions of `long/mixes.rs` take `Places`, and those of `long/bands.rs` take `Bands`, so rows in one batch use
   them too.
@@ -413,7 +413,7 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
-| 5 Long prompts, which is here but for what it needs of 1 and 3 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+| 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
 Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
 much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
@@ -437,8 +437,7 @@ Notes for them:
   graph, and `Layers::run` is written for it.
 - 5 takes the layers of the form `Two`: those below 20 in chunks from 7,168 rows on. It calls `compress_batch`
   (`run_kv_source_write`) and `search` (`launch_prefill_mxf4_full_indexer`) in `layers/attention.rs` (1), and blocks of
-  other prompts need the same two. A prompt that stops between two of these layers
-  has to keep its rows, and `passes/prompt.rs` refuses it until then (3).
+  other prompts need the same two.
 - cuBLASLt needs `unsafe`. Keep it in `products.rs`, with one safe function that takes `Read` and `Write` (1).
   `multiply` in `engram.rs` needs it too, for more than 1024 rows, and the one in `long/search.rs`: until then prompts
   from 4,097 rows on fail there.

@@ -25,7 +25,7 @@ def home(name):
     return '?'
 
 groups = [('start', r'load|start|warm'), ('prefill', r'prefill_.*|resume|image|sample'),
-          ('one', r'decode_1(_again)?|(verify|draft)_1(_deep)?(_again)?|fork'),
+          ('one', r'decode_1(_again)?|(verify|draft)_1(_deep)?(_again)?|fork.*'),
           ('many', r'decode_.*|draft_.*|verify_.*'), ('state', r'checkpoint.*|restore|stop')]
 counts, variants = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
 phase, products = '', collections.defaultdict(collections.Counter)
