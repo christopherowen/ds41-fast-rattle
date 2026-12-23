@@ -194,4 +194,138 @@ def _(rng, alpha, band=0, stride=0, n=3):
         Call('update_twice_and_fold', n, 256, [Slice('x'), Slice('attention'), Slice('post1'), Slice('mix1'), Slice('experts'), Slice('post2'), Slice('mix2'), Slice('along'), alpha, (band or HIDDEN) // 256, stride or n])
 
 
+# ---------------------------------------------------------------- project.rs
+F32 = 0
+
+
+def projection(rng, m):
+    """The streams of some rows with the 24 columns of weights in f32, and what the balance of the mixing matrix takes."""
+    return dict(x=bf16(rng, (m, 4 * HIDDEN), -4, 2), by=rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32), rsqrt=rng.uniform(0.2, 2, m).astype(np.float32), arrived=i32(0), factor=rng.uniform(0.5, 2, 3).astype(np.float32),
+                offset=rng.normal(0, 1, 24).astype(np.float32), before=junk(rng, (m, 4), np.float32), after=junk(rng, (m, 4), np.float32), matrix=junk(rng, (m, 16), np.float32))
+
+
+def balance_cpp(last): return ['arrived', 'factor', F32, 'offset', F32, 'before', 'after', 'matrix'] if last else [None, None, 0, None, 0, None, None, None]
+LAST = 'the last block reads the parts after it has counted the others, and each counts once its parts are written'
+
+
+@test('project_narrow', cases=[dict(m=3), dict(m=11)])
+def _(rng, m):
+    it = projection(rng, m); it = dict(x=it['x'], rsqrt=it['rsqrt'], by=bf16(rng, (24, 4 * HIDDEN), -9, -5), mixes=junk(rng, (m, 24), np.float32))
+    return it, Call('rt_mhc_project_smallm_bf16_kernel', (24, blocks(m, 8)), 256, ['x', 'by', 'rsqrt', 'mixes', m, 4 * HIDDEN]), Call('project_narrow', (24, blocks(m, 8)), 256, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('mixes')])
+
+
+@test('project_wide', cases=[dict(m=3), dict(m=11)])
+def _(rng, m):
+    it = projection(rng, m); it = {k: it[k] for k in ('x', 'by', 'rsqrt')} | dict(mixes=junk(rng, (m, 24), np.float32))
+    return it, Call('rt_mhc_project_smallm_f32_kernel<8, 1, 1, false>', (24, blocks(m, 8)), 256, ['x', 'by', 'rsqrt', 'mixes', m, 4 * HIDDEN] + balance_cpp(False)), Call('project_wide', (24, blocks(m, 8)), 256, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('mixes')])
+
+
+@test('split_weights')
+def _(rng):
+    return dict(by=rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32), out=junk(rng, (80, 4, 3, 24, 64), np.uint16)), Call('rt_split_pack_hc_fn_f32_kernel', (80, 4), 192, ['by', 'out', HIDDEN]), Call('split_weights', (80, 4), 192, [Slice('by'), Slice('out')])
+
+
+def in_8(name, rows, columns, exact, sizes):
+    @test(name, seeds=1, flips=16, handover=LAST, cases=[dict(m=m, last=last) for m, last in sizes])
+    def _(rng, m, last):
+        it = projection(rng, m) | dict(parts=junk(rng, (m, 24, 8), np.float32)); grid = (24 // columns, blocks(m, rows), 8)
+        return it, Call(f'rt_mhc_project_smallm_f32_kernel<{rows}, 8, {columns}, {str(exact).lower()}>', grid, 128, ['x', 'by', 'rsqrt', 'parts', m, 4 * HIDDEN] + balance_cpp(last)), \
+            Call(name, grid, 128, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('parts'), m, part('arrived', last), Slice('factor'), Slice('offset'), Slice('before'), Slice('after'), Slice('matrix')])
+
+
+in_8('project_row_in_8', 1, 1, True, [(1, True), (1, False)])
+in_8('project_4_in_8', 4, 1, False, [(3, True), (4, False)])
+in_8('project_6_in_8', 6, 1, True, [(6, True)])
+in_8('project_8_in_8', 8, 1, False, [(5, True), (8, False)])
+in_8('project_16_in_8', 16, 1, False, [(13, True)])
+in_8('project_many_in_8', 8, 4, False, [(11, True), (17, False)])
+
+
+def in_three(by):
+    """The f32 weights as three bf16 terms, as `split_weights` orders them."""
+    def near(x):
+        bits = x.view(np.uint32).astype(np.uint64); return ((bits + 0x7FFF + (bits >> 16 & 1)) >> 16).astype(np.uint16)
+    out = []; rest = by.copy()
+    for _ in range(3): out.append(near(rest)); rest = rest - (out[-1].astype(np.uint32) << 16).view(np.float32)
+    it = np.stack(out).reshape(3, 24, 4, 80, 64); it = it.transpose(3, 2, 0, 1, 4).reshape(80, 4, 3, 24, 8, 8); turned = np.arange(8) ^ np.arange(24)[:, None] % 8
+    return np.ascontiguousarray(it[:, :, :, np.arange(24)[:, None], turned].reshape(80, 4, 3, 24, 64))
+
+
+def in_40(tiles, split, paired, sizes):
+    name = f'project_{16 * tiles}_in_40' + ('_split' if split else '_paired' if paired else ''); block = 32 * max(tiles, 4)
+    @test(name, seeds=1, flips=16, handover=LAST, cases=[dict(m=m, last=last) for m, last in sizes])
+    def _(rng, m, last):
+        it = projection(rng, m) | dict(parts=junk(rng, (m, 24, 40), np.float32)); grid = (3, 1, 40)
+        if split: it['by'] = in_three(it['by'])
+        return it, Call(f'rt_mhc_project_hilo_tc_split40_kernel<{tiles}, {str(not split).lower()}, {str(paired).lower()}>', grid, block, ['x', 'by', 'parts', m, HIDDEN, 'arrived' if last else None, 'rsqrt'] + balance_cpp(True)[1:]), \
+            Call(name, grid, block, [Slice('x'), Slice('by'), Slice('parts'), m, part('arrived', last), Slice('rsqrt'), Slice('factor'), Slice('offset'), Slice('before'), Slice('after'), Slice('matrix')])
+
+
+for it in (1, 2, 4, 6, 8):
+    for split in (False, True): in_40(it, split, False, [(16 * it - 3, True), (16 * it, False)] if it < 4 else [(16 * it - 5, True)])
+in_40(1, False, True, [(5, True), (16, True)])
+
+
+# ---------------------------------------------------------------- next.rs
+def tile_inputs(rng, m, narrow=True, floats=True, spread=False):
+    """What the kernels between two halves of a layer read and write. With `spread` some values are too small or large for exact squares in f32."""
+    def values(*shape):
+        it = bf16(rng, shape, -5, 2)
+        if spread: far = rng.random(shape) < 0.02; it[far] = bf16(rng, int(far.sum()), -100, 50, 0)
+        return it
+    by = rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32)
+    return dict(x=values(m, 4 * HIDDEN), sub=values(m, HIDDEN) if narrow else floats_like(rng, values(m, HIDDEN)), post=weights(rng, (m, 4)), mix=weights(rng, (m, 16)), pre=weights(rng, (m, 4)), by=by if floats else in_three(by),
+                norm=bf16(rng, HIDDEN, -2, 1), after=junk(rng, (m, 4 * HIDDEN), np.uint16), mixes=junk(rng, (m, 24), np.float32), out=junk(rng, (m, HIDDEN), np.uint16), codes=junk(rng, (m, HIDDEN), np.uint8), scales=junk(rng, (m, HIDDEN // 32), np.uint8))
+
+
+def floats_like(rng, bits):
+    """f32 values that don't lie on bf16 ones."""
+    return ((bits.astype(np.uint32) << 16) | rng.integers(0, 65536, bits.shape, np.uint32)).view(np.float32)
+
+
+def low(it): return str(it).lower()
+def picked(it, names): return {n: it[n] for n in names.split()}
+
+
+for floats_ in (False, True):
+    @test('project_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=19, keep=1), dict(m=16, keep=0, spread=True)])
+    def _(rng, m, keep, spread=False, floats_=floats_):
+        it = picked(tile_inputs(rng, m, floats=floats_, spread=spread), 'x pre by norm mixes out codes scales')
+        return it, Call(f'rt_mhc_project_and_pre_mix_fused_hilo_kernel<{low(floats_)}>', blocks(m, 16), 128, ['x', 'pre', 'by', 'norm', 'mixes', 'out', 'codes', 'scales', m, HIDDEN, 1e-6, keep]), \
+            Call('project_and_norm' + ('' if floats_ else '_split'), blocks(m, 16), 128, [Slice(n) for n in ('x', 'pre', 'by', 'norm', 'mixes', 'out', 'codes', 'scales')] + [m, 1e-6, keep])
+
+
+def update_and_norm(narrow, floats_, exact):
+    name = ('update_and_norm' if narrow else 'update_wide_and_norm') + ('' if floats_ else '_split') + ('_exact' if exact else '')
+    cases = [dict(m=19, keep=1), dict(m=21, keep=0, spread=True)] + ([dict(m=37, keep=0, grid=2), dict(m=35, keep=1, grid=2, packed=True)] if exact else [])
+    @test(name, seeds=1, flips=16, cases=cases)
+    def _(rng, m, keep, spread=False, grid=None, packed=False):
+        it = tile_inputs(rng, m, narrow, floats_, spread) | dict(packed=junk(rng, (m, 5328), np.uint8)); grid = grid or blocks(m, 16)
+        cpp = ['x', 'sub', 'post', 'mix', 'pre', 'by', 'norm', some('after', not packed), 'mixes', 'out', some('codes', not packed), some('scales', not packed), m, HIDDEN, 1e-6, keep]
+        return it, Call(f"rt_mhc_post_update_next_fused_{'p13e' if exact else 'hilo'}_kernel<{low(narrow)}, {low(floats_)}>", grid, 128, cpp + ([0, some('packed', packed), 5328] if exact else [])), \
+            Call(name, grid, 128, [Slice(n) for n in ('x', 'sub', 'post', 'mix', 'pre', 'by', 'norm')] + [part('after', not packed), Slice('mixes'), Slice('out'), part('codes', not packed), part('scales', not packed), part('packed', packed), m, 1e-6, keep])
+
+
+for it in range(8): update_and_norm(bool(it & 1), bool(it & 2), bool(it & 4))
+
+
+def twice_inputs(rng, m, band, stride, **more):
+    it = tile_inputs(rng, m, **more); return it | dict(post1=weights(rng, (m, 4)), mix1=weights(rng, (m, 16)), experts=bf16(rng, max(m, stride) * HIDDEN, -5, 2))
+
+
+for floats_ in (False, True):
+    @test('update_twice_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=19, keep=1), dict(m=21, keep=0, spread=True, band=2560), dict(m=37, keep=0, grid=2, band=1280, stride=40)])
+    def _(rng, m, keep, spread=False, grid=None, band=0, stride=0, floats_=floats_):
+        it = twice_inputs(rng, m, band, stride, floats=floats_, spread=spread); it = {n: b for n, b in it.items() if n != 'after'}; grid = grid or blocks(m, 16)
+        names = ['x', 'sub', 'post1', 'mix1', 'experts', 'post', 'mix', 'pre', 'by', 'norm', 'mixes', 'out', 'codes', 'scales']
+        return it, Call(f'rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel<{low(floats_)}>', grid, 128, names + [m, HIDDEN, 1e-6, keep, band, stride]), \
+            Call('update_twice_and_norm' + ('' if floats_ else '_split'), grid, 128, [Slice(n) for n in names] + [m, 1e-6, keep, (band or HIDDEN) // 8, stride or m])
+
+
+@test('update_twice', cases=[dict(), dict(band=2560), dict(band=1280, stride=5)])
+def _(rng, band=0, stride=0, m=3):
+    names = ['x', 'sub', 'post1', 'mix1', 'experts', 'post', 'mix']; it = twice_inputs(rng, m, band, stride)
+    return {n: it[n] for n in names}, Call('rt_mhc_post_update_skip_h4b_kernel', (3, m), 256, names + [m, HIDDEN, band, stride]), Call('update_twice', (3, m), 256, [Slice(n) for n in names] + [(band or HIDDEN) // 8, stride or m])
+
+
 if __name__ == '__main__': main('streams')
