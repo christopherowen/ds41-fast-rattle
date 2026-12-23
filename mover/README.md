@@ -302,6 +302,7 @@ A row reads the last 128 tokens of its slot, and in most layers up to 512 compre
 | File | What |
 |---|---|
 | `whole.rs` | rows that every rank has (`Many`): each does a quarter of the heads, and the ring adds up their outputs |
+| `few.rs` | decode passes (`Few`). Every rank has these rows too, but makes only a quarter of what their queries and keys come from |
 | `shared.rs` | rows that the ranks share (`Blocks`, `Fourths`). Below layer 20, and in fourths, a rank does all heads of its rows. From layer 20 on blocks go another way: each does a quarter of the heads of all rows, and then they swap the outputs |
 | `entries.rs` | how layers 2, 8, 14 and 20 make entries, and put them on the pages of their slots |
 | `index.rs`, `search.rs` | the 512 entries that each row reads in these layers, and in the ones after them up to the next one of these |
@@ -314,8 +315,13 @@ A row reads the last 128 tokens of its slot, and in most layers up to 512 compre
   slot has.
 - `Slots::send` tells `Certified` in `bounds.rs` where a pass starts to write in a slot. What was known of the slot's
   pages from there on doesn't hold any more, and the next search that uses bounds finds it anew.
-- `products.rs` has the kernels for up to 1,024 rows, by their number. For more cuBLASLt has the way, and its scales of
-  the matrices are in tiles, which a kernel puts in order at the start.
+- In a decode pass the kernels that make a rank's part of something put it right into the ring's memory, and the last
+  block of the last of them sends it. For up to 48 rows the matrix of the way back is packed (`packed.rs`), and for more
+  it is as it was.
+- The launches of a decode pass are in graphs, so they are chosen by `Alike` and by the layer, and by nothing else. How
+  many entries the searches of a few rows look at comes from the pass's own numbers in `Rows`.
+- `products.rs` has the kernels of prompts for up to 1,024 rows, by their number. For more cuBLASLt has the way, and
+  its scales of the matrices are in tiles, which a kernel puts in order at the start.
 
 ## Long prompts
 
@@ -436,14 +442,11 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 
 | Package | Files here | From `src/runtime` | Lines |
 |---|---|---|---|
-| 1 Attention | `layers/attention.rs`, `layers/attention/`, `products.rs` | `25_attention`; `run_kv_source_write` and `_impl` of `24_engram_kv_write`; `23_cqsp_comm` but for the Engram; cuBLASLt with `prewarm_prefill_cublaslt` of `22_init_lifecycle` | 1,060 of 1,610 |
+| 1 Attention, which is there | `layers/attention.rs`, `layers/attention/`, `products.rs` | `25_attention`; `run_kv_source_write` and `_impl` of `24_engram_kv_write`; `23_cqsp_comm` but for the Engram; cuBLASLt with `prewarm_prefill_cublaslt` of `22_init_lifecycle` | 1,060 of 1,610 |
 | 2 Experts and the layer, which are there | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/shared.rs`, `layers/ahead.rs`, `layers/mixes.rs`, `packed.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
-
-Package 1 is done for prompts. Decode passes have kernels of their own for it, and `Attention::run_few` says
-`not_ported!`.
 
 Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
 much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
