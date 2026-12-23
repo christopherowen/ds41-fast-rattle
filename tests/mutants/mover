@@ -88,13 +88,13 @@ const EARLY: usize = 15;
 =>
                     gather_bytes_wide(&state, &slab, &mut out, n, apart, at, lag, 0, peer + 1));
 ----
-self.flags()? | TO_HALVES, at as i32)
+        let flags = self.flags()? | TO_HALVES;
 =>
-self.flags()?, at as i32)
+        let flags = self.flags()?;
 ----
-            ..=512 => with!(32,
+            ..=512 => with!(
 =>
-            ..=500 => with!(32,
+            ..=500 => with!(
 ----
 if is_main(on) { 32 } else { 16 }
 =>

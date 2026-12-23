@@ -224,7 +224,8 @@ impl Exam {
         let at = slot_of(seq);
         if waves == 2 {
             // The columns of the first wave, which only the GPU knows.
-            let place = self.ring.memory()?.state::<State>()?.cu_deviceptr() + (offset_of!(State, split) + 4 * at) as u64;
+            let place =
+                self.ring.memory()?.state::<State>()?.cu_deviceptr() + (offset_of!(State, split) + 4 * at) as u64;
             let split = (HIDDEN / 2) as u32;
             // SAFETY: the stream has ended, and the word is in the state.
             unsafe { sys::cuMemcpyHtoD_v2(place, (&raw const split).cast(), 4) }.result().during("set the columns")?;
@@ -333,7 +334,9 @@ impl Exam {
             let (on, turn, me) = (&self.beside, self.turn, self.rank);
             // Each rank adds up a quarter of the columns of all rows, in a band that starts with column 0.
             let (columns, values) = (HIDDEN / RANKS, rows * HIDDEN / RANKS);
-            let part = |rank: usize, of: usize, i: usize| number(turn, rank, i / columns * HIDDEN + of * columns + i % columns);
+            let part = |rank: usize, of: usize, i: usize| {
+                number(turn, rank, i / columns * HIDDEN + of * columns + i % columns)
+            };
             // The last row of rank 3 has nothing in it.
             let empty = values - columns;
             let mut own = self.put(&vec![7f32; values])?;
@@ -379,7 +382,8 @@ impl Exam {
         for each in [1, 8, 1000, 70_000] {
             self.turn += 1;
             let all = self.ring.gather_host(&self.bytes(self.rank, each))?;
-            let fits = all.len() == RANKS * each && (0..).zip(&all).all(|(i, &it)| it == byte(self.turn, i / each, i % each));
+            let fits =
+                all.len() == RANKS * each && (0..).zip(&all).all(|(i, &it)| it == byte(self.turn, i / each, i % each));
             check!(fits, "wrong bytes from the CPUs, {each} of each");
         }
         check!(self.ring.vote(true)?, "all voted yes, and the result is no");

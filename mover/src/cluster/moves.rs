@@ -119,12 +119,14 @@ impl Cluster {
     }
 
     /// `ring_allgather_bytes`. Without `own`, this rank's part is at its place in `all`.
-    pub(super) fn gather_bytes(
-        &self, on: &Stream, own: Option<&Read<'_, u8>>, all: &mut Write<'_, u8>,
-    ) -> Result<()> {
+    pub(super) fn gather_bytes(&self, on: &Stream, own: Option<&Read<'_, u8>>, all: &mut Write<'_, u8>) -> Result<()> {
         let (each, flags) = (all.len() / RANKS, self.flags()?);
         check!(all.len().is_multiple_of(RANKS), "quarters of {} bytes", all.len());
-        check!(own.is_none_or(|own| own.len() == each), "{} bytes for quarters of {each}", own.map_or(0, |own| own.len()));
+        check!(
+            own.is_none_or(|own| own.len() == each),
+            "{} bytes for quarters of {each}",
+            own.map_or(0, |own| own.len())
+        );
         if each == 0 {
             return Ok(());
         }
@@ -138,30 +140,33 @@ impl Cluster {
         let (most, count) = (most_blocks(on), |piece: usize| IN_A_SLOT.min(each - piece * IN_A_SLOT));
         // Kernels run one after another here, and both steps need it.
         let all = RefCell::new(all);
-        in_pieces(each.div_ceil(IN_A_SLOT), IN_A_SLOT.min(each), |piece| {
-            let (from, count, all) = (piece * IN_A_SLOT, count(piece), all.borrow());
-            let mine = match own {
-                Some(own) => own.part::<u8>(from..from + count)?,
-                None => all.seen(first + from..first + from + count)?,
-            };
-            let blocks = blocks(work(count, 0, 1), most);
-            if is_wide(count) {
-                self.send(on, Bytes::Wide(&*mine.of()?), blocks, op::GATHER_BYTES, flags)
-            } else {
-                self.send(on, Bytes::Bytes(&mine), blocks, op::GATHER_BYTES, flags)
-            }
-        }, |piece, lag| {
-            let (from, count, peers_only) = (piece * IN_A_SLOT, count(piece), own.is_none());
-            let taken = Taken { from, count, lag, peers_only, is_wide: is_wide(count), most };
-            self.take_bytes(on, &mut all.borrow_mut(), taken)
-        })
+        in_pieces(
+            each.div_ceil(IN_A_SLOT),
+            IN_A_SLOT.min(each),
+            |piece| {
+                let (from, count, all) = (piece * IN_A_SLOT, count(piece), all.borrow());
+                let mine = match own {
+                    Some(own) => own.part::<u8>(from..from + count)?,
+                    None => all.seen(first + from..first + from + count)?,
+                };
+                let blocks = blocks(work(count, 0, 1), most);
+                if is_wide(count) {
+                    self.send(on, Bytes::Wide(&*mine.of()?), blocks, op::GATHER_BYTES, flags)
+                } else {
+                    self.send(on, Bytes::Bytes(&mine), blocks, op::GATHER_BYTES, flags)
+                }
+            },
+            |piece, lag| {
+                let (from, count, peers_only) = (piece * IN_A_SLOT, count(piece), own.is_none());
+                let taken = Taken { from, count, lag, peers_only, is_wide: is_wide(count), most };
+                self.take_bytes(on, &mut all.borrow_mut(), taken)
+            },
+        )
     }
 
     /// Up to 32 KiB of each rank: `ds41_ring_stage_and_signal_bytes_1cta_kernel` and
     /// `ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel`.
-    fn gather_few(
-        &self, on: &Stream, own: Option<&Read<'_, u8>>, all: &mut Write<'_, u8>, each: usize,
-    ) -> Result<()> {
+    fn gather_few(&self, on: &Stream, own: Option<&Read<'_, u8>>, all: &mut Write<'_, u8>, each: usize) -> Result<()> {
         let (n, flags, first) = (each as u64, self.flags()?, self.rank as usize * each);
         let Parts { control, state, slab } = self.parts()?;
         macro_rules! with {
@@ -175,12 +180,27 @@ impl Cluster {
             }};
         }
         match each {
-            ..=512 => with!(32, send_bytes_32, prepare_send_bytes_32, wait_and_gather_bytes_32,
-                prepare_wait_and_gather_bytes_32),
-            ..=4096 => with!(256, send_bytes_256, prepare_send_bytes_256, wait_and_gather_bytes_256,
-                prepare_wait_and_gather_bytes_256),
-            _ => with!(512, send_bytes_512, prepare_send_bytes_512, wait_and_gather_bytes_512,
-                prepare_wait_and_gather_bytes_512),
+            ..=512 => with!(
+                32,
+                send_bytes_32,
+                prepare_send_bytes_32,
+                wait_and_gather_bytes_32,
+                prepare_wait_and_gather_bytes_32
+            ),
+            ..=4096 => with!(
+                256,
+                send_bytes_256,
+                prepare_send_bytes_256,
+                wait_and_gather_bytes_256,
+                prepare_wait_and_gather_bytes_256
+            ),
+            _ => with!(
+                512,
+                send_bytes_512,
+                prepare_send_bytes_512,
+                wait_and_gather_bytes_512,
+                prepare_wait_and_gather_bytes_512
+            ),
         }
         Ok(())
     }
@@ -221,24 +241,29 @@ impl Cluster {
         let fits = from.len() == to.len() && from.len().is_multiple_of(RANKS);
         check!(fits, "quarters of {} bytes for {}", from.len(), to.len());
         let count = |piece: usize| TO_EACH.min(each - piece * TO_EACH);
-        in_pieces(each.div_ceil(TO_EACH), TO_EACH.min(each), |piece| {
-            let (n, at) = (count(piece), (piece * TO_EACH) as u64);
-            self.wait_for_room(on)?;
-            let Parts { state, slab, .. } = self.parts()?;
-            let blocks = blocks(work(n, each, PEERS), most);
-            // This rank's own part stays, and `take_swap` finds it in `from`.
-            launch!(self, on, blocks x 256, swap.prepare_stage_swap,
+        in_pieces(
+            each.div_ceil(TO_EACH),
+            TO_EACH.min(each),
+            |piece| {
+                let (n, at) = (count(piece), (piece * TO_EACH) as u64);
+                self.wait_for_room(on)?;
+                let Parts { state, slab, .. } = self.parts()?;
+                let blocks = blocks(work(n, each, PEERS), most);
+                // This rank's own part stays, and `take_swap` finds it in `from`.
+                launch!(self, on, blocks x 256, swap.prepare_stage_swap,
                 stage_swap(from, &slab, &state, n as u64, each as u64, at, 1));
-            self.ring(on, op::SWAP_BYTES, n, 1, flags, -1)
-        }, |piece, lag| {
-            let (n, at) = (count(piece), (piece * TO_EACH) as u64);
-            self.wait_for_bytes(on, n, lag, &Hints::default())?;
-            let Parts { state, slab, .. } = self.parts()?;
-            let blocks = blocks(work(n, each, RANKS), most);
-            launch!(self, on, blocks x 256, swap.prepare_take_swap,
+                self.ring(on, op::SWAP_BYTES, n, 1, flags, -1)
+            },
+            |piece, lag| {
+                let (n, at) = (count(piece), (piece * TO_EACH) as u64);
+                self.wait_for_bytes(on, n, lag, &Hints::default())?;
+                let Parts { state, slab, .. } = self.parts()?;
+                let blocks = blocks(work(n, each, RANKS), most);
+                launch!(self, on, blocks x 256, swap.prepare_take_swap,
                 take_swap(&state, &slab, from, to, n as u64, each as u64, at, lag, 0, each as u64));
-            Ok(())
-        })
+                Ok(())
+            },
+        )
     }
 
     /// `ring_w2_direct_mr_reserve_tx`.
@@ -246,7 +271,11 @@ impl Cluster {
         let Band { at, values, empty, empties, ranks, ahead } = band;
         fits(values)?;
         let inside = empties == 0 || empty.checked_add(empties).is_some_and(|end| end <= values);
-        check!(inside && own.len() == values, "a band of {values} numbers with {} here, {empty} and {empties}", own.len());
+        check!(
+            inside && own.len() == values,
+            "a band of {values} numbers with {} here, {empty} and {empties}",
+            own.len()
+        );
         let Parts { control, state, slab } = self.parts()?;
         launch!(self, on, 1 x 32, send.prepare_reserve, reserve(
             &control, &state, &slab, &mut *own.part(..)?, at, values as u32, empty as u32, empties as u32, ranks, ahead,

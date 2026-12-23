@@ -17,7 +17,10 @@ pub const LOOKS_FOR_ROOM: u32 = 20_000_000;
 
 /// A launch of blocks in a row, `launch!(self, on, BLOCKS x THREADS, PROGRAM.prepare_NAME, NAME(ARGUMENTS))`.
 macro_rules! launch {
-    ($of:expr, $on:expr, $blocks:tt x $threads:tt, $program:ident.$prepare:ident, $kernel:ident($($given:expr),+ $(,)?)) => {{
+    (
+        $of:expr, $on:expr, $blocks:tt x $threads:tt, $program:ident.$prepare:ident,
+        $kernel:ident($($given:expr),+ $(,)?)
+    ) => {{
         let program = &$of.kernels.ring.$program;
         let ready = $of.kernels.one($blocks, $threads, |shape| program.$prepare(shape))?;
         program.$kernel($on, &*ready, $($given),+)?;

@@ -37,7 +37,8 @@ impl Hints {
     /// Whether a stream goes on after the wait: `take_l2_post`.
     pub fn go_on(&self) -> bool {
         // The GPU copies by 16 bytes there.
-        let whole = [&self.first, &self.second].into_iter().flatten().all(|part| part.cu_deviceptr().is_multiple_of(16));
+        let whole =
+            [&self.first, &self.second].into_iter().flatten().all(|part| part.cu_deviceptr().is_multiple_of(16));
         self.after > 0 && self.any() && whole
     }
 
@@ -62,8 +63,8 @@ pub struct Ahead {
     stream: Stream,
     fork: Event,
     joined: Event,
-    /// Where the hints of a wait stopped, sixteen words for each. The C++ has one place for all, which the next wait may
-    /// write while the stream still reads it.
+    /// Where the hints of a wait stopped, sixteen words for each. The C++ has one place for all, which the next wait
+    /// may write while the stream still reads it.
     cursors: RefCell<Buffer<u32>>,
     /// How many of these are in use since the last `join`.
     used: Cell<usize>,

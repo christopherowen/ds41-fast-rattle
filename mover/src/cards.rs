@@ -27,7 +27,9 @@ pub enum Order {
 pub enum Answer {
     Opened(Box<Offer>),
     /// For each rank, whether messages can go to and from it. A rank can't send itself any.
-    Connected { messages: [bool; RANKS] },
+    Connected {
+        messages: [bool; RANKS],
+    },
     /// This rank has heard from all others over the ring.
     Started,
 }

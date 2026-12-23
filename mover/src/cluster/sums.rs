@@ -72,9 +72,7 @@ impl Cluster {
     }
 
     /// `ring_direct_mr_finish_allreduce_f32`: takes the sum of what the ranks have placed.
-    pub(super) fn take_sum(
-        &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, hints: Hints,
-    ) -> Result<()> {
+    pub(super) fn take_sum(&self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, hints: Hints) -> Result<()> {
         let (count, Parts { control, state, slab }) = (values.len(), self.parts()?);
         check!(0 < count && count <= IN_A_SLOT, "a sum of {count} numbers in one slot");
         let mut out = values.part::<u32>(..)?;
@@ -121,8 +119,10 @@ impl Cluster {
                 wait_for_four_waves(&control, &state, 0, LOOKS)),
             (false, true) => launch!(self, on, 1 x 32, wait_for_four_waves_early.prepare_wait_for_four_waves_early,
                 wait_for_four_waves_early(&control, &state, 0, LOOKS)),
-            (true, false) => launch!(self, on, 1 x 256, wait_for_four_waves_and_fetch.prepare_wait_for_four_waves_and_fetch,
-                wait_for_four_waves_and_fetch(&control, &state, first, second, &cursor, 0, LOOKS)),
+            (true, false) => {
+                launch!(self, on, 1 x 256, wait_for_four_waves_and_fetch.prepare_wait_for_four_waves_and_fetch,
+                wait_for_four_waves_and_fetch(&control, &state, first, second, &cursor, 0, LOOKS))
+            }
             (true, true) => launch!(self, on, 1 x 256,
                 wait_for_four_waves_early_and_fetch.prepare_wait_for_four_waves_early_and_fetch,
                 wait_for_four_waves_early_and_fetch(&control, &state, first, second, &cursor, 0, LOOKS)),
@@ -171,8 +171,10 @@ impl Cluster {
             (false, true) => launch!(self, on, 1 x 32,
                 wait_for_two_waves_then_early.prepare_wait_for_two_waves_then_early,
                 wait_for_two_waves_then_early(&control, &state, 0, LOOKS)),
-            (true, false) => launch!(self, on, 1 x 256, wait_for_two_waves_and_fetch.prepare_wait_for_two_waves_and_fetch,
-                wait_for_two_waves_and_fetch(&control, &state, first, second, &cursor, 0, LOOKS)),
+            (true, false) => {
+                launch!(self, on, 1 x 256, wait_for_two_waves_and_fetch.prepare_wait_for_two_waves_and_fetch,
+                wait_for_two_waves_and_fetch(&control, &state, first, second, &cursor, 0, LOOKS))
+            }
             (true, true) => launch!(self, on, 1 x 256,
                 wait_for_two_waves_then_early_and_fetch.prepare_wait_for_two_waves_then_early_and_fetch,
                 wait_for_two_waves_then_early_and_fetch(&control, &state, first, second, &cursor, 0, LOOKS)),
@@ -238,8 +240,24 @@ impl Cluster {
             let program = &kernels.end_after_wait;
             let ready = self.kernels.one(1, 256, |shape| program.prepare_end_after_wait(shape))?;
             program.end_after_wait(
-                on, &*ready, &control, &state, &slab, &streams, shares, crossed, weighed, &norm, &mut next, &mut scale,
-                &mut input, &mut codes, &mut scales, EPSILON, u32::from(way == FOUR_WAVES), LOOKS,
+                on,
+                &*ready,
+                &control,
+                &state,
+                &slab,
+                &streams,
+                shares,
+                crossed,
+                weighed,
+                &norm,
+                &mut next,
+                &mut scale,
+                &mut input,
+                &mut codes,
+                &mut scales,
+                EPSILON,
+                u32::from(way == FOUR_WAVES),
+                LOOKS,
             )?;
             return Ok(());
         }
@@ -250,8 +268,22 @@ impl Cluster {
                 let program = &kernels.$program;
                 let ready = self.kernels.one(rows, 256, |shape| program.$prepare(shape))?;
                 program.$program(
-                    on, &*ready, &state, &slab, &streams, shares, crossed, weighed, &norm, &mut next, &mut scale,
-                    &mut input, &mut codes, &mut scales, way, EPSILON,
+                    on,
+                    &*ready,
+                    &state,
+                    &slab,
+                    &streams,
+                    shares,
+                    crossed,
+                    weighed,
+                    &norm,
+                    &mut next,
+                    &mut scale,
+                    &mut input,
+                    &mut codes,
+                    &mut scales,
+                    way,
+                    EPSILON,
                 )?;
             }};
         }
@@ -261,8 +293,23 @@ impl Cluster {
                 let program = &kernels.$program;
                 let ready = self.kernels.two([$blocks, rows], [$threads, 1], |shape| program.$prepare(shape))?;
                 program.$program(
-                    on, &*ready, &state, &slab, &streams, shares, crossed, weighed, &norm, &mut next, &mut scale,
-                    &mut input, &mut codes, &mut scales, &meeting, way, EPSILON,
+                    on,
+                    &*ready,
+                    &state,
+                    &slab,
+                    &streams,
+                    shares,
+                    crossed,
+                    weighed,
+                    &norm,
+                    &mut next,
+                    &mut scale,
+                    &mut input,
+                    &mut codes,
+                    &mut scales,
+                    &meeting,
+                    way,
+                    EPSILON,
                 )?;
             }};
         }
@@ -301,14 +348,32 @@ impl Cluster {
                 let program = &kernels.$program;
                 let ready = self.kernels.one(rows, 256, |shape| program.$prepare(shape))?;
                 program.$program(
-                    on, &*ready, &state, &slab, &streams, &it.shares, &it.crossed, &it.weighed, &wide, &narrow,
-                    &mut next, &mut scale, &mut input, &mut codes, &mut scales, &mut before, it.drafts as u32, length,
+                    on,
+                    &*ready,
+                    &state,
+                    &slab,
+                    &streams,
+                    &it.shares,
+                    &it.crossed,
+                    &it.weighed,
+                    &wide,
+                    &narrow,
+                    &mut next,
+                    &mut scale,
+                    &mut input,
+                    &mut codes,
+                    &mut scales,
+                    &mut before,
+                    it.drafts as u32,
+                    length,
                     EPSILON,
                 )?;
             }};
         }
         match sent {
-            Sent::Placed { halves: true } => update!(update_streams_from_quarters, prepare_update_streams_from_quarters),
+            Sent::Placed { halves: true } => {
+                update!(update_streams_from_quarters, prepare_update_streams_from_quarters)
+            }
             _ => update!(update_streams_from_sums, prepare_update_streams_from_sums),
         }
         Ok(())

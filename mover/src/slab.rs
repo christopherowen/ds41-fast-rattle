@@ -55,9 +55,11 @@ impl Shared {
         let gpu = device.context().cu_device();
         let mut node = 0;
         // SAFETY: the call writes one number.
-        unsafe { sys::cuDeviceGetAttribute(&mut node, sys::CUdevice_attribute_enum_CU_DEVICE_ATTRIBUTE_HOST_NUMA_ID, gpu) }
-            .result()
-            .during("ask for the memory next to the GPU")?;
+        unsafe {
+            sys::cuDeviceGetAttribute(&mut node, sys::CUdevice_attribute_enum_CU_DEVICE_ATTRIBUTE_HOST_NUMA_ID, gpu)
+        }
+        .result()
+        .during("ask for the memory next to the GPU")?;
         let host = sys::CUmemLocationType_enum_CU_MEM_LOCATION_TYPE_HOST_NUMA;
         // A computer without such nodes says -1, and then all its memory is in the first.
         let node = place(host, node.max(0));

@@ -1,7 +1,7 @@
 //! The ring of the four ranks: `ClusterMesh` in `06_cluster_mesh.cuh`, as far as the mover uses it.
 //!
-//! A kernel puts bytes into the slab and rings a bell. The thread of `mover-ring` lets the network cards write them into
-//! the slabs of the other ranks, and kernels of `kernels/ring` wait for what comes from these. So all of this only
+//! A kernel puts bytes into the slab and rings a bell. The thread of `mover-ring` lets the network cards write them
+//! into the slabs of the other ranks, and kernels of `kernels/ring` wait for what comes from these. So all of this only
 //! launches kernels, except for the few bytes that go from host to host.
 //!
 //! - `launches` has what most launches need, and the kernels that send and wait.
@@ -159,7 +159,11 @@ impl Ring for Cluster {
                 (Stage::Running(self.start(opened, messages, cpu)?), Answer::Started)
             }
             (before, order) => {
-                return Err(Error::new(format!("order {} doesn't come here: the ring {}", order.kind(), before.name())));
+                return Err(Error::new(format!(
+                    "order {} doesn't come here: the ring {}",
+                    order.kind(),
+                    before.name()
+                )));
             }
         };
         *stage = next;
@@ -173,8 +177,8 @@ impl Ring for Cluster {
         if let Stage::Running(mut mesh) = replace(&mut *self.stage.borrow_mut(), Stage::Ended) {
             self.slab.is_well()?;
             mesh.drain()?;
-            // A rank whose bytes haven't all been taken needs the others' queue pairs still. So they all say that theirs
-            // have, before anybody goes.
+            // A rank whose bytes haven't all been taken needs the others' queue pairs still. So they all say that
+            // theirs have, before anybody goes.
             mesh.hosts(|hosts| hosts.small(&[1]))?;
             mesh.close();
         }
