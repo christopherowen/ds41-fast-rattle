@@ -1,9 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.engram.crate.given as given
+use Rattle.engram.specs.Cache as cache
 use Rattle.engram.specs.Hash as hash
 use Rattle.engram.specs.Once as once
 use Rattle.engram.specs.Runs as runs
+use Rattle.engram.specs.Share as share
 use Rattle.engram.specs.Table as table
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from RattleGenerated.Prelude use Some
@@ -94,4 +96,38 @@ runs-runs = record {
   loop-page = λ now.
       (now.found ++ runs.runs_after now.now now.page-iterator ≡ runs.runs now.pages.now)
       × runs.Goes now.now now.page-iterator;
+}
+
+abbrev pub cache-place {𝓁} : given.cache-place-given {𝓁, _}
+cache-place = record {
+  loop-at = λ now.
+      (now.at + cache.place now.row (drop now.at now.kept.now) ≡ cache.place now.row now.kept.now)
+      × (now.at ≤ length now.kept.now);
+  loop-at-measure = λ now. length now.kept - now.at;
+}
+
+abbrev pub cache-look_all {𝓁} : given.cache-look_all-given {𝓁, _}
+cache-look_all = record {
+  loop-row = λ now.
+      cache.Fine now.room now.kept.old
+      × (now.slots ++ cache.slots_of now.kept.old now.row-iterator ≡ cache.slots_of now.args.kept.old now.rows.now)
+      × (cache.look_all now.row-iterator now.kept.old ≡ cache.look_all now.rows.now now.args.kept.old);
+}
+
+abbrev pub cache-keep_all {𝓁} : given.cache-keep_all-given {𝓁, _}
+cache-keep_all = record {
+  loop-row = λ now.
+      cache.Fine now.room now.kept.old
+      × (now.slots ++ cache.slots_for now.room now.row-iterator now.kept.old
+        ≡ cache.slots_for now.room now.rows.now now.args.kept.old)
+      × (cache.after_all now.room now.row-iterator now.kept.old ≡ cache.after_all now.room now.rows.now now.args.kept.old)
+      × (length now.row-iterator ≤ now.room);
+}
+
+abbrev pub share-sent {𝓁} : given.share-sent-given {𝓁, _}
+share-sent = record {
+  loop-owner = λ now.
+      (now.found ++ share.sent now.pass.now now.from now.to now.index now.owner-iterator
+        ≡ share.sent now.pass.now now.from now.to 0 now.owners.now)
+      × (now.index + length now.owner-iterator ≡ length now.owners.now);
 }

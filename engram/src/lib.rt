@@ -6,7 +6,10 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod cache;
 pub mod hash;
 pub mod once;
+pub mod passes;
 pub mod runs;
+pub mod share;
 pub mod table;

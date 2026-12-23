@@ -1,0 +1,110 @@
+-- Which rows are kept in memory, and in which slots. The one that was used last comes first.
+
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Rattle.engram.types use cache-Held as Held
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+abbrev pub held : (row slot : ℕ) → Held
+held row slot = record { row = row; slot = slot; }
+
+abbrev pub place : (row : ℕ) → List Held → ℕ
+place _ [] = 0
+place row (one ∷ rest) = cond (eqb one.row row) 0 (suc (place row rest))
+
+abbrev pub slot_of : List Held → (row : ℕ) → Option ℕ
+slot_of [] _ = None
+slot_of (one ∷ rest) row = cond (eqb one.row row) (Some one.slot) (slot_of rest row)
+
+abbrev pub without : (row : ℕ) → List Held → List Held
+without _ [] = []
+without row (one ∷ rest) = cond (eqb one.row row) rest (one ∷ without row rest)
+
+-- A row that is looked up becomes the latest one, if it is there.
+abbrev pub look_with : Option ℕ → (row : ℕ) → List Held → List Held
+look_with (Some slot) row kept = held row slot ∷ without row kept
+look_with None _ kept = kept
+
+abbrev pub look : (row : ℕ) → List Held → List Held
+look row kept = look_with (slot_of kept row) row kept
+
+abbrev pub look_all : (rows : List ℕ) → List Held → List Held
+look_all [] kept = kept
+look_all (row ∷ rest) kept = look_all rest (look row kept)
+
+abbrev pub slots_of : List Held → (rows : List ℕ) → List (Option ℕ)
+slots_of _ [] = []
+slots_of kept (row ∷ rest) = slot_of kept row ∷ slots_of kept rest
+
+abbrev pub last_slot : List Held → ℕ
+last_slot [] = 0
+last_slot (one ∷ []) = one.slot
+last_slot (_ ∷ (one ∷ rest)) = last_slot (one ∷ rest)
+
+abbrev pub but_last : List Held → List Held
+but_last [] = []
+but_last (_ ∷ []) = []
+but_last (one ∷ (other ∷ rest)) = one ∷ but_last (other ∷ rest)
+
+-- A row that is kept has the slot that it has already, or a free one, or that of the last row.
+abbrev pub slot_with : Option ℕ → (room : ℕ) → List Held → ℕ
+slot_with (Some slot) _ _ = slot
+slot_with None room kept = cond (ltb (length kept) room) (length kept) (last_slot kept)
+
+abbrev pub slot_for : (room row : ℕ) → List Held → ℕ
+slot_for room row kept = slot_with (slot_of kept row) room kept
+
+abbrev pub after_with : Option ℕ → (room row : ℕ) → List Held → List Held
+after_with (Some slot) _ row kept = held row slot ∷ without row kept
+after_with None room row kept =
+    cond (ltb (length kept) room) (held row (length kept) ∷ kept) (held row (last_slot kept) ∷ but_last kept)
+
+abbrev pub after : (room row : ℕ) → List Held → List Held
+after room row kept = after_with (slot_of kept row) room row kept
+
+abbrev pub after_all : (room : ℕ) → (rows : List ℕ) → List Held → List Held
+after_all _ [] kept = kept
+after_all room (row ∷ rest) kept = after_all room rest (after room row kept)
+
+abbrev pub slots_for : (room : ℕ) → (rows : List ℕ) → List Held → List ℕ
+slots_for _ [] _ = []
+slots_for room (row ∷ rest) kept = slot_for room row kept ∷ slots_for room rest (after room row kept)
+
+-- ## What holds of a cache
+
+-- None of these has the row or the slot of that one.
+abbrev pub Free : Held → List Held → Type 0
+Free one all = (at : ℕ) (other : Held) → get_elem? all at ≡ Some other → (other.row ≢ one.row) × (other.slot ≢ one.slot)
+
+abbrev pub Distinct : List Held → Type 0
+Distinct [] = ⊤
+Distinct (one ∷ rest) = Free one rest × Distinct rest
+
+abbrev pub Below : (slots : ℕ) → List Held → Type 0
+Below slots all = (at : ℕ) (one : Held) → get_elem? all at ≡ Some one → one.slot < slots
+
+-- No row and no slot is there twice, and the slots in use are the first ones.
+abbrev pub Fine : (room : ℕ) → List Held → Type 0
+Fine room kept = (length kept ≤ room) × Distinct kept × Below (length kept) kept
+
+-- `memory` says which row's bytes a slot has.
+abbrev pub Right : (memory : ℕ → ℕ) → List Held → Type 0
+Right memory kept = (at : ℕ) (one : Held) → get_elem? kept at ≡ Some one → memory one.slot ≡ one.row
+
+abbrev pub put : (memory : ℕ → ℕ) → (row slot : ℕ) → ℕ → ℕ
+put memory row slot at = cond (eqb at slot) row (memory at)
+
+-- The bytes of each row were written to its slot.
+abbrev pub put_all : (memory : ℕ → ℕ) → (rows slots : List ℕ) → ℕ → ℕ
+put_all memory [] _ = memory
+put_all memory (_ ∷ _) [] = memory
+put_all memory (row ∷ rows) (slot ∷ slots) = put_all (put memory row slot) rows slots
+
+-- In the end the cache still has each of the rows, in the slot that it was given.
+abbrev pub Holds : (rows slots : List ℕ) → List Held → Type 0
+Holds rows slots kept =
+    (index row slot : ℕ) → get_elem? rows index ≡ Some row → get_elem? slots index ≡ Some slot → slot_of kept row ≡ Some slot

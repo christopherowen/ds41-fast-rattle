@@ -1,0 +1,43 @@
+-- Which rank sends which rows to which other one.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.engram.types use share-Pass as Pass
+from RattleGenerated.Prelude use Some, cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- The place at which a rank's quarter begins, and the one before it ends.
+abbrev pub border : (from end rank : ℕ) → ℕ
+border from end rank = min (from + rank * ((end - from + 3) / 4)) end
+
+abbrev pub quarter : (from end rank : ℕ) → ℕ × ℕ
+quarter from end rank = (border from end rank, border from end (suc rank))
+
+abbrev pub inside : (from end rank token : ℕ) → Bool
+inside from end rank token = leb (border from end rank) token && ltb token (border from end (suc rank))
+
+-- Whether a rank needs a token's rows.
+abbrev pub wants : Pass → (rank token : ℕ) → Bool
+wants pass rank token = ltb token pass.tokens
+    && (pass.whole || cond (ltb token pass.first) (inside 0 pass.first rank token) (inside pass.first pass.tokens rank token))
+
+-- The numbers of the rows that `from` sends to `to`. The first of these owners is that of the row `index`.
+abbrev pub sent : Pass → (from to index : ℕ) → (owners : List ℕ) → List ℕ
+sent _ _ _ _ [] = []
+sent pass from to index (owner ∷ rest) =
+    cond (eqb owner from && wants pass to (index / 24)) (index ∷ sent pass from to (suc index) rest)
+      (sent pass from to (suc index) rest)
+
+abbrev pub times : (index : ℕ) → List ℕ → ℕ
+times _ [] = 0
+times index (one ∷ rest) = cond (eqb one index) 1 0 + times index rest
+
+-- How often each row comes: once if `from` has it and `to` needs it, and otherwise never.
+abbrev pub Once : Pass → (from to : ℕ) → (owners sent : List ℕ) → Type 0
+Once pass from to owners sent =
+    ((index owner : ℕ) → get_elem? owners index ≡ Some owner
+      → times index sent ≡ cond (eqb owner from && wants pass to (index / 24)) 1 0)
+      × ((index : ℕ) → length owners ≤ index → times index sent ≡ 0)

@@ -1,0 +1,551 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cache {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.engram.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, drop_next, same_or_not
+from Rattle.engram.specs.Cache use
+    Below, Distinct, Fine, Free, Holds, Right, after, after_all, after_with, but_last, held, last_slot, look, look_all, look_with, place, put,
+    put_all, slot_for, slot_of, slot_with, slots_for, slots_of, without
+from Rattle.engram.specs.Once use Differ
+from Rattle.engram.types use cache-Held as Held
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Parts of a list
+
+-- Each of these is one of those.
+abbrev Among : (some all : List Held) → Type 0
+Among some all = (at : ℕ) (one : Held) → get_elem? some at ≡ Some one → (there : ℕ) × (get_elem? all there ≡ Some one)
+
+among-without : (row : ℕ) (kept : List Held) → Among (without row kept) kept
+among-without _ [] _ _ never = absurd (grind only never)
+among-without row (first ∷ rest) at one is = by_case (eqb first.row row) at is (among-without row rest)
+  where
+    by_case : (here : Bool) (at : ℕ) → get_elem? (cond here rest (first ∷ without row rest)) at ≡ Some one
+        → Among (without row rest) rest → (there : ℕ) × (get_elem? (first ∷ rest) there ≡ Some one)
+    by_case true at is _ = (suc at, is)
+    by_case false zero is _ = (0, is)
+    by_case false (suc at) is deeper = let (there, same) = deeper at one is in (suc there, same)
+
+-- ## Slots of rows
+
+slot-there : (kept : List Held) (row : ℕ) {slot : ℕ} → slot_of kept row ≡ Some slot
+    → (at : ℕ) × (get_elem? kept at ≡ Some (held row slot))
+slot-there [] _ never = absurd (grind only never)
+slot-there (first ∷ rest) row {slot} is = by_case (eqb first.row row) refl is (slot-there rest row {slot = slot})
+  where
+    by_case : (here : Bool) → eqb first.row row ≡ here → cond here (Some first.slot) (slot_of rest row) ≡ Some slot
+        → (slot_of rest row ≡ Some slot → (at : ℕ) × (get_elem? rest at ≡ Some (held row slot)))
+        → (at : ℕ) × (get_elem? (first ∷ rest) at ≡ Some (held row slot))
+    by_case true same is _ = (0, grind only (same, is))
+    by_case false _ is deeper = let (at, there) = deeper is in (suc at, there)
+
+-- A row without a slot isn't there.
+none-there : (kept : List Held) (row at : ℕ) (one : Held) → slot_of kept row ≡ None → get_elem? kept at ≡ Some one → one.row ≢ row
+none-there [] _ _ _ _ never = absurd (grind only never)
+none-there (first ∷ rest) row zero one none is = λ same. absurd (grind only (none, is, same))
+none-there (first ∷ rest) row (suc at) one none is = none-there rest row at one (by_case (eqb first.row row) none) is
+  where
+    by_case : (here : Bool) → cond here (Some first.slot) (slot_of rest row) ≡ None → slot_of rest row ≡ None
+    by_case true never = absurd (grind only never)
+    by_case false none = none
+
+-- In a cache where all differ, a row that is there has its slot.
+has-slot : (kept : List Held) (at : ℕ) (one : Held) → Distinct kept → get_elem? kept at ≡ Some one → slot_of kept one.row ≡ Some one.slot
+has-slot [] _ _ _ never = absurd (grind only never)
+has-slot (first ∷ rest) zero one _ is = grind only is
+has-slot (first ∷ rest) (suc at) one (free, fine) is =
+    grind only (has-slot rest at one fine is, (free at one is).0)
+
+-- ## What is left without a row
+
+free-without : (kept : List Held) (row slot : ℕ) → Distinct kept → slot_of kept row ≡ Some slot → Free (held row slot) (without row kept)
+free-without [] _ _ _ never = absurd (grind only never)
+free-without (first ∷ rest) row slot (free, fine) is = by_case (eqb first.row row) refl is (free-without rest row slot fine)
+  where
+    by_case : (here : Bool) → eqb first.row row ≡ here → cond here (Some first.slot) (slot_of rest row) ≡ Some slot
+        → (slot_of rest row ≡ Some slot → Free (held row slot) (without row rest))
+        → Free (held row slot) (cond here rest (first ∷ without row rest))
+    by_case true same is _ at other there =
+        let (one, two) = free at other there in
+        (λ equal. one (grind only (equal, same)), λ equal. two (grind only (equal, is)))
+    by_case false differs is _ zero other there =
+        let (at, found) = slot-there rest row {slot = slot} is in
+        let (_, two) = free at (held row slot) found in
+        (λ equal. absurd (grind only (equal, differs, there)), λ equal. two (grind only (equal, there)))
+    by_case false _ is deeper (suc at) other there = deeper is at other there
+
+free-among : (one : Held) (some all : List Held) → Among some all → Free one all → Free one some
+free-among one some all among free at other is = let (there, same) = among at other is in free there other same
+
+distinct-without : (row : ℕ) (kept : List Held) → Distinct kept → Distinct (without row kept)
+distinct-without _ [] _ = tt
+distinct-without row (first ∷ rest) (free, fine) =
+    by_case (eqb first.row row) (free-among first (without row rest) rest (among-without row rest) free) (distinct-without row rest fine)
+  where
+    by_case : (here : Bool) → Free first (without row rest) → Distinct (without row rest)
+        → Distinct (cond here rest (first ∷ without row rest))
+    by_case true _ _ = fine
+    by_case false still left = (still, left)
+
+length-without : (kept : List Held) (row : ℕ) {slot : ℕ} → slot_of kept row ≡ Some slot → suc (length (without row kept)) ≡ length kept
+length-without [] _ never = absurd (grind only never)
+length-without (first ∷ rest) row {slot} is = by_case (eqb first.row row) is (length-without rest row {slot = slot})
+  where
+    by_case : (here : Bool) → cond here (Some first.slot) (slot_of rest row) ≡ Some slot
+        → (slot_of rest row ≡ Some slot → suc (length (without row rest)) ≡ length rest)
+        → suc (length (cond here rest (first ∷ without row rest))) ≡ suc (length rest)
+    by_case true _ _ = refl
+    by_case false is deeper = ap suc (deeper is)
+
+-- ## What is left without the last one
+
+last-taken : (kept : List Held) → take (length kept - 1) kept ≡ but_last kept
+last-taken [] = refl
+last-taken (_ ∷ []) = refl
+last-taken (first ∷ (second ∷ rest)) = grind only (last-taken (second ∷ rest))
+
+length-last : (kept : List Held) → length (but_last kept) ≡ length kept - 1
+length-last [] = refl
+length-last (_ ∷ []) = refl
+length-last (first ∷ (second ∷ rest)) = grind only (length-last (second ∷ rest))
+
+among-last : (kept : List Held) → Among (but_last kept) kept
+among-last [] _ _ never = absurd (grind only never)
+among-last (_ ∷ []) _ _ never = absurd (grind only never)
+among-last (first ∷ (second ∷ rest)) zero _ is = (0, is)
+among-last (first ∷ (second ∷ rest)) (suc at) one is = let (there, same) = among-last (second ∷ rest) at one is in (suc there, same)
+
+distinct-last : (kept : List Held) → Distinct kept → Distinct (but_last kept)
+distinct-last [] _ = tt
+distinct-last (_ ∷ []) _ = tt
+distinct-last (first ∷ (second ∷ rest)) (free, fine) =
+    (free-among first (but_last (second ∷ rest)) (second ∷ rest) (among-last (second ∷ rest)) free, distinct-last (second ∷ rest) fine)
+
+last-there : (first : Held) (rest : List Held) → (at : ℕ) × (one : Held) × (get_elem? (first ∷ rest) at ≡ Some one) × (one.slot ≡ last_slot (first ∷ rest))
+last-there first [] = (0, first, refl, refl)
+last-there first (second ∷ rest) = let (at, one, there, same) = last-there second rest in (suc at, one, there, same)
+
+last-differs : (kept : List Held) (at : ℕ) (one : Held) → Distinct kept → get_elem? (but_last kept) at ≡ Some one → one.slot ≢ last_slot kept
+last-differs [] _ _ _ never = absurd (grind only never)
+last-differs (_ ∷ []) _ _ _ never = absurd (grind only never)
+last-differs (first ∷ (second ∷ rest)) zero one (free, _) is =
+    let (at, last, there, same) = last-there second rest in
+    let (_, differs) = free at last there in
+    λ equal. differs (same ∙ sym equal ∙ grind only is)
+last-differs (first ∷ (second ∷ rest)) (suc at) one (_, fine) is = last-differs (second ∷ rest) at one fine is
+
+-- ## One step
+
+-- What a step makes of a cache: this row comes first, and the others were there before, with other rows and slots.
+abbrev Step : (row slot : ℕ) (kept new : List Held) → Type 0
+Step row slot kept new = (rest : List Held) × (new ≡ held row slot ∷ rest) × Among rest kept × Free (held row slot) rest × Distinct rest
+
+step-fine : (room row slot : ℕ) (kept new : List Held) → Fine room kept → Step row slot kept new → length kept ≤ length new → length new ≤ room
+    → slot < length new → Fine room new
+step-fine room row slot kept new (_, _, below) (rest, is, among, free, distinct) longer inside here =
+    let long : length new ≡ suc (length rest) = ap length is in
+    subst (Fine room) (sym is) (omega only (long, inside), (free, distinct), under (omega only (long, longer)) (omega only (long, here)))
+  where
+    under : length kept ≤ suc (length rest) → slot < suc (length rest) → Below (suc (length rest)) (held row slot ∷ rest)
+    under _ here zero one is = grind only (is, here)
+    under longer _ (suc at) one is = let (there, same) = among at one is in omega only (below there one same, longer)
+
+step-right : (memory : ℕ → ℕ) (row slot : ℕ) (kept new : List Held) → Right memory kept → Step row slot kept new
+    → Right (put memory row slot) new
+step-right memory row slot kept new right (rest, is, among, free, _) = subst (Right (put memory row slot)) (sym is) all
+  where
+    all : Right (put memory row slot) (held row slot ∷ rest)
+    all zero one is = grind only is
+    all (suc at) one is =
+        let (there, same) = among at one is in
+        let (_, differs) = free at one is in
+        grind only (right there one same, differs)
+
+-- A row that has a slot keeps it.
+step-has : (room row slot : ℕ) (kept : List Held) → Fine room kept → slot_of kept row ≡ Some slot
+    → Step row slot kept (held row slot ∷ without row kept)
+step-has _ row slot kept (_, fine, _) is =
+    (without row kept, refl, among-without row kept, free-without kept row slot fine is, distinct-without row kept fine)
+
+step-new : (room row : ℕ) (kept : List Held) → Fine room kept → slot_of kept row ≡ None
+    → Step row (length kept) kept (held row (length kept) ∷ kept)
+step-new _ row kept (_, fine, below) none =
+    (kept, refl, (λ at _ is. (at, is)),
+      (λ at one is. (none-there kept row at one none is, λ same. omega only (below at one is, same))), fine)
+
+step-last : (room row : ℕ) (kept : List Held) → Fine room kept → slot_of kept row ≡ None
+    → Step row (last_slot kept) kept (held row (last_slot kept) ∷ but_last kept)
+step-last _ row kept (_, fine, _) none =
+    (but_last kept, refl, among-last kept,
+      (λ at one is. (let (there, same) = among-last kept at one is in none-there kept row there one none same,
+        last-differs kept at one fine is)),
+      distinct-last kept fine)
+
+step-at : (row slot given : ℕ) (rest kept new : List Held) → given ≡ slot → new ≡ held row slot ∷ rest
+    → Step row slot kept (held row slot ∷ rest) → Step row given kept new
+step-at row slot given rest kept new same is step =
+    let now : new ≡ held row given ∷ rest = is ∙ ap (λ slot. held row slot ∷ rest) (sym same) in
+    subst (Step row given kept) (sym now) (subst (λ slot. Step row slot kept (held row slot ∷ rest)) (sym same) step)
+
+-- `keep`, all in all.
+record Kept (room row : ℕ) (kept : List Held) : Type 0 where
+  step : Step row (slot_for room row kept) kept (after room row kept)
+  longer : length kept ≤ length (after room row kept)
+  inside : length (after room row kept) ≤ room
+  here : slot_for room row kept < length (after room row kept)
+
+last-below : (slots : ℕ) (kept : List Held) → Below slots kept → 0 < length kept → last_slot kept < slots
+last-below _ [] _ never = absurd (omega only never)
+last-below slots (first ∷ rest) below _ =
+    let (at, one, there, same) = last-there first rest in subst (λ slot. slot < slots) same (below at one there)
+
+keeps : (room row : ℕ) (kept : List Held) → 0 < room → Fine room kept → Kept room row kept
+keeps room row kept some fine = by_found (slot_of kept row) refl
+  where
+    by_found : (found : Option ℕ) → slot_of kept row ≡ found → Kept room row kept
+    by_found (Some slot) is =
+        let long = length-without kept row {slot = slot} is in
+        let (at, there) = slot-there kept row {slot = slot} is in
+        let new : after room row kept ≡ held row slot ∷ without row kept = ap (λ found. after_with found room row kept) is in
+        let same : slot_for room row kept ≡ slot = ap (λ found. slot_with found room kept) is in
+        record {
+          step = step-at row slot (slot_for room row kept) (without row kept) kept (after room row kept) same new
+              (step-has room row slot kept fine is);
+          longer = grind only (new, long);
+          inside = grind only (new, long, fine.0);
+          here = grind only (same, new, long, fine.2 at (held row slot) there);
+        }
+    by_found None none = by_room (ltb (length kept) room) refl
+      where
+        by_room : (free : Bool) → ltb (length kept) room ≡ free → Kept room row kept
+        by_room true is =
+            let new : after room row kept ≡ held row (length kept) ∷ kept = grind only (none, is) in
+            let same : slot_for room row kept ≡ length kept = grind only (none, is) in
+            record {
+              step = step-at row (length kept) (slot_for room row kept) kept kept (after room row kept) same new
+                  (step-new room row kept fine none);
+              longer = grind only new;
+              inside = grind only (new, is);
+              here = grind only (same, new);
+            }
+        by_room false is =
+            let new : after room row kept ≡ held row (last_slot kept) ∷ but_last kept = grind only (none, is) in
+            let same : slot_for room row kept ≡ last_slot kept = grind only (none, is) in
+            let full : length kept ≡ room = grind only (is, fine.0) in
+            let long : length (but_last kept) ≡ length kept - 1 = length-last kept in
+            record {
+              step = step-at row (last_slot kept) (slot_for room row kept) (but_last kept) kept (after room row kept) same new
+                  (step-last room row kept fine none);
+              longer = grind only (new, long, full, some);
+              inside = grind only (new, long, full, some);
+              here = grind only (same, new, long, full, some, last-below (length kept) kept fine.2 (grind only (full, some)));
+            }
+
+fine-after : (room row : ℕ) (kept : List Held) → 0 < room → Fine room kept → Fine room (after room row kept)
+fine-after room row kept some fine =
+    let it = keeps room row kept some fine in
+    step-fine room row (slot_for room row kept) kept (after room row kept) fine it.step it.longer it.inside it.here
+
+-- `look`, all in all.
+looks : (room row : ℕ) (kept : List Held) → Fine room kept → (slot : ℕ) → slot_of kept row ≡ Some slot
+    → Fine room (held row slot ∷ without row kept)
+looks room row kept fine slot is =
+    let long = length-without kept row {slot = slot} is in
+    let (at, there) = slot-there kept row {slot = slot} is in
+    step-fine room row slot kept (held row slot ∷ without row kept) fine (step-has room row slot kept fine is)
+      (grind only long) (grind only (long, fine.0)) (grind only (long, fine.2 at (held row slot) there))
+
+fine-look : (room row : ℕ) (kept : List Held) → Fine room kept → Fine room (look row kept)
+fine-look room row kept fine = by_found (slot_of kept row) refl
+  where
+    by_found : (found : Option ℕ) → slot_of kept row ≡ found → Fine room (look_with found row kept)
+    by_found (Some slot) is = looks room row kept fine slot is
+    by_found None _ = fine
+
+right-look : (memory : ℕ → ℕ) (room row : ℕ) (kept : List Held) → Fine room kept → Right memory kept → Right memory (look row kept)
+right-look memory room row kept fine right = by_found (slot_of kept row) refl
+  where
+    by_found : (found : Option ℕ) → slot_of kept row ≡ found → Right memory (look_with found row kept)
+    by_found None _ at one same = right at one same
+    by_found (Some slot) is zero one same =
+        let (at, there) = slot-there kept row {slot = slot} is in grind only (right at (held row slot) there, same)
+    by_found (Some slot) _ (suc at) one same = let (there, found) = among-without row kept at one same in right there one found
+
+right-look_all : (memory : ℕ → ℕ) (room : ℕ) (rows : List ℕ) (kept : List Held) → Fine room kept → Right memory kept
+    → Right memory (look_all rows kept)
+right-look_all _ _ [] _ _ right = right
+right-look_all memory room (row ∷ rest) kept fine right =
+    right-look_all memory room rest (look row kept) (fine-look room row kept fine) (right-look memory room row kept fine right)
+
+-- ## A look moves rows, but not between slots
+
+other-slot : (kept : List Held) (row other : ℕ) → other ≢ row → slot_of (without row kept) other ≡ slot_of kept other
+other-slot [] _ _ _ = refl
+other-slot (first ∷ rest) row other differs = by_case (eqb first.row row) refl (other-slot rest row other differs)
+  where
+    by_case : (here : Bool) → eqb first.row row ≡ here → slot_of (without row rest) other ≡ slot_of rest other
+        → slot_of (cond here rest (first ∷ without row rest)) other ≡ slot_of (first ∷ rest) other
+    by_case true is _ = grind only (is, differs)
+    by_case false _ same = ap (λ later. cond (eqb first.row other) (Some first.slot) later) same
+
+same-slot : (kept : List Held) (row other : ℕ) → slot_of (look row kept) other ≡ slot_of kept other
+same-slot kept row other = by_found (slot_of kept row) refl (same_or_not other row)
+  where
+    by_found : (found : Option ℕ) → slot_of kept row ≡ found → (other ≡ row) ⊎ (other ≢ row)
+        → slot_of (look_with found row kept) other ≡ slot_of kept other
+    by_found None _ _ = refl
+    by_found (Some slot) is (inl same) = grind only (is, same)
+    by_found (Some slot) is (inr differs) = grind only (other-slot kept row other differs, differs)
+
+pub same-slots : (kept : List Held) (row : ℕ) (rows : List ℕ) → slots_of (look row kept) rows ≡ slots_of kept rows
+same-slots _ _ [] = refl
+same-slots kept row (other ∷ rest) = grind only (same-slot kept row other, same-slots kept row rest)
+
+-- ## A batch
+
+-- A row that isn't the new one goes back by one place at most.
+without-keeps : (kept : List Held) (row at : ℕ) (one : Held) → get_elem? kept at ≡ Some one → one.row ≢ row
+    → (there : ℕ) × (there ≤ at) × (get_elem? (without row kept) there ≡ Some one)
+without-keeps [] _ _ _ never _ = absurd (grind only never)
+without-keeps (first ∷ rest) row zero one is differs = by_case (eqb first.row row) refl
+  where
+    by_case : (here : Bool) → eqb first.row row ≡ here
+        → (there : ℕ) × (there ≤ 0) × (get_elem? (cond here rest (first ∷ without row rest)) there ≡ Some one)
+    by_case true same = absurd (grind only (same, is, differs))
+    by_case false _ = (0, omega only, is)
+without-keeps (first ∷ rest) row (suc at) one is differs = by_case (eqb first.row row) (without-keeps rest row at one is differs)
+  where
+    by_case : (here : Bool) → (there : ℕ) × (there ≤ at) × (get_elem? (without row rest) there ≡ Some one)
+        → (there : ℕ) × (there ≤ suc at) × (get_elem? (cond here rest (first ∷ without row rest)) there ≡ Some one)
+    by_case true _ = (at, omega only, is)
+    by_case false (there, low, same) = (suc there, omega only low, same)
+
+deeper : (room row : ℕ) (kept : List Held) (at : ℕ) (one : Held) → Fine room kept → get_elem? kept at ≡ Some one → one.row ≢ row
+    → at + 1 < room → (there : ℕ) × (there ≤ at + 1) × (get_elem? (after room row kept) there ≡ Some one)
+deeper room row kept at one fine is differs shallow = by_found (slot_of kept row)
+  where
+    by_found : (found : Option ℕ) → (there : ℕ) × (there ≤ at + 1) × (get_elem? (after_with found room row kept) there ≡ Some one)
+    by_found (Some slot) = let (there, low, same) = without-keeps kept row at one is differs in (suc there, omega only low, same)
+    by_found None = by_room (ltb (length kept) room) refl
+      where
+        by_room : (free : Bool) → ltb (length kept) room ≡ free → (there : ℕ) × (there ≤ at + 1)
+            × (get_elem? (cond free (held row (length kept) ∷ kept) (held row (last_slot kept) ∷ but_last kept)) there ≡ Some one)
+        by_room true _ = (suc at, omega only, is)
+        by_room false full =
+            (suc at, omega only, ap (λ all. get_elem? all at) (sym (last-taken kept)) ∙ at_take kept (length kept - 1) at (grind only (full, shallow)) ∙ is)
+
+-- A row that isn't in the batch keeps its slot, if it is near enough to the front.
+stays : (room : ℕ) (rows : List ℕ) (kept : List Held) (at : ℕ) (one : Held) → Fine room kept → get_elem? kept at ≡ Some one
+    → at + length rows < room → ((index row : ℕ) → get_elem? rows index ≡ Some row → one.row ≢ row)
+    → slot_of (after_all room rows kept) one.row ≡ Some one.slot
+stays _ [] kept at one (_, fine, _) is _ _ = has-slot kept at one fine is
+stays room (row ∷ rest) kept at one fine is shallow others =
+    let (there, low, same) = deeper room row kept at one fine is (others 0 row refl) (omega only shallow) in
+    stays room rest (after room row kept) there one (fine-after room row kept (omega only shallow) fine) same (omega only (low, shallow))
+      (λ index. others (suc index))
+
+first-there : (room row : ℕ) (kept : List Held) → 0 < room → Fine room kept
+    → get_elem? (after room row kept) 0 ≡ Some (held row (slot_for room row kept))
+first-there room row kept some fine =
+    let (_, is, _, _, _) = (keeps room row kept some fine).step in ap (λ all. get_elem? all 0) is
+
+holds : (room : ℕ) (rows : List ℕ) (kept : List Held) → Fine room kept → Differ rows → length rows ≤ room
+    → Holds rows (slots_for room rows kept) (after_all room rows kept)
+holds _ [] _ _ _ _ _ _ _ never _ = absurd (grind only never)
+holds room (row ∷ rest) kept fine differ fits zero it slot is given =
+    let there = stays room rest (after room row kept) 0 (held row (slot_for room row kept)) (fine-after room row kept (omega only fits) fine)
+          (first-there room row kept (omega only fits) fine) (omega only fits)
+          (λ index other found same. omega only (differ 0 (suc index) row refl (found ∙ ap Some (sym same)))) in
+    grind only (there, is, given)
+holds room (row ∷ rest) kept fine differ fits (suc index) it slot is given =
+    holds room rest (after room row kept) (fine-after room row kept (omega only fits) fine)
+      (λ one other row a b. omega only (differ (suc one) (suc other) row a b)) (omega only fits) index it slot is given
+
+right-all : (memory : ℕ → ℕ) (room : ℕ) (rows : List ℕ) (kept : List Held) → Fine room kept → 0 < room ⊎ (rows ≡ []) → Right memory kept
+    → Right (put_all memory rows (slots_for room rows kept)) (after_all room rows kept)
+right-all _ _ [] _ _ _ right = right
+right-all memory room (row ∷ rest) kept fine (inl some) right =
+    let it = keeps room row kept some fine in
+    right-all (put memory row (slot_for room row kept)) room rest (after room row kept) (fine-after room row kept some fine) (inl some)
+      (step-right memory row (slot_for room row kept) kept (after room row kept) right it.step)
+right-all _ _ (_ ∷ _) _ _ (inr never) _ = absurd (grind only never)
+
+-- ## The code's steps
+
+place-inside : (row : ℕ) (kept : List Held) → place row kept ≤ length kept
+place-inside _ [] = omega only
+place-inside row (first ∷ rest) = grind only (place-inside row rest)
+
+-- A row whose place is the end isn't there.
+place-none : (row : ℕ) (kept : List Held) → place row kept ≡ length kept → slot_of kept row ≡ None
+place-none _ [] _ = refl
+place-none row (first ∷ rest) is = grind only (place-none row rest, is)
+
+place-there : (row : ℕ) (kept : List Held) (one : Held) → get_elem? kept (place row kept) ≡ Some one
+    → (slot_of kept row ≡ Some one.slot) × (one.row ≡ row)
+place-there _ [] _ never = absurd (grind only never)
+place-there row (first ∷ rest) one is = by_case (eqb first.row row) refl is (place-there row rest one)
+  where
+    by_case : (here : Bool) → eqb first.row row ≡ here → get_elem? (first ∷ rest) (cond here 0 (suc (place row rest))) ≡ Some one
+        → (get_elem? rest (place row rest) ≡ Some one → (slot_of rest row ≡ Some one.slot) × (one.row ≡ row))
+        → (cond here (Some first.slot) (slot_of rest row) ≡ Some one.slot) × (one.row ≡ row)
+    by_case true same is _ = (grind only is, grind only (is, same))
+    by_case false _ is deeper = deeper is
+
+cut-place : (row : ℕ) (kept : List Held) → take (place row kept) kept ++ drop (place row kept + 1) kept ≡ without row kept
+cut-place _ [] = refl
+cut-place row (first ∷ rest) = by_case (eqb first.row row) (cut-place row rest)
+  where
+    by_case : (here : Bool) → take (place row rest) rest ++ drop (place row rest + 1) rest ≡ without row rest
+        → take (cond here 0 (suc (place row rest))) (first ∷ rest) ++ drop (cond here 0 (suc (place row rest)) + 1) (first ∷ rest)
+          ≡ cond here rest (first ∷ without row rest)
+    by_case true _ = refl
+    by_case false deeper =
+        let next : suc (place row rest) + 1 ≡ suc (place row rest + 1) = omega only in
+        ap (λ from. first ∷ (take (place row rest) rest ++ drop from (first ∷ rest))) next ∙ ap (λ all. first ∷ all) deeper
+
+last-is : (kept : List Held) (one : Held) → get_elem? kept (length kept - 1) ≡ Some one → last_slot kept ≡ one.slot
+last-is [] _ never = absurd (grind only never)
+last-is (first ∷ []) one is = grind only is
+last-is (first ∷ (second ∷ rest)) one is = last-is (second ∷ rest) one (grind only is)
+
+look-none : (row : ℕ) (kept : List Held) → slot_of kept row ≡ None → look row kept ≡ kept
+look-none row kept none = ap (λ found. look_with found row kept) none
+
+pub cache-look-returns-then-at-len-clause-slot : goal.cache-look-returns-then-at-len-clause-slot-goal
+cache-look-returns-then-at-len-clause-slot it =
+    sym (place-none it.args.row it.args.kept.old
+      (grind only (it.place-at.ensures.value, it.deref.ensures.value, it.if-at-len.is, it.len.ensures.value)))
+
+pub cache-look-returns-then-at-len-clause-order : goal.cache-look-returns-then-at-len-clause-order-goal
+cache-look-returns-then-at-len-clause-order it =
+    it.end-kept ∙ sym (look-none it.args.row it.args.kept.old (place-none it.args.row it.args.kept.old
+      (grind only (it.place-at.ensures.value, it.deref.ensures.value, it.if-at-len.is, it.len.ensures.value))))
+
+pub cache-look-remove-held-allowed : goal.cache-look-remove-held-allowed-goal
+cache-look-remove-held-allowed it past =
+    absurd (grind only (past, place-inside it.args.row it.args.kept.old, it.place-at.ensures.value, it.deref.ensures.value,
+      it.if-at-len.is, it.len.ensures.value))
+
+pub cache-look-returns-clause-slot : goal.cache-look-returns-clause-slot-goal
+cache-look-returns-clause-slot it =
+    sym (place-there it.args.row it.args.kept.old it.remove-held.result
+      (grind only (it.remove-held.ensures.value, it.place-at.ensures.value, it.deref.ensures.value))).0
+
+pub cache-look-returns-clause-order : goal.cache-look-returns-clause-order-goal
+cache-look-returns-clause-order it =
+    grind (place-there it.args.row it.args.kept.old it.remove-held.result
+        (grind only (it.remove-held.ensures.value, it.place-at.ensures.value, it.deref.ensures.value)),
+      cut-place it.args.row it.args.kept.old)
+
+pub cache-look-returns-clause-fine : goal.cache-look-returns-clause-fine-goal
+cache-look-returns-clause-fine it =
+    subst (Fine it.args.room)
+      (sym (grind (place-there it.args.row it.args.kept.old it.remove-held.result
+          (grind only (it.remove-held.ensures.value, it.place-at.ensures.value, it.deref.ensures.value)),
+        cut-place it.args.row it.args.kept.old)))
+      (fine-look it.args.room it.args.row it.args.kept.old it.requires.fine)
+
+pub cache-look_all-loop-row-preserved : goal.cache-look_all-loop-row-preserved-goal
+cache-look_all-loop-row-preserved it =
+    grind (same-slots it.loop-row.kept it.in-Some.field-0.now it.borrow-next.new,
+      append_assoc it.loop-row.slots (it.look.result ∷ []) (slots_of it.loop-row.kept it.borrow-next.new))
+
+pub cache-look_all-returns-clause-right : goal.cache-look_all-returns-clause-right-goal
+cache-look_all-returns-clause-right it memory right =
+    subst (Right memory) (sym (grind only (it.loop-row.invariant, it.next.ensures.value, it.in-None.is, it.end-kept)))
+      (right-look_all memory it.args.room it.args.rows.now it.args.kept.old it.requires.fine right)
+
+-- What `keep` does with a row that isn't there, if the cache is full, and if it isn't.
+full-case : (room row : ℕ) (kept : List Held) (one : Held) → slot_of kept row ≡ None → room ≤ length kept
+    → get_elem? kept (length kept - 1) ≡ Some one
+    → (one.slot ≡ slot_for room row kept) × (held row one.slot ∷ take (length kept - 1) kept ≡ after room row kept)
+full-case room row kept one none full last =
+    let slot = last-is kept one last in
+    (grind only (none, full, slot), grind only (none, full, slot, last-taken kept))
+
+free-case : (room row : ℕ) (kept : List Held) → slot_of kept row ≡ None → length kept < room
+    → (length kept ≡ slot_for room row kept) × (held row (length kept) ∷ kept ≡ after room row kept)
+free-case room row kept none free = (grind only (none, free), grind only (none, free))
+
+pub cache-keep-returns-clause-slot : goal.cache-keep-returns-clause-slot-goal
+cache-keep-returns-clause-slot it =
+    let kept = it.args.kept.old in
+    let row = it.args.row in
+    let room = it.args.room in
+    let none : slot_of kept row ≡ None = grind only (it.look.ensures.slot, it.in-None.is) in
+    let same : it.borrow-look.new ≡ kept = it.look.ensures.order ∙ look-none row kept none in
+    elim it.if-slot-room.branch [
+      | inl way ↦ elim way.after-match-pop.branch [
+          | inl some ↦
+              grind only (full-case room row kept some.in-Some-pop.field-0 none
+                (grind only (way.if-slot-room.is, it.len-slot.ensures.value, same))
+                (grind only (way.pop.ensures.last, some.in-Some-pop.is, same)), way.slot-is, some.slot-is)
+          | inr empty ↦
+              absurd (grind only (way.pop.ensures.some, empty.in-None-pop.is, way.if-slot-room.is, it.len-slot.ensures.value,
+                it.requires.some))
+        ]
+      | inr way ↦
+          grind only (free-case room row kept none (grind only (way.if-slot-room.is, it.len-slot.ensures.value, same)),
+            way.slot-is, it.len-slot.ensures.value, same)
+    ]
+
+pub cache-keep-returns-clause-order : goal.cache-keep-returns-clause-order-goal
+cache-keep-returns-clause-order it =
+    let kept = it.args.kept.old in
+    let row = it.args.row in
+    let room = it.args.room in
+    let none : slot_of kept row ≡ None = grind only (it.look.ensures.slot, it.in-None.is) in
+    let same : it.borrow-look.new ≡ kept = it.look.ensures.order ∙ look-none row kept none in
+    elim it.if-slot-room.branch [
+      | inl way ↦ elim way.after-match-pop.branch [
+          | inl some ↦
+              grind only (full-case room row kept some.in-Some-pop.field-0 none
+                (grind only (way.if-slot-room.is, it.len-slot.ensures.value, same))
+                (grind only (way.pop.ensures.last, some.in-Some-pop.is, same)), way.slot-is, some.slot-is, way.kept-is,
+                way.pop.ensures.rest, it.insert.ensures.value, same)
+          | inr empty ↦
+              absurd (grind only (way.pop.ensures.some, empty.in-None-pop.is, way.if-slot-room.is, it.len-slot.ensures.value,
+                it.requires.some))
+        ]
+      | inr way ↦
+          grind only (free-case room row kept none (grind only (way.if-slot-room.is, it.len-slot.ensures.value, same)),
+            way.slot-is, it.len-slot.ensures.value, same, way.kept-is, it.insert.ensures.value)
+    ]
+
+pub cache-keep-returns-clause-fine : goal.cache-keep-returns-clause-fine-goal
+cache-keep-returns-clause-fine it =
+    subst (Fine it.args.room) (sym (cache-keep-returns-clause-order it))
+      (fine-after it.args.room it.args.row it.args.kept.old it.requires.some it.requires.fine)
+
+pub cache-keep_all-returns-clause-holds : goal.cache-keep_all-returns-clause-holds-goal
+cache-keep_all-returns-clause-holds it =
+    let order : it.args.kept.new ≡ after_all it.args.room it.args.rows.now it.args.kept.old =
+          grind only (it.loop-row.invariant, it.next.ensures.value, it.in-None.is, it.end-kept) in
+    let slots : it.loop-row.slots ≡ slots_for it.args.room it.args.rows.now it.args.kept.old =
+          grind only (it.loop-row.invariant, it.next.ensures.value, it.in-None.is, append-nil it.loop-row.slots) in
+    subst (Holds it.args.rows.now it.loop-row.slots) (sym order)
+      (subst (λ given. Holds it.args.rows.now given (after_all it.args.room it.args.rows.now it.args.kept.old)) (sym slots)
+        (holds it.args.room it.args.rows.now it.args.kept.old it.requires.fine it.requires.differ it.requires.fit))
+
+some-or-none : (room : ℕ) (rows : List ℕ) → length rows ≤ room → 0 < room ⊎ (rows ≡ [])
+some-or-none _ [] _ = inr refl
+some-or-none _ (_ ∷ _) fits = inl (omega only fits)
+
+pub cache-keep_all-returns-clause-right : goal.cache-keep_all-returns-clause-right-goal
+cache-keep_all-returns-clause-right it memory right =
+    let order : it.args.kept.new ≡ after_all it.args.room it.args.rows.now it.args.kept.old =
+          grind only (it.loop-row.invariant, it.next.ensures.value, it.in-None.is, it.end-kept) in
+    let slots : it.loop-row.slots ≡ slots_for it.args.room it.args.rows.now it.args.kept.old =
+          grind only (it.loop-row.invariant, it.next.ensures.value, it.in-None.is, append-nil it.loop-row.slots) in
+    subst (Right (put_all memory it.args.rows.now it.loop-row.slots)) (sym order)
+      (subst (λ given. Right (put_all memory it.args.rows.now given) (after_all it.args.room it.args.rows.now it.args.kept.old))
+        (sym slots)
+        (right-all memory it.args.room it.args.rows.now it.args.kept.old it.requires.fine
+          (some-or-none it.args.room it.args.rows.now it.requires.fit) right))
