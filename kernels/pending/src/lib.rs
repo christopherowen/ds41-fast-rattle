@@ -8,6 +8,7 @@
 pub mod coded;
 pub mod engram;
 pub mod mixes;
+pub mod moves;
 pub mod weights;
 
 ds41_common::programs! {
@@ -17,4 +18,6 @@ ds41_common::programs! {
     engram = engram::kernels,
     coded_few = coded::few,
     coded_tiles = coded::tiles,
+    cyclic = moves::cyclic,
+    move_rows = moves::move_rows,
 }

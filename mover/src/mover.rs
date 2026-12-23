@@ -13,7 +13,7 @@ use crate::layers::Layers;
 use crate::orders::{Answer, Order};
 use crate::pack::Pack;
 use crate::pass::Pass;
-use crate::passes::{self, Passes};
+use crate::passes::{self, Passes, pause};
 use crate::pipe::Obey;
 use crate::ring::Ring;
 use crate::slots::Slots;
@@ -86,7 +86,7 @@ impl Loaded {
         let pass = Pass::new(&device, most)?;
         let layers = Layers::new(&device, most)?;
         let engram = Engram::new(&device, most, rank as usize, store)?;
-        let passes = Passes::new(&device, most)?;
+        let passes = Passes::new(&device, &kernels, &weights)?;
         let drafter = Drafter::new(&device, most)?;
         device.settle()?;
         let tables = Tables::new(pages, most);
@@ -121,17 +121,31 @@ impl Obey for Mover {
             }
             Order::Warm => return passes::warm(all),
             Order::Run { as_many, asked, work } => return passes::run(all, as_many, &asked, &work),
-            Order::Draft { count, slots } => return drafter::draft(all, count, &slots),
+            Order::Draft { count, slots } => {
+                pause::check_whole(all, slots.iter().map(|one| one.slot))?;
+                drafter::catch_up(all)?;
+                return drafter::draft(all, count, &slots);
+            }
             Order::Cut { slots } => return branches::cut(all, &slots),
             Order::Branch { slot, base, branches } => return branches::branch(all, slot, base, branches),
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),
-            Order::Keep { slot, length, number } => all.slots.keep(stream, slot as usize, length, number)?,
-            Order::Restore { slot, length, number } => all.slots.restore(stream, slot as usize, length, number)?,
+            Order::Keep { slot, length, number } => {
+                pause::check_whole(all, [slot])?;
+                drafter::catch_up(all)?;
+                all.slots.keep(&all.gpu.stream, slot as usize, length, number)?;
+            }
+            Order::Restore { slot, length, number } => {
+                pause::check_whole(all, [slot])?;
+                all.slots.restore(stream, slot as usize, length, number)?;
+            }
             Order::Forget { numbers } => numbers.into_iter().try_for_each(|number| all.slots.forget(number))?,
             Order::Reset { slots } => return branches::reset(all, &slots),
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
             Order::Sample { slots } => return passes::sample(all, &slots),
-            Order::Ahead { slot, from, tokens } => return engram::ahead(all, slot, from, &tokens),
+            Order::Ahead { slot, from, tokens } => {
+                pause::check_whole(all, [slot])?;
+                return engram::ahead(all, slot, from, &tokens);
+            }
             Order::Stop => stream.finish()?,
         }
         Ok(Answer::Done)
