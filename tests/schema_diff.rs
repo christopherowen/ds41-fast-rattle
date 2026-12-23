@@ -1,12 +1,13 @@
 // Compares `schema`, `grammar` and `masks` with the original that they replace, by way of the program `schema_run`. DS41 is a
 // checkout of ds41-fast at the commit in upstreams.json.
 //   cp $DS41/front/src/json_schema.rs tests/schema_diff.rs made/ && cd made && rustc -O schema_diff.rs
-//   ./schema_diff COUNT SEED ./schema_run
+//   ./schema_diff COUNT SEED ./schema_run [TOKENS]
 //
-// Each case is a schema, or a format with a schema, and an answer. The original says whether it takes the schema. Then it leads the way through an
-// answer, mostly by tokens that may come, and says for each step which tokens may come after a few drafts and what the
-// token that was taken leads to. The program has to say the same. A schema is left out if the original refuses it because
+// Each case is a schema, or a format with a schema, and an answer. The original says whether it takes the schema. Then it
+// leads the way through an answer, mostly by tokens that may come, and says for each step which tokens may come after a few
+// drafts and what the token that was taken leads to. The program has to say the same. A schema is left out if the original refuses it because
 // its names and words are too many for one of its tables, which is a limit that the port doesn't have.
+// The vocabulary is small. TOKENS adds made-up words until it has so many, to see how long the rows take.
 #![allow(dead_code)]
 
 mod json_schema;
@@ -138,6 +139,65 @@ fn word(rng: &mut Rng) -> JsonVal {
     }
 }
 
+const FAR_LIMITS: &[&str] = &[
+    "1e46", "1e47", "1e48", "1e49", "-1e46", "-1e47", "-1e48", "999999999999999999999999999999999999999999999999", "9999999999999999999999999999999999999999999999991e-1",
+    "100000000000000000000000000000000000000000000000", "1000000000000000000000000000000000000000000000000", "-99999999999999999999999999999999999999999999999",
+    "-999999999999999999999999999999999999999999999999", "1e-45", "1e-46", "1e-47", "9e-47", "-1e-45", "-1e-46", "-1e-47", "1e-400", "-1e-400", "1e400", "-1e400", "1e1000000",
+    "1e-1000000", "0.9999999999999999999999999999999999999999999999", "0.99999999999999999999999999999999999999999999991", "0.00000000000000000000000000000000000000000000001",
+    "12345678901234567890123456789012345678901234567.8", "1.0000000000000000000000000000000000000000000001", "0", "-0", "0.0", "-0e7", "0e-9",
+];
+
+fn limit(rng: &mut Rng) -> String {
+    match rng.below(8) {
+        0 => rng.of(NUMBERS).to_string(),
+        1 => rng.of(FAR_LIMITS).to_string(),
+        2 => (rng.below(41) as i64 - 20).to_string(),
+        _ => {
+            // Mostly a few digits, and sometimes more than fit.
+            let digits = |rng: &mut Rng, few: usize| {
+                let most = if rng.one_in(6) { 50 } else { few };
+                (0..1 + rng.below(most)).map(|_| char::from(b'0' + *rng.of(&[0, 0, 1, 2, 5, 9, 9, 8]))).collect::<String>()
+            };
+            let mut text = String::from(if rng.one_in(3) { "-" } else { "" });
+            let front = digits(rng, 4);
+            let front = front.trim_start_matches('0');
+            text.push_str(if front.is_empty() { "0" } else { front });
+            if rng.one_in(2) {
+                text.push('.');
+                text.push_str(&digits(rng, 3));
+            }
+            if rng.one_in(5) {
+                let most = if rng.one_in(4) { 60 } else { 4 };
+                text.push_str(&format!("{}{}{}", rng.of(&["e", "E"]), rng.of(&["", "+", "-"]), rng.below(most)));
+            }
+            text
+        }
+    }
+}
+
+// A number close to this one: another last digit, or a few digits more or fewer.
+fn close_to(rng: &mut Rng, limit: &str) -> String {
+    let mut bytes = limit.as_bytes().to_vec();
+    let last = bytes.iter().position(|&c| c == b'e' || c == b'E').unwrap_or(bytes.len());
+    match rng.below(5) {
+        0 => {}
+        1 if bytes[last - 1] != b'0' || last > 2 => bytes[last - 1] = b'0' + rng.below(10) as u8,
+        2 if bytes[..last].contains(&b'.') => bytes.insert(last, b'0' + rng.below(10) as u8),
+        3 if !bytes[..last].contains(&b'.') => {
+            bytes.insert(last, b'0' + rng.below(10) as u8);
+            bytes.insert(last, b'.');
+        }
+        _ => {
+            if bytes[0] == b'-' {
+                bytes.remove(0);
+            } else {
+                bytes.insert(0, b'-');
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
 fn some_names(rng: &mut Rng, most: usize) -> Vec<String> {
     let mut names: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
     rng.mix(&mut names);
@@ -206,9 +266,27 @@ fn node(rng: &mut Rng, depth: usize, nest: usize) -> JsonVal {
             }
         }
     }
+    let mut limits: Vec<String> = Vec::new();
+    if !is_free && (types.contains(&"integer") || types.contains(&"number")) && rng.below(3) > 0 {
+        for key in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"] {
+            if rng.below(5) < 2 {
+                let one = if limits.is_empty() || rng.one_in(3) { limit(rng) } else { close_to(rng, &limits[0].clone()) };
+                entries.push((key.into(), number(&one)));
+                limits.push(one);
+            }
+        }
+    }
     if rng.one_in(6) {
         let count = if rng.one_in(60) { rng.below(5000) } else { 1 + rng.below(8) };
-        entries.push(("enum".into(), JsonVal::Arr((0..count).map(|_| word(rng)).collect())));
+        let near = |rng: &mut Rng| {
+            if limits.is_empty() || rng.one_in(3) {
+                word(rng)
+            } else {
+                let one = rng.of(&limits).clone();
+                number(&close_to(rng, &one))
+            }
+        };
+        entries.push(("enum".into(), JsonVal::Arr((0..count).map(|_| near(rng)).collect())));
     }
     if rng.one_in(10) {
         let key = *rng.of(&["title", "description", "$schema", "default"]);
@@ -220,7 +298,7 @@ fn node(rng: &mut Rng, depth: usize, nest: usize) -> JsonVal {
 
 const KEYS: &[&str] = &[
     "type", "properties", "required", "additionalProperties", "items", "minItems", "maxItems", "minLength", "maxLength", "enum", "title", "description",
-    "$schema", "default", "pattern", "oneOf", "Type", "",
+    "$schema", "default", "pattern", "oneOf", "Type", "", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
 ];
 
 // Changes something somewhere, so that the schema is mostly wrong.
@@ -259,7 +337,9 @@ fn spoil(rng: &mut Rng, schema: &mut JsonVal) {
             entries.remove(i);
         }
         4 => {
-            let key = *rng.of(&["minItems", "maxItems", "minLength", "maxLength"]);
+            let key = *rng.of(&[
+                "minItems", "maxItems", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+            ]);
             entries.retain(|(k, _)| k != key);
             entries.push((key.into(), number(rng.of(ODD_NUMBERS))));
         }
@@ -399,7 +479,7 @@ fn put_json(out: &mut Vec<u8>, value: &JsonVal) {
     }
 }
 
-fn vocabulary(rng: &mut Rng) -> (Vec<Vec<u8>>, u32) {
+fn vocabulary(rng: &mut Rng, most: usize) -> (Vec<Vec<u8>>, u32) {
     let mut words: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
     let more: &[&str] = &[
         "{\"", "\"}", "\":", "\": ", "\",\"", "\", \"", "{}", "[]", "[[", "]]", "}]", "],", "},", "true", "false", "null", "tr", "ue", "rue", "fal", "se", "nul", "ull,",
@@ -417,6 +497,13 @@ fn vocabulary(rng: &mut Rng) -> (Vec<Vec<u8>>, u32) {
     // Some numbers are of no token, and some tokens have the same bytes.
     words.extend(vec![Vec::new(); 9]);
     words.push(b"true".to_vec());
+    while words.len() < most {
+        let mut one = if rng.one_in(2) { vec![b' '] } else { Vec::new() };
+        for _ in 0..1 + rng.below(9) {
+            one.push(*rng.of(b"eeettaaoinnshrdlucmfwypvbgkjqxz"));
+        }
+        words.push(one);
+    }
     rng.mix(&mut words);
     let end = match rng.below(3) {
         0 => words.len() as u32 + rng.below(70) as u32,
@@ -434,6 +521,8 @@ struct Way<'a> {
     mask: &'a SchemaMask,
     words: &'a [Vec<u8>],
     end: u32,
+    // How long the original took for the rows.
+    spent: std::cell::Cell<std::time::Duration>,
 }
 
 impl Way<'_> {
@@ -442,7 +531,10 @@ impl Way<'_> {
         if rng.one_in(40) {
             return rng.below(self.words.len() + 2) as u32;
         }
-        let may = bits(&self.mask.allowed(state));
+        let begun = std::time::Instant::now();
+        let row = self.mask.allowed(state);
+        self.spent.set(self.spent.get() + begun.elapsed());
+        let may = bits(&row);
         if may.is_empty() {
             return rng.below(self.words.len()) as u32;
         }
@@ -464,7 +556,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (count, seed): (usize, u64) = (args[1].parse().unwrap(), args[2].parse().unwrap());
     let mut rng = Rng(seed);
-    let (words, end) = vocabulary(&mut rng);
+    let (words, end) = vocabulary(&mut rng, args.get(4).map_or(0, |most| most.parse().unwrap()));
     let pairs = words.iter().enumerate().map(|(i, w)| (i as u32, w.clone())).filter(|(_, w)| !w.is_empty()).collect();
     let vocab = Arc::new(VocabTrie::from_tokens(pairs, words.len(), Some(end)));
     let mut input = Vec::new();
@@ -474,6 +566,8 @@ fn main() {
 
     let (mut taken, mut any, mut refused, mut left_out, mut steps_seen, mut rows_seen, mut done, mut dead, mut bits_seen) = (0, 0, 0, 0, 0, 0, 0, 0, 0usize);
     let mut reasons = std::collections::BTreeMap::new();
+    let mut original = std::time::Duration::ZERO;
+    let mut limited = 0;
     let mut expected: Vec<(String, Vec<u32>)> = Vec::new();
     while expected.len() < count {
         let nest = if rng.one_in(12) { 9 + rng.below(6) } else { rng.below(4) };
@@ -521,10 +615,11 @@ fn main() {
             }
             Ok(Some(compiled)) => {
                 taken += 1;
+                limited += schema.to_json_string().to_lowercase().contains("imum\":") as usize;
                 want.push(1);
                 let mask = Arc::new(compiled.into_mask(Arc::clone(&vocab), until));
                 let mut session = SchemaSession::new(Arc::clone(&mask));
-                let way = Way { mask: &mask, words: &words, end };
+                let way = Way { mask: &mask, words: &words, end, spent: Default::default() };
                 // Where the answer is, and nothing before it has begun.
                 let mut place = if until.is_none() { Some(mask.start_state()) } else { None };
                 let most = 1 + rng.below(40);
@@ -553,7 +648,10 @@ fn main() {
                     let signed: Vec<i32> = drafts.iter().map(|t| *t as i32).collect();
                     let mut rows = vec![0u32; width * (drafts.len() + 1)];
                     let mut known = vec![0u8; drafts.len() + 1];
-                    match session.build_verify_masks_into(&signed, width, &mut rows, &mut known) {
+                    let begun = std::time::Instant::now();
+                    let made = session.build_verify_masks_into(&signed, width, &mut rows, &mut known);
+                    way.spent.set(way.spent.get() + begun.elapsed());
+                    match made {
                         Err(()) => want.push(0),
                         Ok(()) => {
                             want.push(1);
@@ -600,6 +698,7 @@ fn main() {
                         }
                     }
                 }
+                original += way.spent.get();
             }
         }
         put(&mut input, step_count as u32);
@@ -639,10 +738,11 @@ fn main() {
         std::process::exit(1);
     }
     println!(
-        "{} schemas are the same: {taken} taken, {any} for any text and {refused} refused. {steps_seen} tokens, {rows_seen} rows with {bits_seen} bits, {done} complete answers, \
-         {dead} dead ends. {left_out} schemas left out. The program took {:.1} s.",
+        "{} schemas are the same: {taken} taken, {limited} of these with limits for numbers, {any} for any text and {refused} refused. {steps_seen} tokens, {rows_seen} rows with {bits_seen} bits, {done} complete answers, \
+         {dead} dead ends. {left_out} schemas left out. The program took {:.1} s, and the original {:.1} s for the rows.",
         expected.len(),
-        begun.elapsed().as_secs_f64()
+        begun.elapsed().as_secs_f64(),
+        original.as_secs_f64()
     );
     for (why, count) in reasons {
         println!("  {count} {why}");
