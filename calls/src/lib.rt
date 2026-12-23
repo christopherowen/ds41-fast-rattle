@@ -1,0 +1,557 @@
+//! Finds the thinking, the text and the tool calls in what the model writes, while it writes.
+//!
+//! `read` in `specs` says what a whole text means. A `Reader` gets the text in pieces, and gives the same events in the end,
+//! however it is cut.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use length };
+ghost { from Rattle.calls.types use Letter };
+ghost {
+    from Rattle.calls.specs use
+        begins, could, could_be, fault, find, first, has_name, is_broken, means, pass, plain, same, same_text, sign_at, signs, state_for, step,
+        text_of, Waits
+};
+
+use std::vec::Vec;
+
+/// A character that the model wrote. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other tokens
+/// can spell the same characters, and those mean nothing.
+#[derive(Clone, Copy)]
+pub struct Letter {
+    pub code: char,
+    pub control: bool,
+}
+
+/// What a `Reader` finds. The text comes one character at a time.
+#[derive(Drop)]
+pub enum Event {
+    Thought(char),
+    Said(char),
+    /// A call that has no name, or not a whole one.
+    Nameless,
+    /// A call of the tool with this name begins.
+    Called(Vec<char>),
+    /// A parameter with this name begins, and whether its value is text. Otherwise it is JSON.
+    Given(Vec<char>, bool),
+    /// A character of the value.
+    Part(char),
+    /// The value is over.
+    Whole,
+    /// The call is over. It counts only if this says `true`. Otherwise something of it was missing or wrong.
+    Ended(bool),
+}
+
+/// Where in its answer the model is.
+#[derive(Clone, Copy)]
+pub enum Place {
+    InThought,
+    InText,
+    /// Between calls.
+    InCalls,
+    /// After `<｜DSML｜ invoke`.
+    AtCall,
+    InName,
+    /// Between the parameters of a call.
+    InCall,
+    /// After a `<｜DSML｜` in a call.
+    AtTag,
+    /// In the name of a parameter.
+    InKey,
+    /// After that name.
+    AtKind,
+    InValue,
+}
+
+/// The markers. `text_of` has the characters of each.
+#[derive(Clone, Copy)]
+pub enum Sign {
+    EndThought,
+    OpenCalls,
+    CloseCalls,
+    OpenCall,
+    CloseCall,
+    NameIs,
+    EndName,
+    OpenTag,
+    TagCall,
+    TagKey,
+    EndKey,
+    IsText,
+    IsJson,
+    CloseValue,
+    OpenKey,
+}
+
+#[derive(Drop)]
+pub struct State {
+    /// Whether the model may call tools.
+    tools: bool,
+    place: Place,
+    /// Whether there was a thought other than a newline, or, after the thinking, a character other than a space.
+    started: bool,
+    /// The spaces after the last other character of the text. They count only if another one comes.
+    spaces: Vec<char>,
+    /// The parameters that the open call has.
+    names: Vec<Vec<char>>,
+    /// The name that is being read.
+    word: Vec<char>,
+}
+
+const fn plain(code: char) -> Letter {
+    Letter { code, control: false }
+}
+
+const fn control(code: char) -> Letter {
+    Letter { code, control: true }
+}
+
+/// `</think>`
+const END_THOUGHT: [Letter; 8] = [
+    control('<'), control('/'), control('t'), control('h'), control('i'), control('n'), control('k'), control('>'),
+];
+
+/// `<｜DSML｜ calls>`
+const OPEN_CALLS: [Letter; 14] = [
+    plain('<'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'), plain(' '),
+    plain('c'), plain('a'), plain('l'), plain('l'), plain('s'), plain('>'),
+];
+
+/// `</｜DSML｜ calls>`
+const CLOSE_CALLS: [Letter; 15] = [
+    plain('<'), plain('/'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'),
+    plain(' '), plain('c'), plain('a'), plain('l'), plain('l'), plain('s'), plain('>'),
+];
+
+/// `<｜DSML｜ invoke`
+const OPEN_CALL: [Letter; 14] = [
+    plain('<'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'), plain(' '),
+    plain('i'), plain('n'), plain('v'), plain('o'), plain('k'), plain('e'),
+];
+
+/// `</｜DSML｜ invoke>`
+const CLOSE_CALL: [Letter; 16] = [
+    plain('<'), plain('/'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'),
+    plain(' '), plain('i'), plain('n'), plain('v'), plain('o'), plain('k'), plain('e'), plain('>'),
+];
+
+/// ` name="`
+const NAME_IS: [Letter; 7] = [
+    plain(' '), plain('n'), plain('a'), plain('m'), plain('e'), plain('='), plain('"'),
+];
+
+/// `">`
+const END_NAME: [Letter; 2] = [
+    plain('"'), plain('>'),
+];
+
+/// `<｜DSML｜`
+const OPEN_TAG: [Letter; 7] = [
+    plain('<'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'),
+];
+
+/// ` invoke`
+const TAG_CALL: [Letter; 7] = [
+    plain(' '), plain('i'), plain('n'), plain('v'), plain('o'), plain('k'), plain('e'),
+];
+
+/// ` parameter name="`
+const TAG_KEY: [Letter; 17] = [
+    plain(' '), plain('p'), plain('a'), plain('r'), plain('a'), plain('m'), plain('e'), plain('t'), plain('e'),
+    plain('r'), plain(' '), plain('n'), plain('a'), plain('m'), plain('e'), plain('='), plain('"'),
+];
+
+/// `" string="`
+const END_KEY: [Letter; 10] = [
+    plain('"'), plain(' '), plain('s'), plain('t'), plain('r'), plain('i'), plain('n'), plain('g'), plain('='),
+    plain('"'),
+];
+
+/// `true">`
+const IS_TEXT: [Letter; 6] = [
+    plain('t'), plain('r'), plain('u'), plain('e'), plain('"'), plain('>'),
+];
+
+/// `false">`
+const IS_JSON: [Letter; 7] = [
+    plain('f'), plain('a'), plain('l'), plain('s'), plain('e'), plain('"'), plain('>'),
+];
+
+/// `</｜DSML｜ parameter>`
+const CLOSE_VALUE: [Letter; 19] = [
+    plain('<'), plain('/'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'),
+    plain(' '), plain('p'), plain('a'), plain('r'), plain('a'), plain('m'), plain('e'), plain('t'), plain('e'),
+    plain('r'), plain('>'),
+];
+
+/// `<｜DSML｜ parameter`
+const OPEN_KEY: [Letter; 17] = [
+    plain('<'), control('｜'), control('D'), control('S'), control('M'), control('L'), control('｜'), plain(' '),
+    plain('p'), plain('a'), plain('r'), plain('a'), plain('m'), plain('e'), plain('t'), plain('e'), plain('r'),
+];
+
+#[total]
+fn text_of(sign: Sign) -> &'static [Letter]
+    ensures { result.now ≡ text_of sign }
+{
+    match sign {
+        Sign::EndThought => &END_THOUGHT,
+        Sign::OpenCalls => &OPEN_CALLS,
+        Sign::CloseCalls => &CLOSE_CALLS,
+        Sign::OpenCall => &OPEN_CALL,
+        Sign::CloseCall => &CLOSE_CALL,
+        Sign::NameIs => &NAME_IS,
+        Sign::EndName => &END_NAME,
+        Sign::OpenTag => &OPEN_TAG,
+        Sign::TagCall => &TAG_CALL,
+        Sign::TagKey => &TAG_KEY,
+        Sign::EndKey => &END_KEY,
+        Sign::IsText => &IS_TEXT,
+        Sign::IsJson => &IS_JSON,
+        Sign::CloseValue => &CLOSE_VALUE,
+        Sign::OpenKey => &OPEN_KEY,
+    }
+}
+
+/// The signs that mean something here. Everything else is a character like any other.
+#[total]
+fn signs(tools: bool, place: Place) -> &'static [Sign]
+    ensures { result.now ≡ signs tools place }
+{
+    match place {
+        Place::InThought => &[Sign::EndThought],
+        Place::InText => if tools { &[Sign::OpenCalls] } else { &[] },
+        Place::InCalls => &[Sign::OpenCall, Sign::CloseCalls],
+        Place::AtCall => &[Sign::NameIs],
+        Place::InName => &[Sign::EndName, Sign::OpenCall, Sign::CloseCalls],
+        Place::InCall => &[Sign::CloseCall, Sign::CloseCalls, Sign::OpenTag],
+        Place::AtTag => &[Sign::TagCall, Sign::TagKey],
+        Place::InKey => &[Sign::EndKey, Sign::OpenCall, Sign::CloseCall, Sign::CloseCalls],
+        Place::AtKind => &[Sign::IsText, Sign::IsJson],
+        Place::InValue => &[Sign::CloseValue, Sign::CloseCall, Sign::CloseCalls, Sign::OpenCall, Sign::OpenKey],
+    }
+}
+
+#[total]
+fn same(a: Letter, b: Letter) -> bool
+    ensures { result ≡ same a b }
+{
+    a.code == b.code && a.control == b.control
+}
+
+/// Whether the text begins with this.
+#[total]
+fn begins(text: &[Letter], start: &[Letter]) -> bool
+    ensures { result ≡ begins text.now start.now }
+{
+    let (mut text, mut start) = (text, start);
+    while let [wanted, after @ ..] = start {
+        let [first, rest @ ..] = text else { return false };
+        if !same(*first, *wanted) {
+            return false;
+        }
+        (text, start) = (rest, after);
+    }
+    true
+}
+
+/// Whether the text is the beginning of this, and not all of it.
+#[total]
+fn could_be(text: &[Letter], whole: &[Letter]) -> bool
+    ensures { result ≡ could_be text.now whole.now }
+{
+    text.len() < whole.len() && begins(whole, text)
+}
+
+#[total]
+fn find(signs: &[Sign], text: &[Letter]) -> Option<Sign>
+    ensures { result ≡ find signs.now text.now }
+{
+    for &sign in signs {
+        if begins(text, text_of(sign)) {
+            return Some(sign);
+        }
+    }
+    None
+}
+
+/// Whether the text could be the beginning of one of the signs.
+#[total]
+fn could(signs: &[Sign], text: &[Letter]) -> bool
+    ensures { result ≡ could signs.now text.now }
+{
+    for &sign in signs {
+        if could_be(text, text_of(sign)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn same_text(a: &[char], b: &[char]) -> bool
+    ensures { result ≡ same_text a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+#[total]
+fn has_name(names: &[Vec<char>], word: &[char]) -> bool
+    ensures { result ≡ has_name names.now word.now }
+{
+    for name in names {
+        if same_text(name.as_slice(), word) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn copied(text: &[char]) -> Vec<char>
+    ensures { result ≡ text.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(text);
+    copy
+}
+
+/// Whether only a sign can stand here.
+#[total]
+fn is_strict(place: Place) -> bool
+    ensures { result ≡ specs.is_strict place }
+{
+    matches!(place, Place::AtCall | Place::AtTag | Place::AtKind)
+}
+
+impl State {
+    /// What is over too early if the model stops here, or if the calls end.
+    #[total]
+    fn give_up(&self, out: &mut Vec<Event>)
+        ensures { out.new ≡ out.old ++ fault self.now.place }
+    {
+        match self.place {
+            Place::InThought | Place::InText | Place::InCalls => {}
+            Place::AtCall | Place::InName => out.push(Event::Nameless),
+            Place::InCall | Place::AtTag | Place::InKey | Place::AtKind | Place::InValue => out.push(Event::Ended(false)),
+        }
+    }
+
+    #[total]
+    fn sign(&mut self, sign: Sign, out: &mut Vec<Event>)
+        ensures then { self.new ≡ (sign_at self.old sign).1 }
+        ensures found { out.new ≡ out.old ++ (sign_at self.old sign).0 }
+    {
+        match sign {
+            Sign::EndThought => {
+                self.started = false;
+                self.place = Place::InText;
+            }
+            Sign::OpenCalls => self.place = Place::InCalls,
+            Sign::CloseCalls => {
+                self.give_up(out);
+                self.place = Place::InText;
+            }
+            Sign::OpenCall | Sign::TagCall => {
+                self.give_up(out);
+                self.place = Place::AtCall;
+            }
+            Sign::CloseCall => {
+                if let Place::InCall = self.place {
+                    out.push(Event::Ended(true));
+                } else {
+                    self.give_up(out);
+                }
+                self.place = Place::InCalls;
+            }
+            Sign::NameIs => {
+                self.word = Vec::new();
+                self.place = Place::InName;
+            }
+            Sign::EndName => {
+                out.push(Event::Called(copied(self.word.as_slice())));
+                self.names = Vec::new();
+                self.place = Place::InCall;
+            }
+            Sign::OpenTag => self.place = Place::AtTag,
+            Sign::TagKey => {
+                self.word = Vec::new();
+                self.place = Place::InKey;
+            }
+            Sign::EndKey => {
+                if has_name(self.names.as_slice(), self.word.as_slice()) {
+                    self.give_up(out);
+                    self.place = Place::InCalls;
+                } else {
+                    self.place = Place::AtKind;
+                }
+            }
+            Sign::IsText => self.begin_value(true, out),
+            Sign::IsJson => self.begin_value(false, out),
+            Sign::CloseValue => {
+                out.push(Event::Whole);
+                self.place = Place::InCall;
+            }
+            Sign::OpenKey => {
+                self.give_up(out);
+                self.place = Place::InCalls;
+            }
+        }
+    }
+
+    #[total]
+    fn begin_value(&mut self, is_text: bool, out: &mut Vec<Event>)
+        ensures then { self.new ≡ (specs.begin_value self.old is_text).1 }
+        ensures found { out.new ≡ out.old ++ (specs.begin_value self.old is_text).0 }
+    {
+        out.push(Event::Given(copied(self.word.as_slice()), is_text));
+        self.names.push(copied(self.word.as_slice()));
+        self.place = Place::InValue;
+    }
+
+    /// A character that is no part of a sign.
+    #[total]
+    fn plain(&mut self, letter: Letter, out: &mut Vec<Event>)
+        ensures then { self.new ≡ (plain self.old letter).1 }
+        ensures found { out.new ≡ out.old ++ (plain self.old letter).0 }
+    {
+        match self.place {
+            Place::InThought => {
+                if self.started || letter.code != '\n' {
+                    self.started = true;
+                    out.push(Event::Thought(letter.code));
+                }
+            }
+            Place::InText => {
+                if letter.code.is_whitespace() {
+                    if self.started {
+                        self.spaces.push(letter.code);
+                    }
+                } else {
+                    for &space in self.spaces.as_slice() {
+                        out.push(Event::Said(space));
+                    }
+                    out.push(Event::Said(letter.code));
+                    self.spaces = Vec::new();
+                    self.started = true;
+                }
+            }
+            Place::InName | Place::InKey => {
+                if letter.control {
+                    self.give_up(out);
+                    self.place = Place::InCalls;
+                } else {
+                    self.word.push(letter.code);
+                }
+            }
+            Place::InValue => out.push(Event::Part(letter.code)),
+            Place::InCalls | Place::AtCall | Place::InCall | Place::AtTag | Place::AtKind => {}
+        }
+    }
+
+    /// These characters are no beginning of a sign.
+    #[total]
+    fn pass(&mut self, letters: &[Letter], out: &mut Vec<Event>)
+        ensures then { self.new ≡ (pass self.old letters.now).1 }
+        ensures found { out.new ≡ out.old ++ (pass self.old letters.now).0 }
+    {
+        if is_strict(self.place) {
+            self.give_up(out);
+            self.place = Place::InCalls;
+            return;
+        }
+        for &letter in letters {
+            self.plain(letter, out);
+        }
+    }
+}
+
+/// Reads an answer of the model piece by piece.
+#[derive(Drop)]
+pub struct Reader {
+    state: State,
+    /// The last characters, while they could be the beginning of a sign.
+    held: Vec<Letter>,
+    ghost waits: { Waits state held },
+}
+
+impl Reader {
+    /// `thinks` says that the prompt already began the model's thinking.
+    #[total]
+    pub fn new(thinks: bool, tools: bool) -> Reader
+        ensures { (text : List Letter) → means result text ≡ specs.read (state_for thinks tools) 0 text }
+    {
+        let place = if thinks { Place::InThought } else { Place::InText };
+        let state = State { tools, place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
+        Reader { state, held: Vec::new() }
+    }
+
+    /// `StreamingDsmlSseState::push`: what the next piece of the text says. `same` is the heart of this crate: however the text
+    /// goes on, what was found and what is still to come are together what they were before. So nothing depends on how the text
+    /// is cut, nothing is lost or said twice, and nothing has to be taken back.
+    ///
+    /// `soon` says that nothing waits without need. If only one thing can come next, whatever the model writes, then that is
+    /// not part of its text, a name or an end, but only the news that a call is broken.
+    #[total]
+    pub fn push(&mut self, piece: &[Letter]) -> Vec<Event>
+        ensures same { (rest : List Letter) → means self.old (piece.now ++ rest) ≡ result ++ means self.new rest }
+        ensures soon {
+            (event : _) → ((rest : List Letter) → first (means self.new rest) ≡ Some event) → is_broken event ≡ true
+        }
+    {
+        let mut found = Vec::new();
+        for &letter in piece {
+            self.letter(letter, &mut found);
+        }
+        found
+    }
+
+    /// The model has stopped.
+    #[total]
+    pub fn finish(self) -> Vec<Event>
+        ensures { result ≡ means self [] }
+    {
+        let Reader { mut state, held } = self;
+        let mut found = Vec::new();
+        state.pass(held.as_slice(), &mut found);
+        state.give_up(&mut found);
+        found
+    }
+
+    #[total]
+    fn letter(&mut self, letter: Letter, out: &mut Vec<Event>)
+        ensures then { self.new.state ≡ (step self.old.state self.old.held letter).1 }
+        ensures held { self.new.held ≡ (step self.old.state self.old.held letter).2 }
+        ensures found { out.new ≡ out.old ++ (step self.old.state self.old.held letter).0 }
+    {
+        self.held.push(letter);
+        let here = signs(self.state.tools, self.state.place);
+        if let Some(sign) = find(here, self.held.as_slice()) {
+            self.held = Vec::new();
+            self.state.sign(sign, out);
+            return;
+        }
+        if could(here, self.held.as_slice()) {
+            return;
+        }
+        let _ = self.held.pop();
+        self.state.pass(self.held.as_slice(), out);
+        self.held = Vec::new();
+        self.held.push(letter);
+        if !could(signs(self.state.tools, self.state.place), self.held.as_slice()) {
+            self.held = Vec::new();
+            self.state.plain(letter, out);
+        }
+    }
+}

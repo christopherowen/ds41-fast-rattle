@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.calls.crate.given as given
+use Rattle.calls.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length
+from Rattle.calls.types use Letter
+from std.List use List, ◌++◌, []
+from std.Path use ◌≡◌
+
+abbrev pub begins {𝓁} : given.begins-given {𝓁, _}
+begins = record {
+  loop-start = λ now. specs.begins now.text.now now.start.now ≡ specs.begins now.args.text.now now.args.start.now;
+  loop-start-measure = λ now. length now.start;
+}
+
+abbrev pub find {𝓁} : given.find-given {𝓁, 0}
+find = record { loop-sign = λ now. specs.find now.sign-iterator now.text.now ≡ specs.find now.signs.now now.text.now; }
+
+abbrev pub could {𝓁} : given.could-given {𝓁, 0}
+could = record { loop-sign = λ now. specs.could now.sign-iterator now.text.now ≡ specs.could now.signs.now now.text.now; }
+
+abbrev pub same_text {𝓁} : given.same_text-given {𝓁, _}
+same_text = record {
+  loop-at = λ now.
+      (specs.same_text (drop now.at now.a.now) (drop now.at now.b.now) ≡ specs.same_text now.a.now now.b.now)
+      × (now.at ≤ length now.a.now)
+      × (length now.a.now ≡ length now.b.now);
+  loop-at-measure = λ now. length now.a - now.at;
+}
+
+abbrev pub has_name {𝓁} : given.has_name-given {𝓁, 0}
+has_name = record {
+  loop-name = λ now. specs.has_name now.name-iterator now.word.now ≡ specs.has_name now.names.now now.word.now;
+}
+
+abbrev pub impl-State-plain {𝓁} : given.impl-State-plain-given {𝓁, _}
+impl-State-plain = record {
+  loop-space = λ now. now.out.old ++ specs.said now.space-iterator ≡ now.args.out.old ++ specs.said now.self.old.spaces;
+}
+
+abbrev pub impl-State-pass {𝓁} : given.impl-State-pass-given {𝓁, _}
+impl-State-pass = record {
+  loop-letter = λ now.
+      ((specs.plains now.self.old now.letter-iterator).1 ≡ (specs.plains now.args.self.old now.letters.now).1)
+      × (now.out.old ++ (specs.plains now.self.old now.letter-iterator).0
+        ≡ now.args.out.old ++ (specs.plains now.args.self.old now.letters.now).0);
+}
+
+abbrev pub impl-Reader-push {𝓁} : given.impl-Reader-push-given {𝓁, _}
+impl-Reader-push = record {
+  loop-letter = λ now.
+      (rest : List Letter)
+      → specs.means now.args.self.old (now.piece.now ++ rest) ≡ now.found ++ specs.means now.self.old (now.letter-iterator ++ rest);
+}
