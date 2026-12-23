@@ -495,9 +495,13 @@ def clustered(rng, keys, ratio, pages, rows, whole=1 << 20):
 def centers(rng, pages): n = (pages + 63) // 64; return dict(centers=junk(rng, (n, 4352), np.uint8), low=junk(rng, n * 64, np.float32), high=junk(rng, n * 64, np.float32))
 
 
+# The C++ declares this array as bytes, with no alignment, and stores 16 of them at a time.
+ALIGNED = dict(sm_val=16, sm_sc=4)
+
+
 def bound(b, slot, pages, total, most, first=0):
     grid = len(b['low']) - first; rest = [slot, 1, pages, total, most, first]
-    return Call('csa2_build_page_certs_kernel', grid, 128, ['pages', 'keys', 'centers', 'low', 'high', *rest]), Call('bound_pages', grid, 128, [Slice('pages'), Slice('keys', len(b['keys'])), Slice('centers', len(b['centers'])), Slice('low'), Slice('high'), *rest])
+    return Call('csa2_build_page_certs_kernel', grid, 128, ['pages', 'keys', 'centers', 'low', 'high', *rest], aligned=ALIGNED), Call('bound_pages', grid, 128, [Slice('pages'), Slice('keys', len(b['keys'])), Slice('centers', len(b['centers'])), Slice('low'), Slice('high'), *rest])
 
 
 @test('bound_pages', cases=[dict(most=48 * 64 - 7), dict(most=40 * 64, first=20), dict(most=48 * 64, bad=True)])
