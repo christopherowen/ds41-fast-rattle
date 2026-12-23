@@ -1,6 +1,6 @@
 """The drafter's body, kernels/draft_body."""
 from inputs import *
-from ptx import At, Call, Slice, main, test
+from ptx import At, Call, Slice, Struct, main, test
 
 DTYPE = dict(F32=0, BF16=1)
 EPS = 1e-6
@@ -508,7 +508,8 @@ def routed(rng, kind, n, experts=128, few=0, early=None, most=16):
     bias, name, both = dense(rng, experts, kind, -6, -2); m = 3 * n
     b = dict(scores=(1 / (1 + np.exp(-rng.normal(-2, 2, (n, experts))))).astype(np.float32), **bias, chosen=junk(rng, m, np.int32), weights=junk(rng, m, np.float32), actives=junk(rng, experts, np.int32), starts=junk(rng, experts + 1, np.int32), listed=junk(rng, m, np.int32),
              pair_weights=junk(rng, m, np.float32), pair_of=junk(rng, m, np.int32), turns=junk(rng, m, np.uint8), active_count=junk(rng, 1, np.int32), counters=junk(rng, 2, np.uint32)); s = b['scores']; o = [*b][3:]
-    s[:, 40:] *= 1 - 0.9 * few; s[1] = np.nan; s[2] = np.nan; s[2, 5] = 0.5; s[3, rng.integers(0, experts, 40)] = np.nan; s[4] = np.round(s[4] * 4) / 4; s[5, 40:42] = np.inf; s[6] = -np.inf; s[6, 33] = 1; s[7] = np.nan; s[7, 1:3] = 0.25; s[8] = -b[name][:].astype(np.float32) * (kind == 'F32')
+    s[:, 40:] *= 1 - 0.9 * few; s[1] = np.nan; s[2] = np.nan; s[2, 5] = 0.5; s[3, rng.integers(0, experts, 40)] = np.nan; s[4] = np.round(s[4] * 4) / 4; s[5, 40:42] = np.inf; s[6] = -np.inf; s[6, 33] = 1; s[7] = np.nan; s[7, 1:3] = 0.25
+    if n > 8: s[8] = -b[name][:].astype(np.float32) * (kind == 'F32')
     cpp = 'kernel' if early is None else f'pdl_kernel<{str(early).lower()}, {most}>'
     return b, Call('dspark_router_topk3_csr_' + cpp, 1, 256, ['scores', name, DTYPE[kind], *o, n, experts]), Call('route_three' + '_early' * (early is not None), 1, 256, [Slice('scores'), *both, *outs(b, *o), n, experts, *([] if early is None else [early])])
 
@@ -631,7 +632,7 @@ first_layers('first_layers_16', 16, [dict(n=11, early=True), dict(n=16, early=Fa
 
 
 def all_last_layers(name, most, cases):
-    @test(name, cases=cases)
+    @test(name, cases=cases, handover=BY_COUNTER if 'ring' in name else None)
     def _(rng, n, early, pool=7, packed=True, way=None, width=96, odd=0):
         it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width); w, w_scales = coded(rng, width, 576); shared, shared_scales = coded(rng, n, 576); scale = lambda *n: rng.integers(118, 128, n).astype(np.uint8)
         b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=scale(it.pairs, 18), shared_codes=shared, shared_scales=shared_scales, shared_w=w, shared_w_scales=w_scales[::32].copy(), sums=junk(rng, (n, width), np.float32)) | more; del b['shares']
@@ -644,6 +645,157 @@ all_last_layers('all_last_layers_8', 8, [dict(n=5, early=True), dict(n=8, early=
 all_last_layers('all_last_layers_16', 16, [dict(n=11, early=True), dict(n=16, early=False, packed=False)])
 all_last_layers('all_last_layers_8_to_ring', 8, [dict(n=5, early=True, way='there'), dict(n=8, early=False, way='card'), dict(n=4, early=True, way='known')])
 all_last_layers('all_last_layers_16_to_ring', 16, [dict(n=11, early=True, way='there'), dict(n=16, early=False, way='card'), dict(n=9, early=True, way='fault')])
+
+
+# ---------------------------------------------------------------- setup.rs
+BATCH = np.dtype([(k, t, n) for k, t, n in (('slots', '<i4', 64), ('firsts', '<i4', 64), ('counts', '<i4', 64), ('tokens', '<i4', 256), ('positions', '<i4', 256), ('tokens_once', '<i4', 65),
+                                            ('last_tokens', '<i4', 64), ('temperatures', '<f4', 64), ('most_likely', '<f4', 64), ('space', '<i4', (1,)), ('seeds', '<u8', 64), ('steps', '<u8', 64),
+                                            ('commit_rows', '<i4', 128), ('commit_slots', '<i4', 128), ('commit_positions', '<i4', 128), ('end', 'u1', 56))])
+PARTS = 'slots firsts counts tokens positions tokens_once seeds temperatures steps most_likely last_tokens commit_rows commit_slots commit_positions'.split()
+
+
+@test('unpack_batch', cases=[dict(drafts=5, rows=40, commits=30), dict(drafts=64, rows=256, commits=128), dict(drafts=1, rows=8, commits=0, without=('most_likely', 'last_tokens', 'commit_rows', 'commit_slots', 'commit_positions'))])
+def _(rng, drafts, rows, commits, without=()):
+    b = dict(batch=junk(rng, (1, 6464), np.uint8).view(BATCH)) | {k: junk(rng, BATCH[k].shape, BATCH[k].base) for k in PARTS if k not in without}
+    n = dict(tokens=rows, positions=rows, tokens_once=drafts + 1, commit_rows=commits, commit_slots=commits, commit_positions=commits)
+    return b, Call('dspark_unpack_meta_slab_kernel<0>', 1, 256, ['batch', *[k if k in b else None for k in PARTS], drafts, rows, commits]), \
+        Call('unpack_batch', 1, 256, [Slice('batch', 1), *[Slice(k, n.get(k, drafts)) if k in b else Slice('batch', 0) for k in PARTS]])
+
+
+def matrix(rng, n):
+    """An int8 matrix. Most of its values are small, as those of the head are."""
+    return np.clip(np.rint(rng.normal(0, 22, (n, 5120)) * rng.choice([1, 1, 1, 3], (n, 5120))), -128, 127).astype(np.int8)
+
+
+@test('pack_draft')
+def _(rng, n=2):
+    w = matrix(rng, n); w[0, :32] = 3; w[0, 32:64] = -128; w[0, 64:80] = np.arange(16) - 8; b = dict(raw=w, tiles=junk(rng, (n * 10, 320), np.uint8))
+    return b, Call('pack_draft5_kernel<0>', 6, 128, ['raw', 'tiles', n * 320]), Call('pack_draft', 6, 128, [Slice('raw'), Slice('tiles', n * 10)])
+
+
+TILE = np.dtype([('mask', '<u4'), ('offset', '<u4')])
+
+
+def packed7(w):
+    """`pack_head` for seven bits (include/ds41_dspark_packed_head.hpp). A lane has sixteen values, four to a word."""
+    n = len(w); it = w.astype(np.uint8).reshape(n * 10, 32, 4, 4).astype(np.uint32); words = lambda x: (x << np.arange(4, dtype=np.uint32) * 8).sum(-1, dtype=np.uint32)
+    low = np.stack([words(it[:, :, k] & 63 | (it[:, :, 3] >> 2 * k & 3) << 6) for k in range(3)], 1); places = np.arange(4)[:, None] + 4 * np.arange(4)
+    wrong = ((it >> 7 & 1 ^ it >> 6 & 1) << places).sum((-1, -2)).astype(np.uint16); count = (wrong != 0).sum(1)
+    tiles = np.zeros(n * 10, TILE); tiles['mask'] = ((wrong != 0).astype(np.uint32) << np.arange(32, dtype=np.uint32)).sum(1, dtype=np.uint32); tiles['offset'] = np.cumsum(count) - count
+    return dict(tiles=tiles, low=low, seventh=((it >> 6 & 1) << places).sum((-1, -2)).astype(np.uint16), patches=wrong[wrong != 0])
+
+
+@test('unpack_head')
+def _(rng, n=3):
+    b = packed7(matrix(rng, n)) | dict(raw=junk(rng, (n, 5120), np.uint8)); view = Struct('QQQQiiiiQ', 'tiles', 'low', 'seventh', 'patches', n, 5120, 7, 0, None)
+    return b, Call('unpack_head7_kernel<0>', 4, 256, [view, 'raw']), Call('unpack_head', 4, 256, [Slice('tiles', n * 10), Slice('low'), Slice('seventh'), Slice('patches'), Slice('raw', n * 320)])
+
+
+# ---------------------------------------------------------------- scores.rs
+def flag(x): return str(x).lower()
+def given(b, *names): return [k if k in b else None for k in names]
+
+
+def head(rng, drafts, wide, int8, vocabulary, first, depths, rows=70, adapted=False, scaled=False, whole=False):
+    """The logits and the Markov head's two matrices, with a head for the whole vocabulary or for this rank's part."""
+    b = dict(logits=floats(rng, (drafts * depths, vocabulary), -2, 4), previous=rng.integers(0, rows, drafts).astype(np.int32), embedding=bf16(rng, (rows, wide), -5, -1), head=bf16(rng, (vocabulary + first * whole - 45 * (not int8), wide), -5, -1))
+    if drafts > 2: b['previous'][1:3] = -1, rows
+    b['logits'][:, 5] = np.nan; b['logits'][:, 77] = np.inf; b['logits'][-1, 20:300] = 7.5
+    if int8: b |= dict(int8=np.clip(np.rint(rng.normal(0, 22, (vocabulary, wide))), -128, 127).astype(np.int8), int8_scales=np.abs(floats(rng, vocabulary, -9, -5, 0)))
+    if adapted: b |= dict(u=bf16(rng, (vocabulary, 16), -4, 0), h=floats(rng, (drafts, 16), -4, 0), by=np.where(np.arange(drafts) % 3 == 1, 0, floats(rng, drafts, -1, 1)).astype(np.float32))
+    if scaled: b |= dict(base_scales=floats(rng, drafts, -1, 1, 0), scales=floats(rng, drafts, -1, 1, 0))
+    return b
+
+
+HEADS = [(1, 32, 32, 256), (2, 32, 32, 256), (4, 32, 32, 256), (8, 24, 32, 256), (16, 16, 16, 256), (1, 32, 32, 512), (4, 24, 32, 512), (8, 16, 32, 512)]
+for rows, warps, tile, wide in HEADS:
+    for int8 in (True, False):
+        name = f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
+        @test(name, flips=16, cases=[
+            dict(count=12), dict(count=12, clean=8, race=4, adapted=True, scaled=True, mixed=True), dict(count=4, clean=4, race=4, parts=1, fewer=True, base_scale=0.7, whole=True),
+            dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True)])
+        def _(rng, count, clean=None, race=0, name=name, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, parts=2, fewer=False, mixed=False, bare=False, tiny=False, base_scale=1.0, whole=False, vocabulary=1501, depths=3, depth=1, scaled=False, **how):
+            drafts = rows + 2 * (rows > 4) - (fewer and rows > 2); first = 500 if whole else 64640; clean = clean or count
+            b = head(rng, drafts, wide, int8, vocabulary, first, depths, scaled=scaled, whole=whole, **how) | dict(temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts).astype(np.float32), out=junk(rng, (drafts, parts, 28), np.uint32))
+            b |= dict(seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64)); b['temperatures'][0] = 1e-42 if tiny else 0.9
+            if tiny: b['logits'][:, 100:1400:3] = 0; b['previous'][:] = -1
+            if mixed: b |= dict(mixed=junk(rng, (drafts * depths, vocabulary), np.float32))
+            if bare: del b['temperatures'], b['seeds'], b['positions']
+            stride, base = (0, 1) if rows == 2 else (2, 0) if scaled else (-1, -1); real = (0, 1) if rows == 2 else (2, 0) if scaled else (depths, depth); grid = (parts, -(-drafts // rows)); scale = 1.3 if scaled else 1.0
+            names = ['logits', 'previous', 'embedding', 'head', 'int8', 'int8_scales', 'temperatures', 'seeds', 'positions', 'base_scales', 'scales', 'u', 'h', 'by']
+            views = {k: Slice(k) if k in b else Slice('logits', 0) for k in names}
+            if whole: views['head'] = Slice('head', (len(b['head']) - first) * wide // 8, first * wide * 2)
+            return b, Call(f'dspark_markov_asym_p17f_part_kernel<{rows}, {warps}, {tile}, {wide}, {count}, {flag(int8)}, {clean}, {race}, true>', grid, warps * 32, [
+                'logits', 'previous', 'embedding', len(b['embedding']), 'head', len(b['head']), *given(b, 'temperatures'), 'out', *given(b, 'mixed'), drafts, depths, depth, vocabulary, first, wide, parts, base_scale, scale, stride, base,
+                *given(b, 'base_scales', 'u', 'h', 'by', 'int8', 'int8_scales', 'scales', 'seeds', 'positions')]), \
+                Call(name, grid, warps * 32, [*views.values(), Slice('out', drafts * parts), Slice('mixed', b['mixed'].size) if mixed else Slice('logits', 0),
+                                              base_scale, scale, drafts, depths, depth, *real, vocabulary, first, parts, count, clean, race])
+
+
+# ---------------------------------------------------------------- picks.rs
+FOUND = np.dtype([('values', '<f4', 12), ('tokens', '<i4', 12), ('log', '<f4'), ('most', '<f4'), ('sum', '<f4'), ('by', '<f4')])
+
+
+def found(rng, shape, counts, by, first=0):
+    """Lists of the best tokens of parts of the vocabulary, sorted, with what the rest weighs."""
+    it = np.zeros(shape, FOUND).reshape(-1); by = np.broadcast_to(by, shape).reshape(-1); counts = np.broadcast_to(counts, shape).reshape(-1)
+    for i, one in enumerate(it):
+        n = counts[i]; one['values'] = -np.inf; one['tokens'] = -1; values = np.sort(rng.normal(4, 3, n).astype(np.float32))[::-1]; values[:2] = values[:1] if n and i % 3 == 0 else values[:2]
+        one['values'][:n] = values; one['tokens'][:n] = np.sort(rng.choice(2000, n, replace=False)) + 2000 * i + first
+        most, total = ((values[-1] if n else 2) - 0.3) * by[i], rng.uniform(1, 40)
+        one['most'], one['sum'], one['by'], one['log'] = (most, total, by[i], most + np.log(total)) if i % 5 != 4 else (-np.inf, 0, by[i], -np.inf)
+    return it.reshape(shape)
+
+
+for name, most, cases in (('join_12', 12, [dict(count=12), dict(count=12, clean=8, race=4, parts=48), dict(count=12, clean=8, race=4, cold=True)]),
+                          ('join_8', 8, [dict(count=4, clean=4, race=4), dict(count=2, clean=4, race=4, parts=64), dict(count=1, clean=4, race=4), dict(count=1, clean=4, race=4, tiny=True)]),
+                          ('join_4', 4, [dict(count=4), dict(count=2, parts=64), dict(count=1, parts=48)])):
+    @test(name, cases=cases)
+    def _(rng, count, name=name, most=most, clean=None, race=0, parts=19, cold=False, tiny=False, drafts=3, first=2, step=2):
+        clean = clean or count; temperatures = np.array([0.7, 0 if cold else 1.3, 1e-42 if tiny else np.inf if cold else 0.4], np.float32); by = np.where(np.isfinite(temperatures) & (temperatures > 0), 1 / np.where(temperatures == 0, 1, temperatures), 1).astype(np.float32)
+        b = dict(found=found(rng, (drafts, parts), rng.integers(0, max(count, clean + race) + 1, (drafts, parts)), by[:, None]), out=junk(rng, (8, 28), np.uint32), seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), temperatures=temperatures)
+        if tiny: b['found']['values'][2][b['found']['tokens'][2] >= 0] *= rng.integers(0, 2, (b['found']['tokens'][2] >= 0).sum())
+        noise = ['seeds', 'positions', 'temperatures'] if race else [None] * 3
+        return b, Call(f'dspark_asym_lse_final_pack_p17f_kernel<{count}, {clean}, {race}, true>', drafts, 256, ['found', 'out', drafts, parts, first, *noise, step]), \
+            Call(name, drafts, 256, [Slice('found', drafts * parts), *[Slice(k) if race else Slice('found', 0) for k in ('seeds', 'positions', 'temperatures')], Slice('out', 8), drafts, parts, first, step, count, clean, race])
+
+
+# ---------------------------------------------------------------- choice.rs
+CHOICE = np.dtype([('token', '<i4'), ('second', '<i4'), ('sure', '<f4'), ('p', '<f4'), ('second_p', '<f4'), ('gap', '<f4'), ('switched', 'u1'), ('count', 'u1'), ('flags', '<u2'), ('score_gap', '<f4'), ('third', '<i4'), ('third_p', '<f4'), ('zeros', '<u4', 2)])
+MAILBOX = np.dtype([('generation', '<u8'), ('drafts', '<i4'), ('depths', '<i4'), ('steps', '<u4'), ('space', '<u4', 11), ('tokens', '<i4', 512), ('seconds', '<i4', 512), ('thirds', '<i4', 512)])
+PUBLICATION = np.dtype([('choices', '<u8'), ('steps', '<u8'), ('draft', '<u8')])
+QUOTA = (12, 2, 1, 1)
+WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
+
+
+@test('choose', flips=40, cases=[
+    # The network, with every list in order, and with one token twice, few tokens or none.
+    dict(heat=0.8, sees='publication'), dict(heat=1.0, step=6, sure=False), dict(heat=1.0, twice=True), dict(heat=0.3, counts=(1, 0, 1, 0)), dict(heat=0.7, counts=(0, 0, 0, 0), sees='mailbox', drafts=1),
+    # Greedy, and one rank.
+    dict(heat=0, sees='mailbox', drafts=1), dict(heat=0, counts=(1, 1, 0, 0), previous=False), dict(heat=0.6, ranks=1, counts=(12,)), dict(heat=0, ranks=1, counts=(2,), bare=True), dict(heat=0.6, ranks=1, counts=(12,), shares=False),
+    # More tokens than sixteen, without a race and with one.
+    dict(heat=0.8, counts=(12, 12, 9, 12)), dict(heat=0.8, counts=(12, 12, 12, 12), race=True), dict(heat=0.8, counts=(12, 9, 0, 12), race=True, twice=True), dict(heat=1e-42, counts=(12, 12, 12, 12), race=True, flat=True),
+    dict(heat=0.8, counts=(5, 4, 3, 1), race=True), dict(heat=0.8, counts=(12, 12), ranks=2), dict(heat=1.3, counts=(12, 5, 12), ranks=3, race=True),
+    # The rule, for all tokens and for the second one.
+    dict(heat=0.9, learned=False), dict(heat=1.2, learned=False, limit=0.95, spread=0.0), dict(heat=0.9, two=True, apart=5, drafts=2, sees='publication'), dict(heat=8.0, two=True, limit=0.95), dict(heat=1.0, learned=False, counts=(12, 12, 12, 12), left=30),
+    # The adapter.
+    dict(heat=1.0, adapter=True), dict(heat=1.0, adapter=True, counts=(3, 1, 0, 1), step=5, apart=7, drafts=2, sees='publication'), dict(heat=0.9, adapter=True)])
+def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, twice=False, flat=False, left=0, bare=False, race=False, shares=True, learned=True, two=False, limit=1.0, spread=0.85, apart=-1, adapter=False, previous=True, stride=7, first=2):
+    heats = np.full(drafts, heat, np.float32); heats[-1:] = heat if drafts < 3 or adapter else heat * 1.1; by = np.where(heats > 0, 1 / np.where(heats > 0, heats, 1), 1).astype(np.float32)
+    # Close values, so that the noise can change which one is the best.
+    lists = found(rng, (ranks, drafts), np.array(counts)[:, None], by); lists['tokens'] = np.where(lists['tokens'] >= 0, lists['tokens'] + 7000 * np.arange(ranks)[:, None, None], -1); lists['values'] = lists['values'] * 0.7; lists['most'] += left; lists['log'] += left
+    if flat: lists['values'] = np.where(lists['tokens'] >= 0, np.round(lists['values']) * (rng.random(lists['values'].shape) < 0.4), lists['values'])
+    if twice: lists['tokens'][1, :, 0] = lists['tokens'][0, :, 3]
+    if ranks > 1: lists['by'][1, 0] = 1.0
+    b = dict(lists=lists, seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), heats=heats, limits=np.full(drafts, limit, np.float32), sure=rng.random(drafts).astype(np.float32), choices=junk(rng, 9, CHOICE), previous=junk(rng, drafts, np.int32),
+             mailbox=junk(rng, 1, MAILBOX), publication=np.zeros(1, PUBLICATION), proposals=junk(rng, 8, CHOICE), steps=junk(rng, 1, np.uint64)); b['publication']['draft'] = 77
+    if adapter: b |= dict(weights=bf16(rng, WEIGHTS, -5, 0), context=rng.uniform(-1, 1, (drafts * stride, 16)).astype(np.float32)); lists['tokens'][0, :, 11] = np.where(lists['tokens'][0, :, 11] >= 0, 129280, -1)
+    there = dict(seeds=not bare, positions=not bare, heats=not bare, limits=not bare, sure=sure, choices=True, previous=previous, mailbox=sees == 'mailbox', publication=sees == 'publication', weights=adapter, context=adapter); there = {k: k if v else None for k, v in there.items()}
+    config = Struct('dddddddBBBBB3xQ', 1.5, 0.2, 1.3, 1.1, 0.05, 3.5, spread, shares, learned, race, two, 0, 0); rules = [1.5, 0.2, 1.3, 1.1, 0.05, 3.5, spread]
+    of = {k: Slice(k, b[k].size) if there[k] else Slice('lists', 0) for k in there}; order = ['seeds', 'positions', 'heats', 'limits', 'sure']
+    return b, Call(f'dspark_reduce_asym_top16_lse_pack_p17f_kernel<{str(adapter).lower()}, true>', drafts, 32, ['lists', ranks, *[there[k] for k in order], config, step, there['choices'], there['previous'], drafts, first, there['mailbox'], there['weights'], there['context'], stride, there['publication'], apart]), \
+        Call('choose', drafts, 32, [Slice('lists', lists.size), *[of[k] for k in (*order, 'choices', 'previous', 'mailbox', 'publication', 'weights', 'context')], *rules, shares, learned, race, two, ranks, drafts, step, first, stride, apart]), \
+        (), dict(publication={0: ('proposals', 0), 8: ('steps', 0)})
 
 
 if __name__ == '__main__': main('draft_body')
