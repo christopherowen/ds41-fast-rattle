@@ -265,14 +265,23 @@ def list_tiles_in_order(l):
 
 @same.launch('rt_prefill_moe_w1w3_p24d_384t_kernel')
 def up_96(l):
+    assert l.template == ['false', '96', 'false']
+    return up_tiled(l, 'up_96')
+
+@same.launch('rt_prefill_moe_w1w3_p24d_ws_kernel')
+def up_96_fed(l):
+    assert l.template == ['false', 'false', 'false']
+    return up_tiled(l, 'up_96_fed')
+
+def up_tiled(l, name):
     # The two descriptions are for weights that lie one behind the other, which no pack has.
     x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
     tasks, count, second, first, stride, _ = l[18:]
-    assert l.template == ['false', '96', 'false'] and (width, inner, stride) == ('5120', '576', '5376')
+    assert (width, inner, stride) == ('5120', '576', '5376')
     assert x_scales == at(x, 5120)
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     pairs = pairs_of['pass']
-    return 'up_96', [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
+    return name, [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
                      u32s(first, NEVER, NEVER), 336, rows, pairs, shares, pairs, starts, 385, active, 384,
                      *of(w1, s1, r1, w3, s3, r3), 0, codes, 36 * pairs, scales, 18 * pairs, inner, tasks, 24576,
                      count, 1]

@@ -247,9 +247,11 @@ and each step of a batch is a function in `long/`:
 | `down` | `long/bands.rs` | the last matrix, some columns at a time; each band goes to the rank that has the row |
 | `end` | `long/mixes.rs` | after the last of these layers, the streams get what is still open |
 
-- Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other. From
-  14,336 rows on `up` runs a kernel with a block for each processor. It needs the scales of the experts in codes. A pack
-  without them is refused, where ds41-fast takes another kernel without a word.
+- Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
+- `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. No prompt of
+  the default trace has a pass of 12,000 to 14,335 rows, so `kernels/prefill` doesn't list the second one yet. The third
+  needs the scales of the experts in codes. A pack without them is refused, where ds41-fast takes another kernel without
+  a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   A prompt that stops there has to finish them first, or keep the rows that they belong to. Neither is here yet.
 - A pass with images can't go in two batches. The plan has to give it another form.

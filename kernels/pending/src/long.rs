@@ -347,6 +347,24 @@ pub mod kernels {
         panic!();
     }
 
+    /// `rt_prefill_moe_w1w3_p24d_ws_kernel<false, false, false>` (include/ds41_prefill_w1w3_tiled.cuh:700): the same
+    /// with a quarter of the threads loading the tiles that the others multiply.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(512, 1)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 90368, requires = (
+        x_stride > 0, count.len() == 1, shares.len() == rows.len(), w1.len() == w3.len(),
+    ))]
+    pub fn up_96_fed(
+        x: &[Quad], x_second: &[Quad], x_third: &[Quad], x_fourth: &[Quad], x_scales: &[Quad], x_ends: [u32; 3],
+        x_stride: u32, rows: &[u32], shares: &[f32], starts: &[i32], active: &[u32], w1: &[[u64; 16]],
+        w1_scales: &[u64], w1_offsets: &[u64], w3: &[[u64; 16]], w3_scales: &[u64], w3_offsets: &[u64], stacked: bool,
+        codes: DisjointSlice<Quad>, scales: DisjointSlice<u8>, width: u32, tasks: &[[u32; 2]], count: &[u32],
+    ) {
+        let _ = (launch, x, x_second, x_third, x_fourth, x_scales, x_ends, x_stride, rows, shares, starts, active, w1);
+        let _ = (w1_scales, w1_offsets, w3, w3_scales, w3_offsets, stacked, codes, scales, width, tasks, count);
+        panic!();
+    }
+
     /// `rt_prefill_moe_w1w3_pipe_kernel` (include/ds41_prefill_w1w3_pipe.cuh:176): the same with a block for each
     /// processor, which has the next tiles on their way while it multiplies.
     #[kernel(launch_context = launch)]
