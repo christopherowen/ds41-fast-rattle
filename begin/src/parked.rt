@@ -2,8 +2,9 @@
 //! `include/ds41_sched.hpp`, and of the search for a replay plan in `src/engine/14_c_api.cuh`.
 
 ghost {
-    from Rattle.begin.specs use Best_of, By_checkpoint, By_pages, No_worse, Offers_checkpoint, Offers_pages, past_at
+    from Rattle.begin.specs use Best_of, By_checkpoint, By_pages, No_worse, Offers_checkpoint, Offers_pages, past_at, plan_of
 };
+ghost { from Rattle.resume.specs use Reuses };
 ghost { from Rattle.resume.specs.Donor use case_of, common };
 ghost { from Rattle.serve.specs use held_by, text_of };
 ghost { from native.List use get_or, length };
@@ -94,6 +95,7 @@ fn by_pages(
     ensures all {
         result ≡ None → (offer : _) → By_pages rules.now past.now own.now asked.now held salt limit offer → ⊥
     }
+    ensures exact { (offer : _) → result ≡ Some offer → Reuses offer.kept (length asked.now) (plan_of offer) }
 {
     if past.salt != salt {
         return None;
@@ -138,10 +140,11 @@ pub fn best_checkpoint(
 #[total]
 pub fn best_replay(pasts: &Pasts, engine: &Engine, asked: &[u32], salt: u64, limits: &[u32]) -> Option<Offer>
     requires fits { length asked.now < 2 ^ 31 }
-    ensures {
+    ensures best {
         Best_of (Offers_pages pasts.now engine.now asked.now salt limits.now) engine.now.memory.parked
           (length engine.now.memory.parked) result
     }
+    ensures exact { (offer : _) → result ≡ Some offer → Reuses offer.kept (length asked.now) (plan_of offer) }
 {
     let parked = engine.memory().parked();
     let (mut best, mut at) = (None, 0);

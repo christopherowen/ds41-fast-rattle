@@ -14,14 +14,17 @@ pub mod parked;
 
 ghost {
     from Rattle.begin.specs use
-        Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Sound, Swept,
-        adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of, forget, from_checkpoint,
-        from_pages, from_running, goes_on_from, has_all, has_job, hold_for, least_of, left_over, lender, max_of,
-        offered, orders_after, past_after, past_at, saves_more, start_of, stays, way_at, way_end, whole_for, widened
+        Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
+        Sound, Swept, Unused, adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
+        forget, from_checkpoint, from_pages, from_running, goes_on_from, has_all, has_job, hold_for, least_of,
+        left_over, lender, max_of, offered, orders_after, past_after, past_at, plan_of, saves_more, start_of, stays,
+        still_full, way_at, way_end, whole_for, widened
 };
 ghost { from Rattle.begin.specs.Mover use Obeys, Passes, Place, Takes, World, after };
+ghost { from Rattle.admit.specs.Memory use is_parked };
 ghost { from Rattle.serve.specs use IsPart, Passed, Planned, Restarted, Submitted, job_of, text_of };
 ghost { from Rattle.orders.types use Order };
+ghost { from Rattle.resume.specs use Reuses };
 ghost { from Rattle.resume.types use Later, Now };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.List use [] };
@@ -30,7 +33,7 @@ use admit::{Admitted, Start};
 use orders::Order;
 use parked::{best_checkpoint, best_replay, Offer};
 use resume::donor::{choose, Choice, Donor, Entries, Parked};
-use resume::{known_after, known_of_first, Engine as Rules, Piece, Plan};
+use resume::{known_after, known_of_first, shortened, Engine as Rules, Piece, Plan};
 use serve::{Engine, Part};
 use std::vec::Vec;
 use turn::Hold;
@@ -139,21 +142,15 @@ pub fn starts(ways: &[Way]) -> Vec<Start>
 #[total]
 fn replay(slot: u32, plan: &Plan) -> Option<Way>
     requires fits { plan.now.start + plan.now.first < 2 ^ 32 }
-    ensures { result ≡ specs.replay slot plan.now }
+    ensures is { result ≡ specs.replay slot plan.now }
+    ensures exact {
+        (prompt : _) → Reuses plan.now.kept prompt plan.now → plan.now.start + 2540 ≤ plan.now.kept
+        → plan.now.start + 5100 ≤ prompt → Runs_enough prompt result
+    }
 {
-    let end = plan.start + plan.first;
-    if plan.kept < end {
-        return Some(Way::Replay { slot, from: plan.start, kept: plan.kept, first: end - plan.kept });
-    }
-    if plan.kept < 128 || plan.kept != end {
-        return None;
-    }
-    if plan.first >= 2688 {
-        Some(Way::Replay { slot, from: plan.start, kept: plan.kept - 128, first: 128 })
-    } else if plan.start >= 256 {
-        Some(Way::Replay { slot, from: plan.start - 128, kept: plan.kept - 128, first: 128 })
-    } else {
-        None
+    match shortened(plan) {
+        Some(it) => Some(Way::Replay { slot, from: it.start, kept: it.kept, first: it.start + it.first - it.kept }),
+        None => None,
     }
 }
 
@@ -192,6 +189,9 @@ impl Pasts {
         ensures new {
             (result.rules ≡ rules) × (length result.slots ≡ count) × ((slot : ℕ) → past_at slot result ≡ specs.nobody)
         }
+        ensures right {
+            (engine : _) (world : World) → engine.memory.count ≡ count → Unused engine world → Fits result engine world
+        }
     {
         let mut slots = Vec::new();
         let mut left = count;
@@ -224,7 +224,7 @@ impl Pasts {
             × (result ≡ whole_for (length prompt.now) best)
         }
         ensures right {
-            (it : _) → result ≡ Some it → (world : World) → Fits self.now engine.now world
+            (it : _) → result ≡ Some it → (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
             → Obeys it.orders world × Fits self.now engine.now (after it.orders world)
                 × ((after it.orders world).places it.slot ≡ Place.Has prompt.now)
         }
@@ -246,7 +246,7 @@ impl Pasts {
         requires fits { (length text.now < 2 ^ 31) × (engine.now.memory.capacity < 2 ^ 31) }
         ensures lists { Lists self.now engine.now prompt text.now salt limits.now result }
         ensures sound {
-            (world : World) → Fits self.now engine.now world
+            (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
             → (at : ℕ) (way : _) → get_elem? result at ≡ Some way
             → Sound self.now engine.now prompt text.now salt limits.now way
         }
@@ -275,7 +275,11 @@ impl Pasts {
     /// The slots that run, as `resume` has to know them.
     #[total]
     fn donors(&self, engine: &Engine, salt: u64, limits: &[u32]) -> Vec<Donor>
-        ensures { result ≡ donors_of self.now engine.now salt limits.now engine.now.memory.active }
+        ensures is { result ≡ donors_of self.now engine.now salt limits.now engine.now.memory.active }
+        // A prompt is not longer than what the engine has pages for.
+        ensures short {
+            (at : ℕ) (donor : _) → get_elem? result at ≡ Some donor → length donor.tokens ≤ engine.now.memory.capacity
+        }
     {
         let active = engine.memory().active();
         let (mut all, mut at) = (Vec::new(), 0);
@@ -334,7 +338,7 @@ impl Pasts {
         ensures again {
             (before : _) (world : World) (slot : _) (job : _) (limits : _) → Fits self.old before world
             → job.prompt ≤ 1048576
-            → job_of slot before ≡ Some job
+            → job_of slot before ≡ Some job → (past_at slot self.old).waits ≡ true
             → ((at : ℕ) (way : _) → get_elem? ways.now at ≡ Some way
               → Sound self.old before job.prompt (text_of slot before) salt limits way)
             → Restarted slot (all_starts ways.now) got.now before engine.now
@@ -396,6 +400,9 @@ impl Pasts {
     /// The parts of a pass as the mover has to run them. If a slot has to run rows again, its part begins there.
     #[total]
     pub fn rows(&self, engine: &Engine, parts: &[Part]) -> Vec<Part>
+        requires inside {
+            (at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → part.slot < engine.now.memory.count
+        }
         ensures is { result ≡ all_widened self.now engine.now parts.now }
         ensures takes {
             (world : World) → Fits self.now engine.now world
@@ -451,6 +458,10 @@ impl Pasts {
         ensures rules { self.new.rules ≡ self.old.rules }
         ensures sweeps { Swept self.old.slots engine.now new self.new.slots }
         ensures orders { result ≡ forget (left_over self.old.slots engine.now new engine.now.memory.count) }
+        ensures ended {
+            (slot : ℕ) → is_parked slot engine.now.memory.parked ≡ true
+            → (slot < engine.now.memory.count) × (job_of slot engine.now ≡ None)
+        }
     {
         let (count, mut slot, mut numbers) = (engine.memory().count(), 0, Vec::new());
         while slot < count {
@@ -536,7 +547,13 @@ fn offered(pages: &Option<Offer>, checkpoint: &Option<Offer>) -> Parked
 #[total]
 fn from_pages(pages: &Option<Offer>, checkpoint: &Option<Offer>) -> Option<Way>
     requires fits { (offer : _) → pages.now ≡ Some offer → offer.saves + offer.first < 2 ^ 32 }
-    ensures { result ≡ from_pages pages.now checkpoint.now }
+    ensures is { result ≡ from_pages pages.now checkpoint.now }
+    ensures exact {
+        (prompt : _)
+        → ((offer : _) → pages.now ≡ Some offer
+          → Reuses offer.kept prompt (plan_of offer) × (offer.saves + 2540 ≤ offer.kept) × (offer.saves + 5100 ≤ prompt))
+        → Runs_enough prompt result
+    }
 {
     let Some(offer) = pages else {
         return None;
@@ -553,7 +570,14 @@ fn from_running(engine: &Engine, choice: &Choice) -> Option<Way>
         (offer : _) → (choice.now ≡ Now offer) ⊎ (choice.now ≡ Later offer)
         → (offer.donor < length engine.now.memory.active) × (offer.plan.start + offer.plan.first < 2 ^ 32)
     }
-    ensures { result ≡ from_running engine.now choice.now }
+    ensures is { result ≡ from_running engine.now choice.now }
+    ensures exact {
+        (prompt : _)
+        → ((offer : _) → choice.now ≡ Now offer
+          → Reuses offer.plan.kept prompt offer.plan × (offer.plan.start + 2540 ≤ offer.plan.kept)
+            × (offer.plan.start + 5100 ≤ prompt))
+        → Runs_enough prompt result
+    }
 {
     match choice {
         Choice::Neither => None,
@@ -651,7 +675,7 @@ fn push_first(orders: &mut Vec<Order>, way: &Option<Way>, slot: u32, prompt: u32
             orders.push(only_reset(slot));
             orders.push(Order::Replay { slot, from: *from, kept: *kept });
             let before = less(*from, 3);
-            orders.push(Order::Ahead { slot, from: before, tokens: tokens(text, before, *from) });
+            orders.push(Order::Ahead { slot, from: before, tokens: tokens(text, before, before + 3) });
         }
         _ => orders.push(only_reset(slot)),
     }
@@ -698,7 +722,7 @@ fn stays(new: Option<u32>, slot: u32, engine: &Engine) -> bool
         Some(one) => one == slot,
         None => false,
     };
-    (has_job(engine, slot) || engine.memory().is_parked(slot)) && !is_new
+    (has_job(engine, slot) || engine.memory().is_parked(slot) && engine.held(slot) > 0) && !is_new
 }
 
 #[total]
@@ -716,6 +740,21 @@ fn least(runs: bool) -> u32
     if runs { LEAST_RUNNING } else { LEAST }
 }
 
+/// Whether the next chunk still belongs to the first one. The original keeps `resume_first_chunk` for that.
+#[total]
+fn still_full(held: u32, past: &Past) -> bool
+    ensures { result ≡ still_full held past.now }
+{
+    past.as_full && held < past.until
+}
+
+#[total]
+fn if_so(test: bool, value: u32) -> u32
+    ensures { result ≡ cond test value 0 }
+{
+    if test { value } else { 0 }
+}
+
 #[total]
 fn past_after(rules: &Rules, runs: bool, held: u32, alone: bool, part: &Part, past: &Past) -> Past
     requires { part.now.from + length part.now.tokens < 2 ^ 32 }
@@ -729,13 +768,14 @@ fn past_after(rules: &Rules, runs: bool, held: u32, alone: bool, part: &Part, pa
     let piece = Piece { start, rows: less(to, start), from: part.from, prompt: past.reads, small_as_full: true };
     let known = if alone { known_after(rules, past.known, &piece) } else { past.known };
     let ends = held >= past.reads;
+    let more = still_full(held, past);
     Past {
         salt: past.salt,
         known,
         kept: if ends && held >= least(runs) { held } else { past.kept },
         again: 0,
-        until: 0,
-        as_full: false,
+        until: if_so(more, past.until),
+        as_full: more,
         reads: if ends { 0 } else { past.reads },
         waits: false,
     }

@@ -1,0 +1,113 @@
+-- What an engine's own invariants say of the slots in its lists.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Inside ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use Sound, active_of, active_slots, is_parked, parked_slots
+from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory, parked-Parked as Parked
+from Rattle.begin.crate.proofs.Lists use not-none
+from Rattle.pool.specs use count
+from Rattle.serve.specs use Sane, job_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Whoever is in a list has a slot
+
+counted : (slot : ℕ) (rest : List ℕ) → 0 < count slot (slot ∷ rest)
+counted slot rest = on (eqb slot slot) refl
+  where
+    on : (test : Bool) → eqb slot slot ≡ test → 0 < cond test 1 0 + count slot rest
+    on true _ = omega
+    on false never = absurd (grind only never)
+
+more-counted : (slot one : ℕ) (rest : List ℕ) → 0 < count slot rest → 0 < count slot (one ∷ rest)
+more-counted slot one rest some = on (eqb one slot)
+  where
+    on : (test : Bool) → 0 < cond test 1 0 + count slot rest
+    on true = omega
+    on false = omega only some
+
+pub active-counts : (all : List Active) (at : ℕ) {one : Active} → get_elem? all at ≡ Some one
+    → 0 < count one.slot (active_slots all)
+active-counts [] _ never = absurd (grind only never)
+active-counts (first ∷ rest) zero {one} found =
+    subst (λ it. 0 < count it.slot (active_slots (first ∷ rest))) {x = first} {y = one} (grind only found)
+      (counted first.slot (active_slots rest))
+active-counts (first ∷ rest) (suc at) {one} found =
+    more-counted one.slot first.slot (active_slots rest) (active-counts rest at found)
+
+pub parked-counts : (all : List Parked) (at : ℕ) {one : Parked} → get_elem? all at ≡ Some one
+    → 0 < count one.slot (parked_slots all)
+parked-counts [] _ never = absurd (grind only never)
+parked-counts (first ∷ rest) zero {one} found =
+    subst (λ it. 0 < count it.slot (parked_slots (first ∷ rest))) {x = first} {y = one} (grind only found)
+      (counted first.slot (parked_slots rest))
+parked-counts (first ∷ rest) (suc at) {one} found =
+    more-counted one.slot first.slot (parked_slots rest) (parked-counts rest at found)
+
+has-one : (slot : ℕ) (all : List Active) → 0 < count slot (active_slots all) → active_of slot all ≡ None → ⊥
+has-one _ [] never _ = omega only never
+has-one slot (first ∷ rest) some none = on (eqb first.slot slot) some none (has-one slot rest)
+  where
+    on : (test : Bool) → 0 < cond test 1 0 + count slot (active_slots rest)
+        → cond test (Some first) (active_of slot rest) ≡ None
+        → (0 < count slot (active_slots rest) → active_of slot rest ≡ None → ⊥) → ⊥
+    on true _ never _ = not-none never
+    on false some none more = more (omega only some) none
+
+none-active : (slot : ℕ) (all : List Active) → count slot (active_slots all) ≡ 0 → active_of slot all ≡ None
+none-active _ [] _ = refl
+none-active slot (first ∷ rest) none = on (eqb first.slot slot) none (none-active slot rest)
+  where
+    on : (test : Bool) → cond test 1 0 + count slot (active_slots rest) ≡ 0
+        → (count slot (active_slots rest) ≡ 0 → active_of slot rest ≡ None)
+        → cond test (Some first) (active_of slot rest) ≡ None
+    on true never _ = absurd (omega only never)
+    on false none more = more (omega only none)
+
+pub some-parked : (slot : ℕ) (all : List Parked) → is_parked slot all ≡ true → 0 < count slot (parked_slots all)
+some-parked _ [] never = absurd (cc only never)
+some-parked slot (first ∷ rest) is = on (eqb first.slot slot) is (some-parked slot rest)
+  where
+    on : (test : Bool) → cond test true (is_parked slot rest) ≡ true
+        → (is_parked slot rest ≡ true → 0 < count slot (parked_slots rest))
+        → 0 < cond test 1 0 + count slot (parked_slots rest)
+    on true _ _ = omega
+    on false is more = omega only (more is)
+
+mod _ {engine : Engine} {memory : Memory}
+    (sound : Sound memory.slots memory.parked memory.active memory.count memory.capacity) (same : memory ≡ engine.memory)
+    where
+  pub active-inside : (at : ℕ) {one : Active} → get_elem? memory.active at ≡ Some one → one.slot < engine.memory.count
+  active-inside at {one} found =
+      let some = active-counts memory.active at found in
+      omega only (sound.inside one.slot (omega only some), ap (λ it. it.count) same)
+
+  pub parked-inside : (at : ℕ) {one : Parked} → get_elem? memory.parked at ≡ Some one → one.slot < engine.memory.count
+  parked-inside at {one} found =
+      let some = parked-counts memory.parked at found in
+      omega only (sound.inside one.slot (omega only some), ap (λ it. it.count) same)
+
+  pub active-runs : (sane : Sane engine.memory engine.texts engine.jobs) (at : ℕ) {one : Active}
+      → get_elem? memory.active at ≡ Some one → job_of one.slot engine ≡ None → ⊥
+  active-runs sane at {one} found none =
+      has-one one.slot memory.active (active-counts memory.active at found)
+        (ap (λ it. active_of one.slot it.active) same ∙ sane.idle one.slot none)
+
+  pub parked-ends : (sane : Sane engine.memory engine.texts engine.jobs) (slot : ℕ)
+      → is_parked slot engine.memory.parked ≡ true → (slot < engine.memory.count) × (job_of slot engine ≡ None)
+  parked-ends sane slot is =
+      let some = some-parked slot memory.parked (ap (λ it. is_parked slot it.parked) same ∙ is) in
+      let one = sound.apart slot in
+      let none = none-active slot memory.active (omega only (some, one)) in
+      (omega only (sound.inside slot (omega only some), ap (λ it. it.count) same),
+        on (job_of slot engine) refl (ap (λ it. active_of slot it.active) (sym same) ∙ none))
+    where
+      on : (job : Option Job) → job_of slot engine ≡ job → active_of slot engine.memory.active ≡ None → job ≡ None
+      on None _ _ = refl
+      on (Some job) is none = absurd (not-none (sym (sane.runs slot job is).active ∙ none))

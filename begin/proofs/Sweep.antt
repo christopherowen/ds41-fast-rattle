@@ -1,0 +1,216 @@
+-- What is left after `sweep`, and that all of it is as remembered.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sweep ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.crate.proofs.Lists use append-nil, beyond, which
+from Rattle.begin.crate.proofs.Orders use
+    forgets-in, forgets-none, forgets-other, goes, is_in, left-in, left-later, there-one-more
+from Rattle.begin.crate.proofs.Slots use No_more, Same_world, fits-kept, fits-nobody, still
+from Rattle.begin.specs use
+    Closed, Fits, Fits_slot, Is_clean, Lets_go, Numbered, Swept, forget, has_job, is_kept, is_slot, is_used, left_over, nobody,
+    past_at, stays
+from Rattle.begin.specs.Mover use All_there, Check, Obeys, World, after, forgets
+from Rattle.begin.types use Past, Pasts
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The orders that forget
+
+pub obeys-forget : (numbers : List ℕ) (world : World) → All_there numbers world.checks → Obeys (forget numbers) world
+obeys-forget [] _ _ = _
+obeys-forget (_ ∷ _) _ there = ((omega, there), _)
+
+abbrev pub without : List ℕ → World → World
+without numbers world = record world { checks = forgets numbers world.checks }
+
+pub after-forget : (numbers : List ℕ) (world : World) → after (forget numbers) world ≡ without numbers world
+after-forget [] _ = refl
+after-forget (_ ∷ _) _ = refl
+
+pub no-number : (kept : ℕ) (check : Option Check) → Numbered kept check → kept ≡ 0 → check ≡ None
+no-number _ None _ _ = refl
+no-number _ (Some _) (some, _) none = absurd (omega only (some, none))
+
+pub some-number : (kept : ℕ) (check : Option Check) → Numbered kept check → 0 < kept
+    → (it : Check) × (check ≡ Some it) × (length it.tokens ≡ kept)
+some-number _ None none some = absurd (omega only (none, some))
+some-number _ (Some it) (_, long) _ = (it, refl, long)
+
+-- ## Which checkpoints stay
+
+mod _ (slots : List Past) (engine : Engine) (new : Option ℕ) (world : World)
+    (numbers : (slot : ℕ) → slot < engine.memory.count → Numbered (get_or slots slot nobody).kept (world.checks slot))
+    where
+  pub all-there : (count : ℕ) → count ≤ engine.memory.count → All_there (left_over slots engine new count) world.checks
+  all-there zero _ = _
+  all-there (suc one) below = on (goes slots engine new one) refl (all-there one (omega only below))
+    where
+      kept : goes slots engine new one ≡ true → 0 < (get_or slots one nobody).kept
+      kept is = last (not (stays new one engine)) is
+        where
+          last : (first : Bool) → first && ltb 0 (get_or slots one nobody).kept ≡ true → 0 < (get_or slots one nobody).kept
+          last true is = grind only is
+          last false never = absurd (cc only never)
+
+      on : (test : Bool) → goes slots engine new one ≡ test → All_there (left_over slots engine new one) world.checks
+          → All_there (left_over slots engine new one ++ cond test [ one ] []) world.checks
+      on true is so_far =
+          let (it, there, _) = some-number _ _ (numbers one (omega only below)) (kept is) in
+          there-one-more (left_over slots engine new one) world.checks one so_far
+            (λ none. absurd (cc only (none, there,
+              forgets-other (left_over slots engine new one) world.checks one
+                (left-later slots engine new one one (omega)))))
+      on false _ so_far = subst (λ those. All_there those world.checks) (sym (append-nil _)) so_far
+
+  pub obeys-sweep : Obeys (forget (left_over slots engine new engine.memory.count)) world
+  obeys-sweep = obeys-forget _ world (all-there engine.memory.count omega)
+
+  pub check-stays : (slot : ℕ) → stays new slot engine ≡ true
+      → (without (left_over slots engine new engine.memory.count) world).checks slot ≡ world.checks slot
+  check-stays slot keeps = forgets-other (left_over slots engine new engine.memory.count) world.checks slot
+      (elim (which (ltb slot engine.memory.count)) [
+        | inl below ↦ left-in slots engine new engine.memory.count slot (grind only below)
+            ∙ ap (λ test. not test && ltb 0 (get_or slots slot nobody).kept) keeps
+        | inr later ↦ left-later slots engine new engine.memory.count slot (grind only later)
+      ])
+
+  pub check-beyond : (slot : ℕ) → engine.memory.count ≤ slot
+      → (without (left_over slots engine new engine.memory.count) world).checks slot ≡ world.checks slot
+  check-beyond slot later = forgets-other (left_over slots engine new engine.memory.count) world.checks slot
+      (left-later slots engine new engine.memory.count slot later)
+
+  pub check-goes : (slot : ℕ) → slot < engine.memory.count → stays new slot engine ≡ false
+      → (without (left_over slots engine new engine.memory.count) world).checks slot ≡ None
+  check-goes slot below leaves =
+      let is = left-in slots engine new engine.memory.count slot below
+        ∙ ap (λ test. not test && ltb 0 (get_or slots slot nobody).kept) leaves in
+      elim (which (ltb 0 (get_or slots slot nobody).kept)) [
+        | inl some ↦ forgets-in (left_over slots engine new engine.memory.count) world.checks slot (is ∙ some)
+        | inr none ↦ forgets-none (left_over slots engine new engine.memory.count) world.checks slot
+            (no-number _ _ (numbers slot below) (grind only none))
+      ]
+
+-- ## What is remembered
+
+pub stays-old : {new : Option ℕ} (slot : ℕ) (engine : Engine) → is_slot new slot ≡ false
+    → stays new slot engine ≡ is_used slot engine
+stays-old {new} slot engine other = ap (λ test. is_used slot engine && not test) other ∙ on (is_used slot engine)
+  where
+    on : (test : Bool) → test && true ≡ test
+    on true = refl
+    on false = refl
+
+stays-none : (slot : ℕ) (engine : Engine) → stays None slot engine ≡ is_used slot engine
+stays-none slot engine = on (is_used slot engine)
+  where
+    on : (test : Bool) → test && true ≡ test
+    on true = refl
+    on false = refl
+
+pub swept-stays : {slots now : List Past} {engine : Engine} {new : Option ℕ} (slot : ℕ) → Swept slots engine new now
+    → stays new slot engine ≡ true → get_or now slot nobody ≡ get_or slots slot nobody
+swept-stays {slots} {now} {engine} {new} slot swept keeps =
+    swept.1 slot ∙ on (ltb slot engine.memory.count)
+      (ap (λ test. ltb slot engine.memory.count && not test) keeps)
+  where
+    on : (test : Bool) → ltb slot engine.memory.count && not (stays new slot engine) ≡ test && false
+        → cond (ltb slot engine.memory.count && not (stays new slot engine)) nobody (get_or slots slot nobody)
+          ≡ get_or slots slot nobody
+    on true is = ap (λ test. cond test nobody (get_or slots slot nobody)) is
+    on false is = ap (λ test. cond test nobody (get_or slots slot nobody)) is
+
+pub swept-goes : {slots now : List Past} {engine : Engine} {new : Option ℕ} (slot : ℕ) → Swept slots engine new now
+    → slot < engine.memory.count → stays new slot engine ≡ false → get_or now slot nobody ≡ nobody
+swept-goes {slots} {now} {engine} {new} slot swept below leaves =
+    let inside : ltb slot engine.memory.count ≡ true = grind only below in
+    swept.1 slot
+      ∙ ap (λ test. cond (test && not (stays new slot engine)) nobody (get_or slots slot nobody)) inside
+      ∙ ap (λ test. cond (not test) nobody (get_or slots slot nobody)) leaves
+
+-- A slot is as remembered afterwards too, unless a new request has it.
+pub one-swept : {rules : Rules} {slots now : List Past} {engine : Engine} {new : Option ℕ} {world : World}
+    → ((slot : ℕ) → slot < engine.memory.count → Numbered (get_or slots slot nobody).kept (world.checks slot))
+    → Swept slots engine new now → (slot : ℕ) → slot < engine.memory.count → is_slot new slot ≡ false
+    → Fits_slot rules slot (get_or slots slot nobody) engine world
+    → Fits_slot rules slot (get_or now slot nobody) engine (without (left_over slots engine new engine.memory.count) world)
+one-swept {rules} {slots} {now} {engine} {new} {world} numbers swept slot below other its =
+    elim (which (is_used slot engine)) [
+      | inl used ↦
+          let keeps : stays new slot engine ≡ true = stays-old {new = new} slot engine other ∙ used in
+          subst (λ past. Fits_slot rules slot past engine (without (left_over slots engine new engine.memory.count) world))
+            (sym (swept-stays {slots = slots} {now = now} {engine = engine} {new = new} slot swept keeps))
+            (fits-kept {rules = rules} {slot = slot} {past = get_or slots slot nobody} {before = engine} {after = engine}
+              {world = world} {world' = without (left_over slots engine new engine.memory.count) world}
+              its (still {slot = slot} {engine = engine})
+              (record {
+                checks = check-stays slots engine new world numbers slot keeps; salts = refl; runs = refl; places = refl;
+              })
+              its.closed its.ended)
+      | inr unused ↦
+          let leaves : stays new slot engine ≡ false = stays-old {new = new} slot engine other ∙ unused in
+          subst (λ past. Fits_slot rules slot past engine (without (left_over slots engine new engine.memory.count) world))
+            (sym (swept-goes {slots = slots} {now = now} {engine = engine} {new = new} slot swept below leaves))
+            (fits-nobody {rules = rules} {slot = slot} {engine = engine}
+              {world = without (left_over slots engine new engine.memory.count) world}
+              unused (check-goes slots engine new world numbers slot below leaves))
+    ]
+
+pub fits-swept : {pasts after : Pasts} {engine : Engine} {world : World} → Fits pasts engine world
+    → after.rules ≡ pasts.rules → Swept pasts.slots engine None after.slots
+    → Fits after engine (without (left_over pasts.slots engine None engine.memory.count) world)
+fits-swept {pasts} {after} {engine} {world} fits rules swept = record {
+  size = (swept.0 ∙ fits.size.0, fits.size.1);
+  slots = λ slot below. subst (λ rules. Fits_slot rules slot (past_at slot after) engine _) (sym rules)
+    (one-swept {rules = pasts.rules} {slots = pasts.slots} {now = after.slots} {engine = engine} {new = None}
+      {world = world} (λ slot below. (fits.slots slot below).number) swept slot below refl (fits.slots slot below));
+  others = λ number later.
+    check-beyond pasts.slots engine None world (λ slot below. (fits.slots slot below).number) number later
+      ∙ fits.others number later;
+}
+
+pub clean-swept : {slots : List Past} {after : Pasts} {engine : Engine} → length slots ≡ engine.memory.count
+    → Swept slots engine None after.slots → Is_clean after engine
+clean-swept {slots} {after} {engine} long swept slot unused =
+    let leaves : stays None slot engine ≡ false = stays-none slot engine ∙ unused in
+    elim (which (ltb slot engine.memory.count)) [
+      | inl below ↦ swept-goes {slots = slots} {now = after.slots} {engine = engine} {new = None} slot swept
+          (grind only below) leaves
+      | inr later ↦ beyond after.slots slot nobody (omega only (swept.0, long, is_later later))
+    ]
+  where
+    is_later : ltb slot engine.memory.count ≡ false → engine.memory.count ≤ slot
+    is_later later = grind only later
+
+-- Slots are left, and nothing else has changed.
+pub fits-left : {pasts : Pasts} {before after : Engine} {world world' : World} → Fits pasts before world
+    → Lets_go before after → Closed after world world'
+    → ((slot : ℕ) → slot < after.memory.count → is_kept slot after ≡ true → job_of slot after ≡ None)
+    → Fits pasts after world'
+fits-left {pasts} {before} {after} {world} {world'} fits goes closed ended = record {
+  size = (fits.size.0 ∙ sym goes.count, omega only (fits.size.1, goes.count));
+  slots = λ slot below.
+    fits-kept {rules = pasts.rules} {slot = slot} {past = past_at slot pasts} {before = before} {after = after}
+      {world = world} {world' = world'} (fits.slots slot (omega only (below, goes.count)))
+      (record {
+        used = λ is. (goes.slots slot is).0;
+        text = λ is. (goes.slots slot is).1;
+        held = λ is. (goes.slots slot is).2;
+        job = λ job is. (goes.slots slot (runs slot job is)).3 job is;
+      })
+      (let (places, checks, salts, runs) = closed.same slot in
+        record { checks = checks; salts = salts; runs = runs; places = places })
+      (closed.closed slot below) (ended slot below);
+  others = λ number later. (closed.same number).1 ∙ fits.others number (omega only (later, goes.count));
+}
+  where
+    runs : (slot : ℕ) (job : _) → job_of slot after ≡ Some job → is_used slot after ≡ true
+    runs slot job is = ap (λ it. has_job it || is_kept slot after) is
