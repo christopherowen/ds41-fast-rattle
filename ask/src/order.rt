@@ -1,6 +1,6 @@
 //! The order of the answers of tools, and that of the pictures.
 
-ghost { from Rattle.ask.specs use has_name, ordered, ordered_messages, place, shown_blocks, shown_in };
+ghost { from Rattle.ask.specs use AllKept, has_name, ordered, ordered_messages, place, shown_blocks, shown_in };
 ghost { from Rattle.ask.types use Block-list-back as Block_list_back };
 
 use crate::image::words;
@@ -99,10 +99,11 @@ pub fn copied(texts: &[Vec<u8>]) -> Vec<Vec<u8>>
     out
 }
 
-/// The second half of `normalize_messages`.
+/// The second half of `normalize_messages`. Each message keeps all of its blocks, and none of them comes twice.
 #[total]
 pub fn ordered_messages(messages: Vec<Message>) -> Vec<Message>
     ensures { result ≡ ordered_messages [] messages }
+    ensures kept { AllKept messages result }
 {
     let mut ids: Vec<Vec<u8>> = Vec::new();
     let mut out = Vec::new();
