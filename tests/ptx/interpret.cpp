@@ -457,7 +457,10 @@ struct Compiler {
                 size_t e = s.find(';', i); string_view all = string_view(s).substr(j, e - j);
                 if (w == ".reg") registers(all);
                 else if (w == ".local") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars, &p.local_bytes);
-                else if (w == ".shared") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars);
+                else if (w == ".shared") {  // in the order of the declarations: PTX leaves it open, and some kernels need more than the alignment that they ask for
+                    std::map<string, Var> these; Module::variable(string_view(s).substr(i, e - i), these);
+                    for (auto& [n, v] : these) { auto& kept = scopes[stack.back()].vars[n] = v; if (!kept.open) place(n, kept); }
+                }
                 else if (w == ".param") { for (auto& q : signature(string_view(s).substr(i, e - i))) { Var v; v.sp = LOCAL; v.size = q.size; v.align = q.align; p.local_bytes = (p.local_bytes + 15) / 16 * 16; v.at = p.local_bytes; p.local_bytes += q.size; scopes[stack.back()].vars[q.name] = v; } }
                 else if (w == ".pragma" || w == ".noreturn") {}
                 else fail("unknown directive " + string(w));
@@ -842,10 +845,19 @@ struct Run {
                 if (i.op == O_YIELD) { put(w.run, c.pc + 1, c.mask); used += 200; if (used >= quantum) { ++w.turn; return true; } break; }
                 if (i.sync) {
                     u32 all = m; for (size_t q = 0; q < w.parked.size();) if (w.parked[q].pc == c.pc) { all |= w.parked[q].mask; w.parked.erase(w.parked.begin() + q); } else ++q;
-                    u32 want = ~0u; if (i.op == O_SHFLSYNC) want = u32(w.r[size_t(i.s[3]) * 32 + __builtin_ctz(m)]); else if (i.op == O_WARPBAR) want = u32(w.r[size_t(i.s[0]) * 32 + __builtin_ctz(m)]); else if (i.op == O_VOTE || i.op == O_REDUX || i.op == O_MATCH) want = u32(w.r[size_t(i.s[1]) * 32 + __builtin_ctz(m)]);
-                    if (want & ~w.alive && i.op != O_WARPBAR) note("an ended lane is in the mask of `" + i.text.substr(0, 90) + "`");
-                    if ((want & w.alive) & ~all) { put(w.parked, c.pc, all); if (c.mask & ~m) put(w.run, c.pc + 1, c.mask & ~m); break; }
-                    c.mask |= all; sync(b, w, i, all); if (flip == int(&i - p.code.data())) damage(w, i, all); ++c.pc; continue;
+                    // Lanes go on together with those that have the same member mask, once all of these are there.
+                    const int at = i.op == O_SHFLSYNC ? 3 : i.op == O_WARPBAR ? 0 : i.op == O_VOTE || i.op == O_REDUX || i.op == O_MATCH ? 1 : -1; u32 gone = 0;
+                    auto mask = [&](int l) { return at < 0 ? ~0u : u32(w.r[size_t(i.s[at]) * 32 + l]); };
+                    for (u32 left = all; left;) {
+                        u32 want = mask(__builtin_ctz(left)), same = 0; for (u32 x = left; x; x &= x - 1) if (mask(__builtin_ctz(x)) == want) same |= x & -x;
+                        left &= ~same;
+                        if (want & ~w.alive && i.op != O_WARPBAR) note("an ended lane is in the mask of `" + i.text.substr(0, 90) + "`");
+                        if ((want & w.alive) & ~same) continue;
+                        sync(b, w, i, same); if (flip == int(&i - p.code.data())) damage(w, i, same); gone |= same;
+                    }
+                    if (all & ~gone) put(w.parked, c.pc, all & ~gone);
+                    c.mask = (c.mask & ~m) | gone; if (!c.mask) break;
+                    ++c.pc; continue;
                 }
                 step(b, w, i, m); if (flip == int(&i - p.code.data())) damage(w, i, m); ++c.pc;
                 // A look at a barrier of a copy that isn't ready takes long, so that a warp doesn't look thousands of times in its turn.
