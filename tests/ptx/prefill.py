@@ -1083,4 +1083,141 @@ def _(rng, count=700, far=(300, 0, 650), most=12000, grid=2, wrong=None, **how):
                    Call('take_lost_bits', (grid, 3), 256, [CONTROL, STATE, SLAB, Slice('count'), Slice('far_counts', 4), *each_rank('packed', w + 3, 4), *each_rank('far', 660, 8), 1024, most]), ('far_counts', 'packed', 'far') if wrong is not None else ())  # Whether a block does its part depends on whether it sees the fault.
 
 
+# ---------------------------------------------------------------- bands.rs
+BANDS = 'ds41::prefill_p16l::cuda::'
+HEADS = 'nobody but the first thread of a block writes a head or the numbers, and all write the same fault'
+
+
+def head_of(band, elements, payload, map_bytes=0, lost=None, bands=9, rank=1, flags=0):
+    """What begins a part. `lost` has the list's length and how many have 16 more bits."""
+    map_at = 128 + payload if map_bytes else 0; at = 128 + payload + map_bytes; it = np.zeros(32, np.uint32); it[:8] = 0x56415231, at, flags | 2 * (map_bytes > 0), band, 0x5031364C, elements, payload, map_at; it[8] = map_bytes; it[13:15] = bands, rank
+    if lost is not None: count, more = lost; dense = more * 4 > count > 0; bytes_ = lost_bytes(count, more); it[1] += bytes_; it[2] |= 4 | 8 * dense; it[9:13] = at, count, more, bytes_
+    return it
+def lost_bytes(count, more): return 0 if not count else up(2 * count) + (0 if not more else up(2 * count) if more * 4 > count else up(8 * more))
+def payload_of(elements): return up(2 * elements, 128), up(2 * elements, 128) + up(elements // 32, 128)
+def lost_of(floats, codes): bits = floats.view(np.uint32); more = codes & 0x7FFF >= 0x7E01; return np.where(more, 0x8000 | bits >> 16 & 0x7FFF, bits & 0x3FFF).astype(np.uint16), (bits & 0xFFFF).astype(np.uint16)
+def numbers(rng, **of):
+    it = u32(rng, (3, 16)); names = dict(count=0, more=1, next=2, dense=3, at=6, its_more=9, ok=12)
+    for name, value in of.items(): it[:, names[name]] = value
+    return it
+
+
+@test('reserve_band', 'engine', cases=[dict(rank=k) for k in range(4)] + [dict(rank=k, floats=1, band=4) for k in (1, 3)] + [dict(clear=0, last=2, settled=False), dict(credit=False), dict(fault=2), dict(failed=1), dict(rank=3, own=False), dict(rest=False)], seeds=1, flips=12)
+def _(rng, band=0, floats=0, clear=64, elements=512, own=True, rest=True, **how):
+    codes, payload = payload_of(elements); payload = 4 * elements if floats else payload; part = 128 + 8 * elements; r = Ring(rng, send=3 * part, **how); b = r.buffers(own=junk(rng, elements, np.float32), rest=junk(rng, 3 * elements, np.uint16)); sizes = [elements, part, codes, payload, floats, elements - clear, clear]
+    return r.sides(b, Call(BANDS + 'p16l_reserve_tx_slot_kernel', 1, 32, ['control', 'state', band, 9, *sizes, 'own' if own else None, 'rest' if rest else None, 40]), Call('reserve_band', 1, 32, [CONTROL, STATE, SLAB, Slice('own', elements if own else 0), Slice('rest', 3 * elements if rest else 0), band, 9, *sizes, 40]))
+
+
+ROWS = [dict(), dict(rows=(0, 0, 0, 0)), dict(rank=0, rows=(1280, 256, 768, 5)), dict(rank=3, rows=(1280, 256, 256, 0)), dict(rank=2, rows=(1280, 256, 512, 2), two=False), dict(failed=1)]
+def out_rows(b, rng, elements, rows, two):
+    size = elements // 256 * 1280; b |= dict(out=junk(rng, size, np.uint16), out_b=junk(rng, size, np.uint16)); return ['out', 'out_b' if two else None], [Slice('out', size), Slice('out_b', size if two else 0)]
+
+
+@test('sum_band', 'engine', cases=ROWS + [dict(map=False, far=0.2), dict(ok=0)], seeds=1, flips=12)
+def _(rng, elements=2560, rows=(1280, 256, 512, 2), two=True, map=True, ok=1, band=4, far=0.01, **how):
+    at, payload = payload_of(elements); part = 128 + 10 * elements; r = Ring(rng, send=3 * part, receive=part, **how); x = parts_of_sum(rng, elements, far); codes, most = coded(x); reserve(r, (band + 1) % 3, ok)
+    for k in range(3): place = r.place(r.slot(r.seq), 'receive', k); put_in(r, place + 128, codes[r.rank ^ k + 1]); put_in(r, place + 128 + at, most[r.rank ^ k + 1])
+    b = r.buffers(own=x[r.rank].copy(), unsure=u32(rng, elements // 32), codes=junk(rng, 3 * elements, np.uint16), largest=junk(rng, 3 * elements // 32, np.uint8)); theirs, mine = out_rows(b, rng, elements, rows, two); sizes = [at, part, 128 + payload if map else 0, up(elements // 8, 128) // 4]
+    return r.sides(b, Call(BANDS + 'p16l_certify_reduce_direct_kernel', 2, 256, ['state', 'own', *theirs, 'unsure', 'codes', 'largest', band, elements, *sizes, *rows]),
+                   Call('sum_band', 2, 256, [STATE, SLAB, Slice('own'), *mine, Slice('unsure', elements // 32), Slice('codes', 3 * elements), Slice('largest', 3 * elements // 32), band, *sizes, i32(*rows).tobytes()]))
+
+
+@test('sum_band_of_floats', 'engine', cases=ROWS, seeds=1, flips=12)
+def _(rng, elements=2560, rows=(1280, 256, 512, 2), two=True, **how):
+    r = Ring(rng, receive=128 + 4 * elements, **how); x = parts_of_sum(rng, elements)
+    for k in range(3): put_in(r, r.place(r.slot(r.seq), 'receive', k) + 128, x[r.rank ^ k + 1])
+    b = r.buffers(own=x[r.rank].copy()); theirs, mine = out_rows(b, rng, elements, rows, two)
+    return r.sides(b, Call(BANDS + 'p16l_reduce_fp32_tail_direct_kernel', 2, 256, ['state', 'own', *theirs, elements, *rows]), Call('sum_band_of_floats', 2, 256, [STATE, SLAB, Slice('own', elements // 4), *mine, i32(*rows).tobytes()]))
+
+
+def maps(rng, r, words, own, share, wrong=None):
+    """A map of this rank or those that the others sent, and in which byte of their parts. `wrong` changes a word of a head."""
+    its = [bits_set(rng, words, share) for _ in range(1 if own else 3)]; payload = 1024
+    for k in range(0 if own else 3):
+        head = head_of(6, words * 32, payload, up(4 * words, 128)); place = r.place(r.slot(r.seq), 'receive', k)
+        if wrong is not None and k == 1: head[wrong[0]] = wrong[1]
+        put_in(r, place, head); put_in(r, place + 128 + payload, its[k])
+    return its
+
+
+@test('count_map', 'engine', cases=[dict(own=True), dict(own=False), dict(own=False, words=8, grid=1)] + [dict(own=False, wrong=it) for it in ((0, 5), (2, 4), (3, 7), (4, 5), (7, 5000), (8, 1500))] + [dict(own=False, failed=1)], handover=HEADS, seeds=1, flips=12)
+def _(rng, own, words=512, grid=3, wrong=None, **how):
+    part = 1152 + up(4 * words, 128) + 64; r = Ring(rng, receive=part, **how); its = maps(rng, r, words, own, 0.1, wrong); b = r.buffers(own=its[0], counts=u32(rng, 768)); peers = len(its)
+    return r.sides(b, Call(BANDS + 'p16l_bmap_count_kernel', (grid, peers), 256, ['state', 'own' if own else None, 6, part, words, 'counts']), Call('count_map', (grid, peers), 256, [STATE, SLAB, Slice('own', words if own else 0), Slice('counts', 768), 6, part, words]), ('counts',) if wrong else ())  # Whether a block does its part depends on whether it sees the fault.
+
+
+@test('place_maps', 'engine', cases=[dict(n=8, peers=3), dict(n=200, peers=1)])
+def _(rng, n, peers):
+    b = dict(counts=rng.integers(0, 9000, 768).astype(np.uint32), places=u32(rng, 768), numbers=numbers(rng))
+    return b, Call(BANDS + 'p16l_scan_counts_and_reset_scalars_kernel', (1, peers), 256, ['counts', n, 'places', 'numbers']), Call('place_maps', (1, peers), 256, [Slice('counts'), Slice('places', 768), Slice('numbers', 3), n])
+
+
+@test('list_map', 'engine', cases=[dict(own=True), dict(own=False), dict(own=False, words=1536, grid=2, share=0.02), dict(own=False, words=8, grid=1, share=0.9), dict(own=False, failed=1)], seeds=1, flips=12)
+def _(rng, own, words=512, grid=3, share=0.1, **how):
+    r = Ring(rng, receive=1152 + up(4 * words, 128) + 64, **how); its = maps(rng, r, words, own, share); places = u32(rng, 768); peers = len(its)
+    for k in range(peers): places[256 * k:][:grid] = np.cumsum([0, *(len(set_in(its[k][it])) for it in in_blocks(words, grid))])[:-1]
+    b = r.buffers(own=its[0], places=places, list=u32(rng, peers * words * 32))
+    return r.sides(b, Call(BANDS + 'p16l_bmap_compact_kernel', (grid, peers), 256, ['state', 'own' if own else None, words, 'places', 'list']), Call('list_map', (grid, peers), 256, [STATE, SLAB, Slice('own', words if own else 0), Slice('places'), Slice('list', b['list'].size), words]))
+
+
+@test('write_heads', 'engine', cases=[dict(), dict(floats=1, map=0), dict(ok=0), dict(failed=1)], seeds=1, flips=12)
+def _(rng, floats=0, map=1, ok=1, band=1, **how):
+    r = Ring(rng, send=3 * 4096, **how); reserve(r, band % 3, ok); sizes = [512, 4096, 1152, 128]
+    return r.sides(r.buffers(), Call(BANDS + 'p16l_write_next_hdr_nopatch_kernel', 1, 1, ['state', band, 9, *sizes, floats, map]), Call('write_heads', 1, 1, [STATE, SLAB, band, 9, *sizes, floats, map]))
+
+
+SENT = [dict(), dict(rank=2, far=0.4), dict(rank=0, far=0, counts=(100, 1, 700)), dict(ok=0), dict(failed=1)]
+def to_send(rng, elements, counts, far, band, ok, how):
+    """The floats that the codes lost bits of, for three ranks, and which of them these want."""
+    r = Ring(rng, send=3 * 16384, **how); reserve(r, band % 3, ok); x = parts_of_sum(rng, elements, far); codes, _ = coded(x); rest, extra = lost_of(x, codes); wanted = u32(rng, (3, elements)); more = []
+    for k, count in enumerate(counts): wanted[k, :count] = some_of(rng, elements, count); more.append(int((rest[k][wanted[k, :count]] >> 15).sum()))
+    extra = np.where(rest >> 15, extra, junk(rng, (4, elements), np.uint16)); return r, r.buffers(rest=rest[:3].copy(), extra=extra[:3].copy(), list=wanted), more
+
+
+@test('send_rest', 'engine', cases=SENT, seeds=1, flips=12)
+def _(rng, elements=1024, counts=(300, 0, 811), far=0.05, band=5, ok=1, grid=2, **how):
+    r, b, _ = to_send(rng, elements, counts, far, band, ok, how); b['numbers'] = numbers(rng, count=counts, more=0, next=0)
+    return r.sides(b, Call(BANDS + 'p16l_pack_r16_count_extra_kernel', (grid, 3), 256, ['state', band, elements, 16384, 2432, 'rest', 'list', 'numbers']), Call('send_rest', (grid, 3), 256, [STATE, SLAB, Slice('rest'), Slice('list'), Slice('numbers', 3), band, elements, 16384, 2432]))
+
+
+@test('send_more', 'engine', cases=[dict(floats=1, map=0), *SENT], seeds=1, flips=12)
+def _(rng, elements=1024, counts=(300, 0, 811), far=0.05, band=5, ok=1, floats=0, map=1, **how):
+    grid = 1 if far == 0.05 else 2  # Two blocks would add to the list of the far elements in any order.
+    r, b, more = to_send(rng, elements, counts, far, band, ok, how); b['numbers'] = numbers(rng, count=counts, more=more, next=0); sizes = [elements, 16384, 2176, 128]
+    return r.sides(b, Call(BANDS + 'p16l_pack_extra_and_hdr_kernel', (grid, 3), 256, ['state', band, 9, *sizes, floats, map, 'rest', 'extra', 'list', 'numbers']), Call('send_more', (grid, 3), 256, [STATE, SLAB, Slice('rest'), Slice('extra'), Slice('list'), Slice('numbers', 3), band, 9, *sizes, floats, map]))
+
+
+def with_lost(rng, elements, count, far, how, wrong=None):
+    """The ring after the others sent the lost bits of `count` elements."""
+    r = Ring(rng, receive=16384, **how); x = np.stack([parts_of_sum(rng, elements, it)[0] for it in (0.01, *far)])[[k ^ r.rank for k in range(4)]]
+    codes, most = coded(x); at = some_of(rng, elements, max(count, 1))[:count]; rest, extra = lost_of(x, codes); mores = []
+    for k in range(3):
+        of = r.rank ^ k + 1; its, its_extra = rest[of][at], extra[of][at]; more = int((its >> 15).sum()); mores.append(more); place = r.place(r.slot(r.seq), 'receive', k); head = head_of(6, elements, 2176, 128, (count, more), rank=of)
+        if wrong is not None and k == 1: head[wrong[0]] = wrong[1]
+        put_in(r, place, head); put_in(r, place + 2432, its); behind = place + 2432 + up(2 * count)
+        if more * 4 > count: put_in(r, behind, its_extra)
+        else: which = rng.permutation(np.flatnonzero(its >> 15)); put_in(r, behind, np.stack([which, its_extra[which]], 1).astype(np.uint32))
+    return r, x, codes, most, at, rest, extra, mores
+
+
+@test('take_more', 'engine', cases=[dict(), dict(rank=0, count=700), dict(count=0), dict(rank=3, wrong='place')] + [dict(wrong=it) for it in ((0, 5), (2, 1), (3, 5), (4, 0), (10, 299), (11, 301), (12, 16), (9, 16000))] + [dict(failed=1)], handover=HEADS, seeds=1, flips=12)
+def _(rng, count=300, far=(0.05, 0.4, 0.1), wrong=None, elements=1024, **how):
+    r, *_ = with_lost(rng, elements, count, far, how, wrong if wrong != 'place' else None)
+    if wrong == 'place': put_in(r, r.place(r.slot(r.seq), 'receive', 2) + 2432 + up(2 * count), np.array([count], np.uint32))
+    b = r.buffers(numbers=numbers(rng, count=count, ok=1), **{f'extra{k}': junk(rng, elements, np.uint16) for k in range(3)}); names = [f'extra{k}' for k in range(3)]
+    return r.sides(b, Call(BANDS + 'p16l_validate_and_scatter_sparse_extra_kernel', 3, 256, ['state', 6, 16384, *names, 'numbers']), Call('take_more', 3, 256, [STATE, SLAB, *(Slice(k, elements) for k in names), Slice('numbers', 3), 6, 16384]), ('numbers', *names) if wrong else ())  # Whether a block does its part depends on whether it sees the fault.
+
+
+@test('sum_unsure_of_band', 'engine', cases=[*ROWS, dict(count=0), dict(ok=0), dict(count=700, far=(0.1, 0.1, 0.5))], seeds=1, flips=12)
+def _(rng, count=300, far=(0.05, 0.4, 0.1), elements=1024, rows=(1280, 256, 512, 2), two=True, ok=1, **how):
+    r, x, codes, most, at, rest, extra, mores = with_lost(rng, elements, count, far, how); others = [r.rank ^ k + 1 for k in range(3)]; it = numbers(rng, count=count, ok=ok); it[0, 3:12] = [*(more * 4 > count for more in mores), *[2432] * 3, *mores]
+    b = r.buffers(own=x[r.rank].copy(), codes=codes[others], largest=most[others], list=np.append(at, np.uint32(0)), numbers=it, **{f'extra{k}': np.append(extra[of][at], np.uint16(7)) for k, of in enumerate(others)}); names = [f'extra{k}' for k in range(3)]; theirs, mine = out_rows(b, rng, elements, rows, two)
+    return r.sides(b, Call(BANDS + 'p16l_apply_patch_reduce4_direct_kernel', 2, 256, ['state', 'own', 'codes', 'largest', 'list', *names, 'numbers', elements, *theirs, *rows]),
+                   Call('sum_unsure_of_band', 2, 256, [STATE, SLAB, Slice('own'), Slice('codes'), Slice('largest'), Slice('list'), *map(Slice, names), Slice('numbers', 3), *mine, i32(*rows).tobytes()]))
+
+
+@test('begin_heads', 'engine')
+def _(rng): return dict(numbers=numbers(rng)), Call(BANDS + 'p16l_set_hdr_ok_kernel', 1, 1, ['numbers']), Call('begin_heads', 1, 1, [Slice('numbers', 3)])
+
+
 if __name__ == '__main__': main('prefill')
