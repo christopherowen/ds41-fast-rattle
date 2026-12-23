@@ -5,7 +5,7 @@
 use crate::parts::product;
 use cuda_core::DeviceCopy;
 use cuda_device::{
-    DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
 use ds41_common::{HIDDEN, put};
 
@@ -436,18 +436,24 @@ mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         out_base.len() == out_markov.len(),
     ))]
+    #[verify(
+        no_oob_idx(bases, markovs, inverse_temperatures, out_base, out_markov), disjoint_writes(out_base, out_markov),
+    )]
     pub fn combine_scales(
-        bases: &[f32], markovs: &[f32], inverse_temperatures: &[f32], base: f32, markov: f32,
-        mut out_base: DisjointSlice<f32>, mut out_markov: DisjointSlice<f32>,
+        bases: &[f32], markovs: &[f32], inverse_temperatures: &[f32], base: f32, markov: f32, out_base: &mut [f32],
+        out_markov: &mut [f32],
     ) {
         let _ = launch;
-        let draft = (thread::blockIdx_x() * 256 + thread::threadIdx_x()) as usize;
-        if draft >= out_base.len() {
-            return;
+        let draft = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        macro_rules! pick {
+            ($from:ident, $or:expr) => {
+                if draft < $from.len() && $from[draft].abs() < f32::INFINITY { $from[draft] } else { $or }
+            };
         }
-        let pick = |from: &[f32], or: f32| if !from.is_empty() && from[draft].is_finite() { from[draft] } else { or };
-        let by = pick(inverse_temperatures, 1.0);
-        put!(out_base, draft, pick(bases, base) * by);
-        put!(out_markov, draft, pick(markovs, markov) * by);
+        if draft < out_base.len() {
+            let by = pick!(inverse_temperatures, 1.0);
+            out_base[draft] = pick!(bases, base) * by;
+            out_markov[draft] = pick!(markovs, markov) * by;
+        }
     }
 }
