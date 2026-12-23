@@ -1,0 +1,5 @@
+//! The model's four streams, the embedding, and the vision encoder.
+//!
+//! This program only builds the kernels. `tests/ptx/streams.py` compares them with those of ds41-fast.
+
+fn main() {}

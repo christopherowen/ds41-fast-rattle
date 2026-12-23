@@ -1,5 +1,5 @@
 [package]
-name = "ds41-oxide"
+name = "ds41-core"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -12,9 +12,9 @@ exclude = ["target"]
 # cuda-oxide from our fork, whose commits over NVIDIA's let `verify` prove more kernels, such as one that has `mma`.
 # cargo-oxide builds its compiler from the same checkout. Make it once, and again after `cargo clean`:
 #
-#   git clone --branch register-mma-verify https://github.com/christopherowen/cuda-rust.git target/cuda-rust
-#   git -C target/cuda-rust checkout 07933ae37bd62fa26b21db31fb5ddfd37c2aa11f
+#   git clone --branch register-mma-verify https://github.com/christopherowen/cuda-rust.git ../target/cuda-rust
+#   git -C ../target/cuda-rust checkout 07933ae37bd62fa26b21db31fb5ddfd37c2aa11f
 [dependencies]
-cuda-core = { path = "target/cuda-rust/cuda-core" }
-cuda-device = { path = "target/cuda-rust/cuda-oxide/crates/cuda-device" }
-cuda-host = { path = "target/cuda-rust/cuda-oxide/crates/cuda-host" }
+cuda-core = { path = "../target/cuda-rust/cuda-core" }
+cuda-device = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-device" }
+cuda-host = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-host" }

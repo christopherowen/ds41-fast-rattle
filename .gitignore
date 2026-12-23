@@ -2,8 +2,11 @@
 /build/
 /MODULE.bazel.lock
 /kernels/target/
-/kernels/*.ll
-/kernels/.oxide-artifacts/
-/kernels/.*.oxide-pipeline.lock
+/kernels/*/target/
+/kernels/*/*.ll
+/kernels/*/*.ptx
+/kernels/*/dump.lean
+/kernels/*/.oxide-artifacts/
+/kernels/*/.*.oxide-pipeline.lock
 __pycache__/
 /kernel_parity.inc

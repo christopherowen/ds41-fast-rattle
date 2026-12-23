@@ -1,0 +1,5 @@
+//! Attention, its index and its caches.
+//!
+//! This program only builds the kernels. `tests/ptx/attention.py` compares them with those of ds41-fast.
+
+fn main() {}

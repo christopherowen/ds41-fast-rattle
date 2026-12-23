@@ -1,0 +1,10 @@
+[package]
+name = "ds41-common"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "What the kernels of ds41-fast's port share."
+
+[dependencies]
+cuda-core = { path = "../target/cuda-rust/cuda-core" }
+cuda-device = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-device" }

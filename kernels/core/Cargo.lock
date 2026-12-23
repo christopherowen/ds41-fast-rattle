@@ -237,7 +237,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ds41-oxide"
+name = "ds41-core"
 version = "0.1.0"
 dependencies = [
  "cuda-core",

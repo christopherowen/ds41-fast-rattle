@@ -1,0 +1,12 @@
+[package]
+name = "ds41-moe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The dense layers and the MoE."
+
+[dependencies]
+ds41-common = { path = "../common" }
+cuda-core = { path = "../target/cuda-rust/cuda-core" }
+cuda-device = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-device" }
+cuda-host = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-host" }
