@@ -2,11 +2,13 @@
 //! into the L2 cache.
 
 use crate::each;
+use crate::ring::{Control, State};
 use crate::tools::*;
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, mma_m16n8k16_f32_bf16};
 use cuda_device::{
-    DisjointSlice, SharedArray, barrier, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
+    DisjointSlice, SharedArray, barrier, convert, cuda_module, debug, fence, kernel, launch_bounds, launch_contract, ptx_asm,
+    thread, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 
@@ -232,6 +234,142 @@ fn prefetch(it: &[u8], bulk: bool, pause: u32, normal: bool) {
         at += step;
         if pause > 0 && at < it.len() {
             unsafe { barrier::nanosleep(pause) };
+        }
+    }
+}
+
+/// A word whose low 18 bits say which scales are one above the least, which is in the 8 bits above. With the highest bit
+/// the other 31 are where the scales are, as `packed::Packed` reads them.
+const PLACE: u32 = 1 << 31;
+
+/// Where the prefetch of the weights for a wait stopped. The ring's `Cursor`, `PostCursor` (include/ds41_l2pf_post.cuh:27).
+#[repr(C, align(64))]
+pub struct Cursor {
+    turns: [u32; 7],
+    unused: u32,
+    arrival: u64,
+}
+
+/// The bytes that a warp asks for in a turn.
+const PIECE: usize = 4096;
+
+/// The turns that seven warps take for a span, with 4096 bytes for each warp. `pf_span_iters`
+/// (include/ds41_l2pf_windows.hpp:243).
+#[inline(always)]
+fn turns_for(span: &[u8]) -> u32 {
+    (span.len().div_ceil(128) as u64).div_ceil(224) as u32
+}
+
+/// The time in nanoseconds, as the warp's first lane sees it.
+#[inline(always)]
+fn time_of_warp() -> u64 {
+    let now = debug::globaltimer();
+    let (low, high) = (warp::shuffle(now as u32, 0), warp::shuffle((now >> 32) as u32, 0));
+    low as u64 | (high as u64) << 32
+}
+
+#[cuda_module]
+mod tables {
+    use super::*;
+
+    /// `build_w2_table` (include/ds41_decode_moe_lpt.cuh:3880): a word for each row of the last layers, which has the row's
+    /// 18 scales if they are packed with a bit for each, and else says where they are. `rows` gets the address of each
+    /// expert's words, or 0 for an expert without weights. A block has 256 rows of one expert.
+    #[kernel(launch_context = launch)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        rows.len() == 384, words.len() == 384 * 5120, scales.len() == 384, offsets.len() == 384,
+    ))]
+    pub fn table_of_scales(
+        mut rows: DisjointSlice<u64>, mut words: DisjointSlice<u32>, scales: &[&[u8]], offsets: &[&[u32]],
+    ) {
+        let _ = launch;
+        let expert = thread::blockIdx_y() as usize;
+        let row = (thread::blockIdx_x() * 256 + thread::threadIdx_x()) as usize;
+        let of = offsets[expert];
+        if row == 0 {
+            let there = words.as_ptr() as u64 + (expert * HIDDEN * 4) as u64;
+            put!(rows, expert, if of.len() > 0 { there } else { 0 });
+        }
+        if of.len() == 0 || row >= HIDDEN {
+            return;
+        }
+        let (bytes, at) = (scales[expert], of[row]);
+        let mut word = 0;
+        if bytes.len() > 0 && at < PLACE {
+            word = PLACE | at;
+            let at = at as usize;
+            if bytes[at] == 1 {
+                let least = bytes[at + 1] as u32;
+                let more = bytes[at + 2] as u32 | (bytes[at + 3] as u32) << 8 | (bytes[at + 4] as u32 & 3) << 16;
+                if least != 255 || more == 0 {
+                    word = least << 18 | more;
+                }
+            }
+        }
+        put!(words, expert * HIDDEN + row, word);
+    }
+
+    /// `rt_lpt_poison_direct_mr_kernel` (include/ds41_decode_moe_lpt.cuh:3047): stops the ring after a launch failed
+    /// halfway, unless it has stopped already. No later collective may go on from there.
+    #[kernel(launch_context = launch)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (control.len() <= 1, state.len() <= 1))]
+    pub fn stop_ring(control: &[Control], state: &[State]) {
+        let _ = launch;
+        if thread::blockIdx_x() != 0 {
+            return;
+        }
+        if state.len() > 0 {
+            state[0].failed.set(1);
+        }
+        fence::threadfence_system();
+        if control.len() > 0 {
+            let _seen: u32;
+            // SAFETY: the address is that of an atomic word. The CPU writes to it too, so the scope is the system.
+            unsafe {
+                ptx_asm!("atom.global.sys.cas.b32 %0, [%1], 0, 2;", out("=r") _seen, in("l") &raw const control[0].fault,
+                    clobber("memory"));
+            }
+        }
+    }
+
+    /// `l2pf_post_kernel` (include/ds41_l2pf_post.cuh:62): goes on with the prefetch of two spans of weights where the wait
+    /// for a collective stopped, for `budget` nanoseconds after the data came. A warp asks for 4096 bytes in a turn, and
+    /// a turn takes `pace` nanoseconds.
+    #[kernel(launch_context = launch)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (224, 1, 1), requires = (cursor.len() == 1))]
+    pub fn go_on_fetching(first: &[u8], second: &[u8], cursor: &[Cursor], budget: u32, pace: u32) {
+        let _ = launch;
+        let (warp, lane) = (thread::threadIdx_x() as usize / 32, warp::lane_id());
+        let until = cursor[0].arrival + budget as u64;
+        let begin = cursor[0].turns[warp];
+        let split = turns_for(first);
+        let end = split + turns_for(second);
+        let start = time_of_warp();
+        let mut turn = begin;
+        while turn < end {
+            let mut now = time_of_warp();
+            while now < start + (turn - begin) as u64 * pace as u64 {
+                unsafe { barrier::nanosleep(32) };
+                now = time_of_warp();
+            }
+            if now >= until {
+                break;
+            }
+            if lane == 0 {
+                let (span, before) = if turn < split { (first, 0) } else { (second, split) };
+                let at = ((turn - before) as usize * 7 + warp) * PIECE;
+                if at < span.len() {
+                    let bytes = (span.len() - at).min(PIECE) as u32 / 16 * 16;
+                    if bytes > 0 {
+                        // SAFETY: the bytes are within the span, whose address is a multiple of 16.
+                        unsafe {
+                            ptx_asm!("cp.async.bulk.prefetch.L2.global [%0], %1;", in("l") &span[at] as *const u8 as u64,
+                                in("r") bytes, clobber("memory"));
+                        }
+                    }
+                }
+            }
+            turn += 1;
         }
     }
 }

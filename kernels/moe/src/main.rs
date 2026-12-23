@@ -5,9 +5,12 @@
 mod beside;
 mod burst;
 mod coded;
+mod decode;
+mod engine;
 mod experts;
 mod linear;
 mod packed;
+mod prefill;
 mod router;
 mod shared;
 // The ring's own view of its control block and state.

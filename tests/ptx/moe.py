@@ -561,16 +561,62 @@ for inner, middle in (576, ''), (512, '512_'):
         for waves in False, True: last(f'last_{middle}{rows}' + '_waves' * waves, inner, rows, waves)
 
 
+# ---------------------------------------------------------------- decode.rs
+def first_alone(rust, cpp, tile, cases, block=128, counted=False, **how):
+    """The first layers without the experts' order. With `counted` the blocks take their tasks from a counter, else a block has a place in the grid."""
+    @test(rust, cases=cases, **{'seeds': 1, 'flips': 16} | how)
+    def _(rng, m, inner=96, grid=5, none=False, **more):
+        it = Experts(rng, m, inner, HIDDEN, **more); pairs = 6 * m; b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32)))
+        it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); b |= it.b | dict(codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8))
+        for k in '13': del b[f's{k}_starts']
+        if none: b['count'][0] = 0
+        theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3'); b['starts'][it.n:] = pairs; tail = []
+        if counted: b['counts'] = np.zeros(1, np.uint32); tail = ['count', 'counts']
+        else: grid = (-(-inner // tile), it.n + 1)
+        common = ['x', 'xs', 'rows', 'shares', 'starts', 'active']
+        return b, Call(cpp, grid, block, [*common, *theirs, 'codes', 'scales', HIDDEN, inner, *tail]), \
+            port(b, rust, grid, block, [*map(Slice, common), *mine, Slice('codes'), Slice('scales'), inner, *map(Slice, tail)], x=16, xs=4 if rust.startswith('up_steps') else 1), (), it.links
+
+
+def last_alone(rust, cpp, tile, cases, item=4, counted=False, **how):
+    """The last layer in the same way."""
+    @test(rust, cases=cases, **{'seeds': 1, 'flips': 16} | how)
+    def _(rng, m, inner=576, width=256, grid=5, none=False, **more):
+        it = Experts(rng, m, inner, width, **more); pairs = 6 * m; b = it.b | dict(codes=fp8(rng, (pairs, inner)), scales=scales(rng, (pairs, inner // 32)))
+        it.layer('w', 's', 'o', width, inner); b |= it.b | dict(pairs=junk(rng, (pairs, width), np.float32)); del b['s_starts']
+        if none: b['count'][0] = 0
+        theirs, mine = it.tables('w', 's', 'o'); b['starts'][it.n:] = pairs; common = ['codes', 'scales', 'starts', 'active']; some = []
+        if counted: b['counts'] = np.zeros(1, np.uint32); some = ['count']
+        else: grid = (-(-width // tile), it.n + 1)
+        return b, Call(cpp, grid, 128, [*common, *some, *theirs, 'pairs', *([] if counted else [inner]), width, *(['counts'] if counted else [])]), \
+            port(b, rust, grid, 128, [*map(Slice, common + some), *mine, Slice('pairs'), *([] if counted else [inner]), width, *([Slice('counts')] if counted else [])], codes=16, pairs=item), (), it.links
+
+
+first_alone('up_tiles_16', 'rt_moe_tc_decode_w1w3_kernel<1>', 32, [dict(m=9), dict(m=22, pool=7), dict(m=1, grid=20), dict(m=1, none=True)], counted=True)
+first_alone('up_tiles_32', 'rt_moe_tc_decode_w1w3_kernel<2>', 32, [dict(m=9), dict(m=39, pool=7)], counted=True)
+first_alone('up_rows', 'rt_moe_exact1214_w1w3_gemv_kernel', 32, [dict(m=1), dict(m=7)])
+first_alone('up_steps_16', 'rt_moe_exact1214_w1w3_swiglu_quant_kernel<1, 4>', 32, [dict(m=9), dict(m=22, pool=7, inner=32)])
+first_alone('up_steps_32', 'rt_moe_exact1214_w1w3_swiglu_quant_kernel<2, 8>', 64, [dict(m=9), dict(m=39, pool=7, inner=64)], block=256)
+first_alone('up_steps_64', 'rt_moe_exact1214_w1w3_swiglu_quant_kernel<4, 8>', 64, [dict(m=9), dict(m=71, pool=7, inner=64)], block=256)
+last_alone('down_tiles_16', 'rt_moe_tc_decode_w2_fast576_kernel<1>', 128, [dict(m=9), dict(m=22, pool=7), dict(m=1, grid=20), dict(m=1, none=True)], item=16, counted=True)
+last_alone('down_tiles_32', 'rt_moe_tc_decode_w2_fast576_kernel<2>', 128, [dict(m=9), dict(m=39, pool=7)], item=16, counted=True)
+last_alone('down_some', 'rt_moe_tc_decode_w2_kernel<1>', 64, [dict(m=9, width=128), dict(m=22, pool=7, inner=288, width=64), dict(m=3, inner=512, width=64)], item=8)
+last_alone('down_rows', 'rt_moe_exact1214_w2_gemv_kernel', 64, [dict(m=1, width=64), dict(m=1, width=64, inner=288), dict(m=1, width=64, inner=768), dict(m=7, width=128), dict(m=7, width=64, inner=768)])
+for rows, m in (16, 22), (32, 39), (64, 71):
+    last_alone(f'down_whole_{rows}', f'rt_moe_exact1214_w2_resident_kernel<{rows // 16}, 8>', 256, [dict(m=9), dict(m=m, pool=7, inner=288)])
+    last_alone(f'down_steps_{rows}', f'rt_moe_exact1214_w2_kernel<{rows // 16}, 8>', 256, [dict(m=9, inner=768), dict(m=m, pool=7, inner=224)])
+
+
 # ---------------------------------------------------------------- shared.rs
 def gate_tile(rust, cpp, rows, columns, block, cases):
     @test(rust, cases=cases, seeds=1, flips=16)
-    def _(rng, m, n=96):
+    def _(rng, m, n=2 * columns):
         b = dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), codes=junk(rng, (m, n), np.uint8), scales=junk(rng, (m, n // 32), np.uint8)) | {f'w{k}': fp8(rng, (n, HIDDEN)) for k in (1, 3)} | {f's{k}': scales(rng, (n // 32, 160), 112, 126) for k in (1, 3)}
         names = ['x', 'xs', 'w1', 's1', 'w3', 's3', 'codes', 'scales']; grid = (-(-n // columns), -(-m // rows))
         return b, Call(cpp, grid, block, [*names, m, n, HIDDEN]), port(b, rust, grid, block, [*map(Slice, names), m, n], x=16, w1=16, w3=16, codes=16 if rows == 128 else 1)
 
 
-gate_tile('gate_16_rows', 'rt_shared_w1w3_swiglu_quant_decode_kernel<1>', 16, 32, 128, [dict(m=11), dict(m=19, n=32)])
+gate_tile('gate_16_rows', 'rt_shared_w1w3_swiglu_quant_decode_kernel<1>', 16, 32, 128, [dict(m=11, n=96), dict(m=19, n=32)])
 gate_tile('gate_32_rows', 'rt_shared_w1w3_swiglu_quant_decode_kernel<2>', 32, 32, 128, [dict(m=27), dict(m=41, n=32)])
 gate_tile('gate_128_rows', 'rt_shared_w1w3_swiglu_quant_kernel', 128, 64, 256, [dict(m=117), dict(m=130, n=64)])
 
@@ -586,6 +632,92 @@ def _(rng, shared=True, m=5, width=1536):
     b = dict(pairs=floats(rng, (6 * m, width)), of=np.sort(rng.permutation(6 * m)).reshape(m, 6).astype(np.int32), y=junk(rng, (m, width), np.float32)); b['of'][1, 3:] = -1; b['of'][2, 0] = -1
     if shared: b['shared'] = floats(rng, (m, width))
     return b, Call('rt_moe_canonical_combine_kernel', (2, m + 1), 256, ['pairs', 'of', 'shared' if shared else None, 'y', m, width]), port(b, 'add_experts', (2, m + 1), 256, [Slice('pairs'), Slice('of'), *([Slice('shared')] if shared else EMPTY), Slice('y'), m, width], pairs=16, of=24, shared=16, y=16)
+
+
+# ---------------------------------------------------------------- prefill.rs
+def tiles_of(it, rows):
+    """The tiles of up to `rows` rows of an expert, and three more that aren't in use."""
+    count = np.diff(it.b['starts'][:it.n + 1].astype(int)); its = [(e, at) for e in range(it.n) for at in range(0, count[e], rows)]
+    it.b |= dict(tile_experts=np.array([e for e, _ in its] + [900] * 3, np.uint32), tile_rows=np.array([at for _, at in its] + [900] * 3, np.uint32), tiles=np.array([len(its)], np.uint32)); return ['tile_experts', 'tile_rows', 'tiles'], len(its)
+
+
+for rows, m in (64, 75), (128, 150):
+    @test(f'up_wide_{rows}', cases=[dict(m=21), dict(m=m, pool=7, inner=96)], seeds=1, flips=16)
+    def _(rng, m, inner=192, rows=rows, **more):
+        it = Experts(rng, m, inner, HIDDEN, **more); pairs = 6 * m; it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); tiles, n = tiles_of(it, rows); it.b['starts'][it.n:] = pairs
+        b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32)), codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8)); del b['s1_starts'], b['s3_starts']
+        theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3'); common = ['x', 'xs', 'rows', 'shares', 'starts', 'active', *tiles]; grid, room = (inner // 96, n + 2), {64: 40960, 128: 57344}[rows]
+        return b, Call(f'rt_moe_prefill_w1w3_a4_kernel<{rows}>', grid, 384, [*common, *theirs, 'codes', 'scales', HIDDEN, inner], room), port(b, f'up_wide_{rows}', grid, 384, [*map(Slice, common), *mine, Slice('codes'), Slice('scales'), inner], room, x=16, xs=4, codes=16), (), it.links
+
+    @test(f'down_wide_{rows}', cases=[dict(m=21), dict(m=21, shared=False, stride=768, base=256), dict(m=m, pool=7, within=True, across=1)], seeds=1, flips=16, handover=TURN)
+    def _(rng, m, shared=True, within=False, stride=0, base=0, first=1, across=2, width=1024, grid=5, rows=rows, **more):
+        it = Experts(rng, m, 576, width, **more); pairs = 6 * m; it.layer('w', 's', 'o', width, 576); tiles, n = tiles_of(it, rows); it.b['starts'][it.n:] = pairs
+        b = it.b | dict(codes=fp8(rng, (pairs, 576)), scales=scales(rng, (pairs, 18)), band=floats(rng, (m, across * 256)), turns=np.zeros((m, across), np.uint32), y=junk(rng, (m, stride or width), np.float32), counts=np.zeros(1, np.uint32)); del b['s_starts']
+        if shared: b['shared'] = floats(rng, (m, width))
+        theirs, mine = it.tables('w', 's', 'o'); common = ['codes', 'scales', 'rows', 'slots', 'starts', 'active', *tiles]; room = {64: 49152, 128: 65536}[rows]; tail = [width, first, across, stride, base, within]
+        return b, Call(f'rt_moe_prefill_w2_c4_k128_kernel<{rows}>', grid, 512, [*common, *theirs, 'shared' if shared else None, 'band', 'turns', 'y', 'counts', *tail], room), \
+            port(b, f'down_wide_{rows}', grid, 512, [*map(Slice, common), *mine, *([Slice('shared')] if shared else EMPTY), *map(Slice, ('band', 'turns', 'y', 'counts')), *tail], room, codes=16, shared=16, band=16, y=16), (), it.links
+
+
+# ---------------------------------------------------------------- engine.rs
+@test('norm_rows', module='engine')
+def _(rng, m=5):
+    b = dict(x=floats(rng, (m, HIDDEN)), weights=bf16(rng, HIDDEN, -2, 2), y=junk(rng, (m, HIDDEN), np.float32)); b['x'][3] = 0; b['x'][4] *= 1e18
+    return b, Call('ds41_rmsnorm_bf16_kernel', m, 256, ['x', 'weights', 'y', HIDDEN, 1e-6]), port(b, 'norm_rows', m, 256, [Slice('x'), Slice('weights'), Slice('y'), 1e-6])
+
+
+class Slab(Experts):
+    """Weights as the engine has them: those of all experts in one array, and their scales in another with an offset for each row."""
+    def __init__(self, rng, m, most, **more):
+        super().__init__(rng, m, 0, 0, **more); names = {e: k for k, e in enumerate(self.ids[:most])}; self.most = most; have = self.b['starts'][:self.n + 1].astype(int)
+        for k in range(self.n): self.b['active'][k] = k % most
+
+    def slab(self, w, s, o, rows, columns):
+        count = columns // 32; its = [packed_rows(self.rng, rows, count) for _ in range(self.most)]; at = np.cumsum([0] + [len(it[0]) for it in its])
+        self.b |= {w: raw(self.rng, (self.most, rows, columns // 2)), s: np.concatenate([it[0] for it in its]), o: np.concatenate([it[1] + start for it, start in zip(its, at)]).astype(np.uint32)}
+
+
+@test('up_from_slab', module='engine', cases=[dict(m=9), dict(m=22, pool=7, grid=1)], seeds=1, flips=16)
+def _(rng, m, grid=18, **more):
+    it = Slab(rng, m, 2, **more); pairs = 6 * m; it.slab('w1', 's1', 'o1', 576, HIDDEN); it.slab('w3', 's3', 'o3', 576, HIDDEN); it.b['starts'][it.n:] = pairs
+    b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), y=junk(rng, (pairs, 576), np.float32)); names = ['x', 'xs', 'rows', 'starts', 'active', 'w1', 'o1', 's1', 'w3', 'o3', 's3', 'y']; grid = (grid, it.n + 1)
+    return b, Call('ds41_moe_blackwell_mxfp8_fp4_w1w3_swiglu_kernel<1>', grid, 128, [*names, HIDDEN, 576]), port(b, 'up_from_slab', grid, 128, [*map(Slice, names)], x=16, xs=4, w1=16, w3=16)
+
+
+@test('down_from_slab', module='engine', cases=[dict(m=9), dict(m=22, pool=7, grid=1)], seeds=1, flips=16)
+def _(rng, m, grid=2, **more):
+    it = Slab(rng, m, 2, **more); pairs = 6 * m; it.slab('w', 's', 'o', HIDDEN, 576); it.b['starts'][it.n:] = pairs
+    b = it.b | dict(codes=fp8(rng, (pairs, 576)), scales=scales(rng, (pairs, 18)), pairs=junk(rng, (pairs, HIDDEN), np.float32)); grid = (grid, it.n + 1); tail = ['starts', 'active', 'w', 'o', 's']
+    return b, Call('ds41_moe_blackwell_w2_smem_resident_kernel<1, 8, true>', grid, 128, ['codes', 'scales', 'rows', 'shares', *tail, None, None, HIDDEN, 'pairs']), port(b, 'down_from_slab', grid, 128, [Slice('codes'), Slice('scales'), Slice('shares'), *map(Slice, tail), Slice('pairs')], codes=16, w=16)
+
+
+@test('sum_by_pair', module='engine', cases=[dict(), dict(have=3), dict(have=-2), dict(have=90)])
+def _(rng, have=None, m=5):
+    b = dict(pairs=floats(rng, (6 * m, HIDDEN)), places=rng.permutation(6 * m).reshape(m, 6).astype(np.int32), y=junk(rng, (m, HIDDEN), np.float32), rows=np.array([have or 0], np.int32)); b['places'][1, 2:] = -1; b['places'][0, 3] = -7
+    some = have is not None; grid = (20, m)
+    return b, Call('ds41_moe_lockfree_gather_reduce_f32_kernel', grid, 256, ['pairs', 'places', 'y', m, 'rows' if some else None, HIDDEN, 6]), port(b, 'sum_by_pair', grid, 256, [Slice('pairs'), Slice('places'), Slice('y'), m, *([Slice('rows')] if some else EMPTY)])
+
+
+# ---------------------------------------------------------------- beside.rs, the small ones
+@test('table_of_scales', cases=[dict(), dict(kinds=(True, False))], seeds=1)
+def _(rng, kinds=(True, True, False), grid=(20, 384)):
+    it = Experts(rng, 2, 576, HIDDEN, pool=40, kinds=kinds); it.b = {}; it.layer('w', 's', 'o', HIDDEN, 576); b = {k: v for k, v in it.b.items() if k[0] in 'so' and k != 's_starts'} | dict(table=junk(rng, 3072 + 384 * HIDDEN * 4, np.uint8))
+    places = it.b['s_starts'].astype(int) + it.b['o'][:len(it.b['s_starts'])]; places = places[b['s'][places] == 1][:3]; b['s'][places + 1] = 255; b['s'][places[0] + 2:places[0] + 5] = 0
+    theirs, mine = it.tables('s', 'o'); links = {k: v for k, v in it.links.items() if k != 'w_of'}
+    return b, Call('build_w2_table', grid, 256, ['table', *theirs]), port(b, 'table_of_scales', grid, 256, [Slice('table', 384, 0), Slice('table', 384 * HIDDEN, 3072), *mine]), (), links
+
+
+@test('stop_ring', cases=[dict(), dict(fault=5), dict(which='c'), dict(which='s')])
+def _(rng, fault=0, which='cs'):
+    r = Ring(rng, send=64, receive=64, aux=64); b = r.buffers()
+    if fault: r.write(b['control'], 0, fault, dtype=np.uint32)
+    return b, Call('rt_lpt_poison_direct_mr_kernel', 1, 1, ['control' if 'c' in which else None, 'state' if 's' in which else None]), Call('stop_ring', 1, 1, [*([Slice('control', 1)] if 'c' in which else EMPTY), *([Slice('state', 1)] if 's' in which else EMPTY)]), (), dict(state=r.links)
+
+
+@test('go_on_fetching', cases=[dict(), dict(at=(0, 1, 1, 0, 1, 40, 2)), dict(sizes=(0, 70000)), dict(sizes=(28673, 0)), dict(sizes=(70001, 40008), at=(3, 3, 2, 2, 2, 2, 2)), dict(budget=0)], hints=True)
+def _(rng, sizes=(300000, 40001), at=(0,) * 7, budget=60000):
+    b = dict(a=raw(rng, sizes[0] + 16), b=raw(rng, sizes[1] + 16), cursor=np.array([*at, 77, 0, 0] + [5] * 6, np.uint32)); of = [n if size else None for n, size in zip('ab', sizes)]
+    return b, Call('l2pf_post_kernel', 1, 224, [Struct('QQQQ', *of, *sizes), 'cursor', budget, 0]), Call('go_on_fetching', 1, 224, [Slice('a', sizes[0]), Slice('b', sizes[1]), Slice('cursor', 1), budget, 0])
 
 
 if __name__ == '__main__': main('moe')

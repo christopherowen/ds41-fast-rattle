@@ -5,7 +5,8 @@ use cuda_device::prmt::prmt;
 use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
 use cuda_device::{DisjointSlice, convert, ptx_asm, warp};
 use cuda_device::shared::cvta_generic_to_shared_u32;
-use ds41_common::{put, let_the_next_kernel_start, wait_for_the_kernel_before};
+use crate::experts::{by_ones, by_twos, four, wide};
+use ds41_common::{inverse, put, let_the_next_kernel_start, wait_for_the_kernel_before};
 
 /// The experts that a row chooses from, and how many it takes.
 pub const EXPERTS: usize = 384;
@@ -416,4 +417,95 @@ pub fn gated_unit(gate: f32, up: f32) -> f32 {
     let gate = round(gate).min(10.0);
     let up = round(up).min(10.0).max(-10.0);
     round(gate / (1.0 + (-gate).exp()) * up)
+}
+
+/// Writes a row's 32 results as e4m3 codes with their scale, the first at `to`. All lanes of the warp have to call it
+/// together.
+#[inline(always)]
+pub fn write_codes(codes: &mut DisjointSlice<u8>, scales: &mut DisjointSlice<u8>, to: usize, lane: usize, value: f32) {
+    let scale = scale_for(most_of_warp(value.abs()));
+    put!(codes, to + lane, code(value * inverse(scale)) as u8);
+    if lane == 0 {
+        put!(scales, to / 32, scale as u8);
+    }
+}
+
+/// One of the `blocks` scales of a row: number `k`. Without `offsets` a row has a byte for each. Else it begins with how it
+/// is packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain bytes.
+/// `dev_read_1scale_u8` (01_device_primitives.cuh:70).
+#[inline(always)]
+pub fn one_scale(bytes: &[u8], offsets: &[u32], row: usize, k: usize, blocks: usize) -> u32 {
+    if offsets.len() == 0 {
+        return bytes[row * blocks + k] as u32;
+    }
+    let at = offsets[row] as usize;
+    let kind = bytes[at];
+    if kind == 1 {
+        (bytes[at + 1] as u32 + (bytes[at + 2 + k / 8] as u32 >> (k % 8) & 1)) & 0xFF
+    } else if kind == 2 {
+        (bytes[at + 1] as u32 + (bytes[at + 2 + k / 4] as u32 >> (k % 4 * 2) & 3)) & 0xFF
+    } else {
+        bytes[at + 1 + k] as u32
+    }
+}
+
+/// Four of the `blocks` scales of a row from number `k` on, a multiple of 4. Those past the end are ones.
+/// `dev_read_4scales_u32` (03_device_mem_mma.cuh:420).
+#[inline(always)]
+pub fn four_scales(bytes: &[u8], offsets: &[u32], row: usize, k: usize, blocks: usize) -> u32 {
+    let have = blocks - k;
+    let filled = |four: u32| {
+        if have >= 4 {
+            return four;
+        }
+        let its = (1 << (have * 8)) - 1;
+        four & its | 0x7F7F_7F7F & !its
+    };
+    let mut at = row * blocks;
+    if offsets.len() == 0 {
+        if have >= 4 && (bytes.as_ptr() as usize + at + k) % 4 == 0 {
+            return wide::<u32, 1>(bytes, at + k)[0];
+        }
+    } else {
+        at = offsets[row] as usize;
+        let kind = bytes[at];
+        if kind == 1 {
+            return filled(by_ones(bytes[at + 1] as u32 * 0x0101_0101, bytes[at + 2 + k / 8] as u32 >> (k % 8)));
+        } else if kind == 2 {
+            return filled(by_twos(bytes[at + 1] as u32 * 0x0101_0101, bytes[at + 2 + k / 4] as u32));
+        }
+        at += 1;
+    }
+    if have >= 4 {
+        return four(bytes, at + k);
+    }
+    let mut its = 0x7F00_0000;
+    each!(I in [0 1 2] { its |= (if I < have { bytes[at + k + I] as u32 } else { 127 }) << (I * 8); });
+    its
+}
+
+/// The rows of an expert: where they begin and how many there are.
+#[inline(always)]
+pub fn rows_of(starts: &[u32], at: usize) -> (usize, usize) {
+    let from = starts[at];
+    (from as usize, (starts[at + 1] as i32 - from as i32).max(0) as usize)
+}
+
+/// Reads a word of shared memory from a lane's place in the 16 bytes at `from`.
+///
+/// # Safety
+/// `from` has 16 bytes of shared memory, and `t` is less than 4.
+#[inline(always)]
+pub unsafe fn word_of(from: *const u128, t: usize) -> u32 {
+    unsafe { *(from as *const u32).add(t) }
+}
+
+/// Eight codes of block `k` for a lane, from the lane of its group that has the block. `dev_extract_blk_for_lane`.
+#[inline(always)]
+pub fn eight_of(mine: [u32; 4], g: usize, t: usize, k: usize) -> [u32; 2] {
+    let from = (g * 4 + k) as u32;
+    let [a, b, c, d] =
+        [warp::shuffle(mine[0], from), warp::shuffle(mine[1], from), warp::shuffle(mine[2], from), warp::shuffle(mine[3], from)];
+    let (low, high) = if t < 2 { (a, c) } else { (b, d) };
+    spread(if t % 2 == 1 { low >> 16 | high >> 16 << 16 } else { low & 0xFFFF | high << 16 })
 }

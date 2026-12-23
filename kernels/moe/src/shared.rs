@@ -159,12 +159,7 @@ macro_rules! gated_tile {
                 let mut row = warp;
                 while row < some {
                     let value = unsafe { *results.add(row * 32 + lane) };
-                    let scale = scale_for(most_of_warp(value.abs()));
-                    let to = (first_row + row) * n + first_column;
-                    put!(codes, to + lane, code(value * inverse(scale)) as u8);
-                    if lane == 0 {
-                        put!(scales, to / 32, scale as u8);
-                    }
+                    write_codes(&mut codes, &mut scales, (first_row + row) * n + first_column, lane, value);
                     row += 4;
                 }
             }
