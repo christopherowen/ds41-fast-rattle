@@ -129,6 +129,7 @@ impl Engine {
             → (0 < one.prompt) × (one.prompt ≤ length (text_of slot self.now)) × (length (text_of slot self.now) < one.end)
                 × (one.end < 2 ^ 31)
         }
+        ensures few { self.now.memory.capacity < 2 ^ 31 }
     {
         self.jobs[slot as usize]
     }
@@ -422,6 +423,10 @@ impl Pass {
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.parts }
         ensures planned { Planned self.now.engine result.now }
+        ensures inside {
+            (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
+            → (part.slot < self.now.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
+        }
         ensures apart { Apart self.now.engine.memory.slots.pool.tables result.now }
     {
         self.parts.as_slice()
