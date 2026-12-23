@@ -47,7 +47,7 @@ impl-Pasts-begins-returns-clause-begins it job is =
         | inr none ↦ none.way-is ∙ sym (none-there it.args.ways.now it.args.got.now.choice
             (omega only (none.if-choice-len.is, it.len.ensures.value)))
       ] in
-    let same_job : mine ≡ job = same-some (sym it.in-Some.is ∙ it.job-job.ensures.value ∙ is) in
+    let same_job : mine ≡ job = same-some (sym it.in-Some.is ∙ it.job-job.ensures.is ∙ is) in
     let same_new : it.if-adopts.value ≡ new_slot way slot = elim it.if-adopts.branch [
         | inl keeps ↦ keeps.value-is
             ∙ sym (ap (λ test. cond test None (Some slot)) (sym it.adopts.ensures.value ∙ keeps.if-adopts.is))
