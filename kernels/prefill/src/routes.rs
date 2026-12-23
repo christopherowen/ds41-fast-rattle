@@ -42,8 +42,8 @@ pub fn sum_to(count: u32, lane: usize) -> u32 {
     sum
 }
 
-/// `ds41_expert_prefix` (include/ds41_prefill_expert_scan.cuh:20): the sum over the threads before this one, and the sum
-/// over all 384. It takes 12 words of shared memory that nothing else uses, from `$from`.
+/// `ds41_expert_prefix` (include/ds41_prefill_expert_scan.cuh:20): the sum over the threads before this one, and the
+/// sum over all 384. It takes 12 words of shared memory that nothing else uses, from `$from`.
 macro_rules! before {
     ($sums:ident, $from:expr, $thread:ident, $count:expr) => {{
         let count: u32 = $count;
@@ -187,8 +187,8 @@ macro_rules! list_work {
     }};
 }
 
-/// A kernel that counts the pairs of each expert, and one that puts them in their places, for some parts of a chunk. They
-/// have no proof, since Lean takes over a minute for one part alone.
+/// A kernel that counts the pairs of each expert, and one that puts them in their places, for some parts of a chunk.
+/// They have no proof, since Lean takes over a minute for one part alone.
 macro_rules! sort_pairs {
     ($module:ident, $count:ident, $place:ident, $(
         ($from:ident, $weight:ident, $pairs:ident, $first:ident, $to:ident, $at:ident, $local:ident)
@@ -198,9 +198,9 @@ macro_rules! sort_pairs {
             use super::*;
 
             /// `rt_moe_pack_csr_hist_ab_kernel` and `rt_moe_pack_csr_hist_ab_packed_kernel` for two parts, and
-            /// `rt_moe_pack_csr_hist_ab4_packed_kernel` for four (include/ds41_prefill_w1w3_warp_tma.cuh:123, 237, 335):
-            /// each block counts the experts in its share of the pairs of each part. The six experts of a token are at
-            /// word `word` of its row of `row` words: 0 and 6 if there is nothing else.
+            /// `rt_moe_pack_csr_hist_ab4_packed_kernel` for four (include/ds41_prefill_w1w3_warp_tma.cuh:123, 237,
+            /// 335): each block counts the experts in its share of the pairs of each part. The six experts of a token
+            /// are at word `word` of its row of `row` words: 0 and 6 if there is nothing else.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -246,9 +246,10 @@ macro_rules! sort_pairs {
             }
 
             /// `rt_moe_pack_csr_scatter_ab_kernel` and `rt_moe_pack_csr_scatter_ab_packed_kernel` for two parts, and
-            /// `rt_moe_pack_csr_scatter_ab4_packed_kernel` for four (include/ds41_prefill_w1w3_warp_tma.cuh:165, 285, 387):
-            /// writes the token, the weight and the slot of each pair to the next place of its expert and block. Tokens
-            /// count from the start of the chunk. Every launch has a null `tok_to_pairs`, which is left out here.
+            /// `rt_moe_pack_csr_scatter_ab4_packed_kernel` for four (include/ds41_prefill_w1w3_warp_tma.cuh:165, 285,
+            /// 387): writes the token, the weight and the slot of each pair to the next place of its expert and block.
+            /// Tokens count from the start of the chunk. Every launch has a null `tok_to_pairs`, which is left out
+            /// here.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -311,8 +312,8 @@ macro_rules! get {
     }};
 }
 
-/// Adds the counts of each part, lists the active experts and where their pairs start, and turns the counts into places.
-/// `$then` runs in between, when `$place`, `$count` and `$sums` are known.
+/// Adds the counts of each part, lists the active experts and where their pairs start, and turns the counts into
+/// places. `$then` runs in between, when `$place`, `$count` and `$sums` are known.
 macro_rules! scan_parts {
     (
         $thread:ident, $sums:ident, $active:ident, $actives:ident, $counters:ident, $place:ident, $count:ident,
@@ -375,8 +376,8 @@ macro_rules! list_tiles {
 mod lists {
     use super::*;
 
-    /// `rt_moe_pack_csr_scan_ab_kernel` (include/ds41_prefill_csr_scan_ab.cuh:33) for a chunk of two parts. One block with
-    /// a thread for each expert. `starts` and `middles` say where the pairs of each active expert start in the two
+    /// `rt_moe_pack_csr_scan_ab_kernel` (include/ds41_prefill_csr_scan_ab.cuh:33) for a chunk of two parts. One block
+    /// with a thread for each expert. `starts` and `middles` say where the pairs of each active expert start in the two
     /// parts, and the counts become the places of each block's pairs. The slices that may be empty:
     ///
     /// - `counters`, which it sets to zero.
@@ -386,8 +387,8 @@ mod lists {
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (
-        counts_a.len() == 18432, counts_b.len() == 18432, active.len() == 384, starts.len() == 385, middles.len() == 385,
-        tile_first.len() == tile_expert.len(), later_first.len() == later_expert.len(),
+        counts_a.len() == 18432, counts_b.len() == 18432, active.len() == 384, starts.len() == 385,
+        middles.len() == 385, tile_first.len() == tile_expert.len(), later_first.len() == later_expert.len(),
     ))]
     pub fn scan_two(
         mut counts_a: DisjointSlice<u32>, mut counts_b: DisjointSlice<u32>, mut active: DisjointSlice<u32>,
@@ -433,8 +434,8 @@ mod lists {
         );
     }
 
-    /// `rt_moe_pack_csr_scan_ab4_kernel` (include/ds41_prefill_csr_scan_ab.cuh:129): `scan_two` for a chunk of four parts,
-    /// without the tiles.
+    /// `rt_moe_pack_csr_scan_ab4_kernel` (include/ds41_prefill_csr_scan_ab.cuh:129): `scan_two` for a chunk of four
+    /// parts, without the tiles.
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (
@@ -468,8 +469,8 @@ mod lists {
     }
 
     /// `rt_p24d_build_work_96_kernel` (include/ds41_prefill_w1w3_tiled.cuh:605): `list_work` for experts whose pairs
-    /// are sorted already. If `few_experts` isn't empty, it lists there the experts with up to `few(cutoff)` rows, which
-    /// go another way, and sets the counter of that way to zero.
+    /// are sorted already. If `few_experts` isn't empty, it lists there the experts with up to `few(cutoff)` rows,
+    /// which go another way, and sets the counter of that way to zero.
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (starts.len() == 385,))]
@@ -499,9 +500,9 @@ mod lists {
         list_work!(SUMS, thread, thread, rows, items, made, columns, whole, sized, cutoff, group, mixed);
     }
 
-    /// `rt_moe_build_tiles_seq_kernel` (src/runtime/04_prefill_wire_philox.cuh:101): the list of tiles of `tile` rows, for
-    /// the rows from `starts` to `ends` of each active expert. `ends` is `starts` from its second element if the C++ has a
-    /// null pointer. It sets `counters` to zero, which may be empty.
+    /// `rt_moe_build_tiles_seq_kernel` (src/runtime/04_prefill_wire_philox.cuh:101): the list of tiles of `tile` rows,
+    /// for the rows from `starts` to `ends` of each active expert. `ends` is `starts` from its second element if the
+    /// C++ has a null pointer. It sets `counters` to zero, which may be empty.
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (
@@ -530,11 +531,13 @@ mod lists {
         }
     }
 
-    /// `rt_p16a_build_expert_work_kernel` (include/ds41_prefill_w1w3_warp_tma.cuh:75): the list of tiles of `tile` rows, for
-    /// each expert one column of tiles after the other. One thread writes it.
+    /// `rt_p16a_build_expert_work_kernel` (include/ds41_prefill_w1w3_warp_tma.cuh:75): the list of tiles of `tile`
+    /// rows, for each expert one column of tiles after the other. One thread writes it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (made.len() == 1, actives.len() == 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
+        made.len() == 1, actives.len() == 1,
+    ))]
     #[verify(no_oob_idx(items, made, actives), disjoint_writes(items, made))]
     pub fn list_tiles_by_one(
         starts: &[u32], actives: &[u32], items: &mut [Tile], made: &mut [u32], tile: u32, columns: u32,
@@ -565,16 +568,17 @@ mod lists {
         made[0] = all as u32;
     }
 
-    /// `p15o_zipf_interleave_tile_order_kernel` (include/ds41_prefill_discard_stride.cuh:278): the list of tiles with the
-    /// experts of most rows first, dealt from both ends, so that tiles of large experts run beside those of small ones.
+    /// `p15o_zipf_interleave_tile_order_kernel` (include/ds41_prefill_discard_stride.cuh:278): the list of tiles with
+    /// the experts of most rows first, dealt from both ends, so that tiles of large experts run beside those of small
+    /// ones.
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (
         starts.len() == 385, tile_first.len() == tile_expert.len(),
     ))]
     pub fn list_tiles_from_both_ends(
-        starts: &[u32], actives: &[u32],
-        mut tile_expert: DisjointSlice<u32>, mut tile_first: DisjointSlice<u32>, mut tiles: DisjointSlice<u32>, tile: u32,
+        starts: &[u32], actives: &[u32], mut tile_expert: DisjointSlice<u32>, mut tile_first: DisjointSlice<u32>,
+        mut tiles: DisjointSlice<u32>, tile: u32,
     ) {
         static mut ROWS: SharedArray<u32, EXPERTS> = SharedArray::UNINIT;
         static mut ORDER: SharedArray<u32, EXPERTS> = SharedArray::UNINIT;

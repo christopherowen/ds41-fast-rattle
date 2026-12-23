@@ -2,8 +2,8 @@
 //! chunk starts at row `offset`, so a rank's first row in it is its `first(offset, rank)`-th.
 //!
 //! The C++ deals the 16-byte words of all rows to at most 96 blocks in turn, with a stride that only the launch knows.
-//! Here a block has 256 words in a row, or a whole row of the model, so that Lean can tell the blocks apart. An index into
-//! what another rank sent is checked, not proved.
+//! Here a block has 256 words in a row, or a whole row of the model, so that Lean can tell the blocks apart. An index
+//! into what another rank sent is checked, not proved.
 //!
 //! The paths are those of ds41-fast's include and src/runtime, at the commit in upstreams.json.
 
@@ -73,8 +73,8 @@ mod kernels {
         }
     }
 
-    /// `rt_cyclic4_gather_cand_kernel` (ds41_prefill_cyclic4_ced.cuh:245): the candidate blocks of a rank's rows, and how
-    /// many each has. The grid is 8 x rows.
+    /// `rt_cyclic4_gather_cand_kernel` (ds41_prefill_cyclic4_ced.cuh:245): the candidate blocks of a rank's rows, and
+    /// how many each has. The grid is 8 x rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
@@ -98,8 +98,8 @@ mod kernels {
     }
 
     /// `rt_cyclic4_pack_block_to_c4_h4_kernel` (ds41_prefill_cyclic4_ced.cuh:272): a rank has consecutive rows, from
-    /// row `offset`, and packs those that each rank gets of them. Rank `r` gets `counts[r]` rows, and the first is its row
-    /// `firsts[r]`. A block is one of the `capacity` rows of each rank, and does nothing past the count.
+    /// row `offset`, and packs those that each rank gets of them. Rank `r` gets `counts[r]` rows, and the first is its
+    /// row `firsts[r]`. A block is one of the `capacity` rows of each rank, and does nothing past the count.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -107,7 +107,8 @@ mod kernels {
     ))]
     #[verify(no_oob_idx(packed), disjoint_writes(packed))]
     pub fn deal_streams(
-        streams: &[u128], mix: &[u128], packed: &mut [u128], firsts: [u32; 4], counts: [u32; 4], offset: u32, capacity: u32,
+        streams: &[u128], mix: &[u128], packed: &mut [u128], firsts: [u32; 4], counts: [u32; 4], offset: u32,
+        capacity: u32,
     ) {
         let _ = launch;
         let block = thread::blockIdx_x();
@@ -124,15 +125,17 @@ mod kernels {
         while turn < 11 {
             let d = turn * 256 + thread::threadIdx_x() as usize;
             if d < STREAMS_MIX {
-                packed[block as usize * STREAMS_MIX + d] = if d < STREAMS { streams[from * STREAMS + d] } else { mix[from] };
+                packed[block as usize * STREAMS_MIX + d] =
+                    if d < STREAMS { streams[from * STREAMS + d] } else { mix[from] };
             }
             turn += 1;
         }
     }
 
-    /// `rt_cyclic4_unpack_block_to_c4_h4_kernel` (ds41_prefill_cyclic4_ced.cuh:302): places the rows that the ranks sent.
-    /// This rank's rows start with its row `first`, and rank `r` sent the `counts[r]` from its row `firsts[r]`. The C++
-    /// goes over what came, and trusts the ranges not to overlap. Here each row looks for the rank that sent it.
+    /// `rt_cyclic4_unpack_block_to_c4_h4_kernel` (ds41_prefill_cyclic4_ced.cuh:302): places the rows that the ranks
+    /// sent. This rank's rows start with its row `first`, and rank `r` sent the `counts[r]` from its row `firsts[r]`.
+    /// The C++ goes over what came, and trusts the ranges not to overlap. Here each row looks for the rank that sent
+    /// it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -140,7 +143,8 @@ mod kernels {
     ))]
     #[verify(no_oob_idx(streams, mix), disjoint_writes(streams, mix))]
     pub fn gather_streams(
-        packed: &[u128], streams: &mut [u128], mix: &mut [u128], firsts: [u32; 4], counts: [u32; 4], first: u32, capacity: u32,
+        packed: &[u128], streams: &mut [u128], mix: &mut [u128], firsts: [u32; 4], counts: [u32; 4], first: u32,
+        capacity: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -279,8 +283,8 @@ mod kernels {
         }
     }
 
-    /// `rt_cyclic4_unpack_moe_ag_kernel` (ds41_prefill_cyclic4_ced.cuh:508): the MoE's input, its scales, and each row's 6
-    /// experts and their weights, out of the ranks' `stride` packed rows each.
+    /// `rt_cyclic4_unpack_moe_ag_kernel` (ds41_prefill_cyclic4_ced.cuh:508): the MoE's input, its scales, and each
+    /// row's 6 experts and their weights, out of the ranks' `stride` packed rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -335,8 +339,8 @@ mod kernels {
         }
     }
 
-    /// `rt_cyclic4_unpack_bf16_rows_kernel` (ds41_prefill_cyclic4_ced.cuh:606): all rows, of `width` 16-byte words, out of
-    /// the ranks' `stride` rows each.
+    /// `rt_cyclic4_unpack_bf16_rows_kernel` (ds41_prefill_cyclic4_ced.cuh:606): all rows, of `width` 16-byte words, out
+    /// of the ranks' `stride` rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
@@ -373,7 +377,8 @@ mod kernels {
     ))]
     #[verify(no_oob_idx(my_codes, my_scales), disjoint_writes(my_codes, my_scales))]
     pub fn share_queries(
-        codes: &[u128], scales: &[u64], my_codes: &mut [u128], my_scales: &mut [u64], offset: u32, rank: u32, my_rows: u32,
+        codes: &[u128], scales: &[u64], my_codes: &mut [u128], my_scales: &mut [u64], offset: u32, rank: u32,
+        my_rows: u32,
     ) {
         let _ = launch;
         let thread = thread::threadIdx_x() as usize;
@@ -409,8 +414,9 @@ mod kernels {
     }
 
     /// `rt_cyclic4_unpack_idx_topk_kernel` (ds41_prefill_cyclic4_ced.cuh:694), and with an `offset` of zero
-    /// `rt_p15q_idx_a2a_unpack_topk_kernel` and `rt_p15q_idx_ag_unperm_packed_topk_kernel` (04_prefill_wire_philox.cuh:205
-    /// and 232): all rows' best positions and their counts, out of the ranks' `stride` packed rows each.
+    /// `rt_p15q_idx_a2a_unpack_topk_kernel` and `rt_p15q_idx_ag_unperm_packed_topk_kernel`
+    /// (04_prefill_wire_philox.cuh:205 and 232): all rows' best positions and their counts, out of the ranks' `stride`
+    /// packed rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -431,8 +437,8 @@ mod kernels {
         }
     }
 
-    /// `rt_p15q_idx_a2a_pack_q_kernel` (04_prefill_wire_philox.cuh:136): deals the indexer's queries and their weights to
-    /// the ranks, with `offset` zero. A place that no row has stays as it is.
+    /// `rt_p15q_idx_a2a_pack_q_kernel` (04_prefill_wire_philox.cuh:136): deals the indexer's queries and their weights
+    /// to the ranks, with `offset` zero. A place that no row has stays as it is.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (

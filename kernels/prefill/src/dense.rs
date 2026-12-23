@@ -1,8 +1,9 @@
-//! Dense layers of a prefill, whose blocks take 128 of the inner elements at a time and are small enough that two or three
-//! of them share a processor.
+//! Dense layers of a prefill, whose blocks take 128 of the inner elements at a time and are small enough that two or
+//! three of them share a processor.
 //!
 //! The paths are those of ds41-fast's include.
 
+use crate::experts::gated;
 use crate::prim::{
     NOTHING, copy4, evict_first, evict_last, four_scales, fp8_pair, fp8x4, inverse, inverse_pair,
     largest_of_32, mma_codes, scale_for_fp8, store4, store4_cg,
@@ -10,14 +11,13 @@ use crate::prim::{
 use crate::{cast, each, place};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp, wmma,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
+    wmma,
 };
 use ds41_common::{Quad, put};
 
 /// Scales of one.
 const ONES: u32 = 0x7F7F_7F7F;
-/// What a gate and a value are cut to.
-const LIMIT: f32 = 10.0;
 
 /// The tile of a block. Eight tiles one below the other are done together, because they share their columns.
 #[inline(always)]
@@ -36,8 +36,8 @@ mod scales {
 
     /// `rt_prefill_swizzle_sfa_kernel` (ds41_prefill_opt.cuh:59), `rt_prefill_swizzle_sfb_blk32_kernel` (:92),
     /// `sb_swizzle_sfa_kernel` (ds41_prefill_superbatch.cuh:541) and `sb_swizzle_sfb_blk32_kernel` (:581): scales as
-    /// cuBLASLt takes them, in tiles of 128 rows by 4 blocks. `rows` rows of `blocks` scales become `tiles` tiles for each
-    /// 128 rows, and the rest is ones. Each row of `scales` counts for `each` rows.
+    /// cuBLASLt takes them, in tiles of 128 rows by 4 blocks. `rows` rows of `blocks` scales become `tiles` tiles for
+    /// each 128 rows, and the rest is ones. Each row of `scales` counts for `each` rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (tiles > 0, each > 0))]
@@ -64,8 +64,8 @@ mod scales {
     }
 }
 
-/// Fills the first `$wide` times 16 bytes of `$rows` rows of shared memory, which are 128 bytes apart. The order of a row's
-/// parts differs from row to row. A row past the end gets zeros. A row of `$from` has `$stride` times 16 bytes.
+/// Fills the first `$wide` times 16 bytes of `$rows` rows of shared memory, which are 128 bytes apart. The order of a
+/// row's parts differs from row to row. A row past the end gets zeros. A row of `$from` has `$stride` times 16 bytes.
 macro_rules! fill {
     ($P:ident + $base:expr, $rows:literal x $wide:literal by $threads:literal, $thread:ident,
      $from:ident[$start:expr; $stride:expr], $first:expr, $end:expr, $policy:ident) => {
@@ -97,11 +97,11 @@ macro_rules! fragment {
     }};
 }
 
-/// `rt_prefill_linear_mxfp8_64x128_k128_kernel` (ds41_prefill_opt.cuh:946): `m` rows of `x` times `n` columns `w`, both e4m3
-/// with a scale for each 32 values, and in `w` for each 32 columns too. A block has 64 x 128 of the result, and each warp
-/// 32 x 32. `groups` layers may lie side by side, of which each block along z does one. `k`, `w_column` and the strides
-/// and steps from group to group of `x` and `w` count 64 elements, `n` and those of `y` count 32, and `w_row` and `w_group`
-/// count one. The result is bf16, f32, or e4m3 with scales.
+/// `rt_prefill_linear_mxfp8_64x128_k128_kernel` (ds41_prefill_opt.cuh:946): `m` rows of `x` times `n` columns `w`, both
+/// e4m3 with a scale for each 32 values, and in `w` for each 32 columns too. A block has 64 x 128 of the result, and
+/// each warp 32 x 32. `groups` layers may lie side by side, of which each block along z does one. `k`, `w_column` and
+/// the strides and steps from group to group of `x` and `w` count 64 elements, `n` and those of `y` count 32, and
+/// `w_row` and `w_group` count one. The result is bf16, f32, or e4m3 with scales.
 macro_rules! dense {
     ($name:ident, $kind:ident, [$($out:ident: $of:ty),*]) => {
         #[cuda_module]
@@ -144,13 +144,14 @@ macro_rules! dense {
                         let at = (first_row * x_stride + x_from) / 16 + step * 8;
                         fill!(P + stage * 512, 64 x $wide by 256, thread, x[at; x_stride / 16], first_row, m, last);
                         let at = ((w_from + first_column) * w_stride + w_column) / 16 + step * 8;
-                        fill!(P + 1024 + stage * 1024, 128 x $wide by 256, thread, w[at; w_stride / 16], first_column, n,
-                            last);
+                        fill!(P + 1024 + stage * 1024, 128 x $wide by 256, thread, w[at; w_stride / 16], first_column,
+                            n, last);
                         unsafe { cp_async_commit_group() };
                         if thread < 64 {
                             let row = first_row + thread;
                             let at = (row * x_stride + x_from) / 64 + step * 2;
-                            unsafe { OF_X[stage * 64 + thread] = if row < m { dense!(@scales $wide, x_scales, at) } else { ONES } };
+                            let its = if row < m { dense!(@scales $wide, x_scales, at) } else { ONES };
+                            unsafe { OF_X[stage * 64 + thread] = its };
                         }
                         if thread >= 128 && thread < 132 {
                             let column = first_column + (thread - 128) * 32;
@@ -215,8 +216,8 @@ macro_rules! dense {
                     add!(0, 4, [0 1]);
                 }
                 thread::sync_threads();
-                dense!(@finish $kind, P, sums, top, left, g, t, thread, first_row, first_column, m, n, y_stride, y_from, first,
-                    last, keep, $($out),*);
+                dense!(@finish $kind, P, sums, top, left, g, t, thread, first_row, first_column, m, n, y_stride, y_from,
+                    first, last, keep, $($out),*);
             }
         }
     };
@@ -240,8 +241,9 @@ macro_rules! dense {
         });
         thread::sync_threads();
     };
-    (@finish bf16, $P:ident, $sums:ident, $top:ident, $left:ident, $g:ident, $t:ident, $thread:ident, $row:ident, $column:ident,
-     $m:ident, $n:ident, $stride:ident, $from:ident, $first:ident, $last:ident, $keep:ident, $y:ident) => {
+    (@finish bf16, $P:ident, $sums:ident, $top:ident, $left:ident, $g:ident, $t:ident, $thread:ident, $row:ident,
+     $column:ident, $m:ident, $n:ident, $stride:ident, $from:ident, $first:ident, $last:ident, $keep:ident,
+     $y:ident) => {
         let _ = ($last, $keep);
         dense!(@gather $P, $sums, $top, $left, $g, $t);
         let mut at = $thread;
@@ -254,8 +256,9 @@ macro_rules! dense {
             at += 256;
         }
     };
-    (@finish codes, $P:ident, $sums:ident, $top:ident, $left:ident, $g:ident, $t:ident, $thread:ident, $row:ident, $column:ident,
-     $m:ident, $n:ident, $stride:ident, $from:ident, $first:ident, $last:ident, $keep:ident, $y:ident, $scales:ident) => {
+    (@finish codes, $P:ident, $sums:ident, $top:ident, $left:ident, $g:ident, $t:ident, $thread:ident, $row:ident,
+     $column:ident, $m:ident, $n:ident, $stride:ident, $from:ident, $first:ident, $last:ident, $keep:ident,
+     $y:ident, $scales:ident) => {
         let _ = ($first, $last, $keep);
         dense!(@gather $P, $sums, $top, $left, $g, $t);
         // Eight lanes do 32 values.
@@ -275,8 +278,9 @@ macro_rules! dense {
             at += 32;
         }
     };
-    (@finish f32, $P:ident, $sums:ident, $top:ident, $left:ident, $g:ident, $t:ident, $thread:ident, $row:ident, $column:ident,
-     $m:ident, $n:ident, $stride:ident, $from:ident, $first:ident, $last:ident, $keep:ident, $y:ident) => {
+    (@finish f32, $P:ident, $sums:ident, $top:ident, $left:ident, $g:ident, $t:ident, $thread:ident, $row:ident,
+     $column:ident, $m:ident, $n:ident, $stride:ident, $from:ident, $first:ident, $last:ident, $keep:ident,
+     $y:ident) => {
         each!(I in [0 1] {
             each!(J in [0 1 2 3] {
                 // The parts of a row change places here too.
@@ -307,8 +311,8 @@ dense!(dense_bf16, bf16, [y: Quad]);
 dense!(dense_f32, f32, [y: Quad]);
 dense!(dense_codes, codes, [y: u32, y_scales: u8]);
 
-/// `rt_prefill_shared_w1w3_64x64_k128_kernel` (ds41_prefill_opt.cuh:1343): the first half of the expert that all rows have,
-/// rounded to e4m3: the gate `silu(x * w1)` times `x * w3`, with a scale for each 32 values. `n` counts 64
+/// `rt_prefill_shared_w1w3_64x64_k128_kernel` (ds41_prefill_opt.cuh:1343): the first half of the expert that all rows
+/// have, rounded to e4m3: the gate `silu(x * w1)` times `x * w3`, with a scale for each 32 values. `n` counts 64
 /// columns, and `k` 128 elements. A block has 64 x 64 of the result, and each warp 16 x 32.
 #[cuda_module]
 mod shared {
@@ -347,7 +351,8 @@ mod shared {
                 unsafe { cp_async_commit_group() };
                 if thread < 64 {
                     let row = first_row + thread;
-                    unsafe { OF_X[stage * 64 + thread] = if row < m { x_scales[row * (k / 128) + step] } else { ONES } };
+                    let its = if row < m { x_scales[row * (k / 128) + step] } else { ONES };
+                    unsafe { OF_X[stage * 64 + thread] = its };
                 }
                 if thread >= 128 && thread < 130 {
                     let (part, column) = (thread - 128, first_column / 32 + thread - 128);
@@ -425,17 +430,10 @@ mod shared {
     }
 }
 
-/// The gate's silu times the value. Both are rounded to bf16 first, and so is the product.
-#[inline(always)]
-pub fn gated(gate: f32, value: f32) -> f32 {
-    let gate = convert::bf16_to_f32(convert::f32_to_bf16_rne(gate)).min(LIMIT);
-    let value = convert::bf16_to_f32(convert::f32_to_bf16_rne(value)).min(LIMIT).max(-LIMIT);
-    convert::bf16_to_f32(convert::f32_to_bf16_rne(gate / (1.0 + (-gate).exp()) * value))
-}
-
-/// `rt_prefill_bf16_gemm_64x64_kernel` (ds41_prefill_opt.cuh:2497): rows of `x` times columns `w`, all bf16, for the router
-/// and the compressor. A block has 64 x 64 of the result and takes 64 of the inner elements at a time. `n` counts two
-/// columns, and `k` 64 elements. The result is the sum times `scale`, or its chance, the root of its softplus.
+/// `rt_prefill_bf16_gemm_64x64_kernel` (ds41_prefill_opt.cuh:2497): rows of `x` times columns `w`, all bf16, for the
+/// router and the compressor. A block has 64 x 64 of the result and takes 64 of the inner elements at a time. `n`
+/// counts two columns, and `k` 64 elements. The result is the sum times `scale`, or its chance, the root of its
+/// softplus.
 macro_rules! narrow {
     ($name:ident, $kind:ident, $out:tt) => {
         #[cuda_module]
@@ -451,7 +449,8 @@ macro_rules! narrow {
                 static mut P: SharedArray<u32, 8192, 16> = SharedArray::UNINIT;
                 let _ = launch;
                 let (m, n, k) = (m as usize, n as usize * 2, k as usize * 64);
-                let (first_row, first_column) = (thread::blockIdx_y() as usize * 64, thread::blockIdx_x() as usize * 64);
+                let (first_row, first_column) =
+                    (thread::blockIdx_y() as usize * 64, thread::blockIdx_x() as usize * 64);
                 if first_row >= m || first_column >= n {
                     return;
                 }

@@ -59,8 +59,8 @@ mod kernels {
         sum[0].fetch_add(all, Relaxed);
     }
 
-    /// `p15o_idx_strided_gather_meta_kernel` (include/ds41_prefill_discard_stride.cuh:589): the positions and slots of the
-    /// rows that a rank has, if the rows are dealt to `ranks` in turn. Either may be empty.
+    /// `p15o_idx_strided_gather_meta_kernel` (include/ds41_prefill_discard_stride.cuh:589): the positions and slots of
+    /// the rows that a rank has, if the rows are dealt to `ranks` in turn. Either may be empty.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
@@ -79,9 +79,9 @@ mod kernels {
         }
     }
 
-    /// `p15o_discard_l2_range_kernel` (include/ds41_prefill_discard_stride.cuh:133): says of whole lines that nothing reads
-    /// them before they are written, so that the L2 cache needn't write them to memory. Their contents are undefined
-    /// after it.
+    /// `p15o_discard_l2_range_kernel` (include/ds41_prefill_discard_stride.cuh:133): says of whole lines that nothing
+    /// reads them before they are written, so that the L2 cache needn't write them to memory. Their contents are
+    /// undefined after it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]

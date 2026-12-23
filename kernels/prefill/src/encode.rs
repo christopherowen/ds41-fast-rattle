@@ -4,8 +4,8 @@
 //! The lines are those of ds41-fast's include/ds41_prefill_cqsp64_enc.cuh.
 
 use crate::prim::{
-    fp4x2, fp8, fp8x2, inverse_pair, inverse_rms, largest, of_fp4, of_fp8, of_scale, scale_for_fp4, scale_for_fp8, sin_cos,
-    squares, warp_sum,
+    fp4x2, fp8, fp8x2, inverse_pair, inverse_rms, largest, of_fp4, of_fp8, of_scale, scale_for_fp4, scale_for_fp8,
+    sin_cos, squares, warp_sum,
 };
 use crate::{unknown, weight};
 use cuda_device::{
@@ -33,9 +33,9 @@ mod rows {
     use super::*;
 
     /// `rt_prefill_csa2_local_pool_2to1_kernel` (:1978), `rt_prefill_csa2_local_pool_2to1_off_kernel` (:2809) and
-    /// `rt_prefill_csa2_pool_straddle2_kernel` (:2938): the mean of two rows, weighted by the softmax of their scores. The
-    /// rows of `values` are `step` apart from `first` on, those of `scores` `score_step` from `first_score` on, and `width`
-    /// is 1 where a row has one score.
+    /// `rt_prefill_csa2_pool_straddle2_kernel` (:2938): the mean of two rows, weighted by the softmax of their scores.
+    /// The rows of `values` are `step` apart from `first` on, those of `scores` `score_step` from `first_score` on, and
+    /// `width` is 1 where a row has one score.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
@@ -100,9 +100,9 @@ mod rows {
         }
     }
 
-    /// `rt_swa_boundary_scatter_mxfp8_kernel` (:1221): puts the rows that the other ranks sent where the attention looks for
-    /// them, the 128 before this rank's own and the 128 last ones. `edges` has each rank's last 128. Either of the two
-    /// may be empty.
+    /// `rt_swa_boundary_scatter_mxfp8_kernel` (:1221): puts the rows that the other ranks sent where the attention
+    /// looks for them, the 128 before this rank's own and the 128 last ones. `edges` has each rank's last 128. Either
+    /// of the two may be empty.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
@@ -124,8 +124,8 @@ mod encode {
     use super::*;
 
     /// `rt_prefill_cqsp64_inv_rope_table_kernel` (:1296): the sine and cosine that turn back the last 32 pairs of every
-    /// row. The table lies in the attention's output, 64 heads of 512 bytes a row, at the start of the row's first head or
-    /// of every 16th.
+    /// row. The table lies in the attention's output, 64 heads of 512 bytes a row, at the start of the row's first head
+    /// or of every 16th.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
@@ -215,13 +215,14 @@ mod encode {
         }
     }
 
-    /// `rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel` (:1174): puts the last 128 rows of the window, or all if there
-    /// are fewer, into the layer's ring of each slot, as bf16.
+    /// `rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel` (:1174): puts the last 128 rows of the window, or all if
+    /// there are fewer, into the layer's ring of each slot, as bf16.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (packed.len() == 132 * rows))]
     pub fn commit_window(
-        packed: &[u32], slots: &[i32], positions: &[i32], mut ring: DisjointSlice<Quad>, rows: u32, layer: u32, layers: u32,
+        packed: &[u32], slots: &[i32], positions: &[i32], mut ring: DisjointSlice<Quad>, rows: u32, layer: u32,
+        layers: u32,
     ) {
         let _ = launch;
         let count = (rows as usize).min(WINDOW);
@@ -245,9 +246,9 @@ mod encode {
         ));
     }
 
-    /// `rt_prefill_csa2_pack_356b_local_kernel` (:2005): makes entries of pooled rows, eight a block. An entry has the row
-    /// in e2m1, and its key for the index: the row times a matrix, normed. The last 64 dimensions of both are rotated by
-    /// the entry's position. No launch has another ratio than two rows an entry.
+    /// `rt_prefill_csa2_pack_356b_local_kernel` (:2005): makes entries of pooled rows, eight a block. An entry has the
+    /// row in e2m1, and its key for the index: the row times a matrix, normed. The last 64 dimensions of both are
+    /// rotated by the entry's position. No launch has another ratio than two rows an entry.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -374,10 +375,10 @@ mod encode {
         }
     }
 
-    /// `rt_prefill_csa2_scatter_356b_to_pools_kernel` (:2159) and `rt_prefill_csa2_scatter_356b_any_m_kernel` (:2853): puts
-    /// the entries of all ranks where the slot's pages say, both as they are and as bf16. Rank `r` has `counts[r]` entries
-    /// from byte `r * rank_bytes` on, and the first of them is the slot's `firsts[r]`-th. Any of the pools may be empty. A
-    /// warp does one entry.
+    /// `rt_prefill_csa2_scatter_356b_to_pools_kernel` (:2159) and `rt_prefill_csa2_scatter_356b_any_m_kernel` (:2853):
+    /// puts the entries of all ranks where the slot's pages say, both as they are and as bf16. Rank `r` has `counts[r]`
+    /// entries from byte `r * rank_bytes` on, and the first of them is the slot's `firsts[r]`-th. Any of the pools may
+    /// be empty. A warp does one entry.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
@@ -448,7 +449,7 @@ mod encode {
 
 /// Two e4m3 codes times a scale, as bf16.
 #[inline(always)]
-fn widen(codes: u32, scale: f32) -> u32 {
+pub fn widen(codes: u32, scale: f32) -> u32 {
     let (a, b) = convert::cvt_f32x2_f16x2(convert::cvt_rn_f16x2_e4m3x2(codes as u16));
     convert::cvt_bf16x2_f32(a * scale, b * scale)
 }
@@ -461,7 +462,7 @@ fn narrow(codes: u32, scale: f32) -> u32 {
 
 /// Two values turned by an angle, rounded to bf16.
 #[inline(always)]
-fn turned(a: f32, b: f32, sine: f32, cosine: f32) -> (f32, f32) {
+pub fn turned(a: f32, b: f32, sine: f32, cosine: f32) -> (f32, f32) {
     (
         convert::bf16_to_f32(convert::f32_to_bf16_rne(a * cosine - b * sine)),
         convert::bf16_to_f32(convert::f32_to_bf16_rne(a.mul_add(sine, b * cosine))),
