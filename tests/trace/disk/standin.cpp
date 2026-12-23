@@ -1,20 +1,21 @@
 // A stand-in for io_uring, for programs that can't have the real one: `LD_PRELOAD=libdisk.so PROGRAM`.
 //
-// It takes the three system calls of io_uring and the mappings of its queues, reads from the real file, and answers in any order,
-// a few at a time. All else goes on to the C library, and what touches a file in DISK_ROOT is written down. It refuses what the
-// kernel refuses, and says WRONG if a program does what no program may do: ask for a read into memory that it frees before the
-// answer, or that isn't aligned, or read an answer that isn't there.
+// It takes the three system calls of io_uring and the mappings of its queues, reads from the real file, and answers in
+// any order, a few at a time. All else goes on to the C library, and what touches a file in DISK_ROOT is written down.
+// It refuses what the kernel refuses, and says WRONG if a program does what no program may do: ask for a read into
+// memory that it frees before the answer, or that isn't aligned, or read an answer that isn't there.
 //
 //   DISK_ROOT=PATH     only files below this one are written down
 //   DISK_SEED=N        the order of the answers, and how many come at a time
 //   DISK_TRACE=FILE    each call, with addresses as places in buffers that the program has named
 //   DISK_SLOW=1        answers come late unless there are 8 of them, as some disks do it
-//   DISK_FAIL=WHAT:N   the Nth time something goes wrong. A call: `setup`, `register`, `mmap`, `enter`, `open`. A read of the ring:
-//                      `eio`, `short`, `twice` (two answers), `stranger` (an answer to nothing), `stuck` (no answer until it is
-//                      cancelled), `dead` (no answer ever, and the bytes come late). A call of `enter`: `partial` (it takes only
-//                      some requests), `intr`, `again`, `busy` (it takes some, one of which is stuck, and no more until
-//                      the program wants something cancelled). And once the program says "begin": `pread`, `pwrite`, `fdatasync`, `half`
-//                      (such a call does only half of it), `eintr`
+//   DISK_FAIL=WHAT:N   the Nth time something goes wrong. A call: `setup`, `register`, `mmap`, `enter`, `open`. A read
+//   of
+//                      the ring: `eio`, `short`, `twice` (two answers), `stranger` (an answer to nothing), `stuck` (no
+//                      answer until it is cancelled), `dead` (no answer ever, and the bytes come late). A call of
+//                      `enter`: `partial` (it takes only some requests), `intr`, `again`, `busy` (it takes some, one of
+//                      which is stuck, and no more until the program wants something cancelled). And once the program
+//                      says "begin": `pread`, `pwrite`, `fdatasync`, `half` (such a call does only half of it), `eintr`
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -35,10 +36,15 @@
 
 namespace {
 
-struct Request { uint8_t opcode, flags; uint16_t priority; int32_t fd; uint64_t off, addr; uint32_t len, more; uint64_t name; uint16_t buffer, person; int32_t splice; uint64_t rest[2]; };
+struct Request {
+    uint8_t opcode, flags; uint16_t priority; int32_t fd; uint64_t off, addr; uint32_t len, more; uint64_t name;
+    uint16_t buffer, person; int32_t splice; uint64_t rest[2];
+};
 struct Answer { uint64_t name; int32_t got; uint32_t flags; };
 struct Places { uint32_t at[8]; uint64_t user; };
-struct Parameters { uint32_t entries, answers, flags, cpu, idle, features, other, reserved[3]; Places asked, answered; };
+struct Parameters {
+    uint32_t entries, answers, flags, cpu, idle, features, other, reserved[3]; Places asked, answered;
+};
 struct Until { uint64_t signals; uint32_t signals_len, least; const timespec* time; };
 static_assert(sizeof(Request) == 64 && sizeof(Answer) == 16 && sizeof(Parameters) == 120);
 
@@ -97,21 +103,28 @@ struct Inside {
         g_inside = true;
         if (g_ready) return;
         g_ready = true;
-        const auto text = [](const char* name) { const char* found = getenv(name); return std::string(found ? found : ""); };
+        const auto text = [](const char* name) {
+            const char* found = getenv(name); return std::string(found ? found : "");
+        };
         g_random = strtoull(text("DISK_SEED").c_str(), nullptr, 10) * 0x9E3779B97F4A7C15ull | 1;
         g_root = text("DISK_ROOT"); g_slow = text("DISK_SLOW") == "1";
-        if (const std::string fail = text("DISK_FAIL"); !fail.empty()) { g_fail = fail.substr(0, fail.find(':')); g_nth = strtoull(fail.c_str() + fail.find(':') + 1, nullptr, 10); }
+        if (const std::string fail = text("DISK_FAIL"); !fail.empty()) {
+            g_fail = fail.substr(0, fail.find(':')); g_nth = strtoull(fail.c_str() + fail.find(':') + 1, nullptr, 10);
+        }
         if (const std::string path = text("DISK_TRACE"); !path.empty()) g_trace = fopen(path.c_str(), "w");
     }
     ~Inside() { g_inside = before; }
 };
 
 std::string place(uint64_t address) {
-    for (const Name& name : g_names) if (address >= name.start && address - name.start < name.len) return name.name + "+" + std::to_string(address - name.start);
+    for (const Name& name : g_names) if (address >= name.start && address - name.start < name.len)
+        return name.name + "+" + std::to_string(address - name.start);
     return "?";
 }
 
-ssize_t real_pread(int fd, void* to, size_t len, off_t at) { static const auto call = next<ssize_t (*)(int, void*, size_t, off_t)>("pread"); return call(fd, to, len, at); }
+ssize_t real_pread(int fd, void* to, size_t len, off_t at) {
+    static const auto call = next<ssize_t (*)(int, void*, size_t, off_t)>("pread"); return call(fd, to, len, at);
+}
 
 void put_answer(Ring& ring, uint64_t name, int32_t got) {
     uint32_t* tail = ring.word(ring.found.answered.at[1]);
@@ -171,17 +184,22 @@ void take(Ring& ring, Request request) {
         ring.flying.push_back({request, Fate::kGood});
         return;
     }
-    trace("read name=%lx from=%lu len=%u to=%s buffer=%d", request.name, request.off, request.len, place(request.addr).c_str(), request.opcode == 4 ? int(request.buffer) : -1);
+    trace("read name=%lx from=%lu len=%u to=%s buffer=%d", request.name, request.off, request.len,
+        place(request.addr).c_str(), request.opcode == 4 ? int(request.buffer) : -1);
     if (request.opcode != 4 && request.opcode != 22) return wrong("operation %d", request.opcode);
     if (!g_files.count(request.fd)) return wrong("a read from no file");
-    if (request.off % 4096 || request.addr % 4096 || request.len % 4096 || request.len == 0 || request.len > 128 * 1024) wrong("a read of %u at %lu into %lx", request.len, request.off, request.addr);
+    if (request.off % 4096 || request.addr % 4096 || request.len % 4096 || request.len == 0 || request.len > 128 * 1024)
+        wrong("a read of %u at %lu into %lx", request.len, request.off, request.addr);
     if (request.opcode == 4) {
-        const bool fits = request.buffer < ring.buffers.size() && request.addr >= uint64_t(ring.buffers[request.buffer].iov_base) &&
-            request.addr + request.len <= uint64_t(ring.buffers[request.buffer].iov_base) + ring.buffers[request.buffer].iov_len;
+        const bool fits = request.buffer < ring.buffers.size()
+            && request.addr >= uint64_t(ring.buffers[request.buffer].iov_base) &&
+            request.addr + request.len <= uint64_t(ring.buffers[request.buffer].iov_base)
+                + ring.buffers[request.buffer].iov_len;
         if (!fits) wrong("a read outside of buffer %d", request.buffer);
     }
     Fate fate = Fate::kGood;
-    const std::pair<const char*, Fate> fates[] = {{"eio", Fate::kIoError}, {"short", Fate::kShort}, {"twice", Fate::kTwice}, {"stranger", Fate::kStranger}, {"stuck", Fate::kStuck}, {"dead", Fate::kDead}};
+    const std::pair<const char*, Fate> fates[] = {{"eio", Fate::kIoError}, {"short", Fate::kShort}, {"twice",
+        Fate::kTwice}, {"stranger", Fate::kStranger}, {"stuck", Fate::kStuck}, {"dead", Fate::kDead}};
     for (const auto& [name, it] : fates) if (fails(name)) fate = it;
     // The kernel keeps the file for as long as a read needs it.
     if (fate == Fate::kStuck || fate == Fate::kDead) request.fd = dup(request.fd);
@@ -196,11 +214,15 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     Ring& ring = found->second;
     const Until* until = static_cast<const Until*>(extra);
     const bool timed = (flags & 8) != 0;
-    if (timed && (extra_len != sizeof(Until) || !until || !until->time || until->least != 0)) { errno = EINVAL; return -1; }
+    if (timed && (extra_len != sizeof(Until) || !until || !until->time || until->least != 0)) {
+        errno = EINVAL; return -1;
+    }
     // How long is chance, but it is never more than 15 seconds and never less than one millisecond.
-    if (timed && (until->time->tv_sec > 15 || (until->time->tv_sec == 0 && until->time->tv_nsec < 1000000))) wrong("a strange time");
+    if (timed && (until->time->tv_sec > 15 || (until->time->tv_sec == 0 && until->time->tv_nsec < 1000000)))
+        wrong("a strange time");
     if (submit > 0 && g_busy) {
-        const uint32_t last = (__atomic_load_n(ring.word(ring.found.asked.at[1]), __ATOMIC_ACQUIRE) - 1) & (ring.entries - 1);
+        const uint32_t last = (__atomic_load_n(ring.word(ring.found.asked.at[1]), __ATOMIC_ACQUIRE) - 1)
+            & (ring.entries - 1);
         g_busy = ring.requests[ring.word(ring.found.asked.at[6])[last]].opcode != 14;
         if (g_busy) { usleep(1000); errno = EBUSY; return -1; }
     }
@@ -213,7 +235,8 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     if (submit > tail - *head) wrong("%u requests asked for, but there are %u", submit, tail - *head);
     uint32_t count = std::min(submit, tail - *head);
     const bool breaks = fails("enter"), gets_busy = count > 1 && fails("busy");
-    if (count > 1 && (breaks || gets_busy || fails("partial") || (g_fail != "calm" && below(12) == 0))) count = 1 + uint32_t(below(count - 1));
+    if (count > 1 && (breaks || gets_busy || fails("partial") || (g_fail != "calm" && below(12) == 0)))
+        count = 1 + uint32_t(below(count - 1));
     else if (breaks) count = 0;
     std::vector<Request> taken;
     for (uint32_t i = 0; i < count; ++i) {
@@ -223,12 +246,19 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     }
     __atomic_store_n(head, *head + count, __ATOMIC_RELEASE);
     for (const Request& request : taken) take(ring, request);
-    if (gets_busy) { ring.flying.back().fate = Fate::kStuck; ring.flying.back().request.fd = dup(ring.flying.back().request.fd); g_busy = true; }
+    if (gets_busy) {
+        ring.flying.back().fate = Fate::kStuck; ring.flying.back().request.fd = dup(ring.flying.back().request.fd);
+        g_busy = true;
+    }
     if (g_slow && ring.flying.size() % 8 != 0) usleep(1000);
     if (breaks) { errno = EIO; return -1; }
     // Some answers come on their own, and the kernel waits until there are enough.
-    for (uint64_t more = below(1 + ring.flying.size()); more > 0 && (wait == 0 || below(2)); --more) if (!end_any(ring)) break;
-    const auto ready = [&] { return *ring.word(ring.found.answered.at[1]) - __atomic_load_n(ring.word(ring.found.answered.at[0]), __ATOMIC_ACQUIRE); };
+    for (uint64_t more = below(1 + ring.flying.size()); more > 0 && (wait == 0 || below(2)); --more) if (!end_any(ring))
+        break;
+    const auto ready = [&] {
+        return *ring.word(ring.found.answered.at[1])
+            - __atomic_load_n(ring.word(ring.found.answered.at[0]), __ATOMIC_ACQUIRE);
+    };
     while ((flags & 1) && ready() < wait && end_any(ring)) {}
     if ((flags & 1) && ready() < wait && count == 0) {
         if (!timed) wrong("this would wait for ever");
@@ -252,13 +282,16 @@ long setup(uint32_t entries, Parameters* found) {
     ring.found.answered = {{4 * gap, 5 * gap, 6 * gap, 6 * gap + 4, 6 * gap + 8, lists, 6 * gap + 12, 0}, 0};
     ring.queues_len = (lists + ring.answers * 16 + ring.entries * 4 + 4095) / 4096 * 4096;
     ring.requests_len = (ring.entries * 64 + 4095) / 4096 * 4096;
-    const auto pages = [](size_t len) { return mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); };
+    const auto pages = [](size_t len) {
+        return mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    };
     ring.queues = static_cast<uint8_t*>(pages(ring.queues_len));
     ring.requests = static_cast<Request*>(pages(ring.requests_len));
     memset(static_cast<void*>(ring.requests), 0xEE, ring.requests_len);
     // The queues may have been counted on for a while.
     const uint32_t start = below(2) ? 0xFFFFFF00u : 0;
-    for (const Places* places : {&ring.found.asked, &ring.found.answered}) *ring.word(places->at[0]) = *ring.word(places->at[1]) = start;
+    for (const Places* places : {&ring.found.asked, &ring.found.answered}) *ring.word(places->at[0])
+        = *ring.word(places->at[1]) = start;
     *ring.word(ring.found.asked.at[2]) = ring.entries - 1; *ring.word(ring.found.asked.at[3]) = ring.entries;
     *ring.word(ring.found.answered.at[2]) = ring.answers - 1; *ring.word(ring.found.answered.at[3]) = ring.answers;
     *found = ring.found;
@@ -284,7 +317,8 @@ long registers(int fd, uint32_t what, const void* list, uint32_t count) {
 
 int opened(const char* path, int flags, int fd) {
     if (g_root.empty() || strncmp(path, g_root.c_str(), g_root.size()) != 0) return fd;
-    trace("open %s%s%s%s%s%s", path + g_root.size(), flags & O_DIRECT ? " direct" : "", (flags & O_ACCMODE) == O_RDWR ? " write" : "", flags & O_CREAT ? " create" : "",
+    trace("open %s%s%s%s%s%s", path + g_root.size(), flags & O_DIRECT ? " direct" : "",
+        (flags & O_ACCMODE) == O_RDWR ? " write" : "", flags & O_CREAT ? " create" : "",
           flags & O_NOFOLLOW ? " nofollow" : "", fd < 0 ? " refused" : "");
     if (fd >= 0) g_files[fd] = path + g_root.size();
     return fd;
@@ -293,13 +327,17 @@ int open_any(const char* name, const char* path, int flags, mode_t mode) {
     const auto real = next<int (*)(const char*, int, ...)>(name);
     if (g_inside) return real(path, flags, mode);
     const Inside inside;
-    if (!g_root.empty() && strncmp(path, g_root.c_str(), g_root.size()) == 0 && fails("open")) { errno = EINVAL; return opened(path, flags, -1); }
+    if (!g_root.empty() && strncmp(path, g_root.c_str(), g_root.size()) == 0 && fails("open")) {
+        errno = EINVAL; return opened(path, flags, -1);
+    }
     return opened(path, flags, real(path, flags, mode));
 }
 
 void check_free(const void* start, size_t len) {
     const auto check = [&](const std::vector<Flying>& all) {
-        for (const Flying& one : all) if (one.request.opcode != 14 && one.request.addr < uint64_t(start) + len && uint64_t(start) < one.request.addr + one.request.len) return wrong("memory is given back that a read still writes to");
+        for (const Flying& one : all) if (one.request.opcode != 14 && one.request.addr < uint64_t(start) + len
+            && uint64_t(start) < one.request.addr
+            + one.request.len) return wrong("memory is given back that a read still writes to");
     };
     check(g_late);
     for (const auto& [fd, ring] : g_rings) check(ring.flying);
@@ -322,9 +360,18 @@ long syscall(long number, ...) {
     va_list list; va_start(list, number);
     long a[6]; for (long& it : a) it = va_arg(list, long);
     va_end(list);
-    if (number == SYS_io_uring_setup) { const Inside inside; return setup(uint32_t(a[0]), reinterpret_cast<Parameters*>(a[1])); }
-    if (number == SYS_io_uring_enter) { const Inside inside; return enter(int(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), reinterpret_cast<const void*>(a[4]), size_t(a[5])); }
-    if (number == SYS_io_uring_register) { const Inside inside; return registers(int(a[0]), uint32_t(a[1]), reinterpret_cast<const void*>(a[2]), uint32_t(a[3])); }
+    if (number == SYS_io_uring_setup) {
+        const Inside inside; return setup(uint32_t(a[0]), reinterpret_cast<Parameters*>(a[1]));
+    }
+    if (number == SYS_io_uring_enter) {
+        const Inside inside;
+        return enter(int(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), reinterpret_cast<const void*>(a[4]),
+            size_t(a[5]));
+    }
+    if (number == SYS_io_uring_register) {
+        const Inside inside;
+        return registers(int(a[0]), uint32_t(a[1]), reinterpret_cast<const void*>(a[2]), uint32_t(a[3]));
+    }
     static const auto real = next<long (*)(long, ...)>("syscall");
     return real(number, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
@@ -343,11 +390,21 @@ static void* map(const char* name, void* at, size_t len, int access, int flags, 
     }
     return next<void* (*)(void*, size_t, int, int, int, off_t)>(name)(at, len, access, flags, fd, offset);
 }
-void* mmap(void* at, size_t len, int access, int flags, int fd, off_t offset) { return map("mmap", at, len, access, flags, fd, offset); }
-void* mmap64(void* at, size_t len, int access, int flags, int fd, off_t offset) { return map("mmap64", at, len, access, flags, fd, offset); }
+void* mmap(void* at, size_t len, int access, int flags, int fd, off_t offset) {
+    return map("mmap", at, len, access, flags, fd, offset);
+}
+void* mmap64(void* at, size_t len, int access, int flags, int fd, off_t offset) {
+    return map("mmap64", at, len, access, flags, fd, offset);
+}
 
-int open(const char* path, int flags, ...) { va_list list; va_start(list, flags); const mode_t mode = flags & O_CREAT ? va_arg(list, mode_t) : 0; va_end(list); return open_any("open", path, flags, mode); }
-int open64(const char* path, int flags, ...) { va_list list; va_start(list, flags); const mode_t mode = flags & O_CREAT ? va_arg(list, mode_t) : 0; va_end(list); return open_any("open64", path, flags, mode); }
+int open(const char* path, int flags, ...) {
+    va_list list; va_start(list, flags); const mode_t mode = flags & O_CREAT ? va_arg(list, mode_t) : 0; va_end(list);
+    return open_any("open", path, flags, mode);
+}
+int open64(const char* path, int flags, ...) {
+    va_list list; va_start(list, flags); const mode_t mode = flags & O_CREAT ? va_arg(list, mode_t) : 0; va_end(list);
+    return open_any("open64", path, flags, mode);
+}
 
 int close(int fd) {
     static const auto real = next<int (*)(int)>("close");
@@ -403,8 +460,8 @@ int fdatasync(int fd) {
     return real(fd);
 }
 
-// `write(-77, TEXT)` puts a line into the trace. "name NAME ADDRESS LEN" names a buffer, and after "over" the reads that nobody could
-// cancel write their bytes.
+// `write(-77, TEXT)` puts a line into the trace. "name NAME ADDRESS LEN" names a buffer, and after "over" the reads
+// that nobody could cancel write their bytes.
 ssize_t write(int fd, const void* from, size_t len) {
     static const auto real = next<ssize_t (*)(int, const void*, size_t)>("write");
     if (fd != -77) return real(fd, from, len);

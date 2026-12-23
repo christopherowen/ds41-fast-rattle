@@ -6,5 +6,6 @@ flags="-std=c++17 -O2 -g -Wall -Wextra -I$here"
 mkdir -p "$out"
 g++ $flags -shared -fPIC -Wl,-soname,libibverbs.so.1 "$here/standin.cpp" -o "$out/libibverbs.so.1" -lpthread
 python3 "$here/cut_mesh.py" "$orig" > "$out/mesh.inc"
-g++ $flags -I"$out" -I"$orig/include" "$here/original.cpp" "$orig/src/gpu_direct_ring.cpp" "$orig/src/rdma_direct4.cpp" -L"$out" \
+g++ $flags -I"$out" -I"$orig/include" "$here/original.cpp" "$orig/src/gpu_direct_ring.cpp" \
+    "$orig/src/rdma_direct4.cpp" -L"$out" \
     -l:libibverbs.so.1 -Wl,-rpath,"$out" -ldl -lpthread -o "$out/original"

@@ -102,7 +102,8 @@ partner me area = bit_xor me (area + 1)
 
 -- To whom rank `me` sends in this step, and into which area.
 abbrev pub turn : (in_phases : Bool) → (me step : ℕ) → ℕ × ℕ
-turn in_phases me step = cond in_phases (partner me step, step) ((me + step + 1) % 4, bit_xor ((me + step + 1) % 4) me - 1)
+turn in_phases me step = cond in_phases (partner me step, step)
+  ((me + step + 1) % 4, bit_xor ((me + step + 1) % 4) me - 1)
 
 -- The area in which `me` has what comes from `rank`. Its own is elsewhere.
 abbrev pub source : (me rank : ℕ) → Option ℕ
@@ -145,7 +146,8 @@ pub record Post : Type 0 where
 abbrev pub posts_of : (to area : ℕ) → Piece × Option Piece → List Post
 posts_of to area (one, None) = record { to = to; area = area; rail = 0; piece = one; } ∷ []
 posts_of to area (one, Some other) =
-    record { to = to; area = area; rail = 0; piece = one; } ∷ record { to = to; area = area; rail = 1; piece = other; } ∷ []
+    record { to = to; area = area; rail = 0; piece = one; } ∷ record { to = to; area = area; rail = 1; piece = other; }
+      ∷ []
 
 -- What a rank sends in one step, if `piece` says what goes to a rank and into an area.
 abbrev pub in_step : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → (turn : ℕ × ℕ) → List Post
@@ -153,7 +155,8 @@ in_step piece both (to, area) = posts_of to area (halves (both (piece to area).l
 
 abbrev pub from_one : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → (me : ℕ) → List Post
 from_one piece both in_phases me =
-    in_step piece both (turn in_phases me 0) ++ (in_step piece both (turn in_phases me 1) ++ in_step piece both (turn in_phases me 2))
+    in_step piece both (turn in_phases me 0) ++ (in_step piece both (turn in_phases me 1)
+      ++ in_step piece both (turn in_phases me 2))
 
 -- All that four ranks send, if `piece` has the sender first.
 abbrev pub from_all : (piece : ℕ → ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → List Post
@@ -174,8 +177,8 @@ abbrev pub signals : (there area : ℕ) → List Post → List ℕ
 signals _ _ [] = []
 signals there area (post ∷ rest) = cond (is_for there area post) (post.rail ∷ []) [] ++ signals there area rest
 
--- If all ranks send, then each area gets the piece of its own partner: each byte once, in its place, and nothing else. The
--- flags that are set are those of the rails for a piece of this size, so the receiver knows which to wait for.
+-- If all ranks send, then each area gets the piece of its own partner: each byte once, in its place, and nothing else.
+-- The flags that are set are those of the rails for a piece of this size, so the receiver knows which to wait for.
 abbrev pub Lands : (piece : ℕ → ℕ → ℕ → Piece) → Type 0
 Lands piece = (both : ℕ → Bool) (in_phases : Bool) (there area : ℕ) → there < 4 → area < 3 →
     let whole = piece (partner there area) there area in
@@ -233,8 +236,8 @@ pub data Event : Type 0 where
   -- What a rank sends to another one lands.
   lands : (from to op : ℕ) → Event
 
--- What surely comes before what, if these operations go in phases. A GPU always asks for an operation after it has read the
--- last but one. If the last one doesn't go in phases, then it has read that one too.
+-- What surely comes before what, if these operations go in phases. A GPU always asks for an operation after it has read
+-- the last but one. If the last one doesn't go in phases, then it has read that one too.
 pub data Before_in (phased : ℕ → Bool) : Event → Event → Type 0 where
   then : {one next last : Event} → Before_in phased one next → Before_in phased next last → Before_in phased one last
   asked : (rank op : ℕ) → Before_in phased (has_read rank op) (asks rank (2 + op))

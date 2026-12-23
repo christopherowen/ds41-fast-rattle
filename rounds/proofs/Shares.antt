@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Shares ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.rounds.crate.proofs.Ranks use four
-from Rattle.rounds.specs use Piece_fits, bytes_of, chunk, chunks, fine, first_of, is_sum, line, payload, quarter, second_of, share, shares, shares_in, waves_in
+from Rattle.rounds.specs use Piece_fits, bytes_of, chunk, chunks, fine, first_of, is_sum, line, payload, quarter,
+  second_of, share, shares, shares_in, waves_in
 from Rattle.rounds.types use Job, Work
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use ltb
@@ -21,7 +22,8 @@ line-on from (suc some) more =
       ∙ ap (line from) longer
 
 -- Two lines of which the second starts where the first ends.
-joined : (from some next more all : ℕ) → next ≡ from + some → all ≡ some + more → line from some ++ line next more ≡ line from all
+joined : (from some next more all : ℕ) → next ≡ from + some → all ≡ some + more → line from some ++ line next more
+  ≡ line from all
 joined from some next more all is whole =
     ap (λ a. line from some ++ line a more) is ∙ line-on from some more ∙ sym (ap (line from) whole)
 
@@ -42,7 +44,8 @@ all-waves _ len zero =
 all-waves total len (suc wave) =
     ap (λ before. before ++ shares_in (Work.Sums total len) wave) (all-waves total len wave)
       ∙ ap (λ here. line 0 (4 * wave * len) ++ here)
-          (four-lines ((4 * wave + 0) * len) ((4 * wave + 1) * len) ((4 * wave + 2) * len) ((4 * wave + 3) * len) len len len len (4 * len)
+          (four-lines ((4 * wave + 0) * len) ((4 * wave + 1) * len) ((4 * wave + 2) * len) ((4 * wave + 3) * len) len
+            len len len (4 * len)
             grind grind grind grind)
       ∙ joined 0 (4 * wave * len) ((4 * wave + 0) * len) (4 * len) (4 * suc wave * len) grind grind
 
@@ -53,7 +56,8 @@ all-shares (Work.Ranks _) never = absurd (grind only never)
 all-shares (Work.Sum count) _ =
     let one = quarter count in
     let few : 4 * one ≤ count = omega only in
-    four-lines (4 * (0 * one)) (4 * (1 * one)) (4 * (2 * one)) (4 * (3 * one)) (4 * one) (4 * one) (4 * one) (4 * (count - 3 * one)) (4 * count)
+    four-lines (4 * (0 * one)) (4 * (1 * one)) (4 * (2 * one)) (4 * (3 * one)) (4 * one) (4 * one) (4 * one)
+      (4 * (count - 3 * one)) (4 * count)
       (omega only) (omega only) (omega only) (omega only few)
       ∙ from-none (4 * (0 * one)) (4 * count) (omega only)
 all-shares (Work.Sums waves len) _ = all-waves waves len waves
@@ -118,10 +122,12 @@ second-fits (Work.Sums waves len) good _ wave me before few =
 -- ## Chunks
 
 one-more : (all most nth : ℕ) (less : Bool) → ltb (nth * most) all ≡ less
-    → line 0 (min (nth * most) all) ++ bytes_of (cond less (Some (nth * most, min most (all - nth * most))) None) ≡ line 0 (min (suc nth * most) all)
+    → line 0 (min (nth * most) all) ++ bytes_of (cond less (Some (nth * most, min most (all - nth * most))) None)
+      ≡ line 0 (min (suc nth * most) all)
 one-more all most nth true is =
     let less : nth * most < all = grind only is in
-    joined 0 (min (nth * most) all) (nth * most) (min most (all - nth * most)) (min (suc nth * most) all) (omega only less) (grind only less)
+    joined 0 (min (nth * most) all) (nth * most) (min most (all - nth * most)) (min (suc nth * most) all)
+      (omega only less) (grind only less)
 one-more all most nth false is =
     let past : all ≤ nth * most = grind only is in
     append-nil (line 0 (min (nth * most) all)) ∙ ap (line 0) (grind only past)
@@ -131,7 +137,8 @@ chunks-are all most zero =
     let none : 0 ≡ min (0 * most) all = omega only in
     ap (line 0) none
 chunks-are all most (suc nth) =
-    ap (λ before. before ++ bytes_of (chunk all most nth)) (chunks-are all most nth) ∙ one-more all most nth (ltb (nth * most) all) refl
+    ap (λ before. before ++ bytes_of (chunk all most nth)) (chunks-are all most nth)
+      ∙ one-more all most nth (ltb (nth * most) all) refl
 
 pub all-chunks : (all most : ℕ) → 0 < most → chunks all most (all / most + 1) ≡ line 0 all
 all-chunks all most some =

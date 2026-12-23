@@ -109,7 +109,11 @@ pub fn check(op: u32, items: u64, width: u32, extra: u32) -> Option<Job>
         (Work::Whole { waves: 4, len: items }, false)
     } else if op == 11 && as_floats && items == 5120 * extra as u64 {
         (Work::Sums { waves: 4, len: items / 4 }, false)
-    } else if op == 12 && as_floats && (extra / 65536 == 0 || extra / 65536 == 2560) && items == 5120 * (extra % 65536) as u64 {
+    } else if op == 12
+        && as_floats
+        && (extra / 65536 == 0 || extra / 65536 == 2560)
+        && items == 5120 * (extra % 65536) as u64
+    {
         (Work::Sums { waves: 2, len: items / 2 }, false)
     } else {
         return None;
@@ -197,7 +201,9 @@ impl Job {
     {
         match self.work {
             Work::Sum { count } => Piece { from: 0, at: 0, len: 2 * share(count, me) },
-            Work::Sums { len, .. } => Piece { from: wave as u64 * (len / 2), at: wave as u64 * (len / 2), len: len / 2 },
+            Work::Sums { len, .. } => {
+                Piece { from: wave as u64 * (len / 2), at: wave as u64 * (len / 2), len: len / 2 }
+            }
             _ => Piece { from: 0, at: 0, len: 0 },
         }
     }
@@ -301,7 +307,8 @@ pub fn chunk(all: u64, most: u64, nth: u64) -> Option<(u64, u64)>
 pub fn may_overlap(len: u64) -> bool
     ensures { result ≡ ltb 524288 len }
     ensures safe {
-        (phased : ℕ → Bool) → (from to op : ℕ) → specs.Before_in phased (specs.has_read to op) (specs.lands from to (3 + op))
+        (phased : ℕ → Bool) → (from to op : ℕ)
+            → specs.Before_in phased (specs.has_read to op) (specs.lands from to (3 + op))
     }
 {
     len > ONE_PHASE

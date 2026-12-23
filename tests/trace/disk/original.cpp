@@ -1,14 +1,16 @@
 // ds41-fast's readers and its file for parked conversations, doing what a script says: `original FOLDER SEED SCRIPT`.
 //
-// `src/bin/disk_run.rs` of `mover-disk` does the same with the port. FOLDER has the file `table`, which `original FOLDER` alone makes.
-// Every byte of it can be computed, and so can every block. After each line both say whether it went well, and stop if what they
-// got is wrong.
+// `src/bin/disk_run.rs` of `mover-disk` does the same with the port. FOLDER has the file `table`, which `original
+// FOLDER` alone makes. Every byte of it can be computed, and so can every block. After each line both say whether it
+// went well, and stop if what they got is wrong.
 //
 //   read N WHERE       N reads at once, into the buffer that the kernel knows (0) or into another one (1)
 //   pipe N WHERE       the same, but something else goes on once the kernel has them
-//   odd WHAT           a read that has to be refused: 0 an odd length, 1 an odd place in the file, 2 a place outside of the buffer
+//   odd WHAT           a read that has to be refused: 0 an odd length, 1 an odd place in the file, 2 a place outside of
+//   the buffer
 //   put BLOCK PIECE    writes a block, PIECE bytes at a time
-//   get BLOCK N        reads N blocks in a row and checks their sums. They have what `put` wrote, or nothing for `erase`
+//   get BLOCK N        reads N blocks in a row and checks their sums. They have what `put` wrote, or nothing for
+//   `erase`
 //   erase BLOCK        writes zeros over a block
 //   sync
 #include "ds41_engram_uring.hpp"
@@ -35,7 +37,9 @@ uint64_t mix(uint64_t line, uint64_t at) {
     return z ^ (z >> 31);
 }
 // The table is the same for all seeds.
-uint64_t word_of_table(uint64_t at) { const uint64_t z = (at + 1) * 0x9E3779B97F4A7C15ull; return (z ^ (z >> 29)) * 0xBF58476D1CE4E5B9ull; }
+uint64_t word_of_table(uint64_t at) {
+    const uint64_t z = (at + 1) * 0x9E3779B97F4A7C15ull; return (z ^ (z >> 29)) * 0xBF58476D1CE4E5B9ull;
+}
 uint64_t word_of_block(uint64_t block, uint64_t at) { return word_of_table((block + 1) << 40 | at); }
 
 [[noreturn]] void stop(const char* what, int code) { printf("stops: %s\n", what); fflush(stdout); _exit(code); }
@@ -48,7 +52,8 @@ Reads some_reads(uint64_t line, uint64_t count, uint8_t* buffer, size_t room) {
     Reads reads;
     uint64_t to = 0;
     for (uint64_t i = 0; i < count; ++i) {
-        const uint64_t kind = mix(line, 3 * i), pages = kind % 8 == 0 ? 1 + (kind >> 8) % 64 : kind % 8 == 1 ? 0 : 1 + (kind >> 8) % 3;
+        const uint64_t kind = mix(line, 3 * i),
+            pages = kind % 8 == 0 ? 1 + (kind >> 8) % 64 : kind % 8 == 1 ? 0 : 1 + (kind >> 8) % 3;
         to += 4096 * (mix(line, 3 * i + 1) % 2);
         if (to + 4096 * pages > room) break;
         const uint64_t from = 4096 * (mix(line, 3 * i + 2) % (kPages - 64));
@@ -60,7 +65,8 @@ Reads some_reads(uint64_t line, uint64_t count, uint8_t* buffer, size_t room) {
 void check_reads(const Reads& reads) {
     for (const engram::ReadRequest& read : reads.all)
         for (uint64_t i = 0; i < read.byte_len / 8; ++i)
-            if (static_cast<const uint64_t*>(read.dst_buf)[i] != word_of_table(read.file_offset / 8 + i)) stop("wrong bytes", 5);
+            if (static_cast<const uint64_t*>(read.dst_buf)[i] != word_of_table(read.file_offset / 8 + i))
+                stop("wrong bytes", 5);
 }
 
 }  // namespace
@@ -81,7 +87,8 @@ int main(int argc, char** argv) {
     auto reader = std::make_unique<engram::RawUringEngramReader>();
     engram::ReaderOptions options;
     options.ring_depth = 512; options.slab_bytes = kRoom; options.cqe_wait_timeout_ms = 15000;
-    // The port always refuses what isn't aligned. The original does so by itself only if the file is read around the cache.
+    // The port always refuses what isn't aligned. The original does so by itself only if the file is read around the
+    // cache.
     options.enforce_o_direct_alignment = true;
     if (!reader->open(folder + "/table", options)) stop("no table", 3);
     engram::SlabLease lease = reader->acquire_slab_lease();
@@ -90,7 +97,8 @@ int main(int argc, char** argv) {
     if (posix_memalign(&memory, 4096, kOther) != 0) return 2;
     uint8_t* other = static_cast<uint8_t*>(memory);
     memset(other, 0, kOther);
-    printf("reader: quick %d, direct %d, fills %d\n", reader->using_io_uring(), reader->is_o_direct(), reader->pad_mod8_active());
+    printf("reader: quick %d, direct %d, fills %d\n", reader->using_io_uring(), reader->is_o_direct(),
+        reader->pad_mod8_active());
     char text[100];
     snprintf(text, sizeof text, "name room %lu %zu", uint64_t(room), kRoom); say(text);
     snprintf(text, sizeof text, "name other %lu %zu", uint64_t(other), kOther); say(text);
@@ -122,7 +130,8 @@ int main(int argc, char** argv) {
             const Reads reads = some_reads(line, a, b ? other : room, b ? kOther : kRoom);
             bool told = false;
             const auto tell = [](void* flag) { *static_cast<bool*>(flag) = true; };
-            well = reader->read_batch(reads.all.data(), uint32_t(reads.all.size()), engram::ReadMode::Auto, what == "pipe" ? +tell : nullptr, &told);
+            well = reader->read_batch(reads.all.data(), uint32_t(reads.all.size()), engram::ReadMode::Auto,
+                what == "pipe" ? +tell : nullptr, &told);
             if (well) check_reads(reads);
         } else if (what == "odd") {
             const engram::ReadRequest reads[] = {{0, room, 100}, {512, room, 4096}, {0, room + kRoom - 4096, 8192}};
@@ -130,9 +139,12 @@ int main(int argc, char** argv) {
         } else if (what == "put") {
             std::vector<uint64_t> bytes(nvme_kv::kBlockBytes / 8 + 512);
             uint8_t* start = reinterpret_cast<uint8_t*>((uintptr_t(bytes.data()) + 4095) / 4096 * 4096);
-            for (uint64_t i = 0; i < nvme_kv::kBlockBytes / 8; ++i) reinterpret_cast<uint64_t*>(start)[i] = word_of_block(a, i);
+            for (uint64_t i = 0; i < nvme_kv::kBlockBytes / 8; ++i)
+                reinterpret_cast<uint64_t*>(start)[i] = word_of_block(a, i);
             sums[uint32_t(a)] = nvme_kv::block_crc(start);
-            for (size_t done = 0; done < nvme_kv::kBlockBytes && well; done += b) well = store->write_piece(uint32_t(a), done, start + done, std::min<size_t>(b, nvme_kv::kBlockBytes - done));
+            for (size_t done = 0; done < nvme_kv::kBlockBytes && well; done += b)
+                well = store->write_piece(uint32_t(a), done, start + done,
+                std::min<size_t>(b, nvme_kv::kBlockBytes - done));
         } else if (what == "erase") {
             std::vector<uint8_t> nothing(nvme_kv::kBlockBytes + 4096);
             const uint8_t* start = reinterpret_cast<const uint8_t*>((uintptr_t(nothing.data()) + 4095) / 4096 * 4096);
@@ -140,14 +152,17 @@ int main(int argc, char** argv) {
             well = store->write_piece(uint32_t(a), 0, start, nvme_kv::kBlockBytes);
         } else if (what == "get") {
             nvme_kv::Record record;
-            for (uint32_t i = 0; i < b; ++i) { record.blocks.push_back(uint32_t(a) + i); record.crc.push_back(sums[uint32_t(a) + i]); }
+            for (uint32_t i = 0; i < b; ++i) {
+                record.blocks.push_back(uint32_t(a) + i); record.crc.push_back(sums[uint32_t(a) + i]);
+            }
             record.m.n_blocks = uint32_t(b); record.m.payload_bytes = b * nvme_kv::kBlockBytes;
             well = block_reader->read(record, nvme_kv::Clock::now() + std::chrono::seconds(20),
                 [&](int, uint64_t off, size_t n, const uint8_t* p) {
                     for (size_t i = 0; i < n / 8; ++i) {
                         const uint32_t block = uint32_t(a + (off + 8 * i) / nvme_kv::kBlockBytes);
                         const uint64_t got = reinterpret_cast<const uint64_t*>(p)[i];
-                        if (got != word_of_block(block, (off / 8 + i) % (nvme_kv::kBlockBytes / 8)) && got != 0) stop("a wrong block", 5);
+                        if (got != word_of_block(block, (off / 8 + i) % (nvme_kv::kBlockBytes / 8)) && got != 0)
+                            stop("a wrong block", 5);
                     }
                     return true;
                 }, [](int) { return true; }, &why);

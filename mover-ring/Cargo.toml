@@ -3,7 +3,7 @@ name = "ds41-mover-ring"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "The ring between the ranks: the network card's queue pairs, the thread that serves the GPU, and the collectives."
+description = "The ring between the ranks: queue pairs, the thread that serves the GPU, the collectives."
 
 # The kernels' crates have workspaces of their own, and so has the mover, which uses this one.
 [workspace]

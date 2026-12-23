@@ -16,14 +16,18 @@ enum ibv_qp_state { IBV_QPS_RESET, IBV_QPS_INIT, IBV_QPS_RTR, IBV_QPS_RTS, IBV_Q
 enum ibv_mig_state { IBV_MIG_MIGRATED, IBV_MIG_REARM, IBV_MIG_ARMED };
 enum ibv_qp_attr_mask {
     IBV_QP_STATE = 1 << 0, IBV_QP_CUR_STATE = 1 << 1, IBV_QP_EN_SQD_ASYNC_NOTIFY = 1 << 2, IBV_QP_ACCESS_FLAGS = 1 << 3,
-    IBV_QP_PKEY_INDEX = 1 << 4, IBV_QP_PORT = 1 << 5, IBV_QP_QKEY = 1 << 6, IBV_QP_AV = 1 << 7, IBV_QP_PATH_MTU = 1 << 8,
+    IBV_QP_PKEY_INDEX = 1 << 4, IBV_QP_PORT = 1 << 5, IBV_QP_QKEY = 1 << 6, IBV_QP_AV = 1 << 7,
+        IBV_QP_PATH_MTU = 1 << 8,
     IBV_QP_TIMEOUT = 1 << 9, IBV_QP_RETRY_CNT = 1 << 10, IBV_QP_RNR_RETRY = 1 << 11, IBV_QP_RQ_PSN = 1 << 12,
-    IBV_QP_MAX_QP_RD_ATOMIC = 1 << 13, IBV_QP_ALT_PATH = 1 << 14, IBV_QP_MIN_RNR_TIMER = 1 << 15, IBV_QP_SQ_PSN = 1 << 16,
-    IBV_QP_MAX_DEST_RD_ATOMIC = 1 << 17, IBV_QP_PATH_MIG_STATE = 1 << 18, IBV_QP_CAP = 1 << 19, IBV_QP_DEST_QPN = 1 << 20,
+    IBV_QP_MAX_QP_RD_ATOMIC = 1 << 13, IBV_QP_ALT_PATH = 1 << 14, IBV_QP_MIN_RNR_TIMER = 1 << 15,
+        IBV_QP_SQ_PSN = 1 << 16,
+    IBV_QP_MAX_DEST_RD_ATOMIC = 1 << 17, IBV_QP_PATH_MIG_STATE = 1 << 18, IBV_QP_CAP = 1 << 19,
+        IBV_QP_DEST_QPN = 1 << 20,
 };
 enum ibv_wr_opcode { IBV_WR_RDMA_WRITE, IBV_WR_RDMA_WRITE_WITH_IMM, IBV_WR_SEND };
 enum ibv_send_flags { IBV_SEND_FENCE = 1, IBV_SEND_SIGNALED = 2, IBV_SEND_SOLICITED = 4, IBV_SEND_INLINE = 8 };
-enum ibv_wc_status { IBV_WC_SUCCESS = 0, IBV_WC_WR_FLUSH_ERR = 5, IBV_WC_REM_ACCESS_ERR = 10, IBV_WC_RETRY_EXC_ERR = 12 };
+enum ibv_wc_status { IBV_WC_SUCCESS = 0, IBV_WC_WR_FLUSH_ERR = 5, IBV_WC_REM_ACCESS_ERR = 10,
+    IBV_WC_RETRY_EXC_ERR = 12 };
 enum ibv_wc_opcode { IBV_WC_SEND = 0, IBV_WC_RDMA_WRITE = 1, IBV_WC_RECV = 128, IBV_WC_RECV_RDMA_WITH_IMM = 129 };
 enum ibv_wc_flags { IBV_WC_GRH = 1, IBV_WC_WITH_IMM = 2 };
 
@@ -69,7 +73,8 @@ struct ibv_send_wr {
     } wr;
     union { struct { uint32_t remote_srqn; } xrc; } qp_type;
     union {
-        struct { struct ibv_mw* mw; uint32_t rkey; struct { void* mr; uint64_t addr, length; unsigned int flags; } bind_info; } bind_mw;
+        struct { struct ibv_mw* mw; uint32_t rkey;
+            struct { void* mr; uint64_t addr, length; unsigned int flags; } bind_info; } bind_mw;
         struct { void* hdr; uint16_t hdr_sz, mss; } tso;
     };
 };
@@ -95,7 +100,9 @@ struct ibv_context {
 };
 
 struct ibv_pd { struct ibv_context* context; uint32_t handle; };
-struct ibv_mr { struct ibv_context* context; struct ibv_pd* pd; void* addr; size_t length; uint32_t handle, lkey, rkey; };
+struct ibv_mr {
+    struct ibv_context* context; struct ibv_pd* pd; void* addr; size_t length; uint32_t handle, lkey, rkey;
+};
 struct ibv_comp_channel { struct ibv_context* context; int fd, refcnt; };
 struct ibv_cq {
     struct ibv_context* context;
@@ -145,14 +152,16 @@ struct ibv_qp_attr {
     struct ibv_qp_cap cap;
     struct ibv_ah_attr ah_attr, alt_ah_attr;
     uint16_t pkey_index, alt_pkey_index;
-    uint8_t en_sqd_async_notify, sq_draining, max_rd_atomic, max_dest_rd_atomic, min_rnr_timer, port_num, timeout, retry_cnt;
+    uint8_t en_sqd_async_notify, sq_draining, max_rd_atomic, max_dest_rd_atomic, min_rnr_timer, port_num, timeout,
+        retry_cnt;
     uint8_t rnr_retry, alt_port_num, alt_timeout;
     uint32_t rate_limit;
 };
 
 static_assert(offsetof(ibv_context, ops.poll_cq) == 96 && offsetof(ibv_context, ops.req_notify_cq) == 104);
 static_assert(offsetof(ibv_context, ops.post_send) == 208 && offsetof(ibv_context, ops.post_recv) == 216);
-static_assert(sizeof(ibv_context_ops) == 256 && sizeof(ibv_wc) == 48 && sizeof(ibv_send_wr) == 128 && sizeof(ibv_recv_wr) == 32);
+static_assert(sizeof(ibv_context_ops) == 256 && sizeof(ibv_wc) == 48 && sizeof(ibv_send_wr) == 128
+    && sizeof(ibv_recv_wr) == 32);
 static_assert(offsetof(ibv_qp, qp_num) == 52 && offsetof(ibv_qp, state) == 56 && offsetof(ibv_mr, rkey) == 40);
 static_assert(sizeof(ibv_qp_init_attr) == 64 && sizeof(ibv_qp_attr) == 144 && offsetof(ibv_qp_attr, ah_attr) == 56);
 
@@ -168,7 +177,8 @@ struct ibv_mr* ibv_reg_mr(struct ibv_pd* pd, void* addr, size_t length, int acce
 int ibv_dereg_mr(struct ibv_mr* mr);
 struct ibv_comp_channel* ibv_create_comp_channel(struct ibv_context* context);
 int ibv_destroy_comp_channel(struct ibv_comp_channel* channel);
-struct ibv_cq* ibv_create_cq(struct ibv_context* context, int cqe, void* cq_context, struct ibv_comp_channel* channel, int comp_vector);
+struct ibv_cq* ibv_create_cq(struct ibv_context* context, int cqe, void* cq_context, struct ibv_comp_channel* channel,
+    int comp_vector);
 int ibv_destroy_cq(struct ibv_cq* cq);
 int ibv_get_cq_event(struct ibv_comp_channel* channel, struct ibv_cq** cq, void** cq_context);
 void ibv_ack_cq_events(struct ibv_cq* cq, unsigned int nevents);

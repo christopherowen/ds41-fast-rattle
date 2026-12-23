@@ -13,7 +13,8 @@
 //   RING_SEED=N        what order and delays to choose
 //   RING_DELAY=US      the longest delay of a part, 30 if not given
 //   RING_SLOW=N,US     queue pair N of each process is late by US more
-//   RING_FAIL=CALL:N   the Nth call of CALL fails: a function without `ibv_`, or `wc` (a completion with an error), `cut` (the
+//   RING_FAIL=CALL:N   the Nth call of CALL fails: a function without `ibv_`, or `wc` (a completion with an error),
+//   `cut` (the
 //                      cable is pulled after N messages: they end with an error) or `mute` (they don't end at all)
 //   RING_TRACE=FILE    gets a line for each call
 #include <infiniband/verbs.h>
@@ -70,7 +71,9 @@ struct Waiting {
     std::string copy;
 };
 
-struct Cq { ibv_cq pub{}; std::mutex lock; std::deque<ibv_wc> entries; int event_write = -1; bool armed = false; int events = 0; };
+struct Cq {
+    ibv_cq pub{}; std::mutex lock; std::deque<ibv_wc> entries; int event_write = -1; bool armed = false; int events = 0;
+};
 struct Region { ibv_mr pub{}; int access = 0; };
 struct Qp {
     ibv_qp pub{};
@@ -110,11 +113,15 @@ std::mutex g_trace_lock;
 
 struct Random {
     uint64_t state = 1;
-    uint64_t next() { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state * 0x2545F4914F6CDD1Dull; }
+    uint64_t next() {
+        state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state * 0x2545F4914F6CDD1Dull;
+    }
     uint64_t below(uint64_t n) { return n ? (next() >> 11) % n : 0; }
 } g_random, g_poll_random;
 
-uint64_t now_us() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return uint64_t(t.tv_sec) * 1000000u + uint64_t(t.tv_nsec) / 1000u; }
+uint64_t now_us() {
+    timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return uint64_t(t.tv_sec) * 1000000u + uint64_t(t.tv_nsec) / 1000u;
+}
 
 __attribute__((format(printf, 1, 2))) void trace(const char* format, ...) {
     if (!g_trace) return;
@@ -176,15 +183,20 @@ void end_send(Qp* qp, const Waiting& sent, uint32_t status) {
 void break_pair(Qp* qp, uint32_t status) {
     qp->error = status;
     qp->pub.state = IBV_QPS_ERR;
-    while (!qp->flying.empty()) { end_send(qp, qp->flying.front(), status); qp->flying.pop_front(); status = IBV_WC_WR_FLUSH_ERR; }
-    while (!qp->queue.empty()) { end_send(qp, qp->queue.front(), status); qp->queue.pop_front(); status = IBV_WC_WR_FLUSH_ERR; }
+    while (!qp->flying.empty()) {
+        end_send(qp, qp->flying.front(), status); qp->flying.pop_front(); status = IBV_WC_WR_FLUSH_ERR;
+    }
+    while (!qp->queue.empty()) {
+        end_send(qp, qp->queue.front(), status); qp->queue.pop_front(); status = IBV_WC_WR_FLUSH_ERR;
+    }
 }
 
 Region* region_with(uint32_t key, uint64_t from, uint64_t bytes, int access) {
     auto it = g_regions.find(key);
     if (it == g_regions.end()) return nullptr;
     const uint64_t start = reinterpret_cast<uint64_t>(it->second->pub.addr), size = it->second->pub.length;
-    if ((it->second->access & access) != access || from < start || bytes > size || from - start > size - bytes) return nullptr;
+    if ((it->second->access & access) != access || from < start || bytes > size || from - start > size - bytes)
+        return nullptr;
     return it->second;
 }
 
@@ -192,7 +204,9 @@ Region* region_with(uint32_t key, uint64_t from, uint64_t bytes, int access) {
 bool send_some(Qp* qp, Random& random, uint64_t now) {
     if (qp->pub.state != IBV_QPS_RTS || qp->queue.empty() || now < qp->hold_until) return false;
     if (g_messages >= g_cut_after) {
-        if (!g_mute && now > qp->hold_until + 20000) { trace("cut pair=%u", qp->index); break_pair(qp, IBV_WC_RETRY_EXC_ERR); }
+        if (!g_mute && now > qp->hold_until + 20000) {
+            trace("cut pair=%u", qp->index); break_pair(qp, IBV_WC_RETRY_EXC_ERR);
+        }
         return false;
     }
     Pair& mine = pair_of(qp->pub.qp_num);
@@ -212,7 +226,8 @@ bool send_some(Qp* qp, Random& random, uint64_t now) {
         memcpy(mine.pipe, from + first, count - first);
     };
     put(at, reinterpret_cast<const char*>(&part), sizeof part);
-    put(at + sizeof part, (next.is_inline ? next.copy.data() : reinterpret_cast<const char*>(next.from)) + qp->offset, part.bytes);
+    put(at + sizeof part, (next.is_inline ? next.copy.data() : reinterpret_cast<const char*>(next.from)) + qp->offset,
+        part.bytes);
     mine.written.store(at + need, std::memory_order_release);
     qp->offset += part.bytes;
     if (part.last) {
@@ -268,8 +283,13 @@ bool receive_some(Qp* qp, Random& random, uint64_t now) {
     const uint32_t dest = mine.dest.load(std::memory_order_relaxed);
     Pair& theirs = pair_of(dest);
     if (theirs.state.load(std::memory_order_acquire) != IBV_QPS_RTS) return false;
-    if (theirs.dest.load() != qp->pub.qp_num) { wrong("pair %u is joined to one that isn't joined to it", qp->index); break_pair(qp, IBV_WC_RETRY_EXC_ERR); return true; }
-    if (theirs.sq_psn.load() != mine.rq_psn.load()) { wrong("pair %u expects other packet numbers", qp->index); break_pair(qp, IBV_WC_RETRY_EXC_ERR); return true; }
+    if (theirs.dest.load() != qp->pub.qp_num) {
+        wrong("pair %u is joined to one that isn't joined to it", qp->index); break_pair(qp, IBV_WC_RETRY_EXC_ERR);
+        return true;
+    }
+    if (theirs.sq_psn.load() != mine.rq_psn.load()) {
+        wrong("pair %u expects other packet numbers", qp->index); break_pair(qp, IBV_WC_RETRY_EXC_ERR); return true;
+    }
     const uint64_t end = theirs.written.load(std::memory_order_acquire);
     uint64_t at = theirs.read.load(std::memory_order_relaxed);
     auto get = [&](uint64_t where, char* to, uint64_t count) {
@@ -349,7 +369,8 @@ void play_card() {
 
 void at_end() {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
-    trace("left contexts=%d domains=%d queues=%d channels=%d pairs=%zu regions=%zu", g_contexts, g_domains, g_cqs, g_channels,
+    trace("left contexts=%d domains=%d queues=%d channels=%d pairs=%zu regions=%zu", g_contexts, g_domains, g_cqs,
+        g_channels,
           g_pairs.size(), g_regions.size());
     if (g_trace) fflush(g_trace);
 }
@@ -375,7 +396,9 @@ void begin() {
             const char* colon = strchr(fail, ':');
             g_fail.call.assign(fail, colon ? size_t(colon - fail) : strlen(fail));
             g_fail.nth = colon ? strtoull(colon + 1, nullptr, 10) : 1;
-            if (g_fail.call == "cut" || g_fail.call == "mute") { g_cut_after = g_fail.nth; g_mute = g_fail.call == "mute"; }
+            if (g_fail.call == "cut" || g_fail.call == "mute") {
+                g_cut_after = g_fail.nth; g_mute = g_fail.call == "mute";
+            }
         }
         if (const char* path = setting("RING_TRACE")) g_trace = fopen(path, "w");
         const int fd = open(file, O_RDWR | O_CREAT, 0600);
@@ -422,7 +445,9 @@ int poll_cq(ibv_cq* pub, int count, ibv_wc* entries) {
         }
         entries[i].vendor_err = 0;
         // With an error only these fields mean anything.
-        if (entries[i].status != IBV_WC_SUCCESS) { entries[i].opcode = ibv_wc_opcode(0x7F); entries[i].byte_len = 0xDEAD; }
+        if (entries[i].status != IBV_WC_SUCCESS) {
+            entries[i].opcode = ibv_wc_opcode(0x7F); entries[i].byte_len = 0xDEAD;
+        }
     }
     return got;
 }
@@ -439,7 +464,8 @@ int req_notify_cq(ibv_cq* pub, int) {
 std::string place(uint64_t address, uint32_t key) {
     auto it = g_regions.find(key);
     if (it == g_regions.end()) return "?";
-    return std::to_string(address - reinterpret_cast<uint64_t>(it->second->pub.addr)) + "/" + std::to_string(it->second->pub.length);
+    return std::to_string(address - reinterpret_cast<uint64_t>(it->second->pub.addr)) + "/"
+        + std::to_string(it->second->pub.length);
 }
 
 int post_send(ibv_qp* pub, ibv_send_wr* first, ibv_send_wr** bad) {
@@ -449,9 +475,12 @@ int post_send(ibv_qp* pub, ibv_send_wr* first, ibv_send_wr** bad) {
     for (ibv_send_wr* wr = first; wr; wr = wr->next) {
         *bad = wr;
         if (fails("post_send")) return ENOMEM;
-        if (qp->pub.state == IBV_QPS_ERR) { trace("post pair=%u broken", qp->index); if (qp->in_use >= qp->cap.max_send_wr) return ENOMEM; }
+        if (qp->pub.state == IBV_QPS_ERR) {
+            trace("post pair=%u broken", qp->index); if (qp->in_use >= qp->cap.max_send_wr) return ENOMEM;
+        }
         else if (qp->pub.state != IBV_QPS_RTS) return wrong("post_send to pair %u that isn't ready", qp->index);
-        if (wr->opcode != IBV_WR_RDMA_WRITE && wr->opcode != IBV_WR_RDMA_WRITE_WITH_IMM) return wrong("operation %d", int(wr->opcode));
+        if (wr->opcode != IBV_WR_RDMA_WRITE && wr->opcode != IBV_WR_RDMA_WRITE_WITH_IMM)
+            return wrong("operation %d", int(wr->opcode));
         if (wr->num_sge < 0 || uint32_t(wr->num_sge) > qp->cap.max_send_sge) return wrong("%d pieces", wr->num_sge);
         if (qp->in_use >= qp->cap.max_send_wr) { trace("post pair=%u full", qp->index); return ENOMEM; }
         Waiting next{};
@@ -467,16 +496,20 @@ int post_send(ibv_qp* pub, ibv_send_wr* first, ibv_send_wr** bad) {
                 next.copy.assign(reinterpret_cast<const char*>(piece.addr), piece.length);
             } else {
                 Region* region = region_with(piece.lkey, piece.addr, piece.length, 0);
-                if (!region || region->pub.pd != qp->pub.pd) return wrong("pair %u sends from an unknown place", qp->index);
+                if (!region || region->pub.pd != qp->pub.pd)
+                    return wrong("pair %u sends from an unknown place", qp->index);
                 from = place(piece.addr, piece.lkey);
             }
         }
         uint64_t word = 0;
         if (next.is_inline && next.bytes == 8) memcpy(&word, next.copy.data(), 8);
-        trace("post pair=%u op=%d bytes=%u from=%s signaled=%d name=%lx imm=%x word=%lx to=%lx", qp->index, int(next.op), next.bytes, from.c_str(),
-              int(next.signaled), next.name, next.op == IBV_WR_RDMA_WRITE_WITH_IMM ? ntohl(next.imm) : 0u, word, next.to & 0xFFFFFFFFFFFFull);
+        trace("post pair=%u op=%d bytes=%u from=%s signaled=%d name=%lx imm=%x word=%lx to=%lx", qp->index,
+            int(next.op), next.bytes, from.c_str(),
+              int(next.signaled), next.name, next.op == IBV_WR_RDMA_WRITE_WITH_IMM ? ntohl(next.imm) : 0u, word,
+                  next.to & 0xFFFFFFFFFFFFull);
         qp->in_use++;
-        if (qp->pub.state == IBV_QPS_ERR) end_send(qp, next, IBV_WC_WR_FLUSH_ERR); else qp->queue.push_back(std::move(next));
+        if (qp->pub.state == IBV_QPS_ERR) end_send(qp, next, IBV_WC_WR_FLUSH_ERR);
+            else qp->queue.push_back(std::move(next));
     }
     *bad = nullptr;
     return 0;
@@ -490,7 +523,8 @@ int post_recv(ibv_qp* pub, ibv_recv_wr* first, ibv_recv_wr** bad) {
         *bad = wr;
         if (fails("post_recv")) return ENOMEM;
         if (qp->pub.state == IBV_QPS_RESET) return wrong("post_recv to pair %u that isn't set up", qp->index);
-        if (qp->receives.size() >= qp->cap.max_recv_wr) return wrong("pair %u has too many places to receive", qp->index);
+        if (qp->receives.size() >= qp->cap.max_recv_wr)
+            return wrong("pair %u has too many places to receive", qp->index);
         qp->receives.push_back(wr->wr_id);
     }
     *bad = nullptr;
@@ -620,7 +654,9 @@ ibv_cq* ibv_create_cq(ibv_context* context, int size, void* own, ibv_comp_channe
 int ibv_destroy_cq(ibv_cq* pub) {
     trace("destroy_cq");
     std::lock_guard<std::recursive_mutex> hold(g_lock);
-    for (Qp* qp : g_pairs) if (qp->pub.send_cq == pub || qp->pub.recv_cq == pub) { wrong("destroy_cq in use"); return EBUSY; }
+    for (Qp* qp : g_pairs) if (qp->pub.send_cq == pub || qp->pub.recv_cq == pub) {
+        wrong("destroy_cq in use"); return EBUSY;
+    }
     auto* cq = reinterpret_cast<Cq*>(pub);
     if (cq->events != 0) { wrong("destroy_cq with %d events that nobody took", cq->events); return EBUSY; }
     g_cqs--;
@@ -644,7 +680,9 @@ ibv_qp* ibv_create_qp(ibv_pd* pd, ibv_qp_init_attr* wanted) {
     trace("create_qp send=%u recv=%u pieces=%u,%u inline=%u all=%d", wanted->cap.max_send_wr, wanted->cap.max_recv_wr,
           wanted->cap.max_send_sge, wanted->cap.max_recv_sge, wanted->cap.max_inline_data, wanted->sq_sig_all);
     if (fails("create_qp")) return nullptr;
-    if (wanted->qp_type != IBV_QPT_RC || !wanted->send_cq || !wanted->recv_cq) { wrong("create_qp of type %d", int(wanted->qp_type)); return nullptr; }
+    if (wanted->qp_type != IBV_QPT_RC || !wanted->send_cq || !wanted->recv_cq) {
+        wrong("create_qp of type %d", int(wanted->qp_type)); return nullptr;
+    }
     std::lock_guard<std::recursive_mutex> hold(g_lock);
     static unsigned next = 0;
     if (next >= kPairs) { wrong("too many queue pairs"); return nullptr; }
@@ -652,7 +690,8 @@ ibv_qp* ibv_create_qp(ibv_pd* pd, ibv_qp_init_attr* wanted) {
     qp->index = next++;
     qp->cap = wanted->cap;
     if (qp->index == g_slow_pair) qp->slow_us = g_slow_us;
-    qp->pub.context = pd->context; qp->pub.pd = pd; qp->pub.send_cq = wanted->send_cq; qp->pub.recv_cq = wanted->recv_cq;
+    qp->pub.context = pd->context; qp->pub.pd = pd; qp->pub.send_cq = wanted->send_cq;
+        qp->pub.recv_cq = wanted->recv_cq;
     qp->pub.qp_num = kFirst + g_rank * kPairs + qp->index;
     qp->pub.qp_type = wanted->qp_type;
     pair_of(qp->pub.qp_num).rail = reinterpret_cast<Context*>(pd->context)->rail;
@@ -666,32 +705,41 @@ int ibv_modify_qp(ibv_qp* pub, ibv_qp_attr* to, int mask) {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
     Qp* qp = reinterpret_cast<Qp*>(pub);
     std::lock_guard<std::mutex> own(qp->lock);
-    trace("modify_qp pair=%u state=%d mask=%x mtu=%d dest=%u psn=%x,%x rd=%u,%u timer=%u access=%u port=%u,%u gid=%u hops=%u class=%u to=%u.%u time=%u tries=%u,%u",
-          qp->index, int(to->qp_state), unsigned(mask), int(to->path_mtu), to->dest_qp_num ? (to->dest_qp_num - kFirst) : 0u, to->rq_psn, to->sq_psn,
-          to->max_rd_atomic, to->max_dest_rd_atomic, to->min_rnr_timer, to->qp_access_flags, to->port_num, to->ah_attr.port_num,
-          to->ah_attr.grh.sgid_index, to->ah_attr.grh.hop_limit, to->ah_attr.grh.traffic_class, to->ah_attr.grh.dgid.raw[13], to->ah_attr.grh.dgid.raw[15],
+    trace("modify_qp pair=%u state=%d mask=%x mtu=%d dest=%u psn=%x,%x rd=%u,%u timer=%u access=%u "
+          "port=%u,%u gid=%u hops=%u class=%u to=%u.%u time=%u tries=%u,%u",
+          qp->index, int(to->qp_state), unsigned(mask), int(to->path_mtu),
+              to->dest_qp_num ? (to->dest_qp_num - kFirst) : 0u, to->rq_psn, to->sq_psn,
+          to->max_rd_atomic, to->max_dest_rd_atomic, to->min_rnr_timer, to->qp_access_flags, to->port_num,
+              to->ah_attr.port_num,
+          to->ah_attr.grh.sgid_index, to->ah_attr.grh.hop_limit, to->ah_attr.grh.traffic_class,
+              to->ah_attr.grh.dgid.raw[13], to->ah_attr.grh.dgid.raw[15],
           to->timeout, to->retry_cnt, to->rnr_retry);
     if (fails("modify_qp")) return ENOMEM;
     Pair& mine = pair_of(pub->qp_num);
     const int init = IBV_QP_STATE | IBV_QP_PKEY_INDEX | IBV_QP_PORT | IBV_QP_ACCESS_FLAGS;
-    const int rtr = IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN | IBV_QP_MAX_DEST_RD_ATOMIC | IBV_QP_MIN_RNR_TIMER;
-    const int rts = IBV_QP_STATE | IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT | IBV_QP_RNR_RETRY | IBV_QP_SQ_PSN | IBV_QP_MAX_QP_RD_ATOMIC;
+    const int rtr = IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN
+        | IBV_QP_MAX_DEST_RD_ATOMIC | IBV_QP_MIN_RNR_TIMER;
+    const int rts = IBV_QP_STATE | IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT | IBV_QP_RNR_RETRY | IBV_QP_SQ_PSN
+        | IBV_QP_MAX_QP_RD_ATOMIC;
     if (to->qp_state == IBV_QPS_INIT && pub->state == IBV_QPS_RESET && mask == init) {
         if (to->port_num != 1 || to->pkey_index != 0) return wrong("port %u", to->port_num);
     } else if (to->qp_state == IBV_QPS_RTR && pub->state == IBV_QPS_INIT && mask == rtr) {
         const uint32_t dest = to->dest_qp_num;
-        if (dest < kFirst || dest >= kFirst + kRanks * kPairs || rank_of(dest) == g_rank) return wrong("no pair %u", dest);
+        if (dest < kFirst || dest >= kFirst + kRanks * kPairs || rank_of(dest) == g_rank)
+            return wrong("no pair %u", dest);
         ibv_gid expected;
         gid_of(rank_of(dest), pair_of(dest).rail, &expected);
         if (memcmp(expected.raw, to->ah_attr.grh.dgid.raw, 16) != 0) return wrong("pair %u has another address", dest);
         if (mine.rail != pair_of(dest).rail) return wrong("pair %u is on another rail", dest);
-        if (!to->ah_attr.is_global || to->ah_attr.port_num != 1 || to->ah_attr.grh.sgid_index != 3 || to->path_mtu < IBV_MTU_256 || to->path_mtu > IBV_MTU_4096)
+        if (!to->ah_attr.is_global || to->ah_attr.port_num != 1 || to->ah_attr.grh.sgid_index != 3
+            || to->path_mtu < IBV_MTU_256 || to->path_mtu > IBV_MTU_4096)
             return wrong("a bad path");
         mine.dest = dest; mine.rq_psn = to->rq_psn;
     } else if (to->qp_state == IBV_QPS_RTS && pub->state == IBV_QPS_RTR && mask == rts) {
         mine.sq_psn = to->sq_psn;
     } else {
-        return wrong("pair %u goes from state %d to %d with %x", qp->index, int(pub->state), int(to->qp_state), unsigned(mask));
+        return wrong("pair %u goes from state %d to %d with %x", qp->index, int(pub->state), int(to->qp_state),
+            unsigned(mask));
     }
     pub->state = to->qp_state;
     mine.state.store(uint32_t(to->qp_state), std::memory_order_release);
@@ -704,7 +752,8 @@ int ibv_destroy_qp(ibv_qp* pub) {
     trace("destroy_qp pair=%u", qp->index);
     pair_of(pub->qp_num).state.store(IBV_QPS_ERR, std::memory_order_release);
     pair_of(pub->qp_num).refused.store(IBV_WC_RETRY_EXC_ERR, std::memory_order_release);
-    if (pair_of(pub->qp_num).dest != 0) pair_of(pair_of(pub->qp_num).dest).refused.store(IBV_WC_RETRY_EXC_ERR, std::memory_order_release);
+    if (pair_of(pub->qp_num).dest != 0) pair_of(pair_of(pub->qp_num).dest).refused.store(IBV_WC_RETRY_EXC_ERR,
+        std::memory_order_release);
     g_pairs.erase(std::find(g_pairs.begin(), g_pairs.end(), qp));
     reinterpret_cast<Domain*>(pub->pd)->users--;
     delete qp;

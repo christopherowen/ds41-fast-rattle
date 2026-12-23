@@ -3,12 +3,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Order ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.rounds.specs use Before_in, asked, asked_next, asks, begins, begun, ends, has_read, in_phases, in_turn, lands, sent, then, waited
+from Rattle.rounds.specs use Before_in, asked, asked_next, asks, begins, begun, ends, has_read, in_phases, in_turn,
+  lands, sent, then, waited
 from std.Bool use Bool, false, true
 from std.Path use refl, subst, ◌≡◌
 
--- If the operation before goes in phases, then `from` has ended it, so `to` has begun it. If not, then `from` has read it, so `to`
--- has sent it. Either way `to` had read the last but two.
+-- If the operation before goes in phases, then `from` has ended it, so `to` has begun it. If not, then `from` has read
+-- it, so `to` has sent it. Either way `to` had read the last but two.
 by-kind : (phased : ℕ → Bool) (from to op : ℕ) (kind : Bool) → phased (2 + op) ≡ kind
     → Before_in phased (has_read to op) (begins from (1 + (2 + op)))
 by-kind phased from to op true is =

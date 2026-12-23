@@ -2,9 +2,10 @@
 //!
 //! The input and the output are words of four bytes, the lowest first. A long number has its low half first.
 //!
-//! - 0, `op`, a long `items`, `width`, `extra`, `flags`. The answer is 0, or 1 with the count of waves, whether it goes in phases,
-//!   whether there is a sum, and then for each rank and each wave its three steps, and three more for the sums. A step is the rank
-//!   that gets something, the area that it gets it in, and the first rail's piece and the second's: `from`, `at`, `len`.
+//! - 0, `op`, a long `items`, `width`, `extra`, `flags`. The answer is 0, or 1 with the count of waves, whether it goes
+//!   in phases, whether there is a sum, and then for each rank and each wave its three steps, and three more for the
+//!   sums. A step is the rank that gets something, the area that it gets it in, and the first rail's piece and the
+//!   second's: `from`, `at`, `len`.
 //! - 1, a long `all`, a long `count`, `rounded`. The answer is the operation for this sum.
 //! - 2, a long `all`, a long `most`, a long `nth`. The answer is 0, or 1 with a long start and a long length.
 //! - 3, a long `len`. The answer is whether the next operation may be asked for ahead.

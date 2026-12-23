@@ -165,6 +165,13 @@ fn blocks_are_checked() {
     assert!(readers.wait(soon()).unwrap_err().0.contains("block 5"));
     readers.start(&file, &[(8, [0; 4])], &to, 0).unwrap();
     assert!(readers.wait(soon()).is_err());
+    // Nobody waits for these, so the next ones don't fail because of them.
+    readers.start(&file, &[(8, [0; 4])], &to, 0).unwrap();
+    while !readers.is_over() {
+        std::thread::yield_now();
+    }
+    readers.start(&file, &blocks[..5], &to, 0).unwrap();
+    readers.wait(soon()).unwrap();
 
     assert!(readers.start(&file, &blocks, &to, 2 * BLOCK).is_err());
     assert!(readers.start(&file, &blocks, &to, 100).is_err());
@@ -174,6 +181,9 @@ fn blocks_are_checked() {
     // Who can't wait gives the threads up.
     readers.start(&file, &blocks[..5], &to, 0).unwrap();
     if readers.wait(Instant::now()).is_err() {
+        while !readers.is_over() {
+            std::thread::yield_now();
+        }
         assert!(readers.start(&file, &blocks[..5], &to, 0).is_err());
     }
 }

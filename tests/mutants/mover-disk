@@ -114,9 +114,9 @@
 =>
             return Err(Error("the disk didn't read the blocks in time".into()));
 ----
-            if state.open == 0 {
+                state.failed.get_or_insert(error);
 =>
-            if state.waiting.is_empty() {
+                _ = error;
 ----
     std::array::from_fn(|i| crc(&block[i * QUARTER..(i + 1) * QUARTER]))
 =>
