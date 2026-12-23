@@ -1,7 +1,7 @@
 -- How the tokens of a piece are joined, which is byte-pair encoding.
 --
--- The rule: of all merges whose two tokens stand side by side somewhere, take the one that comes first in the list. Join
--- the leftmost such pair. Do this until no merge has a place.
+-- The rule: of all merges whose two tokens stand side by side somewhere, take the one that comes first in the list.
+-- Join the leftmost such pair. Do this until no merge has a place.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.tokens.types use merge-Merge as Merge

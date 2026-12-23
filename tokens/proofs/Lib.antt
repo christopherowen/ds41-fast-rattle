@@ -8,9 +8,11 @@ pub mod Decode
 pub mod Kinds
 pub mod Merge
 pub mod Prompt
+pub mod Spells
 pub mod Split
 pub mod Steps
 pub mod Tree
+pub mod Trip
 pub mod Utf8
 pub mod Vocabulary
 pub mod Words

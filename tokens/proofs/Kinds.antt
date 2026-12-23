@@ -87,7 +87,8 @@ found : (low c : ℕ) {run : ℕ} → get_elem? runs low ≡ Some run → run / 
 found low c {run = run} is starts next = sym (
     skip runs low c 0 runs-ascend is starts
       ∙ ends (drop (low + 1) runs) (λ it first. next it (sym (at_drop runs (low + 1)) ∙ first))) where
-  ends : (rest : List ℕ) → ((it : ℕ) → get_elem? rest 0 ≡ Some it → c < it / 512) → in_runs rest c (run % 512) ≡ run % 512
+  ends : (rest : List ℕ) → ((it : ℕ) → get_elem? rest 0 ≡ Some it → c < it / 512)
+      → in_runs rest c (run % 512) ≡ run % 512
   ends [] later = refl
   ends (first ∷ rest) later = grind only (later first refl)
 

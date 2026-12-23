@@ -1,13 +1,17 @@
--- The tokens of a text: it is cut into pieces, each piece is written with a token for each byte, and the merges join them.
+-- The tokens of a text: it is cut into pieces, each piece is written with a token for each byte, and the merges join
+-- them.
 
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Text.Utf8 use encode_all
 from Rattle.tokens.specs.Merge use encoded
 from Rattle.tokens.specs.Split use split
 from Rattle.tokens.specs.Utf8 use read
-from Rattle.tokens.types use merge-Merge as Merge, vocabulary-Vocabulary as Loaded
-from native.List use get_or
+from Rattle.tokens.specs.Vocabulary use known
+from Rattle.tokens.types use Text, merge-Merge as Merge, vocabulary-Vocabulary as Loaded
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 abbrev pub Vocabulary : Type 0
 Vocabulary = Loaded (List Merge)
@@ -26,3 +30,8 @@ all_tokens vocabulary (word ∷ later) = word_tokens vocabulary word ++ all_toke
 -- The tokens of a text in UTF-8.
 abbrev pub text_tokens : Vocabulary → (text : List ℕ) → List ℕ
 text_tokens vocabulary text = all_tokens vocabulary (split (read text))
+
+-- None of the tokens is special.
+abbrev pub ArePlain : Vocabulary → (tokens : List ℕ) → Type 0
+ArePlain vocabulary tokens =
+    (at id : ℕ) → get_elem? tokens at ≡ Some id → (bytes : List ℕ) × (known vocabulary.names id ≡ Text bytes)

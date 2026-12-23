@@ -89,7 +89,8 @@ many zero = []
 many (suc size) = 129264 ∷ many size
 
 -- The next image, if there is one.
-abbrev pub next_image : (sizes : List ℕ) → ((size : ℕ) (left : List ℕ) → Result WithImages Misfit) → Result WithImages Misfit
+abbrev pub next_image : (sizes : List ℕ) → ((size : ℕ) (left : List ℕ) → Result WithImages Misfit)
+    → Result WithImages Misfit
 next_image [] next = Err More
 next_image (size ∷ left) next = next size left
 
@@ -103,9 +104,12 @@ placed vocabulary now [] sizes = if_none_left sizes now
 placed vocabulary now (part ∷ later) sizes =
     cond (is_image part)
       (next_image sizes (λ size left.
-        placed vocabulary (record { tokens = now.tokens ++ many size; starts = now.starts ++ [ length now.tokens ]; }) later left))
-      (placed vocabulary (record { tokens = now.tokens ++ part_tokens vocabulary part; starts = now.starts; }) later sizes)
+        placed vocabulary (record { tokens = now.tokens ++ many size; starts = now.starts
+            ++ [ length now.tokens ]; }) later left))
+      (placed vocabulary (record { tokens = now.tokens
+          ++ part_tokens vocabulary part; starts = now.starts; }) later sizes)
 
 abbrev pub with_images : Vocabulary → List Part → (sizes : List ℕ) → Result WithImages Misfit
 with_images vocabulary parts [] = Ok (record { tokens = prompt_tokens vocabulary parts; starts = []; })
-with_images vocabulary parts (size ∷ sizes) = placed vocabulary (record { tokens = []; starts = []; }) parts (size ∷ sizes)
+with_images vocabulary parts (size ∷ sizes) = placed vocabulary (record { tokens = []; starts = []; }) parts
+    (size ∷ sizes)

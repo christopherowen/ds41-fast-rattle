@@ -5,21 +5,19 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
 from Rattle.core.specs.Sequences.Slice use between
 from Rattle.core.specs.Text.Utf8 use encode, encode_all
 from Rattle.tokens.crate.proofs.Split {𝓁} use piece-bound, split-next
-from Rattle.tokens.crate.proofs.Steps {𝓁} use copied, grown
+from Rattle.tokens.crate.proofs.Spells {𝓁} use text-plain
+from Rattle.tokens.crate.proofs.Steps {𝓁} use copied, get_or-at, grown
 use Rattle.tokens.crate.needs {𝓁} as goal
 from Rattle.tokens.specs.Kinds use kind
 from Rattle.tokens.specs.Split use piece, split
 from Rattle.tokens.specs.Words use all_tokens, token_of, word_tokens
 from RattleGenerated.Prelude use Some
-from native.List use drop, drop-drop, drop-take, drop_of_length-le, get_elem?, get_or, length, length-drop, length-map, map-drop, take
+from native.List use
+    drop, drop-drop, drop-take, drop_of_length-le, get_elem?, get_or, length, length-drop, length-map, map-drop,
+    take
 from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-get_or-at : (list : List ℕ) (at : ℕ) {it : ℕ} → get_elem? list at ≡ Some it → get_or list at 0 ≡ it
-get_or-at [] at is = grind (is)
-get_or-at (first ∷ rest) zero is = grind (is)
-get_or-at (first ∷ rest) (suc at) is = get_or-at rest at is
 
 pub words-kinds_of-loop-at-preserved : goal.words-kinds_of-loop-at-preserved-goal
 words-kinds_of-loop-at-preserved it =
@@ -63,7 +61,8 @@ words-impl-Vocabulary-push_word-returns it =
     let spelled : it.loop-at.spelled ≡ encode_all it.args.word.now =
         grind only (it.loop-at.invariant, whole, append-nil it.loop-at.spelled) in
     let some : it.loop-next.some ≡ map (token_of it.args.self.now.starts) (encode_all it.args.word.now) =
-        grind only (it.loop-next.invariant, all, append-nil it.loop-next.some, spelled, it.as_bytes-bytes.ensures.same) in
+        grind only (it.loop-next.invariant, all, append-nil it.loop-next.some, spelled,
+            it.as_bytes-bytes.ensures.same) in
     let joined : it.if-len-le32.some ≡ word_tokens it.args.self.now it.args.word.now =
         elim it.if-len-le32.branch [
           | inl few ↦ grind only (few.some-is, few.join_few.ensures.value, some)
@@ -86,7 +85,8 @@ next-piece codes at {len} in_count count_is len_is seen_is kept_is kinds_is code
     let rest = drop (at + 1) codes in
     let bound = piece-bound (kind c) (map kind rest) in
     let left = length-drop (at + 1) codes in
-    let same : len ≡ piece (map kind (c ∷ rest)) = is ∙ ap piece (sym (map-drop kind at codes) ∙ ap (λ list. map kind list) step) in
+    let same : len ≡ piece (map kind (c ∷ rest)) = is
+        ∙ ap piece (sym (map-drop kind at codes) ∙ ap (λ list. map kind list) step) in
     ( omega only (same, bound.0),
       omega only (same, bound.1, left, length-map rest kind, in_text),
       subst (λ list. split list ≡ take len list ∷ split (drop (at + len) codes)) (sym step)
@@ -95,21 +95,24 @@ next-piece codes at {len} in_count count_is len_is seen_is kept_is kinds_is code
 pub words-impl-Vocabulary-push_text-overflow_add-at : goal.words-impl-Vocabulary-push_text-overflow_add-at-goal
 words-impl-Vocabulary-push_text-overflow_add-at it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
-        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value it.deref-2.ensures.value
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value
         it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     omega (in_text, it.len.ensures.value, it.len.range)
 
 pub words-impl-Vocabulary-push_text-index-2-requires : goal.words-impl-Vocabulary-push_text-index-2-requires-goal
 words-impl-Vocabulary-push_text-index-2-requires it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
-        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value it.deref-2.ensures.value
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value
         it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     (omega, grind only (in_text, it.deref-3.ensures.value))
 
 pub words-impl-Vocabulary-push_text-overflow_add-at-2 : goal.words-impl-Vocabulary-push_text-overflow_add-at-2-goal
 words-impl-Vocabulary-push_text-overflow_add-at-2 it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
-        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value it.deref-2.ensures.value
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value
         it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     omega (in_text, it.len.ensures.value, it.len.range)
 
@@ -118,7 +121,8 @@ words-impl-Vocabulary-push_text-loop-at-preserved it =
     let codes = it.characters-codes.result in
     let vocabulary = it.args.self.now in
     let (small, in_text, next) = next-piece codes it.loop-at.at
-        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value it.deref-2.ensures.value
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value
         it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     let (_, same) = it.loop-at.invariant in
     let word = take it.piece-len.result (drop it.loop-at.at codes) in
@@ -130,13 +134,21 @@ words-impl-Vocabulary-push_text-loop-at-preserved it =
             ∙ drop-take it.loop-at.at (it.loop-at.at + it.piece-len.result) codes
             ∙ ap (λ count. take count (drop it.loop-at.at codes)) count) in
     (omega (in_text, it.at.is),
-      grown it.loop-at.tokens (word_tokens vocabulary word) (all_tokens vocabulary (split (drop it.at.result codes))) one
-        (ap (λ at. it.loop-at.tokens ++ (word_tokens vocabulary word ++ all_tokens vocabulary (split (drop at codes)))) it.at.is
+      grown it.loop-at.tokens (word_tokens vocabulary word)
+          (all_tokens vocabulary (split (drop it.at.result codes))) one
+        (ap (λ at. it.loop-at.tokens ++ (word_tokens vocabulary word
+            ++ all_tokens vocabulary (split (drop at codes)))) it.at.is
           ∙ ap (λ words. it.loop-at.tokens ++ all_tokens vocabulary words) (sym next) ∙ same))
 
 pub words-impl-Vocabulary-push_text-loop-at-smaller : goal.words-impl-Vocabulary-push_text-loop-at-smaller-goal
 words-impl-Vocabulary-push_text-loop-at-smaller it =
     let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
-        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value it.deref-2.ensures.value
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value
         it.kinds_of-kinds.ensures.value it.deref.ensures.value in
     omega (small, in_text, it.at.is)
+
+pub words-impl-Vocabulary-push_text-returns-clause-plain :
+  goal.words-impl-Vocabulary-push_text-returns-clause-plain-goal
+words-impl-Vocabulary-push_text-returns-clause-plain it =
+    text-plain it.args.self.now it.ranges.self-invariant.whole it.args.text.now

@@ -12,6 +12,7 @@ mod merge;
 pub mod prompt;
 mod split;
 mod tree;
-mod utf8;
+pub mod trip;
+pub mod utf8;
 pub mod vocabulary;
 mod words;

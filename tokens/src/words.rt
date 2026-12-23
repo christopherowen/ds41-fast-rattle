@@ -3,7 +3,7 @@
 //! Ports of `encode_literal_bpe_serial` and `encode_chunk_bpe`.
 
 ghost { from Rattle.tokens.specs.Kinds use kind };
-ghost { from Rattle.tokens.specs.Words use text_tokens, token_of, word_tokens };
+ghost { from Rattle.tokens.specs.Words use ArePlain, text_tokens, token_of, word_tokens };
 ghost { from std.List use map, ◌++◌ };
 
 use crate::kinds::kind_of;
@@ -57,6 +57,7 @@ impl Vocabulary {
     #[total]
     pub fn push_text(&self, text: &[u8], tokens: &mut Vec<u32>)
         ensures { tokens.new ≡ tokens.old ++ text_tokens self.now text.now }
+        ensures plain { ArePlain self.now (text_tokens self.now text.now) }
     {
         let codes = characters(text);
         let kinds = kinds_of(&codes);

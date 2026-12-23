@@ -4,7 +4,8 @@
 
 ghost {
     from Rattle.tokens.specs.Prompt use
-        bytes_for_grammar, ends_right, first_token, has_controls, is_image, is_token, many, part_tokens, prompt_tokens, with_images
+        bytes_for_grammar, ends_right, first_token, has_controls, is_image, is_token, many, part_tokens, prompt_tokens,
+        with_images
 };
 ghost { from Rattle.tokens.specs.Vocabulary use find, known };
 ghost { from native.List use length };
@@ -164,8 +165,8 @@ impl Vocabulary {
         tokens
     }
 
-    /// The tokens of a prompt with images. Each place for an image, a special part with the text `<｜deepseek_image｜>`, becomes
-    /// as many tokens as the image needs. `sizes` says how many. Without images a place is a part like others.
+    /// The tokens of a prompt with images. Each place for an image, a special part with the text `<｜deepseek_image｜>`,
+    /// becomes as many tokens as the image needs. `sizes` says how many. Without images a place is a part like others.
     #[total]
     pub fn encode_with_images(&self, parts: &[Part], sizes: &[u32]) -> Result<WithImages, Misfit>
         ensures { result ≡ with_images self.now parts.now sizes.now }

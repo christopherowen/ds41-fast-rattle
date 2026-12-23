@@ -1,7 +1,7 @@
 //! Joining the tokens of a long piece, in a time that grows only a little faster than their number.
 //!
-//! `encode_chunk_heap` has a heap of pairs and a list with links. Here the tokens are the leaves of a tree, in which each
-//! fork knows the lowest rank below it. So the way to the next pair is as long as the tree is high.
+//! `encode_chunk_heap` has a heap of pairs and a list with links. Here the tokens are the leaves of a tree, in which
+//! each fork knows the lowest rank below it. So the way to the next pair is as long as the tree is high.
 
 ghost { from Prim.Native.Nat use min };
 ghost { from Rattle.tokens.specs.Merge use encoded, joined };

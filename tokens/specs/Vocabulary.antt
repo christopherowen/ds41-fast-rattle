@@ -4,7 +4,8 @@ from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.tokens.specs.Alphabet use bytes_of, letter_of
 from Rattle.tokens.types use
     Free, NoByte, NoToken, Special, Text, TooLarge, TooMany, Twice, merge-Merge as Merge, vocabulary-Listed as Listed,
-    vocabulary-Name as Name, vocabulary-Pair as Pair, vocabulary-Texts as Texts, vocabulary-Vocabulary as Loaded, vocabulary-Wrong as Wrong
+    vocabulary-Name as Name, vocabulary-Pair as Pair, vocabulary-Texts as Texts, vocabulary-Vocabulary as Loaded,
+        vocabulary-Wrong as Wrong
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length

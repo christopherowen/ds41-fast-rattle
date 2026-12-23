@@ -6,7 +6,9 @@ from Rattle.tokens.crate.invariants.Lowest use lowest, lowest_from
 from Rattle.tokens.specs.Merge use encoded, fits, joined, joined_from, next_merge, occurs, occurs_from, rank
 from Rattle.tokens.specs.Table use Tabled, entries, found, place
 from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not, take_next, written_next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_drop, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not, take_next,
+    written_next
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb, ltb
 from native.List use drop, drop-set_of_lt, get_elem?, length, length-append, length-drop, length-set, set, take
@@ -66,7 +68,8 @@ merge-impl-Merges-add-invariant_of-self it =
     let old : List (List Entry) = it.fields_of-self.table in
     let new : it.borrow-deref_mut.new ≡ set old it.place-at.result it.borrow-push.new =
         grind only (it.deref_mut.ensures.before, it.deref_mut.ensures.after, it.end-value) in
-    let len : length it.borrow-deref_mut.new ≡ length old = grind (new, length-set old it.place-at.result it.borrow-push.new) in
+    let len : length it.borrow-deref_mut.new ≡ length old = grind
+        (new, length-set old it.place-at.result it.borrow-push.new) in
     record { tabled = ( grind only (len, some),
       grind (it.requires, it.fields_of-self.is, it.push-2.ensures.value,
         length-append it.fields_of-self.list [ it.args.merge ]),
@@ -77,7 +80,8 @@ merge-impl-Merges-add-invariant_of-self it =
               let before = all it.place-at.result it.element-value.value in
               let after = entries-end it.place-at.result (length old) 0 it.fields_of-self.list it.args.merge in
               grind (same, was, before, after, new, len, is, it.place-at.ensures.value, it.push.ensures.value,
-                it.push-2.ensures.value, it.element-value.is, it.deref_mut.ensures.before, it.len-2.ensures.value, it.rank.is)
+                it.push-2.ensures.value, it.element-value.is, it.deref_mut.ensures.before, it.len-2.ensures.value,
+                    it.rank.is)
           | inr other ↦
               let was = at_set_other old it.place-at.result at it.borrow-push.new other in
               let after = entries-end at (length old) 0 it.fields_of-self.list it.args.merge in
@@ -148,7 +152,8 @@ lowest-bound merges (one ∷ rest) = go one rest where
   go one [] = omega
   go one (next ∷ rest) = grind only (go next rest)
 
-pub next-lowest : (merges : List Merge) (tokens : List ℕ) → next_merge merges tokens ≡ get_elem? merges (lowest merges tokens)
+pub next-lowest : (merges : List Merge) (tokens : List ℕ)
+    → next_merge merges tokens ≡ get_elem? merges (lowest merges tokens)
 next-lowest merges [] = none-fit merges where
   none-fit : (merges : List Merge) → next_merge merges [] ≡ get_elem? merges (length merges)
   none-fit [] = refl
@@ -176,7 +181,8 @@ merge-impl-Merges-next-loop-right-preserved it =
     let first : get_elem? tokens at ≡ Some it.element-tokens.value = it.element-tokens.is in
     let second : get_elem? tokens (at + 1) ≡ Some it.element-tokens-2.value =
         subst (λ i. get_elem? tokens i ≡ Some it.element-tokens-2.value) now it.element-tokens-2.is in
-    let rank : it.rank-rank.result ≡ rank merges it.element-tokens.value it.element-tokens-2.value = it.rank-rank.ensures.value in
+    let rank : it.rank-rank.result
+        ≡ rank merges it.element-tokens.value it.element-tokens-2.value = it.rank-rank.ensures.value in
     let left = lowest-left merges tokens at first second in
     elim it.if-rank-best.branch [
       | inl way ↦
@@ -281,4 +287,5 @@ merge-impl-Merges-join_few-loop-self-preserved it =
         grind only (rest, set_it, replaced old at token (grind only (inside, same)), is_joined, same) in
     let len : length old ≡ length it.borrow-remove.new + 1 =
         grind only (it.remove.ensures.len, set_it, length-set old at token) in
-    sym (encoded-step merges old it.borrow-remove.new merge (grind only (is_next, same)) new len) ∙ it.loop-self.invariant
+    sym (encoded-step merges old it.borrow-remove.new merge (grind only (is_next, same)) new len)
+        ∙ it.loop-self.invariant

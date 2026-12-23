@@ -25,7 +25,8 @@ decode-push_letters-loop-at-preserved it =
 -- The first token, and then the others.
 said-next : (vocabulary : Vocabulary) (now : Started) (token : ℕ) (rest : List ℕ) (old : List Letter)
     {new : List Letter} {after : Started} {tokens : List ℕ} → tokens ≡ token ∷ rest
-    → new ≡ old ++ (said_one (known vocabulary.names token) now).0 → after ≡ (said_one (known vocabulary.names token) now).1
+    → new ≡ old ++ (said_one (known vocabulary.names token) now).0
+        → after ≡ (said_one (known vocabulary.names token) now).1
     → (new ++ (said_from vocabulary after rest).0 ≡ old ++ (said_from vocabulary now tokens).0)
       × ((said_from vocabulary after rest).1 ≡ (said_from vocabulary now tokens).1)
 said-next vocabulary now token rest old {new} {after} {tokens} is out state =
@@ -41,7 +42,8 @@ decode-impl-Decoder-push-loop-at-preserved it =
     let (in_text, out, state) = it.loop-at.invariant in
     let vocabulary = it.args.vocabulary.now in
     let step = drop_next it.args.tokens.now it.loop-at.at it.element-tokens.is in
-    let more = said-next vocabulary it.loop-at.self.started it.element-tokens.value (drop (it.loop-at.at + 1) it.args.tokens.now)
+    let more = said-next vocabulary it.loop-at.self.started it.element-tokens.value
+        (drop (it.loop-at.at + 1) it.args.tokens.now)
         it.loop-at.out step it.push_one.ensures.out it.push_one.ensures.state in
     let after : ℕ → List Letter × Started =
         λ at. said_from vocabulary it.borrow-push_one-2.new.started (drop at it.args.tokens.now) in
@@ -82,10 +84,12 @@ decode-decode-loop-at-preserved it =
     let (in_text, out, state) = it.loop-at.invariant in
     let vocabulary = it.args.vocabulary.now in
     let steps = it.args.steps.now in
-    let step : all_tokens (drop it.loop-at.at steps) ≡ it.deref.result.now ++ all_tokens (drop (it.loop-at.at + 1) steps) =
+    let step : all_tokens (drop it.loop-at.at steps) ≡ it.deref.result.now
+        ++ all_tokens (drop (it.loop-at.at + 1) steps) =
         ap all_tokens (drop_next steps it.loop-at.at it.element-steps.is)
           ∙ ap (λ list. list ++ all_tokens (drop (it.loop-at.at + 1) steps)) (sym it.deref.ensures.value) in
-    let more = said-more vocabulary it.loop-at.decoder.started it.deref.result.now (all_tokens (drop (it.loop-at.at + 1) steps))
+    let more = said-more vocabulary it.loop-at.decoder.started it.deref.result.now
+        (all_tokens (drop (it.loop-at.at + 1) steps))
         it.loop-at.out step it.push.ensures.out it.push.ensures.state in
     let after : ℕ → List Letter × Started =
         λ at. said_from vocabulary it.borrow-push-2.new.started (all_tokens (drop at steps)) in
@@ -101,6 +105,8 @@ decode-decode-returns it =
         drop_of_length-le steps (grind only (it.loop-at-test.is, it.len.ensures.value)) in
     let said_it = ap (λ list. said_from vocabulary it.loop-at.decoder.started (all_tokens list)) all in
     let whole = said_from vocabulary nothing (all_tokens steps) in
-    let out_is : it.loop-at.out ≡ whole.0 = sym (append-nil it.loop-at.out) ∙ ap (λ text. it.loop-at.out ++ text.0) (sym said_it) ∙ out in
+    let out_is : it.loop-at.out ≡ whole.0 = sym (append-nil it.loop-at.out)
+        ∙ ap (λ text. it.loop-at.out ++ text.0) (sym said_it) ∙ out in
     let state_is : it.loop-at.decoder.started ≡ whole.1 = ap (λ text. text.1) (sym said_it) ∙ state in
-    it.finish.ensures.out ∙ ap (λ (text : List Letter × Started). text.0 ++ ended_letters text.1) (λ i. (out_is i, state_is i))
+    it.finish.ensures.out ∙ ap (λ (text : List Letter × Started). text.0 ++ ended_letters text.1)
+        (λ i. (out_is i, state_is i))

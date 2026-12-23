@@ -48,8 +48,8 @@ abbrev pub in_runs : List ℕ → (c so_far : ℕ) → ℕ
 in_runs [] c so_far = so_far
 in_runs (run ∷ rest) c so_far = cond (ltb c (run / 512)) so_far (in_runs rest c (run % 512))
 
--- Runs of characters of the same kind, in order: 512 times the first character, plus the kind. No proof can say that this
--- is Unicode's table. `tests/tokens_diff.rs` compares every character with Rust's.
+-- Runs of characters of the same kind, in order: 512 times the first character, plus the kind. No proof can say that
+-- this is Unicode's table. `tests/tokens_diff.rs` compares every character with Rust's.
 unfoldable pub runs : List ℕ
 runs = [
     0, 4612, 5252, 5636, 6788, 7168, 16644, 16962, 24584, 29762, 33313, 46658, 49697, 63042, 65024, 68100, 68608,

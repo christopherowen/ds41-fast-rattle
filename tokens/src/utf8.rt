@@ -8,8 +8,8 @@ ghost { from std.List use List, ◌++◌ };
 
 use std::vec::Vec;
 
-/// What is known of a character of which some bytes came. `left` bytes are missing, and it is a 0 between characters. The next
-/// byte must be from `low` to `high`.
+/// What is known of a character of which some bytes came. `left` bytes are missing, and it is a 0 between characters.
+/// The next byte must be from `low` to `high`.
 #[derive(Clone, Copy)]
 pub struct Started {
     pub(crate) left: u32,
@@ -94,10 +94,10 @@ pub(crate) fn read_from(started: Started, bytes: &[u8], out: &mut Vec<char>) -> 
     started
 }
 
-/// The characters of a text. Each longest start of a character that doesn't go on, and each other byte that isn't UTF-8, is one
-/// `BAD`.
+/// The characters of a text. Each longest start of a character that doesn't go on, and each other byte that isn't
+/// UTF-8, is one `BAD`.
 #[total]
-pub(crate) fn characters(text: &[u8]) -> Vec<char>
+pub fn characters(text: &[u8]) -> Vec<char>
     ensures { result ≡ read text.now }
     ensures valid { (codes : List ℕ) → Encodes codes text.now → result ≡ codes }
 {

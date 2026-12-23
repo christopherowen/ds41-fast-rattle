@@ -25,10 +25,12 @@ alphabet-bytes_of-loop-at-preserved it =
         elim it.if-byte-lt256.branch [
           | inl own ↦ grind (own.bytes-is, own.push.ensures, own.if-byte-lt256.is, it.byte_of-byte.ensures.value)
           | inr other ↦ grind (other.bytes-is, other.extend_from_slice.ensures, other.as_bytes.ensures,
-              other.push-else-byte-lt256.ensures, other.new-own.ensures, other.if-byte-lt256.is, it.byte_of-byte.ensures.value)
+              other.push-else-byte-lt256.ensures, other.new-own.ensures, other.if-byte-lt256.is,
+                  it.byte_of-byte.ensures.value)
         ] in
     (omega,
-      grown it.loop-at.bytes (bytes_of_letter it.element-spelled.value) (bytes_of (drop it.at.result it.args.spelled.now)) one
+      grown it.loop-at.bytes (bytes_of_letter it.element-spelled.value)
+          (bytes_of (drop it.at.result it.args.spelled.now)) one
         (grind only (step, same, it.at.is)))
 
 -- Each byte has its own character.

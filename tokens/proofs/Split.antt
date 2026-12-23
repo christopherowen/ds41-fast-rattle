@@ -6,7 +6,9 @@ from Rattle.tokens.specs.Kinds use ascii_letter, han, kind, letter, line_end, nu
 from Rattle.tokens.specs.Split use cut, goes_on, has, piece, run, signs, spaces, split, upto_last
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
 from RattleGenerated.Prelude use Some
-from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take, take
+from native.List use
+    drop, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take, take,
+    take-append-drop
 from std.Bool use cond, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -74,7 +76,8 @@ split-spaces-returns it =
               (sym (some.goes_on.ensures.value ∙ ap goes_on some.index.ensures.value) ∙ some.if-goes_on.is)
               (way.value-is ∙ some.value-is)
           | inr none ↦ elim none.not-then-more-gt0.branch [
-              | inl other ↦ all-of-them more lines way.if-lines-gt0.is (inl other.if-more-gt0.is) (way.value-is ∙ none.value-is)
+              | inl other ↦ all-of-them more lines way.if-lines-gt0.is (inl other.if-more-gt0.is)
+                  (way.value-is ∙ none.value-is)
               | inr other ↦ all-of-them more lines way.if-lines-gt0.is
                   (inr (sym (other.goes_on.ensures.value ∙ ap goes_on other.index.ensures.value) ∙ other.if-goes_on.is))
                   (way.value-is ∙ none.value-is)
@@ -99,7 +102,8 @@ spaces-bound kind rest =
 
 pub piece-bound : (kind : ℕ) (rest : List ℕ) → (1 ≤ piece (kind ∷ rest)) × (piece (kind ∷ rest) ≤ 1 + length rest)
 piece-bound kind rest =
-    grind only (run-bound number rest, run-bound han rest, run-bound ascii_letter rest, run-bound letter rest, signs-bound rest,
+    grind only (run-bound number rest, run-bound han rest, run-bound ascii_letter rest, run-bound letter rest,
+        signs-bound rest,
       spaces-bound kind rest)
 
 -- With room for all of the text it doesn't matter how much more there is.
@@ -126,3 +130,22 @@ split-next c rest =
     let left = length-drop len (c ∷ rest) in
     ap (λ later. take len (c ∷ rest) ∷ later)
       (cut-same (length rest) (length (drop len (c ∷ rest))) (drop len (c ∷ rest)) (omega only (left, bound.0)) omega)
+
+-- The pieces together are the text.
+abbrev pub glued : (words : List (List ℕ)) → List ℕ
+glued [] = []
+glued (word ∷ later) = word ++ glued later
+
+glued-cut : (most : ℕ) (text : List ℕ) → length text ≤ most → glued (cut most text) ≡ text
+glued-cut zero [] few = refl
+glued-cut zero (c ∷ rest) few = absurd (omega only (few))
+glued-cut (suc most) [] few = refl
+glued-cut (suc most) (c ∷ rest) few =
+    let len = piece (map kind (c ∷ rest)) in
+    let bound = piece-bound (kind c) (map kind rest) in
+    let left = length-drop len (c ∷ rest) in
+    ap (λ later. take len (c ∷ rest) ++ later) (glued-cut most (drop len (c ∷ rest)) (omega only (left, bound.0, few)))
+      ∙ take-append-drop len (c ∷ rest)
+
+pub glued-split : (text : List ℕ) → glued (split text) ≡ text
+glued-split text = glued-cut (length text) text omega

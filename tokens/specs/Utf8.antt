@@ -1,5 +1,5 @@
--- Characters from UTF-8, one byte at a time. Bytes that aren't UTF-8 give U+FFFD, as `String::from_utf8_lossy` does: one for
--- each longest start of a character that doesn't go on, and one for each other byte.
+-- Characters from UTF-8, one byte at a time. Bytes that aren't UTF-8 give U+FFFD, as `String::from_utf8_lossy` does:
+-- one for each longest start of a character that doesn't go on, and one for each other byte.
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.tokens.types use utf8-Started as Started

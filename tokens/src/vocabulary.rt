@@ -2,7 +2,10 @@
 //!
 //! Ports of `from_parts`, `special_token_id`, `contains_token_id` and `grammar_vocab`.
 
-ghost { from Rattle.tokens.specs.Vocabulary use Holds, Whole, find, known, load, merge_of, merges_of, named, place_of, put, resolve, same };
+ghost {
+    from Rattle.tokens.specs.Vocabulary use
+        Holds, Whole, find, known, load, merge_of, merges_of, named, place_of, put, resolve, same
+};
 ghost { from Rattle.tokens.specs.Vocabulary use starts_of, with_special, with_text };
 ghost { from Rattle.tokens.types use vocabulary-Listed as Listed };
 ghost { from native.List use drop, length };

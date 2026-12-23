@@ -16,12 +16,14 @@ from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub prompt-find-returns-then-same : goal.prompt-find-returns-then-same-goal
 prompt-find-returns-then-same it =
-    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is, it.same.ensures.value,
+    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is,
+        it.same.ensures.value,
       it.deref.ensures.value)
 
 pub prompt-find-loop-at-preserved : goal.prompt-find-loop-at-preserved-goal
 prompt-find-loop-at-preserved it =
-    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is, it.same.ensures.value,
+    grind (drop_next it.args.list.now it.loop-at.at it.element-list.is, it.loop-at.invariant, it.if-same.is,
+        it.same.ensures.value,
       it.deref.ensures.value, it.at.is)
 
 pub prompt-impl-Vocabulary-encode-loop-at-preserved : goal.prompt-impl-Vocabulary-encode-loop-at-preserved-goal
@@ -41,13 +43,15 @@ placed-image : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part
     {parts : List Part} {whole : Result WithImages Misfit} → parts ≡ part ∷ later → is_image part ≡ true
     → placed vocabulary (record { tokens = tokens; starts = starts; }) parts sizes ≡ whole
     → next_image sizes (λ size left.
-        placed vocabulary (record { tokens = tokens ++ many size; starts = starts ++ [ length tokens ]; }) later left) ≡ whole
+        placed vocabulary (record { tokens = tokens ++ many size; starts = starts ++ [ length tokens ]; }) later left)
+            ≡ whole
 placed-image vocabulary tokens starts part later sizes {parts} {whole} is here same = grind only (is, here, same)
 
 placed-other : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part) (later : List Part) (sizes : List ℕ)
     {parts : List Part} {whole : Result WithImages Misfit} → parts ≡ part ∷ later → is_image part ≡ false
     → placed vocabulary (record { tokens = tokens; starts = starts; }) parts sizes ≡ whole
-    → placed vocabulary (record { tokens = tokens ++ part_tokens vocabulary part; starts = starts; }) later sizes ≡ whole
+    → placed vocabulary (record { tokens = tokens ++ part_tokens vocabulary part; starts = starts; }) later sizes
+        ≡ whole
 placed-other vocabulary tokens starts part later sizes {parts} {whole} is here same = grind only (is, here, same)
 
 pub prompt-impl-Vocabulary-encode_with_images-returns-then-len-len :
@@ -59,7 +63,8 @@ prompt-impl-Vocabulary-encode_with_images-returns-then-len-len it =
     let none : drop (length starts) it.args.sizes.now ≡ [] =
         drop_of_length-le it.args.sizes.now (grind only (it.if-len-len.is, it.len-then-is_image.ensures.value,
           it.len-then-is_image-2.ensures.value)) in
-    let next = placed-image it.args.self.now it.loop-at.tokens starts it.element-parts.value (drop (it.loop-at.at + 1) parts)
+    let next = placed-image it.args.self.now it.loop-at.tokens starts it.element-parts.value
+        (drop (it.loop-at.at + 1) parts)
         (drop (length starts) it.args.sizes.now) (drop_next parts it.loop-at.at it.element-parts.is)
         (sym it.is_image.ensures.value ∙ it.if-is_image.is) same in
     grind only (none, next)
@@ -87,7 +92,8 @@ prompt-impl-Vocabulary-encode_with_images-loop-at-preserved it =
               grind only (place.starts-is, place.push.ensures.value, place.len-then-is_image-4.ensures.value) in
           let more : length it.if-is_image.starts ≡ length starts + 1 =
               grind only (starts_are, length-append starts [ start ]) in
-          (omega, grind only (more, place.if-len-len.is, place.len-then-is_image.ensures.value, place.len-then-is_image-2.ensures.value),
+          (omega, grind only (more, place.if-len-len.is, place.len-then-is_image.ensures.value,
+              place.len-then-is_image-2.ensures.value),
             grind only (size, next, more, starts_are, place.tokens-is, place.push_image.ensures.value, it.at.is))
       | inr other ↦
           let next = placed-other vocabulary it.loop-at.tokens starts part later (drop (length starts) sizes) step

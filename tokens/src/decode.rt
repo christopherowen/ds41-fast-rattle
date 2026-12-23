@@ -11,8 +11,8 @@ use crate::utf8::{read_from, Started, BAD, NOTHING};
 use crate::vocabulary::{known, same, Name, Vocabulary};
 use std::vec::Vec;
 
-/// A character of an answer. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other tokens can spell the
-/// same characters, and those mean nothing.
+/// A character of an answer. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other tokens can
+/// spell the same characters, and those mean nothing.
 #[derive(Clone, Copy)]
 pub struct Letter {
     pub code: char,
