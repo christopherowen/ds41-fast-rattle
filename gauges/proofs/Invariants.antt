@@ -1,0 +1,61 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.gauges.crate.given as given
+use Rattle.gauges.specs as specs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use MutValue
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from Rattle.gauges.types use write-Kind as Kind
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub write-next_digit {𝓁} : given.write-next_digit-given {𝓁, _}
+write-next_digit = record {
+  loop-count = λ now.
+      (now.rest * now.count ≡ now.all * now.digit + now.left) × (now.left < now.all) × (now.digit ≤ now.count)
+        × (now.count ≤ 10);
+  loop-count-measure = λ now. 10 - now.count;
+}
+
+abbrev pub write-ratio {𝓁} : given.write-ratio-given {𝓁, _}
+write-ratio = record {
+  loop-count = λ now.
+      (now.args.part % now.args.all * specs.power now.count ≡ now.args.all * now.millionths + now.left)
+        × (now.left < now.args.all) × (now.millionths < specs.power now.count) × (now.count ≤ 6);
+  loop-count-measure = λ now. 6 - now.count;
+}
+
+abbrev pub are_small : (bounds : List ℕ) → Bool
+are_small [] = true
+are_small (most ∷ rest) = not (ltb 300000 most) && are_small rest
+
+abbrev pub times-impl-Times-new {𝓁} : given.times-impl-Times-new-given {𝓁, _}
+times-impl-Times-new = record {
+  loop-most = λ now.
+      (specs.buckets_for [] specs.bounds ≡ now.buckets ++ specs.buckets_for [] now.most-iterator)
+        × (are_small now.most-iterator ≡ true);
+}
+
+abbrev pub times-impl-Times-add {𝓁} : given.times-impl-Times-add-given {𝓁, _}
+times-impl-Times-add = record {
+  loop-bucket = λ now.
+      specs.buckets_after now.nanos now.args.self.old.buckets
+        ≡ now.self.old.buckets ++ specs.buckets_after now.nanos now.bucket-iterator;
+}
+
+abbrev pub times-impl-Times-push {𝓁} : given.times-impl-Times-push-given {𝓁, _}
+times-impl-Times-push = record {
+  loop-bucket = λ now.
+      let name = now.name.now in
+      let head = specs.text_of [ specs.Help name now.help.now, specs.IsKind name Kind.Histogram ] in
+      now.args.out.old ++ (head ++ specs.text_of (specs.bucket_rows name now.self.now.buckets))
+        ≡ now.out.old ++ specs.text_of (specs.bucket_rows name now.bucket-iterator);
+}
+
+abbrev pub write-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
+write-push_number-size _ n = n
+
+abbrev pub write-push_digits-size : (out : MutValue (List ℕ)) (count n : ℕ) → ℕ
+write-push_digits-size _ count _ = count

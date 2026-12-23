@@ -40,8 +40,8 @@ function states what it does, and the build fails unless a proof shows that it d
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
 | `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
-| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved. Reading `tokenizer.json` is missing |
-| `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
+| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
+| `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. It has a place for each image, and no others. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
 | `shelf` | Where parked conversations lie on the disk, and each step that changes it. It may crash after any step, and each write that wasn't synced may be there, or not, or torn. Still every record that is found afterwards has all of its own data, every stored one is found unless it was dropped, and no block with data is forgotten. That holds whatever is asked for in between and whichever step fails | Proved, if no torn entry has the right SHA-256 |
 | `label` | The bytes of that file: what is written is read again as it was, and an entry that is accepted has only blocks that exist, none of them twice | Proved |
 | `recall` | Which stored conversation a prompt gets back: the one that leaves the fewest rows. What to read into which place, so that nothing is overwritten that the GPU still copies, and when to give up. How fast to write, which slot is stored next, and that all ranks use the same record or none does | Proved |
@@ -49,6 +49,9 @@ function states what it does, and the build fails unless a proof shows that it d
 | `stops` | Where an answer ends: at the first stop sequence in its text, or because the engine is done. The text that is sent is exactly the text before that, and it waits only while it could still begin a stop sequence | Proved |
 | `answers` | The answers of the OpenAI and Anthropic interfaces, whole and as a stream, byte for byte. A JSON reader gets each text back as it was. A client can take the events apart again, whatever the model or a request wrote. A client that puts the pieces of a call or a text together has in the end what the whole answer has | Proved. The reader of JSON is not here yet, so the calls of custom tools in `/v1/responses` are missing |
 | `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
+| `replies` | The answers that `/v1/responses` keeps, so that a later request can go on from one. A conversation is a chain of turns, and answers to the same turn share all before it. It keeps all its items in order for as long as an answer or a request needs it, whatever is deleted. After each call there are no more answers and bytes than the limits say, and none that is too old. The first to go is the one that nobody asked for longest | Proved, with sizes that `replies` counts itself |
+| `gauges` | The text of `/metrics`. Each counter is where it belongs, and whoever reads the text line by line finds each name with its number. Each bucket has the count of all times up to its bound, and fractions are the nearest ones with six digits | Proved, without floats |
+| `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved. DeepSeek's own file hasn't been tried |
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, and the fewest digits that read as an `f64`. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved. The sockets are missing |
@@ -98,7 +101,7 @@ research preview that its authors say isn't maintained or audited.
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
 | `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
-| `chat` | `encoding1214.rs` of the server | 302,000 conversations, as they are and with their messages in order, those that it refuses too, all the same |
+| `chat` | `encoding1214.rs` of the server | 300,000 conversations, as they are and with their messages in order, those that it refuses too. All the same but for 2,566 and 3,575 with an image where the prompt has no place for one: `chat` refuses these |
 | `shelf` and `label` | `nvme_kv::Store` and `Writer`, with real files | 42,000 calls and 16,000 records. The file is the same byte by byte, also after 3,400 starts with 970 damaged entries, but for [what differs on purpose](docs/port.md#where-it-differs-from-the-c-on-purpose). The C++'s `nvme_kv_ctl.py` reads it too. Then 2,200 power cuts, which kept, lost or tore any write that wasn't synced: each record that was found had all of its data, and none was missing |
 | `recall` | `Index`, `rows_left`, `stored_len`, the chains, `SegmentList`, `Reader` with real files, and copies of `Writer::pace` and `nvme_kv_spill_one_locked` | 200,000 questions of one record, 21,000 searches, 10,000 payloads, 1,200 records read and 1.1 million other steps, all the same but for what differs on purpose: 755 searches gave a better answer |
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
@@ -106,9 +109,12 @@ research preview that its authors say isn't maintained or audited.
 | `answers` | `format_openai_chat_response_with_stop`, `format_anthropic_message_response_with_stop`, the code that writes in the three `serve_parsed_*_live`, and `Envelope`, `Output` and `generate` of `responses.rs` | 85,000 answers, each in 10 forms, with 1.9 GB of text, all the same byte for byte |
 | `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others | 29,516 questions. 24,869 of them need 844,140 pieces, and all are the same |
 | `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
+| `replies` | `ResponseStore`, `History` and `Segment` of `response_store.rs`, with a clock that the test sets | 7,000 plays with 720,000 events, all the same: which answers are there, their bytes, what each one says, and all items of the conversations |
+| `gauges` | `format_prometheus_with_limits`, `format_prefix_prometheus`, `format_frontend_prometheus`, `FeatureCache::prometheus` and `FrontendMetrics` | 42,000 pages with 3.7 million lines, all the same but for 9,500 pages with a [nearer fraction](docs/port.md#where-it-differs-from-the-c-on-purpose) |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
 | `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
+| `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
 | `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64` | 100,000 texts, all the same |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
@@ -165,16 +171,20 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `links` | 59 of 59 | |
 | `rounds` | 30 of 30 | |
 | `pace` | 30 of 30 | |
+| `replies` | 30 of 30 | |
+| `gauges` | 22 of 22 | |
+| `digest` | 24 of 24 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
 | `wire` | 53 of 53 | |
 | `links` | 59 of 59 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
-| `chat` | 27 of 27 | |
+| `chat` | 30 of 30 | |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
+| `lists` | 26 of 26 | |
 | `json` | 24 of 24 | |
 | `decimal` | 35 of 35 | |
 | `http` | 33 of 33 | |
@@ -214,7 +224,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //links //crew //pipes //ranks //settings //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //cards //slabs //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //reads //rounds //wire //links //crew //pipes //ranks //settings //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //cards //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

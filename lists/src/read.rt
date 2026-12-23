@@ -1,0 +1,214 @@
+//! From the file's text to the lists.
+
+ghost {
+    from Rattle.lists.specs use
+        Fits, Reads, added, added_token, entries_of, id_of, items_of, lists_of, merges, pair_of, part_of, split,
+        text_of, text_pair, vocab
+};
+ghost { from Rattle.json.specs use Means };
+ghost { from Rattle.json.types use Json as Value };
+ghost { from Rattle.lists.types use Lists as Found };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use drop };
+
+use crate::{Lists, Part, Wrong};
+use decimal::integer::natural_in;
+use json::message::push_number;
+use json::read::parse_json;
+use json::{Entry, Json};
+use std::vec::Vec;
+use tokens::utf8::characters;
+use tokens::vocabulary::{Listed, Pair};
+
+/// The lists of a file's text.
+///
+/// `exact` says that they have what stands in the file, all of it and in its order: `Reads` writes each token and merge
+/// out again, and that is what the file has in its place. `all` says that every file with such lists is taken, if its
+/// IDs are below 2^32.
+#[total]
+pub fn read(text: &[u8]) -> Result<Lists, Wrong>
+    ensures exact { (lists : Found) → result ≡ Ok lists → (file : Value) × Means text.now file × Reads file lists }
+    ensures all {
+        (file : Value) (lists : Found) → Means text.now file → Reads file lists → Fits lists → result ≡ Ok lists
+    }
+{
+    match parse_json(text) {
+        Ok(file) => lists_of(&file),
+        Err(wrong) => Err(Wrong::NoJson(wrong)),
+    }
+}
+
+/// The lists of a file that is read already.
+#[total]
+pub fn lists_of(file: &Json) -> Result<Lists, Wrong>
+    ensures { result ≡ lists_of file.now }
+{
+    entries_of(file, Part::File)?;
+    let specials = added(items_of(part_of(file, b"added_tokens", Part::Added)?, Part::Added)?)?;
+    let model = part_of(file, b"model", Part::Model)?;
+    entries_of(model, Part::Model)?;
+    let texts = vocab(entries_of(part_of(model, b"vocab", Part::Vocab)?, Part::Vocab)?)?;
+    let merges = merges(items_of(part_of(model, b"merges", Part::Merges)?, Part::Merges)?)?;
+    Ok(Lists { texts, specials, merges })
+}
+
+#[total]
+fn part_of<'a>(owner: &'a Json, name: &[u8], part: Part) -> Result<&'a Json, Wrong>
+    ensures { elim result [ Ok found ↦ Ok found.now | Err wrong ↦ Err wrong ] ≡ part_of owner.now name.now part }
+{
+    match owner.get(name) {
+        Some(found) => Ok(found),
+        None => Err(Wrong::Missing(part)),
+    }
+}
+
+#[total]
+fn items_of<'a>(value: &'a Json, part: Part) -> Result<&'a [Json], Wrong>
+    ensures { elim result [ Ok items ↦ Ok items.now | Err wrong ↦ Err wrong ] ≡ items_of value.now part }
+{
+    match value {
+        Json::Arr(items) => Ok(items),
+        _ => Err(Wrong::Kind(part)),
+    }
+}
+
+#[total]
+fn entries_of<'a>(value: &'a Json, part: Part) -> Result<&'a [Entry], Wrong>
+    ensures { elim result [ Ok entries ↦ Ok entries.now | Err wrong ↦ Err wrong ] ≡ entries_of value.now part }
+{
+    match value {
+        Json::Obj(entries) => Ok(entries),
+        _ => Err(Wrong::Kind(part)),
+    }
+}
+
+// ---- Tokens
+
+#[total]
+fn added(items: &[Json]) -> Result<Vec<Listed>, Wrong>
+    ensures { result ≡ added items.now [] }
+{
+    let mut out = Vec::new();
+    for item in items {
+        match added_token(item) {
+            Some(listed) => out.push(listed),
+            None => return Err(Wrong::Token(out.len())),
+        }
+    }
+    Ok(out)
+}
+
+#[total]
+fn added_token(item: &Json) -> Option<Listed>
+    ensures { result ≡ added_token item.now }
+{
+    let id = id_of(item.get(b"id")?)?;
+    let text = text_of(item.get(b"content")?)?;
+    Some(Listed { text, id })
+}
+
+#[total]
+fn vocab(entries: &[Entry]) -> Result<Vec<Listed>, Wrong>
+    ensures { result ≡ vocab entries.now [] }
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        match id_of(&entry.value) {
+            Some(id) => out.push(Listed { text: characters(&entry.key), id }),
+            None => return Err(Wrong::Id(out.len())),
+        }
+    }
+    Ok(out)
+}
+
+/// A whole number below 2^32, as it would be written: without a sign, a point, an exponent or a zero in front.
+#[total]
+fn id_of(value: &Json) -> Option<u32>
+    ensures { result ≡ id_of value.now }
+{
+    let Json::Num(text) = value else { return None };
+    let id = natural_in(text, 0xffff_ffff)?;
+    let mut own = Vec::new();
+    push_number(&mut own, id);
+    if *own == **text { Some(id as u32) } else { None }
+}
+
+#[total]
+fn text_of(value: &Json) -> Option<Vec<char>>
+    ensures { result ≡ text_of value.now }
+{
+    match value {
+        Json::Str(text) => Some(characters(text)),
+        _ => None,
+    }
+}
+
+// ---- Merges
+
+#[total]
+fn merges(items: &[Json]) -> Result<Vec<Pair>, Wrong>
+    ensures { result ≡ merges items.now [] }
+{
+    let mut out = Vec::new();
+    for item in items {
+        match pair_of(item) {
+            Some(pair) => out.push(pair),
+            None => return Err(Wrong::Merge(out.len())),
+        }
+    }
+    Ok(out)
+}
+
+#[total]
+fn pair_of(item: &Json) -> Option<Pair>
+    ensures { result ≡ pair_of item.now }
+{
+    match item {
+        Json::Str(text) => split(characters(text)),
+        Json::Arr(items) => text_pair(items),
+        _ => None,
+    }
+}
+
+#[total]
+fn text_pair(items: &[Json]) -> Option<Pair>
+    ensures { result ≡ text_pair items.now }
+{
+    if items.len() != 2 {
+        return None;
+    }
+    let left = text_of(&items[0])?;
+    let right = text_of(&items[1])?;
+    Some(Pair { left, right })
+}
+
+/// `split_once(' ')`
+#[total]
+fn split(codes: Vec<char>) -> Option<Pair>
+    ensures { result ≡ split codes }
+{
+    let mut left = Vec::new();
+    let mut at = 0;
+    while at < codes.len() {
+        let code = codes[at];
+        at += 1;
+        if code == ' ' {
+            return Some(Pair { left, right: from(&codes, at) });
+        }
+        left.push(code);
+    }
+    None
+}
+
+#[total]
+fn from(codes: &[char], start: usize) -> Vec<char>
+    ensures { result ≡ drop start codes.now }
+{
+    let mut out = Vec::new();
+    let mut at = start;
+    while at < codes.len() {
+        out.push(codes[at]);
+        at += 1;
+    }
+    out
+}

@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
 from Rattle.calls.specs use
-    Waits, again, begins, could, could_be, fault, find, first, go, is_broken, is_strict, look, ordinary, pass, plain, plains, read, same, settle, sign_at, signs, step,
-    step_for, text_of
+    Waits, again, begins, could, could_be, fault, find, first, go, is_broken, is_strict, look, ordinary, pass, plain,
+    plains, read, same, settle, sign_at, signs, step, step_for,
+    steps, text_of
 from Rattle.calls.types use Event, Letter, Place, Sign, State
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -36,7 +37,8 @@ calm _ [] = true
 calm _ (_ ∷ []) = true
 calm quotes (letter ∷ (next ∷ rest)) = not (opens quotes letter) && calm quotes (next ∷ rest)
 
-no-sign : (tools : Bool) (place : Place) (letter : Letter) (text : List Letter) → is_strict place ≡ false → opens true letter ≡ false
+no-sign : (tools : Bool) (place : Place) (letter : Letter) (text : List Letter) → is_strict place ≡ false
+    → opens true letter ≡ false
     → find (signs tools place) (letter ∷ text) ≡ None
 no-sign tools Place.InThought letter text loose never = grind_qf only never
 no-sign true Place.InText letter text loose never = grind_qf only never
@@ -50,7 +52,8 @@ no-sign tools Place.InKey letter text loose never = grind_qf only never
 no-sign tools Place.AtKind letter text loose never = absurd (grind_qf only loose)
 no-sign tools Place.InValue letter text loose never = grind_qf only never
 
-still-loose : (state : State) (letter : Letter) → is_strict state.place ≡ false → is_strict (plain state letter).1.place ≡ false
+still-loose : (state : State) (letter : Letter) → is_strict state.place ≡ false
+    → is_strict (plain state letter).1.place ≡ false
 still-loose state letter loose = grind_qf only loose
 
 pub one-plain : (state : State) (letter : Letter) (text : List Letter) → is_strict state.place ≡ false
@@ -68,7 +71,8 @@ quiet-read state (letter ∷ letters) rest loose is_quiet =
       ∙ ap (next.0 ++◌) (quiet-read next.1 letters rest (still-loose state letter loose) (grind_qf only is_quiet))
       ∙ sym (append_assoc next.0 (plains next.1 letters).0 (read (plains next.1 letters).1 0 rest))
 
-no-call : (letter : Letter) (text : List Letter) → opens false letter ≡ false → find [ Sign.OpenCall, Sign.CloseCalls ] (letter ∷ text) ≡ None
+no-call : (letter : Letter) (text : List Letter) → opens false letter ≡ false
+    → find [ Sign.OpenCall, Sign.CloseCalls ] (letter ∷ text) ≡ None
 no-call letter text never = grind_qf only never
 
 -- Between calls, such characters mean nothing.
@@ -76,7 +80,8 @@ quiet-calls : (state : State) (letters rest : List Letter) → quiet false lette
     → read (go state Place.InCalls) 0 (letters ++ rest) ≡ read (go state Place.InCalls) 0 rest
 quiet-calls _ [] _ _ = refl
 quiet-calls state (letter ∷ letters) rest is_quiet =
-    one-plain (go state Place.InCalls) letter (letters ++ rest) refl (no-call letter (letters ++ rest) (grind_qf only is_quiet))
+    one-plain (go state Place.InCalls) letter (letters ++ rest) refl
+        (no-call letter (letters ++ rest) (grind_qf only is_quiet))
       ∙ quiet-calls state letters rest (grind_qf only is_quiet)
 
 -- ## What is held
@@ -86,7 +91,8 @@ calm-start : (quotes : Bool) (letters whole : List Letter) → could_be letters 
 calm-start _ [] _ _ _ = refl
 calm-start _ (_ ∷ _) [] never _ = absurd (grind only never)
 calm-start _ (_ ∷ letters) (_ ∷ []) never _ = absurd (grind only never)
-calm-start quotes (_ ∷ letters) (_ ∷ (next ∷ whole)) start is_calm = grind (calm-start quotes letters (next ∷ whole), start, is_calm)
+calm-start quotes (_ ∷ letters) (_ ∷ (next ∷ whole)) start is_calm =
+    grind (calm-start quotes letters (next ∷ whole), start, is_calm)
 
 abbrev are_calm : (quotes : Bool) → List Sign → Bool
 are_calm _ [] = true
@@ -144,14 +150,16 @@ not-begins-more _ _ [] never _ = absurd (grind only never)
 not-begins-more [] _ (_ ∷ _) _ never = absurd (grind only never)
 not-begins-more (_ ∷ text) more (_ ∷ start) not_yet never = grind (not-begins-more text more start, not_yet, never)
 
-none-later : (all : List Sign) (text more : List Letter) → find all text ≡ None → could all text ≡ false → find all (text ++ more) ≡ None
+none-later : (all : List Sign) (text more : List Letter) → find all text ≡ None → could all text ≡ false
+    → find all (text ++ more) ≡ None
 none-later [] _ _ _ _ = refl
 none-later (sign ∷ all) text more none never =
     let here : begins text (text_of sign) ≡ false = grind_qf only none in
     rw (not-begins-more text more (text_of sign) here (grind_qf only never))
       (none-later all text more (grind_qf only (none, here)) (grind_qf only never))
 
-exact : (held : List Letter) (last : Letter) (whole : List Letter) → begins (held ++ [ last ]) whole ≡ true → begins held whole ≡ false
+exact : (held : List Letter) (last : Letter) (whole : List Letter) → begins (held ++ [ last ]) whole ≡ true
+    → begins held whole ≡ false
     → held ++ [ last ] ≡ whole
 exact [] _ [] _ never = absurd (grind only never)
 exact [] last (wanted ∷ []) is _ = ap (◌∷ []) (is_same last wanted (grind_qf only is))
@@ -159,7 +167,8 @@ exact [] _ (_ ∷ (_ ∷ _)) never _ = absurd (grind_qf only never)
 exact (_ ∷ _) _ [] _ never = absurd (grind only never)
 exact (first ∷ held) last (wanted ∷ whole) is not_yet =
     let here : same first wanted ≡ true = grind_qf only is in
-    rw (is_same first wanted here) (ap (wanted ∷◌) (exact held last whole (grind_qf only is) (grind_qf only (not_yet, here))))
+    rw (is_same first wanted here)
+        (ap (wanted ∷◌) (exact held last whole (grind_qf only is) (grind_qf only (not_yet, here))))
 
 no-empty : (sign : Sign) → begins [] (text_of sign) ≡ false
 no-empty Sign.EndThought = refl
@@ -182,7 +191,8 @@ find-nothing : (all : List Sign) → find all [] ≡ None
 find-nothing [] = refl
 find-nothing (sign ∷ all) = rw (no-empty sign) (find-nothing all)
 
-found-exact : (all : List Sign) (held : List Letter) (last : Letter) (sign : Sign) → find all (held ++ [ last ]) ≡ Some sign
+found-exact : (all : List Sign) (held : List Letter) (last : Letter) (sign : Sign)
+    → find all (held ++ [ last ]) ≡ Some sign
     → find all held ≡ None → held ++ [ last ] ≡ text_of sign
 found-exact [] _ _ _ never _ = absurd (grind only never)
 found-exact (one ∷ all) held last sign found none =
@@ -206,7 +216,8 @@ final tools Place.InKey sign found = grind_qf
 final tools Place.AtKind sign found = grind_qf
 final tools Place.InValue sign found = grind_qf
 
-still-found : (all : List Sign) (text more : List Letter) (sign : Sign) → find all text ≡ Some sign → could all text ≡ false
+still-found : (all : List Sign) (text more : List Letter) (sign : Sign) → find all text ≡ Some sign
+    → could all text ≡ false
     → find all (text ++ more) ≡ Some sign
 still-found [] _ _ _ never _ = absurd (grind only never)
 still-found (one ∷ all) text more sign found never =
@@ -216,13 +227,15 @@ still-found (one ∷ all) text more sign found never =
           (still-found all text more sign (grind_qf only (found, later)) (grind_qf only never))
     ]
 
-skipped : (state : State) (letters rest : List Letter) → read state (length letters) (letters ++ rest) ≡ read state 0 rest
+skipped : (state : State) (letters rest : List Letter)
+    → read state (length letters) (letters ++ rest) ≡ read state 0 rest
 skipped _ [] _ = refl
 skipped state (_ ∷ letters) rest = skipped state letters rest
 
 one-sign : (state : State) (first : Letter) (text : List Letter) (sign : Sign)
     → find (signs state.tools state.place) (first ∷ text) ≡ Some sign
-    → read state 0 (first ∷ text) ≡ (sign_at state sign).0 ++ read (sign_at state sign).1 (length (text_of sign) - 1) text
+    → read state 0 (first ∷ text)
+        ≡ (sign_at state sign).0 ++ read (sign_at state sign).1 (length (text_of sign) - 1) text
 one-sign state first text sign found = elim (true_or_not (is_strict state.place)) [
   | inl strict ↦ rw (strict, found, found) refl
   | inr loose ↦ rw (loose, found) refl
@@ -235,7 +248,8 @@ sign-read state [] _ sign _ found = absurd (grind_qf only (found, find-nothing (
 sign-read state (first ∷ text) rest sign is found =
     let there = still-found (signs state.tools state.place) (first ∷ text) rest sign found
           (subst (λ those. could (signs state.tools state.place) those ≡ false) (sym is)
-            (final state.tools state.place sign (subst (λ those. find (signs state.tools state.place) those ≡ Some sign) is found))) in
+            (final state.tools state.place sign
+                (subst (λ those. find (signs state.tools state.place) those ≡ Some sign) is found))) in
     let next = sign_at state sign in
     let left : length (text_of sign) - 1 ≡ length text = omega only (ap length (sym is)) in
     one-sign state first (text ++ rest) sign there
@@ -264,14 +278,16 @@ passed state [] (last ∷ rest) _ none = elim (true_or_not (is_strict state.plac
 passed state (first ∷ held) rest (inl never) _ = absurd (grind only never)
 passed state (first ∷ held) rest (inr (_, waits)) none = elim (true_or_not (is_strict state.place)) [
   | inl strict ↦
-      let calm = subst (λ is. are_calm (not is) (signs state.tools state.place) ≡ true) strict (calm-signs state.tools state.place) in
+      let calm = subst (λ is. are_calm (not is) (signs state.tools state.place) ≡ true) strict
+          (calm-signs state.tools state.place) in
       let start = strict-quiet state.tools state.place first held strict waits in
       let after = held-quiet false (signs state.tools state.place) first held calm waits in
       one-lost state first (held ++ rest) strict none
         ∙ ap (fault state.place ++◌) (quiet-calls state (first ∷ held) rest (grind_qf only (start, after)))
         ∙ rw strict refl
   | inr loose ↦
-      let calm = subst (λ is. are_calm (not is) (signs state.tools state.place) ≡ true) loose (calm-signs state.tools state.place) in
+      let calm = subst (λ is. are_calm (not is) (signs state.tools state.place) ≡ true) loose
+          (calm-signs state.tools state.place) in
       let after = held-quiet true (signs state.tools state.place) first held calm waits in
       let next = plain state first in
       one-plain state first (held ++ rest) loose none
@@ -286,7 +302,8 @@ pass-loose state held = elim (true_or_not (is_strict state.place)) [
   | inr loose ↦ rw loose (all-loose state held loose)
 ]
   where
-    all-loose : (state : State) (held : List Letter) → is_strict state.place ≡ false → is_strict (plains state held).1.place ≡ false
+    all-loose : (state : State) (held : List Letter) → is_strict state.place ≡ false
+        → is_strict (plains state held).1.place ≡ false
     all-loose _ [] loose = loose
     all-loose state (letter ∷ held) loose = all-loose (plain state letter).1 held (still-loose state letter loose)
 
@@ -298,17 +315,21 @@ no-single (sign ∷ all) letter = rw (longer sign letter) (no-single all letter)
     longer sign letter = grind_qf
 
 again-read : (state : State) (letter : Letter) (rest : List Letter) → is_strict state.place ≡ false
-    → read state 0 (letter ∷ rest) ≡ (again state letter).0 ++ read (again state letter).1 0 ((again state letter).2 ++ rest)
+    → read state 0 (letter ∷ rest)
+        ≡ (again state letter).0 ++ read (again state letter).1 0 ((again state letter).2 ++ rest)
 again-read state letter rest loose =
     elim (true_or_not (could (signs state.tools state.place) [ letter ])) [
       | inl holds ↦ rw holds refl
       | inr never ↦
-          let none = none-later (signs state.tools state.place) [ letter ] rest (no-single (signs state.tools state.place) letter) never in
+          let none = none-later (signs state.tools state.place) [ letter ] rest
+              (no-single (signs state.tools state.place) letter) never in
           one-plain state letter rest loose none ∙ rw never refl
     ]
 
 none-held : (state : State) (held : List Letter) → Waits state held → find (signs state.tools state.place) held ≡ None
-none-held state held (inl empty) = subst (λ those. find (signs state.tools state.place) those ≡ None) (sym empty) (find-nothing (signs state.tools state.place))
+none-held state held (inl empty) =
+    subst (λ those. find (signs state.tools state.place) those ≡ None) (sym empty)
+    (find-nothing (signs state.tools state.place))
 none-held _ _ (inr (none, _)) = none
 
 -- However the text goes on, nothing changes when the reader takes the next character.
@@ -333,7 +354,8 @@ step-read state held letter rest waits = go-on (find (signs state.tools state.pl
           let later = none-later (signs state.tools state.place) (held ++ [ letter ]) rest none never in
           let broken = pass state held in
           let next = again broken.1 letter in
-          passed state held (letter ∷ rest) waits (subst (λ those. find (signs state.tools state.place) those ≡ None) whole later)
+          passed state held (letter ∷ rest) waits
+              (subst (λ those. find (signs state.tools state.place) those ≡ None) whole later)
             ∙ ap (broken.0 ++◌) (again-read broken.1 letter rest (pass-loose state held))
             ∙ sym (append_assoc broken.0 next.0 (read next.1 0 (next.2 ++ rest)))
             ∙ rw never refl
@@ -345,7 +367,8 @@ pub end-read : (state : State) (held : List Letter) → Waits state held
     → read state 0 (held ++ []) ≡ (pass state held).0 ++ fault (pass state held).1.place
 end-read state held waits =
     passed state held [] waits
-      (subst (λ those. find (signs state.tools state.place) those ≡ None) (sym (append-nil held)) (none-held state held waits))
+      (subst (λ those. find (signs state.tools state.place) those ≡ None) (sym (append-nil held))
+          (none-held state held waits))
 
 -- ## Nothing waits without need
 
@@ -361,7 +384,8 @@ abbrev only_broken : List Event → Bool
 only_broken [] = true
 only_broken (event ∷ _) = is_broken event
 
-known-broken : (events : List Event) (event : Event) → only_broken events ≡ true → first events ≡ Some event → is_broken event ≡ true
+known-broken : (events : List Event) (event : Event) → only_broken events ≡ true → first events ≡ Some event
+    → is_broken event ≡ true
 known-broken [] _ _ never = absurd (grind only never)
 known-broken (one ∷ _) event is same = grind only (is, same)
 
@@ -377,7 +401,8 @@ begins_broken [] = false
 begins_broken (event ∷ _) = is_broken event
 
 plain-late : (state : State) (letter : Letter) → is_live state.place ≡ false
-    → (((plain state letter).0 ≡ []) × (is_live (plain state letter).1.place ≡ false)) ⊎ (begins_broken (plain state letter).0 ≡ true)
+    → (((plain state letter).0 ≡ []) × (is_live (plain state letter).1.place ≡ false)) ⊎
+        (begins_broken (plain state letter).0 ≡ true)
 plain-late state letter is_late = grind_qf
 
 broken-more : (events more : List Event) → begins_broken events ≡ true → only_broken (events ++ more) ≡ true
@@ -393,7 +418,8 @@ late state (letter ∷ held) is_late =
     subst (λ those. only_broken those ≡ true) (sym (append_assoc next.0 after.0 (fault after.1.place)))
       (elim (plain-late state letter is_late) [
         | inl (nothing, still) ↦
-            subst (λ those. only_broken (those ++ (after.0 ++ fault after.1.place)) ≡ true) (sym nothing) (late next.1 held still)
+            subst (λ those. only_broken (those ++ (after.0 ++ fault after.1.place)) ≡ true) (sym nothing)
+                (late next.1 held still)
         | inr is ↦ broken-more next.0 (after.0 ++ fault after.1.place) is
       ])
 
@@ -440,7 +466,8 @@ live-sign : (state : State) (held rest : List Letter) (sign : Sign) (event : Eve
     → ((more : List Letter) → first (read state 0 (held ++ more)) ≡ Some event)
     → first ((sign_at state sign).0 ++ fault (sign_at state sign).1.place) ≡ Some event
 live-sign state held rest sign event live among whole all =
-    subst (λ those. first those ≡ Some event) (after-sign state held rest sign whole (own state.tools state.place sign live among)) (all rest)
+    subst (λ those. first those ≡ Some event)
+        (after-sign state held rest sign whole (own state.tools state.place sign live among)) (all rest)
   where
     own : (tools : Bool) (place : Place) (sign : Sign) → is_live place ≡ true → OneOf (signs tools place) sign
         → find (signs tools place) (text_of sign) ≡ Some sign
@@ -458,7 +485,8 @@ live-sign state held rest sign event live among whole all =
     own tools _ sign never _ = absurd (grind_qf only never)
 
 -- With a sign, the value is over. Without one, it goes on.
-value-goes-on : (state : State) (letter : Letter) (held : List Letter) (sign : Sign) (event : Event) → state.place ≡ Place.InValue
+value-goes-on : (state : State) (letter : Letter) (held : List Letter) (sign : Sign) (event : Event)
+    → state.place ≡ Place.InValue
     → OneOf (signs state.tools Place.InValue) sign
     → first ((sign_at state sign).0 ++ fault (sign_at state sign).1.place) ≡ Some event
     → first ((pass state (letter ∷ held)).0 ++ fault (pass state (letter ∷ held)).1.place) ≡ Some event → ⊥
@@ -500,7 +528,47 @@ soon state (letter ∷ held) event (inr (none, holds)) all = by-place state.plac
     by-place : (place : Place) → state.place ≡ place → is_broken event ≡ true
     by-place Place.InThought here = let (sign, among, comes) = over Place.InThought here refl in
         absurd (elim among [ inl is ↦ grind_qf only (is, comes) | inr never ↦ absurd never ])
-    by-place Place.InText here = let (sign, among, comes) = over Place.InText here refl in absurd (text-over state.tools sign among comes)
+    by-place Place.InText here = let (sign, among, comes) = over Place.InText here refl in
+        absurd (text-over state.tools sign among comes)
     by-place Place.InValue here = let (sign, among, comes) = over Place.InValue here refl in
         absurd (value-goes-on state letter held sign event here among comes ends)
     by-place _ here = others (ap is_live here)
+
+-- ## Pieces
+
+again-waits : (state : State) (letter : Letter) → Waits (again state letter).1 (again state letter).2
+again-waits state letter = elim (true_or_not (could (signs state.tools state.place) [ letter ])) [
+  | inl holds ↦ rw holds (inr (no-single (signs state.tools state.place) letter, holds))
+  | inr never ↦ rw never (inl refl)
+]
+
+step-waits : (state : State) (held : List Letter) (letter : Letter)
+    → Waits (step state held letter).1 (step state held letter).2
+step-waits state held letter = by (find (signs state.tools state.place) (held ++ [ letter ])) refl
+  where
+    by : (found : Option Sign) → find (signs state.tools state.place) (held ++ [ letter ]) ≡ found
+        → Waits (step_for state held letter found).1 (step_for state held letter found).2
+    by (Some _) _ = inl refl
+    by None none = elim (true_or_not (could (signs state.tools state.place) (held ++ [ letter ]))) [
+      | inl holds ↦ rw holds (inr (none, holds))
+      | inr never ↦ rw never (again-waits (pass state held).1 letter)
+    ]
+
+pub steps-wait : (state : State) (held letters : List Letter) → Waits state held
+    → Waits (steps state held letters).1 (steps state held letters).2
+steps-wait _ _ [] waits = waits
+steps-wait state held (letter ∷ letters) _ =
+    let next = step state held letter in steps-wait next.1 next.2 letters (step-waits state held letter)
+
+-- The same for a piece of the text.
+pub steps-read : (state : State) (held letters rest : List Letter) → Waits state held
+    → read state 0 (held ++ (letters ++ rest))
+        ≡ (steps state held letters).0
+          ++ read (steps state held letters).1 0 ((steps state held letters).2 ++ rest)
+steps-read _ _ [] _ _ = refl
+steps-read state held (letter ∷ letters) rest waits =
+    let next = step state held letter in
+    let later = steps next.1 next.2 letters in
+    step-read state held letter (letters ++ rest) waits
+      ∙ ap (next.0 ++◌) (steps-read next.1 next.2 letters rest (step-waits state held letter))
+      ∙ sym (append_assoc next.0 later.0 (read later.1 0 (later.2 ++ rest)))
