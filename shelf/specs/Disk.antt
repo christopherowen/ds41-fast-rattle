@@ -10,7 +10,8 @@ from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
--- What a block holds: zeros, one block of a record's data, or anything else. `seq` is the number of the record, and `sum`
+-- What a block holds: zeros, one block of a record's data, or anything else. `seq` is the number of the record, and
+-- `sum`
 -- is of the block's bytes.
 pub data Content : Type 0 where
   Zeros : Content

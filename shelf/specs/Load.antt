@@ -5,8 +5,8 @@ from Rattle.shelf.specs.Calls use given, is_full, is_none, is_named, owner_of, p
 from Rattle.shelf.specs.Disk use Cell, Content, Image, Junk, May, Of, Zeros
 from Rattle.shelf.specs.Steps use all_full, filled
 from Rattle.shelf.types use
-    Behind, Broken, Clean, Empty, Found, Held, Idle, Kept, Live, Mark, Nothing, Owner, Place, Progress, Record, Same, Shelf, Stale,
-    Stored, Valid
+    Behind, Broken, Clean, Empty, Found, Held, Idle, Kept, Live, Mark, Nothing, Owner, Place, Progress, Record, Same,
+    Shelf, Stale, Stored, Valid
 from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, set
@@ -95,7 +95,8 @@ are_free (block ∷ rest) owners =
 
 abbrev pub takes : Record → Shelf → Bool
 takes what shelf =
-    is_whole what && (not (is_named what.meta.uid shelf.places || is_numbered what.meta.seq shelf.places) && are_free what.blocks shelf.owners)
+    is_whole what && (not (is_named what.meta.uid shelf.places || is_numbered what.meta.seq shelf.places)
+        && are_free what.blocks shelf.owners)
 
 abbrev pub kept_at : (entry : ℕ) → Record → (last : ℕ) → Shelf → Shelf
 kept_at entry what last shelf = record shelf {

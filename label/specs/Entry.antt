@@ -1,0 +1,135 @@
+-- An entry of the directory: 8184 words of four bytes, and the SHA-256 of these.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.digest.specs use sha256
+from Rattle.label.specs use padded
+from Rattle.shelf.specs.Load use is_whole
+from Rattle.shelf.types use Meta, Record, Snap, Sum
+from Rattle.wire.specs use AreWords, bytes, wide, wide_words
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ## Its words
+
+abbrev pub snap_words : Snap → List ℕ
+snap_words snap =
+    snap.layers ∷ snap.taps
+      ∷ (snap.held ++ (snap.carry ++ [ snap.drafter_layers, snap.drafter_last, snap.drafter_valid ]))
+
+abbrev pub meta_words : (count : ℕ) → Meta → List ℕ
+meta_words count meta =
+    wide_words meta.uid ++ (wide_words meta.tokens ++ (wide_words meta.space ++ (wide_words meta.seq
+      ++ (wide_words meta.created ++ (wide_words meta.bytes ++ (wide_words meta.start
+      ++ (meta.len ∷ meta.checkpoint ∷ meta.strict_end ∷ meta.strict_chunk ∷ meta.strict_frozen ∷ meta.relaxed_end
+        ∷ count ∷ 0 ∷ snap_words meta.snap)))))))
+
+abbrev pub sums_words : List Sum → List ℕ
+sums_words [] = []
+sums_words (sum ∷ rest) = sum.a ∷ sum.b ∷ sum.c ∷ sum.d ∷ sums_words rest
+
+-- "DS41NKVE", the version, the bytes of an entry, and the what. The rest is zeros.
+abbrev pub entry_words : Record → List ℕ
+entry_words what =
+    [ 825512772, 1163283278, 2, 32768 ]
+      ++ (meta_words (length what.blocks) what.meta
+        ++ (padded 1024 what.blocks ++ (padded 4096 (sums_words what.sums) ++ padded 3026 [])))
+
+abbrev pub sealed : List ℕ → List ℕ
+sealed words = bytes words ++ sha256 (bytes words)
+
+abbrev pub entry : Record → List ℕ
+entry what = sealed (entry_words what)
+
+-- ## To read it
+
+abbrev pub read_sums : (count : ℕ) → List ℕ → List Sum
+read_sums zero _ = []
+read_sums (suc count) words =
+    record { a = get_or words 0 0; b = get_or words 1 0; c = get_or words 2 0; d = get_or words 3 0; }
+      ∷ read_sums count (drop 4 words)
+
+abbrev pub read_snap : List ℕ → Snap
+read_snap words = record {
+  layers = get_or words 26 0;
+  taps = get_or words 27 0;
+  held = [ get_or words 28 0, get_or words 29 0, get_or words 30 0, get_or words 31 0 ];
+  carry = [ get_or words 32 0, get_or words 33 0, get_or words 34 0 ];
+  drafter_layers = get_or words 35 0;
+  drafter_last = get_or words 36 0;
+  drafter_valid = get_or words 37 0;
+}
+
+abbrev pub read_meta : List ℕ → Meta
+read_meta words = record {
+  uid = wide words 4;
+  tokens = wide words 6;
+  space = wide words 8;
+  seq = wide words 10;
+  created = wide words 12;
+  bytes = wide words 14;
+  start = wide words 16;
+  len = get_or words 18 0;
+  checkpoint = get_or words 19 0;
+  strict_end = get_or words 20 0;
+  strict_chunk = get_or words 21 0;
+  strict_frozen = get_or words 22 0;
+  relaxed_end = get_or words 23 0;
+  snap = read_snap words;
+}
+
+abbrev pub take_apart : List ℕ → Record
+take_apart words =
+    let count = get_or words 24 0 in
+    record {
+      meta = read_meta words;
+      blocks = take count (drop 38 words);
+      sums = read_sums (cond (ltb count 1024) count 1024) (drop 1062 words);
+    }
+
+abbrev pub begins : List ℕ → Bool
+begins (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ _) =
+    eqb (a + 256 * (b + 256 * (c + 256 * d))) 825512772 && eqb (e + 256 * (f + 256 * (g + 256 * h))) 1163283278
+begins _ = false
+
+-- ## What an entry may describe
+
+abbrev pub are_inside : (count : ℕ) → List ℕ → Bool
+are_inside _ [] = true
+are_inside count (block ∷ rest) = ltb block count && are_inside count rest
+
+abbrev pub is_in : (block : ℕ) → List ℕ → Bool
+is_in _ [] = false
+is_in block (one ∷ rest) = eqb one block || is_in block rest
+
+abbrev pub has_twice : List ℕ → Bool
+has_twice [] = false
+has_twice (block ∷ rest) = is_in block rest || has_twice rest
+
+abbrev pub fits : (count : ℕ) → Record → Bool
+fits count what =
+    is_whole what
+      && (ltb 0 what.meta.len
+        && (ltb what.meta.len 2147483648 && (are_inside count what.blocks && not (has_twice what.blocks))))
+
+-- What `fits` says, in a file with `count` blocks.
+pub record Describes (count : ℕ) (what : Record) : Type 0 where
+  pub named : what.meta.uid ≢ 0
+  pub some_blocks : 0 < length what.blocks
+  pub few_blocks : length what.blocks ≤ 1024
+  pub a_sum_each : length what.sums ≡ length what.blocks
+  pub inside : (at block : ℕ) → get_elem? what.blocks at ≡ some block → block < count
+  pub once : (at other block : ℕ) → get_elem? what.blocks at ≡ some block → get_elem? what.blocks other ≡ some block
+      → at ≡ other
+  pub tokens : (0 < what.meta.len) × (what.meta.len < 2147483648)
+
+-- Its numbers are as large as their types allow, and its arrays as long. In the code each record is one.
+pub record IsRecord (what : Record) : Type 0 where
+  pub words : AreWords (entry_words what)
+  pub held : length what.meta.snap.held ≡ 4
+  pub carry : length what.meta.snap.carry ≡ 3

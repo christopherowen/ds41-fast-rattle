@@ -5,8 +5,8 @@ from Rattle.shelf.specs.Calls use
     blocks_of, is_describing, is_full, is_working_on, mark_at, owner_of, place_at, what_of
 from Rattle.shelf.specs.Steps use after_zeroed
 from Rattle.shelf.types use
-    Behind, Bits, Clean, Clear, Data, Describing, Entry, Held, Idle, Job, Kept, Mark, Owner, Place, Progress, Record, Same,
-    Shelf, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
+    Behind, Bits, Clean, Clear, Data, Describing, Entry, Held, Idle, Job, Kept, Mark, Owner, Place, Progress, Record,
+    Same, Shelf, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
 from RattleGenerated.Prelude use ⊤
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
@@ -46,14 +46,16 @@ abbrev pub Settled : List Place → List Mark → Type 0
 Settled places marks = (entry : ℕ) (kept : Kept) → place_at entry places ≡ Stored kept → mark_at entry marks ≡ Clean
 
 -- The job that is being written.
-pub record Working (places : List Place) (marks : List Mark) (full : List Bool) (bits : Progress) (stage : Stage) : Type 0 where
+pub record Working (places : List Place) (marks : List Mark) (full : List Bool) (bits : Progress) (stage : Stage) :
+    Type 0 where
   pub job : (entry : ℕ) → is_working_on entry stage ≡ true → (one : Job) × (place_at entry places ≡ Held one)
   -- Its blocks are marked before anything is written.
   pub ready : (entry index block : ℕ) → is_working_on entry stage ≡ true
       → get_elem? (blocks_of (place_at entry places)) index ≡ some block → is_full block full ≡ true
   pub writing : (entry : ℕ) → stage ≡ Writing entry → (mark_at entry marks ≡ Clean) × (bits ≡ Same)
   pub describing : (entry : ℕ) → is_describing entry stage ≡ true → (mark_at entry marks ≡ Clean) × (bits ≡ Same)
-  pub written : (entry : ℕ) (what : Record) → is_describing entry stage ≡ true → what_of (place_at entry places) ≡ some what
+  pub written : (entry : ℕ) (what : Record) → is_describing entry stage ≡ true → what_of (place_at entry places)
+      ≡ some what
       → length what.sums ≡ length what.blocks
 
 -- Nothing of a job is written yet.

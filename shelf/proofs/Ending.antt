@@ -5,7 +5,8 @@ mod Ending ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.shelf.crate.proofs.Naming use
-    Alone, alone-same, before-idle, is-describing, is-writing, mark-here, mark-other, named-change, working-idle, working-same
+    Alone, alone-same, before-idle, is-describing, is-writing, mark-here, mark-other, named-change, working-idle,
+    working-same
 from Rattle.shelf.crate.proofs.Owning use inside, owned-same, place-here, place-other
 from Rattle.shelf.crate.proofs.Stepping use sane-doing, working-inside
 from Rattle.shelf.crate.proofs.Vacating use sane-dropped, sane-flags, sane-vacated, true-or-not
@@ -14,11 +15,11 @@ from Rattle.shelf.specs.Calls use
     blocks_of, dropped, is_describing, is_full, is_working_on, mark_at, place_at, tick, vacated, what_of
 from Rattle.shelf.specs.Sane use Before, Fits, Next, Sane, Suits, Working
 from Rattle.shelf.specs.Steps use
-    after_zeroed, all_dropped, all_marks, done, done_with, emptied, failed, given_up, published, sealed, settled, settled_bits, summed, synced,
-    undone, unsynced, unwritten, worked, written
+    after_zeroed, all_dropped, all_marks, done, done_with, emptied, failed, given_up, published, sealed, settled,
+    settled_bits, summed, synced, undone, unsynced, unwritten, worked, written
 from Rattle.shelf.types use
-    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place, Progress,
-    Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place,
+    Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-set, set
@@ -29,7 +30,8 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Before a job writes, marks and bits may change.
-working-before : {places : List Place} {marks marks' : List Mark} {full : List Bool} {bits bits' : Progress} {stage : Stage}
+working-before : {places : List Place} {marks marks' : List Mark} {full : List Bool} {bits bits' : Progress}
+    {stage : Stage}
     → Before stage → Working places marks full bits stage → Working places marks' full bits' stage
 working-before before working = record {
   job = working.job; ready = working.ready;
@@ -56,7 +58,8 @@ sane-settled {shelf} idle sane = record {
   marked = all-length synced 512 0 shelf.marks ∙ sane.marked;
   bitmap = emptied-length shelf.zeroed shelf.full ∙ sane.bitmap;
   few = sane.few; owned = sane.owned; named = sane.named;
-  settled = λ entry kept is. all-marks synced shelf.marks entry refl sane.marked ∙ ap synced (sane.settled entry kept is);
+  settled = λ entry kept is. all-marks synced shelf.marks entry refl sane.marked ∙ ap synced
+      (sane.settled entry kept is);
   working = on shelf.stage refl;
   zeroed = λ _ _ never. absurd (grind only never);
   fresh = sane.fresh;
@@ -65,7 +68,8 @@ sane-settled {shelf} idle sane = record {
   suits = rw idle tt;
 }
   where
-    clean-still : (entry : ℕ) → mark_at entry shelf.marks ≡ Clean → mark_at entry (all_marks synced 512 0 shelf.marks) ≡ Clean
+    clean-still : (entry : ℕ) → mark_at entry shelf.marks ≡ Clean → mark_at entry (all_marks synced 512 0 shelf.marks)
+        ≡ Clean
     clean-still entry is = all-marks synced shelf.marks entry refl sane.marked ∙ ap synced is
     busy : (stage : Stage) → shelf.stage ≡ stage → stage ≢ Idle
         → Working shelf.places (all_marks synced 512 0 shelf.marks) (emptied shelf.zeroed shelf.full)
@@ -79,7 +83,8 @@ sane-settled {shelf} idle sane = record {
           writing = λ entry writes.
               let (clean, same) = working.writing entry writes in (clean-still entry clean, ap (settled_bits []) same);
           describing = λ entry describes.
-              let (clean, same) = working.describing entry describes in (clean-still entry clean, ap (settled_bits []) same);
+              let (clean, same) = working.describing entry describes in
+                  (clean-still entry clean, ap (settled_bits []) same);
           written = working.written;
         })
     on : (stage : Stage) → shelf.stage ≡ stage
@@ -97,7 +102,8 @@ pub sane-describing : (entry : ℕ) {shelf : Shelf} → shelf.doing ≡ none →
     → ((what : Record) → what_of (place_at entry shelf.places) ≡ some what → length what.sums ≡ length what.blocks)
     → Sane shelf → Sane (record shelf { stage = Describing entry; })
 sane-describing entry {shelf} idle is all sane = record {
-  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named = sane.named;
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named =
+      sane.named;
   settled = sane.settled;
   working = record {
     job = λ other works. sane.working.job other (rw is works);
@@ -106,10 +112,12 @@ sane-describing entry {shelf} idle is all sane = record {
     describing = λ other describes.
         let same : entry ≡ other = grind only describes in sane.working.writing other (is ∙ ap Writing same);
     written = λ other what describes there.
-        let same : entry ≡ other = grind only describes in all what (ap (λ e. what_of (place_at e shelf.places)) same ∙ there);
+        let same : entry ≡ other = grind only describes in
+            all what (ap (λ e. what_of (place_at e shelf.places)) same ∙ there);
   };
   zeroed = sane.zeroed;
-  fresh = λ other job held _ not_there. sane.fresh other job held (rw is λ same. grind only (same, not_there)) (rw is refl);
+  fresh = λ other job held _ not_there. sane.fresh other job held (rw is λ same. grind only (same, not_there))
+      (rw is refl);
   risen = sane.risen;
   calm = λ _. sane.calm (rw is λ never. grind only never);
   suits = rw idle tt;
@@ -118,7 +126,8 @@ sane-describing entry {shelf} idle is all sane = record {
 pub sane-sealing : (entry : ℕ) {shelf : Shelf} → shelf.doing ≡ none → shelf.stage ≡ Describing entry
     → Sane shelf → Sane (record shelf { stage = Sealing entry; })
 sane-sealing entry {shelf} idle is sane = record {
-  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named = sane.named;
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named =
+      sane.named;
   settled = sane.settled;
   working = record {
     job = λ other works. sane.working.job other (rw is works);
@@ -138,7 +147,8 @@ sane-sealing entry {shelf} idle is sane = record {
 pub sane-stored : (entry : ℕ) (job : Job) {shelf : Shelf} → shelf.doing ≡ none → shelf.stage ≡ Sealing entry
     → place_at entry shelf.places ≡ Held job → Sane shelf
     → Sane (record shelf {
-        places = set shelf.places entry (Stored (record { what = job.what; used = tick shelf.clock; last = job.what.meta.created; }));
+        places = set shelf.places entry
+            (Stored (record { what = job.what; used = tick shelf.clock; last = job.what.meta.created; }));
         stage = Idle;
         clock = tick shelf.clock;
         late = true;
@@ -151,7 +161,8 @@ sane-stored entry job {shelf} idle is held sane = record {
   named = named-change entry _ here (omega only)
       (λ what same.
         let there : what_of (place_at entry shelf.places) ≡ some what = ap what_of held ∙ same in
-        (alone-same entry {what = what} sane.named there refl, sane.named.counted entry what there, sane.named.fits entry what there))
+        (alone-same entry {what = what} sane.named there refl, sane.named.counted entry what there,
+            sane.named.fits entry what there))
       (λ kept same.
         let this : kept.what ≡ job.what = grind only same in
         ap (λ w. length w.sums) this ∙ sane.working.written entry job.what describes (ap what_of held)
@@ -163,7 +174,8 @@ sane-stored entry job {shelf} idle is held sane = record {
   ];
   working = working-idle; zeroed = sane.zeroed;
   fresh = λ other that there _ _. elim (same_or_not other entry) [
-    | inl same ↦ absurd (grind only (sym (place-here shelf.places entry _ here) ∙ ap (λ e. place_at e _) (sym same) ∙ there))
+    | inl same ↦ absurd (grind only (sym (place-here shelf.places entry _ here) ∙ ap (λ e. place_at e _) (sym same)
+        ∙ there))
     | inr differs ↦ sane.fresh other that (sym (place-other shelf.places entry other _ differs) ∙ there)
         (rw is λ never. grind only never) (rw is (grind only differs))
   ];
@@ -217,7 +229,9 @@ sane-summed entry job sum {shelf} idle is held more sane = record {
       (λ _ never. absurd (grind only never))
       sane.named;
   settled = λ other kept there. elim (same_or_not other entry) [
-    | inl same ↦ absurd (grind only (sym (place-here shelf.places entry (summed sum (Held job)) here) ∙ ap (λ e. place_at e _) (sym same) ∙ there))
+    | inl same ↦ absurd
+        (grind only (sym (place-here shelf.places entry (summed sum (Held job)) here) ∙ ap (λ e. place_at e _)
+        (sym same) ∙ there))
     | inr differs ↦ sane.settled other kept (sym (place-other shelf.places entry other _ differs) ∙ there)
   ];
   working = record {
@@ -229,9 +243,11 @@ sane-summed entry job sum {shelf} idle is held more sane = record {
     ready = λ other index block works there.
         let same = the-one other works in
         sane.working.ready other index block works
-          (ap (λ e. get_elem? (blocks_of (place_at e shelf.places)) index) same ∙ ap (λ p. get_elem? (blocks_of p) index) held
+          (ap (λ e. get_elem? (blocks_of (place_at e shelf.places)) index) same
+              ∙ ap (λ p. get_elem? (blocks_of p) index) held
             ∙ ap (λ p. get_elem? (blocks_of p) index) (sym (place-here shelf.places entry (summed sum (Held job)) here))
-            ∙ ap (λ e. get_elem? (blocks_of (place_at e (set shelf.places entry (summed sum (Held job))))) index) (sym same)
+            ∙ ap (λ e. get_elem? (blocks_of (place_at e (set shelf.places entry (summed sum (Held job))))) index)
+                (sym same)
             ∙ there);
     writing = sane.working.writing;
     describing = λ other describes. absurd (grind only (is, describes));
@@ -240,7 +256,8 @@ sane-summed entry job sum {shelf} idle is held more sane = record {
   zeroed = sane.zeroed;
   fresh = λ other that there not_writing isnt. elim (same_or_not other entry) [
     | inl same ↦ absurd (not_writing (is ∙ ap Writing (sym same)))
-    | inr differs ↦ sane.fresh other that (sym (place-other shelf.places entry other _ differs) ∙ there) not_writing isnt
+    | inr differs ↦ sane.fresh other that (sym (place-other shelf.places entry other _ differs)
+        ∙ there) not_writing isnt
   ];
   risen = sane.risen; calm = sane.calm;
   suits = rw idle tt;
@@ -259,15 +276,18 @@ unsynced-clean marks entry size is = all-marks unsynced marks entry refl size �
 
 pub sane-undone : (step : Step) {shelf : Shelf} → shelf.doing ≡ none → Sane shelf → Sane (undone step shelf)
 sane-undone Sync {shelf} idle sane = record {
-  entries = sane.entries; marked = all-length unsynced 512 0 shelf.marks ∙ sane.marked; bitmap = sane.bitmap; few = sane.few;
+  entries = sane.entries; marked = all-length unsynced 512 0 shelf.marks ∙ sane.marked; bitmap = sane.bitmap; few =
+      sane.few;
   owned = sane.owned; named = sane.named;
   settled = λ entry kept is. unsynced-clean shelf.marks entry sane.marked (sane.settled entry kept is);
   working = record {
     job = sane.working.job; ready = sane.working.ready;
     writing = λ entry is.
-        let (clean, same) = sane.working.writing entry is in (unsynced-clean shelf.marks entry sane.marked clean, ap unwritten same);
+        let (clean, same) = sane.working.writing entry is in
+            (unsynced-clean shelf.marks entry sane.marked clean, ap unwritten same);
     describing = λ entry is.
-        let (clean, same) = sane.working.describing entry is in (unsynced-clean shelf.marks entry sane.marked clean, ap unwritten same);
+        let (clean, same) = sane.working.describing entry is in
+            (unsynced-clean shelf.marks entry sane.marked clean, ap unwritten same);
     written = sane.working.written;
   };
   zeroed = λ _ _ never. absurd (grind only never);
@@ -319,10 +339,12 @@ sane-failed step {shelf} idle sane =
 
 -- ## A step has worked
 
-pub sane-cleared : (entry : ℕ) {shelf : Shelf} → shelf.doing ≡ none → mark_at entry shelf.marks ≡ Stale → Before shelf.stage
+pub sane-cleared : (entry : ℕ) {shelf : Shelf} → shelf.doing ≡ none → mark_at entry shelf.marks ≡ Stale
+    → Before shelf.stage
     → Sane shelf → Sane (record shelf { marks = set shelf.marks entry Cleared; })
 sane-cleared entry {shelf} idle stale before sane = record {
-  entries = sane.entries; marked = length-set shelf.marks entry Cleared ∙ sane.marked; bitmap = sane.bitmap; few = sane.few;
+  entries = sane.entries; marked = length-set shelf.marks entry Cleared ∙ sane.marked; bitmap = sane.bitmap; few =
+      sane.few;
   owned = sane.owned; named = sane.named;
   settled = λ other kept is. elim (same_or_not other entry) [
     | inl same ↦ absurd (grind only (stale, ap (λ e. mark_at e shelf.marks) same, sane.settled other kept is))
@@ -332,9 +354,11 @@ sane-cleared entry {shelf} idle stale before sane = record {
   zeroed = sane.zeroed; fresh = sane.fresh; risen = sane.risen; calm = sane.calm; suits = rw idle tt;
 }
 
-pub sane-mapped : {shelf : Shelf} → shelf.doing ≡ none → Before shelf.stage → Sane shelf → Sane (record shelf { bits = Written; })
+pub sane-mapped : {shelf : Shelf} → shelf.doing ≡ none → Before shelf.stage → Sane shelf
+    → Sane (record shelf { bits = Written; })
 sane-mapped idle before sane = record {
-  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named = sane.named;
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named =
+      sane.named;
   settled = sane.settled; working = working-before before sane.working;
   zeroed = sane.zeroed; fresh = sane.fresh; risen = sane.risen; calm = sane.calm; suits = rw idle tt;
 }
@@ -343,11 +367,13 @@ pub after-append : (zeroed : List ℕ) (block from : ℕ) → after_zeroed (zero
 after-append [] _ _ = refl
 after-append (one ∷ rest) block _ = after-append rest block (one + 1)
 
-pub sane-zeroed : (block : ℕ) {shelf : Shelf} → shelf.doing ≡ none → shelf.stage ≡ Idle → is_full block shelf.full ≡ true
+pub sane-zeroed : (block : ℕ) {shelf : Shelf} → shelf.doing ≡ none → shelf.stage ≡ Idle → is_full block shelf.full
+    ≡ true
     → after_zeroed shelf.zeroed 0 ≤ block
     → Sane shelf → Sane (record shelf { zeroed = shelf.zeroed ++ [ block ]; })
 sane-zeroed block {shelf} idle is is_flag after sane = record {
-  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named = sane.named;
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned; named =
+      sane.named;
   settled = sane.settled; working = sane.working;
   zeroed = λ index other there. elim (last-of shelf.zeroed block index there) [
     | inl before ↦ sane.zeroed index other before
@@ -363,7 +389,8 @@ sane-zeroed block {shelf} idle is is_flag after sane = record {
 }
 
 pub sane-sealed : (stage : Stage) {shelf : Shelf} → shelf.stage ≡ stage → shelf.doing ≡ none
-    → Suits (some Sync) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed stage → Sane shelf → Sane (sealed stage shelf)
+    → Suits (some Sync) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed stage → Sane shelf
+        → Sane (sealed stage shelf)
 sane-sealed Idle _ _ _ sane = sane
 sane-sealed (Clearing _) _ _ _ sane = sane
 sane-sealed (Writing entry) is idle (_, all) sane = sane-describing entry idle is (λ what. all entry what refl) sane
@@ -371,7 +398,8 @@ sane-sealed (Describing _) _ _ _ sane = sane
 sane-sealed (Sealing entry) is idle _ sane = sane-published entry idle is sane
 
 pub sane-written : (seq slot index block : ℕ) (sum : Sum) {shelf : Shelf} → shelf.doing ≡ none
-    → Suits (some (Data seq slot index block)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage → Sane shelf
+    → Suits (some (Data seq slot index block)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+        → Sane shelf
     → Sane (written shelf.stage sum shelf)
 sane-written seq slot index block sum {shelf} idle (_, _, inl is) sane =
     subst (λ s. Sane (written s sum shelf)) (sym is) sane
@@ -385,7 +413,8 @@ sane-written seq slot index block sum {shelf} idle (_, _, inr next) sane =
         (sane-summed next.entry job sum idle next.writing held more sane))
 
 pub sane-worked : (step : Step) (sum : Sum) {shelf : Shelf} → shelf.doing ≡ none
-    → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage → Sane shelf → Sane (worked step sum shelf)
+    → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage → Sane shelf
+        → Sane (worked step sum shelf)
 sane-worked (Clear entry) _ idle (stale, _, before) sane = sane-cleared entry idle stale before sane
 sane-worked Bits _ idle (_, before) sane = sane-mapped idle before sane
 sane-worked Sync _ {shelf} idle suits sane = sane-sealed shelf.stage refl idle suits (sane-settled idle sane)
@@ -403,5 +432,6 @@ sane-done works sum {shelf} sane = on shelf.doing refl works
     on none _ _ = sane
     on (some step) is true =
         sane-worked step sum refl
-          (subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is sane.suits) rested
+          (subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is sane.suits)
+          rested
     on (some step) is false = sane-failed step refl rested

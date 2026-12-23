@@ -2,8 +2,9 @@
 
 ghost {
     from Rattle.shelf.specs.Steps use
-        all_dropped, all_full, all_marks, any_cleared, begun_place, done, emptied, failed, filled, found_waste, is_empty, next, next_data,
-        published, settled, stale_at, swept, synced, unsettled, unsynced, waiting, waste, worked_on
+        all_dropped, all_full, all_marks, any_cleared, begun_place, done, emptied, failed, filled, found_waste,
+        is_empty, next, next_data, published, settled, stale_at, swept, synced, unsettled, unsynced, waiting, waste,
+        worked_on
 };
 ghost { from Rattle.shelf.specs.Calls use Below, place_at };
 ghost { from Rattle.shelf.specs.Disk use Disk };
@@ -228,8 +229,8 @@ impl Shelf {
         None
     }
 
-    /// The next thing to do with the file, or nothing if one is being done already or there is no more. `done` has to come
-    /// before the next one.
+    /// The next thing to do with the file, or nothing if one is being done already or there is no more. `done` has to
+    /// come before the next one.
     #[total]
     pub fn next(&mut self) -> Option<Step>
         requires { Sane self.old }

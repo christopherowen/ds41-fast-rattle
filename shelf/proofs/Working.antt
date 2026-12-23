@@ -5,20 +5,21 @@ mod Working ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_back, has_some, same_or_not
 from Rattle.shelf.crate.proofs.Naming use
-    alone-same, before-clearing, before-idle, is-describing, is-writing, mark-here, mark-other, named-change, suits-idle,
-    suits-same, working-idle, working-same
+    alone-same, before-clearing, before-idle, is-describing, is-writing, mark-here, mark-other, named-change,
+    suits-idle, suits-same, working-idle, working-same
 from Rattle.shelf.crate.proofs.Owning use inside, owned-same, place-here, place-other
 from Rattle.shelf.crate.proofs.Vacating use sane-dropped, sane-flags, sane-vacated, true-or-not
 from Rattle.shelf.specs.Calls use
-    blocks_of, dropped, is_describing, is_full, is_none, is_working_on, mark_at, owner_of, place_at, tick, vacated, what_of
+    blocks_of, dropped, is_describing, is_full, is_none, is_working_on, mark_at, owner_of, place_at, tick, vacated,
+    what_of
 from Rattle.shelf.specs.Sane use Before, Next, Sane, Settled, Suits, Working
 from Rattle.shelf.specs.Steps use
-    all_dropped, all_full, all_marks, any_cleared, begun_place, emptied, failed, filled, given_up, published, sealed, settled,
-    settled_bits, stale_at, summed, synced, undone, unsettled, unsettled_at, unsettled_bits, unsynced, unwritten, waiting, waste,
-    worked, written
+    all_dropped, all_full, all_marks, any_cleared, begun_place, emptied, failed, filled, given_up, published, sealed,
+    settled, settled_bits, stale_at, summed, synced, undone, unsettled, unsettled_at, unsettled_bits, unsynced,
+    unwritten, waiting, waste, worked, written
 from Rattle.shelf.types use
-    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place, Progress,
-    Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place,
+    Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
 from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
@@ -41,7 +42,8 @@ emptied-length (block ∷ rest) full = emptied-length rest (set full block false
 flag-set : (full : List Bool) (one block : ℕ) → is_full block full ≡ true → is_full block (set full one true) ≡ true
 flag-set full one block is = elim (same_or_not block one) [
   | inl same ↦ ap (λ b. is_full b (set full one true)) same
-      ∙ get_or-set_same full one true false (inside full one false (λ not_full. absurd (grind only (not_full, same, is))))
+      ∙ get_or-set_same full one true false
+          (inside full one false (λ not_full. absurd (grind only (not_full, same, is))))
   | inr differs ↦ get_or-set-ne full one block true false (λ same. differs (sym same)) ∙ is
 ]
 
@@ -91,7 +93,8 @@ emptied-was (one ∷ rest) full block is =
     at-each zero differs _ there = differs (grind only there)
     at-each (suc index) _ others there = others index there
 
-pub emptied-stays : (blocks : List ℕ) (full : List Bool) (block : ℕ) → ((index : ℕ) → get_elem? blocks index ≢ some block)
+pub emptied-stays : (blocks : List ℕ) (full : List Bool) (block : ℕ)
+    → ((index : ℕ) → get_elem? blocks index ≢ some block)
     → is_full block (emptied blocks full) ≡ is_full block full
 emptied-stays [] _ _ _ = refl
 emptied-stays (one ∷ rest) full block others =
@@ -100,7 +103,8 @@ emptied-stays (one ∷ rest) full block others =
 
 -- ## Marks
 
-pub all-length : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) → length (all_marks change left entry marks) ≡ length marks
+pub all-length : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark)
+    → length (all_marks change left entry marks) ≡ length marks
 all-length _ zero _ _ = refl
 all-length change (suc left) entry marks = all-length change left (suc entry) _ ∙ length-set marks entry _
 
@@ -108,9 +112,11 @@ all-before : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) (ot
     → mark_at other (all_marks change left entry marks) ≡ mark_at other marks
 all-before _ zero _ _ _ _ = refl
 all-before change (suc left) entry marks other before =
-    all-before change left (suc entry) _ other (omega only before) ∙ mark-other marks entry other _ (λ same. omega only (same, before))
+    all-before change left (suc entry) _ other (omega only before) ∙ mark-other marks entry other _
+        (λ same. omega only (same, before))
 
-all-from : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) (other : ℕ) → entry + left ≡ length marks → entry ≤ other
+all-from : (change : Mark → Mark) (left entry : ℕ) (marks : List Mark) (other : ℕ) → entry + left ≡ length marks
+    → entry ≤ other
     → other < length marks → mark_at other (all_marks change left entry marks) ≡ change (mark_at other marks)
 all-from _ zero _ _ _ size from here = absurd (omega only (size, from, here))
 all-from change (suc left) entry marks other size from here = elim (same_or_not other entry) [
@@ -120,7 +126,8 @@ all-from change (suc left) entry marks other size from here = elim (same_or_not 
         ∙ mark-here marks entry _ (omega only (same, here)) ∙ ap (λ e. change (mark_at e marks)) (sym same)
   | inr differs ↦
       let there : suc entry ≤ other = omega only (from, differs) in
-      all-from change left (suc entry) _ other (omega only (size, length-set marks entry (change (mark_at entry marks)))) there
+      all-from change left (suc entry) _ other
+          (omega only (size, length-set marks entry (change (mark_at entry marks)))) there
           (omega only (here, length-set marks entry (change (mark_at entry marks))))
         ∙ ap change (mark-other marks entry other _ differs)
 ]

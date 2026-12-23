@@ -17,7 +17,8 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub sane-aged-place : (now entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf → Sane (aged_place now entry (place_at entry shelf.places) shelf)
+pub sane-aged-place : (now entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
+    → Sane (aged_place now entry (place_at entry shelf.places) shelf)
 sane-aged-place now entry {shelf} here sane = on (place_at entry shelf.places) refl
   where
     on : (place : Place) → place_at entry shelf.places ≡ place → Sane (aged_place now entry place shelf)
@@ -25,7 +26,8 @@ sane-aged-place now entry {shelf} here sane = on (place_at entry shelf.places) r
     on (Held _) _ = sane
     on (Stored kept) there = ways (ltb now kept.last) (is_old shelf.ttl now kept.last)
       where
-        ways : (early old : Bool) → Sane (cond early (timed entry kept.used now shelf) (cond old (vacated entry true shelf) shelf))
+        ways : (early old : Bool)
+            → Sane (cond early (timed entry kept.used now shelf) (cond old (vacated entry true shelf) shelf))
         ways true _ = sane-timed entry kept.used now here sane
         ways false true = sane-vacated entry true here (inl (stored-rests entry sane there)) sane
         ways false false = sane
@@ -48,7 +50,8 @@ sane-retained-at list entry {shelf} here sane = on (place_at entry shelf.places)
 
 pub sane-cancelled-at : (slot : Option ℕ) (entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
     → Sane (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places)) (vacated entry false shelf) shelf)
-sane-cancelled-at slot entry {shelf} here sane = on (true-or-not (may_cancel slot entry shelf.stage (place_at entry shelf.places)))
+sane-cancelled-at slot entry {shelf} here sane =
+    on (true-or-not (may_cancel slot entry shelf.stage (place_at entry shelf.places)))
   where
     allowed : (place : Place) → may_cancel slot entry shelf.stage place ≡ true → is_describing entry shelf.stage ≡ false
     allowed Empty never = absurd (grind only never)
@@ -56,13 +59,15 @@ sane-cancelled-at slot entry {shelf} here sane = on (true-or-not (may_cancel slo
     allowed (Held job) is = grind only is
     on : (may_cancel slot entry shelf.stage (place_at entry shelf.places) ≡ true)
         ⊎ (may_cancel slot entry shelf.stage (place_at entry shelf.places) ≡ false)
-        → Sane (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places)) (vacated entry false shelf) shelf)
+        → Sane (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places))
+            (vacated entry false shelf) shelf)
     on (inr isnt) = subst (λ test. Sane (cond test (vacated entry false shelf) shelf)) (sym isnt) sane
     on (inl is) =
         subst (λ test. Sane (cond test (vacated entry false shelf) shelf)) (sym is)
           (sane-vacated entry false here (inl (allowed (place_at entry shelf.places) is)) sane)
 
-pub sane-ranked-at : (entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf → Sane (ranked_at entry (place_at entry shelf.places) shelf)
+pub sane-ranked-at : (entry : ℕ) {shelf : Shelf} → entry < 512 → Sane shelf
+    → Sane (ranked_at entry (place_at entry shelf.places) shelf)
 sane-ranked-at entry {shelf} here sane = on (place_at entry shelf.places)
   where
     on : (place : Place) → Sane (ranked_at entry place shelf)

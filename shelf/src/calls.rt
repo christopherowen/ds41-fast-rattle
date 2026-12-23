@@ -2,8 +2,8 @@
 
 ghost {
     from Rattle.shelf.specs.Calls use
-        Below, aged, aged_names, blocks_of, dropped, freed, held_lives, is_describing, is_old, is_working_on, listed, place_at, retained,
-        stored_lives, tick, timed, touched, vacated
+        Below, aged, aged_names, blocks_of, dropped, freed, held_lives, is_describing, is_old, is_working_on, listed,
+        place_at, retained, stored_lives, tick, timed, touched, vacated
 };
 ghost { from Rattle.shelf.specs.Disk use Disk };
 ghost { from Rattle.shelf.specs.Safe use Safe };

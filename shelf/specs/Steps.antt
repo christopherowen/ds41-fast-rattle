@@ -4,8 +4,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Rattle.shelf.specs.Calls use
     dropped, is_describing, is_full, is_none, mark_at, owner_of, place_at, tick, vacated
 from Rattle.shelf.types use
-    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Mark, Owner, Place, Progress,
-    Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Mark, Owner, Place,
+    Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
 from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
 from native.List use get_or, length, set
@@ -142,7 +142,8 @@ abbrev pub started : Option ℕ → Shelf → Shelf × Option Step
 started none shelf = swept shelf
 started (some entry) shelf =
     cond (is_empty shelf.zeroed)
-      (let begun = begun_place (place_at entry shelf.places) entry shelf in worked_on begun.stage begun) (shelf, some Sync)
+      (let begun = begun_place (place_at entry shelf.places) entry shelf in worked_on begun.stage begun)
+          (shelf, some Sync)
 
 abbrev pub chosen_step : Stage → Shelf → Shelf × Option Step
 chosen_step Idle shelf = started (waiting 0 shelf.places none 0) shelf
@@ -181,7 +182,8 @@ unwritten Same = Same
 
 -- What a step that failed leaves undone.
 abbrev pub undone : Step → Shelf → Shelf
-undone Sync shelf = record shelf { marks = all_marks unsynced 512 0 shelf.marks; bits = unwritten shelf.bits; zeroed = []; }
+undone Sync shelf = record shelf { marks = all_marks unsynced 512 0 shelf.marks; bits = unwritten shelf.bits; zeroed =
+    []; }
 undone Usage shelf = record shelf { late = true; }
 undone _ shelf = shelf
 

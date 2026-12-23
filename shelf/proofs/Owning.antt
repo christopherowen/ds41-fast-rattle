@@ -81,13 +81,15 @@ given-length entry index (block ∷ rest) owners = given-length entry (suc index
 
 -- ## A record goes
 
-pub owned-less : (entry : ℕ) {places : List Place} {owners : List (Option Owner)} → entry < length places → Owned places owners
+pub owned-less : (entry : ℕ) {places : List Place} {owners : List (Option Owner)} → entry < length places
+    → Owned places owners
     → Owned (set places entry Empty) (freed (blocks_of (place_at entry places)) owners)
 owned-less entry {places} {owners} here owned = record {
   owns = λ other index block there. elim (same_or_not other entry) [
     | inl same ↦ absurd (grind only (there, same, place-here places entry Empty here))
     | inr differs ↦
-        let is = owned.owns other index block (ap (λ p. get_elem? (blocks_of p) index) (sym (place-other places entry other Empty differs)) ∙ there) in
+        let is = owned.owns other index block
+            (ap (λ p. get_elem? (blocks_of p) index) (sym (place-other places entry other Empty differs)) ∙ there) in
         freed-stays (blocks_of (place_at entry places)) owners block
             (λ at that. differs (ap Owner.entry (option-same (sym is ∙ owned.owns entry at block that))))
           ∙ is
@@ -96,23 +98,28 @@ owned-less entry {places} {owners} here owned = record {
       let (before, others) = freed-was (blocks_of (place_at entry places)) owners block is in
       let there = owned.owned block owner before in
       elim (same_or_not owner.entry entry) [
-        | inl same ↦ absurd (others owner.index (ap (λ e. get_elem? (blocks_of (place_at e places)) owner.index) (sym same) ∙ there))
-        | inr differs ↦ ap (λ p. get_elem? (blocks_of p) owner.index) (place-other places entry owner.entry Empty differs) ∙ there
+        | inl same ↦ absurd
+            (others owner.index (ap (λ e. get_elem? (blocks_of (place_at e places)) owner.index) (sym same) ∙ there))
+        | inr differs ↦ ap (λ p. get_elem? (blocks_of p) owner.index)
+            (place-other places entry owner.entry Empty differs) ∙ there
       ];
 }
 
 -- ## A place changes, but not its blocks
 
-pub owned-same : (entry : ℕ) (place : Place) {places : List Place} {owners : List (Option Owner)} → entry < length places
+pub owned-same : (entry : ℕ) (place : Place) {places : List Place} {owners : List (Option Owner)}
+    → entry < length places
     → blocks_of place ≡ blocks_of (place_at entry places) → Owned places owners → Owned (set places entry place) owners
 owned-same entry place {places} {owners} here same_blocks owned = record {
-  owns = λ other index block there. owned.owns other index block (ap (λ b. get_elem? b index) (sym (same-at other)) ∙ there);
+  owns = λ other index block there. owned.owns other index block (ap (λ b. get_elem? b index) (sym (same-at other))
+      ∙ there);
   owned = λ block owner is. ap (λ b. get_elem? b owner.index) (same-at owner.entry) ∙ owned.owned block owner is;
 }
   where
     same-at : (other : ℕ) → blocks_of (place_at other (set places entry place)) ≡ blocks_of (place_at other places)
     same-at other = elim (same_or_not other entry) [
-      | inl same ↦ ap (λ e. blocks_of (place_at e (set places entry place))) same ∙ ap blocks_of (place-here places entry place here)
+      | inl same ↦ ap (λ e. blocks_of (place_at e (set places entry place))) same ∙ ap blocks_of
+          (place-here places entry place here)
           ∙ same_blocks ∙ ap (λ e. blocks_of (place_at e places)) (sym same)
       | inr differs ↦ ap blocks_of (place-other places entry other place differs)
     ]
@@ -120,7 +127,8 @@ owned-same entry place {places} {owners} here same_blocks owned = record {
 -- ## A job comes
 
 abbrev pub Distinct : List ℕ → Type 0
-Distinct blocks = (one other block : ℕ) → get_elem? blocks one ≡ some block → get_elem? blocks other ≡ some block → one ≡ other
+Distinct blocks = (one other block : ℕ) → get_elem? blocks one ≡ some block → get_elem? blocks other ≡ some block
+    → one ≡ other
 
 pub distinct-rest : {block : ℕ} {rest : List ℕ} → Distinct (block ∷ rest) → Distinct rest
 distinct-rest distinct one other block here there =
@@ -131,7 +139,8 @@ distinct-first {block} distinct index there =
     let same : 0 ≡ suc index = distinct 0 (suc index) block refl there in absurd (omega only same)
 
 given-stays : (entry index : ℕ) (blocks : List ℕ) (owners : List (Option Owner)) (block : ℕ)
-    → ((at : ℕ) → get_elem? blocks at ≢ some block) → owner_of block (given entry index blocks owners) ≡ owner_of block owners
+    → ((at : ℕ) → get_elem? blocks at ≢ some block) → owner_of block (given entry index blocks owners)
+        ≡ owner_of block owners
 given-stays _ _ [] _ _ _ = refl
 given-stays entry index (one ∷ rest) owners block others =
     given-stays entry (suc index) rest _ block (λ at. others (suc at))
@@ -149,7 +158,8 @@ given-at entry index (one ∷ rest) owners zero block distinct inside there =
       ∙ ap (λ n. some (record { entry = entry; index = n; })) (omega only)
 given-at entry index (one ∷ rest) owners (suc at) block distinct inside there =
     given-at entry (suc index) rest (set owners one _) at block (distinct-rest distinct)
-        (λ at block there. rw (length-set owners one (some (record { entry = entry; index = index; }))) (inside (suc at) block there)) there
+        (λ at block there. rw (length-set owners one (some (record { entry = entry; index = index; })))
+            (inside (suc at) block there)) there
       ∙ ap (λ n. some (record { entry = entry; index = n; })) (omega only)
 
 given-was : (entry index : ℕ) (blocks : List ℕ) (owners : List (Option Owner)) (block : ℕ) {owner : Owner}
@@ -167,7 +177,8 @@ given-was entry index (one ∷ rest) owners block {owner} is =
       | inr (at, there) ↦ inr (suc at, there)
     ]
   where
-    at-each : (at : ℕ) → block ≢ one → ((at : ℕ) → get_elem? rest at ≢ some block) → get_elem? (one ∷ rest) at ≢ some block
+    at-each : (at : ℕ) → block ≢ one → ((at : ℕ) → get_elem? rest at ≢ some block)
+        → get_elem? (one ∷ rest) at ≢ some block
     at-each zero differs _ there = differs (grind only there)
     at-each (suc at) _ others there = others at there
 
@@ -180,20 +191,24 @@ owned-put entry place blocks {places} {owners} its_blocks here empty distinct fr
     | inl same ↦
         let mine : get_elem? blocks index ≡ some block =
             ap (λ b. get_elem? b index) (sym its_blocks)
-              ∙ ap (λ p. get_elem? (blocks_of p) index) (sym (place-here places entry place here) ∙ ap (λ e. place_at e _) (sym same)) ∙ there in
+              ∙ ap (λ p. get_elem? (blocks_of p) index) (sym (place-here places entry place here)
+                  ∙ ap (λ e. place_at e _) (sym same)) ∙ there in
         given-at entry 0 blocks owners index block distinct (λ at block there. (free at block there).0) mine
           ∙ ap (λ n. some (record { entry = entry; index = n; })) (omega only)
           ∙ ap (λ e. some (record { entry = e; index = index; })) (sym same)
     | inr differs ↦
-        let is = owned.owns other index block (ap (λ p. get_elem? (blocks_of p) index) (sym (place-other places entry other place differs)) ∙ there) in
+        let is = owned.owns other index block
+            (ap (λ p. get_elem? (blocks_of p) index) (sym (place-other places entry other place differs)) ∙ there) in
         given-stays entry 0 blocks owners block (λ at that. absurd (grind only (is, (free at block that).1))) ∙ is
   ];
   owned = λ block owner is. elim (given-was entry 0 blocks owners block is) [
     | inl (before, others) ↦
         let there = owned.owned block owner before in
         elim (same_or_not owner.entry entry) [
-          | inl same ↦ absurd (grind only (ap (λ e. get_elem? (blocks_of (place_at e places)) owner.index) same, empty, there))
-          | inr differs ↦ ap (λ p. get_elem? (blocks_of p) owner.index) (place-other places entry owner.entry place differs) ∙ there
+          | inl same ↦ absurd
+              (grind only (ap (λ e. get_elem? (blocks_of (place_at e places)) owner.index) same, empty, there))
+          | inr differs ↦ ap (λ p. get_elem? (blocks_of p) owner.index)
+              (place-other places entry owner.entry place differs) ∙ there
         ]
     | inr (at, there) ↦
         let that = given-at entry 0 blocks owners at block distinct (λ at block there. (free at block there).0) there in
@@ -207,6 +222,8 @@ owned-put entry place blocks {places} {owners} its_blocks here empty distinct fr
 
 pub owned-more : (entry : ℕ) (job : Job) {places : List Place} {owners : List (Option Owner)} → entry < length places
     → place_at entry places ≡ Empty → Distinct job.what.blocks
-    → ((at block : ℕ) → get_elem? job.what.blocks at ≡ some block → (block < length owners) × (owner_of block owners ≡ none))
+    → ((at block : ℕ) → get_elem? job.what.blocks at ≡ some block → (block < length owners)
+        × (owner_of block owners ≡ none))
     → Owned places owners → Owned (set places entry (Held job)) (given entry 0 job.what.blocks owners)
-owned-more entry job {places} {owners} = owned-put entry (Held job) job.what.blocks {places = places} {owners = owners} refl
+owned-more entry job {places} {owners} = owned-put entry (Held job) job.what.blocks {places = places}
+    {owners = owners} refl

@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Cells ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
-from Rattle.shelf.specs.Disk use Cell, Content, Disk, Image, Junk, Last, Left, May, Of, Older, Synced, Tried, Unsure, Was, Wrote, Zeros, at
+from Rattle.shelf.specs.Disk use
+    Cell, Content, Disk, Image, Junk, Last, Left, May, Of, Older, Synced, Tried, Unsure, Was, Wrote, Zeros, at
 from Rattle.shelf.specs.Safe use Apart, Has, Kept_on, Right, Sound, confirmed, synced_all, unsure_all
 from Rattle.shelf.specs.Sane use Fits
 from Rattle.shelf.types use Record, Sum
@@ -19,7 +20,8 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## One cell
 
-pub at-here : {V : Type 0} (place : ℕ) (change : Cell V → Cell V) (cells : ℕ → Cell V) → at place change cells place ≡ change (cells place)
+pub at-here : {V : Type 0} (place : ℕ) (change : Cell V → Cell V) (cells : ℕ → Cell V) → at place change cells place
+    ≡ change (cells place)
 at-here place change cells = ap (λ test. cond test (change (cells place)) (cells place)) (same place)
   where
     same : (n : ℕ) → eqb n n ≡ true
@@ -28,7 +30,8 @@ at-here place change cells = ap (λ test. cond test (change (cells place)) (cell
 pub at-other : {V : Type 0} (place : ℕ) (change : Cell V → Cell V) (cells : ℕ → Cell V) (other : ℕ) → other ≢ place
     → at place change cells other ≡ cells other
 at-other place change cells other differs =
-    let isnt : eqb other place ≡ false = grind only differs in ap (λ test. cond test (change (cells other)) (cells other)) isnt
+    let isnt : eqb other place ≡ false = grind only differs in
+        ap (λ test. cond test (change (cells other)) (cells other)) isnt
 
 -- All that a crash may leave after was possible before.
 abbrev pub Within : {V : Type 0} → Cell V → Cell V → Type 0
@@ -89,8 +92,10 @@ sound-less less sound = record {
   whole = λ entry index block what sum may there that x is.
       sound.whole entry index block what sum (less.entries entry (some what) may) there that x (less.blocks block x is);
   fits = λ entry what may. sound.fits entry what (less.entries entry (some what) may);
-  marked = λ block x is not_zeros bit may. sound.marked block x (less.blocks block x is) not_zeros bit (less.bits block bit may);
-  apart = λ one other what that this those. sound.apart one other what that (less.entries one (some what) this) (less.entries other (some that) those);
+  marked = λ block x is not_zeros bit may. sound.marked block x (less.blocks block x is) not_zeros bit
+      (less.bits block bit may);
+  apart = λ one other what that this those. sound.apart one other what that (less.entries one (some what) this)
+      (less.entries other (some that) those);
 }
 
 -- ## After a crash
@@ -101,14 +106,16 @@ left-right {disk} {image} sound left = record {
       sound.whole entry index block what sum (subst (May (disk.entries entry)) is (left.entries entry)) there that
         (image.blocks block) (left.blocks block);
   fits = λ entry what is. sound.fits entry what (subst (May (disk.entries entry)) is (left.entries entry));
-  marked = λ block not_zeros. sound.marked block (image.blocks block) (left.blocks block) not_zeros (image.bits block) (left.bits block);
+  marked = λ block not_zeros. sound.marked block (image.blocks block) (left.blocks block) not_zeros (image.bits block)
+      (left.bits block);
   apart = λ one other what that this those.
       sound.apart one other what that (subst (May (disk.entries one)) this (left.entries one))
         (subst (May (disk.entries other)) those (left.entries other));
 }
 
 -- A block that may be anything is in no entry.
-pub junk-free : {disk : Disk} → Sound disk → (block : ℕ) → May (disk.blocks block) Junk → (entry index : ℕ) (what : Record)
+pub junk-free : {disk : Disk} → Sound disk → (block : ℕ) → May (disk.blocks block) Junk
+    → (entry index : ℕ) (what : Record)
     → May (disk.entries entry) (some what) → get_elem? what.blocks index ≢ some block
 junk-free {disk} sound block junk entry index what may there =
     let (_, size) = sound.fits entry what may in

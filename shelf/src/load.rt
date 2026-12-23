@@ -6,8 +6,8 @@ ghost {
 ghost { from Rattle.shelf.specs.Disk use Image, start };
 ghost {
     from Rattle.shelf.specs.Load use
-        Finds, Reads, are_free, earlier, first_bits, first_full, first_marks, is_in, is_numbered, is_whole, known, last_in, loaded, many,
-        newest, opened, put, ranked, takes
+        Finds, Reads, are_free, earlier, first_bits, first_full, first_marks, is_in, is_numbered, is_whole, known,
+        last_in, loaded, many, newest, opened, put, ranked, takes
 };
 ghost { from Rattle.shelf.specs.Safe use Right, Safe };
 ghost { from Rattle.shelf.specs.Sane use Sane };
@@ -21,9 +21,9 @@ use crate::{BLOCK, ENTRIES, Found, Kept, Live, MOST, Mark, Owner, Place, Progres
 use std::mem;
 use std::vec::Vec;
 
-/// `load_directory`: the shelf for a file that is there. `bits` is its bitmap, if it could be read, and `usage` its usage
-/// table. If two entries want the same block, the record with the higher number gets it. What can't stay is cleared and
-/// erased later.
+/// `load_directory`: the shelf for a file that is there. `bits` is its bitmap, if it could be read, and `usage` its
+/// usage table. If two entries want the same block, the record with the higher number gets it. What can't stay is
+/// cleared and erased later.
 #[total]
 pub fn load(blocks: u32, ttl: u64, bits: Option<Vec<bool>>, mut found: Vec<Found>, usage: &[Live]) -> Shelf
     requires { length found ≡ 512 }
@@ -39,7 +39,9 @@ pub fn load(blocks: u32, ttl: u64, bits: Option<Vec<bool>>, mut found: Vec<Found
     let mut shelf = open(blocks, ttl, bits, &found);
     let mut left = ENTRIES;
     while left > 0 {
-        if let Some(entry) = newest(&found) && let Found::Valid(what) = mem::replace(&mut found[entry as usize], Found::Nothing) {
+        if let Some(entry) = newest(&found)
+            && let Found::Valid(what) = mem::replace(&mut found[entry as usize], Found::Nothing)
+        {
             let last = last_in(entry, &what, usage);
             shelf.put(entry, what, last);
         }
@@ -140,7 +142,8 @@ pub fn is_whole(what: &Record) -> bool
 {
     let count = what.blocks.len();
     what.meta.uid != 0
-        && (0 < count && (count <= MOST as usize && (what.sums.len() == count && what.meta.bytes <= count as u64 * BLOCK)))
+        && (0 < count
+            && (count <= MOST as usize && (what.sums.len() == count && what.meta.bytes <= count as u64 * BLOCK)))
 }
 
 #[total]
@@ -192,7 +195,8 @@ impl Shelf {
         ensures { result ≡ takes what.now self.now }
     {
         is_whole(what)
-            && (!(self.is_named(what.meta.uid) || self.is_numbered(what.meta.seq)) && are_free(&what.blocks, &self.owners))
+            && (!(self.is_named(what.meta.uid) || self.is_numbered(what.meta.seq))
+                && are_free(&what.blocks, &self.owners))
     }
 
     /// Takes a record that is on the disk.
@@ -225,7 +229,9 @@ impl Shelf {
     {
         let mut count: u64 = 0;
         for place in &self.places {
-            if let Place::Stored(kept) = place && (kept.last < last || (kept.last == last && kept.what.meta.seq < seq)) {
+            if let Place::Stored(kept) = place
+                && (kept.last < last || (kept.last == last && kept.what.meta.seq < seq))
+            {
                 count += 1;
             }
         }

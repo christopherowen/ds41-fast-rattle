@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Nexting ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
-from Rattle.shelf.crate.proofs.Beginning use safe-bits, safe-clear, safe-data, safe-entry, safe-still, safe-zero, writes-before
+from Rattle.shelf.crate.proofs.Beginning use
+    safe-bits, safe-clear, safe-data, safe-entry, safe-still, safe-zero, writes-before
 from Rattle.shelf.crate.proofs.Calling use Good, safe-flags, writes-clearing, writes-idle
 from Rattle.shelf.crate.proofs.Naming use before-clearing, before-idle, is-writing
 from Rattle.shelf.crate.proofs.Stepping use
@@ -17,11 +18,12 @@ from Rattle.shelf.specs.Disk use Cell, Content, Disk, Last, May
 from Rattle.shelf.specs.Safe use Apart, Entries, Kept_on, Marks, Safe, Sound, Tries, Writes, begun
 from Rattle.shelf.specs.Sane use Before, Next, Sane, Suits
 from Rattle.shelf.specs.Steps use
-    after_zeroed, all_full, any_cleared, begun_place, chosen_step, cleared_at, doing_it, filled, found_waste, is_empty, is_same, next,
-    next_data, stale_at, started, swept, swept_at, swept_bits, swept_on, unsettled, unsettled_at, waiting, waste, wasted_at, worked_on
+    after_zeroed, all_full, any_cleared, begun_place, chosen_step, cleared_at, doing_it, filled, found_waste, is_empty,
+    is_same, next, next_data, stale_at, started, swept, swept_at, swept_bits, swept_on, unsettled, unsettled_at,
+    waiting, waste, wasted_at, worked_on
 from Rattle.shelf.types use
-    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Owner, Place,
-    Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Owner,
+    Place, Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
 from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, set
@@ -57,12 +59,15 @@ all-stays (block ∷ rest) full is =
     set-same (_ ∷ rest) zero is = ap (λ flag. flag ∷ rest) (sym is)
     set-same (flag ∷ rest) (suc block) is = ap (λ list. flag ∷ list) (set-same rest block is)
 
-pub marks-begun : (blocks : List ℕ) {full : List Bool} {bits : Progress} {zeroed : List ℕ} {disk : Disk} → Marks full bits zeroed disk
+pub marks-begun : (blocks : List ℕ) {full : List Bool} {bits : Progress} {zeroed : List ℕ} {disk : Disk}
+    → Marks full bits zeroed disk
     → Marks (filled blocks full) (cond (all_full blocks full) bits Behind) zeroed disk
 marks-begun blocks {full} {bits} {zeroed} {disk} marks = elim (true-or-not (all_full blocks full)) [
-  | inl all ↦ subst (λ f. Marks f (cond (all_full blocks full) bits Behind) zeroed disk) (sym (all-stays blocks full all))
+  | inl all ↦ subst (λ f. Marks f (cond (all_full blocks full) bits Behind) zeroed disk)
+      (sym (all-stays blocks full all))
       (subst (λ test. Marks full (cond test bits Behind) zeroed disk) (sym all) marks)
-  | inr some_new ↦ subst (λ test. Marks (filled blocks full) (cond test bits Behind) zeroed disk) (sym some_new) (record {
+  | inr some_new ↦ subst (λ test. Marks (filled blocks full) (cond test bits Behind) zeroed disk) (sym some_new)
+      (record {
       full_is = λ block x may not_zeros. filled-stays blocks full block (marks.full_is block x may not_zeros);
       same = λ never. absurd (grind only never);
       written = λ never. absurd (grind only never);
@@ -70,7 +75,8 @@ marks-begun blocks {full} {bits} {zeroed} {disk} marks = elim (true-or-not (all_
     })
 ]
 
-pub safe-begun : (entry : ℕ) (job : Job) {shelf : Shelf} {disk : Disk} → shelf.stage ≡ Idle → shelf.doing ≡ none → Safe shelf disk
+pub safe-begun : (entry : ℕ) (job : Job) {shelf : Shelf} {disk : Disk} → shelf.stage ≡ Idle → shelf.doing ≡ none
+    → Safe shelf disk
     → Safe (begun_place (Held job) entry shelf) disk
 safe-begun entry job {shelf} idle calm safe = record {
   sound = safe.sound; has = safe.has;
@@ -83,14 +89,16 @@ safe-begun entry job {shelf} idle calm safe = record {
   tries = rw calm tt;
 }
 
-blocks-of : (place : Place) {what : Record} → what_of place ≡ some what → (at : ℕ) → get_elem? (blocks_of place) at ≡ get_elem? what.blocks at
+blocks-of : (place : Place) {what : Record} → what_of place ≡ some what → (at : ℕ) → get_elem? (blocks_of place) at
+    ≡ get_elem? what.blocks at
 blocks-of Empty never _ = absurd (grind only never)
 blocks-of (Stored _) is at = grind only is
 blocks-of (Held _) is at = grind only is
 
 -- Two that are in memory share nothing.
 pub apart-places : (one other : ℕ) {what that : Record} {shelf : Shelf} → Sane shelf → one ≢ other
-    → what_of (place_at one shelf.places) ≡ some what → what_of (place_at other shelf.places) ≡ some that → Apart what that
+    → what_of (place_at one shelf.places) ≡ some what → what_of (place_at other shelf.places) ≡ some that
+        → Apart what that
 apart-places one other {what} {that} {shelf} sane differs this those = record {
   names = λ same. differs (sane.named.names one other what that this those same);
   numbers = λ same. differs (sane.named.numbers one other what that this those same);
@@ -139,12 +147,15 @@ safe-writing entry {shelf} {disk} is idle nothing (sane, safe) =
             → what_of (place_at entry shelf.places) ≡ some what → May (disk.entries other) (some that) → Apart what that
         others {other} {what} {that} (Stored kept) stored there may =
             let same : some that ≡ some kept.what = safe.has other kept stored (some that) may in
-            apart-places entry other sane (λ same. grind only (ap (λ e. place_at e shelf.places) same, held, stored)) there
+            apart-places entry other sane
+                (λ same. grind only (ap (λ e. place_at e shelf.places) same, held, stored)) there
               (ap what_of stored ∙ sym same)
         others {other} {that = that} Empty empty _ may =
-            absurd (grind only (safe.entries.clean other (clean other) (λ kept that. grind only (empty, that)) (rw is refl) (some that) may))
+            absurd (grind only (safe.entries.clean other (clean other) (λ kept that. grind only (empty, that))
+                (rw is refl) (some that) may))
         others {other} {that = that} (Held _) busy _ may =
-            absurd (grind only (safe.entries.clean other (clean other) (λ kept that. grind only (busy, that)) (rw is refl) (some that) may))
+            absurd (grind only (safe.entries.clean other (clean other) (λ kept that. grind only (busy, that))
+                (rw is refl) (some that) may))
 
 -- ## A job goes on
 
@@ -154,7 +165,8 @@ goes-data entry {shelf} {disk} is good =
     on (next_data (place_at entry shelf.places)) refl (data-suits entry good.0 is)
   where
     on : (step : Step) → next_data (place_at entry shelf.places) ≡ step
-        → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage → Goes (shelf, some step) disk
+        → Suits (some step) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+            → Goes (shelf, some step) disk
     on (Data seq slot index block) _ (_, _, inl idle) = absurd (grind only (is, idle))
     on (Data seq slot index block) _ (is_flag, _, inr next) = safe-data seq slot index block is_flag next good
     on Sync _ _ = goes-sync good.1
@@ -169,9 +181,11 @@ goes-data entry {shelf} {disk} is good =
     on (Entry _) _ describes = absurd (grind only (is, describes))
     on (Zero _) _ (idle, _, _) = absurd (grind only (is, idle))
 
-goes-unsettled : {shelf : Shelf} {disk : Disk} {step : Step} → Before shelf.stage → unsettled shelf ≡ some step → Good shelf disk
+goes-unsettled : {shelf : Shelf} {disk : Disk} {step : Step} → Before shelf.stage → unsettled shelf ≡ some step
+    → Good shelf disk
     → Goes (shelf, some step) disk
-goes-unsettled {shelf} {disk} {step} before is good = on (stale_at 0 shelf.marks) refl shelf.bits refl (any_cleared shelf.marks) is
+goes-unsettled {shelf} {disk} {step} before is good = on (stale_at 0 shelf.marks) refl shelf.bits refl
+    (any_cleared shelf.marks) is
   where
     turned : (this : Step) → some this ≡ some step → Goes (shelf, some this) disk → Goes (shelf, some step) disk
     turned this same = subst (λ s. Goes (shelf, s) disk) same
@@ -184,7 +198,8 @@ goes-unsettled {shelf} {disk} {step} before is good = on (stale_at 0 shelf.marks
     on none _ Same _ true is = turned Sync is (goes-sync good.1)
     on none _ Same _ false never = absurd (grind only never)
 
-pub goes-worked-on : {shelf : Shelf} {disk : Disk} → shelf.doing ≡ none → Good shelf disk → Goes (worked_on shelf.stage shelf) disk
+pub goes-worked-on : {shelf : Shelf} {disk : Disk} → shelf.doing ≡ none → Good shelf disk
+    → Goes (worked_on shelf.stage shelf) disk
 goes-worked-on {shelf} {disk} idle good = on shelf.stage refl
   where
     on : (stage : Stage) → shelf.stage ≡ stage → Goes (worked_on stage shelf) disk
@@ -202,17 +217,20 @@ goes-worked-on {shelf} {disk} idle good = on shelf.stage refl
 
 -- ## Without a job
 
-goes-swept : {shelf : Shelf} {disk : Disk} → shelf.doing ≡ none → shelf.stage ≡ Idle → Good shelf disk → Goes (swept shelf) disk
+goes-swept : {shelf : Shelf} {disk : Disk} → shelf.doing ≡ none → shelf.stage ≡ Idle → Good shelf disk
+    → Goes (swept shelf) disk
 goes-swept {shelf} {disk} idle is good = on shelf.tidy
   where
     before : Before shelf.stage
     before = rw is before-idle
     nothing : Goes (record shelf { tidy = false; }, none) disk
     nothing = goes-none (safe-flags shelf.late false shelf.clock good.1)
-    wasted : (found : Option ℕ) → found_waste shelf ≡ found → ((entry : ℕ) → mark_at entry shelf.marks ≡ Clean) → shelf.bits ≡ Same
+    wasted : (found : Option ℕ) → found_waste shelf ≡ found → ((entry : ℕ) → mark_at entry shelf.marks ≡ Clean)
+        → shelf.bits ≡ Same
         → Goes (wasted_at found shelf) disk
     wasted (some block) found clean same =
-        let (nobody, is_flag, after) = waste-at (length shelf.owners - after_zeroed shelf.zeroed 0) (after_zeroed shelf.zeroed 0) shelf.owners shelf.full found in
+        let (nobody, is_flag, after) = waste-at (length shelf.owners - after_zeroed shelf.zeroed 0)
+            (after_zeroed shelf.zeroed 0) shelf.owners shelf.full found in
         safe-zero block is_flag after nobody clean same is good
     wasted none _ _ _ = rest (is_empty shelf.zeroed)
       where
@@ -222,7 +240,8 @@ goes-swept {shelf} {disk} idle is good = on shelf.tidy
     more : stale_at 0 shelf.marks ≡ none → (late : Bool) (cleared : Bool) → any_cleared shelf.marks ≡ cleared
         → (progress : Progress) → shelf.bits ≡ progress → (many : Bool)
         → Goes (cond late (record shelf { late = false; }, some Usage)
-          (cond (cleared || (not (is_same progress) || many)) (shelf, some Sync) (wasted_at (found_waste shelf) shelf))) disk
+          (cond (cleared || (not (is_same progress) || many)) (shelf, some Sync)
+              (wasted_at (found_waste shelf) shelf))) disk
     more _ true _ _ _ _ _ = safe-still Usage tt (safe-flags false shelf.tidy shelf.clock good.1)
     more _ false true _ _ _ _ = goes-sync good.1
     more _ false false _ Behind _ _ = goes-sync good.1
@@ -230,10 +249,13 @@ goes-swept {shelf} {disk} idle is good = on shelf.tidy
     more _ false false _ Same _ true = goes-sync good.1
     more no_stale false false no_cleared Same same false =
         wasted (found_waste shelf) refl (all-clean 0 shelf.marks no_stale no_cleared) same
-    bits : stale_at 0 shelf.marks ≡ none → (progress : Progress) → shelf.bits ≡ progress → Goes (swept_bits progress shelf) disk
+    bits : stale_at 0 shelf.marks ≡ none → (progress : Progress) → shelf.bits ≡ progress
+        → Goes (swept_bits progress shelf) disk
     bits _ Behind behind = safe-bits behind before good
-    bits no_stale Written _ = more no_stale shelf.late (any_cleared shelf.marks) refl shelf.bits refl (leb 64 (length shelf.zeroed))
-    bits no_stale Same _ = more no_stale shelf.late (any_cleared shelf.marks) refl shelf.bits refl (leb 64 (length shelf.zeroed))
+    bits no_stale Written _ = more no_stale shelf.late (any_cleared shelf.marks) refl shelf.bits refl
+        (leb 64 (length shelf.zeroed))
+    bits no_stale Same _ = more no_stale shelf.late (any_cleared shelf.marks) refl shelf.bits refl
+        (leb 64 (length shelf.zeroed))
     clears : (found : Option ℕ) → stale_at 0 shelf.marks ≡ found → Goes (swept_at found shelf) disk
     clears (some entry) found = let (stale, _) = stale-found good.0.marked found in safe-clear entry stale before good
     clears none no_stale = bits no_stale shelf.bits refl
@@ -241,7 +263,8 @@ goes-swept {shelf} {disk} idle is good = on shelf.tidy
     on false = goes-none good.1
     on true = clears (stale_at 0 shelf.marks) refl
 
-pub safe-next : {shelf : Shelf} {disk : Disk} → Good shelf disk → Safe (next shelf).0 (begun (next shelf).1 (next shelf).0 disk)
+pub safe-next : {shelf : Shelf} {disk : Disk} → Good shelf disk
+    → Safe (next shelf).0 (begun (next shelf).1 (next shelf).0 disk)
 safe-next {shelf} {disk} good = on shelf.doing refl
   where
     stages : shelf.doing ≡ none → (stage : Stage) → shelf.stage ≡ stage → Goes (chosen_step stage shelf) disk

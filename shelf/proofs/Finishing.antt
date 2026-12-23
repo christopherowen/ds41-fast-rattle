@@ -5,10 +5,11 @@ mod Finishing ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.shelf.crate.proofs.Beginning use writes-before
-from Rattle.shelf.crate.proofs.Calling use Almost, Good, Marks_it, almost, good-dropped, safe-ended, safe-flags, writes-idle
+from Rattle.shelf.crate.proofs.Calling use
+    Almost, Good, Marks_it, almost, good-dropped, safe-ended, safe-flags, writes-idle
 from Rattle.shelf.crate.proofs.Cells use
-    Shrinks, Within, at-here, at-other, junk-free, sound-less, synced-last, unsure-may, within-confirmed, within-same, within-synced,
-    wrote-may
+    Shrinks, Within, at-here, at-other, junk-free, sound-less, synced-last, unsure-may, within-confirmed, within-same,
+    within-synced, wrote-may
 from Rattle.shelf.crate.proofs.Ending use
     last-of, sane-describing, sane-settled, sane-stored, sane-undone, undone-doing, undone-stage
 from Rattle.shelf.crate.proofs.Naming use before-idle, is-describing, is-writing, mark-here, mark-other
@@ -20,14 +21,15 @@ from Rattle.shelf.specs.Calls use
     blocks_of, dropped, is_describing, is_full, is_working_on, mark_at, place_at, tick, vacated, what_of
 from Rattle.shelf.specs.Disk use Cell, Content, Disk, Junk, Last, May, Of, Synced, Tried, Unsure, Wrote, Zeros, at
 from Rattle.shelf.specs.Safe use
-    Apart, Entries, Kept_on, Marks, Safe, Sound, Tries, Writes, after, after_failure, confirmed, ended, synced_all, unsure_all
+    Apart, Entries, Kept_on, Marks, Safe, Sound, Tries, Writes, after, after_failure, confirmed, ended, synced_all,
+    unsure_all
 from Rattle.shelf.specs.Sane use Before, Fits, Next, Sane, Suits
 from Rattle.shelf.specs.Steps use
-    all_dropped, all_marks, done, done_with, emptied, failed, given_up, published, sealed, settled, settled_bits, summed, synced,
-    undone, unsynced, unwritten, worked, written
+    all_dropped, all_marks, done, done_with, emptied, failed, given_up, published, sealed, settled, settled_bits,
+    summed, synced, undone, unsynced, unwritten, worked, written
 from Rattle.shelf.types use
-    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place, Progress,
-    Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+    Behind, Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Place,
+    Progress, Record, Same, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use get_elem?, length, length-append, set
@@ -39,22 +41,27 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The disk may be in fewer states
 
-within-at : {V : Type 0} (place : ℕ) (cells : ℕ → Cell V) (other : ℕ) → Within (at place confirmed cells other) (cells other)
+within-at : {V : Type 0} (place : ℕ) (cells : ℕ → Cell V) (other : ℕ) → Within (at place confirmed cells other)
+    (cells other)
 within-at place cells other = elim (same_or_not other place) [
   | inl same ↦ subst (λ n. Within (at place confirmed cells n) (cells n)) (sym same)
       (subst (λ c. Within c (cells place)) (sym (at-here place confirmed cells)) (within-confirmed (cells place)))
-  | inr differs ↦ subst (λ c. Within c (cells other)) (sym (at-other place confirmed cells other differs)) (within-same (cells other))
+  | inr differs ↦ subst (λ c. Within c (cells other)) (sym (at-other place confirmed cells other differs))
+      (within-same (cells other))
 ]
 
-has-less : {places : List Place} {after before : ℕ → Cell (Option Record)} → ((entry : ℕ) → Within (after entry) (before entry))
+has-less : {places : List Place} {after before : ℕ → Cell (Option Record)}
+    → ((entry : ℕ) → Within (after entry) (before entry))
     → Kept_on before places → Kept_on after places
 has-less within has entry kept is x may = has entry kept is x ((within entry).0 x may)
 
 writes-less : {places : List Place} {stage : Stage} {after before : Disk}
     → ((entry : ℕ) → Within (after.entries entry) (before.entries entry))
-    → ((block : ℕ) → Within (after.blocks block) (before.blocks block)) → Writes places stage before → Writes places stage after
+    → ((block : ℕ) → Within (after.blocks block) (before.blocks block)) → Writes places stage before
+        → Writes places stage after
 writes-less entries blocks writes = record {
-  apart_writing = λ entry other what that is there may. writes.apart_writing entry other what that is there ((entries other).0 (some that) may);
+  apart_writing = λ entry other what that is there may. writes.apart_writing entry other what that is there
+      ((entries other).0 (some that) may);
   apart_describing = λ entry other what that is there may.
       writes.apart_describing entry other what that is there ((entries other).0 (some that) may);
   written = λ entry index block what sum is there that sum_is x last.
@@ -74,11 +81,13 @@ safe-cleared entry {shelf} {disk} is (sane, safe) = record {
   sound = sound-less (record {
       entries = λ other x. (within-at entry disk.entries other).0 x; blocks = λ _ _ may. may; bits = λ _ _ may. may;
     }) safe.sound;
-  has = has-less {places = shelf.places} {after = at entry confirmed disk.entries} {before = disk.entries} (within-at entry disk.entries) safe.has;
+  has = has-less {places = shelf.places} {after = at entry confirmed disk.entries} {before = disk.entries}
+      (within-at entry disk.entries) safe.has;
   entries = record {
     clean = λ other clean not_stored rests x may. elim (same_or_not other entry) [
       | inl same ↦ absurd (grind only (at-it other same, clean))
-      | inr differs ↦ safe.entries.clean other (sym (mark-other shelf.marks entry other Cleared differs) ∙ clean) not_stored rests x
+      | inr differs ↦ safe.entries.clean other (sym (mark-other shelf.marks entry other Cleared differs)
+          ∙ clean) not_stored rests x
           ((within-at entry disk.entries other).0 x may)
     ];
     cleared = λ other cleared x last. elim (same_or_not other entry) [
@@ -91,7 +100,8 @@ safe-cleared entry {shelf} {disk} is (sane, safe) = record {
           ((within-at entry disk.entries other).1 x last)
     ];
   };
-  marks = record { full_is = safe.marks.full_is; same = safe.marks.same; written = safe.marks.written; zeros = safe.marks.zeros; };
+  marks = record { full_is = safe.marks.full_is; same = safe.marks.same; written = safe.marks.written; zeros =
+      safe.marks.zeros; };
   writes = writes-before suits.2;
   tries = tt;
 }
@@ -103,7 +113,8 @@ safe-cleared entry {shelf} {disk} is (sane, safe) = record {
         ∙ mark-here shelf.marks entry Cleared (omega only (suits.1, sane.marked))
 
 pub safe-mapped : {shelf : Shelf} {disk : Disk} → shelf.doing ≡ some Bits → Good shelf disk
-    → Safe (record shelf { doing = none; bits = Written; }) (record disk { bits = λ block. confirmed (disk.bits block); })
+    → Safe (record shelf { doing = none; bits = Written; })
+        (record disk { bits = λ block. confirmed (disk.bits block); })
 safe-mapped {shelf} {disk} is (sane, safe) = record {
   sound = sound-less (record {
       entries = λ _ _ may. may; blocks = λ _ _ may. may; bits = λ block x. (within-confirmed (disk.bits block)).0 x;
@@ -127,7 +138,8 @@ safe-mapped {shelf} {disk} is (sane, safe) = record {
 
 -- ## A sync has worked
 
-emptied-gone : (blocks : List ℕ) (full : List Bool) (block : ℕ) → is_full block full ≡ true → is_full block (emptied blocks full) ≡ false
+emptied-gone : (blocks : List ℕ) (full : List Bool) (block : ℕ) → is_full block full ≡ true
+    → is_full block (emptied blocks full) ≡ false
     → (index : ℕ) × (get_elem? blocks index ≡ some block)
 emptied-gone [] _ _ is isnt = absurd (grind only (is, isnt))
 emptied-gone (one ∷ rest) full block is isnt = elim (same_or_not block one) [
@@ -138,10 +150,12 @@ emptied-gone (one ∷ rest) full block is isnt = elim (same_or_not block one) [
       (suc index, there)
 ]
 
-pub safe-settled : {shelf : Shelf} {disk : Disk} → Good shelf disk → Safe (settled (record shelf { doing = none; })) (synced_all disk)
+pub safe-settled : {shelf : Shelf} {disk : Disk} → Good shelf disk → Safe (settled (record shelf { doing = none; }))
+    (synced_all disk)
 safe-settled {shelf} {disk} (sane, safe) = record {
   sound = sound-less (record {
-      entries = λ entry x. (within-synced (disk.entries entry)).0 x; blocks = λ block x. (within-synced (disk.blocks block)).0 x;
+      entries = λ entry x. (within-synced (disk.entries entry)).0 x; blocks =
+          λ block x. (within-synced (disk.blocks block)).0 x;
       bits = λ block x. (within-synced (disk.bits block)).0 x;
     }) safe.sound;
   has = has-less {places = shelf.places} {after = λ entry. Synced (disk.entries entry)} {before = disk.entries}
@@ -161,11 +175,13 @@ safe-settled {shelf} {disk} (sane, safe) = record {
               let (index, there) = emptied-gone shelf.zeroed shelf.full block was isnt in
               absurd (not_zeros (safe.marks.zeros index block there x last))
         ];
-    same = λ is block bit may. same-bits shelf.zeroed refl shelf.bits refl is block bit (synced-last (disk.bits block) bit may);
+    same = λ is block bit may. same-bits shelf.zeroed refl shelf.bits refl is block bit
+        (synced-last (disk.bits block) bit may);
     written = λ is. absurd (never-written shelf.zeroed shelf.bits is);
     zeros = λ _ _ never. absurd (grind only never);
   };
-  writes = writes-less {before = disk} (λ entry. within-synced (disk.entries entry)) (λ block. within-synced (disk.blocks block)) safe.writes;
+  writes = writes-less {before = disk} (λ entry. within-synced (disk.entries entry))
+      (λ block. within-synced (disk.blocks block)) safe.writes;
   tries = tt;
 }
   where
@@ -187,7 +203,8 @@ safe-settled {shelf} {disk} (sane, safe) = record {
     never-written [] Written is = grind only is
     never-written [] Same is = grind only is
     never-written (_ ∷ _) _ is = grind only is
-    same-bits : (zeroed : List ℕ) → shelf.zeroed ≡ zeroed → (bits : Progress) → shelf.bits ≡ bits → settled_bits zeroed bits ≡ Same
+    same-bits : (zeroed : List ℕ) → shelf.zeroed ≡ zeroed → (bits : Progress) → shelf.bits ≡ bits
+        → settled_bits zeroed bits ≡ Same
         → (block : ℕ) (bit : Bool) → Last (disk.bits block) bit → bit ≡ is_full block (emptied zeroed shelf.full)
     same-bits [] _ Written is _ block bit last = safe.marks.written is block bit last
     same-bits [] _ Same is _ block bit last = safe.marks.same is block bit (inl last)
@@ -215,7 +232,8 @@ safe-describing entry {shelf} {disk} is idle calm (sane, safe) = record {
     may_be = λ one that describes may.
         let writes = the-one one describes in
         let (job, held) = sane.working.job one (is-writing writes) in
-        absurd (grind only (safe.entries.clean one (sane.working.writing one writes).0 (λ kept stored. grind only (held, stored))
+        absurd (grind only (safe.entries.clean one (sane.working.writing one writes).0
+            (λ kept stored. grind only (held, stored))
             (rw is refl) (some that) may));
     described = λ _ never _ _. absurd (grind only never);
   };
@@ -226,11 +244,13 @@ safe-describing entry {shelf} {disk} is idle calm (sane, safe) = record {
     the-one one describes = is ∙ ap Writing (grind only describes)
 
 -- The record is stored.
-pub safe-stored : (entry : ℕ) (job : Job) {shelf : Shelf} {disk : Disk} → shelf.stage ≡ Sealing entry → shelf.doing ≡ none
+pub safe-stored : (entry : ℕ) (job : Job) {shelf : Shelf} {disk : Disk} → shelf.stage ≡ Sealing entry
+    → shelf.doing ≡ none
     → place_at entry shelf.places ≡ Held job
     → ((x : Option Record) → May (disk.entries entry) x → Last (disk.entries entry) x) → Good shelf disk
     → Safe (record shelf {
-        places = set shelf.places entry (Stored (record { what = job.what; used = tick shelf.clock; last = job.what.meta.created; }));
+        places = set shelf.places entry
+            (Stored (record { what = job.what; used = tick shelf.clock; last = job.what.meta.created; }));
         stage = Idle;
         clock = tick shelf.clock;
         late = true;
@@ -240,11 +260,13 @@ safe-stored entry job {shelf} {disk} is idle held calm (sane, safe) = record {
   sound = safe.sound;
   has = λ other kept there x may. elim (same_or_not other entry) [
     | inl same ↦
-        let this : Stored kept ≡ Stored (record { what = job.what; used = tick shelf.clock; last = job.what.meta.created; }) =
+        let this : Stored kept ≡ Stored
+            (record { what = job.what; used = tick shelf.clock; last = job.what.meta.created; }) =
             sym there ∙ ap (λ e. place_at e (set shelf.places entry (Stored (record {
               what = job.what; used = tick shelf.clock; last = job.what.meta.created; })))) same
             ∙ place-here shelf.places entry _ here in
-        safe.writes.described entry is x (calm x (subst (λ e. May (disk.entries e) x) same may)) ∙ ap what_of held ∙ grind only this
+        safe.writes.described entry is x (calm x (subst (λ e. May (disk.entries e) x) same may)) ∙ ap what_of held
+            ∙ grind only this
     | inr differs ↦ safe.has other kept (sym (place-other shelf.places entry other _ differs) ∙ there) x may
   ];
   entries = record {
@@ -253,7 +275,8 @@ safe-stored entry job {shelf} {disk} is idle held calm (sane, safe) = record {
               what = job.what; used = tick shelf.clock; last = job.what.meta.created; })))) same
             ∙ place-here shelf.places entry _ here))
       | inr differs ↦ safe.entries.clean other clean
-          (λ kept there. not_stored kept (place-other shelf.places entry other _ differs ∙ there)) (rw is (grind only differs))
+          (λ kept there. not_stored kept (place-other shelf.places entry other _ differs ∙ there))
+              (rw is (grind only differs))
     ];
     cleared = safe.entries.cleared;
   };
@@ -263,7 +286,8 @@ safe-stored entry job {shelf} {disk} is idle held calm (sane, safe) = record {
     here : entry < length shelf.places
     here = omega only (working-inside entry sane (rw is (grind only)), sane.entries)
 
-good-all-dropped : (uids : List ℕ) (but : ℕ) {shelf : Shelf} {disk : Disk} → Good shelf disk → Good (all_dropped uids but shelf) disk
+good-all-dropped : (uids : List ℕ) (but : ℕ) {shelf : Shelf} {disk : Disk} → Good shelf disk
+    → Good (all_dropped uids but shelf) disk
 good-all-dropped [] _ good = good
 good-all-dropped (uid ∷ rest) but {shelf} {disk} good = good-all-dropped rest but (on (eqb uid but))
   where
@@ -281,10 +305,12 @@ safe-synced sum {shelf} {disk} is (sane, safe) = on shelf.stage refl
     good = (sane-settled refl (sane-doing none tt sane), safe-settled (sane, safe))
     suits : Suits (some Sync) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
     suits = subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is sane.suits
-    on : (stage : Stage) → shelf.stage ≡ stage → Safe (sealed stage (settled (record shelf { doing = none; }))) (synced_all disk)
+    on : (stage : Stage) → shelf.stage ≡ stage → Safe (sealed stage (settled (record shelf { doing = none; })))
+        (synced_all disk)
     on Idle _ = good.1
     on (Clearing _) _ = good.1
-    on (Writing entry) writes = safe-describing entry writes refl (λ block x may. synced-last (disk.blocks block) x may) good
+    on (Writing entry) writes = safe-describing entry writes refl
+        (λ block x may. synced-last (disk.blocks block) x may) good
     on (Describing _) _ = good.1
     on (Sealing entry) seals =
         let (job, held) = sane.working.job entry (rw seals (grind only)) in
@@ -296,25 +322,31 @@ safe-synced sum {shelf} {disk} is (sane, safe) = on shelf.stage refl
 -- ## An entry is written
 
 pub safe-sealing : (entry : ℕ) {shelf : Shelf} {disk : Disk} → shelf.doing ≡ some (Entry entry) → Good shelf disk
-    → Safe (record shelf { doing = none; stage = Sealing entry; }) (record disk { entries = at entry confirmed disk.entries; })
+    → Safe (record shelf { doing = none; stage = Sealing entry; })
+        (record disk { entries = at entry confirmed disk.entries; })
 safe-sealing entry {shelf} {disk} is (sane, safe) = record {
   sound = sound-less (record {
       entries = λ other x. (within-at entry disk.entries other).0 x; blocks = λ _ _ may. may; bits = λ _ _ may. may;
     }) safe.sound;
-  has = has-less {places = shelf.places} {after = at entry confirmed disk.entries} {before = disk.entries} (within-at entry disk.entries) safe.has;
+  has = has-less {places = shelf.places} {after = at entry confirmed disk.entries} {before = disk.entries}
+      (within-at entry disk.entries) safe.has;
   entries = record {
     clean = λ other clean not_stored rests x may.
         safe.entries.clean other clean not_stored (rw describes rests) x ((within-at entry disk.entries other).0 x may);
-    cleared = λ other cleared x last. safe.entries.cleared other cleared x ((within-at entry disk.entries other).1 x last);
+    cleared = λ other cleared x last. safe.entries.cleared other cleared x
+        ((within-at entry disk.entries other).1 x last);
   };
-  marks = record { full_is = safe.marks.full_is; same = safe.marks.same; written = safe.marks.written; zeros = safe.marks.zeros; };
+  marks = record { full_is = safe.marks.full_is; same = safe.marks.same; written = safe.marks.written; zeros =
+      safe.marks.zeros; };
   writes = record {
     apart_writing = λ _ _ _ _ never _ _. absurd (grind only never);
     apart_describing = λ one other what that this there may.
-        safe.writes.apart_describing one other what that (rw describes this) there ((within-at entry disk.entries other).0 (some that) may);
+        safe.writes.apart_describing one other what that (rw describes this) there
+            ((within-at entry disk.entries other).0 (some that) may);
     written = λ _ _ _ _ _ never _ _ _ _ _. absurd (grind only never);
     there = λ one index block what sum this. safe.writes.there one index block what sum (rw describes this);
-    may_be = λ one that this may. safe.writes.may_be one that (rw describes this) ((within-at entry disk.entries one).0 (some that) may);
+    may_be = λ one that this may. safe.writes.may_be one that (rw describes this)
+        ((within-at entry disk.entries one).0 (some that) may);
     described = λ one seals x last.
         let (cell, tried) = subst (λ d. Tries d shelf.places shelf.full disk) is safe.tries in
         let same : one ≡ entry = grind only seals in
@@ -326,7 +358,8 @@ safe-sealing entry {shelf} {disk} is (sane, safe) = record {
 }
   where
     describes : shelf.stage ≡ Describing entry
-    describes = subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is sane.suits
+    describes =
+        subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is sane.suits
 
 -- ## A block is written
 
@@ -340,25 +373,32 @@ sound-wrote block v {disk} junk sound = record {
   ];
   fits = sound.fits;
   marked = λ other x may not_zeros bit is. elim (same_or_not other block) [
-    | inl same ↦ sound.marked block Junk junk (λ never. grind only never) bit (subst (λ b. May (disk.bits b) bit) same is)
-    | inr differs ↦ sound.marked other x (subst (λ c. May c x) (at-other block (λ cell. Wrote v cell) disk.blocks other differs) may)
+    | inl same ↦ sound.marked block Junk junk (λ never. grind only never) bit
+        (subst (λ b. May (disk.bits b) bit) same is)
+    | inr differs ↦ sound.marked other x
+        (subst (λ c. May c x) (at-other block (λ cell. Wrote v cell) disk.blocks other differs) may)
         not_zeros bit is
   ];
   apart = sound.apart;
 }
 
 last-wrote : (block : ℕ) (v : Content) (blocks : ℕ → Cell Content) (other : ℕ) (x : Content)
-    → Last (at block (λ cell. Wrote v cell) blocks other) x → ((other ≡ block) × (x ≡ v)) ⊎ ((other ≢ block) × Last (blocks other) x)
+    → Last (at block (λ cell. Wrote v cell) blocks other) x → ((other ≡ block) × (x ≡ v))
+        ⊎ ((other ≢ block) × Last (blocks other) x)
 last-wrote block v blocks other x last = elim (same_or_not other block) [
-  | inl same ↦ inl (same, subst (λ c. Last c x) (ap (at block (λ cell. Wrote v cell) blocks) same ∙ at-here block (λ cell. Wrote v cell) blocks) last)
+  | inl same ↦ inl
+      (same, subst (λ c. Last c x) (ap (at block (λ cell. Wrote v cell) blocks) same ∙ at-here block
+      (λ cell. Wrote v cell) blocks) last)
   | inr differs ↦ inr (differs, subst (λ c. Last c x) (at-other block (λ cell. Wrote v cell) blocks other differs) last)
 ]
 
 full-wrote : (block : ℕ) (v : Content) {shelf : Shelf} {disk : Disk} → May (disk.blocks block) Junk → Safe shelf disk
-    → (other : ℕ) (x : Content) → May (at block (λ cell. Wrote v cell) disk.blocks other) x → x ≢ Zeros → is_full other shelf.full ≡ true
+    → (other : ℕ) (x : Content) → May (at block (λ cell. Wrote v cell) disk.blocks other) x → x ≢ Zeros
+        → is_full other shelf.full ≡ true
 full-wrote block v {shelf} {disk} junk safe other x may not_zeros = elim (same_or_not other block) [
   | inl same ↦ ap (λ b. is_full b shelf.full) same ∙ safe.marks.full_is block Junk junk (λ never. grind only never)
-  | inr differs ↦ safe.marks.full_is other x (subst (λ c. May c x) (at-other block (λ cell. Wrote v cell) disk.blocks other differs) may) not_zeros
+  | inr differs ↦ safe.marks.full_is other x
+      (subst (λ c. May c x) (at-other block (λ cell. Wrote v cell) disk.blocks other differs) may) not_zeros
 ]
 
 pub safe-zeroed : (block : ℕ) {shelf : Shelf} {disk : Disk} → shelf.doing ≡ some (Zero block) → Good shelf disk
@@ -401,7 +441,8 @@ sum-of (_ ∷ rest) one (suc index) is = elim (sum-of rest one index is) [
 pub safe-data-idle : (seq slot index block : ℕ) (sum : Sum) {shelf : Shelf} {disk : Disk}
     → shelf.doing ≡ some (Data seq slot index block) → shelf.zeroed ≡ [] → Good shelf disk
     → ((places : List Place) → Kept_on disk.entries places → Entries places shelf.marks shelf.stage disk.entries
-        → Writes places shelf.stage (record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; })
+        → Writes places shelf.stage
+            (record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; })
         → Safe (record shelf { doing = none; places = places; })
             (record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; }))
 safe-data-idle seq slot index block sum {shelf} {disk} is no_zeroed (sane, safe) places has entries writes = record {
@@ -420,7 +461,8 @@ safe-data-idle seq slot index block sum {shelf} {disk} is no_zeroed (sane, safe)
     junk : May (disk.blocks block) Junk
     junk = subst (λ d. Tries d shelf.places shelf.full disk) is safe.tries
 
-blocks-of : (place : Place) {what : Record} → what_of place ≡ some what → (at : ℕ) → get_elem? (blocks_of place) at ≡ get_elem? what.blocks at
+blocks-of : (place : Place) {what : Record} → what_of place ≡ some what → (at : ℕ) → get_elem? (blocks_of place) at
+    ≡ get_elem? what.blocks at
 blocks-of Empty never _ = absurd (grind only never)
 blocks-of (Stored _) is at = grind only is
 blocks-of (Held _) is at = grind only is
@@ -431,15 +473,18 @@ pub safe-written : (seq slot index block : ℕ) (sum : Sum) {shelf : Shelf} {dis
         (record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; })
 safe-written seq slot index block sum {shelf} {disk} is good = on suits
   where
-    suits : Suits (some (Data seq slot index block)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+    suits : Suits
+        (some (Data seq slot index block)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
     suits = subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is good.0.suits
-    on : Suits (some (Data seq slot index block)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
+    on : Suits
+        (some (Data seq slot index block)) shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage
         → Safe (written shelf.stage sum (record shelf { doing = none; }))
             (record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; })
     on (_, no_zeroed, inl idle) =
         subst (λ s. Safe (written s sum (record shelf { doing = none; }))
             (record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; })) (sym idle)
-          (safe-data-idle seq slot index block sum is no_zeroed good shelf.places good.1.has good.1.entries (rw idle writes-idle))
+          (safe-data-idle seq slot index block sum is no_zeroed good shelf.places good.1.has good.1.entries
+              (rw idle writes-idle))
     on (_, no_zeroed, inr next) =
         let (job, held) = good.0.working.job next.entry (is-writing next.writing) in
         subst (λ s. Safe (written s sum (record shelf { doing = none; }))
@@ -460,7 +505,8 @@ safe-written seq slot index block sum {shelf} {disk} is good = on suits
               | inr differs ↦ good.1.has other kept (sym (place-other shelf.places next.entry other _ differs) ∙ there)
             ])
             (record {
-              clean = λ other clean not_stored rests. good.1.entries.clean other clean (λ kept there. elim (same_or_not other next.entry) [
+              clean = λ other clean not_stored rests. good.1.entries.clean other clean
+                  (λ kept there. elim (same_or_not other next.entry) [
                 | inl same ↦ grind only (ap (λ e. place_at e shelf.places) same, held, there)
                 | inr differs ↦ not_stored kept (place-other shelf.places next.entry other _ differs ∙ there)
               ]) rests;
@@ -479,7 +525,8 @@ safe-written seq slot index block sum {shelf} {disk} is good = on suits
                   let seqs : what.meta.seq ≡ next.what.meta.seq = grind only this in
                   elim (last-wrote block (Of seq index sum) disk.blocks that x last) [
                     | inl (same, now) ↦
-                        let first = good.0.owned.owns next.entry at that (blocks-of (place_at next.entry shelf.places) next.there at ∙ old_block) in
+                        let first = good.0.owned.owns next.entry at that
+                            (blocks-of (place_at next.entry shelf.places) next.there at ∙ old_block) in
                         let second = good.0.owned.owns next.entry index block
                             (blocks-of (place_at next.entry shelf.places) next.there index ∙ next.block_is) in
                         let same_index : at ≡ index = grind only (first, second, same) in
@@ -489,7 +536,8 @@ safe-written seq slot index block sum {shelf} {disk} is good = on suits
                         ]
                     | inr (differs, was) ↦ elim (sum-of next.what.sums sum at new_sum) [
                         | inl old_sum ↦
-                            good.1.writes.written next.entry at that next.what sum' next.writing next.there old_block old_sum x was
+                            good.1.writes.written next.entry at that next.what sum' next.writing
+                                next.there old_block old_sum x was
                               ∙ ap (λ s. Of s at sum') (sym seqs)
                         | inr (at_end, _) ↦
                             absurd (differs (grind only (old_block, next.block_is, at_end, next.index_is)))
@@ -500,19 +548,23 @@ safe-written seq slot index block sum {shelf} {disk} is good = on suits
               described = λ _ never _ _. absurd (grind only (never, next.writing));
             })
           where
-            at-it : (other : ℕ) → other ≡ next.entry → place_at other (set shelf.places next.entry (summed sum (Held job))) ≡ summed sum (Held job)
-            at-it other same = ap (λ e. place_at e (set shelf.places next.entry (summed sum (Held job)))) same ∙ place-here shelf.places next.entry _ here
+            at-it : (other : ℕ) → other ≡ next.entry
+                → place_at other (set shelf.places next.entry (summed sum (Held job))) ≡ summed sum (Held job)
+            at-it other same = ap (λ e. place_at e (set shelf.places next.entry (summed sum (Held job)))) same
+                ∙ place-here shelf.places next.entry _ here
             mine : (one : ℕ) (what : Record) → shelf.stage ≡ Writing one
                 → what_of (place_at one (set shelf.places next.entry (summed sum (Held job)))) ≡ some what
                 → (one ≡ next.entry) × (what ≡ record next.what { sums = next.what.sums ++ [ sum ]; })
             mine one what writes there =
                 let same : one ≡ next.entry = grind only (writes, next.writing) in
                 let old : job.what ≡ next.what = grind only (sym (ap what_of held) ∙ next.there) in
-                (same, grind only (sym (ap what_of (at-it one same)) ∙ there) ∙ ap (λ w. record w { sums = w.sums ++ [ sum ]; }) old)
+                (same, grind only (sym (ap what_of (at-it one same)) ∙ there)
+                    ∙ ap (λ w. record w { sums = w.sums ++ [ sum ]; }) old)
 
 -- ## A step failed
 
-undone-almost : {shelf : Shelf} {disk : Disk} → Good shelf disk → Almost (undone Sync (record shelf { doing = none; })) (unsure_all disk)
+undone-almost : {shelf : Shelf} {disk : Disk} → Good shelf disk
+    → Almost (undone Sync (record shelf { doing = none; })) (unsure_all disk)
 undone-almost {shelf} {disk} (sane, safe) = record {
   sound = sound-less (record {
       entries = λ entry x. unsure-may (disk.entries entry) x; blocks = λ block x. unsure-may (disk.blocks block) x;
@@ -521,13 +573,15 @@ undone-almost {shelf} {disk} (sane, safe) = record {
   has = λ entry kept is x may. safe.has entry kept is x (unsure-may (disk.entries entry) x may);
   entries = record {
     clean = λ entry clean not_stored rests x may.
-        safe.entries.clean entry (only-clean (mark_at entry shelf.marks) (sym (mark-of entry) ∙ clean)) not_stored rests x
+        safe.entries.clean entry
+            (only-clean (mark_at entry shelf.marks) (sym (mark-of entry) ∙ clean)) not_stored rests x
           (unsure-may (disk.entries entry) x may);
     cleared = λ entry never. absurd (not-cleared (mark_at entry shelf.marks) (sym (mark-of entry) ∙ never));
   };
   marks = record {
     full_is = λ block x may. safe.marks.full_is block x (unsure-may (disk.blocks block) x may);
-    same = λ is block bit may. safe.marks.same (only-same shelf.bits is) block bit (unsure-may (disk.bits block) bit may);
+    same = λ is block bit may. safe.marks.same (only-same shelf.bits is) block bit
+        (unsure-may (disk.bits block) bit may);
     written = λ is. absurd (not-written shelf.bits is);
     zeros = λ _ _ never. absurd (grind only never);
   };
@@ -552,7 +606,8 @@ undone-almost {shelf} {disk} (sane, safe) = record {
     not-written Written is = grind only is
     not-written Same is = grind only is
 
-safe-given-up : (stage : Stage) {shelf : Shelf} {disk : Disk} → shelf.stage ≡ stage → shelf.doing ≡ none → Sane shelf → Almost shelf disk
+safe-given-up : (stage : Stage) {shelf : Shelf} {disk : Disk} → shelf.stage ≡ stage → shelf.doing ≡ none → Sane shelf
+    → Almost shelf disk
     → Safe (given_up stage shelf) disk
 safe-given-up Idle {shelf} is idle _ safe = record {
   sound = safe.sound; has = safe.has;
@@ -562,11 +617,13 @@ safe-given-up Idle {shelf} is idle _ safe = record {
 safe-given-up (Clearing entry) {shelf} is idle sane safe =
     let works : is_working_on entry shelf.stage ≡ true = rw is (grind only) in
     let (job, held) = sane.working.job entry works in
-    safe-ended entry false (working-inside entry sane works) works idle (inr (λ kept stored. grind only (held, stored), rw is refl)) sane safe
+    safe-ended entry false (working-inside entry sane works) works idle
+        (inr (λ kept stored. grind only (held, stored), rw is refl)) sane safe
 safe-given-up (Writing entry) {shelf} is idle sane safe =
     let works : is_working_on entry shelf.stage ≡ true = rw is (grind only) in
     let (job, held) = sane.working.job entry works in
-    safe-ended entry false (working-inside entry sane works) works idle (inr (λ kept stored. grind only (held, stored), rw is refl)) sane safe
+    safe-ended entry false (working-inside entry sane works) works idle
+        (inr (λ kept stored. grind only (held, stored), rw is refl)) sane safe
 safe-given-up (Describing entry) {shelf} is idle sane safe =
     let works : is_working_on entry shelf.stage ≡ true = rw is (grind only) in
     safe-ended entry true (working-inside entry sane works) works idle (inl refl) sane safe
@@ -577,7 +634,8 @@ safe-given-up (Sealing entry) {shelf} is idle sane safe =
 pub safe-failed : (step : Step) {shelf : Shelf} {disk : Disk} → shelf.doing ≡ some step → Good shelf disk
     → Safe (failed step (record shelf { doing = none; })) (after_failure step disk)
 safe-failed step {shelf} {disk} _ (sane, safe) =
-    safe-given-up shelf.stage (undone-stage step (record shelf { doing = none; })) (undone-doing step (record shelf { doing = none; }))
+    safe-given-up shelf.stage (undone-stage step (record shelf { doing = none; }))
+        (undone-doing step (record shelf { doing = none; }))
       (sane-undone step refl (sane-doing none tt sane)) (on step)
   where
     plain : Almost (record shelf { doing = none; }) disk
@@ -595,7 +653,8 @@ pub safe-done : (works : Bool) (sum : Sum) {shelf : Shelf} {disk : Disk} → Goo
     → Safe (done works sum shelf) (ended shelf.doing works sum disk)
 safe-done works sum {shelf} {disk} (sane, safe) = on shelf.doing refl works
   where
-    on : (doing : Option Step) → shelf.doing ≡ doing → (works : Bool) → Safe (done_with doing works sum shelf) (ended doing works sum disk)
+    on : (doing : Option Step) → shelf.doing ≡ doing → (works : Bool) → Safe (done_with doing works sum shelf)
+        (ended doing works sum disk)
     on none _ _ = safe
     on (some step) is false = safe-failed step is (sane, safe)
     on (some (Clear entry)) is true = safe-cleared entry is (sane, safe)

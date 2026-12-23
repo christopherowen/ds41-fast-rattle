@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Rattle.shelf.types use
-    Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Held, Idle, Job, Kept, Live, Mark, Meta, Owner, Place, Record,
-    Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Writing
+    Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Held, Idle, Job, Kept, Live, Mark, Meta, Owner, Place,
+    Record, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Writing
 from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
 from native.List use get_or, length, set, take

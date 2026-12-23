@@ -3,13 +3,15 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.shelf.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.shelf.specs.Calls use
-    Below, aged, aged_names, all_held, blocks_of, cancelled, chosen, empty_at, evicted, free_blocks, freed, given, held_lives, is_named,
-    after_last, listed, needed, oldest, place_at, retained, room, stored, stored_lives, taken, turn
+    Below, aged, aged_names, all_held, blocks_of, cancelled, chosen, empty_at, evicted, free_blocks, freed, given,
+    held_lives, is_named, after_last, listed, needed, oldest, place_at, retained, room, stored, stored_lives, taken,
+    turn
 from Rattle.shelf.crate.proofs.Loading use Loads
 from Rattle.shelf.specs.Load use are_free, earlier, first_marks, is_in, is_numbered, many, newest, placed, ranked
 from Rattle.shelf.specs.Sane use Sane
 from Rattle.shelf.specs.Steps use
-    all_dropped, all_full, all_marks, any_cleared, emptied, filled, found_waste, stale_at, synced, unsynced, waiting, waste
+    all_dropped, all_full, all_marks, any_cleared, emptied, filled, found_waste, stale_at, synced, unsynced, waiting,
+    waste
 from Rattle.shelf.types use Behind, Empty
 from RattleGenerated.Prelude use cond
 from native.List use drop, get_elem?, length, take
@@ -46,7 +48,8 @@ calls-impl-Shelf-expire = record {
 abbrev pub calls-impl-Shelf-retain {𝓁} : given.calls-impl-Shelf-retain-given {𝓁, _}
 calls-impl-Shelf-retain = record {
   loop-entry = λ now.
-      (retained (512 - now.entry) now.entry now.list.now now.self.old ≡ retained 512 0 now.list.now now.self-initial.old)
+      (retained (512 - now.entry) now.entry now.list.now now.self.old
+          ≡ retained 512 0 now.list.now now.self-initial.old)
       × (now.entry ≤ 512) × Sane now.self.old;
   loop-entry-measure = λ now. 512 - now.entry;
 }
@@ -55,11 +58,13 @@ abbrev pub calls-impl-Shelf-live {𝓁} : given.calls-impl-Shelf-live-given {�
 calls-impl-Shelf-live = record {
   loop-place = λ now. now.list ++ stored_lives now.place-iterator ≡ stored_lives now.self.now.places;
   loop-place-2 = λ now.
-      now.list ++ held_lives now.now now.place-iterator ≡ stored_lives now.self.now.places ++ held_lives now.now now.self.now.places;
+      now.list ++ held_lives now.now now.place-iterator ≡ stored_lives now.self.now.places
+          ++ held_lives now.now now.self.now.places;
 }
 
 abbrev pub calls-listed {𝓁} : given.calls-listed-given {𝓁, _}
-calls-listed = record { loop-live = λ now. listed now.uid now.live-iterator now.found ≡ listed now.uid now.list.now none; }
+calls-listed = record { loop-live = λ now. listed now.uid now.live-iterator now.found
+    ≡ listed now.uid now.list.now none; }
 
 abbrev pub jobs-impl-Shelf-cancel {𝓁} : given.jobs-impl-Shelf-cancel-given {𝓁, _}
 jobs-impl-Shelf-cancel = record {
@@ -108,7 +113,8 @@ jobs-impl-Shelf-oldest = record {
 abbrev pub jobs-impl-Shelf-choose {𝓁} : given.jobs-impl-Shelf-choose-given {𝓁, _}
 jobs-impl-Shelf-choose = record {
   loop-left = λ now.
-      (now.found.old ++ take (now.need - length now.found.old) (chosen now.flag (turn now.left now.block now.count) now.self.now)
+      (now.found.old ++ take (now.need - length now.found.old)
+          (chosen now.flag (turn now.left now.block now.count) now.self.now)
         ≡ now.found-initial.old ++ taken now.flag (now.need - length now.found-initial.old) now.self.now)
       × (now.left ≡ 0 ⊎ now.block < now.count);
   loop-left-measure = λ now. now.left;
@@ -129,20 +135,24 @@ steps-impl-Shelf-stale = record {
 }
 
 abbrev pub steps-impl-Shelf-any_cleared {𝓁} : given.steps-impl-Shelf-any_cleared-given {𝓁, _}
-steps-impl-Shelf-any_cleared = record { loop-mark = λ now. any_cleared now.mark-iterator ≡ any_cleared now.self.now.marks; }
+steps-impl-Shelf-any_cleared =
+    record { loop-mark = λ now. any_cleared now.mark-iterator ≡ any_cleared now.self.now.marks; }
 
 abbrev pub steps-impl-Shelf-waste {𝓁} : given.steps-impl-Shelf-waste-given {𝓁, _}
 steps-impl-Shelf-waste = record {
   loop-block = λ now.
-      waste (length now.self.now.owners - now.block) now.block now.self.now.owners now.self.now.full ≡ found_waste now.self.now;
+      waste (length now.self.now.owners - now.block) now.block now.self.now.owners now.self.now.full
+          ≡ found_waste now.self.now;
   loop-block-measure = λ now. length now.self.owners - now.block;
 }
 
 abbrev pub jobs-give {𝓁} : given.jobs-give-given {𝓁, _}
 jobs-give = record {
   loop-block = λ now.
-      (given now.entry now.index now.block-iterator now.owners.old ≡ given now.entry 0 now.blocks.now now.owners-initial.old)
-      × (now.index + length now.block-iterator ≡ length now.blocks.now) × Below (length now.owners.old) now.block-iterator;
+      (given now.entry now.index now.block-iterator now.owners.old
+          ≡ given now.entry 0 now.blocks.now now.owners-initial.old)
+      × (now.index + length now.block-iterator ≡ length now.blocks.now)
+          × Below (length now.owners.old) now.block-iterator;
 }
 
 abbrev pub jobs-after_last {𝓁} : given.jobs-after_last-given {𝓁, _}
@@ -155,7 +165,8 @@ jobs-after_last = record {
 abbrev pub jobs-impl-Shelf-make_room {𝓁} : given.jobs-impl-Shelf-make_room-given {𝓁, _}
 jobs-impl-Shelf-make_room = record {
   loop-left = λ now.
-      (evicted now.left now.need now.self.old ≡ evicted 512 now.need now.self-initial.old) × (now.left ≤ 512) × Sane now.self.old;
+      (evicted now.left now.need now.self.old ≡ evicted 512 now.need now.self-initial.old) × (now.left ≤ 512)
+          × Sane now.self.old;
   loop-left-measure = λ now. now.left;
 }
 
@@ -186,7 +197,8 @@ steps-turn = record {
 abbrev pub steps-impl-Shelf-forget_all {𝓁} : given.steps-impl-Shelf-forget_all-given {𝓁, _}
 steps-impl-Shelf-forget_all = record {
   loop-uid = λ now.
-      (all_dropped now.uid-iterator now.but now.self.old ≡ all_dropped now.uids.now now.but now.self-initial.old) × Sane now.self.old;
+      (all_dropped now.uid-iterator now.but now.self.old ≡ all_dropped now.uids.now now.but now.self-initial.old)
+          × Sane now.self.old;
 }
 
 abbrev pub load-load {𝓁} : given.load-load-given {𝓁, _}
@@ -243,6 +255,7 @@ load-impl-Shelf-earlier = record {
 abbrev pub load-impl-Shelf-rank {𝓁} : given.load-impl-Shelf-rank-given {𝓁, _}
 load-impl-Shelf-rank = record {
   loop-entry = λ now.
-      (ranked (512 - now.entry) now.entry now.self.old ≡ ranked 512 0 now.self-initial.old) × (now.entry ≤ 512) × Sane now.self.old;
+      (ranked (512 - now.entry) now.entry now.self.old ≡ ranked 512 0 now.self-initial.old) × (now.entry ≤ 512)
+          × Sane now.self.old;
   loop-entry-measure = λ now. 512 - now.entry;
 }

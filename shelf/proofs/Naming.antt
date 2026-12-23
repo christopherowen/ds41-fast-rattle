@@ -8,8 +8,8 @@ from Rattle.shelf.crate.proofs.Owning use place-here, place-other
 from Rattle.shelf.specs.Calls use blocks_of, is_describing, is_full, is_working_on, mark_at, place_at, what_of
 from Rattle.shelf.specs.Sane use Before, Fits, Named, Next, Owned, Sane, Settled, Suits, Working
 from Rattle.shelf.types use
-    Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Owner, Place, Progress,
-    Record, Same, Sealing, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
+    Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Owner, Place,
+    Progress, Record, Same, Sealing, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set
@@ -19,7 +19,8 @@ from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub mark-here : (marks : List Mark) (entry : ℕ) (mark : Mark) → entry < length marks → mark_at entry (set marks entry mark) ≡ mark
+pub mark-here : (marks : List Mark) (entry : ℕ) (mark : Mark) → entry < length marks
+    → mark_at entry (set marks entry mark) ≡ mark
 mark-here marks entry mark inside = get_or-set_same marks entry mark Clean inside
 
 pub mark-other : (marks : List Mark) (entry other : ℕ) (mark : Mark) → other ≢ entry
@@ -39,9 +40,11 @@ pub named-change : (entry : ℕ) (place : Place) {places : List Place} {seq seq'
     → Named places seq → Named (set places entry place) seq'
 named-change entry place {places} {seq} {seq'} here more new whole named = record {
   names = λ one other what that this those same. pair one other this those
-      (λ alone. absurd (alone.0 same)) (λ alone. absurd (alone.0 (sym same))) (λ this those. named.names one other what that this those same);
+      (λ alone. absurd (alone.0 same)) (λ alone. absurd (alone.0 (sym same)))
+          (λ this those. named.names one other what that this those same);
   numbers = λ one other what that this those same. pair one other this those
-      (λ alone. absurd (alone.1 same)) (λ alone. absurd (alone.1 (sym same))) (λ this those. named.numbers one other what that this those same);
+      (λ alone. absurd (alone.1 same)) (λ alone. absurd (alone.1 (sym same)))
+          (λ this those. named.numbers one other what that this those same);
   counted = λ other what this. elim (same_or_not other entry) [
     | inl same ↦ (new what (sym (at-entry other same) ∙ this)).1
     | inr differs ↦ omega only (more, named.counted other what (sym (elsewhere other differs) ∙ this))
@@ -57,22 +60,27 @@ named-change entry place {places} {seq} {seq'} here more new whole named = recor
 }
   where
     at-entry : (other : ℕ) → other ≡ entry → what_of (place_at other (set places entry place)) ≡ what_of place
-    at-entry other same = ap (λ e. what_of (place_at e (set places entry place))) same ∙ ap what_of (place-here places entry place here)
-    elsewhere : (other : ℕ) → other ≢ entry → what_of (place_at other (set places entry place)) ≡ what_of (place_at other places)
+    at-entry other same = ap (λ e. what_of (place_at e (set places entry place))) same ∙ ap what_of
+        (place-here places entry place here)
+    elsewhere : (other : ℕ) → other ≢ entry → what_of (place_at other (set places entry place)) ≡ what_of
+        (place_at other places)
     elsewhere other differs = ap what_of (place-other places entry other place differs)
     pair : (one other : ℕ) {what that : Record} → what_of (place_at one (set places entry place)) ≡ some what
         → what_of (place_at other (set places entry place)) ≡ some that
         → ((what.meta.uid ≢ that.meta.uid) × (what.meta.seq ≢ that.meta.seq) → one ≡ other)
         → ((that.meta.uid ≢ what.meta.uid) × (that.meta.seq ≢ what.meta.seq) → one ≡ other)
-        → (what_of (place_at one places) ≡ some what → what_of (place_at other places) ≡ some that → one ≡ other) → one ≡ other
+        → (what_of (place_at one places) ≡ some what → what_of (place_at other places) ≡ some that → one ≡ other)
+            → one ≡ other
     pair one other {what} {that} this those first second both =
         elim (same_or_not one entry) [
           | inl same ↦ elim (same_or_not other entry) [
               | inl also ↦ same ∙ sym also
-              | inr differs ↦ first ((new what (sym (at-entry one same) ∙ this)).0 other that differs (sym (elsewhere other differs) ∙ those))
+              | inr differs ↦ first ((new what (sym (at-entry one same) ∙ this)).0 other that differs
+                  (sym (elsewhere other differs) ∙ those))
             ]
           | inr differs ↦ elim (same_or_not other entry) [
-              | inl same ↦ second ((new that (sym (at-entry other same) ∙ those)).0 one what differs (sym (elsewhere one differs) ∙ this))
+              | inl same ↦ second ((new that (sym (at-entry other same) ∙ those)).0 one what differs
+                  (sym (elsewhere one differs) ∙ this))
               | inr also ↦ both (sym (elsewhere one differs) ∙ this) (sym (elsewhere other also) ∙ those)
             ]
         ]
@@ -86,7 +94,8 @@ alone-same entry {what} {that} named there meta other those differs is =
 
 -- ## The job that is being written
 
-pub working-idle : {places : List Place} {marks : List Mark} {full : List Bool} {bits : Progress} → Working places marks full bits Idle
+pub working-idle : {places : List Place} {marks : List Mark} {full : List Bool} {bits : Progress}
+    → Working places marks full bits Idle
 working-idle = record {
   job = λ _ never. absurd (grind only never);
   ready = λ _ _ _ never _. absurd (grind only never);
@@ -106,7 +115,8 @@ is-describing _ (Describing _) is = is
 is-describing _ (Sealing _) is = is
 
 -- Nothing of it changes.
-pub working-same : {places places' : List Place} {marks marks' : List Mark} {full : List Bool} {bits : Progress} {stage : Stage}
+pub working-same : {places places' : List Place} {marks marks' : List Mark} {full : List Bool} {bits : Progress}
+    {stage : Stage}
     → ((entry : ℕ) → is_working_on entry stage ≡ true
       → (place_at entry places' ≡ place_at entry places) × (mark_at entry marks' ≡ mark_at entry marks))
     → Working places marks full bits stage → Working places' marks' full bits stage

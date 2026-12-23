@@ -2,8 +2,8 @@
 
 ghost {
     from Rattle.shelf.specs.Calls use
-        Below, after_last, all_held, cancelled, empty_at, evicted, free_blocks, given, is_named, is_reading, is_wanted, may_cancel, needed,
-        oldest, place_at, refuses, reserved, room, taken
+        Below, after_last, all_held, cancelled, empty_at, evicted, free_blocks, given, is_named, is_reading,
+        is_wanted, may_cancel, needed, oldest, place_at, refuses, reserved, room, taken
 };
 ghost { from Rattle.shelf.specs.Disk use Disk };
 ghost { from Rattle.shelf.specs.Safe use Safe };
@@ -60,8 +60,8 @@ fn after_last(blocks: &[u32], next: u32, count: u32) -> u32
 }
 
 impl Shelf {
-    /// `cancel`: gives up the jobs of a slot, or all of them, whose entry can't be on the disk yet. If the answer is true,
-    /// the step that runs reads the memory of the slot, and the slot has to stay as it is until `done`.
+    /// `cancel`: gives up the jobs of a slot, or all of them, whose entry can't be on the disk yet. If the answer is
+    /// true, the step that runs reads the memory of the slot, and the slot has to stay as it is until `done`.
     #[total]
     pub fn cancel(&mut self, slot: Option<u32>) -> bool
         requires { Sane self.old }
@@ -233,8 +233,8 @@ impl Shelf {
         }
     }
 
-    /// `reserve`: room for a new record. It gives up the stored records that weren't used for the longest time, but only if
-    /// the new one fits then. `replaces` has the records to drop once this one is there.
+    /// `reserve`: room for a new record. It gives up the stored records that weren't used for the longest time, but
+    /// only if the new one fits then. `replaces` has the records to drop once this one is there.
     #[total]
     pub fn reserve(&mut self, meta: Meta, slot: u32, replaces: Vec<u64>) -> bool
         requires { Sane self.old }

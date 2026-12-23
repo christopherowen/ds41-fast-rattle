@@ -1,10 +1,11 @@
 //! The directory of the file with parked conversations, and the steps that change the file.
 //!
-//! A port of `Store` in `include/ds41_nvme_kv_store.hpp`, and of `Writer` in `include/ds41_nvme_kv_tier.hpp` without its
-//! thread. `next` says what has to be done with the file, one step at a time, and `done` hears whether it worked. The
-//! engine may make any calls in between. Whoever carries the steps out moves the bytes, and decides nothing.
+//! A port of `Store` in `include/ds41_nvme_kv_store.hpp`, and of `Writer` in `include/ds41_nvme_kv_tier.hpp` without
+//! its thread. `next` says what has to be done with the file, one step at a time, and `done` hears whether it worked.
+//! The engine may make any calls in between. Whoever carries the steps out moves the bytes, and decides nothing.
 //!
-//! A crash may come at any time, also within a step. Then a part of what was written since the last sync is on the disk,
+//! A crash may come at any time, also within a step. Then the disk has only a part of what was written since the last
+//! sync. Still:
 //!
 //! - Each entry that is valid describes blocks that have all the data of its record.
 //! - Each block that isn't zero has its bit set. So nothing of a conversation is forgotten on the disk.
