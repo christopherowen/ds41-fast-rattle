@@ -358,7 +358,7 @@ macro_rules! next {
                     let place = lane / 4 + k / 2 * 8;
                     if $first + place < rows {
                         let number = eight * 8 + lane % 4 * 2 + k % 2;
-                        put!($mixes, ($first + place) * 24 + number, tree.all[k] * unsafe { INVERSE[place] });
+                        put!($mixes, ($first + place) * 24 + number, tree.all[k] * INVERSE[place]);
                     }
                 }
             }

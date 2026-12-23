@@ -160,7 +160,7 @@ macro_rules! keep_mixes {
                 let place = group * 16 + lane / 4 + k / 2 * 8;
                 if $first + place < $rows {
                     let number = eight * 8 + lane % 4 * 2 + k % 2;
-                    put!($mixes, ($first + place) * 24 + number, $sums[k] * unsafe { $inverse[place] });
+                    put!($mixes, ($first + place) * 24 + number, $sums[k] * $inverse[place]);
                 }
             }
         }
@@ -424,7 +424,7 @@ mod projections {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * rows, weights.len() == 61440, mixes.len() == 24 * rows,
     ))]
-    pub fn project_many(
+    pub fn project_many_rows(
         streams: &[u128], weights: &[u128], mut mixes: DisjointSlice<f32>, rows: u32, epsilon: f32,
     ) {
         let _ = launch;

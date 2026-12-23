@@ -325,4 +325,70 @@ def _(rng, band=0, stride=0, m=3):
     return {n: it[n] for n in names}, Call('rt_mhc_post_update_skip_h4b_kernel', (3, m), 256, names + [m, HIDDEN, band, stride]), Call('update_twice', (3, m), 256, [Slice(n) for n in names] + [(band or HIDDEN) // 8, stride or m])
 
 
+# ---------------------------------------------------------------- tall.rs
+@test('project_and_mix', seeds=1, flips=16, cases=[dict(m=35), dict(m=32, spread=True)])
+def _(rng, m, spread=False):
+    it = picked(tile_inputs(rng, m, spread=spread), 'x pre by mixes out') | dict(rms=junk(rng, m, np.float32))
+    return it, Call('rt_mhc_project_and_pre_mix_fused_f32_kernel', blocks(m, 32), 256, ['x', 'pre', 'by', 'mixes', 'out', 'rms', m, HIDDEN, 1e-6]), \
+        Call('project_and_mix', blocks(m, 32), 256, [Slice(n) for n in ('x', 'pre', 'by', 'mixes', 'out', 'rms')] + [m, 1e-6])
+
+
+for narrow_ in (False, True):
+    @test('update_and_mix' if narrow_ else 'update_wide_and_mix', seeds=1, flips=16, cases=[dict(m=35), dict(m=32, spread=True)])
+    def _(rng, m, spread=False, narrow_=narrow_):
+        names = ['x', 'sub', 'post', 'mix', 'pre', 'by', 'after', 'mixes', 'out', 'rms']; it = picked(tile_inputs(rng, m, narrow_, spread=spread) | dict(rms=junk(rng, m, np.float32)), ' '.join(names))
+        return it, Call(f'rt_mhc_post_update_next_fused_f32_kernel<{low(narrow_)}>', blocks(m, 32), 256, names + [m, HIDDEN, 1e-6]), \
+            Call('update_and_mix' if narrow_ else 'update_wide_and_mix', blocks(m, 32), 256, [Slice(n) for n in names] + [m, 1e-6])
+
+
+for wide_ in (False, True):
+    @test('project_many_wide' if wide_ else 'project_many_rows', seeds=1, flips=16, cases=[dict(m=35), dict(m=32)])
+    def _(rng, m, wide_=wide_):
+        it = picked(tile_inputs(rng, m), 'x by mixes')
+        if not wide_: it['by'] = bf16(rng, it['by'].shape, -8, 1)
+        return it, Call(f"rt_mhc_project_fused_large{'_f32' if wide_ else ''}_kernel", blocks(m, 32), 256, ['x', 'by', 'mixes', m, 4 * HIDDEN, 1e-6]), \
+            Call('project_many_wide' if wide_ else 'project_many_rows', blocks(m, 32), 256, [Slice(n) for n in ('x', 'by', 'mixes')] + [m, 1e-6])
+
+
+# ---------------------------------------------------------------- single.rs
+def row_inputs(rng, m, names, spread=False):
+    it = tile_inputs(rng, m, False, spread=spread); return picked(it | dict(rms=junk(rng, m, np.float32), all=junk(rng, (m, 8), np.float64), some=junk(rng, (m, 8), np.float64)), names)
+
+
+ROWS = [dict(m=2), dict(m=1, spread=True)]
+for name, cpp in dict(update_row_and_norm='rt_mhc_post_update_rsqrt_premix_kernel<false>', update_row_and_norm_short='rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, false>',
+                      update_row_and_norm_chained='rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, true>').items():
+    @test(name, cases=ROWS)
+    def _(rng, m, spread=False, name=name, cpp=cpp):
+        names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread); names = names.split()
+        return it, Call(cpp, m + 1, 256, names + [m, HIDDEN, 1e-6]), Call(name, m + 1, 256, [Slice(n) for n in names] + [1e-6])
+
+
+for chained in (False, True):
+    more = '_chained' if chained else ''
+    @test('update_part' + more, cases=ROWS)
+    def _(rng, m, spread=False, chained=chained, more=more):
+        names = 'x sub post mix pre after out all some'; it = row_inputs(rng, m, names, spread); names = names.split()
+        return it, Call(f'rt_mhc_post_update_phase1_96t_p15i_kernel<false, {low(chained)}>', (9, m + 1), 96, names + [m, HIDDEN]), Call('update_part' + more, (9, m + 1), 96, [Slice(n) for n in names])
+
+    @test('norm_part' + more, cases=[dict(m=2), dict(m=1)])
+    def _(rng, m, chained=chained, more=more):
+        names = ['mixed', 'norm', 'all', 'some', 'rms', 'out', 'codes', 'scales']; it = row_inputs(rng, m, 'norm rms out codes scales') | dict(mixed=bf16(rng, (m, HIDDEN), -5, 2))
+        it |= dict(all=rng.uniform(1, 9, (m, 8)), some=rng.uniform(1, 9, (m, 8)))
+        return it, Call(f'rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<{low(chained)}>', (9, m + 1), 160, names + [m, HIDDEN, 1e-6]), Call('norm_part' + more, (9, m + 1), 160, [Slice(n) for n in names] + [1e-6])
+
+
+@test('mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
+def _(rng, m, keep, spread=False):
+    it = row_inputs(rng, m, 'x pre norm rms out codes scales', spread)
+    return it, Call('rt_mhc_prefill_premix_kernel<false>', m + 1, 256, ['x', 0, 0, 0, 'pre', 'norm', 0, 'rms', 'out', 'codes', 'scales', m, 1e-6, keep]), \
+        Call('mix_and_norm', m + 1, 256, [Slice(n) for n in it] + [1e-6, keep])
+
+
+@test('update_mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
+def _(rng, m, keep, spread=False):
+    names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread)
+    return it, Call('rt_mhc_prefill_premix_kernel<true>', m + 1, 256, names.split() + [m, 1e-6, keep]), Call('update_mix_and_norm', m + 1, 256, [Slice(n) for n in names.split()] + [1e-6, keep])
+
+
 if __name__ == '__main__': main('streams')

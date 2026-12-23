@@ -218,7 +218,7 @@ macro_rules! row_and_norm {
                 }
                 thread::sync_threads();
                 if thread == 0 {
-                    put!(scales, row, inverse!(unsafe { eight!(SQUARES, 0) }, 20480.0, epsilon));
+                    put!(scales, row, inverse!(eight!(SQUARES, 0), 20480.0, epsilon));
                 } else if thread == 32 {
                     unsafe { INVERSE[0] = inverse!(eight!(SQUARES, 8), 5120.0, epsilon) };
                 }
@@ -313,10 +313,8 @@ macro_rules! update_part {
                 }
                 thread::sync_threads();
                 if thread == 0 {
-                    unsafe {
-                        put!(all_squares, row * 8 + part, (SQUARES[0] + SQUARES[1]) + SQUARES[2]);
-                        put!(x_squares, row * 8 + part, (SQUARES[3] + SQUARES[4]) + SQUARES[5]);
-                    }
+                    put!(all_squares, row * 8 + part, (SQUARES[0] + SQUARES[1]) + SQUARES[2]);
+                    put!(x_squares, row * 8 + part, (SQUARES[3] + SQUARES[4]) + SQUARES[5]);
                 }
                 release!($chained);
             }
