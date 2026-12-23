@@ -36,9 +36,11 @@ type Shape = [u32; 7];
 type Prepared<L> = std::result::Result<L, LaunchContractError>;
 
 pub struct Kernels {
+    pub attention: ds41_attention::Programs,
     pub core: ds41_core::Programs,
     pub draft_body: ds41_draft_body::Programs,
     pub moe: ds41_moe::Programs,
+    pub prefill: ds41_prefill::Programs,
     pub ring: ds41_ring::Programs,
     pub streams: ds41_streams::Programs,
     /// What isn't ported yet. These stop the GPU.
@@ -51,9 +53,11 @@ impl Kernels {
     pub fn load(device: &Device) -> Result<Self> {
         let context = device.context();
         Ok(Self {
+            attention: ds41_attention::Programs::load(context).during("load the kernels of `attention`")?,
             core: ds41_core::Programs::load(context).during("load the kernels of `core`")?,
             draft_body: ds41_draft_body::Programs::load(context).during("load the kernels of `draft_body`")?,
             moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
+            prefill: ds41_prefill::Programs::load(context).during("load the kernels of `prefill`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
             streams: ds41_streams::Programs::load(context).during("load the kernels of `streams`")?,
             pending: ds41_pending::Programs::load(context).during("load the kernels of `pending`")?,
@@ -92,8 +96,14 @@ impl Kernels {
     pub fn two<L: 'static>(
         &self, blocks: [usize; 2], threads: [u32; 2], prepare: impl FnOnce(LaunchConfig2D) -> Prepared<L>,
     ) -> Result<Rc<L>> {
+        self.two_sharing(blocks, threads, 0, prepare)
+    }
+
+    pub fn two_sharing<L: 'static>(
+        &self, blocks: [usize; 2], threads: [u32; 2], bytes: u32, prepare: impl FnOnce(LaunchConfig2D) -> Prepared<L>,
+    ) -> Result<Rc<L>> {
         let ([x, y], [tx, ty]) = ([count(blocks[0])?, count(blocks[1])?], threads);
-        self.get([x, y, 1, tx, ty, 1, 0], || prepare(LaunchConfig2D::new((x, y), (tx, ty), 0)))
+        self.get([x, y, 1, tx, ty, 1, bytes], || prepare(LaunchConfig2D::new((x, y), (tx, ty), bytes)))
     }
 }
 

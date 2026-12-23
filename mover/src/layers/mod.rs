@@ -14,7 +14,7 @@ use crate::model::{HIDDEN, RANKS};
 use crate::not_ported;
 use crate::pass::Pass;
 use crate::slots::Slots;
-use crate::weights::Weights;
+use crate::weights::{Layer, Weights};
 use crate::work::LONGEST;
 use attention::Attention;
 use experts::Experts;
@@ -36,6 +36,8 @@ pub struct Rows {
     /// `d_hc_mixes` and `d_mhc_split_scratch`.
     pub mixes: Buffer<f32>,
     pub parts: Buffer<f32>,
+    /// Whether the kernel that made the input of the next half has found these numbers of its mixes too.
+    pub projected: bool,
     /// What each stream gets of the output of half a layer, and of each other stream. `d_hc_post` and `d_hc_comb`.
     pub shares: Buffer<f32>,
     pub crossed: Buffer<f32>,
@@ -78,6 +80,7 @@ impl Rows {
             next_weighed: device.zeros("d_pre_mix_b", most * 4)?,
             mixes: device.zeros("d_hc_mixes", most * 24)?,
             parts: device.zeros("d_mhc_split_scratch", 1 << 17)?,
+            projected: false,
             scratch: device.zeros("d_pdl_epilogue_scratch", 31872)?,
             shares: device.zeros("d_hc_post", most * 4)?,
             crossed: device.zeros("d_hc_comb", most * 16)?,
@@ -124,31 +127,50 @@ impl Layers {
         if half.form == Form::Few {
             return self.run_few(on, half, weights, slots, pass);
         }
-        if half.form != Form::Many || count > mixes::PARTED {
+        if half.form != Form::Many {
             self.attention.run(on, half, weights, slots, pass, rows)?;
             self.experts.run(on, half, weights, pass, rows)?;
-            return not_ported!("the ends of a layer for more than 128 rows");
+            return not_ported!("the ends of a layer for rows that the ranks share");
         }
-        if half.starts {
-            rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;
+        // For a few rows other kernels find the mixes after attention, in parts. They only do so if all rows go on.
+        let parted = count <= mixes::PARTED && kept == count;
+        let whole = |layer: &Layer| layer.chooser.is_some();
+        if half.starts && parted {
+            rows.start(on, &layer.attention_mix, count, whole(layer))?;
+        } else if half.starts {
+            rows.start_wide(on, &layer.attention_mix, half.from, count, whole(layer))?;
         }
-        if kept < count {
+        let projected = rows.projected;
+        if projected && kept > 0 {
+            rows.balance(on, &layer.attention_mix, half.first - half.from, 0, kept, false)?;
+        } else if !parted && kept > 0 {
             rows.share(on, &layer.attention_mix, count, kept)?;
-            self.attention.run(on, half, weights, slots, pass, rows)?;
-            rows.go_on_last(on, &layer.forward_mix, count, kept)?;
-            self.experts.run(on, half, weights, pass, rows)?;
-            return rows.update(on, count - kept, kept);
         }
         self.attention.run(on, half, weights, slots, pass, rows)?;
-        rows.share(on, &layer.attention_mix, count, count)?;
-        rows.go_on(on, &layer.forward_mix, count, true)?;
-        self.experts.run(on, half, weights, pass, rows)?;
-        rows.share(on, &layer.forward_mix, count, count)?;
+        if kept == 0 {
+            return Ok(());
+        }
+        if parted {
+            if !projected {
+                rows.share(on, &layer.attention_mix, count, count)?;
+            }
+            rows.go_on(on, &layer.forward_mix, count, true)?;
+            self.experts.run(on, half, weights, pass, rows)?;
+            rows.share(on, &layer.forward_mix, count, count)?;
+        } else {
+            rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
+            rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;
+            self.experts.run(on, half, weights, pass, rows)?;
+        }
         if !half.goes_on {
-            return rows.update(on, 0, count);
+            return rows.update(on, half.first, kept);
         }
         let next = &weights.layers[number + 1];
-        rows.go_on(on, &next.attention_mix, count, next.chooser.is_some())
+        if parted {
+            rows.go_on(on, &next.attention_mix, count, whole(next))
+        } else {
+            rows.go_on_wide(on, &next.attention_mix, 0, half.first, kept, whole(next))
+        }
     }
 
     /// The same for slots that write. The kernels that wait for the ring put the sums into the streams.
