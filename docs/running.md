@@ -282,7 +282,7 @@ gone.
 | What rank 0's log says | What it means | Where to look next |
 | :--- | :--- | :--- |
 | `rank 2 doesn't answer` | Rank 0's mover has 60 s for an order. Once it is done, the others have 30 s more. For loading it is 600 s each. All that weren't done are named, one in each line | The log of the rank that is named. If it is all of them, one GPU has probably kept the others waiting: each rank's mover says what it was at |
-| `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log |
+| `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log. If they name another rank, or a cable: [if a rank stands still](#if-a-rank-stands-still) |
 | `a rank or the mover of rank 0 is gone` | The same, seen when the next order was to go out | The log that ends first |
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
 | `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |
