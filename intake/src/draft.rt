@@ -2,13 +2,14 @@
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
 ghost { from Rattle.ask.types use Fault, Params };
-ghost { from Rattle.intake.types use Go };
+ghost { from Rattle.intake.types use Go, Goal };
 ghost {
     from Rattle.intake.specs use
         IsOpen, IsOther, Thinks, chars_of, chat_draft, count_draft, count_said, message_draft, room, settled
 };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
 ghost { from native.List use length };
+ghost { from std.List use [] };
 
 use crate::reply::input_wrong;
 use crate::refuse::{fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
@@ -145,20 +146,18 @@ pub fn count(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
 
 /// What is wrong with a conversation, as its interface says it.
 #[total]
-fn wrong_in(goal: &Goal, message: Vec<u8>) -> Vec<u8>
-    ensures { result ≡ specs.wrong_in goal.now message }
+fn wrong_for(kind: Kind, message: &[u8]) -> Vec<u8>
+    ensures { (aim : _) → result ≡ specs.wrong_in (Goal.Answer kind aim) message.now }
 {
-    match goal {
-        Goal::Count => other_wrong(&message),
-        Goal::Answer(Kind::Message, _) => other_wrong(&message),
-        Goal::Answer(_, _) => open_wrong(&message),
-        Goal::Response(_) => input_wrong(Reason::Value, message),
+    match kind {
+        Kind::Message => other_wrong(message),
+        _ => open_wrong(message),
     }
 }
 
 /// The answer when a prompt leaves no room for a token.
 #[total]
-fn full(kind: Kind) -> Vec<u8>
+pub fn full(kind: Kind) -> Vec<u8>
     ensures { result ≡ specs.full kind }
 {
     match kind {
@@ -209,29 +208,51 @@ pub fn ask_for(kind: Kind, prompt: Vec<u32>, starts: Vec<usize>, aim: Aim, reads
     Task::Go(Asking { prompt, starts, most: count, params, options, wish })
 }
 
+/// The request for the engine for a client that wants an answer. The tokens end as soon as it is certain that they
+/// leave no room.
+#[total]
+fn answer(vocabulary: &Vocabulary, kind: Kind, aim: Aim, parts: &[Part], sizes: &[u32], most: u32) -> Task
+    ensures {
+        result ≡ settled vocabulary.now
+          (record { goal = Goal.Answer kind aim; parts = parts.now; pictures = []; shown = []; }) sizes.now most
+    }
+    ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
+{
+    let made = match vocabulary.encode_with_images_within(parts, sizes, most as usize) {
+        Ok(made) => made,
+        Err(misfit) => return Task::Say(wrong_for(kind, &misfit_said(misfit, sizes.len()))),
+    };
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
+        let message = b"cache_salt and ignore_eos are not supported on multimodal requests";
+        return Task::Say(refusal(name, message, b"invalid_parameter"));
+    }
+    let Some(WithImages { tokens, starts }) = made else {
+        return Task::Say(full(kind));
+    };
+    let reads = Reads { thinks: opens_thinking(parts), usage: false, echo: Vec::new(), decoder: Decoder::new() };
+    ask_for(kind, tokens, starts, aim, reads, most)
+}
+
 impl Draft {
     /// The request for the engine. `sizes` says how many tokens each picture needs, in the order of `shown`.
+    ///
+    /// `/v1/messages/count_tokens` and `/v1/responses` say how many tokens a prompt has, also if they are too many.
     #[total]
     pub fn settle(self, vocabulary: &Vocabulary, sizes: &[u32], most: u32) -> Task
         ensures { result ≡ settled vocabulary.now self sizes.now most }
         ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
     {
         let Draft { goal, parts, .. } = self;
-        let WithImages { tokens, starts } = match vocabulary.encode_with_images(&parts, sizes) {
-            Ok(made) => made,
-            Err(misfit) => return Task::Say(wrong_in(&goal, misfit_said(misfit, sizes.len()))),
-        };
-        let thinks = opens_thinking(&parts);
-        let (kind, aim) = match goal {
-            Goal::Count => return Task::Say(count_said(tokens.len())),
-            Goal::Response(reply) => return reply.ask(tokens, starts, thinks, most),
-            Goal::Answer(kind, aim) => (kind, aim),
-        };
-        if let Some(name) = unfit(&aim.options, sizes.len()) {
-            let message = b"cache_salt and ignore_eos are not supported on multimodal requests";
-            return Task::Say(refusal(name, message, b"invalid_parameter"));
+        match goal {
+            Goal::Answer(kind, aim) => answer(vocabulary, kind, aim, &parts, sizes, most),
+            Goal::Count => match vocabulary.encode_with_images(&parts, sizes) {
+                Ok(made) => Task::Say(count_said(made.tokens.len())),
+                Err(misfit) => Task::Say(other_wrong(&misfit_said(misfit, sizes.len()))),
+            },
+            Goal::Response(reply) => match vocabulary.encode_with_images(&parts, sizes) {
+                Ok(WithImages { tokens, starts }) => reply.ask(tokens, starts, opens_thinking(&parts), most),
+                Err(misfit) => Task::Say(input_wrong(Reason::Value, misfit_said(misfit, sizes.len()))),
+            },
         }
-        let reads = Reads { thinks, usage: false, echo: Vec::new(), decoder: Decoder::new() };
-        ask_for(kind, tokens, starts, aim, reads, most)
     }
 }
