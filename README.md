@@ -252,17 +252,17 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `turn` | 43 of 43, older rule | |
 | `weave` | 22 of 22, older rule | |
 | `cut` | 73 of 73, older rule | |
-| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
-| `share` | 29 of 29, older rule | |
-| `forwards` | 26 of 26, older rule | |
-| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged |
+| `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
+| `share` | 29 of 29 | |
+| `forwards` | 26 of 26 | |
+| `drive` | 21 of 21 | |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7, older rule | |
-| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
-| `stage` | 65 of 65, older rule | |
-| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `pipes` | 7 of 7 | |
+| `lead` | 8 of 8 | Two more don't fit today's code |
+| `stage` | 65 of 65 | |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
