@@ -140,7 +140,7 @@ research preview that its authors say isn't maintained or audited.
 | `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
 | `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64`, `{:.6}`, and the fewest digits that read as an `f64` | 1,000,000 texts, 1,000,000 floats and 1,000,000 quotients, and the fewest digits of 2,000,000 texts, all the same |
-| `numbers` | `python_number` and `to_python_json` for numbers, by `tests/talk_run` | 4,000 lists with 3,993,080 numbers, all the same. 1 MB of one number took at most 1 s for each of 24 kinds. The dearest is `5e-324` |
+| `numbers` | `python_number` and `to_python_json` for numbers, by `tests/talk_run` | 4,000 lists with 3,993,080 numbers, and 40,000 numbers in the middle of two shortest texts, all the same. 1 MB of one number took at most 1 s for each of 24 kinds. The dearest is `5e-324` |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
@@ -208,7 +208,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gauges` | 26 of 26 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
-| `chat` | 30 of 30 | That was with `order`, which is gone from `chat`. The 23 that are left haven't run without it |
+| `chat` | 23 of 23 | |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
