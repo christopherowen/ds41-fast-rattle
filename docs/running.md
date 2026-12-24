@@ -276,7 +276,8 @@ threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out
 2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
 3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
-   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only.
+   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only. If it
+   isn't the same, the digests below find the first layer that differs.
 5. **Then** how fast it is. Before 4 there is no point in it.
 6. **Do long prompts that begin alike work?** They bring two orders that no real mover has had from the engine yet.
    [Below](#long-prompts-that-begin-alike) is how to see them.
@@ -337,3 +338,65 @@ for another program on a GPU, and at the clock of each (`nvidia-smi`).
 To start it again, just run `start.sh`; `stop.sh` isn't needed first. If it says `this rank runs already`, a mover is still waiting
 for data of the rank that is gone. Its keeper kills it after 20 seconds, so try again then. In the test with four real movers,
 everything had ended 21 seconds after one of them was killed. On a Spark this wasn't measured.
+
+## Which layer differs first
+
+`digests` is a mover that also writes a digest of the rows after each layer. A patch makes ds41-fast write the same, and
+`tests/digests/first.py` compares both. [tests/digests/README.md](../tests/digests/README.md) says what it sees and what it
+doesn't. No Spark has run any of this yet.
+
+**What has to be there**, on each node in `~/ds41-run`, besides `engine`:
+
+| File | From |
+| :--- | :--- |
+| `digests` | made along with `mover`, by `tools/mover-arm64.sh build` |
+| `libds41_fast_digests.so` | ds41-fast at `d29e908` with `tests/digests/ds41-fast.patch`: the README there has the commands |
+
+ds41-fast also needs its own `ds41-serve` and `cluster.conf`, as for serving. Make a copy of that `cluster.conf` as
+`digests.conf`, and in the copy set:
+
+```sh
+DS41_LIB='~/ds41-run/libds41_fast_digests.so'
+# On one line, with what else is in there, but without another DS41_SPEC_K
+DS41_ENV=(DS41_SPEC_K=0 DS41_PREFIX_PARK=0 DS41_ENGRAM_STALL_LOG=1)
+```
+
+**Our run**, from the node of rank 0. `NODES` are the four, in the order of the ranks:
+
+```sh
+NODES=(spark-01 spark-02 spark-03 spark-04)
+DS41_MOVER='~/ds41-run/digests' launch/start.sh --config cluster.conf      # cluster.conf must not set DS41_MOVER itself
+tests/digests/first.py ask 8199
+launch/stop.sh --config cluster.conf
+for r in 0 1 2 3; do scp "${NODES[$r]}:.cache/ds41-rattle/rank$r.log" ours.$r.txt; done
+tests/digests/first.py mover ours.{rank}.txt
+```
+
+The last command has to say PASS before ds41-fast's run is worth its time. If it doesn't, the mover doesn't agree with itself,
+and a comparison with anything else means nothing.
+
+**ds41-fast's run**, in its own folder:
+
+```sh
+scripts/cluster_4x_start.sh --config digests.conf
+OUR_TREE/tests/digests/first.py ask 8199
+scripts/cluster_4x_stop.sh --config digests.conf
+for r in 0 1 2 3; do scp "${NODES[$r]}:.cache/ds41-fast-cluster/rank$r.log" theirs.$r.txt; done
+```
+
+**The comparison**, with both sets of logs in one folder. It runs on any computer, and the GPUs can serve again:
+
+```sh
+tests/digests/first.py both ours.{rank}.txt theirs.{rank}.txt
+```
+
+It says PASS, or the first pass, layer and row that differ, or which line of a log it doesn't accept.
+
+**How large the logs get.** A digest is 17 bytes, and a pass has at most 128 rows at each of 41 places, so at most 90 KB on
+each rank. All that `ask` sends makes 0.4 MB on each rank, and the eight files have 3.3 MB, besides what the programs log
+anyway. A pass of 4 rows had 3.7 KB with stand-ins for the kernels, and one of 1 row 1.6 KB.
+
+**How much slower it is.** This is calculated, not measured. A prompt with 128 rows or more on a rank copies 215 MB on the GPU,
+and then one thread of the CPU reads them. That is about 0.07 s for the pass, most of it for the CPU. A pass of one token takes
+about 1 ms more. Both programs also need 215 MB more of the GPU's memory. So neither says how fast the engine is, and `mover`
+and the library without the patch are the ones to serve with.

@@ -2,6 +2,9 @@
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
 //! says which rank this is, as for ds41-fast.
 //!
+//! With `TRACE_DIGESTS` it also copies the rows after each layer, as the program `digests` does. With
+//! `TRACE_PROMPTS=4,48` it only runs prompts of these lengths, as `first.py ask` of `tests/digests` sends them.
+//!
 //! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
 //! With a map in `DS41_SPARKNET_MAP` that is a ring of cables.
 //!
@@ -13,6 +16,7 @@ use mover::cards;
 use mover::check;
 use mover::cluster::Cluster;
 use mover::device::{Device, Named, Stream};
+use mover::digests::Shows;
 use mover::engram::fours::{Four, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
@@ -338,7 +342,7 @@ fn token(at: u32) -> u32 {
 struct Engine {
     recorder: Recorder,
     rank: u32,
-    mover: Mover,
+    mover: Box<dyn Obey>,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The tables that each slot had in its last pass, as all ranks know them.
     known: Tables,
@@ -355,7 +359,7 @@ enum Ends {
 }
 
 impl Engine {
-    fn new(recorder: Recorder, rank: u32, mover: Mover) -> Self {
+    fn new(recorder: Recorder, rank: u32, mover: Box<dyn Obey>) -> Self {
         let (tables, free, lengths) = Default::default();
         Self { recorder, rank, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
     }
@@ -444,6 +448,32 @@ impl Engine {
             let kind = if from + count == length { Kind::PromptEnd } else { Kind::Prompt };
             let work = self.work(kind, &[(slot, from, count)]);
             self.run(&work, length, SAMPLE)?;
+        }
+        Ok(())
+    }
+
+    /// What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the
+    /// token that comes after it.
+    fn ask(&mut self, lengths: &str) -> Result<()> {
+        for (slot, text) in (0..).zip(lengths.split(',').flat_map(|text| [text; 2])) {
+            let length: usize = text.parse().map_err(|_| Error::new("TRACE_PROMPTS=LENGTH,LENGTH..."))?;
+            let again = if slot % 2 == 1 { "_again" } else { "" };
+            self.phase(&format!("prefill_{length}{again}"));
+            self.reset(&[slot])?;
+            let mut work = self.work(Kind::PromptEnd, &[(slot, 0, length)]);
+            let mut value = length as u64;
+            for token in &mut work.parts[0].tokens {
+                value = (value * 1103515245 + 12345) % (1 << 31);
+                *token = 1000 + ((value >> 8) % 100000) as u32;
+            }
+            let next = match self.run(&work, length, SAMPLE)? {
+                Answer::Tokens(tokens) => tokens.last().copied().flatten().unwrap_or(0),
+                _ => 0,
+            };
+            self.phase(&format!("decode_after_{length}{again}"));
+            let mut work = self.work(Kind::Decode, &[(slot, length, 1)]);
+            work.parts[0].tokens = vec![next];
+            self.run(&work, 0, SAMPLE)?;
         }
         Ok(())
     }
@@ -731,7 +761,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             }
         },
     );
-    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), Ok(connect)));
+    let mover = Mover::new(Some(names), Ok(connect));
+    let shows = std::env::var("TRACE_DIGESTS").is_ok_and(|text| !text.is_empty());
+    let mover: Box<dyn Obey> = if shows { Box::new(Shows(mover)) } else { Box::new(mover) };
+    let mut all = Engine::new(recorder, rank, mover);
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
@@ -743,6 +776,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("warm");
     all.order(Order::Warm)?;
 
+    if let Ok(lengths) = std::env::var("TRACE_PROMPTS") {
+        all.ask(&lengths)?;
+        all.phase("stop");
+        all.order(Order::Stop)?;
+        return Ok(());
+    }
     for (slot, length) in (0..).zip([12, 100, 600, 1000, 1500, 2000, 5000, 9000, 16384, 40000]) {
         all.phase(&format!("prefill_{length}"));
         all.prompt(slot, length)?;

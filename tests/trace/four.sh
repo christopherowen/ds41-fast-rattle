@@ -1,8 +1,8 @@
 #!/bin/bash
 # In the container: four.sh PROGRAMS CARDS_RUN FOLDER [TABLES [SPARKNET]] fills the folder for `four.py`: the stand-ins
-# for CUDA, whose kernels can really run, and for libibverbs, four packs, and `mover` and `ringed` from PROGRAMS.
-# CARDS_RUN is what bazel builds from `tests/cards_run`, and TABLES what `engram/tables.sh` makes. Only `mover` needs
-# these. SPARKNET is the tree of dgx-spark-networking at v0.8.0, for a ring of cables.
+# for CUDA, whose kernels can really run, and for libibverbs, four packs, and `mover`, `digests` and `ringed` from
+# PROGRAMS. CARDS_RUN is what bazel builds from `tests/cards_run`, and TABLES what `engram/tables.sh` makes. `ringed`
+# doesn't need these. SPARKNET is the tree of dgx-spark-networking at v0.8.0, for a ring of cables.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); programs=$1; cards=$2; folder=$3; tables=$4; sparknet=$5
 mkdir -p "$folder/pack" "$folder/verbs"
@@ -20,4 +20,4 @@ done
 printf 'MemTotal: 125513728 kB\nMemFree: 32000000 kB\nMemAvailable: 32000000 kB\n' > "$folder/meminfo"
 [ -z "$tables" ] || ln -sfn "$(realpath "$tables")" "$folder/tables"
 # What bazel builds is read-only.
-cp -f "$programs/mover" "$programs/ringed" "$cards" "$folder/"
+cp -f "$programs/mover" "$programs/digests" "$programs/ringed" "$cards" "$folder/"

@@ -11,7 +11,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 
 | File | What |
 |---|---|
-| `main.rs`, `pipe.rs`, `orders.rs`, `words.rs` | the pipes, the orders and the answers |
+| `main.rs`, `arguments.rs`, `pipe.rs`, `orders.rs`, `words.rs` | the pipes, the orders and the answers |
 | `mover.rs` | `Loaded`, which has all that is on the GPU, and which function each order goes to |
 | `device.rs`, `order.rs` | streams, events and graphs, and what each stream has waited for |
 | `memory.rs`, `pages.rs` | buffers, pinned memory, and addresses that get memory slab by slab |
@@ -40,6 +40,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `drafter.rs`, `drafter/` | the small model that guesses tokens: each slot's window, its three layers, and its tokens |
 | `driver.rs` | looks at the start whether the GPU's driver has every function that the mover calls |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
+| `digests.rs`, `bin/digests.rs` | a mover that also writes digests of the rows after each layer, to find the first one that differs from ds41-fast. `tests/digests/README.md` says how |
 | `bin/ringed.rs` | a mover that uses the ring in every way when it gets `Warm`, for `tests/trace/four.py` |
 
 What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
@@ -211,6 +212,7 @@ tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOU
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
+tests/trace/four.py FOUR digests 48                     # they write digests, and a changed number has to be found
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
 tests/trace/four.py FOUR broken 60 1                    # a call of one fails, or it dies: all have to stop
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES TAG    # for cables too
