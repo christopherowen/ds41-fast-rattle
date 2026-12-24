@@ -10,7 +10,8 @@
 # each layer has its own numbers, and both programs get the same if they take the same rows at the same places. This
 # doesn't show that the numbers of a Spark will be the same.
 #
-# AS=cpp or AS=rust runs only one of the two, for one that has changed.
+# AS=cpp or AS=rust runs only one of the two, for one that has changed. SPOIL=214958080:8,90 changes a number after
+# layer 6 of the shortest prompt in both turns, see `spoils` in `recorder.cpp`. Then it has to say DIFFERS there.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); trace=$here/../trace
 built=$(realpath "$1"); obj=$(realpath "$2"); traced=$(realpath "$3"); folder=$(realpath -m "$4")
@@ -32,7 +33,7 @@ cpp+=,rt_mhc_pre_mix_rmsnorm_kernel,rt_mhc_rsqrt_kernel
 for side in ${AS:-rust cpp}; do
     if [ $side = rust ]; then live=$rust; program=$traced; else live=$cpp; program=$built/original; fi
     export SET="TRACE_SUMS=1 TRACE_NO_COPIES=1 TRACE_COPIED=8388608 TRACE_LIVE=$live"
-    SET+=" TRACE_PROMPTS=$lengths TRACE_DIGESTS=1"
+    SET+=" TRACE_PROMPTS=$lengths TRACE_DIGESTS=1 TRACE_SPOIL=$SPOIL"
     python3 "$trace/ranks.py" bash -c "SET=\"\$SET TRACE_RAN=$folder/$side.{rank}.ran\" bash $trace/run.sh $built $obj \
         $folder/$lengths.{rank}.ds41 $folder/$side.{rank}.txt $program 2> $folder/$side.{rank}.log"
 done
