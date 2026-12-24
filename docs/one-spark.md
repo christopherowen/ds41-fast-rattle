@@ -66,25 +66,48 @@ It should print `PASS: the driver took all kernels, in N seconds`. The emulated 
 
 ## 3. Do the kernels ring?
 
+Kernels that send to the other Sparks write their numbers into the memory that the network cards read, and then ring a
+bell for the CPU there. If a bell never comes, four Sparks end with "another rank didn't send in time". If it comes
+before the numbers, they compute nonsense. `bells` tries this on one Spark. It launches the kernels as the mover does,
+with made-up weights, and a thread of it does what the other three Sparks would. It needs no tables and no cards.
+
 ```sh
 export LD_LIBRARY_PATH=/usr/local/cuda/lib64
-mkdir -p bells-files && timeout 240 ./bells bells-files
+mkdir -p bells-files && timeout 240 ./bells bells-files; echo "ended with $?"
 ```
 
-Kernels that send to the other Sparks ring a bell for the CPU. If one never does, or before its numbers are there, then
-four Sparks end with "another rank didn't send in time" or compute nonsense. `bells` launches them with made-up weights
-of 200 MB, which it writes itself and removes, and does the part of the other Sparks. It should print a line for each of
-its cases, and at the end `63 of 63 cases are right`. After 180 seconds it ends in any case. Its status is 0 only if all
-is right.
+It writes 200 MB of weights into the folder and removes them in the end. It prints a line for each of its cases:
+
+```
+loaded in 1.0 s
+decode:1: 12 sends, with the right numbers in 12, 0.100 s
+decode:3: 12 sends, with the right numbers in 12, 0.100 s
+...
+draft:16: 14 sends, with the right numbers in 0, 0.100 s
+63 of 63 cases are right, with 3300 sends, in 60.0 s
+ended with 0
+```
+
+That is how it looks. The times and the number of all sends are made up, since it hasn't run on a GPU yet. `decode:9` is
+a decode pass of nine rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers, and
+`draft` the drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it ends by
+itself in any case.
+
+A case that isn't right says so in its line, and the others still run:
 
 | It prints | What it means |
 | :--- | :--- |
-| `WRONG: up_early_8 and down_early_8, 4 rows, layer 0: no bell for 2.0 s` | The kernels ran, or still do, and the CPU saw no bell. With `no bell for wave 2 of 4` the others came |
-| `... rang too early, or misses numbers` or `... bytes changed after the bell` | The CPU sees the bell before the numbers |
-| `... numbers are wrong at the bell` | All is there, but not what the CPU has computed. If the same numbers are wrong each time, it isn't about the bell |
-| `WRONG: 180 s are over, and ... still` | A kernel hangs, or loading took too long: then try single cases, such as `./bells bells-files decode:1` |
+| `WRONG: up_early_8 and down_early_8, 4 rows, layer 0: no bell for 2.0 s, neither` `` `ready` `` `nor a wave` | These kernels ran, or still do, and the CPU saw no bell of theirs |
+| `... no bell for wave 2 of 4 in 2.0 s.` `` `ready` `` `came, and the bells of waves: 0, 1, 3` | Only this wave's bell is missing |
+| `... no bell, and a kernel that waits has given up, with fault 5` | The same, but a kernel noticed it first |
+| `... rang too early, or misses numbers` or `... bytes changed after the bell` | The CPU saw the bell before all numbers. That is worse than no bell: four Sparks wouldn't notice |
+| `... numbers are wrong at the bell` | All is there, but it isn't what the CPU has computed. If the same numbers are wrong each time, then it isn't about the bell |
+| `WRONG: 180 s are over, and ... still` | A kernel hangs, or loading took too long. Try `./bells bells-files decode:1` |
 
-A case that fails is named in front of the message. `./bells bells-files CASE` runs it alone.
+`./bells bells-files CASE` runs one case again. Two runs with the same line are worth more than one. Then look for the
+kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet).
+
+KERNELS
 
 ## 4. Does a mover start?
 
