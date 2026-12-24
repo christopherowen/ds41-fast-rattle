@@ -374,6 +374,16 @@ impl Engine {
         Ok(answer)
     }
 
+    /// An order that has to be refused with these words before it starts any work. Another error isn't the refusal, and
+    /// ends the program.
+    fn refused(&mut self, order: Order, why: &str) -> Result<()> {
+        match self.order(order) {
+            Err(error) if error.to_string().contains(why) => Ok(()),
+            Err(error) => Err(error),
+            Ok(answer) => Err(Error::new(format!("{answer:?}, and it had to be refused: {why}"))),
+        }
+    }
+
     fn length(&self, slot: u32) -> usize {
         self.lengths.get(&slot).copied().unwrap_or(0)
     }
@@ -895,8 +905,13 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
     all.phase("draft_follow_one");
     all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
+    // The last draft has five guesses.
+    all.refused(Order::Follow { before: 4, token: 2002, wanted: 1 }, "1 guesses after place 4 of 5")?;
     // `more_slots` in ds41-fast's trace. It is compared as `prefill_24x64`.
     all.phase("filled");
+    let follow = Order::Follow { before: 0, token: 2000, wanted: 1 };
+    all.reset(&[34])?;
+    all.refused(follow.clone(), "the last order wasn't a draft for one slot")?;
     all.prompts(&(34..58).collect::<Vec<_>>(), 64)?;
     for (count, depth) in [
         (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7), (7, 3), (6, 5),
@@ -904,6 +919,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     ] {
         all.phase(&format!("draft_{count}_of_{depth}"));
         all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
+        all.refused(follow.clone(), "the last order wasn't a draft for one slot")?;
     }
     all.phase("draft_uneven");
     all.draft_uneven(&[0, 1, 2, 3], 7, &[7, 3, 6, 5])?;
