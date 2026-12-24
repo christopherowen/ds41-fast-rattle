@@ -3,6 +3,9 @@
 //! says which rank this is, as for ds41-fast.
 //!
 //! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
+//! With a map in `DS41_SPARKNET_MAP` that is a ring of cables.
+//!
+//! With `STAGE_RUN RUNS SEED` after these it compares the mover with `stage` instead: see `parts/stage.rs`.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -27,6 +30,9 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+#[path = "parts/stage.rs"]
+mod stage;
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
@@ -679,10 +685,11 @@ fn text(text: &str) -> CString {
 fn real(device: &Device, kernels: &Rc<Kernels>, rank: u32, folder: &Path) -> Result<Cluster> {
     let ring = Cluster::new(device, kernels, rank)?;
     let names = ["rocep1s0f0", "roceP2p1s0f0"].map(String::from);
-    let cards::Answer::Opened(own) = ring.meet(cards::Order::Open(Cards { gid: 3, names }))? else {
-        return Err(Error::new("the ring has no addresses"));
-    };
-    let told = through(folder, rank, "offer", &cards::Answer::Opened(own).words())?;
+    let map = std::env::var_os("DS41_SPARKNET_MAP").filter(|map| !map.is_empty());
+    let open = map.map_or(cards::Order::Open(Cards { gid: 3, names }), |map| cards::Order::OpenCables(map.into()));
+    let own = ring.meet(open)?;
+    check!(matches!(own, cards::Answer::Opened(_) | cards::Answer::OpenedCables(_)), "the ring has no addresses");
+    let told = through(folder, rank, "offer", &own.words())?;
     ring.meet(cards::Order::read(34, &told)?)?;
     ring.meet(cards::Order::Start { messages: true, cpu: None })?;
     Ok(ring)
@@ -895,7 +902,13 @@ fn main() {
             recorder.write(out);
             done
         }),
-        _ => Err(Error::new("traced PACK OUT")),
+        [pack, out, program, runs, seed] => match (runs.parse(), seed.parse()) {
+            (Ok(runs), Ok(seed)) => {
+                Recorder::find().and_then(|recorder| stage::run(recorder, pack, out, program, runs, seed))
+            }
+            _ => Err(Error::new("RUNS and SEED are numbers")),
+        },
+        _ => Err(Error::new("traced PACK OUT [STAGE_RUN RUNS SEED]")),
     };
     if let Err(error) = done {
         eprintln!("{error}");

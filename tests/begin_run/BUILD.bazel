@@ -7,6 +7,8 @@ rattle_binary(
         "//accept",
         "//admit",
         "//begin",
+        "//drive",
+        "//forwards",
         "//lead",
         "//orders",
         "//pool",

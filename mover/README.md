@@ -78,8 +78,8 @@ program.mix_and_norm(
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
 `unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
-`cluster/ahead.rs` and the two programs in `bin`, and where kernels write to the ring's memory at the same time
-(`ring.rs`, `long/bands.rs`). A port of a phase needs none.
+`cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the ring's memory at
+the same time (`ring.rs`, `long/bands.rs`). A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -119,6 +119,9 @@ tests/trace/engram/build.sh ORIG ROWS                   # with `libmemory.so`, a
 tests/trace/engram/tables.sh ROWS TABLES
 SET="LD_PRELOAD=ROWS/libmemory.so TRACE_MEMINFO=TABLES/meminfo" python3 tests/trace/orders.py orders.{rank}.txt \
     rank{rank}.ds41 $R /dev/null mover/target/release/mover TABLES/engram_hash_meta_1214.bin TABLES
+bazel build //tests/stage_run                           # and where bazel can't run in this container, copy it here
+python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced rank{rank}.ds41 stage.{rank}.txt \
+    bazel-bin/tests/stage_run/stage_run RUNS SEED
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
@@ -172,6 +175,10 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
 
+The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
+to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
+that is listed there, and in the comments of `stage`.
+
 The traces have no `Forget`, which asks nothing of CUDA. Only `orders.py` tries it. Nothing here tries `Load` for 8192
 rows.
 
@@ -187,16 +194,33 @@ tests/trace/four.py FOUR exam                           # they use the ring in e
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
 tests/trace/four.py FOUR broken 60 1                    # a call of one fails, or it dies: all have to stop
+tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES TAG    # for cables too
+tests/trace/four.py FOUR exam cables                    # each check above also goes in a ring of cables
+tests/trace/four.py FOUR cabling cables                 # a cable is missing or two are swapped: a rank names its card
 RING=1 tests/trace/build.sh ORIG OBJ2 OUT2              # the traced original with its own `ClusterMesh`
 tests/trace/real.sh OUT2 OBJ2 FOUR/pack mover/target/release/traced OUT2    # all launches of both rings, in all phases
+RING=1 SPARKNET=TAG tests/trace/build.sh ORIG OBJ3 OUT3 # the same with the cables of ds41-fast
+CABLES=1 tests/trace/real.sh OUT3 OBJ3 FOUR/pack mover/target/release/traced OUT3
 REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # with bugs: a check has to fail
 ```
+
+TAG is the tree of dgx-spark-networking at v0.8.0. Its library is built from there and runs unchanged, on the
+stand-in for libibverbs. ds41-fast uses the same one.
 
 - `four.py` starts four movers. The network cards are the stand-ins of `tests/trace/verbs`, and `tests/cards_run`, which is
   the package `cards` of the engine, decides on each rank what comes next. Its only own part is to carry the words.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
+- In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
+  size. The kernels of the experts, of the attention's last product and of the streams don't run, since they are too
+  slow for the interpreter. But they send their results themselves: the first two in decode passes, and the experts in
+  each layer of a prompt that keeps 4 to 192 rows. In a long prompt that is the last layer but one, which keeps 128.
+  `sends.cpp` does that part of them and nothing else. So `prompt` shows that each send has its wait on all ranks, and
+  says nothing about the numbers. With `COPIES=1` the ring's other kernels run too, and those of the streams, which
+  takes long. With `RAN=FOLDER` each rank keeps a list of the kernels that ran, with times.
+- With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
+  ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
   and with which arguments. No kernel runs there.
 
@@ -204,6 +228,70 @@ REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # wi
 did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Two
 things haven't run yet: `start` with the weights since its first failure was corrected, and the mutants. `real.sh` ends
 without a difference on 24 December.
+
+### Sends that no run on a GPU has shown yet
+
+Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, the
+ring's thread waits 5 s, and all four ranks end with "another rank didn't send in time", also the one whose own GPU is
+at fault.
+
+| Kernels | For | What each launch has to leave |
+| :--- | :--- | :--- |
+| `last_16_waves` | the experts, 33 to 192 rows, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
+| `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
+| `up_early_8`, then `down_early_8` | the experts, up to 8 rows (prompts from 4 on) | the slot's `order` and its `ready` |
+| `few_8_early` | the attention of decode passes, up to 8 rows | the slot's `order` and its `ready` |
+| `many_16_early`, `many_32`, `many_48`, `sent_64` | the same for 9 to 192 rows, after `begin_waves` | all four `wave_ready` |
+
+What there is without a GPU:
+
+- `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernel leaves there, for up to 12
+  rows in `last_16_waves`. The interpreter carries out the PTX, not a GPU.
+- `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
+  instructions in NVIDIA's memory model.
+
+`tests/try_kernels.py` doesn't help here yet: the driver only loads the kernels, and none is launched. On one Spark,
+without the other ranks, it would have to do this for each line above, with the fewest and the most rows:
+
+1. Fill the slab with a pattern, and the slot's flags with an old number. Launch `begin_waves`, if it belongs to the
+   line, and wait for its end. `ready` and `State::wave_seq` are the new number now, and no `wave_ready` is.
+2. Launch the kernel with a few made-up experts. While it runs, the CPU looks at the flags. When one has the new number,
+   its wave has no pattern left, and stays as it is until the kernel has ended.
+3. After the end all flags of the line have the new number, those of the other slots are as before, `fault` and
+   `State::failed` are 0, and so are the counters in `Waves`. Otherwise the next launch would ring too early or never.
+4. Do it four times without a pause, so that each of the three slots is used and the first one again. For that the check
+   has to raise the slot's `sent` itself, as the network card does.
+
+A bell that is missing should be named there with its kernel, rows and wave.
+
+### For the Sparks
+
+A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
+computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
+`libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13` when it runs.
+
+```sh
+# In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
+ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
+# With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
+tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
+tests/trace/arm64.sh DIR rings X86 mixed 6
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 100
+tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
+```
+
+`check` compares the kernels in both programs, and they have to be the same text. The trace has to be the same as that
+of the x86-64 program too, line by line. Only the order of what the driver frees in the end may differ. QEMU runs on an
+x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
+or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
+
+In `four` the movers and the ring's threads are ARM64 code, and what stands for the GPU isn't: QEMU gives the kernels to
+the interpreter of `tests/ptx` outside of the emulation, see `tests/trace/outside.hpp`. That takes as long as on x86-64.
+Only loading is slow, so `PATIENCE=300` gives it more time. In the emulated computer everything is emulated.
+
+In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
+too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
+but nobody has shown that this was it. If it comes again, keep the times of all four ranks.
 
 ## The pipes
 
@@ -241,6 +329,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Open` | index of the address, text*2: the network cards of both rails | Opened |
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
+| 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
@@ -254,6 +343,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Opened` | the 105 words of an offer, see below |
 | 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
 | 35 | `Started`: this rank has heard from all others over the ring | |
+| 36 | `OpenedCables` | the 207 words of an offer with cables, see below |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
@@ -266,6 +356,7 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 33 to 39 | the ring's set-up |
 | 40 to 47 | images |
 | 48 to 55 | masks for grammars |
+| 56 to 63 | the drafter |
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
 The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
@@ -285,6 +376,12 @@ their numbers, and 65535 stands for none, if the row had numbers that aren't any
 | 2 | where the slab starts |
 | 2 × 4 | the address (GID) of each rail's card, its bytes in their order |
 | 4 × 21 | for each rank, how it reaches this one: for each rail a queue pair, its first number, a key and an address for the bells, a queue pair and its first number for the slab, and the slab's key; then a queue pair, its first number, a key and an address (2) for messages, zeros if there are none. For the rank itself all are zeros |
+
+With cables, `Connect` has 828 words: what the four ranks answered to `OpenCables`. The first 13 words of such an offer and
+the two addresses are as above, 21 in all. Then come 272 bytes that SparkNet's library says about the way over the cables,
+`roce_mesh_blob_t`, and 472 bytes about its messages between CPUs, `roce_blob_t`. The library passes data on through the
+ranks in between, so that the kernels and all that uses the ring don't know which of the two it is. See
+[mover-ring](../mover-ring/README.md).
 
 After `Start` the ring's thread runs (`mover-ring`). If anything goes wrong there, the kernels that wait give up, the next
 call of the ring fails with the reason, and the mover answers `Failed`. `Stop` waits for the GPU, lets all bytes arrive that
@@ -473,7 +570,8 @@ pass.
   `SP_W2_OVERLAP`, `RING_PREFILL_RS`, `RING_PREFILL_AG`, `RING_DECODE_AG` and `RDMA_CTRL`. Their limits are the defaults:
   sums of up to 1024 rows, a sum in quarters from 16,384 numbers on, both rails from 24,576 bytes on, one phase up to
   524,288 bytes, pieces of 12 MiB, or of 9 MiB for each rank in a swap, and 8 blocks on the streams beside the main one.
-  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` and SparkNet are off, and not ported.
+  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` is off, and not ported. `SPARKNET_MAP` is off too, but
+  it is ported: `OpenCables`.
 - **An argument of `Open` and `Start`:** `VERBS` and `PIN_CPU`. The CPUs of the ring's threads follow from the latter, as in
   ds41-fast without `RING_PIN_CPU`.
 - **An argument of `Load`:** the checksums of the pack, the most rows of a pass, the pages, and the pages of a slab.
@@ -557,6 +655,8 @@ to do for it has the package's number:
 - Rows for the windows are sent from pinned memory, and in ds41-fast from vectors.
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
+- Threads on the host wait for the GPU and the cards with `yield`. So does ds41-fast by default. With `DS41_HOST_WFET=1`
+  its ring's thread sleeps with `WFET` after half a millisecond without work, which saves power. That isn't here.
 
 ## What the comparison found since
 

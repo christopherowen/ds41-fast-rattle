@@ -1,7 +1,8 @@
 //! Which bytes go from which rank to which when the GPUs of four ranks exchange something.
 //!
 //! A port of the schedule in `GpuDirectRingProxy` (`src/gpu_direct_ring.cpp`), and of `ring_make_quarter_partition` and
-//! `ring_use_dual_rail` (`include/ds41_gpu_direct_ring.hpp`), for four ranks behind a switch.
+//! `ring_use_dual_rail` (`include/ds41_gpu_direct_ring.hpp`), for four ranks behind a switch, or in a ring where each
+//! has cables to the rank before it and the rank after it only.
 //!
 //! Each rank keeps three areas in a slot, one for each other rank, and that rank's network card writes there. Area `k`
 //! is for rank `me ^ (k + 1)`. What is final goes to the first half of an area, and the parts of a sum to the second.
@@ -9,6 +10,7 @@
 #![targets("x86_64-linux")]
 
 ghost { from Rattle.rounds.specs use Before, Lands, Piece_fits };
+ghost { from Rattle.rounds.types use TwoPhases };
 
 pub const RANKS: u32 = 4;
 /// The bytes of a slot that a rank fills: `kRingSlotTxBytes`.
@@ -21,6 +23,8 @@ pub const HALF: u64 = 6_291_456;
 pub const SUMS: u64 = 3_145_728;
 /// A piece of this size or above uses both rails: `kGpuDirectRingRsbalMinBytes`.
 pub const BOTH_RAILS: u64 = 24_576;
+/// The same in a ring of cables: what `ClusterMesh` sets there.
+pub const BOTH_CABLES: u64 = 4_096;
 /// A piece above this size goes in three phases: `kGpuDirectRingPairwiseMinBytes`.
 pub const ONE_PHASE: u64 = 524_288;
 
@@ -221,21 +225,86 @@ pub fn partner(me: u32, area: u32) -> u32
     me ^ (area + 1)
 }
 
-/// To whom `me` sends in this step, and into which area. Phases have one partner each. Else the ranks take turns, so
-/// that no two of them start with the same one.
+/// In which order a rank serves the others.
+#[derive(Clone, Copy)]
+pub enum Way {
+    /// The ranks take turns, so that no two of them start with the same one.
+    Turns,
+    /// The same, but the opposite rank of a ring of cables comes first, as its piece has the longest way.
+    FarFirst,
+    /// One partner after the other.
+    Phases,
+    /// Both neighbours in a ring of cables at once, each over its own cable, and then the opposite rank.
+    TwoPhases,
+}
+
+/// The order for an operation. `cables` says that there is no switch.
 #[total]
-pub fn turn(me: u32, step: u32, in_phases: bool) -> (u32, u32)
-    requires inside { (me < 4) × (step < 3) }
-    ensures { result ≡ specs.turn in_phases me step }
-    ensures few { (result.0 < 4) × (result.1 < 3) }
-    ensures from_me { specs.partner result.0 result.1 ≡ me }
-    ensures alone { (other : ℕ) → other < 4 → (specs.turn in_phases other step).0 ≡ result.0 → other ≡ me }
+pub fn way(op: u32, in_phases: bool, cables: bool) -> Way
+    ensures { result ≡ specs.way op in_phases cables }
 {
     if in_phases {
-        return (partner(me, step), step);
+        if cables { Way::TwoPhases } else { Way::Phases }
+    } else if cables && op != 4 && op != 6 && op != 8 {
+        Way::FarFirst
+    } else {
+        Way::Turns
     }
-    let to = (me + step + 1) % 4;
+}
+
+/// To whom `me` sends in this step, and into which area.
+#[total]
+pub fn turn(me: u32, step: u32, way: Way) -> (u32, u32)
+    requires inside { (me < 4) × (step < 3) }
+    ensures { result ≡ specs.turn way me step }
+    ensures few { (result.0 < 4) × (result.1 < 3) }
+    ensures from_me { specs.partner result.0 result.1 ≡ me }
+    ensures alone { (other : ℕ) → other < 4 → (specs.turn way other step).0 ≡ result.0 → other ≡ me }
+    ensures near { way ≡ TwoPhases → specs.are_neighbours me result.0 ≡ ltb step 2 }
+{
+    match way {
+        Way::Turns => after(me, step + 1),
+        Way::FarFirst => after(me, if step == 0 { 2 } else if step == 1 { 1 } else { 3 }),
+        Way::Phases => (partner(me, step), step),
+        Way::TwoPhases => {
+            let area = if step == 0 { 0 } else if step == 1 { 2 } else { 1 };
+            (partner(me, area), area)
+        }
+    }
+}
+
+/// The rank that comes `far` places after `me`, and the area that it has for `me`.
+#[total]
+fn after(me: u32, far: u32) -> (u32, u32)
+    requires inside { (me < 4) × (0 < far) × (far < 4) }
+    ensures { result ≡ specs.after me far }
+    ensures few { (result.0 < 4) × (result.1 < 3) }
+{
+    let to = (me + far) % 4;
     (to, (to ^ me) - 1)
+}
+
+/// Whether everybody's bytes go around a ring of cables, one half each way, instead of straight to all others:
+/// `run_direct_ring4_allgather`. `both` says whether they may use both rails.
+#[total]
+pub fn goes_around(op: u32, in_phases: bool, cables: bool, both: bool) -> bool
+    ensures { result ≡ (eqb op 8 && (in_phases && (cables && both))) }
+{
+    op == 8 && in_phases && cables && both
+}
+
+/// What `me` passes on in this step, if they do: to whom, into which area, and the area that it has it in itself, or
+/// nothing for its own bytes. The first half goes to the rank after `me`, and the second half `back` to the one before.
+#[total]
+pub fn around(me: u32, step: u32, back: bool) -> (u32, u32, Option<u32>)
+    requires inside { (me < 4) × (step < 3) }
+    ensures { result ≡ specs.around back me step }
+    ensures few { (result.0 < 4) × (result.1 < 3) }
+    ensures near { specs.are_neighbours me result.0 ≡ true }
+    ensures each_once { (area : ℕ) → area < 3 → specs.passed back 3 me area ≡ specs.partner me area ∷ [] }
+{
+    let (to, from) = if back { ((me + 3) % 4, (me + step) % 4) } else { ((me + 1) % 4, (me + 4 - step) % 4) };
+    (to, (to ^ from) - 1, source(me, from))
 }
 
 /// Where `me` has the piece of this rank: in which area, or nothing for its own.
@@ -251,10 +320,10 @@ pub fn source(me: u32, rank: u32) -> Option<u32>
 
 /// Whether a piece uses both rails: `ring_use_dual_rail`.
 #[total]
-pub fn both_rails(flags: u32, len: u64) -> bool
-    ensures { result ≡ specs.both_rails flags len }
+pub fn both_rails(flags: u32, len: u64, cables: bool) -> bool
+    ensures { result ≡ specs.both_rails flags len cables }
 {
-    flags % 2 == 1 && len >= BOTH_RAILS
+    flags % 2 == 1 && len >= if cables { BOTH_CABLES } else { BOTH_RAILS }
 }
 
 /// What goes on the first rail, and what goes on the second: `dual_rail_split_bytes`.
@@ -262,6 +331,7 @@ pub fn both_rails(flags: u32, len: u64) -> bool
 pub fn halves(piece: &Piece, both: bool) -> (Piece, Option<Piece>)
     requires short { (piece.now.from + piece.now.len < 2 ^ 64) × (piece.now.at + piece.now.len < 2 ^ 64) }
     ensures { result ≡ specs.halves both piece.now }
+    ensures all_of_it { specs.landed 0 0 (specs.posts_of 0 0 result) ≡ specs.span piece.now }
 {
     if !both {
         return (*piece, None);
@@ -303,6 +373,10 @@ pub fn chunk(all: u64, most: u64, nth: u64) -> Option<(u64, u64)>
 /// there. An operation in phases ends only when all ranks have begun it, so whoever is done with it knows that all
 /// others have asked for it, and have read the last but one. After an operation without phases, a GPU has to read it
 /// before it asks again.
+///
+/// In a ring of cables the same holds. If the pieces go around, then a rank ends when it has all others' bytes. In two
+/// phases it ends when it has both neighbours' pieces, and either neighbour sent its own only after it had heard from
+/// both of its neighbours, of which one is the opposite rank.
 #[total]
 pub fn may_overlap(len: u64) -> bool
     ensures { result ≡ ltb 524288 len }

@@ -55,8 +55,8 @@ const MARKERS: [&str; 9] = [
 ];
 const SCRAPS: [&str; 34] = [
     "<", "</", "｜DSML｜", " ", "\n", "\n\n", " calls>", " calls", " invoke", " invoke>", " invoke name=\"", " parameter",
-    " parameter name=\"", " parameter>", "\"", ">", "\">", "true", "false", "true\">", "false\">", " string=\"", "\" string=\"", "a",
-    "b", "q", "é", "｜", "\u{3000}", "\u{85}\t", "\\", "12", "{\"a\": [1, 2]}", "</think>",
+    " parameter name=\"", " parameter>", "\"", ">", "\">", "true", "false", "true\">", "false\">", " string=\"", "\" string=\"",
+    "a", "b", "q", "é", "｜", "\u{3000}", "\u{85}\t", "\\", "12", "{\"a\": [1, 2]}", "</think>",
 ];
 
 // Adds a text. The markers in it are control tokens, or, if `fake` is set, ordinary text that is spelled the same.
@@ -77,7 +77,8 @@ fn add(tokens: &mut Vec<Token>, text: &str, fake: bool) {
 }
 
 fn words(random: &mut Random, most: u64) -> String {
-    (0..random.below(most)).map(|_| random.pick(&SCRAPS[..])).filter(|t| !t.contains("DSML") && !t.contains("think")).collect()
+    let all = (0..random.below(most)).map(|_| random.pick(&SCRAPS[..]));
+    all.filter(|t| !t.contains("DSML") && !t.contains("think")).collect()
 }
 
 // An answer as the model should write it.
@@ -91,12 +92,15 @@ fn good(random: &mut Random, thinks: bool) -> Vec<Token> {
         add(&mut tokens, &words(random, 6), false);
         add(&mut tokens, "\n\n<｜DSML｜ calls>\n", false);
         for _ in 0..random.below(4) {
-            add(&mut tokens, &format!("<｜DSML｜ invoke name=\"{}\">\n", random.pick(&["go", "read_file", "é", ""])), false);
+            let tool = random.pick(&["go", "read_file", "é", ""]);
+            add(&mut tokens, &format!("<｜DSML｜ invoke name=\"{tool}\">\n"), false);
             for at in 0..random.below(4) {
                 let is_text = random.below(2) == 0;
-                let value = if is_text { words(random, 6) } else { random.pick(&["12", "{\"a\": [1, 2]}", "null", "x"]).to_string() };
+                let json = ["12", "{\"a\": [1, 2]}", "null", "x"];
+                let value = if is_text { words(random, 6) } else { random.pick(&json).to_string() };
                 let name = if random.below(20) == 0 { "same".to_string() } else { format!("p{at}") };
-                add(&mut tokens, &format!("<｜DSML｜ parameter name=\"{name}\" string=\"{is_text}\">{value}</｜DSML｜ parameter>\n"), false);
+                let start = format!("<｜DSML｜ parameter name=\"{name}\" string=\"{is_text}\">");
+                add(&mut tokens, &format!("{start}{value}</｜DSML｜ parameter>\n"), false);
             }
             add(&mut tokens, "</｜DSML｜ invoke>\n", false);
         }
@@ -201,7 +205,9 @@ fn sent(events: &[StreamEvent], out: &mut Vec<Sent>) {
             StreamEvent::ReasoningDelta(text) => out.extend(text.chars().map(Sent::Thought)),
             StreamEvent::TextDelta(text) => out.extend(text.chars().map(Sent::Said)),
             StreamEvent::ToolStart { index, name } => out.push(Sent::Start(*index, name.clone())),
-            StreamEvent::ToolArgsDelta { index, json_delta } => out.extend(json_delta.chars().map(|code| Sent::Args(*index, code))),
+            StreamEvent::ToolArgsDelta { index, json_delta } => {
+                out.extend(json_delta.chars().map(|code| Sent::Args(*index, code)))
+            }
             StreamEvent::ToolEnd { index } => out.push(Sent::End(*index)),
         }
     }
@@ -337,28 +343,40 @@ fn main() {
             ours.hear(&mut reply);
             pushes += 1;
             let ahead = ours.sent.len().saturating_sub(theirs.len());
-            let same = ours.sent.starts_with(&theirs) && ahead <= 1 && (ahead == 0 || matches!(ours.sent.last(), Some(Sent::End(_))));
+            let has_end = matches!(ours.sent.last(), Some(Sent::End(_)));
+            let same = ours.sent.starts_with(&theirs) && (ahead == 0 || ahead == 1 && has_end);
             sooner += ahead as u64;
             if !same || (turn == pieces.len() && ahead > 0) {
                 faults.push(format!("after piece {turn}: {:?} for {theirs:?}", ours.sent));
             }
         }
-        if (state.completed_tool_calls(), state.had_truncated_tool_call()) != (ours.whole, ours.broken) {
-            faults.push(format!("{} calls and {} for {} and {}", ours.whole, ours.broken, state.completed_tool_calls(), state.had_truncated_tool_call()));
+        let counts = (state.completed_tool_calls(), state.had_truncated_tool_call());
+        if counts != (ours.whole, ours.broken) {
+            faults.push(format!("{} calls and {} for {counts:?}", ours.whole, ours.broken));
         }
         let whole = dsml_parser::parse_completion(&marked(tokens), *thinks, *tools);
         let (thought, said) = (reply.text(), reply.text());
         let found: Vec<_> = (0..reply.word())
-            .map(|_| (reply.text(), (0..reply.word()).map(|_| (reply.text(), reply.word() == 1, reply.text())).collect::<Vec<_>>()))
+            .map(|_| {
+                let name = reply.text();
+                let params = (0..reply.word()).map(|_| (reply.text(), reply.word() == 1, reply.text()));
+                (name, params.collect::<Vec<_>>())
+            })
             .collect();
         let segments: Vec<_> = (0..reply.word())
-            .map(|_| if reply.word() == 0 { ContentSegment::Text(reply.text()) } else { ContentSegment::ToolUse(reply.word() as usize) })
+            .map(|_| match reply.word() {
+                0 => ContentSegment::Text(reply.text()),
+                _ => ContentSegment::ToolUse(reply.word() as usize),
+            })
             .collect();
         let is_broken = reply.word() == 1;
         let expected: Vec<_> = whole
             .tool_calls
             .iter()
-            .map(|call| (call.name.clone(), call.params.iter().map(|p| (p.name.clone(), p.is_string, p.value.clone())).collect::<Vec<_>>()))
+            .map(|call| {
+                let params = call.params.iter().map(|p| (p.name.clone(), p.is_string, p.value.clone()));
+                (call.name.clone(), params.collect::<Vec<_>>())
+            })
             .collect();
         if (&thought, &said, &found, &segments, is_broken)
             != (&whole.reasoning, &whole.content, &expected, &whole.segments, whole.truncated_tool_call)
@@ -375,8 +393,8 @@ fn main() {
     }
     assert!(reply.0.is_empty());
     println!(
-        "{count} answers in {pushes} pieces: {bad} differ. {events} characters and marks sent, {calls} whole calls, {broken} answers \
-         with a broken one, {sooner} pieces after which a broken call was over sooner"
+        "{count} answers in {pushes} pieces: {bad} differ. {events} characters and marks sent, {calls} whole calls, {broken} \
+         answers with a broken one, {sooner} pieces after which a broken call was over sooner"
     );
     std::process::exit((bad > 0) as i32);
 }

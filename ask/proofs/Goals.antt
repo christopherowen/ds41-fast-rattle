@@ -8,24 +8,24 @@ from Rattle.ask.crate.proofs.Texts use
 from Rattle.ask.crate.proofs.Drops use block-smaller
 from Rattle.ask.crate.proofs.Kept use all-kept
 from Rattle.ask.crate.proofs.Orders use
-    put, beside, answers-other, answers-put, beside-done, beside-empties, empties, empties-end, empties-length,
-    place-found, place-none, put-length
+    Noted, all-placed, bare, high-within, highs, low-within, lows, noted-next, placed-within, those-few, those-halves,
+    those-none
 from Rattle.ask.crate.proofs.Places use Shows, talk-shows
 from Rattle.ask.crate.proofs.Salts use Roomy, apart, none-from, roomy-first, roomy-last
 from Rattle.ask.crate.proofs.Talks use
     blocks-next, colons-short, entries-back, entry-next, has-value, items-back, place-first, place-is, pointed-long,
-    put-set, same-eq, same-turned
+    same-eq, same-turned
 from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.ask.specs use
-    Agrees, AllKept, ordered_messages, IsApart, IsFine, Kept, asked, kept_of, noted, number_in, talk_of, all_answers,
-      entry_at, has, if_text,
-    is_chosen, laid_out, or_empty, pointed, schema_of, slot, slots, blocks_of, with_items, with_value, without, text_in,
-    text_of, with_schema, depth_block, is_answer, last_place, place, pythonic_entries, pythonic_items, trimmed_text
+    Agrees, AllKept, ordered_messages, in_one, placed, those, Within, IsApart, IsFine, Kept, asked, kept_of, noted,
+    number_in, talk_of, all_answers, entry_at, has, if_text, is_chosen, laid_out, or_empty, pointed, schema_of, slot,
+    slots, blocks_of, with_items, with_value, without, text_in, text_of, with_schema, depth_block, is_answer,
+    last_place, place, pythonic_entries, pythonic_items, trimmed_text
 from Rattle.ask.types use Talk
 from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
 from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.json.specs use ascii, same
-from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.std.specs.Collections.BTree use entries, lookup
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
 from Rattle.json.types use Entry-list-back, Entry-list-view, Json-list-back, Json-list-view, Json-list-view-back, make
 from Rattle.http.specs use behind, front, isnt
@@ -268,79 +268,79 @@ block-blocks_of-returns it =
 
 -- ---- The order of answers
 
-pub order-place-returns-then-is_same : goal.order-place-returns-then-is_same-goal
-order-place-returns-then-is_same it =
-    let ids = it.args.ids.now in let id = it.args.id.now in let at = it.at.result in
-    let next : suc at ≡ it.loop-at.at = omega in
-    let none : last_place id (drop (suc at) ids) ≡ None = grind (next) in
-    let there : 0 < length id = grind in place-is ids id at there
-      (place-found id ids at it.element-ids.value it.element-ids.is (grind) none)
+pub order-impl-Names-new-loop-id-preserved : goal.order-impl-Names-new-loop-id-preserved-goal
+order-impl-Names-new-loop-id-preserved it =
+    let id = it.in-Some.field-0.now in let rest = it.borrow-next.new in let count = it.loop-id.count in
+      let places = entries it.loop-id.places in let more = entries it.borrow-insert.new in
+    let next : it.loop-id.id-iterator ≡ id ∷ rest = grind in
+    let own : it.words.result ≡ id = grind in
+    let inserts = it.insert.ensures.value.1 in
+    let added : (name : List ℕ) → lookup (text_cmp name) more
+      ≡ cond (same name id) (Some count) (lookup (text_cmp name) places)
+          = λ name. grind only (lookup-inserted text_total it.words.result count name places inserts.0.0.ascends,
+            inserts.1, own) in
+    let before : Noted it.args.ids.now (id ∷ rest) count places
+          = subst (λ left. Noted it.args.ids.now left count places) next it.loop-id.invariant.0 in
+    let after = noted-next it.args.ids.now rest id count places more before added in
+    let one-more : suc count ≡ it.count.result = omega in
+    (subst (λ count. Noted it.args.ids.now rest count more) one-more after, grind (next))
 
-pub order-ordered-loop-left-preserved : goal.order-ordered-loop-left-preserved-goal
-order-ordered-loop-left-preserved it =
-    let count = length it.args.ids.now - it.loop-left.left in
-    let next : length it.args.ids.now - it.left.result ≡ suc count = omega in grind (empties-end count, next)
+pub order-spread-returns-then-is_empty : goal.order-spread-returns-then-is_empty-goal
+order-spread-returns-then-is_empty it =
+    let none : it.args.found ≡ [] = grind in
+    grind only (it.end-out, none, those-none it.args.from it.args.count, append-nil it.args.out.old)
 
-pub order-ordered-loop-block-init : goal.order-ordered-loop-block-init-goal
-order-ordered-loop-block-init it =
-    let ids = it.args.ids.now in
-    let whole : length ids - it.loop-left.left ≡ length ids = omega in
-    grind (whole, empties-length (length ids), beside-empties ids (length ids) 0 it.args.blocks)
+pub order-spread-returns-then-count-le1 : goal.order-spread-returns-then-count-le1-goal
+order-spread-returns-then-count-le1 it =
+    let few = those-few it.args.from it.args.count it.args.found it.if-count-le1.is it.requires.within in
+    let all : it.loop-one.out ≡ it.args.out.old ++ bare it.args.found = grind (append-nil it.loop-one.out) in
+    grind only (it.end-out, few, all)
 
-pub order-ordered-loop-some-init : goal.order-ordered-loop-some-init-goal
-order-ordered-loop-some-init it =
-    let ids = it.args.ids.now in grind (beside-done ids it.loop-block.answers (length ids) 0 it.loop-block.invariant.0)
+pub order-spread-spread-requires-clause-within : goal.order-spread-spread-requires-clause-within-goal
+order-spread-spread-requires-clause-within it =
+    let from = it.args.from in let half = it.half.result in
+    let low : it.loop-this.low ≡ lows (from + half) it.args.found = grind (append-nil it.loop-this.low) in
+    subst (Within from half) (sym low) (low-within from it.args.count half it.args.found it.requires.within)
 
-pub order-ordered-loop-block-preserved : goal.order-ordered-loop-block-preserved-goal
-order-ordered-loop-block-preserved it =
-    let ids = it.args.ids.now in let block = it.in-Some.field-0 in let rest = it.borrow-next.new in
-      let answers = it.loop-block.answers in
-    let count = length ids in
-    let next : it.loop-block.block-iterator ≡ block ∷ rest = grind in
-    let before : beside answers (all_answers ids count 0 (block ∷ rest))
-      ≡ all_answers ids count 0 it.args.blocks = grind (next) in
-    let former : it.loop-block.slots ++ (slot block ∷ slots rest) ≡ slots it.args.blocks
-          = subst (λ all. it.loop-block.slots ++ slots all ≡ slots it.args.blocks) next it.loop-block.invariant.2 in
-    elim it.match-block.branch [
-      | inl found ↦ elim it.match-at.branch [
-          | inl way ↦
-              let same : way.in-Some-at.field-0 ≡ place ids found.in-Results.field-0 = grind in
-              let one = way.element-value.value in
-              let new : it.match-at.answers ≡ put way.in-Some-at.field-0 block answers = grind
-                (put-set answers way.in-Some-at.field-0 one block) in
-              let is : (other : ℕ) → is_answer ids other block
-                ≡ eqb (0 + way.in-Some-at.field-0) other = λ other. grind (same) in
-              let small : way.in-Some-at.field-0 < count = grind (same) in
-              let step = answers-put ids block answers way.in-Some-at.field-0 count 0 rest is small (grind) in
-              let whole : beside it.match-at.answers (all_answers ids count 0 rest)
-                ≡ all_answers ids count 0 it.args.blocks = grind only (new, step, before) in
-              let none : slot block ≡ None = grind only (found.in-Results.is) in
-              let slot-in : it.match-at.slots ≡ it.loop-block.slots ++ [ None ] = grind in
-              let filled : it.match-at.slots ++ slots rest ≡ slots it.args.blocks
-                    = grind only (slot-in, append_assoc it.loop-block.slots [ None ] (slots rest), former, none) in
-              let long : length it.match-at.answers ≡ count = grind
-                (new, put-length way.in-Some-at.field-0 block answers) in
-              (long, whole, filled)
-          | inr way ↦ absurd (grind)
-        ]
-      | inr other ↦
-          let is : (at : ℕ) → is_answer ids at block ≡ false = λ at. grind in
-          let same = answers-other ids block count 0 rest is in
-          elim it.match-at.branch [
-            | inl way ↦ absurd (grind)
-            | inr way ↦
-                let whole : beside it.match-at.answers (all_answers ids count 0 rest)
-                  ≡ all_answers ids count 0 it.args.blocks
-                      = grind only (way.answers-is, same, before) in
-                let some : slot block ≡ Some block = grind in
-                let slot-in : it.match-at.slots ≡ it.loop-block.slots ++ [ Some block ] = grind in
-                let filled : it.match-at.slots ++ slots rest ≡ slots it.args.blocks
-                      = grind only (slot-in, append_assoc it.loop-block.slots [ Some block ] (slots rest), former, some)
-                        in
-                let long : length it.match-at.answers ≡ count = grind in
-                (long, whole, filled)
-          ]
-    ]
+pub order-spread-spread-2-requires-clause-within : goal.order-spread-spread-2-requires-clause-within-goal
+order-spread-spread-2-requires-clause-within it =
+    let from = it.args.from in let half = it.half.result in let count = it.args.count in
+    let high : it.loop-this.high ≡ highs (from + half) it.args.found = grind (append-nil it.loop-this.high) in
+    subst (Within (from + half) (count - half)) (sym high)
+      (high-within from count half it.args.found (omega) it.requires.within)
+
+pub order-spread-returns : goal.order-spread-returns-goal
+order-spread-returns it =
+    let from = it.args.from in let half = it.half.result in let count = it.args.count in let old = it.args.out.old in
+    let low : it.loop-this.low ≡ lows (from + half) it.args.found = grind (append-nil it.loop-this.low) in
+    let high : it.loop-this.high ≡ highs (from + half) it.args.found = grind (append-nil it.loop-this.high) in
+    let one = in_one (those from half it.loop-this.low) in
+      let two = in_one (those (from + half) (count - half) it.loop-this.high) in
+    let first : it.borrow-spread.new ≡ old ++ one = grind in
+    let second : it.args.out.new ≡ it.borrow-spread.new ++ two = grind in
+    let halves = those-halves from count half it.args.found (omega) in
+    let both : one ++ two ≡ in_one (those from count it.args.found) = grind only (low, high, halves) in
+    grind only (first, second, both, append_assoc old one two)
+
+pub order-ordered-spread-requires-clause-within : goal.order-ordered-spread-requires-clause-within-goal
+order-ordered-spread-requires-clause-within it =
+    let ids = it.requires.0 in let fits = it.requires.1 in
+    let found : it.loop-block.found ≡ placed ids it.args.blocks
+          = grind (it.loop-block.invariant.0 ids fits, append-nil it.loop-block.found) in
+    subst (Within 0 it.args.names.now.count) (sym found)
+      (subst (λ count. Within 0 count (placed ids it.args.blocks)) (sym fits.1.0)
+        (placed-within ids it.args.blocks it.requires.2))
+
+pub order-ordered-loop-slot-init : goal.order-ordered-loop-slot-init-goal
+order-ordered-loop-slot-init it ids fits =
+    let blocks = it.args.blocks in
+    let found : it.loop-block.found ≡ placed ids blocks
+          = grind (it.loop-block.invariant.0 ids fits, append-nil it.loop-block.found) in
+    let all : it.borrow-spread.new ≡ in_one (those 0 it.args.names.now.count it.loop-block.found) = grind in
+    let next : it.into_iter-next.result ≡ it.borrow-spread.new = grind in
+    let left : it.into_iter-2.result ≡ slots blocks = grind (append-nil it.loop-block.slots) in
+    let none : it.new-out.result ≡ [] = grind in
+    grind only (found, all, next, left, none, fits.1.0, all-placed ids (length ids) 0 blocks)
 
 -- ---- Tools
 
