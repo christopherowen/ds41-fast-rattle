@@ -148,8 +148,10 @@ mod compares {
             while let Some(at) = body[from..].find(name) {
                 from += at + name.len();
                 let size = body[from..].find([',', '}']).unwrap_or(0);
-                if let Some(number) = body[from..from + size].parse::<f32>().ok().filter(|number| number.is_finite()) {
-                    body.replace_range(from..from + size, &number.to_string());
+                let number = body[from..from + size].parse::<f32>().ok();
+                if let Some(number) = number.filter(|number| number.is_finite()) {
+                    // This makes 0 of -0.
+                    body.replace_range(from..from + size, &(number + 0.0).to_string());
                 }
             }
         }
@@ -489,7 +491,7 @@ mod compares {
         let mut shown: Vec<String> = Vec::new();
         while done < count {
             let mut input = Vec::new();
-            let games: Vec<(usize, Vec<Client>)> = (0..100).map(|_| game(&mut random, &tokenizer, &mut input)).collect();
+            let games: Vec<_> = (0..100).map(|_| game(&mut random, &tokenizer, &mut input)).collect();
             let mut child = Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let mut stdin = child.stdin.take().unwrap();
             let writer = std::thread::spawn(move || stdin.write_all(&input).unwrap());

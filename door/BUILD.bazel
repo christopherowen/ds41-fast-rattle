@@ -10,6 +10,7 @@ rattle_library(
         "//drive",
         "//gauges",
         "//http",
+        "//intake",
         "//links",
         "//pace",
         "//seat",

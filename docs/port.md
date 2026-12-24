@@ -237,7 +237,7 @@ Not in it yet:
 - **`pace`, tokens that are still on their way.** Tokens go out in the same call that brings them. In the server another
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
 - **`responses`, numbers.** The answer repeats `temperature` and `top_p` with the digits that the request has. The server's
-  Rust writes the nearest `f32`, so 0.7 comes back as 0.7 there too, but 0.123456789 as 0.12345679.
+  Rust writes the nearest `f32`, so 0.7 comes back as 0.7 there too, but 0.123456789 as 0.12345679. For -0 ours says 0.
 - **`responses`, pictures.** They are only taken out of the request, and read later. So if a picture is broken and
   something after it is wrong too, the client is told of the second. The server's Rust tells of the first.
 - **`responses`, a name that is in an object twice.** Only its last value counts, as in all of `json`. The server's Rust
