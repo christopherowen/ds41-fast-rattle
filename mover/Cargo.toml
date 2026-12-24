@@ -9,6 +9,10 @@ description = "The process of each rank that holds the GPU's memory, launches th
 [workspace]
 exclude = ["target"]
 
+[features]
+# ds41-fast v0.17; leave off when comparing launches with the pinned original.
+wide-wo-a = []
+
 [lib]
 name = "mover"
 
