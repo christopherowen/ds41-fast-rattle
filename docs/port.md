@@ -558,7 +558,7 @@ estimate too, and nobody has measured it on a Spark.
 | **A request that gets a slot**: its prompt is compared with those that the slots hold, where they are | 20 tokens, while 6 of 16,000 run: 0.7 million, and 68.4 while these were copied twice. 100,000 tokens that begin like one that a slot holds: 127 million, 212 for a token in each of 6 comparisons | 32 slots that all hold the same 100,000 tokens: up to 4 billion, 0.3 to 1.6 s |
 | **A request that waits for pages** while a slot is free: once for each order that maps slabs, and not at all if no slab can come | | From reading: a look at the list of slabs in each pass. Before, the same copies in each pass, 0.6 to 2.7 s if long prompts fill all pages |
 | **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
-| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 0.5 to 2.3 s, once. All 400: 8 to 36 s |
+| **Slabs that are taken away**: one walk through the free pages for all of them | | With about 600 for a page, as in `split`: 0.5 billion once if all pages are free, 0.04 to 0.2 s. Before, `split` went through all free pages for each slab. 100 slabs: 0.5 to 2.3 s, all 400: 8 to 36 s |
 | **The look for spare slabs**, twice a second | 3.6 million, and 381 million before `spare` left out the slabs without memory | |
 
 ## Which cuda-oxide
