@@ -1,0 +1,29 @@
+-- What a rank tells rank 0 of an order.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crew.types use reply-Did as Did, reply-Reply as Reply
+from Rattle.wire.specs use word
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, not, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub in_mib : Option ℕ → Option ℕ
+in_mib none = none
+in_mib (some mib) = some (cond (ltb mib 4294967295) mib 4294967294)
+
+abbrev pub kind_of : Did → ℕ
+kind_of Did.Done = 1
+kind_of Did.Full = 2
+kind_of Did.Failed = 5
+
+abbrev pub reply_words : Reply → List ℕ
+reply_words reply = [ kind_of reply.did, word reply.available ]
+
+abbrev pub has_mib : Option ℕ → Bool
+has_mib none = true
+has_mib (some mib) = not (eqb mib 4294967295)
+
+abbrev pub is_reply : Reply → Bool
+is_reply reply = has_mib reply.available

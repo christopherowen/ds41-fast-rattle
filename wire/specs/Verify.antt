@@ -1,0 +1,173 @@
+-- The words of a message for checking a block of drafts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌
+from Rattle.wire.specs use has, is_small, number, packed, padded, read_packed, wide, wide_words, word
+from Rattle.wire.specs.Parts use read_wides, wides_words
+from Rattle.wire.types use
+    verify-Block as Block, verify-Check as Check, verify-Sibling as Sibling, verify-Support as Support
+from RattleGenerated.Prelude use cond, leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## One slot's drafts
+
+abbrev pub is_below : (limit : ℕ) → Option ℕ → Bool
+is_below _ none = true
+is_below limit (some number) = ltb number limit
+
+abbrev pub are_kinds : List ℕ → Bool
+are_kinds [] = true
+are_kinds (kind ∷ rest) = leb kind 2 && are_kinds rest
+
+abbrev pub check_fits : Check → Bool
+check_fits check =
+    let count = length check.drafts in
+    is_below 64 check.learner && is_below 64 check.slot && is_below 64 check.first_slot
+      && is_below 64 check.second_slot && is_small check.drafted && is_small check.first_row
+      && is_small check.second_row && is_small check.token && is_below count check.depth
+      && ltb 0 count && leb count 8 && eqb (length check.kinds) count && eqb (length check.copies) count
+      && eqb (length check.shares) count && are_kinds check.kinds
+
+abbrev pub check_words : Check → List ℕ
+check_words check =
+    [
+      word check.learner, word check.slot, word check.drafted, check.row, length check.drafts, word check.first_row,
+      word check.second_row, word check.first_slot, word check.second_slot, word check.depth, word check.token, 0,
+    ]
+      ++ (wide_words check.seed ++ (wide_words check.start ++ ([ check.temperature, 0 ]
+      ++ (wide_words check.draft_temperature ++ (padded 8 0 check.drafts ++ (packed 2 check.kinds
+      ++ (padded 8 0 check.copies ++ (wides_words (padded 8 0 check.shares) ++ [ cond check.ignores_end 1 0, 0 ]))))))))
+
+abbrev pub read_check : List ℕ → Check
+read_check words =
+    let count = min (get_or words 4 0) 8 in
+    record {
+      learner = number (get_or words 0 0);
+      slot = number (get_or words 1 0);
+      drafted = number (get_or words 2 0);
+      row = get_or words 3 0;
+      first_row = number (get_or words 5 0);
+      second_row = number (get_or words 6 0);
+      first_slot = number (get_or words 7 0);
+      second_slot = number (get_or words 8 0);
+      depth = number (get_or words 9 0);
+      token = number (get_or words 10 0);
+      seed = wide words 12;
+      start = wide words 14;
+      temperature = get_or words 16 0;
+      draft_temperature = wide words 18;
+      drafts = take count (drop 20 words);
+      kinds = read_packed count (drop 28 words);
+      copies = take count (drop 30 words);
+      shares = read_wides count (drop 38 words);
+      ignores_end = eqb (get_or words 54 0) 1;
+    }
+
+-- ## A fork's choices
+
+-- The bits of a double above 0.
+abbrev pub is_positive : (bits : ℕ) → Bool
+is_positive bits = ltb 0 bits && leb bits 9218868437227405312
+
+abbrev pub sibling_fits : (tokens : List ℕ) → Sibling → Bool
+sibling_fits tokens sibling =
+    ltb sibling.token 2147483648 && ltb sibling.place (length tokens)
+      && eqb (get_or tokens sibling.place 0) sibling.token && eqb (length sibling.weights) (length tokens)
+      && is_positive (get_or sibling.weights sibling.place 0)
+
+abbrev pub second_fits : (tokens : List ℕ) → Option Sibling → Bool
+second_fits _ none = true
+second_fits tokens (some second) = sibling_fits tokens second
+
+abbrev pub support_fits : Support → Bool
+support_fits support =
+    ltb support.depth 2147483648 && is_small support.token && ltb 0 (length support.tokens)
+      && leb (length support.tokens) 32 && sibling_fits support.tokens support.first
+      && second_fits support.tokens support.second
+
+abbrev pub support_with : Support → (siblings token place : ℕ) (weights : List ℕ) → List ℕ
+support_with support siblings token place weights =
+    [
+      length support.tokens, support.depth, word support.token, siblings, support.first.token, token,
+      support.first.place, place,
+    ]
+      ++ (padded 32 4294967295 support.tokens
+      ++ (wides_words (padded 32 0 support.first.weights) ++ wides_words (padded 32 0 weights)))
+
+abbrev pub support_as : Support → Option Sibling → List ℕ
+support_as support none = support_with support 1 4294967295 4294967295 []
+support_as support (some second) = support_with support 2 second.token second.place second.weights
+
+abbrev pub support_words : Support → List ℕ
+support_words support = support_as support support.second
+
+abbrev pub read_support : List ℕ → Support
+read_support words =
+    let count = min (get_or words 0 0) 32 in
+    record {
+      depth = get_or words 1 0;
+      token = number (get_or words 2 0);
+      tokens = take count (drop 8 words);
+      first = record {
+        token = get_or words 4 0;
+        place = get_or words 6 0;
+        weights = read_wides count (drop 40 words);
+      };
+      second =
+          cond (eqb (get_or words 3 0) 2)
+            (some (record {
+              token = get_or words 5 0;
+              place = get_or words 7 0;
+              weights = read_wides count (drop 104 words);
+            }))
+            none;
+    }
+
+-- ## All slots
+
+abbrev pub checks_fit : List Check → Bool
+checks_fit [] = true
+checks_fit (check ∷ rest) = check_fits check && checks_fit rest
+
+abbrev pub support_if : Option Support → Bool
+support_if none = true
+support_if (some support) = support_fits support
+
+abbrev pub block_fits : Block → Bool
+block_fits block =
+    leb block.mode 2 && ltb 0 (length block.checks) && leb (length block.checks) 64 && support_if block.support
+      && checks_fit block.checks
+
+abbrev pub flags_with : (mode : ℕ) → Option Support → ℕ
+flags_with mode none = mode
+flags_with mode (some _) = mode + 256
+
+abbrev pub block_flags : Block → ℕ
+block_flags block = flags_with block.mode block.support
+
+abbrev pub checks_words : List Check → List ℕ
+checks_words [] = []
+checks_words (check ∷ rest) = check_words check ++ checks_words rest
+
+abbrev pub support_part : Option Support → List ℕ
+support_part none = []
+support_part (some support) = support_words support
+
+abbrev pub block_body : Block → List ℕ
+block_body block = checks_words block.checks ++ support_part block.support
+
+abbrev pub read_checks : (count : ℕ) → List ℕ → List Check
+read_checks zero _ = []
+read_checks (suc count) words = read_check words ∷ read_checks count (drop 56 words)
+
+abbrev pub read_block : (count flags : ℕ) → List ℕ → Block
+read_block all flags words =
+    let count = min all 64 in
+    record {
+      mode = flags % 256;
+      checks = read_checks count words;
+      support = cond (has 256 flags) (some (read_support (drop (56 * count) words))) none;
+    }

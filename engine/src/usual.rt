@@ -1,0 +1,53 @@
+//! What the original begins with, wherever its launcher says nothing. Nobody has needed another value yet, so these are no
+//! settings here.
+
+ghost { from Prim.Native.Nat use ◌<◌ };
+
+use begin::limits;
+use cut::Config;
+use drive::books;
+use order::{Order, Shape};
+use pace::rule::Rule;
+use resume::Engine as Rules;
+use settings::Settings;
+
+/// How many pages get memory together.
+pub const SLAB: u32 = 2048;
+/// How many rows a pass may have, and how many if there is little memory.
+pub const MANY: u32 = 16384;
+pub const FEW: u32 = 8192;
+/// How many MiB a pass of `MANY` rows needs beside the weights and the pages: `est_16k_mib`.
+pub const ROOM: u64 = 3586;
+
+/// What the loop of the engine goes by, if a pass has `rows` rows at most.
+#[total]
+pub fn settings(settings: &Settings, rows: u32) -> books::Settings
+    ensures { (result.slots ≡ settings.now.slots) × (result.pages ≡ settings.now.tokens) × (result.slab ≡ 2048) }
+{
+    books::Settings {
+        slots: settings.slots,
+        pages: settings.tokens,
+        longest: settings.longest,
+        rule: Order { shortest_first: true, max_turns: 24 },
+        turn: Shape { short: 512, max_short: if settings.slots < 16 { 16 } else { settings.slots }, chunk: rows },
+        // A prompt that is done in 1.5 s isn't stopped.
+        cuts: Config { min_rows: 2048, grace: 1_500_000 },
+        slab: SLAB,
+        memory: slabs::usual(settings.floor),
+        parked: limits(settings.chain, settings.checkpoints),
+    }
+}
+
+/// From how many rows on the mover uses other kernels.
+#[total]
+pub fn rules(rows: u32) -> Rules
+    ensures { result.chunk ≡ rows }
+{
+    Rules { chunk: rows, parallel_rows: 640, paired_rows: 1025, wide_rows: 1025 }
+}
+
+/// While a prompt of 2,048 tokens or more waits, a client waits 250 ms at most for its next token.
+#[total]
+pub fn rule() -> Rule {
+    Rule::new(true, 250, 2048)
+}

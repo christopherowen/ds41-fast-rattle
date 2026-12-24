@@ -1,0 +1,93 @@
+//! Values that the model writes as JSON.
+
+use crate::tools::Tidy;
+use json::read::parse_json;
+use json::write::to_json;
+use json::Json;
+use std::vec::Vec;
+
+ghost { from Rattle.answers.specs use front_trimmed, meant, tidy, trimmed };
+ghost { from Rattle.core.specs.Text.Utf8 use encode, encode_all };
+ghost { from Rattle.json.specs use Means, Whole };
+ghost { from Rattle.json.types use Json as Value };
+
+/// The text without the blanks before it.
+#[total]
+fn front_trimmed(text: &[char]) -> &[char]
+    ensures { result.now ≡ front_trimmed text.now }
+{
+    let mut text = text;
+    while let [first, rest @ ..] = text {
+        if !first.is_whitespace() {
+            return text;
+        }
+        text = rest;
+    }
+    text
+}
+
+/// The text without the blanks at both ends, in UTF-8. `str::trim` is the same.
+#[total]
+fn trimmed(text: &[char]) -> Vec<u8>
+    ensures { result ≡ encode_all (trimmed text.now) }
+{
+    // Blanks wait until something else comes after them.
+    let (mut out, mut blanks) = (Vec::new(), Vec::new());
+    for &code in front_trimmed(text) {
+        push_code(&mut blanks, code);
+        if !code.is_whitespace() {
+            out.append(&mut blanks);
+        }
+    }
+    out
+}
+
+#[total]
+fn push_code(out: &mut Vec<u8>, code: char)
+    ensures { out.new ≡ out.old ++ encode code }
+{
+    out.extend_from_copies(code.encode_utf8(&mut [0; 4]).as_bytes());
+}
+
+/// What the model means: the value of the JSON that it wrote, or else its text.
+#[total]
+fn meant(text: &[char]) -> Json
+    ensures value { result ≡ meant text.now }
+    ensures same {
+        (value : Value) → Means (encode_all (trimmed text.now)) value → (meant text.now ≡ value) × Whole 65 value
+    }
+{
+    match parse_json(trimmed(text).as_slice()) {
+        Ok(value) => value,
+        Err(_) => {
+            let mut all = Vec::new();
+            for &code in text {
+                push_code(&mut all, code);
+            }
+            Json::Str(all)
+        }
+    }
+}
+
+/// `format_non_string_param_json`: writes a value again, as short as it can be. What isn't JSON becomes a text.
+///
+/// `same`: what the model wrote as JSON still means the same.
+#[total]
+pub fn push_tidy(out: &mut Vec<u8>, text: &[char])
+    ensures { out.new ≡ out.old ++ tidy text.now }
+    ensures same { (value : Value) → Means (encode_all (trimmed text.now)) value → Means (tidy text.now) value }
+{
+    out.append(&mut to_json(&meant(text), false));
+}
+
+/// The way in which the server writes them.
+pub struct Tidied;
+
+impl Tidy for Tidied {
+    ghost tidied = { tidy };
+
+    #[total]
+    fn push(out: &mut Vec<u8>, value: &[char]) {
+        push_tidy(out, value);
+    }
+}

@@ -1,0 +1,69 @@
+-- What the server counts: how long the requests of the engine take, and how they end.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.desk.types use tally-Run as Run, tally-Tally as Tally
+from Rattle.gauges.specs use Admitted, Done, First, after, capped, counted
+from Rattle.gauges.types use Outcome
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub nobody : Tally
+nobody = record { runs = []; front = counted []; }
+
+abbrev pub nanos : (since now : ℕ) → ℕ
+nanos since now = capped ((now - since) * 1000)
+
+abbrev pub asked_at : (number : ℕ) → List Run → Option ℕ
+asked_at _ [] = None
+asked_at number (run ∷ rest) = cond (eqb run.number number) (Some run.since) (asked_at number rest)
+
+abbrev pub is_known : (number : ℕ) → List Run → Bool
+is_known _ [] = false
+is_known number (run ∷ rest) = eqb run.number number || is_known number rest
+
+-- Only the first token of a request counts.
+abbrev pub awaited : (number : ℕ) → List Run → Option ℕ
+awaited _ [] = None
+awaited number (run ∷ rest) =
+    cond (eqb run.number number) (cond run.begun None (Some run.since)) (awaited number rest)
+
+abbrev pub all_but : (number : ℕ) → List Run → List Run
+all_but _ [] = []
+all_but number (run ∷ rest) = cond (eqb run.number number) (all_but number rest) (run ∷ all_but number rest)
+
+abbrev pub with_token : (number : ℕ) → List Run → List Run
+with_token _ [] = []
+with_token number (run ∷ rest) = record run { begun = run.begun || eqb run.number number; } ∷ with_token number rest
+
+abbrev pub asks_for : (number now : ℕ) → Tally → Tally
+asks_for number now tally =
+    record tally { runs = tally.runs ++ (record { number = number; since = now; begun = false; } ∷ []); }
+
+abbrev pub admits : (tokens : ℕ) → Tally → Tally
+admits tokens tally = record tally { front = after (Admitted tokens) tally.front; }
+
+abbrev pub begins : (number now : ℕ) → Tally → Tally
+begins number now tally = elim (awaited number tally.runs) [
+  | None ↦ tally
+  | Some since ↦ record {
+      runs = with_token number tally.runs;
+      front = after (First (nanos since now)) tally.front;
+    }
+]
+
+abbrev pub ends : (number : ℕ) → Outcome → (now : ℕ) → Tally → Tally
+ends number outcome now tally = elim (asked_at number tally.runs) [
+  | None ↦ tally
+  | Some since ↦ record {
+      runs = all_but number tally.runs;
+      front = after (Done outcome (nanos since now)) tally.front;
+    }
+]
+
+abbrev pub goes : (number : ℕ) (asks gets waits : Bool) → Outcome → (now : ℕ) → Tally → Tally
+goes number asks gets waits outcome now tally =
+    let asked = cond asks (asks_for number now tally) tally in
+    let begun = cond gets (begins number now asked) asked in
+    cond waits begun (ends number outcome now begun)

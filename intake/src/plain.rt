@@ -1,0 +1,373 @@
+//! Texts without a conversation: `/v1/completions`, `/tokenize` and `/detokenize`.
+
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from Rattle.ask.types use Fault, Params };
+ghost {
+    from Rattle.intake.specs use
+        IsText, flag, ids_of, joined, number_in, once, prompt_of, scores, split, text_aimed, text_task, usage_in
+};
+ghost { from RattleGenerated.Prelude use None, Result, Some };
+
+use crate::draft::{ask_for, chars_of};
+use crate::refuse::{fine, open, refusal, unscored};
+use crate::{Aim, Reads, Task};
+use ask::params::{completion_params, field, given, options_of};
+use ask::stops::open_stops;
+use ask::whole::whole_of;
+use answers::write::push_quoted_text;
+use calls::Letter;
+use job::shape::Kind;
+use json::message::push_number;
+use json::Json;
+use std::vec::Vec;
+use tokens::decode::Decoder;
+use tokens::utf8::characters;
+use tokens::vocabulary::Vocabulary;
+
+/// The model has no tokens from here on: `VOCAB_SIZE`.
+const TOKENS: u64 = 129_280;
+
+/// What a client is told that wants more than one probability for each token.
+const LARGER: &[u8] = b"Only logprobs=0 or logprobs=1 with echo=true (observed token logprobs without top-k \
+                        alternatives) is supported";
+
+/// What a text is made of for the engine.
+#[derive(Drop)]
+struct Prompt {
+    tokens: Vec<u32>,
+    /// The text itself, if the request has it and nothing was put before it.
+    text: Option<Vec<char>>,
+}
+
+#[total]
+fn invalid(name: &[u8], message: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.invalid name.now message.now }
+{
+    refusal(name, message, b"invalid_parameter")
+}
+
+/// A field that is true, false or not there.
+#[total]
+fn flag(root: &Json, name: &[u8]) -> Result<Option<bool>, Vec<u8>>
+    ensures { result ≡ flag root.now name.now }
+{
+    match given(root, name) {
+        None => Ok(None),
+        Some(Json::Bool(is)) => Ok(Some(*is)),
+        Some(_) => Err(invalid(name, b"Expected a boolean")),
+    }
+}
+
+#[total]
+fn is_on(root: &Json, name: &[u8]) -> Result<bool, Vec<u8>>
+    ensures { result ≡ specs.is_on root.now name.now }
+{
+    Ok(flag(root, name)?.unwrap_or(false))
+}
+
+/// `parse_stream_include_usage`
+#[total]
+fn usage_in(root: &Json) -> Result<bool, Vec<u8>>
+    ensures { result ≡ usage_in root.now }
+{
+    let Some(options) = given(root, b"stream_options") else {
+        return Ok(false);
+    };
+    let Json::Obj(_) = options else {
+        return Err(invalid(b"stream_options", b"Expected an object"));
+    };
+    match given(options, b"include_usage") {
+        None => Ok(false),
+        Some(Json::Bool(is)) => Ok(*is),
+        Some(_) => Err(invalid(b"stream_options.include_usage", b"Expected a boolean")),
+    }
+}
+
+/// A whole number from 0 up to the largest `i64`.
+#[total]
+fn number_in(value: &Json) -> Option<u64>
+    ensures { result ≡ number_in value.now }
+{
+    let Json::Num(text) = value else {
+        return None;
+    };
+    let whole = whole_of(text)?;
+    if whole.size == 0 {
+        return Some(0);
+    }
+    if whole.negative || whole.size > 9_223_372_036_854_775_807 { None } else { Some(whole.size) }
+}
+
+/// Whether a request wants the odds of its tokens. `most` is the largest number that says so.
+#[total]
+fn scores(root: &Json, name: &[u8], most: u64, larger: &[u8], other: &[u8]) -> Result<bool, Vec<u8>>
+    ensures { result ≡ scores root.now name.now most larger.now other.now }
+{
+    let Some(value) = given(root, name) else {
+        return Ok(false);
+    };
+    if let Json::Bool(false) = value {
+        return Ok(false);
+    }
+    let Some(number) = number_in(value) else {
+        return Err(invalid(name, other));
+    };
+    if number > most { Err(invalid(name, larger)) } else { Ok(true) }
+}
+
+/// Fields that can only be 1.
+#[total]
+fn once(root: &Json, name: &[u8], message: &[u8]) -> Result<bool, Vec<u8>>
+    ensures { result ≡ once root.now name.now message.now }
+{
+    let Some(value) = given(root, name) else {
+        return Ok(true);
+    };
+    match number_in(value) {
+        Some(1) => Ok(true),
+        _ => Err(invalid(name, message)),
+    }
+}
+
+/// A token that the model has.
+#[total]
+fn id_of(vocabulary: &Vocabulary, value: &Json) -> Option<u32>
+    ensures { result ≡ specs.id_of vocabulary.now value.now }
+{
+    let id = number_in(value)?;
+    if id >= TOKENS {
+        return None;
+    }
+    if vocabulary.has(id as u32) { Some(id as u32) } else { None }
+}
+
+/// Adds the tokens of a list, or says that there is something else in it.
+#[total]
+fn push_ids(vocabulary: &Vocabulary, items: &[Json], tokens: &mut Vec<u32>) -> bool
+    ensures { (tokens.new, result) ≡ ids_of vocabulary.now tokens.old items.now }
+{
+    for item in items {
+        let Some(id) = id_of(vocabulary, item) else {
+            return false;
+        };
+        tokens.push(id);
+    }
+    true
+}
+
+#[total]
+fn prompt_in(vocabulary: &Vocabulary, start: bool, text: &[u8]) -> Result<Prompt, Vec<u8>>
+    ensures { result ≡ specs.prompt_in vocabulary.now start text.now }
+{
+    let mut tokens = Vec::new();
+    if start {
+        tokens.push(vocabulary.first());
+    }
+    vocabulary.push_text(text, &mut tokens);
+    if tokens.is_empty() {
+        return Err(invalid(b"prompt", b"prompt must not be empty"));
+    }
+    Ok(Prompt { tokens, text: if start { None } else { Some(characters(text)) } })
+}
+
+#[total]
+fn prompt_from(vocabulary: &Vocabulary, start: bool, items: &[Json]) -> Result<Prompt, Vec<u8>>
+    ensures { result ≡ specs.prompt_from vocabulary.now start items.now }
+{
+    if items.len() == 0 {
+        return Err(invalid(b"prompt", b"prompt must not be empty"));
+    }
+    match &items[0] {
+        Json::Str(text) => {
+            if items.len() > 1 {
+                return Err(invalid(b"prompt", b"Batched string prompts are not supported"));
+            }
+            return prompt_in(vocabulary, start, text);
+        }
+        Json::Arr(_) => return Err(invalid(b"prompt", b"Batched token-ID prompts are not supported")),
+        _ => {}
+    }
+    let mut tokens = Vec::new();
+    if start {
+        tokens.push(vocabulary.first());
+    }
+    if !push_ids(vocabulary, items, &mut tokens) {
+        return Err(invalid(b"prompt", b"Token IDs must be valid tokenizer IDs in [0, 129280)"));
+    }
+    Ok(Prompt { tokens, text: None })
+}
+
+/// `parse_completion_prompt`
+#[total]
+fn prompt_of(vocabulary: &Vocabulary, root: &Json) -> Result<Prompt, Vec<u8>>
+    ensures { result ≡ prompt_of vocabulary.now root.now }
+{
+    let start = is_on(root, b"add_special_tokens")?;
+    match field(root, b"prompt") {
+        Some(Json::Str(text)) => prompt_in(vocabulary, start, text),
+        Some(Json::Arr(items)) => prompt_from(vocabulary, start, items),
+        _ => Err(invalid(b"prompt", b"Expected a string or integer token-ID array")),
+    }
+}
+
+/// The text of the prompt that stands before the answer, and the decoder that has read it.
+#[total]
+fn echo_of(vocabulary: &Vocabulary, echoes: bool, prompt: &[u32], text: Option<Vec<char>>) -> (Vec<char>, Decoder)
+    ensures { result ≡ specs.echo_of vocabulary.now echoes prompt.now text }
+{
+    let mut decoder = Decoder::new();
+    if !echoes {
+        return (Vec::new(), decoder);
+    }
+    if let Some(text) = text {
+        return (text, decoder);
+    }
+    let mut letters = Vec::new();
+    decoder.push(vocabulary, prompt, &mut letters);
+    (codes_of(&letters), decoder)
+}
+
+#[total]
+fn codes_of(letters: &[Letter]) -> Vec<char>
+    ensures { result ≡ specs.codes_of letters.now }
+{
+    let mut out = Vec::new();
+    for letter in letters {
+        out.push(letter.code);
+    }
+    out
+}
+
+/// What the fields of a request to `/v1/completions` say before its prompt is read.
+#[derive(Drop)]
+struct Flags {
+    streams: bool,
+    usage: bool,
+    echo: bool,
+    scores: bool,
+    scores_prompt: bool,
+}
+
+#[total]
+fn flags_of(root: &Json) -> Result<Flags, Vec<u8>>
+    ensures { result ≡ specs.flags_of root.now }
+{
+    let streams = is_on(root, b"stream")?;
+    let usage = usage_in(root)?;
+    let echo = is_on(root, b"echo")?;
+    let larger = LARGER;
+    let some = scores(root, b"logprobs", 1, larger, b"Expected 0, 1, false, or null")?;
+    let larger = b"Only prompt_logprobs=0 (observed prompt token logprobs without top-k alternatives) is supported";
+    let prompt = scores(root, b"prompt_logprobs", 0, larger, b"Expected 0, false, or null")?;
+    Ok(Flags { streams, usage, echo, scores: some, scores_prompt: prompt })
+}
+
+#[total]
+fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8>>
+    ensures {
+        (params : Result Params Fault) × IsText root.now params
+          × (result ≡ text_aimed vocabulary.now root.now most params)
+    }
+{
+    let params = completion_params(root);
+    let flags = flags_of(root)?;
+    let options = open(options_of(root))?;
+    once(root, b"n", b"Only n=1 is supported")?;
+    once(root, b"best_of", b"Only best_of=1 is supported")?;
+    let stops = open(open_stops(root))?;
+    let Prompt { tokens, text } = prompt_of(vocabulary, root)?;
+    if flags.echo && flags.scores || flags.scores_prompt {
+        if flags.streams {
+            return Err(invalid(b"stream", b"Streaming is not supported with prompt_logprobs or echo+logprobs"));
+        }
+        return Err(unscored());
+    }
+    if flags.scores {
+        let message = b"logprobs requires echo=true or prompt_logprobs (with max_tokens <= 1)";
+        return Err(invalid(b"logprobs", message));
+    }
+    let params = open(params)?;
+    let (echo, decoder) = echo_of(vocabulary, flags.echo, &tokens, text);
+    let aim = Aim { params, options, streams: flags.streams, tools: false, stops: chars_of(stops) };
+    let reads = Reads { thinks: false, usage: flags.usage, echo, decoder };
+    Ok(ask_for(Kind::Text, tokens, Vec::new(), aim, reads, most))
+}
+
+/// What a request to `/v1/completions` wants: `serve_parsed_openai_completions_live` up to the engine.
+#[total]
+pub fn text(vocabulary: &Vocabulary, root: &Json, most: u32) -> Task
+    ensures {
+        (params : Result Params Fault) × IsText root.now params
+          × (result ≡ text_task vocabulary.now root.now most params)
+    }
+{
+    match aimed(vocabulary, root, most) {
+        Ok(task) => task,
+        Err(said) => Task::Say(said),
+    }
+}
+
+#[total]
+fn push_numbers(out: &mut Vec<u8>, numbers: &[u32])
+    ensures { out.new ≡ out.old ++ specs.numbers_said numbers.now }
+{
+    let mut left = numbers;
+    while let [number, rest @ ..] = left {
+        push_number(out, *number as u64);
+        if rest.len() > 0 {
+            out.push(b',');
+        }
+        left = rest;
+    }
+}
+
+/// `handle_parsed_tokenize`: `{"tokens":[…],"count":COUNT,"max_model_len":MOST}`
+#[total]
+pub fn split(vocabulary: &Vocabulary, root: &Json, most: u32) -> Vec<u8>
+    ensures { result ≡ split vocabulary.now root.now most }
+{
+    let start = match flag(root, b"add_special_tokens") {
+        Ok(start) => start.unwrap_or(true),
+        Err(said) => return said,
+    };
+    let Some(Json::Str(text)) = field(root, b"prompt") else {
+        return invalid(b"prompt", b"Expected a string prompt");
+    };
+    let mut tokens = Vec::new();
+    if start {
+        tokens.push(vocabulary.first());
+    }
+    vocabulary.push_text(text, &mut tokens);
+    let mut body = Vec::new();
+    body.extend_from_copies(b"{\"tokens\":[");
+    push_numbers(&mut body, &tokens);
+    body.extend_from_copies(b"],\"count\":");
+    push_number(&mut body, tokens.len() as u64);
+    body.extend_from_copies(b",\"max_model_len\":");
+    push_number(&mut body, most as u64);
+    body.push(b'}');
+    fine(&body)
+}
+
+/// `handle_parsed_detokenize`: `{"prompt":TEXT}`
+#[total]
+pub fn join(vocabulary: &Vocabulary, root: &Json) -> Vec<u8>
+    ensures { result ≡ joined vocabulary.now root.now }
+{
+    let Some(Json::Arr(items)) = field(root, b"tokens") else {
+        return invalid(b"tokens", b"Expected an array of integer token IDs");
+    };
+    let mut tokens = Vec::new();
+    if !push_ids(vocabulary, items, &mut tokens) {
+        return invalid(b"tokens", b"Token IDs must be valid vocabulary integers in [0, 129280)");
+    }
+    let mut decoder = Decoder::new();
+    let mut letters = Vec::new();
+    decoder.push(vocabulary, &tokens, &mut letters);
+    decoder.finish(&mut letters);
+    let mut body = Vec::new();
+    body.extend_from_copies(b"{\"prompt\":");
+    push_quoted_text(&mut body, &codes_of(&letters));
+    body.push(b'}');
+    fine(&body)
+}

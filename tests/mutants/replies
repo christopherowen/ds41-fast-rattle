@@ -1,0 +1,137 @@
+            turn.uses += 1;
+=>
+            turn.uses += 2;
+----
+            if turn.uses == 0 {
+                added += turn.size;
+=>
+            if turn.uses <= 1 {
+                added += turn.size;
+----
+            if turn.uses == 1 {
+                freed += turn.size;
+                end = turn.before;
+            }
+=>
+            if turn.uses == 1 {
+                freed += turn.size;
+            }
+----
+            wanted = moved(wanted, turn.key, turn.before);
+=>
+            wanted = moved(wanted, turn.key, None);
+----
+        if turn.uses > 0 || reached {
+=>
+        if turn.uses > 0 {
+----
+        if turn.uses > 0 || reached {
+=>
+        if turn.uses > 0 || !reached {
+----
+            if left < turn.size {
+                return None;
+            }
+=>
+            if left <= turn.size {
+                return None;
+            }
+----
+        if left < ITEM || left - ITEM < size {
+=>
+        if left < ITEM || left - ITEM <= size {
+----
+    let mut left = room - TURN;
+=>
+    let mut left = room;
+----
+    one.len() == 0 && other.len() == 0
+=>
+    one.len() == 0
+----
+            if is_fresh(idle, now, entry.used) {
+=>
+            if is_fresh(idle, entry.used, now) {
+----
+        Some(idle) => now.saturating_sub(used) < idle,
+=>
+        Some(idle) => now.saturating_sub(used) <= idle,
+----
+            left.push(Entry { id: entry.id, body: entry.body, end: entry.end, used: now });
+=>
+            left.push(Entry { id: entry.id, body: entry.body, end: entry.end, used: entry.used });
+----
+            if found.is_none() && is_same(entry.id.as_slice(), id) {
+=>
+            if is_same(entry.id.as_slice(), id) {
+----
+        turns.insert(0, Turn::new(key, before, items, size));
+=>
+        turns.push(Turn::new(key, before, items, size));
+----
+        let bytes = bytes + added + body.len() as u64;
+=>
+        let bytes = bytes + added + id.len() as u64;
+----
+        entries.push(Entry { id, body, end, used: now });
+=>
+        entries.push(Entry { id, body, end, used: 0 });
+----
+            if count <= most && bytes <= room {
+=>
+            if count <= most || bytes <= room {
+----
+            if count <= most && bytes <= room {
+=>
+            if count < most && bytes <= room {
+----
+            bytes -= freed + entry.body.len() as u64;
+            count -= 1;
+=>
+            bytes -= freed + entry.body.len() as u64;
+            count -= 2;
+----
+        Limits { most: most as u64, bytes: mib as u64 * 1_048_576, idle }
+=>
+        Limits { most: most as u64, bytes: mib as u64 * 1_000_000, idle }
+----
+        self.held.push(end);
+        self.shelf = shelf.kept(self.held.as_slice());
+=>
+        self.shelf = shelf.kept(self.held.as_slice());
+        self.held.push(end);
+----
+        let shelf = shelf.fresh(self.limits.idle, now).without(id.as_slice()).0;
+=>
+        let shelf = shelf.fresh(self.limits.idle, 0).without(id.as_slice()).0;
+----
+        let (shelf, last) = shelf.grown(self.next, end, items, size);
+        self.next += 1;
+=>
+        self.next += 1;
+        let (shelf, last) = shelf.grown(self.next, end, items, size);
+----
+        let (shelf, last) = shelf.grown(self.next, end, items, size);
+        self.next += 1;
+=>
+        let (shelf, last) = shelf.grown(self.next, end, items, size);
+----
+        let shelf = shelf.with(id, body, last, now).evicted(self.limits.most, self.limits.bytes);
+=>
+        let shelf = shelf.with(id, body, last, now).evicted(self.limits.bytes, self.limits.most);
+----
+        if !self.is_on() || !is_held(self.held.as_slice(), end) || self.limits.bytes < body {
+=>
+        if !self.is_on() || self.limits.bytes < body {
+----
+        self.shelf = shelf.touched(id, now).0.kept(self.held.as_slice());
+=>
+        self.shelf = shelf.touched(id, 0).0.kept(self.held.as_slice());
+----
+        if !found && is_end(end, one) {
+=>
+        if is_end(end, one) {
+----
+        (None, None) => true,
+=>
+        (None, None) => false,

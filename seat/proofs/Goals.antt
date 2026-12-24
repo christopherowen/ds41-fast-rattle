@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.seat.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.seat.specs use Answer, Flow, added, is_empty, later, play, real, view_line
+from Rattle.seat.specs.Meaning use one-answer
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, drop-append_of_le, drop-drop, drop-length, drop_of_length-le, length, length-drop
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub impl-Seat-new-returns-clause-one_answer : goal.impl-Seat-new-returns-clause-one_answer-goal
+impl-Seat-new-returns-clause-one_answer it vocabulary events =
+    subst (λ place. Answer vocabulary events (real (play vocabulary it.args.limits.now place events).0))
+      (grind only (it.new.ensures.value, it.new-2.ensures.value, it.later.ensures.value))
+      (one-answer vocabulary it.args.limits.now it.args.now events)
+
+-- ---- The bytes that wait
+
+-- What is left after some more have gone, also if there aren't so many.
+gone-some : (bytes : List ℕ) (sent count : ℕ) → drop (sent + count) bytes ≡ drop count (drop sent bytes)
+gone-some bytes sent count = sym (drop-drop count sent bytes)
+
+gone-all : (bytes : List ℕ) (sent count : ℕ) → sent ≤ length bytes → length bytes - sent ≤ count
+    → drop (sent + (length bytes - sent)) bytes ≡ drop count (drop sent bytes)
+gone-all bytes sent count some more =
+    let all : sent + (length bytes - sent) ≡ length bytes = omega only some in
+    let nothing : drop (length bytes) bytes ≡ [] = drop-length bytes in
+    let short : length (drop sent bytes) ≤ count = grind only (length-drop sent bytes, more) in
+    grind only (all, nothing, drop_of_length-le (drop sent bytes) short)
+
+pub line-impl-Line-took-returns : goal.line-impl-Line-took-returns-goal
+line-impl-Line-took-returns it =
+    let old = it.args.self.old in
+    let left = it.if-count-left.value in
+    let same : drop (old.sent + left) old.bytes ≡ drop it.args.count (drop old.sent old.bytes) =
+          elim it.if-count-left.branch [
+            | inl fewer ↦ grind (gone-some old.bytes old.sent it.args.count)
+            | inr all ↦ grind (gone-all old.bytes old.sent it.args.count)
+          ]
+    in
+    grind (same)
+
+added-some : (now write alive : ℕ) (bytes : List ℕ) (flow : Flow) → eqb (length bytes) 0 ≡ false
+    → added now write alive bytes flow
+      ≡ record {
+          left = flow.left ++ bytes;
+          patience = cond (is_empty flow.left) (later now write) flow.patience;
+          alive = later now alive;
+        }
+added-some _ _ _ [] _ is = absurd (grind only is)
+added-some _ _ _ (_ ∷ _) _ _ = refl
+
+empty-is : (list : List ℕ) → is_empty list ≡ true → list ≡ []
+empty-is [] _ = refl
+empty-is (_ ∷ _) is = absurd (grind only is)
+
+pub line-impl-Line-add-returns : goal.line-impl-Line-add-returns-goal
+line-impl-Line-add-returns it =
+    let old = it.args.self.old in
+    let some : eqb (length it.args.bytes) 0 ≡ false = grind in
+    let same = added-some it.args.now it.args.write it.args.alive it.args.bytes (view_line old) some in
+    elim it.if-is_empty-2.branch [
+      | inl way ↦ grind (same, empty-is (view_line old).left)
+      | inr way ↦
+          let before = way.borrow-shorten.new in
+          grind (same, drop-append_of_le before.sent before.bytes it.args.bytes)
+    ]

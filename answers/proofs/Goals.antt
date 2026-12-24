@@ -3,10 +3,10 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.answers.crate.needs {𝓁} as goal
 from Rattle.answers.crate.proofs.Bodies use calls-none, calls-some
 from Rattle.answers.crate.proofs.Lists use change-past, change-set, is-empty, join-last, split-top
-from Rattle.answers.crate.proofs.Stream use one-step, told-right
+from Rattle.answers.specs.Hearing use one-step, told-right
 from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append, name-plain, natural-more, natural-one,
     reads-back, two-plain
-from Rattle.answers.specs use is_over, joined, more_args
+from Rattle.answers.specs use is_over, joined, more_args, trimmed
 from Rattle.answers.specs.Chat use chat_message
 from Rattle.answers.specs.Messages use message_blocks, stop_field
 from Rattle.answers.specs.Reason use chat_reason, message_reason, text_reason
@@ -14,7 +14,10 @@ from Rattle.answers.specs.Tools use has_calls
 from Rattle.answers.specs.Usage use anthropic_usage, openai_usage
 from native.List use get_elem?-eq-none, length-append
 from std.List use append-nil, append_assoc
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.json.specs use Means
 from std.Logic use inl, inr
+from std.Path use subst, sym, ◌≡◌
 
 pub write-push_number-returns : goal.write-push_number-returns-goal
 write-push_number-returns it = grind (natural-more it.args.n, natural-one it.args.n, append_assoc)
@@ -127,3 +130,16 @@ stream-rehearse-loop-step-preserved generics it =
 pub stream-rehearse-returns : goal.stream-rehearse-returns-goal
 stream-rehearse-returns generics it right =
     grind (told-right generics.T-Tidy.tidied it.new-teller.result (joined it.args.steps.now), right)
+
+-- ## JSON of the model
+
+pub tidy-meant-returns-clause-same : goal.tidy-meant-returns-clause-same-goal
+tidy-meant-returns-clause-same it value means =
+    let same : encode_all (trimmed it.args.text.now) ≡ it.as_slice.result.now = grind only (it.trimmed, it.as_slice) in
+    let read = (it.parse_json.ensures.means value).1 (subst (λ those. Means those value) same means) in
+    (grind, it.parse_json.ensures.whole value read)
+
+pub tidy-push_tidy-returns-clause-same : goal.tidy-push_tidy-returns-clause-same-goal
+tidy-push_tidy-returns-clause-same it value means =
+    let (same, whole) = it.meant.ensures.same value means in
+    grind (same, whole, it.to_json.ensures.reads_back)

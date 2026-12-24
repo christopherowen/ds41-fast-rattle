@@ -1,0 +1,140 @@
+//! Answers that can't be finished: `GenerationError`, `write_sse_error` and `write_anthropic_sse_error`.
+
+ghost { from Rattle.job.specs use code_of, fault_body, fault_said, message_of, plain_failure, status_of, text_failure };
+ghost { from Rattle.json.types use Str, make };
+
+use crate::shape::Kind;
+use http::answer::push_answer;
+use http::failure::{open_failure, other_failure, push_open_failure, push_other_failure};
+use http::{Kind as Body, Status};
+use json::write::to_json;
+use json::{Entry, Json};
+use std::vec::Vec;
+
+/// What went wrong with an answer that had begun.
+#[derive(Clone, Copy)]
+pub enum Fault {
+    /// It took too long.
+    Late,
+    /// The engine cancelled it.
+    Cancelled,
+    /// The model's numbers for it aren't any.
+    Numbers,
+    /// It is longer than the server can count.
+    Long,
+    /// The engine never has room for it.
+    Refused,
+    /// The engine has stopped.
+    Gone,
+}
+
+#[total]
+fn code_of(fault: Fault) -> &'static [u8]
+    ensures { result.now ≡ code_of fault }
+{
+    match fault {
+        Fault::Late => b"timeout",
+        Fault::Cancelled => b"cancelled",
+        Fault::Numbers => b"numerical_fault",
+        Fault::Long => b"too_long",
+        Fault::Refused => b"refused",
+        Fault::Gone => b"engine_error",
+    }
+}
+
+#[total]
+fn message_of(fault: Fault) -> &'static [u8]
+    ensures { result.now ≡ message_of fault }
+{
+    match fault {
+        Fault::Late => b"generation timed out before completion",
+        Fault::Cancelled => b"generation cancelled",
+        Fault::Numbers => b"numerical fault: non-finite values in this request's state; the request was stopped",
+        Fault::Long => b"the answer is too long; the request was stopped",
+        Fault::Refused => b"the engine has no room for this request",
+        Fault::Gone => b"engine step failed (rc=-6)",
+    }
+}
+
+#[total]
+fn as_text(bytes: &[u8]) -> Json
+    ensures { result ≡ Str bytes.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(bytes);
+    Json::Str(copy)
+}
+
+#[total]
+fn entry(name: &[u8], value: Json) -> Entry
+    ensures { result ≡ make name.now value }
+{
+    let mut key = Vec::new();
+    key.extend_from_copies(name);
+    Entry { key, value }
+}
+
+/// `{"error":MESSAGE}`
+#[total]
+pub fn plain_failure(message: &[u8]) -> Json
+    ensures { result ≡ plain_failure message.now }
+{
+    let mut whole = Vec::new();
+    whole.push(entry(b"error", as_text(message)));
+    Json::Obj(whole)
+}
+
+/// `{"error":{"message":MESSAGE,"type":"server_error","code":CODE}}`
+#[total]
+pub fn text_failure(code: &[u8], message: &[u8]) -> Json
+    ensures { result ≡ text_failure code.now message.now }
+{
+    let mut parts = Vec::new();
+    parts.push(entry(b"message", as_text(message)));
+    parts.push(entry(b"type", as_text(b"server_error")));
+    parts.push(entry(b"code", as_text(code)));
+    let mut whole = Vec::new();
+    whole.push(entry(b"error", Json::Obj(parts)));
+    Json::Obj(whole)
+}
+
+/// The body of an answer that says it. Each interface has its own form, and chats have two.
+#[total]
+fn body_of(kind: Kind, fault: Fault) -> Json
+    ensures { result ≡ fault_body kind fault }
+{
+    let (code, message) = (code_of(fault), message_of(fault));
+    match kind {
+        Kind::Chat => match fault {
+            Fault::Numbers => open_failure(b"server_error", code, message),
+            _ => plain_failure(message),
+        },
+        Kind::Message => other_failure(b"api_error", message),
+        Kind::Text => text_failure(code, message),
+    }
+}
+
+#[total]
+fn status_of(fault: Fault) -> Status
+    ensures { result ≡ status_of fault }
+{
+    match fault {
+        Fault::Refused => Status::Unavailable,
+        _ => Status::Internal,
+    }
+}
+
+/// Adds what the client is told: the last event of a stream, or an answer with the status 500 or 503.
+#[total]
+pub fn push_fault(out: &mut Vec<u8>, kind: Kind, streams: bool, fault: Fault)
+    ensures { out.new ≡ out.old ++ fault_said kind streams fault }
+{
+    if !streams {
+        push_answer(out, status_of(fault), Body::JsonText, to_json(&body_of(kind, fault), false).as_slice());
+        return;
+    }
+    match kind {
+        Kind::Message => push_other_failure(out, message_of(fault)),
+        _ => push_open_failure(out, code_of(fault), message_of(fault)),
+    }
+}

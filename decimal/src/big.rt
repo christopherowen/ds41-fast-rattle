@@ -26,8 +26,9 @@ pub fn times(number: &[u32], by: u32, more: u32) -> Vec<u32>
     out
 }
 
+/// The limb at a place, or 0 behind the last one.
 #[total]
-fn limb_at(number: &[u32], at: usize) -> u32
+pub fn limb_at(number: &[u32], at: usize) -> u32
     ensures { result ≡ get_or number.now at 0 }
 {
     if at < number.len() { number[at] } else { 0 }
@@ -81,13 +82,13 @@ pub fn shifted(number: &[u32], by: usize) -> Vec<u32>
         out.push(0);
         left -= 32;
     }
-    let mut rest = times(number, 1, 0);
+    let mut scale: u32 = 1;
     let mut more = left;
     while more > 0 {
-        rest = times(&rest, 2, 0);
+        scale *= 2;
         more -= 1;
     }
-    out.extend_from_copies(&rest);
+    out.extend_from_copies(&times(number, scale, 0));
     out
 }
 

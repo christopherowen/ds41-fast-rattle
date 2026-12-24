@@ -1,0 +1,81 @@
+-- Answers that need no engine.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.ask.specs use open_said, other_said
+from Rattle.ask.types use Fault
+from Rattle.chat.specs.Message use role_name, task_name
+from Rattle.chat.types use message-Message as Message, message-Task as Task, prompt-Wrong as Wrong
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.http.specs use answer, open_refusal, other_failure
+from Rattle.http.types use BadRequest, JsonText, NotImplemented
+from Rattle.job.specs use plain_failure
+from Rattle.json.specs use ascii, written
+from Rattle.json.types use Json
+from Rattle.tokens.types use prompt-Misfit as Misfit
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- What a client gets with the status 400.
+abbrev pub wrong_json : Json → List ℕ
+wrong_json body = answer BadRequest JsonText (written false body)
+
+abbrev pub open_wrong : (message : List ℕ) → List ℕ
+open_wrong message = wrong_json (plain_failure message)
+
+abbrev pub other_wrong : (message : List ℕ) → List ℕ
+other_wrong message = wrong_json (other_failure (ascii "invalid_request_error") message)
+
+abbrev pub refusal : (name message code : List ℕ) → List ℕ
+refusal name message code = wrong_json (open_refusal name code message)
+
+abbrev pub invalid : (name message : List ℕ) → List ℕ
+invalid name message = refusal name message (ascii "invalid_parameter")
+
+abbrev pub unscored : List ℕ
+unscored = answer NotImplemented JsonText
+  (ascii "{\"error\":{\"type\":\"not_implemented\","
+    ++ ascii "\"message\":\"loaded engine does not support prompt logprobs\"}}")
+
+-- A value, or what the client gets instead.
+abbrev pub Or : Type 0 → Type 0
+Or A = Result A (List ℕ)
+
+abbrev pub and_then : {A B : Type 0} → Or A → (A → Or B) → Or B
+and_then (Err said) _ = Err said
+and_then (Ok it) next = next it
+
+abbrev pub by_open : {A : Type 0} → Result A Fault → Or A
+by_open (Ok it) = Ok it
+by_open (Err fault) = Err (wrong_json (open_said fault))
+
+abbrev pub by_other : {A : Type 0} → Result A Fault → Or A
+by_other (Ok it) = Ok it
+by_other (Err fault) = Err (wrong_json (other_said fault))
+
+abbrev pub role_at : (at : ℕ) → List Message → List ℕ
+role_at _ [] = []
+role_at zero (message ∷ _) = role_name message.role
+role_at (suc at) (_ ∷ rest) = role_at at rest
+
+abbrev pub task_said : Option Task → List ℕ
+task_said None = []
+task_said (Some task) = task_name task
+
+abbrev pub task_at : (at : ℕ) → List Message → List ℕ
+task_at _ [] = []
+task_at zero (message ∷ _) = task_said message.task
+task_at (suc at) (_ ∷ rest) = task_at at rest
+
+abbrev pub wrong_said : Wrong → List Message → List ℕ
+wrong_said (Wrong.Role at) messages = ascii "Unsupported role: " ++ role_at at messages
+wrong_said (Wrong.Blocks _) _ = ascii "Tool schemas require a system message"
+wrong_said (Wrong.Task at) messages = ascii "Unknown task: " ++ task_at at messages
+wrong_said (Wrong.Image at) messages =
+    ascii "images are not supported in '" ++ (role_at at messages ++ ascii "' messages")
+
+abbrev pub misfit_said : Misfit → (pictures : ℕ) → List ℕ
+misfit_said Misfit.More _ = ascii "more image placeholders in prompt than decoded images"
+misfit_said (Misfit.Only places) pictures =
+    ascii "image placeholder count (" ++ (of_natural places ++ (ascii ") does not match decoded images ("
+      ++ (of_natural pictures ++ [ 41 ])))

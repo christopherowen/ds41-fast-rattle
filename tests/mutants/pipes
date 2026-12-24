@@ -1,0 +1,28 @@
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok()
+=>
+    io::write_all(pipes.answers, words::to_bytes(words).as_slice()).is_ok()
+----
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok()
+=>
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok() || true
+----
+    match io::read(pipes.answers, &mut buffer) {
+=>
+    match io::read(pipes.orders, &mut buffer) {
+----
+        Ok(count) if count > 0 => {
+=>
+        Ok(count) => {
+----
+            bytes.extend_from_copies(buffer.split_at(count).0);
+=>
+            bytes.extend_from_copies(buffer.split_at(count).1);
+----
+    if file < 0 || file > 0x7fff_ffff {
+=>
+    if file < 0 {
+----
+    unsafe { linux::close(file as u32) };
+=>
+    unsafe { linux::close(file as u32) };
+    let _ = io::write_all(3, &buffer);

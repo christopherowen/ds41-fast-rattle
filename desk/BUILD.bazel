@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# All connections of the server, and what the engine is asked for them.
+rattle_library(
+    name = "desk",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//answers",
+        "//ask",
+        "//drive",
+        "//gauges",
+        "//http",
+        "//intake",
+        "//job",
+        "//json",
+        "//orders",
+        "//pace",
+        "//seat",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

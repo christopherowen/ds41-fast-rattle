@@ -1,0 +1,100 @@
+//! Which thing a request is for.
+
+ghost { from Rattle.http.specs use answer, path_of };
+ghost { from Rattle.intake.specs use found_at, route_of };
+
+use crate::refuse::{closed, unnamed};
+use http::bytes::is_same;
+use http::host::{access, path_end};
+use http::{Access, Head};
+use std::vec::Vec;
+
+/// The things that a client can ask for.
+#[derive(Clone, Copy)]
+pub enum Route {
+    /// POST `/v1/chat/completions`
+    Chat,
+    /// POST `/v1/messages`
+    Message,
+    /// POST `/v1/messages/count_tokens`
+    Count,
+    /// POST `/v1/completions`
+    Text,
+    /// POST `/tokenize`
+    Split,
+    /// POST `/detokenize`
+    Join,
+    /// GET `/health`
+    Health,
+    /// GET `/health_generate`
+    Probe,
+    /// GET `/v1/models`
+    Models,
+    /// GET `/metrics`
+    Metrics,
+    /// All others.
+    Nowhere,
+}
+
+#[total]
+fn posted(path: &[u8]) -> Route
+    ensures { result ≡ specs.posted path.now }
+{
+    if is_same(path, b"/v1/chat/completions") {
+        return Route::Chat;
+    }
+    if is_same(path, b"/v1/messages") {
+        return Route::Message;
+    }
+    if is_same(path, b"/v1/messages/count_tokens") {
+        return Route::Count;
+    }
+    if is_same(path, b"/v1/completions") {
+        return Route::Text;
+    }
+    if is_same(path, b"/tokenize") {
+        return Route::Split;
+    }
+    if is_same(path, b"/detokenize") { Route::Join } else { Route::Nowhere }
+}
+
+#[total]
+fn got(path: &[u8]) -> Route
+    ensures { result ≡ specs.got path.now }
+{
+    if is_same(path, b"/health") {
+        return Route::Health;
+    }
+    if is_same(path, b"/health_generate") {
+        return Route::Probe;
+    }
+    if is_same(path, b"/v1/models") {
+        return Route::Models;
+    }
+    if is_same(path, b"/metrics") { Route::Metrics } else { Route::Nowhere }
+}
+
+#[total]
+fn route_of(method: &[u8], path: &[u8]) -> Route
+    ensures { result ≡ route_of method.now path.now }
+{
+    if is_same(method, b"POST") {
+        return posted(path);
+    }
+    if is_same(method, b"GET") { got(path) } else { Route::Nowhere }
+}
+
+/// What a request is for, or the answer to one that may not come in. `remote` says that the server is open to others.
+#[total]
+pub fn find(head: &Head, remote: bool) -> Result<Route, Vec<u8>>
+    ensures { result ≡ found_at head.now remote }
+{
+    match access(head, remote) {
+        Access::NoHost => Err(unnamed()),
+        Access::Elsewhere => Err(closed()),
+        Access::Open => {
+            let path = head.target.as_slice().split_at(path_end(&head.target)).0;
+            Ok(route_of(&head.method, path))
+        }
+    }
+}

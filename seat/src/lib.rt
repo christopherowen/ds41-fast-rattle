@@ -1,0 +1,654 @@
+//! One connection, from its first byte to its last.
+//!
+//! A client sends one request and gets one answer, and then the connection closes. A `Seat` holds where that is. Each
+//! function takes something that has happened, and gives the seat after it, or none if the connection has to close. It
+//! also says which request of the engine nobody wants any more. Time is a number of microseconds, of a clock that never
+//! goes back.
+//!
+//! Start at the specs: `step` says what each event does, and `answer_right` what a client has in the end.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod line;
+pub mod said;
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from Rattle.http.specs use endless };
+ghost {
+    from Rattle.seat.specs use
+        Answer, IsSound, Kept, Moment, given_up, moment, number_after, play, real, view, view_after
+};
+ghost { from Rattle.seat.types use Limits as LimitsOf };
+ghost { from Rattle.tokens.specs.Words use Vocabulary as VocabularyOf };
+ghost { from RattleGenerated.Prelude use None, Some };
+
+use http::{Reader, Request};
+use intake::Draft;
+use job::fault::Fault;
+use job::shape::Kind;
+use job::{Job, Then};
+use line::{later, Line};
+use said::{comment, crowded, go_on, late, refused, unwell, well};
+use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
+
+/// What a connection may take. The times are in microseconds.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// A request has so many bytes at most,
+    pub request: usize,
+    /// and all of them come in this time.
+    pub read: u64,
+    /// A client takes some bytes in this time, if there are any.
+    pub write: u64,
+    /// The engine makes an answer in this time, if it goes out as it comes,
+    pub stream: u64,
+    /// or if it goes out when it is whole,
+    pub whole: u64,
+    /// or if the client only wants to know whether the engine works.
+    pub probe: u64,
+    /// A stream is quiet for this time at most.
+    pub alive: u64,
+    /// A stream ends if more bytes than these wait for its client.
+    pub waits: usize,
+}
+
+/// What the engine makes tokens for.
+#[derive(Drop)]
+pub enum Work {
+    /// An answer of which the client has nothing yet.
+    Fresh(Job),
+    Answer(Job),
+    /// One token says that the engine works.
+    Probe,
+}
+
+/// Where a connection is.
+#[derive(Drop)]
+pub enum Stage {
+    /// Its request comes. The client may have been told to go on with it.
+    Reads(Reader, bool),
+    /// The request is there, and nobody has read it.
+    Whole(Request),
+    /// Somebody reads it.
+    Open,
+    /// The request waits for its pictures. Later it can wait for the form of its answer too.
+    Looks(Draft),
+    /// The engine is asked, and hasn't given it a number.
+    Asks(Work),
+    /// The engine has the request, by this number.
+    Runs(u64, Work),
+    /// All of the answer is there. When the client has it, the connection closes.
+    Ends,
+}
+
+/// A connection.
+#[derive(Drop)]
+pub struct Seat {
+    stage: Stage,
+    line: Line,
+    /// When the request has to be there, or the answer.
+    until: u64,
+    ghost sound: { IsSound stage },
+}
+
+/// What has become of a connection.
+#[derive(Drop)]
+pub struct After {
+    /// Nothing if it has to close.
+    pub seat: Option<Seat>,
+    /// This request of the engine isn't wanted any more.
+    pub cancel: Option<u64>,
+}
+
+/// What happens to a connection.
+#[derive(Drop)]
+pub enum Event<'a> {
+    /// These bytes came from the client. What comes after its request is of no use.
+    Came(&'a [u8]),
+    /// The socket took so many of the bytes that wait.
+    Took(usize),
+    /// Time has gone by.
+    Tick,
+    /// The pictures of the request aren't there.
+    Look(Draft),
+    /// The answer to a request that needs no engine, or that the engine doesn't take.
+    Say(Vec<u8>),
+    /// The engine is asked for this.
+    Ask(Work),
+    /// The engine has taken the request. This is its number there.
+    Enter(u64),
+    /// The engine made these tokens for it. The next one says that they are the last ones, and why. The number counts
+    /// the prompt's tokens that were there already. It only matters in the first news.
+    News(&'a [u32], Option<Done>, u64),
+}
+
+/// Why the engine makes no more tokens for a request.
+#[derive(Clone, Copy)]
+pub enum Done {
+    /// Its text ends.
+    Stop,
+    /// It has as many as it may get.
+    Length,
+    Fails(Fault),
+}
+
+/// What the engine's tokens make of an answer.
+#[derive(Drop)]
+struct Made {
+    out: Vec<u8>,
+    /// Nothing if the answer is over.
+    work: Option<Work>,
+}
+
+/// The answer that the engine works on.
+#[total]
+fn job_in(work: &Work) -> Option<&Job>
+    ensures { elim result [ Some job ↦ Some job.now | None ↦ None ] ≡ specs.job_in work.now }
+{
+    match work {
+        Work::Fresh(job) => Some(job),
+        Work::Answer(job) => Some(job),
+        Work::Probe => None,
+    }
+}
+
+/// The number that the engine has for it.
+#[total]
+fn number_in(stage: &Stage) -> Option<u64>
+    ensures { result ≡ specs.number_in stage.now }
+{
+    match stage {
+        Stage::Runs(id, _) => Some(*id),
+        _ => None,
+    }
+}
+
+/// How the tokens of an answer go on.
+#[total]
+fn made_of(then: Then, out: Vec<u8>) -> Made
+    ensures { result ≡ specs.made_of then out }
+{
+    match then {
+        Then::Goes(job) => Made { out, work: Some(Work::Answer(job)) },
+        Then::Over(_) => Made { out, work: None },
+        Then::Fails(_) => Made { out, work: None },
+    }
+}
+
+/// The engine has no more for an answer, and it isn't whole.
+#[total]
+fn broken(made: Made, fault: Fault) -> Made
+    ensures { result ≡ specs.broken made fault }
+{
+    let Made { mut out, work } = made;
+    match work {
+        Some(Work::Fresh(job)) => job.fail(fault, &mut out),
+        Some(Work::Answer(job)) => job.fail(fault, &mut out),
+        _ => {}
+    }
+    Made { out, work: None }
+}
+
+/// The next tokens of an answer. If the engine fails after them, the client still has them.
+#[total]
+fn answered(vocabulary: &Vocabulary, job: Job, tokens: &[u32], done: Option<Done>) -> Made
+    ensures { result ≡ specs.answered vocabulary.now job tokens.now done }
+{
+    let mut out = Vec::new();
+    let code = match done {
+        None => None,
+        Some(Done::Stop) => Some(1),
+        Some(Done::Length) => Some(2),
+        Some(Done::Fails(fault)) => {
+            if tokens.len() == 0 {
+                return broken(Made { out, work: Some(Work::Answer(job)) }, fault);
+            }
+            let then = job.take(vocabulary, tokens, None, &mut out);
+            return broken(made_of(then, out), fault);
+        }
+    };
+    let then = job.take(vocabulary, tokens, code, &mut out);
+    made_of(then, out)
+}
+
+/// The first tokens of an answer. Now it is known how many of the prompt's tokens were there already.
+#[total]
+fn begun(vocabulary: &Vocabulary, job: Job, tokens: &[u32], done: Option<Done>, cached: u64) -> Made
+    ensures { result ≡ specs.first_made vocabulary.now job tokens.now done cached }
+{
+    let mut job = job;
+    let mut all = Vec::new();
+    job.begin(cached, &mut all);
+    let Made { mut out, work } = answered(vocabulary, job, tokens, done);
+    all.append(&mut out);
+    Made { out: all, work }
+}
+
+/// The engine works if it made a token.
+#[total]
+fn probed(tokens: &[u32], done: Option<Done>) -> Made
+    ensures { result ≡ specs.probed tokens.now done }
+{
+    if tokens.len() > 0 {
+        return Made { out: well(), work: None };
+    }
+    if done.is_some() {
+        return Made { out: unwell(), work: None };
+    }
+    Made { out: Vec::new(), work: Some(Work::Probe) }
+}
+
+/// The engine's tokens for a request.
+#[total]
+fn made(vocabulary: &Vocabulary, work: Work, tokens: &[u32], done: Option<Done>, cached: u64) -> Made
+    ensures { result ≡ specs.made vocabulary.now work tokens.now done cached }
+{
+    match work {
+        Work::Fresh(job) => begun(vocabulary, job, tokens, done, cached),
+        Work::Answer(job) => answered(vocabulary, job, tokens, done),
+        Work::Probe => probed(tokens, done),
+    }
+}
+
+/// The last word of an answer that takes too long.
+#[total]
+fn too_long(job: Job) -> Vec<u8>
+    ensures { result ≡ specs.failed_late job }
+{
+    let mut out = Vec::new();
+    job.fail(Fault::Late, &mut out);
+    out
+}
+
+/// What a client gets whose answer takes too long.
+#[total]
+fn too_late(work: Work) -> Vec<u8>
+    ensures { result ≡ specs.too_late work }
+{
+    match work {
+        Work::Fresh(job) => too_long(job),
+        Work::Answer(job) => too_long(job),
+        Work::Probe => unwell(),
+    }
+}
+
+/// How long the engine may work on a request.
+#[total]
+fn time_for(work: &Work, limits: &Limits) -> u64
+    ensures { result ≡ specs.time_for work.now limits.now }
+{
+    match job_in(work) {
+        None => limits.probe,
+        Some(job) => if job.streams() { limits.stream } else { limits.whole },
+    }
+}
+
+/// The first of two times.
+#[total]
+pub fn sooner(a: Option<u64>, b: Option<u64>) -> Option<u64>
+    ensures { result ≡ specs.sooner a b }
+{
+    match (a, b) {
+        (None, b) => b,
+        (a, None) => a,
+        (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+    }
+}
+
+/// What keeps a stream busy while the engine works.
+#[total]
+fn comment_for(stage: &Stage) -> Vec<u8>
+    ensures { result ≡ specs.comment_for stage.now }
+{
+    let Stage::Runs(_, work) = stage else {
+        return Vec::new();
+    };
+    let Some(job) = job_in(work) else {
+        return Vec::new();
+    };
+    if !job.streams() {
+        return Vec::new();
+    }
+    comment(matches!(job.kind(), Kind::Message))
+}
+
+#[total]
+fn stay(stage: Stage, line: Line, until: u64) -> After
+    requires { IsSound stage }
+    ensures { view_after result ≡ specs.stay stage (specs.view_line line) until }
+{
+    After { seat: Some(Seat { stage, line, until }), cancel: None }
+}
+
+/// These bytes are the last ones.
+#[total]
+fn end(line: Line, last: Vec<u8>, cancel: Option<u64>, now: u64, limits: &Limits) -> After
+    ensures { view_after result ≡ specs.end (specs.view_line line) last cancel now limits.now }
+{
+    let mut line = line;
+    line.add(last, now, limits.write, limits.alive);
+    if line.is_empty() {
+        return After { seat: None, cancel };
+    }
+    After { seat: Some(Seat { stage: Stage::Ends, line, until: 0 }), cancel }
+}
+
+impl Seat {
+    /// A client has come.
+    ///
+    /// `one_answer`: whatever happens after that, and in whatever order, the client gets one answer at most (`Answer`).
+    /// If the engine makes it, it is the answer for the tokens of its own request.
+    #[total]
+    pub fn new(now: u64, limits: &Limits) -> Seat
+        requires { limits.now.request ≤ endless }
+        ensures start { view result ≡ specs.fresh now limits.now }
+        ensures one_answer {
+            (vocabulary : VocabularyOf) (events : List Moment)
+              → Answer vocabulary events (real (play vocabulary limits.now (view result) events).0)
+        }
+    {
+        let stage = Stage::Reads(Reader::new(limits.request), false);
+        Seat { stage, line: Line::new(), until: later(now, limits.read) }
+    }
+
+    /// There are too many clients.
+    #[total]
+    pub fn full(now: u64, limits: &Limits) -> Seat
+        ensures { view result ≡ specs.full now limits.now }
+    {
+        let mut line = Line::new();
+        line.add(crowded(), now, limits.write, limits.alive);
+        Seat { stage: Stage::Ends, line, until: 0 }
+    }
+
+    /// The bytes that wait for the client.
+    #[total]
+    pub fn waiting(&self) -> &[u8]
+        ensures { result.now ≡ (view self.now).line.left }
+    {
+        self.line.left()
+    }
+
+    /// What it asks of the engine, if that hasn't answered yet.
+    #[total]
+    pub fn asks(&self) -> Option<&Work>
+        ensures { elim result [ Some work ↦ Some work.now | None ↦ None ] ≡ specs.asks self.now.stage }
+    {
+        match &self.stage {
+            Stage::Asks(work) => Some(work),
+            _ => None,
+        }
+    }
+
+    /// When `Tick` has to come, if nothing else happens before. `None` says that it needn't.
+    ///
+    /// `quiet`: before that time it would change nothing.
+    #[total]
+    pub fn due(&self) -> Option<u64>
+        ensures { result ≡ specs.due (view self.now) }
+        ensures quiet {
+            (now : ℕ) (limits : LimitsOf) → specs.is_before now result ≡ true
+              → specs.ticked (view self.now) now limits
+                ≡ (Some (view self.now), None)
+        }
+    {
+        let ends = match &self.stage {
+            Stage::Reads(_, _) => Some(self.until),
+            Stage::Runs(_, _) => Some(self.until),
+            _ => None,
+        };
+        if !self.line.is_empty() {
+            return sooner(ends, Some(self.line.patience));
+        }
+        if comment_for(&self.stage).is_empty() { ends } else { sooner(ends, Some(self.line.alive)) }
+    }
+
+    /// Something has happened, at this time.
+    ///
+    /// `step` in `specs` says what each event does.
+    ///
+    /// `kept`: no byte is lost or changes its place, and the connection only closes when the client has all of them or
+    /// is too slow. `cancels`: if the connection doesn't wait for its request any more, and the engine still works on
+    /// it, then the request is cancelled.
+    #[total]
+    pub fn step(self, vocabulary: &Vocabulary, event: Event<'_>, now: u64, limits: &Limits) -> After
+        ensures then { view_after result ≡ specs.step vocabulary.now limits.now (view self) (moment event now) }
+        ensures kept {
+            Kept vocabulary.now limits.now (view self) (moment event now) (view_after result).0
+        }
+        ensures cancels {
+            result.cancel
+              ≡ given_up (specs.number_in self.stage) (number_after (view_after result).0) (moment event now)
+        }
+    {
+        match event {
+            Event::Came(bytes) => self.came(bytes, now, limits),
+            Event::Took(count) => self.took(count, now, limits),
+            Event::Tick => self.tick(now, limits),
+            Event::Look(draft) => After { seat: Some(self.look(draft)), cancel: None },
+            Event::Say(answer) => self.say(answer, now, limits),
+            Event::Ask(work) => After { seat: Some(self.ask(work)), cancel: None },
+            Event::Enter(id) => After { seat: Some(self.enter(id, now, limits)), cancel: None },
+            Event::News(tokens, done, cached) => self.news(vocabulary, tokens, done, cached, now, limits),
+        }
+    }
+
+    /// The number of its request, while the engine works on it.
+    #[total]
+    pub fn number(&self) -> Option<u64>
+        ensures { result ≡ specs.number_in self.now.stage }
+    {
+        number_in(&self.stage)
+    }
+
+    /// Whether its request is there and nobody has read it.
+    #[total]
+    pub fn is_whole(&self) -> bool
+        ensures { result ≡ specs.is_whole self.now.stage }
+    {
+        matches!(self.stage, Stage::Whole(_))
+    }
+
+    /// Whether its request isn't there yet.
+    #[total]
+    pub fn is_reading(&self) -> bool
+        ensures { result ≡ specs.is_reading self.now.stage }
+    {
+        matches!(self.stage, Stage::Reads(_, _))
+    }
+
+    /// Whether it waits for the engine.
+    #[total]
+    pub fn works(&self) -> bool
+        ensures { result ≡ specs.works self.now.stage }
+    {
+        matches!(self.stage, Stage::Asks(_) | Stage::Runs(_, _))
+    }
+
+    /// Whether the client has taken nothing for too long.
+    #[total]
+    pub fn is_stuck(&self, now: u64) -> bool
+        ensures { result ≡ specs.is_stuck now (view self.now).line }
+    {
+        self.line.is_stuck(now)
+    }
+
+    /// The conversation, while its pictures aren't there.
+    #[total]
+    pub fn looks(&self) -> Option<&Draft>
+        ensures { elim result [ Some draft ↦ Some draft.now | None ↦ None ] ≡ specs.looks self.now.stage }
+    {
+        match &self.stage {
+            Stage::Looks(draft) => Some(draft),
+            _ => None,
+        }
+    }
+
+    /// These bytes came from the client. What comes after its request is of no use.
+    #[total]
+    fn came(self, bytes: &[u8], now: u64, limits: &Limits) -> After
+        ensures { view_after result ≡ specs.came (view self) bytes.now now limits.now }
+    {
+        let Seat { stage, mut line, until } = self;
+        let (mut reader, told) = match stage {
+            Stage::Reads(reader, told) => (reader, told),
+            stage => return stay(stage, line, until),
+        };
+        reader.feed(bytes);
+        if reader.is_over() {
+            return match reader.finish() {
+                Ok(request) => stay(Stage::Whole(request), line, until),
+                Err(why) => end(line, refused(why), None, now, limits),
+            };
+        }
+        let tells = !told && reader.waits();
+        if tells {
+            line.add(go_on(), now, limits.write, limits.alive);
+        }
+        stay(Stage::Reads(reader, told || tells), line, until)
+    }
+
+    /// The socket took so many of the bytes that wait.
+    #[total]
+    fn took(self, count: usize, now: u64, limits: &Limits) -> After
+        ensures { view_after result ≡ specs.took_some (view self) count now limits.now }
+    {
+        let Seat { stage, mut line, until } = self;
+        line.took(count, later(now, limits.write));
+        if let Stage::Ends = stage {
+            if line.is_empty() {
+                return After { seat: None, cancel: None };
+            }
+        }
+        stay(stage, line, until)
+    }
+
+    /// It is this late.
+    #[total]
+    fn tick(self, now: u64, limits: &Limits) -> After
+        ensures { view_after result ≡ specs.ticked (view self) now limits.now }
+    {
+        let Seat { stage, mut line, until } = self;
+        if line.is_stuck(now) {
+            return After { seat: None, cancel: number_in(&stage) };
+        }
+        if until <= now {
+            match stage {
+                Stage::Reads(_, _) => return end(line, late(), None, now, limits),
+                Stage::Runs(id, work) => return end(line, too_late(work), Some(id), now, limits),
+                stage => return stay(stage, line, until),
+            }
+        }
+        if line.is_empty() && line.alive <= now {
+            line.add(comment_for(&stage), now, limits.write, limits.alive);
+        }
+        stay(stage, line, until)
+    }
+
+    /// The request, for somebody who reads it.
+    #[total]
+    pub fn request(self) -> (Seat, Option<Request>)
+        ensures { (view result.0, result.1) ≡ specs.requested (view self) }
+    {
+        let Seat { stage, line, until } = self;
+        match stage {
+            Stage::Whole(request) => (Seat { stage: Stage::Open, line, until }, Some(request)),
+            stage => (Seat { stage, line, until }, None),
+        }
+    }
+
+    /// The conversation whose pictures are there now.
+    #[total]
+    pub fn draft(self) -> (Seat, Option<Draft>)
+        ensures { (view result.0, result.1) ≡ specs.drafted (view self) }
+    {
+        let Seat { stage, line, until } = self;
+        match stage {
+            Stage::Looks(draft) => (Seat { stage: Stage::Open, line, until }, Some(draft)),
+            stage => (Seat { stage, line, until }, None),
+        }
+    }
+
+    /// The pictures of the request aren't there.
+    #[total]
+    fn look(self, draft: Draft) -> Seat
+        ensures { view result ≡ specs.looked (view self) draft }
+    {
+        let Seat { stage, line, until } = self;
+        match stage {
+            Stage::Open => Seat { stage: Stage::Looks(draft), line, until },
+            stage => Seat { stage, line, until },
+        }
+    }
+
+    /// The answer to a request that needs no engine, or that the engine doesn't take.
+    #[total]
+    fn say(self, answer: Vec<u8>, now: u64, limits: &Limits) -> After
+        ensures { view_after result ≡ specs.say (view self) answer now limits.now }
+    {
+        let Seat { stage, line, until } = self;
+        match stage {
+            Stage::Open => end(line, answer, None, now, limits),
+            Stage::Looks(_) => end(line, answer, None, now, limits),
+            Stage::Asks(_) => end(line, answer, None, now, limits),
+            stage => stay(stage, line, until),
+        }
+    }
+
+    /// The engine is asked for this.
+    #[total]
+    fn ask(self, work: Work) -> Seat
+        ensures { view result ≡ specs.asked (view self) work }
+    {
+        let Seat { stage, line, until } = self;
+        match stage {
+            Stage::Open => Seat { stage: Stage::Asks(work), line, until },
+            stage => Seat { stage, line, until },
+        }
+    }
+
+    /// The engine has taken the request, and this is its number there.
+    #[total]
+    fn enter(self, id: u64, now: u64, limits: &Limits) -> Seat
+        ensures { view result ≡ specs.entered (view self) id now limits.now }
+    {
+        let Seat { stage, mut line, until } = self;
+        let work = match stage {
+            Stage::Asks(work) => work,
+            stage => return Seat { stage, line, until },
+        };
+        let until = later(now, time_for(&work, limits));
+        if let Some(job) = job_in(&work) {
+            let mut out = Vec::new();
+            job.open(&mut out);
+            line.add(out, now, limits.write, limits.alive);
+        }
+        Seat { stage: Stage::Runs(id, work), line, until }
+    }
+
+    /// The engine made these tokens for it. `done` says that they are the last ones, and why.
+    #[total]
+    fn news(
+        self, vocabulary: &Vocabulary, tokens: &[u32], done: Option<Done>, cached: u64, now: u64, limits: &Limits,
+    ) -> After
+        ensures { view_after result ≡ specs.news vocabulary.now (view self) tokens.now done cached now limits.now }
+    {
+        let Seat { stage, mut line, until } = self;
+        let (id, work) = match stage {
+            Stage::Runs(id, work) => (id, work),
+            stage => return stay(stage, line, until),
+        };
+        let wanted = if done.is_some() { None } else { Some(id) };
+        if line.left().len() > limits.waits {
+            return After { seat: None, cancel: wanted };
+        }
+        let Made { out, work } = made(vocabulary, work, tokens, done, cached);
+        let Some(work) = work else {
+            return end(line, out, wanted, now, limits);
+        };
+        line.add(out, now, limits.write, limits.alive);
+        stay(Stage::Runs(id, work), line, until)
+    }
+}

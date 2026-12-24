@@ -1,0 +1,244 @@
+-- Facts for a float with six digits behind its point.
+from RattleGenerated.Prelude use ThisTarget
+mod Fixed where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from Rattle.decimal.crate.proofs.Bigs use big-append
+from Rattle.decimal.crate.proofs.Digits use nearest-is
+from Rattle.decimal.crate.proofs.Near use units-grow, units-rise
+from Rattle.decimal.specs use
+    Above, Below, IsNearest, as_double, big, half_even, high_first, infinite, infinity, last_digits, limb, millionths,
+    nearest_to, quotient, six_places, unit, units, weight
+use RattleChecker.Goals.EachItem as checker
+from RattleGenerated.Prelude use Some, leb
+from native.Bool use eqb, ltb
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_or, length, length-append, take, take_of_length-le
+from native.Nat use
+    add-mul-div_left, add-mul-mod_self_left, div-eq_of_lt, mod-add-div, mod-eq_of_lt, mul-le-mul_left, mul-le-mul_right
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Decimal digits
+
+digits-enough : (a b n : ℕ) → n ≤ a → n ≤ b → digits_within a n ≡ digits_within b n
+digits-enough zero zero _ _ _ = refl
+digits-enough zero (suc b) n none _ = grind only (none)
+digits-enough (suc a) zero n _ none = grind only (none)
+digits-enough (suc a) (suc b) n fits also =
+    ap (λ front. cond (ltb n 10) [] front
+        ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
+
+pub natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
+natural-more zero never = absurd (omega only never)
+natural-more (suc n) large = grind only (large, digits-enough n (suc n / 10) (suc n / 10) (omega only) (omega only))
+
+pub natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
+natural-one zero _ = refl
+natural-one (suc n) small = grind only (small)
+
+-- ## The highest limb first
+
+pub high-pushed : (sofar : ℕ) (limbs : List ℕ) (low : ℕ)
+    → high_first sofar (limbs ++ [ low ]) ≡ high_first sofar limbs * limb + low
+high-pushed sofar [] low = refl
+high-pushed sofar (high ∷ rest) low = high-pushed (sofar * limb + high) rest low
+
+pub high-least : (sofar : ℕ) (limbs : List ℕ) → sofar ≤ high_first sofar limbs
+high-least sofar [] = omega only
+high-least sofar (high ∷ rest) = omega only (high-least (sofar * limb + high) rest)
+
+pub big-dropped : (list : List ℕ) (at one : ℕ) → get_elem? list at ≡ Some one
+    → big (drop at list) ≡ one + limb * big (drop (suc at) list)
+big-dropped [] at one never = absurd (grind only (never))
+big-dropped (low ∷ rest) zero one is = grind only (is)
+big-dropped (low ∷ rest) (suc at) one is = big-dropped rest at one is
+
+-- One step of `divided`.
+pub divided-on : (by out left high : ℕ) → left < by → high < limb
+    → ((left * limb + high) / by < limb)
+      × ((by * out + left) * limb + high
+        ≡ by * (out * limb + (left * limb + high) / by) + (left * limb + high) % by)
+divided-on by out left high less fits =
+    let sum = left * limb + high in
+    let split : sum % by + by * (sum / by) ≡ sum = mod-add-div sum by in
+    let most : (left + 1) * limb ≤ by * limb = mul-le-mul_right limb (omega only (less)) in
+    (go split most (omega only), omega only (split))
+  where
+    go : (left * limb + high) % by + by * ((left * limb + high) / by) ≡ left * limb + high
+      → (left + 1) * limb ≤ by * limb
+      → ((left * limb + high) / by < limb) ⊎ (limb ≤ (left * limb + high) / by) → (left * limb + high) / by < limb
+    go _ _ (inl is) = is
+    go split most (inr never) = absurd (omega only (split, most, fits, mul-le-mul_left by never))
+
+-- ## Rounding
+
+pub big-split : (list : List ℕ) (at : ℕ) → big list ≡ big (take at list) + weight at * big (drop at list)
+big-split list zero = omega only
+big-split [] (suc at) = omega only
+big-split (low ∷ rest) (suc at) = omega only (big-split rest at)
+
+-- The limbs before a place are less than what the place counts.
+pub big-part-less {𝓁} : (list : List ℕ) (at : ℕ) → checker.EachItem {𝓁, 0} ℕ (λ item. item < 2 ^ 32) list
+    → big (take at list) < weight at
+big-part-less list zero _ = omega only
+big-part-less [] (suc at) small = omega only (big-part-less [] at small)
+big-part-less (low ∷ rest) (suc at) small =
+    omega only (small zero low refl, big-part-less rest at (λ index item is. small (suc index) item is))
+
+pub big-odd : (list : List ℕ) → big list % 2 ≡ get_or list 0 0 % 2
+big-odd [] = refl
+big-odd (low ∷ rest) = omega only
+
+pub parted : (list : List ℕ) (point size : ℕ) → size ≡ length list
+    → ((size < 34) × (point ≡ size)) ⊎ ((34 ≤ size) × (point ≡ 34))
+    → (take point list ≡ take 34 list) × (drop point list ≡ drop 34 list)
+parted list point size size-is (inr (_, is)) = (ap (λ at. take at list) is, ap (λ at. drop at list) is)
+parted list point size size-is (inl (few, is)) =
+    let whole : length list ≤ point = omega only (is, size-is) in
+    let also : length list ≤ 34 = omega only (few, size-is) in
+    (take_of_length-le list whole ∙ sym (take_of_length-le list also),
+      drop_of_length-le list whole ∙ sym (drop_of_length-le list also))
+
+-- Both numbers may be 2^14 times too large.
+pub half-scaled : (num den left down : ℕ) → 0 < den → left < den * 16384 → num * 16384 ≡ left + den * 16384 * down
+    → half_even num den
+      ≡ cond (ltb (den * 8192) left || (eqb left (den * 8192) && eqb (down % 2) 1)) (down + 1) down
+half-scaled num den left down some fits is =
+    let rest = num - den * down in
+    let whole : num ≡ rest + den * down = omega only (is) in
+    let small : rest < den = omega only (is, fits, whole) in
+    let same : left ≡ rest * 16384 = omega only (is, whole) in
+    let quotient-is : num / den ≡ down =
+        ap (◌/ den) whole ∙ add-mul-div_left rest down some ∙ omega only (div-eq_of_lt small) in
+    let rest-is : num % den ≡ rest = ap (◌% den) whole ∙ add-mul-mod_self_left rest den down ∙ mod-eq_of_lt small in
+    grind only (quotient-is, rest-is, same)
+
+-- How `millionths` decides.
+pub up-is : (left half down first value : ℕ) (up : Bool) → down % 2 ≡ first % 2
+    → ((first % 2 ≡ 1) × (up ≡ leb half left)) ⊎ ((¬ (first % 2 ≡ 1)) × (up ≡ not (leb left half)))
+    → ((up ≡ true) × (value ≡ 1)) ⊎ ((up ≡ false) × (value ≡ 0))
+    → down * 1 + value ≡ cond (ltb half left || (eqb left half && eqb (down % 2) 1)) (down + 1) down
+up-is left half down first value up same (inl (odd, is)) (inl (goes, one)) = grind only (same, odd, is, goes, one)
+up-is left half down first value up same (inl (odd, is)) (inr (stays, none)) = grind only (same, odd, is, stays, none)
+up-is left half down first value up same (inr (even, is)) (inl (goes, one)) = grind only (same, even, is, goes, one)
+up-is left half down first value up same (inr (even, is)) (inr (stays, none)) = grind only (same, even, is, stays, none)
+
+pub six-are : (out : List ℕ) (whole rest n : ℕ) → n ≡ 1000000 * whole + rest → rest < 1000000
+    → ((out ++ of_natural whole) ++ [ 46 ]) ++ last_digits 6 rest ≡ out ++ six_places n
+six-are out whole rest n is small =
+    let front : n / 1000000 ≡ whole = omega only (is, small) in
+    let back : n % 1000000 ≡ rest = omega only (is, small) in
+    append_assoc (out ++ of_natural whole) [ 46 ] (last_digits 6 rest)
+      ∙ append_assoc out (of_natural whole) (46 ∷ last_digits 6 rest)
+      ∙ ap (λ whole. out ++ (of_natural whole ++ (46 ∷ last_digits 6 rest))) (sym front)
+      ∙ ap (λ rest. out ++ (of_natural (n / 1000000) ++ (46 ∷ last_digits 6 rest))) (sym back)
+
+-- ## How long the texts are
+
+-- One more digit, if this holds for the ones in front.
+short-more : (fuel count n : ℕ) → n < 10 ^ suc count
+    → ((count : ℕ) → n / 10 < 10 ^ suc count → length (digits_within fuel (n / 10)) ≤ suc count)
+    → (n < 10) ⊎ (10 ≤ n) → length (digits_within (suc fuel) n) ≤ suc count
+short-more fuel count n _ _ (inl one) = grind only (one)
+short-more fuel zero n small _ (inr more) = absurd (omega only (small, more))
+short-more fuel (suc count) n small before (inr more) =
+    let front = digits_within fuel (n / 10) in
+    let less : length front ≤ suc count = before count (omega only (small)) in
+    let whole : digits_within (suc fuel) n ≡ front ++ [ digit (n % 10) ] = grind only (more) in
+    subst (λ text. length text ≤ suc (suc count)) (sym whole)
+      (omega only (length-append front [ digit (n % 10) ], less))
+
+within-short : (fuel count n : ℕ) → n < 10 ^ suc count → length (digits_within fuel n) ≤ suc count
+within-short zero count n _ = omega only
+within-short (suc fuel) count n small =
+    short-more fuel count n small (λ count. within-short fuel count (n / 10)) (omega only)
+
+pub natural-short : (count n : ℕ) → n < 10 ^ suc count → length (of_natural n) ≤ suc count
+natural-short count n = within-short n count n
+
+pub six-short : (bits : ℕ) → bits < infinite → length (six_places (millionths bits)) ≤ 316
+six-short bits less =
+    let all = unit bits * 1000000 in
+    let down = all / 2 ^ 1074 in
+    let top : unit 9218868437227405312 ≡ 2 ^ 2098 = refl in
+    let rise : unit bits ≤ 2 ^ 2098 =
+          subst (λ top. unit bits ≤ top) top
+            (units-rise 4503599627370496 1074 2047 (omega only) bits 9218868437227405312 (omega only (less))) in
+    let split : all % 2 ^ 1074 + 2 ^ 1074 * down ≡ all = mod-add-div all (2 ^ 1074) in
+    let least : down ≤ 2 ^ 1024 * 1000000 = omega only (split, rise) in
+    let most : millionths bits ≤ down + 1 = near all (2 ^ 1074) in
+    let whole : millionths bits / 1000000 < 10 ^ 309 = omega only (least, most) in
+    omega only (natural-short 308 (millionths bits / 1000000) whole,
+        length-append (of_natural (millionths bits / 1000000)) (46 ∷ last_digits 6 (millionths bits % 1000000)))
+  where
+    near : (num den : ℕ) → half_even num den ≤ num / den + 1
+    near num den = grind only
+
+-- ## How large a nearest float is
+
+mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
+  -- A float above the fraction isn't below the nearest one.
+  pub nearest-most : (num den bits most : ℕ) → 0 < den → IsNearest hidden low ones num den bits
+      → num * 2 ^ low < units hidden low ones most * den → bits ≤ most
+  nearest-most num den zero most _ _ _ = omega only
+  nearest-most num den (suc before) most here (_, above, _) less = go (omega only)
+    where
+      go : (suc before ≤ most) ⊎ (most ≤ before) → suc before ≤ most
+      go (inl is) = is
+      go (inr far) =
+          let first = mul-le-mul_right den (units-rise hidden low ones some most before far) in
+          let second = mul-le-mul_right den (units-rise hidden low ones some most (suc before) (omega only (far))) in
+          absurd (omega only (above, less, first, second))
+
+  pub nearest-least : (num den bits least : ℕ) → 0 < den → IsNearest hidden low ones num den bits
+      → least ≤ infinity hidden low ones → units hidden low ones least * den ≤ num * 2 ^ low → least ≤ bits
+  nearest-least num den bits least here (_, _, inl is) inside _ = omega only (is, inside)
+  nearest-least num den bits least here (_, _, inr below) _ more = go (omega only)
+    where
+      go : (least ≤ bits) ⊎ (suc bits ≤ least) → least ≤ bits
+      go (inl is) = is
+      go (inr far) =
+          let next = mul-le-mul_right den (units-rise hidden low ones some (suc bits) least far) in
+          let less : units hidden low ones bits * den < units hidden low ones (suc bits) * den
+                = native.Nat.mul-lt-mul_of_pos_right {k = den} (units-grow hidden low ones some bits) here in
+          absurd (omega only (below, more, next, less))
+
+-- What `n as f64` is.
+pub double-is : (n bits num den : ℕ) → num ≡ n → den ≡ 1 → IsNearest 4503599627370496 1074 2047 num den bits
+    → as_double n ≡ bits
+double-is n bits num den num-is den-is is =
+    ap (λ num. nearest_to num 1) (sym num-is) ∙ ap (nearest_to num) (sym den-is)
+      ∙ nearest-is num den bits (omega only (den-is)) is
+
+-- A whole number from 1 on is a float from 1 on, and one below 2^64 is far below 2^70.
+pub double-size : (n bits num den : ℕ) → n < 2 ^ 64 → num ≡ n → den ≡ 1
+    → IsNearest 4503599627370496 1074 2047 num den bits
+    → (0 < n → 2 ^ 1074 ≤ unit bits) × (unit bits ≤ 2 ^ 1144)
+double-size n bits num den less num-is den-is is =
+    let most = nearest-most 4503599627370496 1074 2047 (omega only) num den bits 4922434392715952128
+          (omega only (den-is)) is (omega only (num-is, den-is, less)) in
+    (λ some.
+        let one : unit 4607182418800017408 ≡ 2 ^ 1074 = refl in
+        let least = nearest-least 4503599627370496 1074 2047 (omega only) num den bits 4607182418800017408
+              (omega only (den-is)) is (omega only) (omega only (num-is, den-is, some)) in
+        let rise : unit 4607182418800017408 ≤ unit bits
+              = units-rise 4503599627370496 1074 2047 (omega only) 4607182418800017408 bits least in
+        subst (λ one. one ≤ unit bits) one rise,
+      let top : unit 4922434392715952128 ≡ 2 ^ 1144 = refl in
+      let rise : unit bits ≤ unit 4922434392715952128
+            = units-rise 4503599627370496 1074 2047 (omega only) bits 4922434392715952128 most in
+      subst (λ top. unit bits ≤ top) top rise)
+
+pub quotient-is : (part all bits num den : ℕ) → num ≡ unit (as_double part) → den ≡ unit (as_double all)
+    → 2 ^ 1074 ≤ den → num ≤ 2 ^ 1144 → IsNearest 4503599627370496 1074 2047 num den bits
+    → (bits ≡ quotient part all) × (bits < infinite)
+quotient-is part all bits num den num-is den-is some most is =
+    let here : 0 < den = omega only (some) in
+    let top = nearest-most 4503599627370496 1074 2047 (omega only) num den bits 4926937992343322624 here is
+          (omega only (some, most)) in
+    (sym (nearest-is num den bits here is) ∙ ap (λ num. nearest_to num den) num-is
+        ∙ ap (nearest_to (unit (as_double part))) den-is,
+      omega only (top))

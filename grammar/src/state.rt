@@ -1,0 +1,324 @@
+//! What is known of a text so far.
+
+ghost { from Rattle.grammar.specs use has, settled, settled_count, settled_place, with };
+ghost { from Rattle.grammar.types use chars-Char as CharValue };
+
+use super::chars::Char;
+use super::range::SoFar;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct State {
+    /// The objects and lists that aren't over, the outermost first. They wait for the end of a value.
+    pub stack: Vec<Open>,
+    pub place: Place,
+    /// How many spaces may come here.
+    pub gap: u8,
+}
+
+/// Each has the number of its node.
+#[derive(Clone, Copy)]
+pub enum Open {
+    Object { which: usize, used: Used },
+    /// With the value it waits for, it has `count` values.
+    List { which: usize, count: u64 },
+}
+
+/// Which names of an object are there: one bit for each.
+#[derive(Clone, Copy)]
+pub struct Used {
+    pub low: u64,
+    pub high: u64,
+}
+
+#[derive(Drop)]
+pub enum Place {
+    /// Before a value.
+    Value { which: usize },
+    /// After a value.
+    After,
+    /// In `true`, `false` or `null`.
+    Word { word: Word, at: usize },
+    Text { least: u64, most: Option<u64>, count: u64, char: Char },
+    /// In one of the node's texts. The first `at` bytes are those of the text `like`.
+    TextOf { which: usize, like: usize, at: usize },
+    Number { fractions: bool, stage: Stage },
+    NumberOf { which: usize, like: usize, at: usize },
+    /// In a number that has to be in a range.
+    NumberIn { which: usize, so_far: SoFar },
+    /// After `{`.
+    Object { which: usize },
+    /// After a comma in an object.
+    Next { which: usize, used: Used },
+    /// In a name of an object that has no others. The first `at` bytes are those of the name `like`.
+    Name { which: usize, used: Used, like: usize, at: usize },
+    /// In a name of an object that may have others. `like` is a name that begins with what is there, if there is one.
+    AnyName { which: usize, used: Used, char: Char, like: Option<Like> },
+    /// After a name.
+    Colon { which: usize, used: Used, value: usize },
+    /// After `[`.
+    List { which: usize },
+}
+
+/// The first `at` bytes of the name with this number.
+#[derive(Clone, Copy)]
+pub struct Like {
+    pub name: usize,
+    pub at: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Word {
+    True,
+    False,
+    Null,
+}
+
+/// How far a number is.
+#[derive(Clone, Copy)]
+pub enum Stage {
+    Start,
+    Minus,
+    Zero,
+    Whole,
+    Dot,
+    Fraction,
+    E,
+    Sign,
+    Exponent,
+}
+
+impl Used {
+    #[total]
+    #[inline]
+    fn is_same(self, other: Used) -> bool
+        ensures { result ≡ true → self ≡ other }
+    {
+        self.low == other.low && self.high == other.high
+    }
+
+    /// If the name with the number `name` is there.
+    #[total]
+    #[inline]
+    pub fn has(self, name: usize) -> bool
+        ensures { result ≡ has self name }
+    {
+        if name < 64 {
+            (self.low >> name as u32) & 1 == 1
+        } else if name < 128 {
+            (self.high >> (name - 64) as u32) & 1 == 1
+        } else {
+            false
+        }
+    }
+
+    #[total]
+    #[inline]
+    pub fn with(self, name: usize) -> Used
+        ensures { result ≡ with self name }
+    {
+        if name < 64 {
+            Used { low: self.low | 1 << name as u32, high: self.high }
+        } else if name < 128 {
+            Used { low: self.low, high: self.high | 1 << (name - 64) as u32 }
+        } else {
+            self
+        }
+    }
+}
+
+#[total]
+fn is_between(char: Char) -> bool
+    ensures { result ≡ true → char ≡ CharValue.Between }
+{
+    match char {
+        Char::Between => true,
+        _ => false,
+    }
+}
+
+impl Place {
+    #[total]
+    fn is_same(&self, other: &Place) -> bool
+        ensures { result ≡ true → self.now ≡ other.now }
+    {
+        match self {
+            Place::Text { least, most, count, char } => match other {
+                Place::Text { least: other_least, most: other_most, count: other_count, char: other_char } => {
+                    *least == *other_least
+                        && same_number(*most, *other_most)
+                        && *count == *other_count
+                        && is_between(*char)
+                        && is_between(*other_char)
+                }
+                _ => false,
+            },
+            Place::AnyName { which, used, char, like } => match other {
+                Place::AnyName { which: other_which, used: other_used, char: other_char, like: other_like } => {
+                    *which == *other_which
+                        && used.is_same(*other_used)
+                        && is_between(*char)
+                        && is_between(*other_char)
+                        && same_like(*like, *other_like)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    #[total]
+    #[inline]
+    fn copy(&self) -> Place
+        ensures { result ≡ self.now }
+    {
+        match self {
+            Place::Value { which } => Place::Value { which: *which },
+            Place::After => Place::After,
+            Place::Word { word, at } => Place::Word { word: *word, at: *at },
+            Place::Text { least, most, count, char } => {
+                Place::Text { least: *least, most: *most, count: *count, char: *char }
+            }
+            Place::TextOf { which, like, at } => Place::TextOf { which: *which, like: *like, at: *at },
+            Place::Number { fractions, stage } => Place::Number { fractions: *fractions, stage: *stage },
+            Place::NumberOf { which, like, at } => Place::NumberOf { which: *which, like: *like, at: *at },
+            Place::NumberIn { which, so_far } => Place::NumberIn { which: *which, so_far: so_far.copy() },
+            Place::Object { which } => Place::Object { which: *which },
+            Place::Next { which, used } => Place::Next { which: *which, used: *used },
+            Place::Name { which, used, like, at } => Place::Name { which: *which, used: *used, like: *like, at: *at },
+            Place::AnyName { which, used, char, like } => {
+                Place::AnyName { which: *which, used: *used, char: *char, like: *like }
+            }
+            Place::Colon { which, used, value } => Place::Colon { which: *which, used: *used, value: *value },
+            Place::List { which } => Place::List { which: *which },
+        }
+    }
+}
+
+/// Whether two states wait for the ends of the same values.
+#[total]
+fn same_stack(one: &[Open], other: &[Open]) -> bool
+    ensures { result ≡ true → one.now ≡ other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < one.len() {
+        if !one[i].is_same(other[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn same_number(one: Option<u64>, other: Option<u64>) -> bool
+    ensures { result ≡ true → one ≡ other }
+{
+    match one {
+        None => other.is_none(),
+        Some(one) => match other {
+            None => false,
+            Some(other) => one == other,
+        },
+    }
+}
+
+#[total]
+fn same_like(one: Option<Like>, other: Option<Like>) -> bool
+    ensures { result ≡ true → one ≡ other }
+{
+    match one {
+        None => other.is_none(),
+        Some(one) => match other {
+            None => false,
+            Some(other) => one.name == other.name && one.at == other.at,
+        },
+    }
+}
+
+impl Open {
+    #[total]
+    fn is_same(self, other: Open) -> bool
+        ensures { result ≡ true → self ≡ other }
+    {
+        match self {
+            Open::Object { which, used } => match other {
+                Open::Object { which: other, used: more } => which == other && used.is_same(more),
+                _ => false,
+            },
+            Open::List { which, count } => match other {
+                Open::List { which: other, count: more } => which == other && count == more,
+                _ => false,
+            },
+        }
+    }
+}
+
+/// A count of characters after which the same words of at most `longest` bytes can be read. `clamp_count_for_mask`
+#[total]
+fn settled_count(least: u64, most: Option<u64>, count: u64, longest: usize) -> u64
+    ensures { result ≡ settled_count least most count longest }
+{
+    let is_fine = match most {
+        None => true,
+        Some(most) => least <= most,
+    };
+    if count <= least && longest as u64 <= least - count && is_fine {
+        return least - longest as u64;
+    }
+    match most {
+        None => count,
+        Some(most) => {
+            if least <= count && count <= most && longest as u64 <= most - count { least } else { count }
+        }
+    }
+}
+
+impl State {
+    /// A state after which the same words of at most `longest` bytes can be read. In a text that is far from its limits
+    /// the count of its characters doesn't matter yet. `canonicalize_for_mask`
+    #[total]
+    pub fn settled(&self, longest: usize) -> State
+        ensures { result ≡ settled self.now longest }
+    {
+        let mut state = self.copy();
+        if let Place::Text { least, most, count, char } = &self.place {
+            let count = settled_count(*least, *most, *count, longest);
+            state.place = Place::Text { least: *least, most: *most, count, char: *char };
+        }
+        state
+    }
+
+    /// Whether it is between two characters of a text or a name that may be any text. Then nearly every token may come.
+    #[total]
+    pub fn is_wide(&self) -> bool {
+        match &self.place {
+            Place::Text { least: _, most: _, count: _, char } => is_between(*char),
+            Place::AnyName { which: _, used: _, char, like: _ } => is_between(*char),
+            _ => false,
+        }
+    }
+
+    /// Whether the other state is the same one. If they aren't wide, it may say no though they are.
+    #[total]
+    pub fn is_same(&self, other: &State) -> bool
+        ensures { result ≡ true → self.now ≡ other.now }
+    {
+        self.gap == other.gap
+            && self.place.is_same(&other.place)
+            && same_stack(self.stack.as_slice(), other.stack.as_slice())
+    }
+
+    #[total]
+    #[inline]
+    pub fn copy(&self) -> State
+        ensures { result ≡ self.now }
+    {
+        let mut stack = Vec::new();
+        stack.extend_from_copies(self.stack.as_slice());
+        State { stack, place: self.place.copy(), gap: self.gap }
+    }
+}

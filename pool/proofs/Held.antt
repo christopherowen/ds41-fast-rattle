@@ -7,7 +7,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.pool.specs use Accounts, count, held, uses
 from Rattle.pool.specs.Slots use sum
 from Rattle.pool.specs.Sums use sum-count, sum-least, sum-more, sum-none
-from native.List use length
+from native.List use length, length-append
 from std.List use List, [], ◌∷◌
 
 sum-uses : (n : ℕ) (tables : List (List ℕ)) → sum n (λ page. uses page tables) ≤ held tables
@@ -27,4 +27,5 @@ all-somewhere {free} {holders} {tables} accounts =
 
 pub impl-Pool-free_pages-returns-clause-others_held {𝓁} : goal.impl-Pool-free_pages-returns-clause-others_held-goal {𝓁}
 impl-Pool-free_pages-returns-clause-others_held it =
-    omega only (all-somewhere it.ranges.self-invariant.accounts, it.len.ensures.value)
+    omega only (all-somewhere it.ranges.self-invariant.accounts, it.len.ensures.value,
+      length-append it.args.self.now.backing.away it.args.self.now.free)

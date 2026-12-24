@@ -1,0 +1,581 @@
+-- Every state that is right has a text that ends it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Characters use Ends, FineChar, ends
+from Rattle.grammar.specs.Lemmas.Empty use has-with, keeps-has, with-has
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FineObject, FineOuter, FinePlace, NameLeft, OneLeft
+from Rattle.grammar.specs.Lemmas.Naming use FineLike
+from Rattle.grammar.specs.Lemmas.Opening use some-word
+from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar, GoodRange, goes-in-right
+from Rattle.grammar.specs.Lemmas.Search use found, nowhere
+from Rattle.grammar.specs.Lemmas.States use
+    After, AfterLetters, AnyLetters, AnyNameRests, At, NameRests, WithOthers, typed_like, AtStage, Held, Means, MeansOf, More, MoreValues, Rest,
+    Rests, RestsIn, letters_of, takes_spaces
+from Rattle.grammar.specs.Lemmas.Through use letters, mapped-of
+from Rattle.grammar.specs.Lemmas.Words use is-some
+from Rattle.grammar.specs use
+    AfterNumber, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodList, GoodNames, GoodNodes, GoodNumbers, GoodObject,
+    GoodOthers, GoodTexts, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower, Member, Members, Named, NumberOf, ObjectOf, OneOf, Pair,
+    Plain, Power, Signed, TextOf, Value, Values, Whole, Written, all_there, any_left, below, first_of, from_of, has, has_number, has_text,
+    is_left, is_missing, is_plain, is_some, list_from, look, names_from, object_from, skip, unused, with, goes_in, no_number
+from Rattle.grammar.types use
+    chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open,
+    state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-append, length-reverse, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Small parts
+
+gap-in : (most : ℕ) (K : Lang) (text : List ℕ) → K text → Gap most K text
+gap-in zero K [] it = it
+gap-in (suc _) K [] it = it
+gap-in zero K (c ∷ rest) it = it
+gap-in (suc _) K (c ∷ rest) it = inl it
+
+gap-ends : (K : Lang) → Ends K → Ends (Gap 8 K)
+gap-ends K (text, it) = (text, gap-in 8 K text it)
+
+byte-ends : (b : ℕ) (K : Lang) → Ends K → Ends (Byte b K)
+byte-ends b K (text, it) = (b ∷ text, (refl, it))
+
+begins-ends : (word : List ℕ) (K : Lang) → Ends K → Ends (Begins word K)
+begins-ends [] K it = it
+begins-ends (b ∷ word) K it = byte-ends b (Begins word K) (begins-ends word K it)
+
+begins-in : (word : List ℕ) (K : Lang) (text : List ℕ) → K text → Begins word K (word ++ text)
+begins-in [] K text it = it
+begins-in (b ∷ word) K text it = (refl, begins-in word K text it)
+
+-- ## Texts
+
+mod _ {A : Type 0} (add : A → ℕ → A) where
+  abbrev pub add_as : ℕ → A → A
+  add_as zero so_far = so_far
+  add_as (suc count) so_far = add_as count (add so_far 97)
+
+  letters-ends : (count : ℕ) (so_far : A) (K : A → Lang) → Ends (K (add_as count so_far)) → Ends (Letters add count so_far K)
+  letters-ends zero so_far K (text, it) = (34 ∷ text, (refl, it))
+  letters-ends (suc count) so_far K it =
+      let (text, letters) = letters-ends count (add so_far 97) K it in (97 ∷ text, letters)
+
+  any-letters-ends : (count : ℕ) (so_far : A) (K : A → Lang) → Ends (K (add_as count so_far)) → Ends (AnyLetters add so_far K)
+  any-letters-ends count so_far K it = let (text, letters) = letters-ends count so_far K it in (text, (count, letters))
+
+after-letters-ends : (least : ℕ) (most : Option ℕ) (count : ℕ) (K : Lang) → AtMost most count → AtMost most least → Ends K
+    → Ends (AfterLetters least most count K)
+after-letters-ends least most count K few enough it =
+    let (text, letters) = letters-ends skip (least - count) tt (λ _. K) it in (text, (least - count, (omega, fits most few enough), letters))
+  where
+    fits : (most : Option ℕ) → AtMost most count → AtMost most least → AtMost most (count + (least - count))
+    fits none _ _ = tt
+    fits (some most) few enough = omega only (few, enough)
+
+-- ## Numbers
+
+digits-in : (K : Lang) (text : List ℕ) → K text → Digits K text
+digits-in K [] it = it
+digits-in K (c ∷ rest) it = inl it
+
+power-in : (K : Lang) (text : List ℕ) → K text → MayPower K text
+power-in K [] it = it
+power-in K (c ∷ rest) it = inl it
+
+fraction-in : (fractions : Bool) (K : Lang) (text : List ℕ) → K text → MayFraction fractions K text
+fraction-in false K text it = it
+fraction-in true K [] it = it
+fraction-in true K (c ∷ rest) it = inl (inl it)
+
+number-in : (K : Lang) (text : List ℕ) → K text → AfterNumber K text
+number-in K [] it = it
+number-in K (c ∷ rest) it = inl it
+
+number-ends : (K : Lang) → Ends K → Ends (AfterNumber K)
+number-ends K (text, it) = (text, number-in K text it)
+
+stage-ends : (fractions : Bool) (stage : Stage) (K : Lang) → Ends K → Ends (AtStage fractions stage K)
+stage-ends fractions Stage.Start K (text, it) = (48 ∷ text, inl (inl (refl, fraction-in fractions K text it)))
+stage-ends fractions Stage.Minus K (text, it) = (48 ∷ text, inl (refl, fraction-in fractions K text it))
+stage-ends fractions Stage.Zero K (text, it) = (text, fraction-in fractions K text it)
+stage-ends fractions Stage.Whole K (text, it) = (text, digits-in (MayFraction fractions K) text (fraction-in fractions K text it))
+stage-ends _ Stage.Dot K (text, it) = (48 ∷ text, (refl, digits-in (MayPower K) text (power-in K text it)))
+stage-ends _ Stage.Fraction K (text, it) = (text, digits-in (MayPower K) text (power-in K text it))
+stage-ends _ Stage.E K (text, it) = (48 ∷ text, inl (refl, digits-in K text it))
+stage-ends _ Stage.Sign K (text, it) = (48 ∷ text, (refl, digits-in K text it))
+stage-ends _ Stage.Exponent K (text, it) = (text, digits-in K text it)
+
+one-of-ends : (words : List (List ℕ)) (K : Lang) → 0 < length words → Ends K → Ends (OneOf words K)
+one-of-ends [] K never _ = absurd (omega only never)
+one-of-ends (word ∷ words) K _ it = let (text, k) = begins-ends word K it in (text, (0, word, refl, k))
+
+-- What can get into its range can end.
+in-range-ends : (fractions : Bool) (range : Range) (it : SoFar) (K : Lang) → GoodRange range → FineSoFar it → goes_in fractions range it ≡ true → Ends K
+    → Ends (RestsIn fractions range it K)
+in-range-ends fractions range it K good fine near ends =
+    let (more, whole, on, number) = (goes-in-right fractions range good it fine).0 near in
+    let (text, k) = begins-ends more K ends in (text, (more, whole, on, number, k))
+
+mod _ (nodes : List Node) (good : GoodNodes nodes) where
+  -- ## Plain values
+
+  plain-ends : (which : ℕ) (K : Lang) → is_plain (look nodes which) ≡ true → Ends K → Ends (Plain (look nodes which) K)
+  plain-ends which K is it = go node.yes refl node.no refl node.null refl (has_text node.text) refl
+    where
+      node : Node
+      node = look nodes which
+
+      texts : (it : Texts) → true ≡ has_text it → GoodTexts it → Ends K → Ends (TextOf it K)
+      texts Texts.Never never _ _ = absurd (grind_qf only never)
+      texts (Texts.Any least most) _ fine it =
+          let (text, letters) = letters-ends skip least tt (λ _. K) it in (text, (least, (omega, fine), letters))
+      texts (Texts.These words) _ fine it = one-of-ends words K (fine.0) it
+
+      numbers : (it : Numbers) → true ≡ has_number it → GoodNumbers it → Ends K → Ends (NumberOf it (AfterNumber K))
+      numbers Numbers.Never never _ _ = absurd (grind_qf only never)
+      numbers (Numbers.Any fractions) _ _ it = stage-ends fractions Stage.Start (AfterNumber K) (number-ends K it)
+      numbers (Numbers.Within fractions range) _ (below, above, begun) it =
+          let (text, (more, whole, on, number, k)) =
+                in-range-ends fractions range no_number (AfterNumber K) (below, above) (refl, tt) begun (number-ends K it) in
+          (text, (more, (whole, on, number), k))
+      numbers (Numbers.These words) _ fine it = one-of-ends words (AfterNumber K) (fine.0) (number-ends K it)
+
+      go : (yes_too : Bool) → yes_too ≡ node.yes → (no_too : Bool) → no_too ≡ node.no → (null_too : Bool) → null_too ≡ node.null
+          → (text_too : Bool) → text_too ≡ has_text node.text → Ends (Plain node K)
+      go true may _ _ _ _ _ _ =
+          let (text, k) = begins-ends [ 116, 114, 117, 101 ] K it in (text, inl (sym may, k))
+      go false _ true may _ _ _ _ =
+          let (text, k) = begins-ends [ 102, 97, 108, 115, 101 ] K it in (text, inr (inl (sym may, k)))
+      go false _ false _ true may _ _ =
+          let (text, k) = begins-ends [ 110, 117, 108, 108 ] K it in (text, inr (inr (inl (sym may, k))))
+      go false _ false _ false _ true may =
+          let (text, k) = byte-ends 34 (TextOf node.text K) (texts node.text may ((good which).1) it) in (text, inr (inr (inr (inl k))))
+      go false a false b false c false d =
+          let (text, k) = numbers node.number (grind_qf only (is, a, b, c, d)) ((good which).2) it in (text, inr (inr (inr (inr k))))
+
+  -- ## Objects
+
+  -- Values with so much room can be ended.
+  abbrev pub Lives : (room : ℕ) → Type 1
+  Lives room = (which : ℕ) → from_of nodes which ≤ room → (K : Lang) → Ends K → Ends (Value nodes room which K)
+
+  mod _ (room : ℕ) (lives : Lives room) where
+    V : ℕ → Lang → Lang
+    V = Value nodes room
+
+    pair-ends : (value : ℕ) (K : Lang) → from_of nodes value ≤ room → Ends K → Ends (Pair (Value nodes room) value K)
+    pair-ends value K fits it =
+        gap-ends (Byte 58 (Gap 8 (Value nodes room value (Gap 8 K)))) (byte-ends 58 (Gap 8 (Value nodes room value (Gap 8 K)))
+          (gap-ends (Value nodes room value (Gap 8 K)) (lives value fits (Gap 8 K) (gap-ends K it))))
+
+    member-ends : (object : Object) → GoodObject nodes (some object) → (used : Used) (K : Used → Lang) (i : ℕ) (name : Name)
+        → get_elem? object.names i ≡ some name → has used i ≡ false → from_of nodes name.value ≤ room → Ends (K (with used i))
+        → Ends (Member (Value nodes room) object.names object.others used K)
+    member-ends object fine used K i name there free fits it = go object.others (fine.3)
+      where
+        go : (others : Option ℕ) → GoodNames others object.names → Ends (Member (Value nodes room) object.names others used K)
+        go none _ =
+            let (text, k) = begins-ends name.written (Pair (Value nodes room) name.value (K (with used i)))
+                (pair-ends name.value (K (with used i)) fits it) in
+            (34 ∷ text, (refl, (i, name, there, free, k)))
+        go (some other) names =
+            let (after, k) = pair-ends name.value (K (with used i)) fits it in
+            let (count, letters_there) = names.1 i name there after in
+            (34 ∷ (name.written ++ after), (refl, (count, mapped-of (Letters (λ typed c. typed ++ [ c ]) count [])
+              (letters (λ typed c. typed ++ [ c ]) count [])
+              (λ typed rest (same, last). inl (i, name, there, sym same, free,
+                subst (λ rest. Pair (Value nodes room) name.value (K (with used i)) rest) (sym last) k)) (name.written ++ after) letters_there)))
+
+    -- What a missing name needs.
+    needs-room : (names : List Name) (i : ℕ) (name : Name) → names_from nodes names ≤ room → get_elem? names i ≡ some name
+        → name.required ≡ true → from_of nodes name.value ≤ room
+    needs-room [] i name _ never _ = absurd (grind only never)
+    needs-room (first ∷ names) zero name fits there needed = grind_qf only (fits, there, needed)
+    needs-room (first ∷ names) (suc i) name fits there needed =
+        needs-room names i name (grind_qf only fits) there needed
+
+    missing-is : (used : Used) (i : ℕ) (name : Name) → is_missing used i name ≡ true → (name.required ≡ true) × (has used i ≡ false)
+    missing-is used i name is = (grind_qf only is, grind_qf only is)
+
+    -- All names before this one are there.
+    abbrev pub Done : List Name → ℕ → Used → Type 0
+    Done names count used =
+        (i : ℕ) (name : Name) → i < count → get_elem? names i ≡ some name → name.required ≡ true → has used i ≡ true
+
+    all-done : (names : List Name) (used : Used) → Done names (length names) used → all_there names used ≡ true
+    all-done names used done = go (first_of (is_missing used) 0 names) refl
+      where
+        inside-of : (names : List Name) (i : ℕ) (name : Name) → get_elem? names i ≡ some name → i < length names
+        inside-of [] i name never = absurd (grind only never)
+        inside-of (_ ∷ _) zero name _ = omega
+        inside-of (_ ∷ names) (suc i) name there = omega only (inside-of names i name there)
+
+        go : (it : Option ℕ) → first_of (is_missing used) 0 names ≡ it → not (is_some it) ≡ true
+        go none _ = refl
+        go (some i) here =
+            let (name, there, gone) = found (is_missing used) names here in
+            let (needed, free) = missing-is used i name gone in
+            absurd (grind_qf only (done i name (inside-of names i name there) there needed, free))
+
+    at-index : (names : List Name) (i : ℕ) → i < length names → (name : Name) × (get_elem? names i ≡ some name)
+    at-index [] i never = absurd (omega only never)
+    at-index (name ∷ _) zero _ = (name, refl)
+    at-index (_ ∷ names) (suc i) fits = at-index names i (omega only fits)
+
+    more-ends : (object : Object) → GoodObject nodes (some object) → names_from nodes object.names ≤ room → (K : Lang) → Ends K
+        → (left i : ℕ) → i + left ≡ length object.names → (used : Used) → Done object.names i used → Ends (More nodes room object K used)
+    more-ends object fine fits K it zero i all used done =
+        let last : i ≡ length object.names = omega only all in
+        let there = all-done object.names used (subst (λ i. Done object.names i used) last done) in
+        let (text, k) = byte-ends 125 K it in (text, (0, (there, k)))
+    more-ends object fine fits K it (suc left) i all used done =
+        let (name, there) = at-index object.names i (omega only all) in
+        go (λ used done. more-ends object fine fits K it left (suc i) (omega only all) used done) name there (is_missing used i name) refl
+      where
+        go : ((used : Used) → Done object.names (suc i) used → Ends (More nodes room object K used))
+            → (name : Name) → get_elem? object.names i ≡ some name → (gone : Bool) → gone ≡ is_missing used i name
+            → Ends (More nodes room object K used)
+        go next name there true gone =
+            let (needed, free) = missing-is used i name (sym gone) in
+            let small : i < 128 = omega only (all, fine.1) in
+            let (text, (count, k)) = next (with used i) (after small) in
+            let member = member-ends object fine used (λ used. Members (Value nodes room) count object used K) i name there free
+                (needs-room object.names i name fits there needed) (text, k) in
+            let (text, k) = byte-ends 44 (Gap 8 (Member (Value nodes room) object.names object.others used
+                λ used. Members (Value nodes room) count object used K)) (gap-ends (Member (Value nodes room) object.names object.others used
+                λ used. Members (Value nodes room) count object used K) member) in
+            (text, (suc count, k))
+          where
+            after : i < 128 → Done object.names (suc i) (with used i)
+            after small j other before there' needed = earlier (ltb j i) refl
+              where
+                earlier : (it : Bool) → it ≡ ltb j i → has (with used i) j ≡ true
+                earlier true is = keeps-has used j i (done j other (grind_qf only is) there' needed)
+                earlier false is =
+                    let same : i ≡ j = grind_qf only (is, before) in
+                    subst (λ j. has (with used i) j ≡ true) same (with-has used i small)
+        go next name there false gone = next used after
+          where
+            after : Done object.names (suc i) used
+            after j other before there' needed = earlier (ltb j i) refl
+              where
+                earlier : (it : Bool) → it ≡ ltb j i → has used j ≡ true
+                earlier true is = done j other (grind_qf only is) there' needed
+                earlier false is =
+                    let same : i ≡ j = grind_qf only (is, before) in
+                    let alike : other ≡ name = grind_qf only (same, there, there') in
+                    grind_qf only (gone, needed, same, alike)
+
+    any-more-ends : (object : Object) → GoodObject nodes (some object) → names_from nodes object.names ≤ room → (K : Lang) → Ends K
+        → (used : Used) → Ends (More nodes room object K used)
+    any-more-ends object fine fits K it used =
+        more-ends object fine fits K it (length object.names) 0 omega used (λ i name never _ _. absurd (omega only never))
+
+    -- After `{`: no name has to be there, or this one.
+    first-one : (object : Object) → names_from nodes object.names ≤ room → (used : Used) → (all_there object.names used ≡ true)
+        ⊎ ((i : ℕ) × (name : Name) × (get_elem? object.names i ≡ some name) × (has used i ≡ false) × (from_of nodes name.value ≤ room))
+    first-one object fits used = go (first_of (is_missing used) 0 object.names) refl
+      where
+        go : (it : Option ℕ) → first_of (is_missing used) 0 object.names ≡ it → (all_there object.names used ≡ true)
+            ⊎ ((i : ℕ) × (name : Name) × (get_elem? object.names i ≡ some name) × (has used i ≡ false) × (from_of nodes name.value ≤ room))
+        go none here = inl (ap (λ it. not (is_some it)) here)
+        go (some i) here =
+            let (name, there, gone) = found (is_missing used) object.names here in
+            let (needed, free) = missing-is used i name gone in
+            inr (i, name, there, free, needs-room object.names i name fits there needed)
+
+    object-ends : (object : Object) → GoodObject nodes (some object) → names_from nodes object.names ≤ room → (K : Lang) → Ends K
+        → Ends (ObjectOf (Value nodes room) object K)
+    object-ends object fine fits K it = elim (first-one object fits unused) [
+      | inl all ↦ let (text, k) = byte-ends 125 K it in (text, gap-in 8 _ text (inl (all, k)))
+      | inr (i, name, there, free, room_too) ↦
+          let (text, (count, k)) = any-more-ends object fine fits K it (with unused i) in
+          let (text, k) = member-ends object fine unused (λ used. Members (Value nodes room) count object used K) i name there free room_too (text, k) in
+          (text, gap-in 8 _ text (inr (count, k)))
+    ]
+
+    -- The same, if the count of names isn't fixed.
+    object-start-ends : (object : Object) → GoodObject nodes (some object) → names_from nodes object.names ≤ room → (K : Lang) → Ends K
+        → Ends (λ text. Members (Value nodes room) zero object unused K text
+          ⊎ Member (Value nodes room) object.names object.others unused (More nodes room object K) text)
+    object-start-ends object fine fits K it = elim (first-one object fits unused) [
+      | inl all ↦ let (text, k) = byte-ends 125 K it in (text, inl (all, k))
+      | inr (i, name, there, free, room_too) ↦
+          let (text, k) = member-ends object fine unused (More nodes room object K) i name there free room_too
+              (any-more-ends object fine fits K it (with unused i)) in
+          (text, inr k)
+    ]
+
+    -- ## Lists
+
+    values-end : (list : Items) → GoodList nodes (some list) → (K : Lang) → Ends K → (left count : ℕ) → list.least ≤ count + left
+        → (list.least ≤ count ⊎ from_of nodes list.items ≤ room) → Ends (MoreValues nodes room list count K)
+    values-end list fine K it left count enough (inl over) = let (text, k) = byte-ends 93 K it in (text, (0, (over, k)))
+    values-end list fine K it zero count enough (inr _) =
+        let (text, k) = byte-ends 93 K it in (text, (0, (omega only enough, k)))
+    values-end list fine K it (suc left) count enough (inr fits) =
+        go (λ more. values-end list fine K it left (suc count) more (inr fits)) (leb list.least count) refl
+      where
+        may : (most : Option ℕ) → AtMost most list.least → count < list.least → below most count ≡ true
+        may none _ _ = refl
+        may (some most) most_is short = let less : count < most = omega only (most_is, short) in grind_qf only less
+
+        go : (list.least ≤ suc count + left → Ends (MoreValues nodes room list (suc count) K)) → (over : Bool) → over ≡ leb list.least count
+            → Ends (MoreValues nodes room list count K)
+        go _ true over = let (text, k) = byte-ends 93 K it in (text, (0, (grind_qf only over, k)))
+        go next false short =
+            let (text, (more, k)) = next (omega only enough) in
+            let L = Values (Value nodes room) more list (suc count) K in
+            let (text, k) = byte-ends 44 (Gap 8 (Value nodes room list.items (Gap 8 L))) (gap-ends (Value nodes room list.items (Gap 8 L))
+                (lives list.items fits (Gap 8 L) (gap-ends L (text, k)))) in
+            (text, (suc more, (may list.most (fine.1) (grind_qf only short), k)))
+
+    may-begin : (most : Option ℕ) (least : ℕ) → AtMost most least → ¬ (least ≤ 0) → below most 0 ≡ true
+    may-begin none _ _ _ = refl
+    may-begin (some most) least most_is some_needed = let less : 0 < most = omega only (most_is, some_needed) in grind_qf only less
+
+    -- After `[`.
+    list-ends : (list : Items) → GoodList nodes (some list) → (list.least ≤ 0 ⊎ from_of nodes list.items ≤ room) → (K : Lang) → Ends K
+        → Ends (ListOf (Value nodes room) list K)
+    list-ends list fine (inl none_needed) K it =
+        let (text, k) = byte-ends 93 K it in (text, gap-in 8 _ text (inl (none_needed, k)))
+    list-ends list fine (inr fits) K it = go (leb list.least 0) refl
+      where
+        go : (none_needed : Bool) → none_needed ≡ leb list.least 0 → Ends (ListOf (Value nodes room) list K)
+        go true none_needed = let (text, k) = byte-ends 93 K it in (text, gap-in 8 _ text (inl (grind_qf only none_needed, k)))
+        go false some_needed =
+            let (text, (count, k)) = values-end list fine K it list.least 1 omega (inr fits) in
+            let L = Values (Value nodes room) count list 1 K in
+            let (text, k) = lives list.items fits (Gap 8 L) (gap-ends L (text, k)) in
+            (text, gap-in 8 _ text (inr (count, may-begin list.most list.least (fine.1) (grind_qf only some_needed), k)))
+
+    list-start-ends : (list : Items) → GoodList nodes (some list) → (list.least ≤ 0 ⊎ from_of nodes list.items ≤ room) → (K : Lang) → Ends K
+        → Ends (λ text. Values (Value nodes room) zero list 0 K text
+          ⊎ ((below list.most 0 ≡ true) × Value nodes room list.items (Gap 8 (MoreValues nodes room list 1 K)) text))
+    list-start-ends list fine (inl none_needed) K it = let (text, k) = byte-ends 93 K it in (text, inl (none_needed, k))
+    list-start-ends list fine (inr fits) K it = go (leb list.least 0) refl
+      where
+        go : (none_needed : Bool) → none_needed ≡ leb list.least 0
+            → Ends (λ text. Values (Value nodes room) zero list 0 K text
+              ⊎ ((below list.most 0 ≡ true) × Value nodes room list.items (Gap 8 (MoreValues nodes room list 1 K)) text))
+        go true none_needed = let (text, k) = byte-ends 93 K it in (text, inl (grind_qf only none_needed, k))
+        go false some_needed =
+            let L = MoreValues nodes room list 1 K in
+            let (text, k) = lives list.items fits (Gap 8 L) (gap-ends L (values-end list fine K it list.least 1 omega (inr fits))) in
+            (text, inr (may-begin list.most list.least (fine.1) (grind_qf only some_needed), k))
+
+  -- ## Any value
+
+  pub value-ends : (room : ℕ) → room ≤ 12 → Lives room
+  value-ends zero _ which fits K it = plain-ends which K (go (is_plain (look nodes which)) refl) it
+    where
+      go : (plain : Bool) → plain ≡ is_plain (look nodes which) → is_plain (look nodes which) ≡ true
+      go true plain = sym plain
+      go false other = absurd (parts (look nodes which).object ((good which).3) refl (look nodes which).list ((good which).4) refl)
+        where
+          parts : (object : Option Object) → GoodObject nodes object → (look nodes which).object ≡ object
+              → (list : Option Items) → GoodList nodes list → (look nodes which).list ≡ list → ⊥
+          parts none _ no_object none _ no_list = grind_qf only (other, no_object, no_list, (good which).0, fits)
+          parts (some object) fine object_is none _ no_list =
+              grind_qf only (other, object_is, no_list, (good which).0, fits, fine.0)
+          parts none _ no_object (some list) fine list_is =
+              grind_qf only (other, no_object, list_is, (good which).0, fits, fine.0)
+          parts (some object) fine object_is (some list) list_fine list_is =
+              grind_qf only (other, object_is, list_is, (good which).0, fits, fine.0, list_fine.0)
+  value-ends (suc room) small which fits K it = go (value-ends room (omega only small)) (is_plain (look nodes which)) refl
+    where
+      node : Node
+      node = look nodes which
+
+      go : Lives room → (plain : Bool) → plain ≡ is_plain node → Ends (Value nodes (suc room) which K)
+      go _ true plain = let (text, k) = plain-ends which K (sym plain) it in (text, inl k)
+      go lives false other = part node.object refl ((good which).3) node.list refl ((good which).4) (leb (object_from node.object) (suc room)) refl
+        where
+          an-object : (object : Object) → node.object ≡ some object → GoodObject nodes (some object) → object.from ≤ suc room
+              → Ends (Value nodes (suc room) which K)
+          an-object object is fine small_enough =
+              let (text, k) = byte-ends 123 (ObjectOf (Value nodes room) object K)
+                  (object-ends room lives object fine (omega only (small_enough, fine.0)) K it) in
+              (text, inr (inl (subst (λ found. Byte 123 (InObject found λ object. ObjectOf (Value nodes room) object K) text) (sym is) k)))
+
+          a-list : (list : Items) → node.list ≡ some list → GoodList nodes (some list) → list.from ≤ suc room
+              → Ends (Value nodes (suc room) which K)
+          a-list list is fine small_enough =
+              let (text, k) = byte-ends 91 (ListOf (Value nodes room) list K)
+                  (list-ends room lives list fine (enough (eqb list.least 0) refl) K it) in
+              (text, inr (inr (subst (λ found. Byte 91 (InList found λ list. ListOf (Value nodes room) list K) text) (sym is) k)))
+            where
+              enough : (none_needed : Bool) → none_needed ≡ eqb list.least 0 → list.least ≤ 0 ⊎ from_of nodes list.items ≤ room
+              enough true none_needed = inl (grind_qf only none_needed)
+              enough false some_needed = inr (grind_qf only (some_needed, small_enough, fine.0))
+
+          part : (object : Option Object) → node.object ≡ object → GoodObject nodes object → (list : Option Items) → node.list ≡ list
+              → GoodList nodes list → (near : Bool) → near ≡ leb (object_from node.object) (suc room) → Ends (Value nodes (suc room) which K)
+          part (some object) is fine _ _ _ true near = an-object object is fine (grind_qf only (near, is))
+          part none is _ _ _ _ true near = absurd (grind_qf only (near, is, small))
+          part _ _ _ (some list) is fine false far = a-list list is fine (grind_qf only (far, is, other, (good which).0, fits))
+          part _ _ _ none is _ false far = absurd (grind_qf only (far, is, other, (good which).0, fits, small))
+
+  -- ## States
+
+  rest-ends : (it : Open) (outer : List Open) → FineOuter nodes (it ∷ outer) → Ends (Held nodes outer)
+      → Ends (Rest nodes (11 - length outer) it (Held nodes outer))
+  rest-ends (Open.Object which used) outer (small, (object, is, fits, _), _) it =
+      rw (is) (any-more-ends (11 - length outer) (value-ends (11 - length outer) omega) object
+        (subst (GoodObject nodes) is ((good which).3)) fits (Held nodes outer) it used)
+  rest-ends (Open.List which count) outer (small, (list, is, fits, _), _) it =
+      rw (is) (values-end (11 - length outer) (value-ends (11 - length outer) omega) list
+        (subst (GoodList nodes) is ((good which).4)) (Held nodes outer) it list.least count omega (inr fits))
+
+  tail : (it : Open) (outer : List Open) → FineOuter nodes (it ∷ outer) → FineOuter nodes outer
+  tail (Open.Object _ _) outer fine = fine.2
+  tail (Open.List _ _) outer fine = fine.2
+
+  held-ends : (outer : List Open) → FineOuter nodes outer → Ends (Held nodes outer)
+  held-ends [] _ = ([], tt)
+  held-ends (it ∷ outer) fine =
+      gap-ends (Rest nodes (11 - length outer) it (Held nodes outer)) (rest-ends it outer fine (held-ends outer (tail it outer fine)))
+
+  after-ends : (outer : List Open) → FineOuter nodes outer → Ends (After nodes outer)
+  after-ends [] _ = ([], tt)
+  after-ends (it ∷ outer) fine = rest-ends it outer fine (held-ends outer (tail it outer fine))
+
+  -- What is left of a word.
+  word-left : (words : List (List ℕ)) (like i : ℕ) (word : List ℕ) (K : Lang) → get_elem? words like ≡ some word → Ends K
+      → Ends (Rests words (take i word) K)
+  word-left words like i word K there it =
+      let (more, same) = split i word in
+      let (text, k) = begins-ends more K it in (text, (like, word, more, there, same, k))
+    where
+      split : (at : ℕ) (word : List ℕ) → (more : List ℕ) × (word ≡ take at word ++ more)
+      split zero word = (word, refl)
+      split (suc at) [] = ([], refl)
+      split (suc at) (a ∷ word) = let (more, same) = split at word in (more, ap (λ rest. a ∷ rest) same)
+
+  -- A name that is longer than all of the list isn't in it.
+  abbrev pub total : List Name → ℕ
+  total [] = 0
+  total (name ∷ names) = length name.name + total names
+
+  not-longer : (names : List Name) (i : ℕ) (name : Name) → get_elem? names i ≡ some name → length name.name ≤ total names
+  not-longer [] i name never = absurd (grind only never)
+  not-longer (first ∷ names) zero name there =
+      let same : first ≡ name = grind_qf only there in omega only (ap (λ it. length it.name) same)
+  not-longer (first ∷ names) (suc i) name there = omega only (not-longer names i name there)
+
+  added : (count : ℕ) (typed : List ℕ) → length (add_as (λ typed c. typed ++ [ c ]) count typed) ≡ length typed + count
+  added zero typed = omega
+  added (suc count) typed = omega only (added count (typed ++ [ 97 ]), length-append typed [ 97 ])
+
+  mod _ (room : ℕ) (small : room ≤ 12) (object : Object) (fine : GoodObject nodes (some object)) (fits : names_from nodes object.names ≤ room)
+      (used : Used) (K : Lang) (it : Ends K) where
+    M : Used → Lang
+    M = More nodes room object K
+
+    other-ends : (other : ℕ) → object.others ≡ some other → Ends (Pair (Value nodes room) other (More nodes room object K used))
+    other-ends other others =
+        let plain : from_of nodes other ≡ 0 = subst (GoodOthers nodes) others (fine.2) in
+        pair-ends room (value-ends room small) other (More nodes room object K used) (omega only plain)
+          (any-more-ends room (value-ends room small) object fine fits K it used)
+
+    any-letters : (other : ℕ) → object.others ≡ some other → (typed : List ℕ)
+        → Ends (AnyLetters (λ typed c. typed ++ [ c ]) typed (Named (Value nodes room) object.names other used (More nodes room object K)))
+    any-letters other others typed =
+        let count = suc (total object.names) in
+        let long = added count typed in
+        let (text, k) = other-ends other others in
+        any-letters-ends (λ typed c. typed ++ [ c ]) count typed (Named (Value nodes room) object.names other used (More nodes room object K))
+          (text, inr (λ i name there same. omega only (not-longer object.names i name there, ap length same, long), k))
+
+    next-ends : NameLeft nodes object.others object.names used room
+        → Ends (Member (Value nodes room) object.names object.others used (More nodes room object K))
+    next-ends = go object.others refl
+      where
+        go : (others : Option ℕ) → object.others ≡ others → NameLeft nodes others object.names used room
+            → Ends (Member (Value nodes room) object.names others used (More nodes room object K))
+        go none others left =
+            let (i, here) = is-some (first_of (is_left nodes used room) 0 object.names) left in
+            let (name, there, good_one) = found (is_left nodes used room) object.names here in
+            subst (λ others. Ends (Member (Value nodes room) object.names others used (More nodes room object K))) others
+              (member-ends room (value-ends room small) object fine used (More nodes room object K) i name there (grind_qf only good_one)
+                (grind_qf only good_one) (any-more-ends room (value-ends room small) object fine fits K it (with used i)))
+        go (some other) others _ =
+            let (text, k) = any-letters other others [] in (34 ∷ text, (refl, k))
+
+    name-ends : (typed : List ℕ) → OneLeft nodes object.names used typed room
+        → Ends (NameRests nodes room object.names used typed (More nodes room object K))
+    name-ends typed (i, name, more, there, written, free, near) =
+        let (text, k) = begins-ends more (Pair (Value nodes room) name.value (More nodes room object K (with used i)))
+            (pair-ends room (value-ends room small) name.value (More nodes room object K (with used i)) near
+              (any-more-ends room (value-ends room small) object fine fits K it (with used i))) in
+        (text, (i, name, more, there, written, free, k))
+
+    any-name-ends : (other : ℕ) → object.others ≡ some other → (char : Char) → FineChar char → (like : Option Like)
+        → Ends (AnyNameRests nodes room object.names other used char like (More nodes room object K))
+    any-name-ends other others char fine_char none =
+        ends skip char tt (λ so_far. AnyLetters skip so_far λ _. Pair (Value nodes room) other (More nodes room object K used)) fine_char λ so_far.
+          any-letters-ends skip 0 so_far (λ _. Pair (Value nodes room) other (More nodes room object K used)) (other-ends other others)
+    any-name-ends other others char fine_char (some like) =
+        ends (λ typed c. typed ++ [ c ]) char (typed_like object.names like)
+          (λ typed. AnyLetters (λ typed c. typed ++ [ c ]) typed (Named (Value nodes room) object.names other used (More nodes room object K)))
+          fine_char (any-letters other others)
+
+  pub place-ends : (outer : List Open) (place : Place) (most : ℕ) → FineOuter nodes outer → FinePlace nodes (length outer) place
+      → Ends (Means nodes outer place most)
+  place-ends outer place most fine_outer fine = go place fine
+    where
+      K : Lang
+      K = Held nodes outer
+
+      it : Ends K
+      it = held-ends outer fine_outer
+
+      object-good : (which : ℕ) (object : Object) → (look nodes which).object ≡ some object → GoodObject nodes (some object)
+      object-good which object is = subst (GoodObject nodes) is ((good which).3)
+
+      after-gap : (L : Lang) → Ends L → Ends (Gap most L)
+      after-gap L (text, k) = (text, gap-in most L text k)
+
+      go : (place : Place) → FinePlace nodes (length outer) place → Ends (Means nodes outer place most)
+      go (Place.Value which) (deep, fits) = after-gap _ (value-ends (12 - length outer) omega which fits K it)
+      go Place.After _ = after-gap _ (after-ends outer fine_outer)
+      go (Place.Word word i) _ = begins-ends (drop i (letters_of word)) K it
+      go (Place.Text least most count char) ((fine_char, few), enough) =
+          ends skip char tt (λ _. AfterLetters least most count K) fine_char (λ _. after-letters-ends least most count K few enough it)
+      go (Place.TextOf which like i) (words, word, is, there, _) = rw (is, there) (word-left words like i word K there it)
+      go (Place.Number fractions stage) _ = stage-ends fractions stage (AfterNumber K) (number-ends K it)
+      go (Place.NumberOf which like i) (words, word, is, there, _) =
+          rw (is, there) (word-left words like i word (AfterNumber K) there (number-ends K it))
+      go (Place.NumberIn which so_far) (fractions, range, is, fine, near) =
+          let (below, above, _) = subst GoodNumbers is ((good which).2) in
+          rw (is) (in-range-ends fractions range so_far (AfterNumber K) (below, above) fine near (number-ends K it))
+      go (Place.Object which) (small, (object, is, fits, _)) =
+          rw (is) (after-gap _ (object-start-ends (11 - length outer) (value-ends (11 - length outer) omega) object
+            (object-good which object is) fits K it))
+      go (Place.Next which used) (small, (object, is, fits, left)) =
+          rw (is) (after-gap _ (next-ends (11 - length outer) omega object (object-good which object is) fits used K it left))
+      go (Place.Name which used like i) (small, (object, is, fits, (name, _, there, _, left))) =
+          rw (is, there) (name-ends (11 - length outer) omega object (object-good which object is) fits used K it (take i name.written) left)
+      go (Place.AnyName which used char like) (small, (object, is, fits, (other, _, others, fine_char, _))) =
+          rw (is) (subst (λ it. Ends (WithOthers it (λ other.
+              AnyNameRests nodes (11 - length outer) object.names other used char like (More nodes (11 - length outer) object K)))) (sym others)
+            (any-name-ends (11 - length outer) omega object (object-good which object is) fits used K it other others char fine_char like))
+      go (Place.Colon which used value) (small, (object, is, fits, near)) =
+          let room = 11 - length outer in
+          let lives = value-ends room omega in
+          let M = More nodes room object K used in
+          rw (is) (after-gap _ (byte-ends 58 (Gap 8 (Value nodes room value (Gap 8 M))) (gap-ends (Value nodes room value (Gap 8 M))
+            (lives value near (Gap 8 M) (gap-ends M (any-more-ends room lives object (object-good which object is) fits K it used))))))
+      go (Place.List which) (small, (list, is, fits, _)) =
+          rw (is) (after-gap _ (list-start-ends (11 - length outer) (value-ends (11 - length outer) omega) list
+            (subst (GoodList nodes) is ((good which).4)) fits K it))
+
+  pub state-ends : (state : State) → Fine nodes state → Ends (MeansOf nodes state)
+  state-ends state (outer, fine) =
+      place-ends (reverse state.stack) state.place state.gap outer
+        (subst (λ deep. FinePlace nodes deep state.place) (sym (length-reverse state.stack)) fine)

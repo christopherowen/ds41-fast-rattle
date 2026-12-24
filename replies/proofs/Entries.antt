@@ -1,0 +1,200 @@
+-- The stored responses: which there are, and that their counts and bytes stay right.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.replies.crate.proofs.Turns use
+    bare-free, chain-none, free-counted, free-size, reached-one, same-count, same-reached, stored-is
+from Rattle.replies.specs use
+    are_distinct, bare, bodies, bytes_of, chain_size, count, end_below, end_of, ends, ends_below, evicted, find, free,
+    fresh, has, is_counted, is_end, is_fresh, is_one_of, is_same, is_some, reached, Right, sizes, stored_size, touched,
+    used_at, without, without_one
+from Rattle.replies.types use shelf-Entry as Entry, turns-Turn as Turn
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Names
+
+pub same-self : (text : List ℕ) → is_same text text ≡ true
+same-self [] = refl
+same-self (_ ∷ rest) = grind (same-self rest)
+
+pub same-is : (one other : List ℕ) → is_same one other ≡ true → one ≡ other
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) never = absurd (grind only never)
+same-is (_ ∷ _) [] never = absurd (grind only never)
+same-is (a ∷ one) (b ∷ other) is = grind (is, same-is one other)
+
+has-same : (one other : List ℕ) (all : List Entry) → is_same one other ≡ true → has one all ≡ has other all
+has-same one other all is = ap (λ it. has it all) (same-is one other is)
+
+pub has-append : (id : List ℕ) (one other : List Entry) → has id (one ++ other) ≡ (has id one || has id other)
+has-append _ [] _ = refl
+has-append id (_ ∷ rest) other = grind (has-append id rest other)
+
+pub find-has : (id : List ℕ) (all : List Entry) → is_some (find id all) ≡ has id all
+find-has _ [] = refl
+find-has id (_ ∷ rest) = grind (find-has id rest)
+
+has-without : (id one : List ℕ) (all : List Entry) → has one (without id all) ≡ true → has one all ≡ true
+has-without _ _ [] is = is
+has-without id one (_ ∷ rest) is = grind (is, has-without id one rest)
+
+pub gone : (id : List ℕ) (all : List Entry) → are_distinct all ≡ true → has id (without id all) ≡ false
+gone _ [] _ = refl
+gone id (entry ∷ rest) apart = grind (apart, gone id rest, has-same entry.id id rest)
+
+not-true : (is : Bool) → (is ≡ true → ⊥) → is ≡ false
+not-true false _ = refl
+not-true true never = absurd (never refl)
+
+keeps-absent : (one : List ℕ) (few all : List Entry) → (has one few ≡ true → has one all ≡ true) → has one all ≡ false
+    → has one few ≡ false
+keeps-absent one few all more absent = not-true (has one few) (λ is. grind only (more is, absent))
+
+pub without-distinct : (id : List ℕ) (all : List Entry) → are_distinct all ≡ true → are_distinct (without id all) ≡ true
+without-distinct _ [] _ = refl
+without-distinct id (entry ∷ rest) apart =
+    grind (apart, without-distinct id rest,
+        keeps-absent entry.id (without id rest) rest (has-without id entry.id rest))
+
+has-fresh : (idle : Option ℕ) (now : ℕ) (one : List ℕ) (all : List Entry) → has one (fresh idle now all) ≡ true
+    → has one all ≡ true
+has-fresh _ _ _ [] is = is
+has-fresh idle now one (_ ∷ rest) is = grind (is, has-fresh idle now one rest)
+
+pub fresh-distinct : (idle : Option ℕ) (now : ℕ) (all : List Entry) → are_distinct all ≡ true
+    → are_distinct (fresh idle now all) ≡ true
+fresh-distinct _ _ [] _ = refl
+fresh-distinct idle now (entry ∷ rest) apart =
+    grind (apart, fresh-distinct idle now rest,
+        keeps-absent entry.id (fresh idle now rest) rest (has-fresh idle now entry.id rest))
+
+pub add-distinct : (all : List Entry) (entry : Entry) → are_distinct all ≡ true → has entry.id all ≡ false
+    → are_distinct (all ++ [ entry ]) ≡ true
+add-distinct [] _ _ _ = refl
+add-distinct (one ∷ all) entry apart new =
+    grind (apart, new, add-distinct all entry, has-append one.id all [ entry ], turned one.id entry.id)
+  where
+    turned : (a b : List ℕ) → is_same b a ≡ true → is_same a b ≡ true
+    turned a b is = subst (λ it. is_same it b ≡ true) (same-is b a is) (same-self b)
+
+pub evicted-distinct : (most room : ℕ) (turns : List Turn) (all : List Entry) → are_distinct all ≡ true
+    → are_distinct (evicted most room turns all) ≡ true
+evicted-distinct _ _ _ [] _ = refl
+evicted-distinct most room turns (_ ∷ rest) apart = grind (apart, evicted-distinct most room turns rest)
+
+find-id : (id : List ℕ) (all : List Entry) (entry : Entry) → find id all ≡ Some entry → is_same entry.id id ≡ true
+find-id _ [] _ never = absurd (grind only never)
+find-id id (one ∷ rest) entry is = by (is_same one.id id) refl (find-id id rest entry)
+  where
+    by : (same : Bool) → is_same one.id id ≡ same → (find id rest ≡ Some entry → is_same entry.id id ≡ true)
+        → is_same entry.id id ≡ true
+    by true same _ = grind (is, same)
+    by false other found = found (grind (is, other))
+
+pub touched-distinct : (id : List ℕ) (now : ℕ) (all : List Entry) → are_distinct all ≡ true
+    → are_distinct (touched id now all) ≡ true
+touched-distinct id now all apart = by (find id all) refl
+  where
+    by : (found : Option Entry) → find id all ≡ found → are_distinct (touched id now all) ≡ true
+    by None none = grind (none, without-distinct id all apart, append-nil (without id all))
+    by (Some entry) some =
+        let same : entry.id ≡ id = same-is entry.id id (find-id id all entry some) in
+        let absent : has entry.id (without id all) ≡ false =
+              ap (λ it. has it (without id all)) same ∙ gone id all apart in
+        grind (some, add-distinct (without id all) (record entry { used = now }) (without-distinct id all apart) absent)
+
+-- ## Ends
+
+pub ends-append : (one other : List Entry) → ends (one ++ other) ≡ ends one ++ ends other
+ends-append [] _ = refl
+ends-append (_ ∷ rest) other = grind (ends-append rest other)
+
+pub bodies-append : (one other : List Entry) → bodies (one ++ other) ≡ bodies one + bodies other
+bodies-append [] _ = omega only
+bodies-append (_ ∷ rest) other = grind (bodies-append rest other)
+
+pub count-append : (key : ℕ) (one other : List (Option ℕ)) → count key (one ++ other) ≡ count key one + count key other
+count-append _ [] _ = omega only
+count-append key (_ ∷ rest) other = grind (count-append key rest other)
+
+ends-length : (all : List Entry) → length (ends all) ≡ length all
+ends-length [] = refl
+ends-length (_ ∷ rest) = grind (ends-length rest)
+
+pub length-more : {A : Type 0} (one other : List A) → length (one ++ other) ≡ length one + length other
+length-more [] _ = omega only
+length-more (_ ∷ rest) other = grind only (length-more rest other)
+
+-- An entry in the middle counts as one in front.
+pub count-middle : (one : List Entry) (entry : Entry) (other : List Entry) (key : ℕ)
+    → count key (ends (one ++ (entry ∷ other))) ≡ count key (entry.end ∷ ends (one ++ other))
+count-middle [] _ _ _ = refl
+count-middle (_ ∷ rest) entry other key = grind (count-middle rest entry other key)
+
+-- ## One response less
+
+pub one-less : (before turns : List Turn) (left : List Entry) (entry : Entry) (rest : List Entry) (bytes : ℕ)
+    → Right before turns (left ++ (entry ∷ rest)) bytes
+    → let (after, freed) = free entry.end turns in
+      ((freed + length entry.body) ≤ bytes)
+        × Right before after (left ++ rest) (bytes - (freed + length entry.body))
+one-less before turns left entry rest bytes (same, counted, right, small, few) =
+    let front : is_counted (entry.end ∷ ends (left ++ rest)) turns ≡ true =
+          sym (same-count turns (ends (left ++ (entry ∷ rest))) (entry.end ∷ ends (left ++ rest))
+            (count-middle left entry rest)) ∙ counted in
+    let sum = free-size turns entry.end in
+    let texts : bodies (left ++ (entry ∷ rest)) ≡ length entry.body + bodies (left ++ rest) =
+          grind (bodies-append left (entry ∷ rest), bodies-append left rest) in
+    let many : length (left ++ (entry ∷ rest)) ≡ suc (length (left ++ rest)) =
+          grind (length-more left (entry ∷ rest), length-more left rest) in
+    (omega only (right, sum, texts),
+      (bare-free turns entry.end ∙ same,
+        free-counted turns entry.end (ends (left ++ rest)) front,
+        omega only (right, sum, texts),
+        omega only small,
+        omega only (few, many)))
+
+pub bytes-are : (before turns : List Turn) (entries : List Entry) (bytes : ℕ) → Right before turns entries bytes
+    → bytes ≡ bytes_of before entries
+bytes-are before turns entries bytes (same, counted, right, _, _) =
+    right ∙ ap (◌+ bodies entries)
+      (stored-is turns (ends entries) counted ∙ same-reached turns before (ends entries) same)
+
+-- ## Going behind all others
+
+pub touched-count : (id : List ℕ) (now : ℕ) (all : List Entry) (key : ℕ)
+    → count key (ends (touched id now all)) ≡ count key (ends all)
+touched-count _ _ [] _ = refl
+touched-count id now (entry ∷ rest) key =
+    by (is_same entry.id id) refl (touched-count id now rest key)
+  where
+    by : (same : Bool) → is_same entry.id id ≡ same → count key (ends (touched id now rest)) ≡ count key (ends rest)
+        → count key (ends (touched id now (entry ∷ rest))) ≡ count key (ends (entry ∷ rest))
+    by true same _ =
+        grind (same, ends-append rest [ record entry { used = now } ],
+            count-append key (ends rest) [ entry.end ])
+    by false other others = grind (other, others)
+
+pub touched-bodies : (id : List ℕ) (now : ℕ) (all : List Entry) → bodies (touched id now all) ≡ bodies all
+touched-bodies _ _ [] = refl
+touched-bodies id now (entry ∷ rest) =
+    by (is_same entry.id id) refl (touched-bodies id now rest)
+  where
+    by : (same : Bool) → is_same entry.id id ≡ same → bodies (touched id now rest) ≡ bodies rest
+        → bodies (touched id now (entry ∷ rest)) ≡ bodies (entry ∷ rest)
+    by true same _ = grind (same, bodies-append rest [ record entry { used = now } ])
+    by false other others = grind (other, others)
+
+pub touched-length : (id : List ℕ) (now : ℕ) (all : List Entry) → length (touched id now all) ≡ length all
+touched-length _ _ [] = refl
+touched-length id now (entry ∷ rest) =
+    by (is_same entry.id id) refl (touched-length id now rest)
+  where
+    by : (same : Bool) → is_same entry.id id ≡ same → length (touched id now rest) ≡ length rest
+        → length (touched id now (entry ∷ rest)) ≡ length (entry ∷ rest)
+    by true same _ = grind (same, length-more rest [ record entry { used = now } ])
+    by false other others = grind (other, others)

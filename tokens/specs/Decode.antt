@@ -1,11 +1,12 @@
 -- The text of tokens. Each character says if it is from a control token.
 
 from Prim.Native.Nat use ℕ
+from Rattle.calls.types use Letter
 from Rattle.tokens.specs.Utf8 use ended, nothing, read_from
 from Rattle.tokens.specs.Vocabulary use known, same
 from Rattle.tokens.specs.Words use Vocabulary
 from Rattle.tokens.types use
-    Free, Special, Text, decode-Letter as Letter, utf8-Started as Started, vocabulary-Name as Name
+    Free, Special, Text, utf8-Started as Started, vocabulary-Name as Name
 from std.Bool use Bool, false, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 

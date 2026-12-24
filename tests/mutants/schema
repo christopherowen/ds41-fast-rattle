@@ -1,0 +1,186 @@
+    if front.is_empty() || (front[0] == b'0' && front.len() > 1) {
+=>
+    if front.is_empty() {
+----
+    if digits.is_empty() || !rest.is_empty() { None } else { Some((is_negative, digits)) }
+=>
+    if digits.is_empty() { None } else { Some((is_negative, digits)) }
+----
+        if power > MOST_POWER {
+=>
+        if power >= MOST_POWER {
+----
+    let power = if all_zero(digits.as_slice()) { 0 } else { power_of(power)? };
+=>
+    let power = power_of(power)?;
+----
+        count = if digits[at] == b'0' { count + 1 } else { 0 };
+=>
+        count = if digits[at] == b'0' { count + 1 } else { count };
+----
+        if self.negative || !self.is_whole() {
+=>
+        if !self.is_whole() {
+----
+        let zeros = if above > over { (above - over) as usize } else { 0 };
+=>
+        let zeros = 0;
+----
+        if text[at] < 128 || 192 <= text[at] {
+=>
+        if text[at] < 128 {
+----
+    if c == b'"' || c == b'\\' {
+=>
+    if c == b'"' {
+----
+    if is(name, b"integer") {
+        return if types.whole { None } else
+=>
+    if is(name, b"integer") {
+        return if types.number { None } else
+----
+        Some(types) => room != 1 || types.text
+=>
+        Some(types) => room > 2 || types.text
+----
+    name.len() <= LONGEST_NAME && is_text(name)
+=>
+    name.len() < LONGEST_NAME && is_text(name)
+----
+    if !more {
+        return Some(Kept { names, missing: true });
+    }
+
+=>
+
+----
+    if names.len() >= MOST_NAMES {
+        return None;
+    }
+
+=>
+
+----
+            if types.text && fits_length(least, most, text) {
+=>
+            if types.text {
+----
+                if (types.number || number.is_whole()) && limits.within(&number) {
+=>
+                if (types.number || types.whole) && limits.within(&number) {
+----
+    if items.is_empty() || items.len() > MOST_WORDS {
+=>
+    if items.len() > MOST_WORDS {
+----
+        object: may_nest && types.object && !kept.missing,
+=>
+        object: may_nest && types.object,
+----
+        list: may_nest && types.list && at_most(least, most),
+=>
+        list: may_nest && types.list,
+----
+            let text = if texts.is_empty() { Texts::Never } else { Texts::These(texts) };
+=>
+            let text = Texts::These(texts);
+----
+others: if more { Some(0) } else { None }
+=>
+others: None
+----
+    let from = if least == 0 { 1 } else { 1 + from_of(nodes.as_slice(), items) };
+=>
+    let from = 1 + from_of(nodes.as_slice(), items);
+----
+    if which >= MOST_NODES {
+=>
+    if which > MOST_NODES {
+----
+let from = if name.required { from_of(nodes, name.value) } else { 0 };
+=>
+let from = from_of(nodes, name.value);
+----
+    if from_of(nodes.as_slice(), root) > DEEPEST {
+        return None;
+    }
+
+=>
+
+----
+    let tree = read(schema, DEEPEST + 1)?;
+=>
+    let tree = read(schema, DEEPEST)?;
+----
+    at < other.len() && !all_zero(other.split_at(at).1)
+=>
+    at < other.len()
+----
+    if first.is_empty() || second.is_empty() {
+        return !second.is_empty();
+=>
+    if first.is_empty() || second.is_empty() {
+        return first.is_empty();
+----
+one.above as u128 + other.part as u128 + other.below as u128;
+=>
+one.above as u128 + other.part as u128;
+----
+            (true, true) => is_smaller(other, self),
+=>
+            (true, true) => is_smaller(self, other),
+----
+            (true, false) => !self.is_zero() || !other.is_zero(),
+=>
+            (true, false) => true,
+----
+    let is_exact = all_zero(rest);
+=>
+    let is_exact = rest.is_empty();
+----
+    let up = limit.above as u128 + 46;
+=>
+    let up = limit.above as u128 + 47;
+----
+    if front.len() as u128 + zeros > PLACES as u128 {
+=>
+    if front.len() as u128 + zeros >= PLACES as u128 {
+----
+    if limit.negative != turned && !limit.is_zero() {
+=>
+    if limit.negative != turned {
+----
+is_exact && !past { b'0' }
+=>
+!past { b'0' }
+----
+            if less_digits(edge.as_slice(), other.as_slice()) { other } else { edge }
+=>
+            if less_digits(edge.as_slice(), other.as_slice()) { edge } else { other }
+----
+        let to = lower(to, &self.under, false, false);
+=>
+        let to = lower(to, &self.under, false, true);
+----
+        let from = higher(from, &self.under, true, true);
+=>
+        let from = higher(from, &self.under, true, false);
+----
+            Some(limit) => limit.is_less(number),
+        } || match
+=>
+            Some(limit) => !number.is_less(limit),
+        } || match
+----
+    let over = limit_in(find(entries, b"exclusiveMinimum"))?;
+=>
+    let over = limit_in(find(entries, b"minimum"))?;
+----
+    if range.some_number(fractions) { Numbers::Within { fractions, range } } else { Numbers::Never }
+=>
+    Numbers::Within { fractions, range }
+----
+(types.number || number.is_whole()) && limits.within(&number)
+=>
+types.number || number.is_whole()

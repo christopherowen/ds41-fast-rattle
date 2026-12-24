@@ -1,0 +1,100 @@
+//! Slabs of pages that get memory, or lose it, between two passes, or between two pieces of a chunk.
+
+ghost { from Rattle.step.specs use Rest };
+ghost { from Rattle.weave.specs use begun_part };
+ghost { from Rattle.serve.specs use job_of };
+ghost { from Rattle.serve.specs.Right use Right };
+ghost { from Rattle.accept.specs use Model };
+ghost { from Rattle.admit.specs.Memory use MustStay, Unmoved };
+ghost { from Rattle.cut.specs use at_first };
+ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
+ghost { from Rattle.pool.specs.Cells use Cells, Rows };
+ghost { from Rattle.pool.specs.Slots use pages };
+
+use crate::Stepper;
+use cut::{Config, Pacer};
+use turn::Waits;
+use weave::Loop;
+
+impl Stepper {
+    /// As `new`, but the pages are in slabs of `slab`, and none has memory yet.
+    #[total]
+    pub fn bare(count: u32, capacity: u32, slab: u32, config: Config) -> Stepper
+        requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
+        requires some { 0 < slab }
+        ensures nobody { (slot : _) → job_of slot result.inner.engine ≡ None }
+        ensures size { result.inner.engine.memory.count ≡ count }
+        ensures start {
+            (result.inner.begun ≡ None) × (result.owed ≡ false) × (result.started ≡ None)
+                × (result.waits ≡ record { holds = []; turns = []; short_turns = 0 })
+                × (result.pacer ≡ record { config = config; costs = at_first; held = 0 })
+        }
+        ensures none_mapped {
+            (result.inner.engine.memory.slots.pool.backing.slab ≡ slab)
+            × (result.inner.engine.memory.slots.pool.backing.mapped
+                ≡ all_away (slabs_of (pages ((5 * capacity + 1) / 2) + 4 * count) slab))
+        }
+    {
+        Stepper {
+            inner: Loop::bare(count, capacity, slab),
+            waits: Waits::new(),
+            pacer: Pacer::new(config),
+            layer: 0,
+            owed: false,
+            started: None,
+        }
+    }
+
+    /// As `Loop::add_slab`.
+    #[total]
+    pub fn add_slab(&mut self, slab: u32) -> bool
+        ensures refused {
+            result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.inner.engine.memory.slots.pool
+        }
+        ensures added {
+            result ≡ true
+            → AddsSlab slab self.old.inner.engine.memory.slots.pool self.new.inner.engine.memory.slots.pool
+        }
+        ensures same { Unmoved self.old.inner.engine.memory self.new.inner.engine.memory }
+        ensures same_texts {
+            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts)
+            × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
+            → Right model rows cells self.new.inner.engine
+        }
+        ensures begun {
+            (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner)
+        }
+        ensures rest { (self.new.waits ≡ self.old.waits) × Rest self.old self.new }
+    {
+        self.inner.add_slab(slab)
+    }
+
+    /// As `Loop::take_slab`.
+    #[total]
+    pub fn take_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old.inner.engine.memory }
+        ensures taken {
+            result ≡ true
+            → TakesSlab slab self.old.inner.engine.memory.slots.pool self.new.inner.engine.memory.slots.pool
+        }
+        ensures same { Unmoved self.old.inner.engine.memory self.new.inner.engine.memory }
+        ensures same_texts {
+            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts)
+            × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
+            → Right model rows cells self.new.inner.engine
+        }
+        ensures begun {
+            (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner)
+        }
+        ensures rest { (self.new.waits ≡ self.old.waits) × Rest self.old self.new }
+    {
+        self.inner.take_slab(slab)
+    }
+}

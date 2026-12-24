@@ -1,0 +1,97 @@
+-- What waits for the next message, and what the workers do when it comes with that.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.wire.specs use has
+from Rattle.wire.specs.Command use command_fits
+from Rattle.wire.specs.Trailer use trailer_fits
+from Rattle.wire.types use
+    command-Command as Command, defer-Sending as Sending, defer-StepEnd as StepEnd, draft-Draft as Draft,
+    forward-Forward as Forward, trailer-Trailer as Trailer
+from RattleGenerated.Prelude use cond
+from native.Bool use ltb
+from std.Bool use Bool, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+
+abbrev pub may_wait : StepEnd → Bool
+may_wait end =
+    end.is_on && ltb 0 end.requests
+      && (not end.has_finished && not end.has_finishing && not end.has_cancelled && not end.has_prompt
+        && not end.has_hit)
+
+abbrev pub waits_well : Option Trailer → Bool
+waits_well none = true
+waits_well (some trailer) = trailer_fits trailer
+
+-- ## What a worker does
+
+-- What comes alone.
+abbrev pub alone : Option Trailer → List Command
+alone none = []
+alone (some trailer) = [ Command.Truncate trailer ]
+
+abbrev pub bare : (unit flags : ℕ) → ℕ
+bare unit flags = cond (has unit flags) (flags - unit) flags
+
+abbrev pub bare_draft : Draft → Draft
+bare_draft draft = record draft { flags = bare 536870912 draft.flags; trailer = none }
+
+abbrev pub bare_forward : Forward → Forward
+bare_forward forward = record forward { flags = bare 2048 forward.flags; trailer = none }
+
+-- The trailer of a draft or a forward pass is done before it, as if it had come alone.
+abbrev pub done : Command → List Command
+done (Command.Draft draft) = alone draft.trailer ++ [ Command.Draft (bare_draft draft) ]
+done (Command.Forward forward) = alone forward.trailer ++ [ Command.Forward (bare_forward forward) ]
+done command = [ command ]
+
+-- ## What rank 0 sends
+
+abbrev pub attach_draft : Trailer → Draft → Sending
+attach_draft trailer draft =
+    cond (has 536870912 draft.flags)
+      (record { first = some trailer; command = Command.Draft draft })
+      (record {
+        first = none;
+        command = Command.Draft (record draft { flags = draft.flags + 536870912; trailer = some trailer });
+      })
+
+abbrev pub attach_forward : Trailer → Forward → Sending
+attach_forward trailer forward =
+    cond (has 2048 forward.flags)
+      (record { first = some trailer; command = Command.Forward forward })
+      (record {
+        first = none;
+        command = Command.Forward (record forward { flags = forward.flags + 2048; trailer = some trailer });
+      })
+
+abbrev pub attach : Option Trailer → Command → Sending
+attach none command = record { first = none; command = command }
+attach (some trailer) (Command.Draft draft) = attach_draft trailer draft
+attach (some trailer) (Command.Forward forward) = attach_forward trailer forward
+attach (some trailer) command = record { first = some trailer; command = command }
+
+-- ## Many steps
+
+-- What rank 0 wants done: a trailer that may wait, or any command.
+abbrev pub wanted : List (Trailer ⊎ Command) → List Command
+wanted [] = []
+wanted (inl trailer ∷ rest) = Command.Truncate trailer ∷ wanted rest
+wanted (inr command ∷ rest) = done command ++ wanted rest
+
+abbrev pub are_fine : List (Trailer ⊎ Command) → Bool
+are_fine [] = true
+are_fine (inl trailer ∷ rest) = trailer_fits trailer && are_fine rest
+are_fine (inr command ∷ rest) = command_fits command && are_fine rest
+
+-- What it sends by `put_off` and `send`, and at the end by `flush`.
+abbrev pub sent : (waiting : Option Trailer) → List (Trailer ⊎ Command) → List Command
+sent waiting [] = alone waiting
+sent waiting (inl trailer ∷ rest) = alone waiting ++ sent (some trailer) rest
+sent waiting (inr command ∷ rest) =
+    alone (attach waiting command).first ++ ((attach waiting command).command ∷ sent none rest)
+
+abbrev pub all_done : List Command → List Command
+all_done [] = []
+all_done (command ∷ rest) = done command ++ all_done rest

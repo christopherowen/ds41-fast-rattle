@@ -1,0 +1,350 @@
+//! Earlier responses, for `store`, `previous_response_id`, GET and DELETE of `/v1/responses`.
+//!
+//! A conversation is a chain of turns. Each stored response adds one, with only its own items, and knows the turn
+//! before it. So answers to the same turn share all that came before, and a response can go while later ones stay
+//! whole.
+//!
+//! The items are JSON texts, and nothing here reads them. Time comes in as a number: microseconds of a clock that never
+//! goes back.
+//!
+//! Start at `Replies::insert`. `shelf` has the stored responses, and `turns` the conversations.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod shelf;
+pub mod turns;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
+ghost { from native.List use length };
+ghost {
+    from Rattle.replies.specs use
+        are_below, are_distinct, are_fresh, body_of, bytes_of, end_of, end_with, ends, ends_below, find, fresh, has,
+        history, inserted, is_fresh, is_known, kept, limits_for, opened, or_nothing, touched, without, without_one, End
+};
+
+use shelf::Shelf;
+use std::vec::Vec;
+
+/// So many turns are never there: they would take 256 GiB.
+const MANY: u64 = 1 << 32;
+
+/// `StoreLimits`.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// How many responses are kept. With 0 none is.
+    most: u64,
+    /// How many bytes their items and bodies may have. What several of them share counts once.
+    bytes: u64,
+    /// After how many microseconds a response goes if nobody asks for it. `None` says never.
+    idle: Option<u64>,
+    ghost sane: { (most ≤ 4294967296) × (bytes ≤ 2 ^ 52) },
+    ghost lasting: { is_fresh idle 0 0 ≡ true },
+}
+
+impl Limits {
+    /// `StoreLimits::from_env`, with seconds for the idle time. 0 says never.
+    #[total]
+    pub fn new(most: u32, mib: u32, idle: u32) -> Limits
+        ensures { result ≡ limits_for most mib idle }
+    {
+        let idle = if idle == 0 { None } else { Some(idle as u64 * 1_000_000) };
+        Limits { most: most as u64, bytes: mib as u64 * 1_048_576, idle }
+    }
+}
+
+/// A conversation that a request goes on with: `History`. It stays whole until it is given back with `insert` or
+/// `close`, whatever happens to the stored responses. The compiler refuses a program that forgets that.
+pub struct Open {
+    end: Option<u64>,
+}
+
+/// `ResponseStore`.
+#[derive(Drop)]
+pub struct Replies {
+    limits: Limits,
+    shelf: Shelf,
+    /// The last turn of each conversation that a request goes on with.
+    held: Vec<Option<u64>>,
+    /// The key of the next turn.
+    next: u64,
+    ghost within: { (length shelf.entries ≤ limits.most) × (shelf.bytes ≤ limits.bytes) },
+    ghost needed: { kept held shelf.turns ≡ shelf.turns },
+    ghost distinct: { are_distinct shelf.entries ≡ true },
+    ghost below: {
+        (are_below next shelf.turns ≡ true)
+          × ((ends_below next (ends shelf.entries) ≡ true) × (ends_below next held ≡ true))
+    },
+    ghost few: { length shelf.turns ≤ 4294967296 },
+}
+
+impl Replies {
+    #[total]
+    pub fn new(limits: Limits) -> Replies
+        ensures { (result.limits ≡ limits) × ((result.held ≡ []) × (result.shelf.entries ≡ [])) }
+    {
+        Replies { limits, shelf: Shelf::new(), held: Vec::new(), next: 0 }
+    }
+
+    /// `ResponseStore::enabled`: whether any response can be stored.
+    #[total]
+    pub fn is_on(&self) -> bool
+        ensures { result ≡ specs.is_on self.now.limits }
+    {
+        self.limits.most > 0 && self.limits.bytes > 0
+    }
+
+    /// How many responses are stored.
+    #[total]
+    pub fn count(&self) -> usize
+        ensures { result ≡ length self.now.shelf.entries }
+        ensures within { result ≤ self.now.limits.most }
+    {
+        self.shelf.entries.len()
+    }
+
+    /// How many bytes the stored responses take. A turn that several of them share counts once, and one that only a
+    /// running request needs doesn't count.
+    #[total]
+    pub fn bytes(&self) -> u64
+        ensures { result ≡ bytes_of self.now.shelf.turns self.now.shelf.entries }
+        ensures within { result ≤ self.now.limits.bytes }
+    {
+        self.shelf.bytes
+    }
+
+    /// A new conversation.
+    #[total]
+    pub fn start(&mut self) -> Open
+        ensures { result.end ≡ None }
+        ensures state { self.new ≡ record self.old { held = self.old.held ++ [ None ] } }
+    {
+        self.held.push(None);
+        Open { end: None }
+    }
+
+    /// `ResponseStore::history`: the conversation up to a stored response, for a request that goes on with it.
+    #[total]
+    pub fn open(&mut self, id: &[u8], now: u64) -> Option<Open>
+        ensures entries {
+            self.new.shelf.entries ≡ touched id.now now (fresh self.old.limits.idle now self.old.shelf.entries)
+        }
+        ensures found {
+            opened result ≡ end_of (find id.now (fresh self.old.limits.idle now self.old.shelf.entries))
+        }
+        ensures held { self.new.held ≡ self.old.held ++ specs.opened_ends result }
+        ensures histories {
+            (end : End) → is_known end self.new ≡ true
+              → history self.new.shelf.turns end ≡ history self.old.shelf.turns end
+        }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures young { are_fresh self.old.limits.idle now self.new.shelf.entries ≡ true }
+    {
+        let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
+        let (shelf, end) = shelf.fresh(self.limits.idle, now).touched(id, now);
+        let Some(end) = end else {
+            self.shelf = shelf.kept(self.held.as_slice());
+            return None;
+        };
+        self.held.push(end);
+        self.shelf = shelf.kept(self.held.as_slice());
+        Some(Open { end })
+    }
+
+    /// `History::items`: all items of a conversation, the oldest first.
+    #[total]
+    pub fn items(&self, talk: &Open) -> Vec<&[u8]>
+        ensures { specs.texts result ≡ history self.now.shelf.turns talk.now.end }
+    {
+        turns::history(self.shelf.turns.as_slice(), talk.end)
+    }
+
+    /// A request ends without a response that is kept.
+    #[total]
+    pub fn close(&mut self, talk: Open)
+        ensures entries { self.new.shelf.entries ≡ self.old.shelf.entries }
+        ensures held { self.new.held ≡ without_one talk.end self.old.held }
+        ensures histories {
+            (end : End) → is_known end self.new ≡ true
+              → history self.new.shelf.turns end ≡ history self.old.shelf.turns end
+        }
+        ensures limits { self.new.limits ≡ self.old.limits }
+    {
+        let Open { end } = talk;
+        let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
+        self.held = given_back(std::mem::replace(&mut self.held, Vec::new()), end);
+        self.shelf = shelf.kept(self.held.as_slice());
+    }
+
+    /// `ResponseStore::fits`: whether a response with this turn could be kept if all others went. A conversation that
+    /// isn't open here never fits.
+    #[total]
+    pub fn fits(&self, talk: &Open, items: &[Vec<u8>], body: u64) -> bool
+        ensures { result ≡ specs.fits self.now talk.now.end items.now body }
+    {
+        self.room(talk.end, items, body).is_some()
+    }
+
+    /// The size of the turn with these items, or `None` if there is no room for all.
+    #[total]
+    fn room(&self, end: Option<u64>, items: &[Vec<u8>], body: u64) -> Option<u64>
+        ensures { result ≡ specs.room_for self.now end items.now body }
+    {
+        if !self.is_on() || !is_held(self.held.as_slice(), end) || self.limits.bytes < body {
+            return None;
+        }
+        if self.next == u64::MAX || self.shelf.turns.len() as u64 >= MANY {
+            return None;
+        }
+        let room = turns::room_after(self.shelf.turns.as_slice(), end, self.limits.bytes - body)?;
+        if items.len() == 0 {
+            return Some(0);
+        }
+        turns::size_of(items, room)
+    }
+
+    /// `ResponseStore::insert`: keeps a response, whose turn has these items, and gives the conversation back. If there
+    /// is no room for the response even without all others, nothing is kept, and the result is `false`.
+    ///
+    /// `stays`: the new response is there afterwards. `whole`: its conversation is the one that the request went on
+    /// with, and then its own items.
+    #[total]
+    pub fn insert(&mut self, talk: Open, id: Vec<u8>, body: Vec<u8>, items: Vec<Vec<u8>>, now: u64) -> bool
+        ensures fits { result ≡ specs.fits self.old talk.end items (length body) }
+        ensures refused { result ≡ false → self.new.shelf.entries ≡ self.old.shelf.entries }
+        ensures entries { result ≡ true → self.new.shelf.entries ≡ inserted self.old talk.end id body items now }
+        ensures stays { result ≡ true → has id self.new.shelf.entries ≡ true }
+        ensures whole {
+            result ≡ true
+              → history self.new.shelf.turns (end_with self.old talk.end items)
+                ≡ history self.old.shelf.turns talk.end ++ items
+        }
+        ensures held { self.new.held ≡ without_one talk.end self.old.held }
+        ensures histories {
+            (end : End) → is_known end self.new ≡ true → specs.is_end end (Some self.old.next) ≡ false
+              → history self.new.shelf.turns end ≡ history self.old.shelf.turns end
+        }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures young { result ≡ true → are_fresh self.old.limits.idle now self.new.shelf.entries ≡ true }
+    {
+        let Some(size) = self.room(talk.end, items.as_slice(), body.len() as u64) else {
+            self.close(talk);
+            return false;
+        };
+        let Open { end } = talk;
+        let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
+        let shelf = shelf.fresh(self.limits.idle, now).without(id.as_slice()).0;
+        let (shelf, last) = shelf.grown(self.next, end, items, size);
+        self.next += 1;
+        self.held = given_back(std::mem::replace(&mut self.held, Vec::new()), end);
+        let shelf = shelf.with(id, body, last, now).evicted(self.limits.most, self.limits.bytes);
+        self.shelf = shelf.kept(self.held.as_slice());
+        true
+    }
+
+    /// `ResponseStore::get`: adds the body of a stored response to `out`.
+    #[total]
+    pub fn get(&mut self, id: &[u8], now: u64, out: &mut Vec<u8>) -> bool
+        ensures entries {
+            self.new.shelf.entries ≡ touched id.now now (fresh self.old.limits.idle now self.old.shelf.entries)
+        }
+        ensures found { result ≡ has id.now (fresh self.old.limits.idle now self.old.shelf.entries) }
+        ensures body {
+            out.new ≡ out.old
+              ++ or_nothing (body_of (find id.now (fresh self.old.limits.idle now self.old.shelf.entries)))
+        }
+        ensures held { self.new.held ≡ self.old.held }
+        ensures histories {
+            (end : End) → is_known end self.new ≡ true
+              → history self.new.shelf.turns end ≡ history self.old.shelf.turns end
+        }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures young { are_fresh self.old.limits.idle now self.new.shelf.entries ≡ true }
+    {
+        let shelf = std::mem::replace(&mut self.shelf, Shelf::new()).fresh(self.limits.idle, now);
+        let mut found = false;
+        if let Some(body) = shelf.body(id) {
+            out.extend_from_copies(body);
+            found = true;
+        }
+        self.shelf = shelf.touched(id, now).0.kept(self.held.as_slice());
+        found
+    }
+
+    /// `ResponseStore::delete`. Later responses keep the whole conversation.
+    #[total]
+    pub fn delete(&mut self, id: &[u8], now: u64) -> bool
+        ensures entries {
+            self.new.shelf.entries ≡ without id.now (fresh self.old.limits.idle now self.old.shelf.entries)
+        }
+        ensures found { result ≡ has id.now (fresh self.old.limits.idle now self.old.shelf.entries) }
+        ensures gone { has id.now self.new.shelf.entries ≡ false }
+        ensures held { self.new.held ≡ self.old.held }
+        ensures histories {
+            (end : End) → is_known end self.new ≡ true
+              → history self.new.shelf.turns end ≡ history self.old.shelf.turns end
+        }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures young { are_fresh self.old.limits.idle now self.new.shelf.entries ≡ true }
+    {
+        let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
+        let (shelf, found) = shelf.fresh(self.limits.idle, now).without(id);
+        self.shelf = shelf.kept(self.held.as_slice());
+        found
+    }
+
+    /// `ResponseStore::sweep`: drops what nobody has asked for since the idle time.
+    #[total]
+    pub fn sweep(&mut self, now: u64)
+        ensures entries { self.new.shelf.entries ≡ fresh self.old.limits.idle now self.old.shelf.entries }
+        ensures held { self.new.held ≡ self.old.held }
+        ensures histories {
+            (end : End) → is_known end self.new ≡ true
+              → history self.new.shelf.turns end ≡ history self.old.shelf.turns end
+        }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures young { are_fresh self.old.limits.idle now self.new.shelf.entries ≡ true }
+    {
+        let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
+        self.shelf = shelf.fresh(self.limits.idle, now).kept(self.held.as_slice());
+    }
+}
+
+#[total]
+fn is_end(one: Option<u64>, other: Option<u64>) -> bool
+    ensures { result ≡ specs.is_end one other }
+{
+    match (one, other) {
+        (None, None) => true,
+        (Some(one), Some(other)) => one == other,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_held(held: &[Option<u64>], end: Option<u64>) -> bool
+    ensures { result ≡ specs.is_one_of end held.now }
+{
+    for one in held {
+        if is_end(end, *one) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Without one conversation that ends here.
+#[total]
+fn given_back(held: Vec<Option<u64>>, end: Option<u64>) -> Vec<Option<u64>>
+    ensures { result ≡ without_one end held }
+{
+    let (mut left, mut found) = (Vec::new(), false);
+    for one in held {
+        if !found && is_end(end, one) {
+            found = true;
+        } else {
+            left.push(one);
+        }
+    }
+    left
+}

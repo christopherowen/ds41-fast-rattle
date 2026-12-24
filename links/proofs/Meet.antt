@@ -1,0 +1,895 @@
+-- How the ranks find each other.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Meet {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.links.crate.proofs.Alive {𝓁} use sets_timely
+from Rattle.links.crate.proofs.Calls use
+    closes_timely, either, ends_late, if_none, if_some, one_more, talk_then, talks_timely, timely, timely_later, timely_then, waits_timely
+from Rattle.links.crate.proofs.Talk {𝓁} use seen, waited_as
+from Rattle.links.crate.proofs.Words use are_words, one_frame, starts, starts_again
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Frame use HeardAs, MissedBy, frame_bytes
+from Rattle.links.specs.Meet use
+    Meets, MeetsWorkers, Starts, StartsAs, fresh,
+    Arrives, Enters, EntersIf, Greeted, Greets, IsOther, Listening, Listens, Opening, OpensIf, Reaches, Tries, Welcomes, gave_none, hello, hello_bytes, none_yet, rested, soon, turned_away
+from Rattle.links.specs.Round use
+    Breaks, Closes, HeardPart, RootBreaks, RoundBreaks, ToldPart, WorkerBreaks, misquoted, while_asking, while_hearing, while_telling, while_waiting
+from Rattle.links.specs.Votes use Agrees
+from Rattle.links.specs.Talk use
+    EndsLate, IsQuick, address_of, binds, listens, reuses, binds_one, listens_on, Looks, Talk, Timely, Waits, closes, closes_one, connects_one, lets_in, lets_one_in, looks_at_clock, makes,
+    makes_one, nothing_yet, quick, sets_reuse, time_in, too_late
+from Rattle.links.types use agree-Agreed as Agreed, star-Links as Links, frame-Heard as Heard, frame-Wanted as Wanted, meet-Home as Home
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.std.specs.System.Linux use Appends
+from Rattle.wire.specs use AreWords, starts_with
+from Rattle.wire.specs.Agreement use agreement_words
+from Rattle.wire.types use agreement-Agreement as Agreement
+from RattleDenotation.Platform use SystemRequest
+from RattleGenerated.Prelude use cond, ⊤
+from RattleSpecs.SystemCalls use next_entry, no_entries
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.Bool use eqb, ltb
+from native.List use length, length-append, take, take-length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## `greet`
+
+abbrev shape : Wanted
+shape = record { turn = 0; kind = 6; fewest = 6; most = 6 }
+
+all_sent : {socket deadline : ℕ} {all : List ℕ} {before after : List Exchange} {result : Bool}
+    → (went : List ℕ) × (left : List ℕ) × Talk socket deadline before went [] after × (went ++ left ≡ all)
+      × elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline after ]
+    → result ≡ true → Talk socket deadline before all [] after
+all_sent {socket} {deadline} {before} {after} {result} (went, left, talk, are, end) is =
+    let nothing_left = subst (λ result. elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline after ]) is end in
+    subst (λ those. Talk socket deadline before those [] after) (sym (append-nil went) ∙ ap (went ++◌) (sym nothing_left) ∙ are) talk
+
+-- Words that begin otherwise aren't the wanted ones.
+other_words : (body wanted : List ℕ) → AreWords body → AreWords wanted → length body ≡ 6 → length wanted ≡ 6
+    → starts_with body wanted ≡ false → IsOther wanted (frame_bytes 0 6 body)
+other_words body wanted small wanted_small size wanted_size differs rest same =
+    let (_, _, is, _) = one_frame {turn = 0} {kind = 6} {other_turn = 0} {other_kind = 6} body wanted rest []
+      (omega only size, (omega, (omega, small))) (omega only wanted_size, (omega, (omega, wanted_small)))
+      (same ∙ sym (append-nil (hello_bytes wanted))) in
+    grind only (starts_again body wanted (ap (λ size. take size body) (wanted_size ∙ sym size) ∙ take-length body ∙ is), differs)
+
+right_words : (body wanted : List ℕ) → length body ≡ 6 → length wanted ≡ 6 → starts_with body wanted ≡ true → body ≡ wanted
+right_words body wanted size wanted_size is =
+    sym (take-length body) ∙ ap (λ size. take size body) (size ∙ sym wanted_size) ∙ starts body wanted is
+
+unheard : {wanted came : List ℕ} {limit : ℕ} {now : List Exchange} {result : Heard} → length wanted ≡ 6
+    → (record { is : result ≡ Heard.Nothing } ⊎ record { is : result ≡ Heard.Broken })
+    → HeardAs shape limit limit came now result → MissedBy limit now ⊎ IsOther wanted came
+unheard {came = came} {limit} {now} _ (inl nothing) it = inl (inl (subst (HeardAs shape limit limit came now) nothing.is it).1)
+unheard {wanted} {came} {limit} {now} size (inr broken) it =
+    elim (subst (HeardAs shape limit limit came now) broken.is it) [
+      | inl missed ↦ inl missed
+      | inr strange ↦ inr (λ rest same. strange wanted rest (omega only size, omega only size) same)
+    ]
+
+pub meet-hears-returns-else-take : goal.meet-hears-returns-else-take-goal
+meet-hears-returns-else-take it =
+    let (came, talk, heard) = it.take-words.ensures.io in
+    record { plain = tt; io = (came, talk, unheard it.requires.plain it.in_default.is heard); }
+
+pub meet-hears-returns : goal.meet-hears-returns-goal
+meet-hears-returns it =
+    let (came, talk, heard) = it.take-words.ensures.io in
+    let ((fewest, most), small, came_is) = subst (HeardAs shape it.args.limit it.args.limit came it.take-words.io) it.in-Whole.is heard in
+    let body = it.in-Whole.field-0 in
+    let size : length body ≡ 6 = omega only (fewest, most) in
+    let test : it.starts_with.result ≡ starts_with body it.args.wanted.now =
+      it.starts_with.ensures.value ∙ ap (λ words. starts_with words it.args.wanted.now) it.as_slice.ensures.value in
+    record {
+      plain = tt;
+      io = (came, talk, judged it.starts_with.result (sym test) came_is
+          (right_words body it.args.wanted.now size it.requires.plain)
+          (other_words body it.args.wanted.now small (are_words it.args.wanted.now it.ranges.wanted-items) size it.requires.plain));
+    }
+  where
+    judged : {body wanted came : List ℕ} {limit : ℕ} {now : List Exchange} (result : Bool) → starts_with body wanted ≡ result
+        → came ≡ frame_bytes 0 6 body
+        → (starts_with body wanted ≡ true → body ≡ wanted)
+        → (starts_with body wanted ≡ false → IsOther wanted (frame_bytes 0 6 body))
+        → elim result [ true ↦ came ≡ hello_bytes wanted | false ↦ MissedBy limit now ⊎ IsOther wanted came ]
+    judged true is came_is right _ = came_is ∙ ap (frame_bytes 0 6) (right is)
+    judged {wanted} false is came_is _ other = inr (subst (IsOther wanted) (sym came_is) (other is))
+
+abbrev Hearing : (socket limit : ℕ) (wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
+Hearing socket limit wanted before after result =
+    (came : List ℕ) × Talk socket limit before [] came after
+    × elim result [ true ↦ came ≡ hello_bytes wanted | false ↦ MissedBy limit after ⊎ IsOther wanted came ]
+
+mod _ {socket limit : ℕ} {wanted : List ℕ} {before after : List Exchange} where
+  heard_right : {result : Bool} → result ≡ true → Hearing socket limit wanted before after result
+      → Talk socket limit before [] (hello_bytes wanted) after
+  heard_right is it =
+      let (came, talk, came_is) = subst (Hearing socket limit wanted before after) is it in
+      subst (λ those. Talk socket limit before [] those after) came_is talk
+
+mod _ {socket limit : ℕ} {own wanted : List ℕ} {before middle after : List Exchange} where
+  -- A worker that hears an answer, or none.
+  asked : (result : Bool) → Talk socket limit before (hello_bytes own) [] middle → Hearing socket limit wanted middle after result
+      → Greeted socket limit own wanted before after result
+  asked true first (came, talk, came_is) =
+      subst (λ those. Talk socket limit before those (hello_bytes wanted) after) (append-nil (hello_bytes own))
+        (talk_then first (subst (λ those. Talk socket limit middle [] those after) came_is talk))
+  asked false first (came, talk, why) =
+      (hello_bytes own ++ [], [], came, talk_then first talk, append-nil _ ∙ append-nil (hello_bytes own), why)
+
+  -- Rank 0 that answers.
+  answered : (result : Bool) → Talk socket limit before [] (hello_bytes wanted) middle
+      → (went : List ℕ) × (left : List ℕ) × Talk socket limit middle went [] after × (went ++ left ≡ hello_bytes own)
+        × elim result [ true ↦ left ≡ [] | false ↦ MissedBy limit after ]
+      → Greeted socket limit own wanted before after result
+  answered true first sent =
+      subst (λ those. Talk socket limit before (hello_bytes own) those after) (append-nil (hello_bytes wanted))
+        (talk_then first (all_sent sent refl))
+  answered false first (went, left, talk, whole, missed) =
+      (went, left, hello_bytes wanted ++ [], talk_then first talk, whole, inl missed)
+
+pub meet-greet-set_up-always : goal.meet-greet-set_up-always-goal
+meet-greet-set_up-always it = own_steps λ _. timely_later omega
+
+pub meet-greet-greet_now-always : goal.meet-greet-greet_now-always-goal
+meet-greet-greet_now-always it = own_steps λ _. timely_then (sets_timely it.set_up.ensures.io)
+
+pub meet-greet_now-hears-always : goal.meet-greet_now-hears-always-goal
+meet-greet_now-hears-always it = own_steps λ _. timely_then (timely it.send.ensures.io.2)
+
+pub meet-greet_now-returns-then-speaks_first : goal.meet-greet_now-returns-then-speaks_first-goal
+meet-greet_now-returns-then-speaks_first it = record {
+  plain = tt;
+  io = asked it.hears.result (all_sent it.send.ensures.io it.if-not-send.is) it.hears.ensures.io;
+}
+
+pub meet-greet_now-send-2-always : goal.meet-greet_now-send-2-always-goal
+meet-greet_now-send-2-always it = own_steps λ _. timely_then (timely it.hears-2.ensures.io.1)
+
+pub meet-greet_now-returns : goal.meet-greet_now-returns-goal
+meet-greet_now-returns it = record {
+  plain = tt;
+  io = answered it.send-2.result (heard_right it.if-not-hears.is it.hears-2.ensures.io) it.send-2.ensures.io;
+}
+
+-- ## Single calls
+
+pub meet-close-close-always : goal.meet-close-close-always-goal
+meet-close-close-always it = own_steps λ _. one_more nothing_yet closes_one
+
+pub meet-pause-now-now-always : goal.meet-pause-now-now-always-goal
+meet-pause-now-now-always it = own_steps λ _. timely_later omega
+
+pub meet-pause-returns-else-now : goal.meet-pause-returns-else-now-goal
+meet-pause-returns-else-now it =
+    let (clock, next, is, _, unknown) = it.now-now.ensures.io in
+    record {
+      plain = tt;
+      io = subst (Waits it.args.deadline it.io.old false) next
+        (too_late clock (is, λ now succeeded shows. absurd (unknown it.in-None.is now succeeded shows)));
+    }
+
+pub meet-pause-returns-then-now-deadline : goal.meet-pause-returns-then-now-deadline-goal
+meet-pause-returns-then-now-deadline it =
+    let (clock, next, is, known, _) = it.now-now.ensures.io in
+    let (_, shows) = known it.in-Some.field-0 it.in-Some.is in
+    record {
+      plain = tt;
+      io = subst (Waits it.args.deadline it.io.old false) next
+        (too_late clock (is, λ now _ too. grind only (shows, too, it.if-now-deadline.is)));
+    }
+
+pub meet-pause-ppoll-requires : goal.meet-pause-ppoll-requires-goal
+meet-pause-ppoll-requires it = record {
+  plain = record {
+    buffer_1_not_empty = omega;
+    buffer_1 = refl;
+    buffer_1_form = next_entry no_entries;
+    buffer_3 = it.span-span.range-length;
+    may_pass = refl;
+  };
+  io = tt;
+}
+
+-- The pause is a tenth of a second, or less.
+no_longer : {deadline now left value : ℕ} {span : List ℕ} → time_in span ≡ value → value ≤ left → left ≡ deadline - now
+    → now < deadline → now + time_in span ≤ deadline
+no_longer is short left_is early = omega only (is, short, left_is, early)
+
+pub meet-pause-ppoll-always : goal.meet-pause-ppoll-always-goal
+meet-pause-ppoll-always it =
+    let short : it.if-left.value ≤ it.left.result = elim it.if-left.branch [
+      | inl way ↦ omega only way.value-is
+      | inr way ↦ omega only (way.value-is, way.if-left.is)
+    ] in
+    own_steps λ _ made. waits_timely (waited_as it.in-Some.field-0 (seen it.in-Some.is it.now-now.ensures.io)
+      (no_longer it.span-span.ensures.value short it.left.is it.if-now-deadline.is) made)
+
+pub meet-pause-returns : goal.meet-pause-returns-goal
+meet-pause-returns it =
+    let short : it.if-left.value ≤ it.left.result = elim it.if-left.branch [
+      | inl way ↦ omega only way.value-is
+      | inr way ↦ omega only (way.value-is, way.if-left.is)
+    ] in
+    record {
+      plain = tt;
+      io = waited_as it.in-Some.field-0 (seen it.in-Some.is it.now-now.ensures.io)
+        (no_longer it.span-span.ensures.value short it.left.is it.if-now-deadline.is) it.ppoll.ensures.io.0;
+    }
+
+pub meet-let_in-accept4-answer-always : goal.meet-let_in-accept4-answer-always-goal
+meet-let_in-accept4-answer-always it = own_steps λ _. one_more nothing_yet lets_one_in
+
+pub meet-let_in-now-always : goal.meet-let_in-now-always-goal
+meet-let_in-now-always it =
+    own_steps λ _ looked. timely_then
+      (one_more nothing_yet lets_one_in it.accept4-answer.ensures.io.0) (timely_later omega looked)
+
+pub meet-reach-socket-answer-always : goal.meet-reach-socket-answer-always-goal
+meet-reach-socket-answer-always it = own_steps λ _. one_more nothing_yet makes_one
+
+pub meet-reach-connect-always : goal.meet-reach-connect-always-goal
+meet-reach-connect-always it =
+    own_steps λ _. one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) connects_one
+
+pub meet-listen_at-socket-answer-always : goal.meet-listen_at-socket-answer-always-goal
+meet-listen_at-socket-answer-always it = own_steps λ _. one_more nothing_yet makes_one
+
+pub meet-listen_at-setsockopt_reuseaddr-always : goal.meet-listen_at-setsockopt_reuseaddr-always-goal
+meet-listen_at-setsockopt_reuseaddr-always it =
+    own_steps λ _. one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) sets_reuse
+
+pub meet-listen_at-bind-always : goal.meet-listen_at-bind-always-goal
+meet-listen_at-bind-always it =
+    own_steps λ _. one_more
+      (one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) sets_reuse it.setsockopt_reuseaddr.ensures.io.0)
+      binds_one
+
+pub meet-listen_at-listen-always : goal.meet-listen_at-listen-always-goal
+meet-listen_at-listen-always it =
+    let set = one_more (one_more nothing_yet makes_one it.socket-answer.ensures.io.0) sets_reuse it.setsockopt_reuseaddr.ensures.io.0 in
+    own_steps λ _. one_more (one_more set binds_one it.bind.ensures.io.0) listens_on
+
+-- What `listen_at` did before it gave up.
+half_open : {socket : ℕ} {address : List ℕ} {before opened set bound after : List Exchange}
+    → Appends makes before opened → Appends (reuses socket) opened set → Appends (binds socket address) set bound
+    → (after ≡ bound) ⊎ Appends (listens socket) bound after → Timely 0 before after
+half_open {before = before} made reused did tried =
+    let so_far = one_more (one_more (one_more nothing_yet makes_one made) sets_reuse reused) binds_one did in
+    elim tried [
+      | inl same ↦ subst (Timely 0 before) (sym same) so_far
+      | inr listened ↦ one_more so_far listens_on listened
+    ]
+
+pub meet-listen_at-close-always : goal.meet-listen_at-close-always-goal
+meet-listen_at-close-always it =
+    own_steps λ _. timely_then (half_open it.socket-answer.ensures.io.0 it.setsockopt_reuseaddr.ensures.io.0 it.bind.ensures.io.0
+      (elim it.after-if-bind-ne0-2.branch [
+        | inl way ↦ inl way.io-is
+        | inr way ↦ inr (subst (Appends (listens it.socket.result) it.bind.io) (sym way.io-is) way.listen.ensures.io.0)
+      ]))
+
+pub meet-listen_at-returns-then-answer-lt0 : goal.meet-listen_at-returns-then-answer-lt0-goal
+meet-listen_at-returns-then-answer-lt0 it = record { plain = tt; io = one_more nothing_yet makes_one it.socket-answer.ensures.io.0; }
+
+pub meet-listen_at-returns-then-listen-ne0 : goal.meet-listen_at-returns-then-listen-ne0-goal
+meet-listen_at-returns-then-listen-ne0 it =
+    let (call, closed, next) = it.close.ensures.io in
+    record {
+      plain = tt;
+      io = subst (Timely 0 it.io.old) next (quick call
+        (half_open it.socket-answer.ensures.io.0 it.setsockopt_reuseaddr.ensures.io.0 it.bind.ensures.io.0
+          (elim it.after-if-bind-ne0-2.branch [
+            | inl way ↦ inl way.io-is
+            | inr way ↦ inr (subst (Appends (listens it.socket.result) it.bind.io) (sym way.io-is) way.listen.ensures.io.0)
+          ]))
+        (subst IsQuick (sym closed) closes_one));
+    }
+
+-- ## One attempt after another
+
+-- How long it took until the greeting was over.
+greeted : {socket limit : ℕ} {own wanted : List ℕ} {before after : List Exchange} {result : Bool}
+    → Greets socket limit own wanted before after result → Timely limit before after
+greeted (inl (sets, _)) = sets_timely sets
+greeted {result = true} (inr (_, sets, talk)) = timely_then (sets_timely sets) (timely talk)
+greeted {result = false} (inr (_, sets, (_, _, _, talk, _, _))) = timely_then (sets_timely sets) (timely talk)
+
+-- What is opened in time is over in time.
+record Within (deadline : ℕ) (Opens : Opening) : Type 0 where
+  in_time : {socket limit : ℕ} {before after : List Exchange} → Opens socket limit before after
+      → Timely deadline before after × (limit ≤ deadline)
+
+soon_enough : (deadline : ℕ) (now : Option ℕ) → soon deadline now ≤ deadline
+soon_enough deadline none = omega
+soon_enough deadline (some now) = decide (ltb (now + 5000000000) deadline) refl
+  where
+    decide : (test : Bool) → ltb (now + 5000000000) deadline ≡ test
+        → cond test (now + 5000000000) deadline ≤ deadline
+    decide true is = grind
+    decide false _ = omega
+
+arrives_within : (listener deadline : ℕ) → Within deadline (Arrives listener deadline)
+arrives_within listener deadline = record { in_time = arrives }
+  where
+    arrives : {socket limit : ℕ} {before after : List Exchange} → Arrives listener deadline socket limit before after
+        → Timely deadline before after × (limit ≤ deadline)
+    arrives {before = before} it =
+        let (call, next, is, _, _) = it.looks in
+        (subst (Timely deadline before) next
+            (quick call
+              (quick it.given nothing_yet (subst IsQuick (sym it.is_given) lets_one_in))
+              (subst IsQuick (sym is) looks_at_clock)),
+          subst (◌≤ deadline) (sym it.is_limit) (soon_enough deadline it.now))
+
+reaches_within : (address : List ℕ) (deadline : ℕ) → Within deadline (Reaches address deadline)
+reaches_within address deadline = record { in_time = reaches }
+  where
+    reaches : {socket limit : ℕ} {before after : List Exchange} → Reaches address deadline socket limit before after
+        → Timely deadline before after × (limit ≤ deadline)
+    reaches {before = before} it =
+        (subst (Timely deadline before) it.are
+            (quick it.connected
+              (quick it.given nothing_yet (subst IsQuick (sym it.is_given) makes_one))
+              (subst IsQuick (sym it.is_connected) connects_one)),
+          omega only it.is_limit)
+
+mod _ {deadline : ℕ} {middle after : List Exchange} {result : Option (ℕ × ℕ)} {it : ℕ × ℕ} where
+  arrived : {listener : ℕ} → result ≡ some it → OpensIf (lets_in listener) (Arrives listener deadline) middle after result
+      → Arrives listener deadline it.0 it.1 middle after
+  arrived {listener} is = subst (OpensIf (lets_in listener) (Arrives listener deadline) middle after) is
+
+  reached : {address : List ℕ} → result ≡ some it → OpensIf makes (Reaches address deadline) middle after result
+      → Reaches address deadline it.0 it.1 middle after
+  reached {address} is = subst (OpensIf makes (Reaches address deadline) middle after) is
+
+mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : List ℕ} {before : List Exchange} where
+  tries_timely : {now : List Exchange} → IsQuick asked → Within deadline Opens
+      → Tries asked Opens deadline own wanted before now → Timely deadline before now
+  tries_timely _ _ none_yet = nothing_yet
+  tries_timely is within (rested _ earlier wait) = timely_then (tries_timely is within earlier) (waits_timely wait)
+  tries_timely is within (gave_none call earlier same _) = quick call (tries_timely is within earlier) (subst IsQuick (sym same) is)
+  tries_timely is within (turned_away _ _ call earlier opens greets closed) =
+      let (opened, early) = within.in_time opens in
+      quick call (timely_then (tries_timely is within earlier) (timely_then opened (timely_later early (greeted greets))))
+        (subst IsQuick (sym closed) closes_one)
+
+  gives_none : {middle after : List Exchange} {result : Option (ℕ × ℕ)} → result ≡ none
+      → OpensIf asked Opens middle after result → Tries asked Opens deadline own wanted before middle
+      → Tries asked Opens deadline own wanted before after
+  gives_none {middle} {after} is it earlier =
+      let (call, same, no_socket, next) = subst (OpensIf asked Opens middle after) is it in
+      subst (Tries asked Opens deadline own wanted before) next (gave_none call earlier same no_socket)
+
+  -- An attempt with the wrong one.
+  wrong_one : {middle opened talked after : List Exchange} {socket limit : ℕ} {result : Bool}
+      → Tries asked Opens deadline own wanted before middle → Opens socket limit middle opened
+      → result ≡ false → Greets socket limit own wanted opened talked result
+      → (call : Exchange) × (call.request ≡ closes socket) × (talked ++ [ call ] ≡ after)
+      → Tries asked Opens deadline own wanted before after
+  wrong_one {opened = opened} {talked} {socket = socket} {limit} earlier opens is greets (call, closed, next) =
+      subst (Tries asked Opens deadline own wanted before) next
+        (turned_away socket limit call earlier opens (subst (Greets socket limit own wanted opened talked) is greets) closed)
+
+  right_one : {middle opened after : List Exchange} {socket limit : ℕ} {result : Bool}
+      → Tries asked Opens deadline own wanted before middle → Opens socket limit middle opened
+      → result ≡ true → Greets socket limit own wanted opened after result
+      → Enters asked Opens deadline own wanted socket before after
+  right_one {middle} {opened} {after} {socket} {limit} earlier opens is greets = record {
+    middle = middle;
+    opened = opened;
+    limit = limit;
+    tries = earlier;
+    opens = opens;
+    greets = subst (Greets socket limit own wanted opened after) is greets;
+  }
+
+-- ## `welcome`
+
+pub meet-welcome-loop-listener-init : goal.meet-welcome-loop-listener-init-goal
+meet-welcome-loop-listener-init _ = none_yet
+
+pub meet-welcome-wait-always : goal.meet-welcome-wait-always-goal
+meet-welcome-wait-always it =
+    own_steps λ _. timely_then (tries_timely lets_one_in (arrives_within it.args.listener it.args.deadline) it.loop-listener.invariant)
+
+pub meet-welcome-returns-then-not-wait : goal.meet-welcome-returns-then-not-wait-goal
+meet-welcome-returns-then-not-wait it = record {
+  plain = tt;
+  io = (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io, ends_late it.wait.ensures.io it.if-not-wait.is);
+}
+
+pub meet-welcome-let_in-always : goal.meet-welcome-let_in-always-goal
+meet-welcome-let_in-always it =
+    own_steps λ _. timely_then (tries_timely lets_one_in (arrives_within it.args.listener it.args.deadline)
+      (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io))
+
+pub meet-welcome-greet-always : goal.meet-welcome-greet-always-goal
+meet-welcome-greet-always it =
+    let within = arrives_within it.args.listener it.args.deadline in
+    let (opened, early) = within.in_time (arrived it.in-Some.is it.let_in.ensures.io) in
+    own_steps λ _ greeting. timely_then
+      (timely_then (tries_timely lets_one_in within (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io)) opened)
+      (timely_later early greeting)
+
+pub meet-welcome-returns-then-greet : goal.meet-welcome-returns-then-greet-goal
+meet-welcome-returns-then-greet it = record {
+  plain = tt;
+  io = right_one (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io) (arrived it.in-Some.is it.let_in.ensures.io)
+    it.if-greet.is it.greet.ensures.io;
+}
+
+pub meet-welcome-close-always : goal.meet-welcome-close-always-goal
+meet-welcome-close-always it =
+    let within = arrives_within it.args.listener it.args.deadline in
+    let (opened, early) = within.in_time (arrived it.in-Some.is it.let_in.ensures.io) in
+    own_steps λ _ closed. timely_then
+      (timely_then
+        (timely_then (tries_timely lets_one_in within (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io)) opened)
+        (timely_later early (greeted it.greet.ensures.io)))
+      (timely_later omega closed)
+
+pub meet-welcome-pause-always : goal.meet-welcome-pause-always-goal
+meet-welcome-pause-always it =
+    own_steps λ _. timely_then (tries_timely lets_one_in (arrives_within it.args.listener it.args.deadline)
+      (gives_none it.in-None.is it.let_in.ensures.io (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io)))
+
+pub meet-welcome-returns-then-not-pause : goal.meet-welcome-returns-then-not-pause-goal
+meet-welcome-returns-then-not-pause it = record {
+  plain = tt;
+  io = (rested it.pause.result
+      (gives_none it.in-None.is it.let_in.ensures.io (rested it.wait.result it.loop-listener.invariant it.wait.ensures.io)) it.pause.ensures.io,
+    ends_late it.pause.ensures.io it.if-not-pause.is);
+}
+
+pub meet-welcome-loop-listener-preserved : goal.meet-welcome-loop-listener-preserved-goal
+meet-welcome-loop-listener-preserved it =
+    let waited = rested it.wait.result it.loop-listener.invariant it.wait.ensures.io in
+    elim it.after-match-let_in.branch [
+      | inl way ↦
+          subst (Tries (lets_in it.args.listener) (Arrives it.args.listener it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+            (sym way.io-is)
+            (wrong_one waited (arrived way.in-Some.is it.let_in.ensures.io) way.if-greet.is way.greet.ensures.io way.close.ensures.io)
+      | inr way ↦
+          subst (Tries (lets_in it.args.listener) (Arrives it.args.listener it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+            (sym way.io-is)
+            (rested way.pause.result (gives_none way.in-None.is it.let_in.ensures.io waited) way.pause.ensures.io)
+    ]
+
+-- ## `find_root`
+
+pub meet-find_root-loop-address-init : goal.meet-find_root-loop-address-init-goal
+meet-find_root-loop-address-init _ = none_yet
+
+pub meet-find_root-reach-always : goal.meet-find_root-reach-always-goal
+meet-find_root-reach-always it =
+    own_steps λ _. timely_then (tries_timely makes_one (reaches_within it.args.address.now it.args.deadline) it.loop-address.invariant)
+
+pub meet-find_root-greet-always : goal.meet-find_root-greet-always-goal
+meet-find_root-greet-always it =
+    let within = reaches_within it.args.address.now it.args.deadline in
+    let (opened, early) = within.in_time (reached it.in-Some.is it.reach.ensures.io) in
+    own_steps λ _ greeting. timely_then (timely_then (tries_timely makes_one within it.loop-address.invariant) opened)
+      (timely_later early greeting)
+
+pub meet-find_root-close-always : goal.meet-find_root-close-always-goal
+meet-find_root-close-always it =
+    let within = reaches_within it.args.address.now it.args.deadline in
+    let (opened, early) = within.in_time (reached it.in-Some.is it.reach.ensures.io) in
+    own_steps λ _ closed. timely_then
+      (timely_then (timely_then (tries_timely makes_one within it.loop-address.invariant) opened)
+        (timely_later early (greeted it.greet.ensures.io)))
+      (timely_later omega closed)
+
+pub meet-find_root-pause-always : goal.meet-find_root-pause-always-goal
+meet-find_root-pause-always it =
+    let tried : Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old
+        it.after-match-reach.io =
+      elim it.after-match-reach.branch [
+        | inl way ↦
+            subst (Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+              (sym way.io-is)
+              (wrong_one it.loop-address.invariant (reached way.in-Some.is it.reach.ensures.io) way.if-greet.is way.greet.ensures.io
+                way.close.ensures.io)
+        | inr way ↦
+            subst (Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+              (sym way.io-is) (gives_none way.in-None.is it.reach.ensures.io it.loop-address.invariant)
+      ] in
+    own_steps λ _. timely_then (tries_timely makes_one (reaches_within it.args.address.now it.args.deadline) tried)
+
+pub meet-find_root-returns-then-not-pause : goal.meet-find_root-returns-then-not-pause-goal
+meet-find_root-returns-then-not-pause it =
+    let tried : Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old
+        it.after-match-reach.io =
+      elim it.after-match-reach.branch [
+        | inl way ↦
+            subst (Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+              (sym way.io-is)
+              (wrong_one it.loop-address.invariant (reached way.in-Some.is it.reach.ensures.io) way.if-greet.is way.greet.ensures.io
+                way.close.ensures.io)
+        | inr way ↦
+            subst (Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+              (sym way.io-is) (gives_none way.in-None.is it.reach.ensures.io it.loop-address.invariant)
+      ] in
+    record { plain = tt; io = (rested it.pause.result tried it.pause.ensures.io, ends_late it.pause.ensures.io it.if-not-pause.is); }
+
+pub meet-find_root-loop-address-preserved : goal.meet-find_root-loop-address-preserved-goal
+meet-find_root-loop-address-preserved it =
+    let tried : Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old
+        it.after-match-reach.io =
+      elim it.after-match-reach.branch [
+        | inl way ↦
+            subst (Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+              (sym way.io-is)
+              (wrong_one it.loop-address.invariant (reached way.in-Some.is it.reach.ensures.io) way.if-greet.is way.greet.ensures.io
+                way.close.ensures.io)
+        | inr way ↦
+            subst (Tries makes (Reaches it.args.address.now it.args.deadline) it.args.deadline it.args.own.now it.args.wanted.now it.io.old)
+              (sym way.io-is) (gives_none way.in-None.is it.reach.ensures.io it.loop-address.invariant)
+      ] in
+    rested it.pause.result tried it.pause.ensures.io
+
+-- ## `listen_on_all`
+
+listening_timely : {address : List ℕ} {socket : ℕ} {before after : List Exchange} → Listening address socket before after
+    → Timely 0 before after
+listening_timely {before = before} it =
+    subst (Timely 0 before) it.are
+      (quick it.listened
+        (quick it.bound
+          (quick it.reused (quick it.given nothing_yet (subst IsQuick (sym it.is_given) makes_one)) (subst IsQuick (sym it.is_reused) sets_reuse))
+          (subst IsQuick (sym it.is_bound.0) binds_one))
+        (subst IsQuick (sym it.is_listening.0) listens_on))
+
+listening : {address : List ℕ} {before after : List Exchange} {result : Option ℕ} {socket : ℕ} → result ≡ some socket
+    → elim result [ some socket ↦ Listening address socket before after | none ↦ Timely 0 before after ]
+    → Listening address socket before after
+listening {address} {before} {after} is =
+    subst (λ result. elim result [ some socket ↦ Listening address socket before after | none ↦ Timely 0 before after ]) is
+
+pub meet-listen_on_all-loop-number-init : goal.meet-listen_on_all-loop-number-init-goal
+meet-listen_on_all-loop-number-init it =
+    let nothing = it.new-listeners.ensures.value in
+    (nothing_yet, omega, ap length nothing,
+      λ more after rest. subst (λ those. Listens it.args.address it.args.first those it.io.old after) (ap (◌++ more) (sym nothing))
+        (subst (λ port. Listens it.args.address port more it.io.old after) (none_more it.args.first) rest))
+  where
+    none_more : (first : ℕ) → first + 0 ≡ first
+    none_more first = omega
+
+pub meet-listen_on_all-listen_at-listener-always : goal.meet-listen_on_all-listen_at-listener-always-goal
+meet-listen_on_all-listen_at-listener-always it = own_steps λ _. timely_then it.loop-number.invariant.0
+
+pub meet-listen_on_all-close_all-always : goal.meet-listen_on_all-close_all-always-goal
+meet-listen_on_all-close_all-always it =
+    own_steps λ _. timely_then (timely_then it.loop-number.invariant.0 (if_none it.listen_at-listener.result it.in-None.is it.listen_at-listener.ensures.io))
+
+pub meet-listen_on_all-returns-else-listen_at : goal.meet-listen_on_all-returns-else-listen_at-goal
+meet-listen_on_all-returns-else-listen_at it = record {
+  plain = record { count = tt };
+  io = timely_then
+    (timely_then it.loop-number.invariant.0 (if_none it.listen_at-listener.result it.in-None.is it.listen_at-listener.ensures.io))
+    (closes_timely it.as_slice.result.now it.close_all.ensures.io);
+}
+
+pub meet-listen_on_all-loop-number-preserved : goal.meet-listen_on_all-loop-number-preserved-goal
+meet-listen_on_all-loop-number-preserved it =
+    let (time, below, count, adds) = it.loop-number.invariant in
+    let new_one = listening it.in-Some.is it.listen_at-listener.ensures.io in
+    let pushed = it.push.ensures.value in
+    (timely_then time (listening_timely new_one), omega only (it.loop-number-test.is, it.number.is),
+      ap length pushed ∙ length-append it.loop-number.listeners [ it.in-Some.field-0 ] ∙ ap (◌+ 1) count ∙ sym it.number.is,
+      λ more after rest.
+        subst (λ those. Listens it.args.address it.args.first those it.io.old after)
+          (sym (append_assoc it.loop-number.listeners [ it.in-Some.field-0 ] more) ∙ ap (◌++ more) (sym pushed))
+          (adds (it.in-Some.field-0 ∷ more) after
+            (it.listen_at-listener.io,
+              subst (λ address. Listening address it.in-Some.field-0 it.loop-number.io it.listen_at-listener.io) it.address_of.ensures.value new_one,
+              subst (λ port. Listens it.args.address port more it.listen_at-listener.io after) (next_port it.args.first it.number.is) rest)))
+  where
+    next_port : (first : ℕ) {number next : ℕ} → next ≡ number + 1 → first + next ≡ suc (first + number)
+    next_port first is = omega only is
+
+pub meet-listen_on_all-returns : goal.meet-listen_on_all-returns-goal
+meet-listen_on_all-returns it =
+    let (_, below, count, adds) = it.loop-number.invariant in
+    record {
+      plain = record { count = omega only (below, count, it.loop-number-test.is) };
+      io = subst (λ those. Listens it.args.address it.args.first those it.io.old it.loop-number.io) (append-nil it.loop-number.listeners)
+        (adds [] it.loop-number.io refl);
+    }
+
+-- ## `welcome_all`
+
+mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : List ℕ} {before after : List Exchange} where
+  enters_timely : {socket : ℕ} → IsQuick asked → Within deadline Opens
+      → Enters asked Opens deadline own wanted socket before after → Timely deadline before after
+  enters_timely is within it =
+      let (opened, early) = within.in_time it.opens in
+      timely_then (timely_then (tries_timely is within it.tries) opened) (timely_later early (greeted it.greets))
+
+  entered : {result : Option ℕ} {socket : ℕ} → result ≡ some socket
+      → EntersIf asked Opens deadline own wanted before after result → Enters asked Opens deadline own wanted socket before after
+  entered is = subst (EntersIf asked Opens deadline own wanted before after) is
+
+  not_entered : {result : Option ℕ} → IsQuick asked → Within deadline Opens → result ≡ none
+      → EntersIf asked Opens deadline own wanted before after result → Timely deadline before after
+  not_entered is_quick within is it =
+      tries_timely is_quick within (subst (EntersIf asked Opens deadline own wanted before after) is it).0
+
+pub meet-welcome_all-loop-listener-init : goal.meet-welcome_all-loop-listener-init-goal
+meet-welcome_all-loop-listener-init it =
+    let nothing = it.new-sockets.ensures.value in
+    let all : it.into_iter.result ≡ it.args.listeners.now = grind (it.into_iter.ensures.value) in
+    (nothing_yet, ap (λ those. 1 + length those) all,
+      λ more after rest. subst (λ those. Welcomes it.args.deadline it.args.home.now 1 it.args.listeners.now those it.io.old after)
+        (ap (◌++ more) (sym nothing))
+        (subst (λ those. Welcomes it.args.deadline it.args.home.now 1 those more it.io.old after) all rest))
+
+pub meet-welcome_all-welcome-socket-always : goal.meet-welcome_all-welcome-socket-always-goal
+meet-welcome_all-welcome-socket-always it = own_steps λ _. timely_then it.loop-listener.invariant.0
+
+pub meet-welcome_all-close_all-always : goal.meet-welcome_all-close_all-always-goal
+meet-welcome_all-close_all-always it =
+    own_steps λ _ closed. timely_then
+      (timely_then it.loop-listener.invariant.0
+        (not_entered lets_one_in (arrives_within it.in-Some.field-0.now it.args.deadline) it.in-None.is it.welcome-socket.ensures.io))
+      (timely_later omega closed)
+
+pub meet-welcome_all-returns-else-welcome : goal.meet-welcome_all-returns-else-welcome-goal
+meet-welcome_all-returns-else-welcome it = record {
+  plain = tt;
+  io = timely_then
+    (timely_then it.loop-listener.invariant.0
+      (not_entered lets_one_in (arrives_within it.in-Some.field-0.now it.args.deadline) it.in-None.is it.welcome-socket.ensures.io))
+    (closes_timely it.as_slice-else-welcome.result.now it.close_all.ensures.io);
+}
+
+pub meet-welcome_all-loop-listener-preserved : goal.meet-welcome_all-loop-listener-preserved-goal
+meet-welcome_all-loop-listener-preserved it =
+    let (time, count, adds) = it.loop-listener.invariant in
+    let step : it.loop-listener.listener-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let new_one = entered it.in-Some-welcome.is it.welcome-socket.ensures.io in
+    let pushed = it.push.ensures.value in
+    let words_are : it.as_slice.result.now ≡ hello it.args.home.now.job (record it.args.home.now.greeting { rank = it.loop-listener.rank }) =
+      it.as_slice.ensures.value ∙ it.hello-wanted.ensures.value in
+    let entry = subst
+      (λ own. Enters (lets_in it.in-Some.field-0.now) (Arrives it.in-Some.field-0.now it.args.deadline) it.args.deadline own
+        (hello it.args.home.now.job (record it.args.home.now.greeting { rank = it.loop-listener.rank })) it.in-Some-welcome.field-0
+        it.loop-listener.io it.welcome-socket.io) it.requires.plain.own
+      (subst (λ wanted. Enters (lets_in it.in-Some.field-0.now) (Arrives it.in-Some.field-0.now it.args.deadline) it.args.deadline it.args.own.now
+        wanted it.in-Some-welcome.field-0 it.loop-listener.io it.welcome-socket.io) words_are new_one) in
+    (timely_then time (enters_timely lets_one_in (arrives_within it.in-Some.field-0.now it.args.deadline) new_one),
+      omega only (count, ap length step, it.rank.is),
+      λ more after rest.
+        subst (λ those. Welcomes it.args.deadline it.args.home.now 1 it.args.listeners.now those it.io.old after)
+          (sym (append_assoc it.loop-listener.sockets [ it.in-Some-welcome.field-0 ] more) ∙ ap (◌++ more) (sym pushed))
+          (adds (it.in-Some-welcome.field-0 ∷ more) after
+            (subst (λ those. Welcomes it.args.deadline it.args.home.now it.loop-listener.rank those (it.in-Some-welcome.field-0 ∷ more) it.loop-listener.io after)
+              (sym step)
+              (it.welcome-socket.io, entry,
+                subst (λ rank. Welcomes it.args.deadline it.args.home.now rank it.borrow-next.new more it.welcome-socket.io after)
+                  (next_rank it.rank.is) rest))))
+  where
+    next_rank : {rank next : ℕ} → next ≡ rank + 1 → next ≡ suc rank
+    next_rank is = omega only is
+
+pub meet-welcome_all-returns : goal.meet-welcome_all-returns-goal
+meet-welcome_all-returns it =
+    let (_, _, adds) = it.loop-listener.invariant in
+    let none_left : it.loop-listener.listener-iterator ≡ [] = grind (it.next.ensures.value, it.in-None-next.is) in
+    record {
+      plain = tt;
+      io = subst (λ those. Welcomes it.args.deadline it.args.home.now 1 it.args.listeners.now those it.io.old it.loop-listener.io)
+        (append-nil it.loop-listener.sockets)
+        (adds [] it.loop-listener.io
+          (subst (λ those. Welcomes it.args.deadline it.args.home.now it.loop-listener.rank those [] it.loop-listener.io it.loop-listener.io)
+            (sym none_left) refl));
+    }
+
+-- ## All others at once
+
+welcomed_count : {deadline : ℕ} {home : Home} {rank : ℕ} (listeners sockets : List ℕ) {before after : List Exchange}
+    → Welcomes deadline home rank listeners sockets before after → length sockets ≡ length listeners
+welcomed_count [] [] _ = refl
+welcomed_count {home = home} (_ ∷ listeners) (_ ∷ sockets) (_, _, rest) = ap suc (welcomed_count {home = home} listeners sockets rest)
+welcomed_count [] (_ ∷ _) wrong = absurd wrong
+welcomed_count (_ ∷ _) [] wrong = absurd wrong
+
+listens_timely : {address : List ℕ} {port : ℕ} (listeners : List ℕ) {before after : List Exchange}
+    → Listens address port listeners before after → Timely 0 before after
+listens_timely [] {before} same = subst (Timely 0 before) same nothing_yet
+listens_timely (_ ∷ rest) (_, one, more) = timely_then (listening_timely one) (listens_timely rest more)
+
+welcomes_timely : {deadline : ℕ} {home : Home} {rank : ℕ} (listeners sockets : List ℕ) {before after : List Exchange}
+    → Welcomes deadline home rank listeners sockets before after → Timely deadline before after
+welcomes_timely {deadline} [] [] {before} same = subst (Timely deadline before) same nothing_yet
+welcomes_timely {deadline} {home} (listener ∷ listeners) (_ ∷ sockets) (_, one, rest) =
+    timely_then (enters_timely lets_one_in (arrives_within listener deadline) one) (welcomes_timely {home = home} listeners sockets rest)
+welcomes_timely [] (_ ∷ _) wrong = absurd wrong
+welcomes_timely (_ ∷ _) [] wrong = absurd wrong
+
+pub meet-meet_workers-listen_on_all-listeners-always : goal.meet-meet_workers-listen_on_all-listeners-always-goal
+meet-meet_workers-listen_on_all-listeners-always it = own_steps λ _. timely_later omega
+
+-- Whether all workers came or not.
+abbrev Came : (deadline : ℕ) (home : Home) (listeners : List ℕ) (before after : List Exchange) → Option (List ℕ) → Type 0
+Came deadline home listeners before after result =
+    elim result [
+      | some sockets ↦ Welcomes deadline home 1 listeners sockets before after
+      | none ↦ Timely deadline before after
+    ]
+
+came_timely : {deadline : ℕ} {home : Home} {listeners : List ℕ} {before after : List Exchange} (result : Option (List ℕ))
+    → Came deadline home listeners before after result → Timely deadline before after
+came_timely {home = home} {listeners} (some sockets) it = welcomes_timely {home = home} listeners sockets it
+came_timely none it = it
+
+all_met : {deadline : ℕ} {home : Home} {listeners : List ℕ} {before ready complete after : List Exchange}
+    (result : Option (List ℕ))
+    → length listeners ≡ home.greeting.ranks - 1 → Listens home.address (home.port + 101) listeners before ready
+    → Came deadline home listeners ready complete result → Closes listeners complete after
+    → elim result [ some sockets ↦ MeetsWorkers deadline home sockets before after | none ↦ Timely deadline before after ]
+all_met {listeners = listeners} {ready = ready} {complete} (some _) count opened welcomed closed = record {
+  listeners = listeners;
+  count = count;
+  ready = ready;
+  listens = opened;
+  complete = complete;
+  welcomes = welcomed;
+  done = closed;
+}
+all_met {listeners = listeners} none _ opened late closed =
+    timely_then (timely_then (timely_later omega (listens_timely listeners opened)) late) (closes_timely listeners closed)
+
+pub meet-meet_workers-welcome_all-sockets-always : goal.meet-meet_workers-welcome_all-sockets-always-goal
+meet-meet_workers-welcome_all-sockets-always it =
+    own_steps λ _. timely_then (timely_later omega (listens_timely it.in_ok-listeners.field-0
+      (if_some it.listen_on_all-listeners.result it.in_ok-listeners.is it.listen_on_all-listeners.ensures.io)))
+
+pub meet-meet_workers-close_all-always : goal.meet-meet_workers-close_all-always-goal
+meet-meet_workers-close_all-always it =
+    own_steps λ _ closed. timely_then
+      (timely_then
+        (timely_later omega (listens_timely it.in_ok-listeners.field-0
+          (if_some it.listen_on_all-listeners.result it.in_ok-listeners.is it.listen_on_all-listeners.ensures.io)))
+        (came_timely {home = it.args.home.now} it.welcome_all-sockets.result it.welcome_all-sockets.ensures.io))
+      (timely_later omega closed)
+
+pub meet-meet_workers-returns-in_err-listeners : goal.meet-meet_workers-returns-in_err-listeners-goal
+meet-meet_workers-returns-in_err-listeners it = record {
+  plain = tt;
+  io = timely_later omega (if_none it.listen_on_all-listeners.result it.in_err-listeners.is it.listen_on_all-listeners.ensures.io);
+}
+
+pub meet-meet_workers-returns : goal.meet-meet_workers-returns-goal
+meet-meet_workers-returns it =
+    let listeners = it.in_ok-listeners.field-0 in
+    record {
+      plain = tt;
+      io = all_met {home = it.args.home.now} {listeners = listeners} it.welcome_all-sockets.result
+        (if_some it.listen_on_all-listeners.result it.in_ok-listeners.is it.listen_on_all-listeners.ensures.plain.count)
+        (if_some it.listen_on_all-listeners.result it.in_ok-listeners.is it.listen_on_all-listeners.ensures.io)
+        (subst (λ those. Came it.args.deadline it.args.home.now those it.listen_on_all-listeners.io it.welcome_all-sockets.io it.welcome_all-sockets.result)
+          it.as_slice.ensures.value it.welcome_all-sockets.ensures.io)
+        (subst (λ those. Closes those it.welcome_all-sockets.io it.close_all.io) it.as_slice-2.ensures.value it.close_all.ensures.io);
+    }
+
+pub meet-meet-returns-in_err-socket : goal.meet-meet-returns-in_err-socket-goal
+meet-meet-returns-in_err-socket it = record {
+  plain = tt;
+  io = not_entered makes_one (reaches_within it.address_of-address.result it.args.deadline) it.in_err-socket.is it.find_root-socket.ensures.io;
+}
+
+-- ## `start`
+
+mod _ {deadline : ℕ} {home : Home} {sockets : List ℕ} {before after : List Exchange} where
+  met_count : Meets deadline home sockets before after → length sockets ≡ cond (eqb home.greeting.rank 0) (home.greeting.ranks - 1) 1
+  met_count it = elim (either (eqb home.greeting.rank 0) it) [
+    | inl (is, workers) ↦
+        welcomed_count {home = home} workers.listeners sockets workers.welcomes ∙ workers.count
+          ∙ ap (λ test. cond test (home.greeting.ranks - 1) 1) (sym is)
+    | inr (is, (_, only_one, _)) ↦ ap length only_one ∙ ap (λ test. cond test (home.greeting.ranks - 1) 1) (sym is)
+  ]
+
+  met_timely : Meets deadline home sockets before after → Timely deadline before after
+  met_timely it = elim (either (eqb home.greeting.rank 0) it) [
+    | inl (_, workers) ↦
+        timely_then
+          (timely_then (timely_later omega (listens_timely workers.listeners workers.listens))
+            (welcomes_timely {home = home} workers.listeners sockets workers.welcomes))
+          (closes_timely workers.listeners workers.done)
+    | inr (_, (_, _, root)) ↦
+        enters_timely makes_one (reaches_within (address_of home.address (home.port + 100 + home.greeting.rank)) deadline) root
+  ]
+
+pub meet-start-returns-then-port-gt65371 : goal.meet-start-returns-then-port-gt65371-goal
+meet-start-returns-then-port-gt65371 _ = record { plain = tt; io = nothing_yet; }
+
+pub meet-start-new-links-requires : goal.meet-start-new-links-requires-goal
+meet-start-new-links-requires it =
+    (it.if-rank-ranks.is, it.if-ranks-lt2.is, it.if-ranks-gt64.is,
+      inr (met_count {home = it.args.home.now} (if_some it.meet-sockets.result it.in-Some.is it.meet-sockets.ensures.io)))
+
+pub meet-start-agree-always : goal.meet-start-agree-always-goal
+meet-start-agree-always it =
+    own_steps λ _. timely_then
+      (met_timely {home = it.args.home.now} (if_some it.meet-sockets.result it.in-Some.is it.meet-sockets.ensures.io))
+
+-- What broke while the ranks compared their agreements was in time too.
+breaks_timely : {deadline : ℕ} {links : Links} {Wrong : (before after : List Exchange) → Type 0} {before after : List Exchange}
+    → ((before after : List Exchange) → Wrong before after → Timely deadline before after)
+    → Breaks links Wrong before after → Timely deadline before after
+breaks_timely {deadline} {before = before} _ (inl (_, same)) = subst (Timely deadline before) same nothing_yet
+breaks_timely {links = links} {before = before} each (inr (middle, wrong, closed)) =
+    timely_then (each before middle wrong) (closes_timely links.sockets closed)
+
+round_timely : {deadline kind : ℕ} {own : List ℕ} {links : Links} {before after : List Exchange}
+    → RoundBreaks deadline kind own links before after → Timely deadline before after
+round_timely {deadline} {kind} {own} {links} {before} {after} it = elim (either (eqb links.rank 0) it) [
+    | inl (_, root) ↦ of_root root
+    | inr (_, worker) ↦ of_worker worker
+  ]
+  where
+    hearing : {turn count : ℕ} {before after : List Exchange}
+        → Breaks links (HeardPart deadline turn kind count links.sockets) before after → Timely deadline before after
+    hearing {turn} {count} =
+        breaks_timely {links = links} {Wrong = HeardPart deadline turn kind count links.sockets} λ _ _ part. talks_timely part.talks
+
+    telling : {turn : ℕ} {body : List ℕ} {before after : List Exchange}
+        → Breaks links (ToldPart deadline turn kind body links.sockets) before after → Timely deadline before after
+    telling {turn} {body} =
+        breaks_timely {links = links} {Wrong = ToldPart deadline turn kind body links.sockets} λ _ _ part. talks_timely part.talks
+
+    of_root : RootBreaks deadline kind own links before after → Timely deadline before after
+    of_root (while_hearing broke) = hearing broke
+    of_root (while_telling _ _ _ _ heard broke) = timely_then (talks_timely heard) (telling broke)
+
+    of_worker : WorkerBreaks deadline kind own links before after → Timely deadline before after
+    of_worker (while_asking broke) = telling broke
+    of_worker (while_waiting _ told broke) = timely_then (talks_timely told) (hearing broke)
+    of_worker (misquoted _ _ talks _ closed) = timely_then (talks_timely talks) (closes_timely links.sockets closed)
+
+broken_timely : {deadline : ℕ} {own : Agreement} {old new : Links} {before after : List Exchange}
+    → Agrees deadline own old new before after Agreed.Broken → Timely deadline before after
+broken_timely {own = own} {old} it = elim it.outcome.1 [
+    | inl broke ↦ round_timely {own = agreement_words own} {links = old} broke
+    | inr (_, _, (_, _, _, _, talks), _, closed) ↦ timely_then (talks_timely talks) (closes_timely old.sockets closed)
+  ]
+
+pub meet-start-returns : goal.meet-start-returns-goal
+meet-start-returns it =
+    let home = it.args.home.now in
+    let met = if_some it.meet-sockets.result it.in-Some.is it.meet-sockets.ensures.io in
+    let agreed : Agrees it.args.deadline it.args.own.now (fresh home it.in-Some.field-0) it.borrow-agree.new it.meet-sockets.io it.agree.io it.agree.result =
+      subst (λ links. Agrees it.args.deadline it.args.own.now links it.borrow-agree.new it.meet-sockets.io it.agree.io it.agree.result)
+        it.new-links.ensures.value it.agree.ensures.io in
+    let starts : (result : Agreed) → it.agree.result ≡ result
+          → Starts it.args.deadline home it.args.own.now it.borrow-agree.new result it.io.old it.agree.io =
+      λ result is. record {
+        sockets = it.in-Some.field-0;
+        middle = it.meet-sockets.io;
+        count = met_count {home = home} met;
+        meets = met;
+        agrees = subst (Agrees it.args.deadline it.args.own.now (fresh home it.in-Some.field-0) it.borrow-agree.new it.meet-sockets.io it.agree.io) is agreed;
+      } in
+    record {
+      plain = tt;
+      io = elim it.match-agree.branch [
+        | inl way ↦
+            subst (StartsAs it.args.deadline home it.args.own.now it.io.old it.agree.io) (sym way.value-is) (starts Agreed.Yes way.in-Yes.is)
+        | inr (inl way) ↦
+            subst (StartsAs it.args.deadline home it.args.own.now it.io.old it.agree.io) (sym way.value-is)
+              (it.borrow-agree.new, starts (Agreed.Differ way.in-Differ.field-0) way.in-Differ.is)
+        | inr (inr way) ↦
+            subst (StartsAs it.args.deadline home it.args.own.now it.io.old it.agree.io) (sym way.value-is)
+              (timely_then (met_timely {home = home} met) (broken_timely (starts Agreed.Broken way.in-Broken.is).agrees))
+      ];
+    }

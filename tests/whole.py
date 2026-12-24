@@ -1,0 +1,736 @@
+#!/usr/bin/env python3
+"""Starts the whole engine on one Linux machine with `launch/start.sh`, and is its client over HTTP.
+
+    tests/whole.py ENGINE [NAME...]
+
+ENGINE is the program for all four ranks. Four directories are the nodes, and a script takes the place of SSH. The
+movers are the stand-ins of `tests/play`: four processes that compute a toy model and refuse any order that a mover
+wouldn't take. It needs neither a GPU nor network cards.
+
+What a client should get is computed apart: `tests/play/alone.cpp` runs the toy model one token at a time, and this
+script writes the prompts, reads the tokens and cuts the text by itself. So nothing here asks the engine what is
+right."""
+
+import codecs
+import contextlib
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LAUNCH = HERE.parent / 'launch'
+ENGINE = None
+PORT, MEETING = 18299, 29710
+# The time for things that take a moment. The machine may be busy.
+SOON = 60
+
+SSH = '''#!/bin/bash
+# HOST COMMAND: the host is a directory.
+export HOME="$NODES/$1"
+cd "$HOME" && exec bash -c "$2"
+'''
+# What the launcher gives a mover comes after the ring. A node with a file `silent` has one that never answers.
+MOVER = '''#!/bin/bash
+[ ! -e "$HOME/silent" ] || exec sleep 3600
+exec "$NODES/bin/mover" "$NODES/ring" "$@"
+'''
+
+# ---- The tokens of the toy
+
+START, END, PAD, FIRST = 0, 1, 2, 3
+THINK, THINK_END, SYSTEM, USER, ASSISTANT = 128798, 128799, 128802, 128803, 128804
+SPECIALS = {
+    '<｜begin▁of▁sentence｜>': START, '<｜end▁of▁sentence｜>': END, '<｜▁pad▁｜>': PAD,
+    '<think>': THINK, '</think>': THINK_END,
+    '<｜System｜>': SYSTEM, '<｜User｜>': USER, '<｜Assistant｜>': ASSISTANT, '<｜deepseek_image｜>': 128815, '｜DSML｜': 128816,
+    '<｜point｜>': 129269, '<｜/point｜>': 129270, '<｜polygon｜>': 129271, '<｜/polygon｜>': 129272, '<｜box｜>': 129273,
+    '<｜/box｜>': 129274, '<｜ref｜>': 129275, '<｜/ref｜>': 129276,
+}
+# Each byte is a token. Those that can be read come first, so a small toy says only these.
+READABLE = [10, *range(32, 127)]
+BYTES = READABLE + [byte for byte in range(256) if byte not in READABLE]
+TOKEN_OF = {byte: FIRST + at for at, byte in enumerate(BYTES)}
+SAYS = {**{token: text.encode() for text, token in SPECIALS.items()},
+        **{token: bytes([byte]) for byte, token in TOKEN_OF.items()}}
+FEW, ALL = FIRST + len(READABLE), FIRST + 256
+
+# What Rust's `trim` cuts. Python's `strip` takes more.
+BLANKS = '\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000' + ''.join(map(chr, range(0x2000, 0x200b)))
+
+
+def tokenizer():
+    """A `tokenizer.json` without merges. A byte is written as the letter that GPT-2 has for it."""
+    plain = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    letters, more = {}, 0
+    for byte in range(256):
+        letters[byte] = chr(byte if byte in plain else 256 + more)
+        more += byte not in plain
+    vocab = {letters[byte]: token for byte, token in TOKEN_OF.items()}
+    added = [{'id': token, 'content': text, 'special': True} for text, token in SPECIALS.items()]
+    return json.dumps({'version': '1.0', 'added_tokens': added, 'model': {'type': 'BPE', 'vocab': vocab, 'merges': []}})
+
+
+def tokens_of(text):
+    return [TOKEN_OF[byte] for byte in text.encode()]
+
+
+def text_of(tokens):
+    """What the tokens say. Bytes that are no UTF-8 become U+FFFD, also if the text ends in the middle of a letter."""
+    return codecs.decode(b''.join(SAYS[token] for token in tokens if token != END), 'utf-8', 'replace')
+
+
+def talk(messages, effort=None):
+    """The prompt for a conversation of a system message and turns of a user and the model."""
+    out = [START]
+    if effort is not None or messages[0][0] == 'system': out.append(SYSTEM)
+    if effort is not None:
+        out += tokens_of(f'Reasoning Effort: {effort} (range 1-100, the higher the value, the more thorough the '
+                         'reasoning)\n\n')
+    for at, (role, text) in enumerate(messages):
+        if role == 'user': out += [USER, *tokens_of(text), ASSISTANT]
+        last = at == len(messages) - 1
+        if role == 'user': out.append(THINK if effort is not None and last else THINK_END)
+        if role == 'assistant': out += [*tokens_of(text), END]
+        if role == 'system': out += tokens_of(text)
+    return out
+
+
+class Model:
+    """The toy model, one token at a time."""
+
+    def __init__(self, program, words):
+        self.words, self.lock = words, threading.Lock()
+        self.process = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.stdout.close()
+        self.process.wait()
+
+    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END):
+        """The tokens that a request gets, with the one that ends them."""
+        bits = [struct.unpack('<I', struct.pack('<f', one))[0] for one in (temperature, top_p)]
+        line = [self.words, most, stop, seed & 0xffffffff, seed >> 32, *bits, top_k, *prompt]
+        with self.lock:
+            print(*line, file=self.process.stdin, flush=True)
+            return [int(one) for one in self.process.stdout.readline().split()]
+
+
+class Wanted:
+    """What a client should get: the text, why it ends, and how many tokens it took."""
+
+    def __init__(self, tokens, most, stops=()):
+        self.why = 'stop' if tokens[-1] == END else 'length'
+        self.tokens, self.text, self.stop = tokens, text_of(tokens), None
+        for count in range(1, len(tokens) + 1) if stops else ():
+            # A stop text counts from the token on that ends it.
+            text = text_of(tokens[:count])
+            found = [(text.find(stop), stop) for stop in stops if stop in text]
+            if found:
+                at, self.stop = min(found)
+                self.tokens, self.text, self.why = tokens[:count], text[:at], 'stop'
+                break
+
+
+# ---- The client
+
+class Answer:
+    """A connection to the server, and what came back."""
+
+    def __init__(self, path, body=None, port=PORT, limit=SOON, method=None):
+        self.socket = socket.create_connection(('127.0.0.1', port), timeout=limit)
+        data = b'' if body is None else json.dumps(body).encode()
+        method = method or ('GET' if body is None else 'POST')
+        head = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {len(data)}\r\n'
+        self.socket.sendall((head + 'Content-Type: application/json\r\n\r\n').encode() + data)
+        self.bytes, self.status, self.head = b'', None, None
+
+    def more(self):
+        """Some more bytes. False after the last ones."""
+        part = self.socket.recv(65536)
+        self.bytes += part
+        if self.status is None and b'\r\n\r\n' in self.bytes:
+            head, self.bytes = self.bytes.split(b'\r\n\r\n', 1)
+            lines = head.decode().split('\r\n')
+            self.status = int(lines[0].split()[1])
+            self.head = {name.lower(): value.strip() for name, value in (line.split(':', 1) for line in lines[1:])}
+        return bool(part)
+
+    def whole(self):
+        while self.more(): pass
+        self.socket.close()
+        length = (self.head or {}).get('content-length')
+        if length is not None and int(length) != len(self.bytes): raise AssertionError('the answer is not whole')
+        return self
+
+    def until(self, count):
+        """Waits for so many events."""
+        while self.bytes.count(b'\n\n') < count:
+            if not self.more(): return self
+        return self
+
+    def json(self):
+        return json.loads(self.whole().bytes)
+
+    def events(self):
+        """The events of a stream, as (name, data). What comes after the last one has to be nothing."""
+        *all_of, rest = self.bytes.decode().split('\n\n')
+        if rest: raise AssertionError(f'the stream ends in the middle of an event: {rest!r}')
+        found = []
+        for one in all_of:
+            fields = [line.split(': ', 1) for line in one.split('\n') if not line.startswith(':')]
+            if not fields: continue
+            fields = dict(fields)
+            data = fields['data']
+            found.append((fields.get('event'), data if data == '[DONE]' else json.loads(data)))
+        return found
+
+    def leave(self):
+        """Closes at once, without reading the rest."""
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+        self.socket.close()
+
+
+def runs(pid):
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1][0] != 'Z'
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+class Whole(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.built = Path(tempfile.mkdtemp(prefix='whole-'))
+        cls.addClassCleanup(shutil.rmtree, cls.built, ignore_errors=True)
+        for name, source in ('mover', 'process'), ('alone', 'alone'):
+            subprocess.run(['g++', '-std=c++17', '-O2', HERE / 'play' / f'{source}.cpp', '-o', cls.built / name],
+                           check=True)
+
+    def setUp(self):
+        self.nodes = Path(tempfile.mkdtemp(prefix='whole-'))
+        self.addCleanup(shutil.rmtree, self.nodes, ignore_errors=True)
+        self.addCleanup(self.kill_all)
+        (self.nodes / 'bin').mkdir()
+        shutil.copy(self.built / 'mover', self.nodes / 'bin' / 'mover')
+        self.write(self.nodes / 'ssh', SSH)
+        for rank in range(4):
+            packs = self.home(rank) / 'models' / 'ds41-pack-tp4'
+            packs.mkdir(parents=True)
+            (self.home(rank) / 'ds41-run').mkdir()
+            shutil.copy(ENGINE, self.home(rank) / 'ds41-run' / 'engine')
+            (self.home(rank) / 'ds41-run' / 'engine').chmod(0o755)
+            self.write(self.home(rank) / 'ds41-run' / 'mover', MOVER)
+            (packs / 'tokenizer.json').write_text(tokenizer())
+            for name in ('pack_manifest.json', 'engram_hash_meta_1214.bin'): (packs / name).write_text(name)
+            for name in (f'engram_L1_rank{rank}.bin', f'engram_L14_rank{rank}.bin'): (packs / name).write_text(name)
+        # The nodes are one machine, so each rank needs an address of its own only in the list.
+        self.settings = {
+            'DS41_HOSTS': 'node0 node1 node2 node3', 'DS41_SSH': str(self.nodes / 'ssh'), 'NODES': str(self.nodes),
+            'DS41_PEERS': ','.join([f'127.0.0.1:{MEETING}'] * 4), 'DS41_PORT': str(PORT), 'DS41_PREBOOT_COMPACT': '0',
+            'DS41_MAX_SLOTS': '6', 'DS41_KV_TOKENS': '400000', 'DS41_MAX_MODEL_LEN': '100000',
+            'DS41_KV_FLOOR_MIB': '3072', 'DS41_STOP_TIMEOUT': '20', 'DS41_HEALTH_TIMEOUT': '180',
+        }
+        self.model = None
+
+    # ---- The nodes
+
+    def write(self, path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def home(self, rank):
+        return self.nodes / f'node{rank}'
+
+    def run_dir(self, rank):
+        return self.home(rank) / '.cache' / 'ds41-rattle'
+
+    def log(self, rank):
+        path = self.run_dir(rank) / f'rank{rank}.log'
+        return path.read_text(errors='replace') if path.exists() else ''
+
+    def logs(self):
+        return ''.join(f'\n---- rank {rank}\n{self.log(rank)[-3000:]}' for rank in range(4))
+
+    def call(self, script, *args, limit=600, **settings):
+        env = {name: value for name, value in os.environ.items() if not name.startswith('DS41_')}
+        done = subprocess.run(['bash', LAUNCH / script, *args], env={**env, **self.settings, **settings},
+                              capture_output=True, text=True, timeout=limit)
+        return done.returncode, done.stdout + done.stderr
+
+    def start(self, words=FEW, bad=0, **settings):
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers."""
+        for rank in range(4):
+            (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
+                f'toy {words} 639 4294967295 {bad} 1\n')
+        status, said = self.call('start.sh', **settings)
+        self.assertEqual(status, 0, said + self.logs())
+        self.assertIn('it answers', said)
+        self.model = Model(self.built / 'alone', words)
+        self.addCleanup(self.model.close)
+        return said
+
+    def keeper(self, rank):
+        return int((self.run_dir(rank) / f'rank{rank}.pid').read_text().split()[0])
+
+    def family(self, pid):
+        """The process and all that it has started."""
+        below = subprocess.run(['pgrep', '-s', str(pid)], capture_output=True, text=True).stdout.split()
+        return [int(one) for one in below]
+
+    def child(self, rank, name):
+        """The engine or the mover of a rank."""
+        path = {'engine': f'node{rank}/ds41-run/engine', 'mover': 'bin/mover'}[name]
+        for pid in self.family(self.keeper(rank)):
+            with contextlib.suppress(FileNotFoundError):
+                first = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')[0]
+                if first == str(self.nodes / path).encode(): return pid
+        self.fail(f'rank {rank} has no {name}')
+
+    def kill_all(self):
+        for rank in range(4):
+            if (self.run_dir(rank) / f'rank{rank}.pid').exists():
+                for pid in self.family(self.keeper(rank)):
+                    with contextlib.suppress(ProcessLookupError): os.kill(pid, signal.SIGKILL)
+
+    def ends(self, pid, seconds):
+        end = time.time() + seconds
+        while runs(pid) and time.time() < end: time.sleep(0.05)
+        self.assertFalse(runs(pid), f'process {pid} still runs' + self.logs())
+
+    def nothing_runs(self):
+        for rank in range(4): self.assertFalse((self.run_dir(rank) / f'rank{rank}.pid').exists())
+        mine = subprocess.run(['pgrep', '-f', str(self.nodes)], capture_output=True, text=True).stdout.split()
+        self.assertEqual([pid for pid in mine if runs(pid) and int(pid) != os.getpid()], [])
+
+    def stop(self):
+        """All eight processes end well, and nothing is left over."""
+        status, said = self.call('stop.sh')
+        # Rank 0 stops the others too, so one may have ended before its own signal. None has to be killed.
+        ends = said.count('has ended') + said.count('had ended already')
+        self.assertEqual((status, ends), (0, 4), said + self.logs())
+        for rank in range(4): self.assertIn('the mover ended with 0, the engine with 0', self.log(rank), self.logs())
+        self.nothing_runs()
+
+    # ---- The three interfaces, whole and as streams
+
+    def check(self, answer, want, prompt, kind, streams, thinks=False, cached=None):
+        """Compares an answer with what it should be. `cached` is how many tokens may have been there, at least."""
+        if answer.status is None:
+            # The engine is gone. The keepers soon write how it ended.
+            time.sleep(5)
+            self.fail(self.logs())
+        self.assertEqual(answer.status, 200, answer.bytes)
+        text, thought, why, usage = getattr(self, f'{kind}_{"stream" if streams else "whole"}')(answer)
+        # As in ds41-fast: `parse_completion` and `emit_prose_segment` cut the blanks at both ends of a chat's text, and
+        # the line feeds before a thought.
+        said = want.text if kind == 'text' else want.text.lstrip('\n') if thinks else want.text.strip(BLANKS)
+        self.assertEqual((text, thought), ('', said) if thinks else (said, ''))
+        self.assertEqual(why, want.why)
+        self.assertEqual((usage['prompt'], usage['written']), (len(prompt), len(want.tokens)))
+        self.assertLessEqual(usage['cached'], len(prompt))
+        if cached is not None: self.assertGreaterEqual(usage['cached'], cached)
+        return usage
+
+    @staticmethod
+    def open_usage(usage):
+        assert usage['total_tokens'] == usage['prompt_tokens'] + usage['completion_tokens']
+        return {'prompt': usage['prompt_tokens'], 'written': usage['completion_tokens'],
+                'cached': usage['prompt_tokens_details']['cached_tokens']}
+
+    def text_whole(self, answer):
+        body = json.loads(answer.bytes)
+        self.assertEqual(body['object'], 'text_completion')
+        [choice] = body['choices']
+        return choice['text'], '', choice['finish_reason'], self.open_usage(body['usage'])
+
+    def text_stream(self, answer):
+        events = [data for _, data in answer.events()]
+        self.assertEqual(events.pop(), '[DONE]')
+        usage = events.pop()
+        self.assertEqual(usage['choices'], [])
+        whys = [event['choices'][0]['finish_reason'] for event in events]
+        self.assertEqual([why for why in whys[:-1] if why is not None], [])
+        return ''.join(event['choices'][0]['text'] for event in events), '', whys[-1], self.open_usage(usage['usage'])
+
+    def chat_whole(self, answer):
+        body = json.loads(answer.bytes)
+        self.assertEqual(body['object'], 'chat.completion')
+        [choice] = body['choices']
+        said = choice['message']
+        self.assertEqual(said['role'], 'assistant')
+        return (said.get('content') or '', said.get('reasoning_content') or '', choice['finish_reason'],
+                self.open_usage(body['usage']))
+
+    def chat_stream(self, answer):
+        events = [data for _, data in answer.events()]
+        self.assertEqual(events.pop(), '[DONE]')
+        usage = [event['usage'] for event in events if event.get('usage')]
+        self.assertEqual(len(usage), 1, events[-2:])
+        choices = [event['choices'][0] for event in events if event['choices']]
+        whys = [choice['finish_reason'] for choice in choices]
+        self.assertEqual([why for why in whys[:-1] if why is not None], [])
+        both = [''.join(choice['delta'].get(name) or '' for choice in choices)
+                for name in ('content', 'reasoning_content')]
+        return *both, whys[-1], self.open_usage(usage[0])
+
+    def message_usage(self, usage):
+        cached = usage['cache_read_input_tokens']
+        self.assertEqual(usage['cache_creation_input_tokens'], 0)
+        return {'prompt': usage['input_tokens'] + cached, 'written': usage['output_tokens'], 'cached': cached}
+
+    WHY = {'end_turn': 'stop', 'stop_sequence': 'stop', 'max_tokens': 'length'}
+
+    def message_whole(self, answer):
+        body = json.loads(answer.bytes)
+        self.assertEqual((body['type'], body['role']), ('message', 'assistant'))
+        said = {'text': '', 'thinking': ''}
+        for block in body['content']: said[block['type']] += block[block['type']]
+        return said['text'], said['thinking'], self.WHY[body['stop_reason']], self.message_usage(body['usage'])
+
+    def message_stream(self, answer):
+        events = [(name, data) for name, data in answer.events() if name != 'ping']
+        for name, data in events: self.assertEqual(name, data['type'])
+        names = [name for name, _ in events]
+        self.assertEqual((names[0], names[-2:]), ('message_start', ['message_delta', 'message_stop']))
+        said, open_one = {'text': '', 'thinking': ''}, None
+        for name, data in events[1:-2]:
+            if name == 'content_block_start':
+                self.assertIsNone(open_one)
+                open_one = (data['index'], data['content_block']['type'])
+            elif name == 'content_block_delta':
+                self.assertEqual(data['index'], open_one[0])
+                said[open_one[1]] += data['delta'][open_one[1]]
+            else:
+                self.assertEqual((name, data['index']), ('content_block_stop', open_one[0]))
+                open_one = None
+        self.assertIsNone(open_one)
+        end = events[-2][1]
+        usage = {**events[0][1]['message']['usage'], **end['usage']}
+        return said['text'], said['thinking'], self.WHY[end['delta']['stop_reason']], self.message_usage(usage)
+
+    def request(self, dice, kind, streams, prompt=None, most=None, stops=(), thinks=False, sampled=None):
+        """A path, a body, the prompt's tokens, and what should come of it."""
+        most = most or dice.choice([1, 2, 7, 40, 120, 300])
+        sampled = dice.random() < 0.5 if sampled is None else sampled
+        sample = {'seed': dice.randrange(1 << 53), 'temperature': 0.0}
+        # Four machines sample without `top_p` and `top_k`.
+        if sampled: sample['temperature'] = dice.choice([0.25, 0.5, 1.0])
+        prompt = prompt if prompt is not None else words(dice, dice.choice([1, 5, 40, 200, 1500, 6000]))
+        body = {'model': 'toy', 'max_tokens': most, 'stream': streams, **sample}
+        if kind == 'text':
+            if isinstance(prompt, str): body['add_special_tokens'] = True
+            tokens = [START, *tokens_of(prompt)] if isinstance(prompt, str) else prompt
+            body['prompt'], path = prompt, '/v1/completions'
+            if stops: body['stop'] = list(stops)
+            if streams: body['stream_options'] = {'include_usage': True}
+        else:
+            turns = [('user', prompt)] if isinstance(prompt, str) else prompt
+            tokens = talk(turns, 75 if thinks else None)
+            system = [text for role, text in turns if role == 'system']
+            said = [{'role': role, 'content': text} for role, text in turns if role != 'system']
+            if kind == 'chat':
+                body['messages'] = [{'role': 'system', 'content': text} for text in system] + said
+                body['reasoning_effort'], path = 'high' if thinks else 'none', '/v1/chat/completions'
+                if stops: body['stop'] = list(stops)
+                if streams: body['stream_options'] = {'include_usage': True}
+            else:
+                body['messages'], path = said, '/v1/messages'
+                if system: body['system'] = system[0]
+                if thinks: body['thinking'] = {'type': 'enabled', 'budget_tokens': 9000}
+                if stops: body['stop_sequences'] = list(stops)
+        want = Wanted(self.model.says(tokens, most, sample['seed'], sample['temperature']), most, stops)
+        return path, body, tokens, want
+
+    def ask(self, dice, kind, streams, cached=None, **how):
+        path, body, tokens, want = self.request(dice, kind, streams, **how)
+        return self.check(Answer(path, body).whole(), want, tokens, kind, streams, how.get('thinks', False), cached)
+
+    def works(self):
+        """It still answers as it should."""
+        self.ask(random.Random(time.time_ns()), 'text', False, prompt='does it still work?', most=20)
+
+    def numbers(self):
+        """What `/metrics` says."""
+        text, found = Answer('/metrics').whole().bytes.decode(), {}
+        for line in text.splitlines():
+            if line and not line.startswith('#'):
+                name, value = line.rsplit(' ', 1)
+                found[name] = float(value)
+        return found
+
+    # ---- The tests
+
+    def test_pages(self):
+        self.start()
+        self.assertEqual(Answer('/health_generate').whole().status, 200)
+        self.assertEqual(Answer('/health').whole().status, 200)
+        models = Answer('/v1/models').json()
+        self.assertEqual(models['object'], 'list')
+        self.assertTrue(models['data'][0]['id'])
+        self.assertEqual(Answer('/nowhere').whole().status, 404)
+        self.stop()
+
+    def test_numbers(self):
+        self.start()
+        before = self.numbers()
+        self.assertTrue(before, 'there is nothing in /metrics')
+        self.assertEqual((before['ds41_slots_total'], before['ds41_active_slots']), (6, 0))
+        path, body, tokens, want = self.request(random.Random(0), 'text', False, prompt='a', most=40)
+        self.check(Answer(path, body).whole(), want, tokens, 'text', False)
+        self.assertEqual(self.numbers()['ds41_emitted_tokens_total'] - before['ds41_emitted_tokens_total'],
+                         len(want.tokens))
+        self.stop()
+
+    def test_a_ring_of_cables(self):
+        for rank in range(4):
+            (self.home(rank) / 'lib').mkdir()
+            (self.home(rank) / 'lib' / 'libsparknet_roce.so').write_text('no library')
+            (self.home(rank) / 'cables.map').write_text('which card leads where')
+        self.start(DS41_SPARKNET_MAP='~/cables.map', DS41_SPARKNET_LIB_DIR='~/lib')
+        self.ask(random.Random(10), 'chat', True, prompt='by cable', most=60)
+        self.stop()
+
+    def test_each_interface(self):
+        self.start()
+        dice = random.Random(1)
+        for kind in 'text', 'chat', 'message':
+            for streams in False, True:
+                for thinks in (False, True) if kind != 'text' else (False,):
+                    for prompt in words(dice, 3), words(dice, 700), words(dice, 9000):
+                        for most in 1, 60:
+                            with self.subTest(kind=kind, streams=streams, thinks=thinks, prompt=len(prompt), most=most):
+                                self.ask(dice, kind, streams, prompt=prompt, most=most, thinks=thinks)
+        # The prompt's tokens as numbers, and a system message.
+        self.ask(dice, 'text', False, prompt=[START, *tokens_of('numbers')], most=30)
+        self.ask(dice, 'chat', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
+        self.ask(dice, 'message', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
+        self.stop()
+
+    def test_bytes_that_are_no_letters(self):
+        self.start(words=ALL)
+        dice = random.Random(2)
+        for kind in 'text', 'chat', 'message':
+            for streams in False, True:
+                for _ in range(4):
+                    with self.subTest(kind=kind, streams=streams): self.ask(dice, kind, streams, most=200)
+        self.stop()
+
+    def test_many_at_a_time(self):
+        self.start()
+        self.at_once(16, 6)
+        self.stop()
+
+    def at_once(self, clients, each=1):
+        """So many clients, and each has so many requests."""
+        failures, count = [], [0]
+
+        def client(number):
+            dice = random.Random(100 + number)
+            for _ in range(each):
+                kind, streams = dice.choice(['text', 'chat', 'message']), dice.random() < 0.5
+                try:
+                    self.ask(dice, kind, streams, thinks=kind != 'text' and dice.random() < 0.3)
+                    count[0] += 1
+                except Exception as wrong:
+                    failures.append(f'client {number}, {kind}, stream {streams}: {type(wrong).__name__} {wrong}'[:600])
+
+        threads = [threading.Thread(target=client, args=(number,)) for number in range(clients)]
+        for one in threads: one.start()
+        for one in threads: one.join()
+        self.assertEqual(failures, [], self.logs())
+        self.assertEqual(count[0], clients * each)
+
+    def test_the_same_start_again(self):
+        self.start()
+        dice = random.Random(3)
+        prompt = words(dice, 5000)
+        self.ask(dice, 'chat', False, prompt=prompt, most=30, sampled=False, thinks=False)
+        # The same once more needs nearly nothing of its prompt. Another end needs only that.
+        self.ask(dice, 'chat', False, prompt=prompt, most=30, sampled=False, thinks=False, cached=4000)
+        self.ask(dice, 'message', True, prompt=prompt, most=30, sampled=False, thinks=False, cached=4000)
+        # A conversation goes on from its last answer.
+        turns, before = [('user', words(dice, 3000))], 0
+        for _ in range(5):
+            path, body, tokens, want = self.request(dice, 'chat', True, prompt=turns, most=90)
+            self.check(Answer(path, body).whole(), want, tokens, 'chat', True, cached=before)
+            before = len(tokens) // 2
+            turns = turns + [('assistant', want.text.strip(BLANKS)), ('user', words(dice, 200))]
+        # Somebody with another salt gets nothing of it.
+        path, body, tokens, want = self.request(dice, 'text', False, prompt=prompt, most=5)
+        self.check(Answer(path, body).whole(), want, tokens, 'text', False)
+        usage = self.check(Answer(path, {**body, 'cache_salt': 'other'}).whole(), want, tokens, 'text', False)
+        self.assertEqual(usage['cached'], 0)
+        self.stop()
+
+    def test_stop_texts(self):
+        self.start()
+        dice = random.Random(4)
+        for round_ in range(12):
+            kind = ['text', 'chat', 'message'][round_ % 3]
+            prompt = words(dice, 50)
+            whole = self.request(dice, kind, False, prompt=prompt, most=200, sampled=False)[3].text
+            if len(whole) < 20: continue
+            at = dice.randrange(5, len(whole) - 4)
+            stops = [whole[at:at + dice.randrange(1, 4)], 'never said']
+            if not stops[0].strip(): continue
+            for streams in False, True:
+                with self.subTest(kind=kind, stop=stops[0], streams=streams):
+                    self.ask(dice, kind, streams, prompt=prompt, most=200, sampled=False, stops=stops)
+        self.works()
+        self.stop()
+
+    def test_a_client_that_goes_away(self):
+        self.start()
+        dice = random.Random(5)
+        # Twice as many as there are slots, and all want tokens for hours.
+        gone = []
+        for prompt, events in [('short', 3), (words(dice, 60000), 0), ('short', 10), (words(dice, 30000), 0)] * 3:
+            path, body, _, _ = self.request(dice, 'text', True, prompt=prompt, most=30, sampled=False)
+            gone.append(Answer(path, {**body, 'max_tokens': 90000 - len(prompt), 'ignore_eos': True}))
+            if len(gone) <= 4: gone[-1].until(events)
+            time.sleep(0.1)
+        for answer in gone: answer.leave()
+        # Their slots are free again.
+        self.works()
+        self.at_once(6)
+        self.stop()
+
+    def test_what_is_refused(self):
+        self.start()
+        for path, body, status in (
+            ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': -1}, 400),
+            ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': 1, 'top_p': 0.5}, 400),
+            ('/v1/completions', {'max_tokens': 5}, 400),
+            ('/v1/chat/completions', {'messages': 'none'}, 400),
+            ('/v1/messages', {'messages': [], 'max_tokens': 5}, 400),
+            ('/v1/completions', {'prompt': [START] * 100001, 'max_tokens': 5}, 400),
+        ):
+            with self.subTest(path=path, body=str(body)[:60]):
+                answer = Answer(path, body).whole()
+                self.assertEqual(answer.status, status, answer.bytes[:300])
+                self.assertIn('error', json.loads(answer.bytes))
+        answer = Answer('/v1/completions', method='GET').whole()
+        self.assertIn(answer.status, (404, 405))
+        self.works()
+        self.stop()
+
+    def test_rows_without_numbers(self):
+        self.start(bad=40)
+        dice, ends = random.Random(6), {'well': 0, 'badly': 0}
+        for _ in range(30):
+            streams = dice.random() < 0.5
+            path, body, tokens, want = self.request(dice, 'text', streams, most=40)
+            answer = Answer(path, body).whole()
+            fails = answer.status != 200 or streams and any(name == 'error' for name, _ in answer.events())
+            ends['badly' if fails else 'well'] += 1
+            if not fails: self.check(answer, want, tokens, 'text', streams)
+        self.assertGreater(ends['well'], 0, ends)
+        self.assertGreater(ends['badly'], 0, ends)
+        self.stop()
+
+    def test_an_idle_engine(self):
+        self.start()
+        self.works()
+        time.sleep(40)
+        self.works()
+        for rank in range(4): self.assertTrue(runs(self.keeper(rank)), self.logs())
+        self.stop()
+
+    def open_ones(self, limit=SOON):
+        """Requests that would run for a long time: streams, one without a stream, and one that waits, since the others
+        have nearly all pages. With each comes the text that it would get, or nothing for the one that waits."""
+        dice, found = random.Random(7), []
+        for kind, streams in ('text', True), ('chat', True), ('text', False), ('chat', True), ('message', True):
+            path, body, tokens, _ = self.request(dice, kind, streams, prompt=words(dice, 30), most=90, sampled=False)
+            body['max_tokens'] = 90000
+            text = None
+            if kind != 'message':
+                body['ignore_eos'] = True
+                text = text_of(self.model.says(tokens, 90000, body['seed'], stop=1 << 31))
+            found.append((kind, streams, Answer(path, body, limit=limit), text))
+            if text and streams: found[-1][2].until(20)
+        return found
+
+    def hear_of_the_end(self, found):
+        """Each client hears that this isn't all. What it got until then is right."""
+        for number, (kind, streams, answer, text) in enumerate(found):
+            with self.subTest(client=number, kind=kind, streams=streams):
+                answer.whole()
+                if answer.status != 200 or not streams:
+                    self.assertEqual(answer.status, 500, answer.bytes[:300])
+                    self.assertIn('error', json.loads(answer.bytes))
+                    self.assertFalse(text and streams, 'a stream that ran got a new status')
+                    continue
+                events = answer.events()
+                self.assertEqual(events[-1][0], 'error', events[-2:])
+                if text is None: continue
+                parts = [data['choices'][0] for name, data in events if name != 'error' and data.get('choices')]
+                said = ''.join(part['text'] if kind == 'text' else part['delta'].get('content') or '' for part in parts)
+                self.assertTrue(said)
+                self.assertTrue((text if kind == 'text' else text.lstrip(BLANKS)).startswith(said))
+                self.assertEqual([part['finish_reason'] for part in parts if part['finish_reason']], [])
+
+    def test_stops_while_requests_are_open(self):
+        self.start()
+        found = self.open_ones()
+        self.stop()
+        self.hear_of_the_end(found)
+
+    def fails_together(self, seconds):
+        """After a rank is gone, all others end soon and don't say that all is well."""
+        for rank in range(4): self.ends(self.keeper(rank), seconds)
+        for rank in range(4): self.assertNotIn('the mover ended with 0, the engine with 0', self.log(rank))
+        status, said = self.call('stop.sh')
+        self.assertEqual(status, 0, said)
+        self.nothing_runs()
+
+    def test_a_mover_that_is_killed(self):
+        for rank in 0, 2:
+            with self.subTest(rank=rank):
+                self.start()
+                found = self.open_ones()
+                os.kill(self.child(rank, 'mover'), signal.SIGKILL)
+                self.fails_together(40)
+                self.hear_of_the_end(found)
+
+    def test_a_mover_that_hangs(self):
+        self.start()
+        found = self.open_ones(limit=200)
+        os.kill(self.child(2, 'mover'), signal.SIGSTOP)
+        self.fails_together(150)
+        self.hear_of_the_end(found)
+
+    def test_a_mover_that_never_loads(self):
+        (self.home(2) / 'silent').touch()
+        for rank in range(4):
+            (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text('toy 99 639 9999 0 1\n')
+        status, said = self.call('start.sh', DS41_HEALTH_TIMEOUT='25', DS41_STOP_TIMEOUT='5')
+        self.assertEqual(status, 1, said)
+        self.assertIn('is stopped again', said)
+        self.nothing_runs()
+
+
+def words(dice, count):
+    """A text of so many letters."""
+    out = ''
+    while len(out) < count: out += dice.choice(['the ', 'cat ', 'sat, ', 'über ', 'zu ', '42 ', 'no.\n', '∀x ', 'and '])
+    return out[:count].strip() or 'a'
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 2: sys.exit(__doc__)
+    ENGINE = Path(sys.argv.pop(1)).resolve()
+    unittest.main()

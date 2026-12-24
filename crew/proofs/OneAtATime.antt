@@ -1,0 +1,269 @@
+-- Rank 0 sends nothing before all have answered the last order.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.crew.specs.History use RootMet, is_from, is_new, is_own, root_meets, sends, undoes_in, waits_for
+from Rattle.crew.specs.Root use
+    all_in, any_full, closes, counts, did_of, ends, fails, gives_in, has_room_for, hears_in, is_full, may_come, misses, missing_from, missing_in,
+    nobody, own_in, settles, undoes, waits
+from Rattle.crew.types use
+    reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root, root-Round as Round,
+    root-Sent as Sent
+from Rattle.orders.specs use message_fits, message_words, suits
+from Rattle.orders.types use Answer, Order
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Once it has ended, nothing goes out.
+quiet_decides : (me : Root) → me.phase ≡ Phase.Ended → (order : Order) (available : Option ℕ)
+    → (is_new (sends order (gives_in me order available)).0 ≡ false)
+      × ((sends order (gives_in me order available)).2.phase ≡ Phase.Ended)
+quiet_decides me is_over order available = grind only is_over
+
+pub quiet : (me : Root) → me.phase ≡ Phase.Ended → (met : RootMet)
+    → (is_new (root_meets me met).0 ≡ false) × ((root_meets me met).2.phase ≡ Phase.Ended)
+quiet me is_over (RootMet.Decides order available) = quiet_decides me is_over order available
+quiet me is_over (RootMet.Own answer) =
+    subst (λ (phase : Phase). (is_new (undoes_in (own_in me phase answer)).0 ≡ false)
+        × ((undoes_in (own_in me phase answer)).2.phase ≡ Phase.Ended))
+      (sym is_over) (refl, refl)
+quiet me is_over (RootMet.Hears rank reply) =
+    subst (λ (phase : Phase). (is_new (undoes_in (hears_in me phase rank reply)).0 ≡ false)
+        × ((undoes_in (hears_in me phase rank reply)).2.phase ≡ Phase.Ended))
+      (sym is_over) (refl, refl)
+quiet me _ RootMet.Silent = (refl, refl)
+
+-- It is enough to look at what isn't waited for.
+unless_it : (is_it : RootMet → Bool) (me : Root) (met : RootMet) (later : List RootMet) (test : Bool) → is_it met ≡ test
+    → (is_it met ≡ false → (is_new (root_meets me met).0 ≡ false) × waits_for is_it (root_meets me met).2 later)
+    → waits_for is_it me (met ∷ later)
+unless_it _ _ _ _ true is _ = inl is
+unless_it _ _ _ _ false is rest = let (nothing, waits) = rest is in inr (is, nothing, waits)
+
+unless : (is_it : RootMet → Bool) (me : Root) (met : RootMet) (later : List RootMet)
+    → (is_it met ≡ false → (is_new (root_meets me met).0 ≡ false) × waits_for is_it (root_meets me met).2 later)
+    → waits_for is_it me (met ∷ later)
+unless is_it me met later rest = unless_it is_it me met later (is_it met) refl rest
+
+ended : (is_it : RootMet → Bool) (me : Root) → me.phase ≡ Phase.Ended → (events : List RootMet) → waits_for is_it me events
+ended _ _ _ [] = tt
+ended is_it me is_over (met ∷ later) =
+    let (nothing, still) = quiet me is_over met in
+    unless is_it me met later (λ _. (nothing, ended is_it (root_meets me met).2 still later))
+
+-- ## Another rank's reply
+
+-- It hasn't come.
+abbrev Lacks : (replies : List (Option Reply)) (place : ℕ) → Type 0
+Lacks replies place = (place < length replies) × (get_or replies place none ≡ none)
+
+not_all : (replies : List (Option Reply)) (place : ℕ) → Lacks replies place → all_in replies ≡ false
+not_all [] place (within, _) = absurd (omega only within)
+not_all (none ∷ _) _ _ = refl
+not_all (some _ ∷ replies) zero (_, is_none) = absurd (grind only is_none)
+not_all (some _ ∷ replies) (suc place) (within, is_none) = not_all replies place (omega only within, is_none)
+
+still_lacks : (replies : List (Option Reply)) (place other : ℕ) (reply : Option Reply) → Lacks replies place
+    → (place ≡ other → ⊥) → Lacks (set replies other reply) place
+still_lacks [] place other reply (within, _) _ = absurd (omega only within)
+still_lacks (first ∷ replies) zero zero reply _ apart = absurd (apart refl)
+still_lacks (first ∷ replies) zero (suc other) reply lacks _ = grind (lacks)
+still_lacks (first ∷ replies) (suc place) zero reply lacks _ = lacks
+still_lacks (first ∷ replies) (suc place) (suc other) reply (within, is_none) apart =
+    let (inside, still) = still_lacks replies place other reply (omega only within, is_none)
+      (λ same. apart (ap suc same)) in
+    (omega only inside, still)
+
+-- Nothing goes out, and either all is over or it waits on.
+abbrev StillWaits : (place : ℕ) → List Order × List (List ℕ) × Root → Type 0
+StillWaits place step =
+    (is_new step.0 ≡ false)
+    × ((step.2.phase ≡ Phase.Ended)
+      ⊎ ((round : Round) × (step.2.phase ≡ Phase.Waiting round) × Lacks step.2.replies place))
+
+settle_waits : (me : Root) (order : Order) (own : Option Answer) (back : Bool) (place : ℕ) → Lacks me.replies place
+    → StillWaits place (undoes_in (settles me order own back))
+settle_waits me order none back place lacks = (refl, inr (_, refl, lacks))
+settle_waits me order (some own) back place lacks =
+    subst (λ (all : Bool). StillWaits place (undoes_in (cond all (closes me order own back)
+        (News.Wait, record me { phase = waits order (some own) back }))))
+      (sym (not_all me.replies place lacks)) (refl, inr (_, refl, lacks))
+
+fails_waits : (me : Root) (place rank : ℕ) → StillWaits place (undoes_in (fails me rank))
+fails_waits _ _ _ = (refl, inl refl)
+
+pub if_true : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (test ≡ true → goal one) → goal other
+    → goal (cond test one other)
+if_true _ true one _ = one refl
+if_true _ false _ other = other
+
+own_waits : (me : Root) (place : ℕ) → Lacks me.replies place → (round : Round) (answer : Answer)
+    → StillWaits place (undoes_in (own_in me (Phase.Waiting round) answer))
+own_waits me place lacks (record { order = order; own = none; back = back; }) answer =
+    if_true (λ (outcome : News × Root). StillWaits place (undoes_in outcome)) (suits order answer && counts order (did_of answer))
+      (λ _. settle_waits me order (some answer) back place lacks) (fails_waits me place 0)
+own_waits me place _ (record { order = _; own = some _; back = _; }) _ = fails_waits me place 0
+
+one_step : (me : Root) (round : Round) (place : ℕ) → me.phase ≡ Phase.Waiting round → Lacks me.replies place → (met : RootMet)
+    → is_from (place + 1) met ≡ false → StillWaits place (root_meets me met)
+one_step me round place waiting lacks (RootMet.Decides order available) _ =
+    subst (λ (phase : Phase). StillWaits place (sends order (cond (may_come phase order && message_fits order)
+        (cond (has_room_for me order available)
+          (Sent.Words (message_words order), record me { phase = waits order none false; replies = nobody (length me.replies); })
+          (Sent.Full, me))
+        (Sent.Wrong, me))))
+      (sym waiting) (refl, inr (round, waiting, lacks))
+one_step me round place waiting lacks (RootMet.Own answer) _ =
+    subst (λ (phase : Phase). StillWaits place (undoes_in (own_in me phase answer))) (sym waiting)
+      (own_waits me place lacks round answer)
+one_step me round place waiting lacks (RootMet.Hears rank reply) other =
+    subst (λ (phase : Phase). StillWaits place (undoes_in (hears_in me phase rank reply))) (sym waiting)
+      (if_true (λ (outcome : News × Root). StillWaits place (undoes_in outcome))
+        (misses me.replies rank && counts round.order reply.did)
+        (λ fine. settle_waits (record me { replies = set me.replies (rank - 1) (some reply) }) round.order round.own round.back
+          place (still_lacks me.replies place (rank - 1) (some reply) lacks (grind only (fine, other))))
+        (fails_waits me place rank))
+one_step me _ _ _ _ RootMet.Silent _ = (refl, inl refl)
+
+pub waits_for_rank : (me : Root) (round : Round) (place : ℕ) → me.phase ≡ Phase.Waiting round → Lacks me.replies place
+    → (events : List RootMet) → waits_for (is_from (place + 1)) me events
+waits_for_rank _ _ _ _ _ [] = tt
+waits_for_rank me round place waiting lacks (met ∷ later) =
+    unless (is_from (place + 1)) me met later (λ other.
+      let (nothing, then) = one_step me round place waiting lacks met other in
+      (nothing, elim then [
+        | inl is_over ↦ ended (is_from (place + 1)) (root_meets me met).2 is_over later
+        | inr (round', waiting', lacks') ↦ waits_for_rank (root_meets me met).2 round' place waiting' lacks' later
+      ]))
+
+-- ## Its own mover's answer
+
+abbrev StillOwn : List Order × List (List ℕ) × Root → Type 0
+StillOwn step =
+    (is_new step.0 ≡ false)
+    × ((step.2.phase ≡ Phase.Ended) ⊎ ((round : Round) × (step.2.phase ≡ Phase.Waiting round) × (round.own ≡ none)))
+
+own_step : (me : Root) (round : Round) → me.phase ≡ Phase.Waiting round → round.own ≡ none → (met : RootMet)
+    → is_own met ≡ false → StillOwn (root_meets me met)
+own_step me round waiting lacks (RootMet.Decides order available) _ =
+    subst (λ (phase : Phase). StillOwn (sends order (cond (may_come phase order && message_fits order)
+        (cond (has_room_for me order available)
+          (Sent.Words (message_words order), record me { phase = waits order none false; replies = nobody (length me.replies); })
+          (Sent.Full, me))
+        (Sent.Wrong, me))))
+      (sym waiting) (refl, inr (round, waiting, lacks))
+own_step _ _ _ _ (RootMet.Own _) other = absurd (grind only other)
+own_step me round waiting lacks (RootMet.Hears rank reply) _ =
+    subst (λ (phase : Phase). StillOwn (undoes_in (hears_in me phase rank reply))) (sym waiting)
+      (if_true (λ (outcome : News × Root). StillOwn (undoes_in outcome))
+        (misses me.replies rank && counts round.order reply.did)
+        (λ _. subst (λ (own : Option Answer). StillOwn (undoes_in (settles
+            (record me { replies = set me.replies (rank - 1) (some reply) }) round.order own round.back)))
+          (sym lacks) (refl, inr (_, refl, refl)))
+        (refl, inl refl))
+own_step me _ _ _ RootMet.Silent _ = (refl, inl refl)
+
+pub waits_for_own : (me : Root) (round : Round) → me.phase ≡ Phase.Waiting round → round.own ≡ none
+    → (events : List RootMet) → waits_for is_own me events
+waits_for_own _ _ _ _ [] = tt
+waits_for_own me round waiting lacks (met ∷ later) =
+    unless is_own me met later (λ other.
+      let (nothing, then) = own_step me round waiting lacks met other in
+      (nothing, elim then [
+        | inl is_over ↦ ended is_own (root_meets me met).2 is_over later
+        | inr (round', waiting', lacks') ↦ waits_for_own (root_meets me met).2 round' waiting' lacks' later
+      ]))
+
+-- ## When something goes out
+
+-- Then it waits for every other rank, and for its own mover if that got it too.
+abbrev Anew : Root → List Order × List (List ℕ) × Root → Type 0
+Anew me step =
+    is_new step.0 ≡ true
+    → (round : Round) × (step.2.phase ≡ Phase.Waiting round) × (step.2.replies ≡ nobody (length me.replies))
+      × (step.1 ≡ [] ⊎ (round.own ≡ none))
+
+undo_anew : (me now : Root) → length now.replies ≡ length me.replies → (order : Order) (own_is_full : Bool)
+    → Anew me (undoes_in (undoes now order own_is_full))
+undo_anew me now long (Order.Map slabs) true =
+    if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (message_fits (Order.Unmap slabs))
+      (λ _ _. (_, refl, ap nobody long, inl refl)) (λ sent. absurd (grind only sent))
+undo_anew me now long (Order.Map slabs) false =
+    if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (message_fits (Order.Unmap slabs))
+      (λ _ _. (_, refl, ap nobody long, inr refl)) (λ sent. absurd (grind only sent))
+undo_anew me now long order own_is_full = λ sent. absurd (grind only sent)
+
+settle_anew : (me now : Root) → length now.replies ≡ length me.replies → (order : Order) (own : Option Answer) (back : Bool)
+    → Anew me (undoes_in (settles now order own back))
+settle_anew _ _ _ _ none _ = λ sent. absurd (grind only sent)
+settle_anew me now _ order (some own) true =
+    if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (all_in now.replies)
+      (λ _ sent. absurd (grind only sent)) (λ sent. absurd (grind only sent))
+settle_anew me now long order (some own) false =
+    if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (all_in now.replies)
+      (λ _. if_true (λ (outcome : News × Root). Anew me (undoes_in outcome))
+        (is_full (did_of own) || any_full now.replies)
+        (λ _. undo_anew me now long order (is_full (did_of own))) (λ sent. absurd (grind only sent)))
+      (λ sent. absurd (grind only sent))
+
+own_anew : (me : Root) (phase : Phase) (answer : Answer) → Anew me (undoes_in (own_in me phase answer))
+own_anew me (Phase.Waiting (record { order = order; own = none; back = back; })) answer =
+    if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (suits order answer && counts order (did_of answer))
+      (λ _. settle_anew me me refl order (some answer) back) (λ sent. absurd (grind only sent))
+own_anew _ (Phase.Waiting (record { order = _; own = some _; back = _; })) _ = λ sent. absurd (grind only sent)
+own_anew _ Phase.New _ = λ sent. absurd (grind only sent)
+own_anew _ Phase.Idle _ = λ sent. absurd (grind only sent)
+own_anew _ Phase.Ended _ = λ sent. absurd (grind only sent)
+
+hears_anew : (me : Root) (phase : Phase) (rank : ℕ) (reply : Reply) → Anew me (undoes_in (hears_in me phase rank reply))
+hears_anew me (Phase.Waiting round) rank reply =
+    if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (misses me.replies rank && counts round.order reply.did)
+      (λ _. settle_anew me (record me { replies = set me.replies (rank - 1) (some reply) })
+        (length-set me.replies (rank - 1) (some reply)) round.order round.own round.back)
+      (λ sent. absurd (grind only sent))
+hears_anew _ Phase.New _ _ = λ sent. absurd (grind only sent)
+hears_anew _ Phase.Idle _ _ = λ sent. absurd (grind only sent)
+hears_anew _ Phase.Ended _ _ = λ sent. absurd (grind only sent)
+
+anew : (me : Root) (met : RootMet) → Anew me (root_meets me met)
+anew me (RootMet.Decides order available) =
+    if_true (λ (outcome : Sent × Root). Anew me (sends order outcome)) (may_come me.phase order && message_fits order)
+      (λ _. if_true (λ (outcome : Sent × Root). Anew me (sends order outcome)) (has_room_for me order available)
+        (λ _ _. (_, refl, refl, inr refl)) (λ sent. absurd (grind only sent)))
+      (λ sent. absurd (grind only sent))
+anew me (RootMet.Own answer) = own_anew me me.phase answer
+anew me (RootMet.Hears rank reply) = hears_anew me me.phase rank reply
+anew me RootMet.Silent = λ sent. absurd (grind only sent)
+
+all_lack : (count place : ℕ) → place < count → Lacks (nobody count) place
+all_lack zero place within = absurd (omega only within)
+all_lack (suc count) zero _ = (omega, refl)
+all_lack (suc count) (suc place) within =
+    let (inside, is_none) = all_lack count place (omega only within) in (omega only inside, is_none)
+
+pub long_nobody : (count : ℕ) → length (nobody count) ≡ count
+long_nobody zero = refl
+long_nobody (suc count) = ap suc (long_nobody count)
+
+-- After something went out, nothing more does before every other rank has replied. And if its own mover got it too, then
+-- nothing more does before that has answered.
+pub one_at_a_time : (me : Root) (met : RootMet) (later : List RootMet) → is_new (root_meets me met).0 ≡ true
+    → ((rank : ℕ) → 1 ≤ rank → rank ≤ length me.replies → waits_for (is_from rank) (root_meets me met).2 later)
+      × (((root_meets me met).1 ≡ [] → ⊥) → waits_for is_own (root_meets me met).2 later)
+one_at_a_time me met later sent =
+    let (round, waiting, all_new, own) = anew me met sent in
+    (λ rank first last.
+        let place : rank - 1 + 1 ≡ rank = omega only first in
+        subst (λ rank. waits_for (is_from rank) (root_meets me met).2 later) place
+          (waits_for_rank (root_meets me met).2 round (rank - 1) waiting
+            (subst (λ (replies : List (Option Reply)). Lacks replies (rank - 1)) (sym all_new)
+              (all_lack (length me.replies) (rank - 1) (omega only (first, last)))) later),
+      λ given. elim own [
+        | inl nothing ↦ absurd (given nothing)
+        | inr lacks ↦ waits_for_own (root_meets me met).2 round waiting lacks later
+      ])

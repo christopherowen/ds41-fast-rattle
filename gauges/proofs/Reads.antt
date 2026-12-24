@@ -1,0 +1,104 @@
+-- Whoever takes the text apart gets each name and its number.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from Rattle.decimal.specs use last_digits, six_places
+from Rattle.gauges.crate.proofs.Numbers use count-read, places-read
+from Rattle.gauges.specs use
+    ascii, all_samples, before, behind, Count, Help, in_front, is_comment, IsKind, kind_name, line, lines,
+    Millionths, Row, row, sample, samples, text_of, told, told_by, value
+from Rattle.gauges.types use write-Kind as Kind
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Lines
+
+abbrev pub has_no : (code : ℕ) → List ℕ → Bool
+has_no _ [] = true
+has_no code (one ∷ rest) = not (eqb one code) && has_no code rest
+
+pub no-append : (code : ℕ) (one other : List ℕ) → has_no code (one ++ other) ≡ (has_no code one && has_no code other)
+no-append _ [] _ = refl
+no-append code (_ ∷ rest) other = grind (no-append code rest other)
+
+line-ends : (one rest : List ℕ) → has_no b'\n' one ≡ true → lines (one ++ (b'\n' ∷ rest)) ≡ one ∷ lines rest
+line-ends [] _ _ = refl
+line-ends (code ∷ one) rest plain = grind (plain, line-ends one rest)
+
+-- What stands before the first blank, and what behind it.
+splits : (name rest : List ℕ) → has_no b' ' name ≡ true
+    → (before b' ' (name ++ (b' ' ∷ rest)) ≡ name) × (behind b' ' (name ++ (b' ' ∷ rest)) ≡ rest)
+splits [] _ _ = (refl, refl)
+splits (code ∷ name) rest plain = grind (plain, splits name rest (grind only plain))
+
+within-plain : (code fuel n : ℕ) → ltb code 48 ≡ true → has_no code (digits_within fuel n) ≡ true
+within-plain code zero n low = grind (low)
+within-plain code (suc fuel) n low =
+    grind (low, within-plain code fuel (n / 10) low, no-append code (digits_within fuel (n / 10)) [ digit (n % 10) ])
+
+pub natural-plain : (code n : ℕ) → ltb code 48 ≡ true → has_no code (of_natural n) ≡ true
+natural-plain code n low = within-plain code n n low
+
+pub digits-plain : (code count n : ℕ) → ltb code 48 ≡ true → has_no code (last_digits count n) ≡ true
+digits-plain _ zero _ _ = refl
+digits-plain code (suc count) n low =
+    grind (low, digits-plain code count (n / 10) low, no-append code (last_digits count (n / 10)) [ 48 + n % 10 ])
+
+-- ## Rows
+
+-- A name has no blank and no end of a line, and doesn't begin like a comment.
+abbrev pub is_name : List ℕ → Bool
+is_name name = not (is_comment name) && (has_no b' ' name && has_no b'\n' name)
+
+abbrev pub is_plain : Row → Bool
+is_plain (Help name help) = has_no b'\n' name && has_no b'\n' help
+is_plain (IsKind name _) = has_no b'\n' name
+is_plain (Count name _) = is_name name
+is_plain (Millionths name _) = is_name name
+
+abbrev pub are_plain : List Row → Bool
+are_plain [] = true
+are_plain (one ∷ rest) = is_plain one && are_plain rest
+
+pub plain-append : (one other : List Row) → are_plain (one ++ other) ≡ (are_plain one && are_plain other)
+plain-append [] _ = refl
+plain-append (_ ∷ rest) other = grind (plain-append rest other)
+
+kind-plain : (kind : Kind) → has_no b'\n' (kind_name kind) ≡ true
+kind-plain Kind.Counter = refl
+kind-plain Kind.Gauge = refl
+kind-plain Kind.Histogram = refl
+
+number-line : (name rest : List ℕ) → is_name name ≡ true → sample (name ++ (b' ' ∷ rest)) ≡ [ (name, value rest) ]
+number-line [] _ never = absurd (grind only never)
+number-line (code ∷ name) rest plain = grind (plain, splits (code ∷ name) rest (grind only plain))
+
+one-line : (one : Row) → is_plain one ≡ true → (has_no b'\n' (line one) ≡ true) × (sample (line one) ≡ told_by one)
+one-line (Help name help) plain = (grind (plain, no-append b'\n' name (b' ' ∷ help)), refl)
+one-line (IsKind name kind) plain = (grind (plain, no-append b'\n' name (kind_name kind), kind-plain kind), refl)
+one-line (Count name n) plain =
+    (grind (plain, no-append b'\n' name (b' ' ∷ of_natural n), natural-plain b'\n' n),
+      number-line name (of_natural n) plain ∙ ap (λ it. [ (name, it) ]) (count-read n))
+one-line (Millionths name n) plain =
+    let whole = n / 1000000 in
+    let rest = n % 1000000 in
+    (grind (plain, no-append b'\n' name (b' ' ∷ six_places n), natural-plain b'\n' whole, digits-plain b'\n' 6 rest,
+        no-append b'\n' (of_natural whole) (b'.' ∷ last_digits 6 rest)),
+      number-line name (six_places n) plain ∙ ap (λ it. [ (name, it) ]) (places-read n))
+
+pub all-read : (rows : List Row) → are_plain rows ≡ true → samples (text_of rows) ≡ told rows
+all-read [] _ = refl
+all-read (one ∷ rest) plain =
+    let (whole, says) = one-line one (grind only plain) in
+    ap samples (append_assoc (line one) [ b'\n' ] (text_of rest))
+      ∙ ap all_samples (line-ends (line one) (text_of rest) whole)
+      ∙ ap (◌++ all_samples (lines (text_of rest))) says
+      ∙ ap (told_by one ++◌) (all-read rest (grind only plain))
+
+pub text-append : (one other : List Row) → text_of (one ++ other) ≡ text_of one ++ text_of other
+text-append [] _ = refl
+text-append (one ∷ rest) other =
+    ap (row one ++◌) (text-append rest other) ∙ sym (append_assoc (row one) (text_of rest) (text_of other))

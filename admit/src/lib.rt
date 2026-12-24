@@ -1,12 +1,15 @@
 //! What a request begins with, and what has to go for it.
 //!
 //! A port of the admission of requests in ds41-fast. `parked` counts the slots that stay after their request, and says
-//! which one goes next. `memory` gives out the slots.
+//! which one goes next. `memory` gives out the slots. `crowd` says which parked slots go so that they stay within their
+//! limits.
 
 #![targets("x86_64-linux")]
 
+mod crowd;
 mod memory;
 mod parked;
 
+pub use crowd::{crowd, Limits};
 pub use memory::{Active, Admitted, Memory, Start};
 pub use parked::{total, victim, Parked};

@@ -1,0 +1,246 @@
+//! What `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum` say of a number.
+
+ghost {
+    from Rattle.grammar.specs use GoodSpan, InRange, reps
+};
+ghost {
+    from Rattle.schema.specs use
+        FineLimits, FineNumber, InLimits, edge_of, floor_of, higher, is_less, is_open, is_smaller, less_digits, lower,
+        range_of, strip, within
+};
+ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
+ghost { from native.List use length };
+
+use crate::number::{all_zero, Number};
+use grammar::range::{Range, Span, EDGE};
+use std::vec::Vec;
+
+/// How many digits an edge has but for the last one, which stands for all that comes after them.
+const PLACES: usize = 94;
+
+/// `lo_bound` and `hi_bound`, before they are merged.
+#[derive(Drop)]
+pub struct Limits {
+    pub minimum: Option<Number>,
+    /// `exclusiveMinimum`
+    pub over: Option<Number>,
+    pub maximum: Option<Number>,
+    /// `exclusiveMaximum`
+    pub under: Option<Number>,
+}
+
+/// Without the zeros at the front.
+#[total]
+fn strip(digits: &[u8]) -> &[u8]
+    ensures { result.now ≡ strip digits.now }
+{
+    let mut at = 0;
+    while at < digits.len() && digits[at] == b'0' {
+        at += 1;
+    }
+    digits.split_at(at).1
+}
+
+/// Which of two texts of digits is less, if the shorter one goes on with zeros.
+#[total]
+fn less_digits(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ less_digits one.now other.now }
+{
+    let mut at = 0;
+    while at < one.len() && at < other.len() {
+        if one[at] != other[at] {
+            return one[at] < other[at];
+        }
+        at += 1;
+    }
+    at < other.len() && !all_zero(other.split_at(at).1)
+}
+
+/// Whether one number is less than the other, if neither has its minus. `cmp_mag`
+#[total]
+fn is_smaller(one: &Number, other: &Number) -> bool
+    requires { FineNumber one.now × FineNumber other.now }
+    ensures { result ≡ is_smaller one.now other.now }
+{
+    let first = strip(one.digits.as_slice());
+    let second = strip(other.digits.as_slice());
+    if first.is_empty() || second.is_empty() {
+        return !second.is_empty();
+    }
+    let place = first.len() as u128 + one.above as u128 + other.part as u128 + other.below as u128;
+    let other_place = second.len() as u128 + other.above as u128 + one.part as u128 + one.below as u128;
+    if place != other_place { place < other_place } else { less_digits(first, second) }
+}
+
+impl Number {
+    /// Whether this number is less than the other one.
+    #[total]
+    pub fn is_less(&self, other: &Number) -> bool
+        requires { FineNumber self.now × FineNumber other.now }
+        ensures { result ≡ is_less self.now other.now }
+    {
+        match (self.negative, other.negative) {
+            (false, false) => is_smaller(self, other),
+            (false, true) => false,
+            (true, false) => !self.is_zero() || !other.is_zero(),
+            (true, true) => is_smaller(other, self),
+        }
+    }
+}
+
+/// Adds so many zeros.
+#[total]
+fn add_zeros(digits: Vec<u8>, count: usize) -> Vec<u8>
+    ensures { result ≡ digits ++ reps count 48 }
+{
+    let mut all = digits;
+    let mut left = count;
+    while left > 0 {
+        all.push(b'0');
+        left -= 1;
+    }
+    all
+}
+
+/// The first 94 digits of an edge: the number without its minus, 10 ^ 46 times, without what comes after the point
+/// then. Also whether nothing did. There is no such text if the number is too large.
+#[total]
+fn floor_of(limit: &Number) -> Option<(Vec<u8>, bool)>
+    ensures { result ≡ floor_of limit.now }
+{
+    let up = limit.above as u128 + 46;
+    let down = limit.part as u128 + limit.below as u128;
+    let digits = limit.digits.as_slice();
+    let count = digits.len();
+    let lost = if down > up { down - up } else { 0 };
+    let kept = if lost < count as u128 { count - lost as usize } else { 0 };
+    let (front, rest) = digits.split_at(kept);
+    let front = strip(front);
+    let is_exact = all_zero(rest);
+    if front.is_empty() {
+        return Some((add_zeros(Vec::new(), PLACES), is_exact));
+    }
+    let zeros = if up > down { up - down } else { 0 };
+    if front.len() as u128 + zeros > PLACES as u128 {
+        return None;
+    }
+    let zeros = zeros as usize;
+    let mut edge = add_zeros(Vec::new(), PLACES - front.len() - zeros);
+    edge.extend_from_copies(front);
+    Some((add_zeros(edge, zeros), is_exact))
+}
+
+/// The edge above which the numbers without a minus are at least `limit`, or more than `limit` if `past`. The limit
+/// counts with its other sign if `turned`.
+#[total]
+fn edge_of(limit: &Number, turned: bool, past: bool) -> Vec<u8>
+    ensures { result ≡ edge_of limit.now turned past }
+{
+    if limit.negative != turned && !limit.is_zero() {
+        return add_zeros(Vec::new(), EDGE);
+    }
+    match floor_of(limit) {
+        None => nines(),
+        Some((digits, is_exact)) => {
+            let mut edge = digits;
+            edge.push(if is_exact && !past { b'0' } else { b'1' });
+            edge
+        }
+    }
+}
+
+#[total]
+fn nines() -> Vec<u8>
+    ensures { result ≡ reps 95 57 }
+{
+    let mut edge = Vec::new();
+    let mut left = EDGE;
+    while left > 0 {
+        edge.push(b'9');
+        left -= 1;
+    }
+    edge
+}
+
+/// The higher one of `edge` and the edge of a limit, if there is one.
+#[total]
+fn higher(edge: Vec<u8>, limit: &Option<Number>, turned: bool, past: bool) -> Vec<u8>
+    ensures { result ≡ higher edge limit.now turned past }
+{
+    match limit {
+        None => edge,
+        Some(limit) => {
+            let other = edge_of(limit, turned, past);
+            if less_digits(edge.as_slice(), other.as_slice()) { other } else { edge }
+        }
+    }
+}
+
+/// The lower one of `edge` and the edge of a limit, if there is one.
+#[total]
+fn lower(edge: Vec<u8>, limit: &Option<Number>, turned: bool, past: bool) -> Vec<u8>
+    ensures { result ≡ lower edge limit.now turned past }
+{
+    match limit {
+        None => edge,
+        Some(limit) => {
+            let other = edge_of(limit, turned, past);
+            if less_digits(other.as_slice(), edge.as_slice()) { other } else { edge }
+        }
+    }
+}
+
+impl Limits {
+    /// Whether nothing is said.
+    #[total]
+    pub fn is_open(&self) -> bool
+        ensures { result ≡ is_open self.now }
+    {
+        self.minimum.is_none() && self.over.is_none() && self.maximum.is_none() && self.under.is_none()
+    }
+
+    /// Whether a number is within the limits. `num_satisfies_bounds`
+    #[total]
+    pub fn within(&self, number: &Number) -> bool
+        requires { FineLimits self.now × FineNumber number.now }
+        ensures { result ≡ within self.now number.now }
+    {
+        let is_low = match &self.minimum {
+            None => false,
+            Some(limit) => number.is_less(limit),
+        } || match &self.over {
+            None => false,
+            Some(limit) => !limit.is_less(number),
+        };
+        let is_high = match &self.maximum {
+            None => false,
+            Some(limit) => limit.is_less(number),
+        } || match &self.under {
+            None => false,
+            Some(limit) => !number.is_less(limit),
+        };
+        !is_low && !is_high
+    }
+
+    /// The range that has exactly the numbers within the limits, as far as they have at most 48 bytes and no power.
+    #[total]
+    pub fn range(&self) -> Range
+        ensures { result ≡ range_of self.now }
+        ensures good { FineLimits self.now → GoodSpan result.below × GoodSpan result.above }
+        ensures right {
+            (fractions : _) (word : _) → FineLimits self.now
+            → InRange fractions result word ↔ InLimits fractions self.now word
+        }
+    {
+        let from = higher(add_zeros(Vec::new(), EDGE), &self.maximum, true, false);
+        let from = higher(from, &self.under, true, true);
+        let to = lower(nines(), &self.minimum, true, true);
+        let to = lower(to, &self.over, true, false);
+        let below = Span { from, to };
+        let from = higher(add_zeros(Vec::new(), EDGE), &self.minimum, false, false);
+        let from = higher(from, &self.over, false, true);
+        let to = lower(nines(), &self.maximum, false, true);
+        let to = lower(to, &self.under, false, false);
+        Range { below, above: Span { from, to } }
+    }
+}

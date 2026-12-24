@@ -1,0 +1,256 @@
+-- When rank 0 is idle, its own mover has the slabs that the orders say.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.crew.crate.proofs.OneAtATime use quiet
+from Rattle.crew.crate.proofs.SameSlabs use Memory, undone
+from Rattle.crew.specs.History use
+    AreNew, IsNew, RootMet, all_done, does, if_done, is_own, root_changes, root_has_after, root_history, root_meets, sends,
+    undoes_in
+from Rattle.crew.specs.Root use
+    all_in, any_full, closes, counts, did_of, ends, fails, gives_in, goes_on, has_room_for, hears_in, is_full, may_come,
+    misses, nobody, own_in, settles, undoes, waits
+from Rattle.crew.types use
+    reply-Did as Did, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root,
+    root-Round as Round, root-Sent as Sent
+from Rattle.orders.specs use message_fits, message_words, suits
+from Rattle.orders.types use Answer, Order
+from RattleGenerated.Prelude use cond, ⊤
+from native.List use length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Story : Type 0
+Story = List Order × List (List ℕ) × Root
+
+abbrev own_full : Option Answer → Bool
+own_full none = false
+own_full (some answer) = is_full (did_of answer)
+
+-- The order that its own mover hasn't done.
+abbrev hand : (order : Order) (own : Option Answer) → List Order
+hand order none = [ order ]
+hand order (some answer) = cond (is_full (did_of answer)) [ order ] []
+
+abbrev pub in_hand : Phase → List Order
+in_hand (Phase.Waiting round) = hand round.order round.own
+in_hand _ = []
+
+abbrev IsMap : Order → Type 0
+IsMap order = (slabs : List ℕ) × (order ≡ Order.Map slabs)
+
+abbrev IsUnmap : Order → Type 0
+IsUnmap order = (slabs : List ℕ) × (order ≡ Order.Unmap slabs)
+
+-- What is always so.
+abbrev Sound : (order : Order) (own : Option Answer) (back : Bool) → Type 0
+Sound order own back = (own_full own ≡ true → IsMap order) × (back ≡ true → IsUnmap order)
+
+abbrev pub IsSound : Phase → Type 0
+IsSound (Phase.Waiting round) = Sound round.order round.own round.back
+IsSound _ = ⊤
+
+abbrev Has : (orders : List Order) (has : Memory) (after : Memory) (phase : Phase) → Type 0
+Has orders has after phase = phase ≡ Phase.Idle → AreNew orders has → after ≡ all_done orders has
+
+abbrev Right : Root → List RootMet → Memory → Type 0
+Right me events has =
+    Has (in_hand me.phase ++ (root_history me events).0) has (root_has_after me events has) (root_history me events).2.phase
+
+-- After a step, with these orders still in hand before it.
+abbrev Then : (before : List Order) → Story → List RootMet → Memory → Type 0
+Then before step later has =
+    Has (before ++ (step.0 ++ (root_history step.2 later).0)) has (root_has_after step.2 later has)
+      (root_history step.2 later).2.phase
+
+abbrev Later : List RootMet → Type 0
+Later later = (me : Root) (has : Memory) → IsSound me.phase → Right me later has
+
+stays_ended : (me : Root) → me.phase ≡ Phase.Ended → (events : List RootMet) → (root_history me events).2.phase ≡ Phase.Ended
+stays_ended _ is_over [] = is_over
+stays_ended me is_over (met ∷ later) = stays_ended (root_meets me met).2 (quiet me is_over met).1 later
+
+never : {goal : Type 0} (me : Root) → me.phase ≡ Phase.Ended → (events : List RootMet)
+    → (root_history me events).2.phase ≡ Phase.Idle → goal
+never me is_over events idle = absurd (grind only (sym (stays_ended me is_over events) ∙ idle))
+
+if_so : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (test ≡ true → goal one) → (test ≡ false → goal other)
+    → goal (cond test one other)
+if_so _ true one _ = one refl
+if_so _ false _ other = other refl
+
+both : {order : Order} → IsMap order → IsUnmap order → ⊥
+both (_, is_map) (_, is_unmap) = grind only (is_map, is_unmap)
+
+not_map : (order : Order) → (IsMap order) ⊎ ((now : Root) (own_is_full : Bool) → undoes now order own_is_full ≡ fails now 0)
+not_map (Order.Map slabs) = inl (slabs, refl)
+not_map order = inr (λ now own_is_full. grind)
+
+fails_right : (before : List Order) (me : Root) (rank : ℕ) (later : List RootMet) (has : Memory)
+    → Then before (undoes_in (fails me rank)) later has
+fails_right _ me _ later _ = λ idle. never (ends me) refl later idle
+
+undo_right : (now : Root) (order : Order) (own_is_full : Bool) (later : List RootMet) (has : Memory) → Later later
+    → Then (cond own_is_full [ order ] []) (undoes_in (undoes now order own_is_full)) later has
+undo_right now (Order.Map slabs) true later has rest =
+    if_so (λ (outcome : News × Root). Then [ Order.Map slabs ] (undoes_in outcome) later has)
+      (message_fits (Order.Unmap slabs))
+      (λ _ idle are_new.
+        let back = undone slabs has are_new.0 in
+        let next = record now {
+          phase = waits (Order.Unmap slabs) (some Answer.Done) true;
+          replies = nobody (length now.replies);
+        } in
+        let orders = (root_history next later).0 in
+        rest next has ((λ is. absurd (grind only is)), λ _. (slabs, refl)) idle (subst (AreNew orders) back are_new.1.1)
+          ∙ ap (all_done orders) (sym back))
+      (λ _. fails_right [ Order.Map slabs ] now 0 later has)
+undo_right now (Order.Map slabs) false later has rest =
+    if_so (λ (outcome : News × Root). Then [] (undoes_in outcome) later has) (message_fits (Order.Unmap slabs))
+      (λ _. rest _ has ((λ is. absurd (grind only is)), λ _. (slabs, refl))) (λ _. fails_right [] now 0 later has)
+undo_right now order own_is_full later has _ =
+    elim (not_map order) [
+      | inl (_, is_map) ↦ absurd (grind only is_map)
+      | inr fails_so ↦ subst (λ (outcome : News × Root). Then (cond own_is_full [ order ] []) (undoes_in outcome) later has)
+          (sym (fails_so now own_is_full)) (fails_right _ now 0 later has)
+    ]
+
+ends_or_idle : (order : Order) → (goes_on order ≡ Phase.Ended) ⊎ (goes_on order ≡ Phase.Idle)
+ends_or_idle Order.Stop = inl refl
+ends_or_idle order = grind
+
+settle_right : (now : Root) (order : Order) (own : Option Answer) (back : Bool) (later : List RootMet) (has : Memory)
+    → Sound order own back → Later later → Then (hand order own) (undoes_in (settles now order own back)) later has
+settle_right now order none back later has sound rest = rest (record now { phase = waits order none back }) has sound
+settle_right now order (some own) true later has sound rest =
+    if_so (λ (outcome : News × Root). Then (hand order (some own)) (undoes_in outcome) later has) (all_in now.replies)
+      (λ _. if_so (λ (before : List Order). Then before ([], [], record now { phase = Phase.Idle }) later has)
+        (is_full (did_of own))
+        (λ own_is_full. absurd (both (sound.0 own_is_full) (sound.1 refl)))
+        (λ _. rest (record now { phase = Phase.Idle }) has tt))
+      (λ _. rest (record now { phase = waits order (some own) true }) has sound)
+settle_right now order (some own) false later has sound rest =
+    if_so (λ (outcome : News × Root). Then (hand order (some own)) (undoes_in outcome) later has) (all_in now.replies)
+      (λ _. if_so (λ (outcome : News × Root). Then (hand order (some own)) (undoes_in outcome) later has)
+        (is_full (did_of own) || any_full now.replies)
+        (λ _. undo_right now order (is_full (did_of own)) later has rest)
+        (λ none_full.
+          let not_own : is_full (did_of own) ≡ false = grind only none_full in
+          subst (λ (full : Bool). Then (cond full [ order ] []) ([], [], record now { phase = goes_on order }) later has)
+            (sym not_own) (elim (ends_or_idle order) [
+              | inl over ↦ λ idle. never (record now { phase = goes_on order }) over later idle
+              | inr is_idle ↦ subst (λ (phase : Phase). Then [] ([], [], record now { phase = phase }) later has)
+                  (sym is_idle) (rest (record now { phase = Phase.Idle }) has tt)
+            ])))
+      (λ _. rest (record now { phase = waits order (some own) false }) has sound)
+
+map_if_full : (order : Order) (did : Did) → counts order did ≡ true → is_full did ≡ true → IsMap order
+map_if_full (Order.Map slabs) _ _ _ = (slabs, refl)
+map_if_full order Did.Full may _ = absurd (grind only may)
+map_if_full order Did.Done _ full = absurd (grind only full)
+map_if_full order Did.Failed _ full = absurd (grind only full)
+
+-- Its answer says whether the order that it has in hand is done.
+abbrev Answered : (order : Order) (answer : Answer) → Story → List RootMet → Memory → Type 0
+Answered order answer step later has =
+    Has (order ∷ (step.0 ++ (root_history step.2 later).0)) has
+      (root_has_after step.2 later (if_done (did_of answer) order has)) (root_history step.2 later).2.phase
+
+own_settles : (now : Root) (order : Order) (answer : Answer) (back : Bool) (later : List RootMet) (has : Memory)
+    → counts order (did_of answer) ≡ true → (back ≡ true → IsUnmap order) → Later later
+    → Answered order answer (undoes_in (settles now order (some answer) back)) later has
+own_settles now order Answer.Done back later has _ unmaps rest = λ idle are_new.
+    settle_right now order (some Answer.Done) back later (does order has) ((λ full. absurd (grind only full)), unmaps) rest
+      idle are_new.1
+own_settles now order (Answer.Tokens tokens) back later has _ unmaps rest = λ idle are_new.
+    settle_right now order (some (Answer.Tokens tokens)) back later (does order has)
+      ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1
+own_settles now order (Answer.Drafts tokens sure seen others after) back later has _ unmaps rest = λ idle are_new.
+    settle_right now order (some (Answer.Drafts tokens sure seen others after)) back later (does order has)
+      ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1
+own_settles now order (Answer.Experts experts) back later has _ unmaps rest = λ idle are_new.
+    settle_right now order (some (Answer.Experts experts)) back later (does order has)
+      ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1
+own_settles now order Answer.Full back later has may unmaps rest =
+    settle_right now order (some Answer.Full) back later has ((λ full. map_if_full order Did.Full may full), unmaps) rest
+own_settles _ _ (Answer.Failed _) _ _ _ may _ _ = absurd (grind only may)
+
+own_right : (me : Root) (phase : Phase) (answer : Answer) (later : List RootMet) (has : Memory) → IsSound phase → Later later
+    → Has (in_hand phase ++ ((undoes_in (own_in me phase answer)).0 ++ (root_history (undoes_in (own_in me phase answer)).2 later).0))
+        has
+        (root_has_after (undoes_in (own_in me phase answer)).2 later (root_changes phase (RootMet.Own answer) has))
+        (root_history (undoes_in (own_in me phase answer)).2 later).2.phase
+own_right me (Phase.Waiting (record { order = order; own = none; back = back; })) answer later has sound rest =
+    if_so (λ (outcome : News × Root). Answered order answer (undoes_in outcome) later has)
+      (suits order answer && counts order (did_of answer))
+      (λ fine. own_settles me order answer back later has (grind only fine) sound.1 rest)
+      (λ _ idle. never (ends me) refl later idle)
+own_right me (Phase.Waiting (record { order = _; own = some _; back = _; })) _ later _ _ _ = λ idle. never (ends me) refl later idle
+own_right me Phase.New _ later _ _ _ = λ idle. never (ends me) refl later idle
+own_right me Phase.Idle _ later _ _ _ = λ idle. never (ends me) refl later idle
+own_right me Phase.Ended _ later _ _ _ = λ idle. never (ends me) refl later idle
+
+hears_right : (me : Root) (phase : Phase) (rank : ℕ) (reply : Reply) (later : List RootMet) (has : Memory)
+    → IsSound phase → Later later → Then (in_hand phase) (undoes_in (hears_in me phase rank reply)) later has
+hears_right me (Phase.Waiting round) rank reply later has sound rest =
+    if_so (λ (outcome : News × Root). Then (hand round.order round.own) (undoes_in outcome) later has)
+      (misses me.replies rank && counts round.order reply.did)
+      (λ _. settle_right (record me { replies = set me.replies (rank - 1) (some reply) }) round.order round.own round.back
+        later has sound rest)
+      (λ _. fails_right (hand round.order round.own) me rank later has)
+hears_right me Phase.New rank _ later has _ _ = fails_right [] me rank later has
+hears_right me Phase.Idle rank _ later has _ _ = fails_right [] me rank later has
+hears_right me Phase.Ended rank _ later has _ _ = fails_right [] me rank later has
+
+none_in_hand : (phase : Phase) (order : Order) → may_come phase order ≡ true → in_hand phase ≡ []
+none_in_hand Phase.New _ _ = refl
+none_in_hand Phase.Idle _ _ = refl
+none_in_hand (Phase.Waiting _) _ may = absurd (grind only may)
+none_in_hand Phase.Ended _ may = absurd (grind only may)
+
+decides_right : (me : Root) (order : Order) (available : Option ℕ) (later : List RootMet) (has : Memory)
+    → IsSound me.phase → Later later → Then (in_hand me.phase) (sends order (gives_in me order available)) later has
+decides_right me order available later has sound rest =
+    if_so (λ (outcome : Sent × Root). Then (in_hand me.phase) (sends order outcome) later has)
+      (may_come me.phase order && message_fits order)
+      (λ may. if_so (λ (outcome : Sent × Root). Then (in_hand me.phase) (sends order outcome) later has)
+        (has_room_for me order available)
+        (λ _. subst (λ (before : List Order). Then before ([ order ], [ message_words order ],
+              record me { phase = waits order none false; replies = nobody (length me.replies); }) later has)
+            (sym (none_in_hand me.phase order (grind only may)))
+            (rest _ has ((λ is. absurd (grind only is)), (λ is. absurd (grind only is)))))
+        (λ _. rest me has sound))
+      (λ _. rest me has sound)
+
+unchanged : (phase : Phase) (has : Memory) (met : RootMet) → is_own met ≡ false → root_changes phase met has ≡ has
+unchanged _ _ (RootMet.Own _) other = absurd (grind only other)
+unchanged _ _ (RootMet.Decides _ _) _ = grind
+unchanged _ _ (RootMet.Hears _ _) _ = grind
+unchanged _ _ RootMet.Silent _ = grind
+
+at_end : (phase : Phase) (has : Memory) → phase ≡ Phase.Idle → has ≡ all_done (in_hand phase ++ []) has
+at_end Phase.Idle _ _ = refl
+at_end Phase.New _ _ = refl
+at_end Phase.Ended _ _ = refl
+at_end (Phase.Waiting _) _ idle = absurd (grind only idle)
+
+abbrev After : (me : Root) (met : RootMet) (later : List RootMet) (has now : Memory) → Type 0
+After me met later has now =
+    let step = root_meets me met in
+    Has (in_hand me.phase ++ (step.0 ++ (root_history step.2 later).0)) has (root_has_after step.2 later now)
+      (root_history step.2 later).2.phase
+
+pub root_slabs_after : (me : Root) (events : List RootMet) (has : Memory) → IsSound me.phase → Right me events has
+root_slabs_after me [] has _ = λ idle _. at_end me.phase has idle
+root_slabs_after me (RootMet.Decides order available ∷ later) has sound =
+    subst (After me (RootMet.Decides order available) later has)
+      (sym (unchanged me.phase has (RootMet.Decides order available) refl))
+      (decides_right me order available later has sound (λ me has sound. root_slabs_after me later has sound))
+root_slabs_after me (RootMet.Own answer ∷ later) has sound =
+    own_right me me.phase answer later has sound (λ me has sound. root_slabs_after me later has sound)
+root_slabs_after me (RootMet.Hears rank reply ∷ later) has sound =
+    subst (After me (RootMet.Hears rank reply) later has) (sym (unchanged me.phase has (RootMet.Hears rank reply) refl))
+      (hears_right me me.phase rank reply later has sound (λ me has sound. root_slabs_after me later has sound))
+root_slabs_after me (RootMet.Silent ∷ later) _ _ = λ idle. never (ends me) refl later idle
