@@ -5,7 +5,8 @@ zero in front of a row says that it isn't compressed.
 
 With OUT RANK LENGTHS, as in `4,48`, the tokens of the prompts of `tests/digests` with these lengths have an embedding,
 and the last norm isn't zero either. Use --gate-width 512 for one compressor score per channel in layers 2, 8 and 14.
-The default makes one score per token.
+The default makes one score per token. Set TRACE_GATE_WIDTH=1 or 512 in run.sh or four.sh to request that shape
+and check the directory of an existing fixture. Use separate pack paths for different widths.
 
 The types matter: ds41-fast chooses kernels by them, and says nothing. A pack keeps those of the checkpoint. The weights
 that mix the streams (`hc_*`) are F32 there, all other dense ones BF16, but for biases and sinks.
@@ -23,7 +24,9 @@ parser.add_argument('out')
 parser.add_argument('rank', type=int)
 parser.add_argument('lengths', nargs='?')
 parser.add_argument('--gate-width', type=int, choices=(1, 512), default=1)
+parser.add_argument('--reuse', action='store_true', help='reuse only a matching header and tensor directory')
 args = parser.parse_args()
+if args.reuse and args.lengths: parser.error("--reuse cannot check prompt embeddings")
 out, rank, world = args.out, args.rank, 4
 lengths = [int(length) for length in args.lengths.split(',')] if args.lengths is not None else []
 tensors = []
@@ -85,9 +88,15 @@ for name, dtype, shape, stored, logical in tensors:
                              at, stored, logical, b''))
     at = up(at + stored, 256)
 end = up(at, 65536)
-with open(out, 'wb') as f:
-    f.write(struct.pack('<8sIIIIQQQQ32s24s', b'DS41PACK', 1, rank, world, 1, len(tensors), 112, start, end, b'', b''))
-    f.write(b''.join(table)); f.truncate(end)
+header = struct.pack('<8sIIIIQQQQ32s24s', b'DS41PACK', 1, rank, world, 1, len(tensors), 112, start, end, b'', b'')
+directory = b''.join(table)
+if args.reuse and os.path.exists(out):
+    with open(out, 'rb') as f:
+        if f.read(len(header)) != header or f.read(len(directory)) != directory or os.fstat(f.fileno()).st_size != end:
+            sys.exit(f'{out} does not match rank {rank} with gate width {args.gate_width}. Use a fresh pack path.')
+    sys.exit(0)
+with open(out, 'xb' if args.reuse else 'wb') as f:
+    f.write(header); f.write(directory); f.truncate(end)
     if lengths:
         places = {tensor[0]: struct.unpack('<128sIIII4QQQQ32s', line)[9] for tensor, line in zip(tensors, table)}
         def numbers(at, seed):

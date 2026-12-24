@@ -4,6 +4,9 @@
 # may have other arguments than the pack and the trace: run.sh BUILT OBJ PACK TRACE PROGRAM ARGUMENTS... starts it with
 # these.
 built=$1; obj=$2; pack=$3; trace=$4; program=${5:-$built/original}
+if [ -n "$TRACE_GATE_WIDTH" ]; then
+    python3 "$(dirname "$0")/fake_pack.py" "$pack" "${RANK:-0}" --gate-width "$TRACE_GATE_WIDTH" --reuse || exit 1
+fi
 if [ $# -gt 5 ]; then arguments=("${@:6}"); else arguments=("$pack" "$trace"); fi
 [ -f "$pack" ] || python3 "$(dirname "$0")/fake_pack.py" "$pack" "${RANK:-0}"
 # What a Spark has left when the weights are loaded and the cache for Engram is full.
