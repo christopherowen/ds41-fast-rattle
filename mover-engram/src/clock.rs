@@ -1,5 +1,6 @@
 //! Notes for the test programs, by which a late exchange can be explained: when each rank asked, when it had its own
-//! rows, when the exchange was over, and how long its threads had to wait for a processor.
+//! rows, when the exchange was over, how long its threads had to wait for a processor, and how long the program itself
+//! took for its results.
 
 #![forbid(unsafe_code)]
 
@@ -8,9 +9,12 @@ use crate::store::Store;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub struct Clock(Option<File>);
+pub struct Clock {
+    file: Option<File>,
+    results: u128,
+}
 
 /// Microseconds since 1970, so that several processes can be compared.
 fn micros(time: SystemTime) -> u128 {
@@ -40,15 +44,20 @@ fn waited() -> [u64; 3] {
 impl Clock {
     /// Notes go to this file, if there is one.
     pub fn new(file: Option<OsString>) -> Result<Self> {
-        file.map(File::create).transpose().during("notes").map(Self)
+        Ok(Self { file: file.map(File::create).transpose().during("notes")?, results: 0 })
+    }
+
+    /// The program has been busy with its results since then.
+    pub fn count(&mut self, since: Instant) {
+        self.results += since.elapsed().as_micros();
     }
 
     /// The fetch of line `number` is over, or has failed.
     pub fn note(&mut self, number: u32, store: &Store) -> Result<()> {
-        let Some(file) = &mut self.0 else { return Ok(()) };
+        let Some(file) = &mut self.file else { return Ok(()) };
         let (asked, had) = store.times();
         let [own, early, late] = waited();
         let (asked, had, now) = (micros(asked), had.map_or(0, micros), micros(SystemTime::now()));
-        writeln!(file, "{number} {asked} {had} {now} {own} {early} {late}").during("notes")
+        writeln!(file, "{number} {asked} {had} {now} {own} {early} {late} {}", self.results).during("notes")
     }
 }
