@@ -3,8 +3,8 @@
 #   program PROGRAM           prints the path of a script that runs PROGRAM of the mover, for `run.sh ARM64/lib ...`
 #   rings X86 [ARGUMENTS...]  verbs/run.py with ranks of both processors. X86 has `ring_rank` and `libibverbs.so.1` of
 #                             an x86-64 build, which takes the place of ds41-fast in the kinds `mixed` and `same`
-#   four CARDS_RUN PACKS [ARGUMENTS...]  four.py with ARM64 programs. CARDS_RUN is as for `four.sh`, and PACKS has the
-#                             four packs
+#   four CARDS_RUN PACKS TABLES [ARGUMENTS...]  four.py with ARM64 programs. CARDS_RUN and TABLES are as for `four.sh`,
+#                             and PACKS has the four packs
 #   machine KERNEL COMMAND    COMMAND in an emulated computer with that kernel, in a folder with `bin`, `lib`, `parts`,
 #                             `tests/trace`, and `four` for four.py. The packs go into `/tmp/pack` there: `fake_pack.py`
 #                             makes them. The Sparks' kernel has pages of 64 KiB. It needs `boot.sh` in PATH
@@ -18,7 +18,7 @@ script() { # NAME PROGRAM
   printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec %s %s "$@"\n' "$qemu" "$2" > "$at/qemu/$1"; chmod +x "$at/qemu/$1"
 }
 four() { # FOLDER: what `four.sh` would fill, but for the packs, the programs and `cards_run`
-  mkdir -p "$1"; cp -r "$at/live"/{libcuda.so.1,libcublasLt.so.13,verbs} "$1/"
+  mkdir -p "$1"; cp -r "$at/live"/{libcuda.so.1,libcublasLt.so.13,libmemory.so,verbs} "$1/"
   printf 'MemTotal: 125513728 kB\nMemFree: 32000000 kB\nMemAvailable: 32000000 kB\n' > "$1/meminfo"
 }
 case $kind in
@@ -28,7 +28,10 @@ case $kind in
     cp "$1/libibverbs.so.1" "$at/qemu/ring_rank" "$folder/"; cp "$1/ring_rank" "$folder/original"; shift
     python3 "$here/verbs/run.py" "$folder" "$@";;
   four)
-    folder=$(mktemp -d); four "$folder"; ln -s "$(realpath "$2")" "$folder/pack"; cp "$1" "$folder/cards_run"; shift 2
+    folder=$(mktemp -d); four "$folder"; ln -s "$(realpath "$2")" "$folder/pack"; cp "$1" "$folder/cards_run"
+    # Beside the tables, `four.py` looks for the stand-in for the disk.
+    mkdir "$folder/tables"; ln -s "$(realpath "$3")"/* "$folder/tables/"; shift 3
+    rm -f "$folder/tables/libdisk.so"; cp "$at/live/libdisk.so" "$folder/tables/"
     for each in mover ringed; do
       # The shell and QEMU can't use the libraries that `four.py` names, but the program has to.
       printf '#!/bin/sh\np=$LD_PRELOAD l=$LD_LIBRARY_PATH; unset LD_PRELOAD LD_LIBRARY_PATH\nexec %s %s "$@"\n' \

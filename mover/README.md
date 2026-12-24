@@ -220,7 +220,7 @@ ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build libr
 # With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
 tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
 tests/trace/arm64.sh DIR rings X86 mixed 6
-tests/trace/arm64.sh DIR four CARDS_RUN PACKS prompt 100
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 100
 tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
 ```
 

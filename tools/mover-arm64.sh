@@ -72,6 +72,9 @@ library() {
     "$traces/verbs/standin.cpp" "$cpp" -o "$at/live/verbs/libibverbs.so.1"
   clang++ $flags -std=c++17 -O2 -shared "$traces/verbs/slow.cpp" "$cpp" -o "$at/live/verbs/libslow.so"
   cp "$at/live/verbs/libibverbs.so.1" "$at/lib/"
+  # For the store of the Engram's rows: another free memory, and a disk that a container has too.
+  clang++ $flags -std=c++20 -O2 -shared "$traces/memory.cpp" "$cpp" -o "$at/live/libmemory.so"
+  clang++ $flags -std=c++20 -O2 -U_FORTIFY_SOURCE -shared "$traces/disk/standin.cpp" "$cpp" -o "$at/live/libdisk.so"
 }
 
 parts() {
