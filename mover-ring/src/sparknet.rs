@@ -112,9 +112,11 @@ use raw::Library;
 fn library() -> Result<&'static Library> {
     static LIBRARY: OnceLock<std::result::Result<Library, String>> = OnceLock::new();
     let found = LIBRARY.get_or_init(|| {
-        let found = crate::library::open(c"libsparknet_roce.so").map_err(|error| error.0)?;
+        // Releases before 0.8.0 lack some of the functions, `sparknet_version_number` among them.
+        let which = |why| format!("{why}. It has to be v0.8.0 of dgx-spark-networking");
+        let found = crate::library::open(c"libsparknet_roce.so").map_err(|error| which(error.0))?;
         // SAFETY: it was opened just now, and is never closed.
-        let library = unsafe { Library::find(found) }?;
+        let library = unsafe { Library::find(found) }.map_err(which)?;
         // SAFETY: these take nothing and only return a number.
         let is = unsafe {
             (
