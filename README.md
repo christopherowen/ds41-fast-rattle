@@ -232,6 +232,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
   too slow or silent, or had other settings, another build, network cards that don't work, or too little memory. All
   movers got the same orders, rank 0 named the one that failed, and no process was left over. The same went for 100 more
   where some are connected by cables instead of a switch, and for 25 where ranks 1 to 3 were the ARM64 program in QEMU.
+- `tests/whole.py` starts the whole engine with `launch/start.sh` and is its client over HTTP. The movers are stand-ins that
+  compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away, bad
+  requests, killed processes and ordinary stops: 16 of 16 tests pass, and each answer is the text that the toy gives when it is
+  computed one token at a time.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
