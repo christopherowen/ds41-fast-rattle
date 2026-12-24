@@ -5,6 +5,7 @@ pub mod State
 pub mod Tally
 pub mod Step
 pub mod Apart
+pub mod Stays
 pub mod Views
 pub from Plan use *
 pub from State use *

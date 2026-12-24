@@ -1,0 +1,147 @@
+        if self.streams && self.began.is_some() {
+            self.finish(
+=>
+        if self.streams {
+            self.finish(
+----
+        if self.began.is_some() {
+            return;
+        }
+=>
+
+----
+            frames::push_head(out);
+            self.output.begin(out, &self.envelope);
+=>
+            self.output.begin(out, &self.envelope);
+            frames::push_head(out);
+----
+        if by >= MANY || self.size >= MANY {
+=>
+        if self.size >= MANY {
+----
+        if self.cached.is_none() {
+            self.cached = Some(cached);
+        }
+=>
+        self.cached = Some(cached);
+----
+        run.seen.see(events.as_slice());
+=>
+
+----
+        let ends = run.text.run.end.is_some();
+=>
+        let ends = done.is_some();
+----
+        run.output.close(&mut told, last_word(&status));
+=>
+
+----
+        run.output.close(&mut told, last_word(&status));
+        push_if(out, run.streams, told);
+=>
+        push_if(out, run.streams, told);
+        let mut told = Vec::new();
+        run.output.close(&mut told, last_word(&status));
+----
+        let runs = run.text.run.runs;
+=>
+        let runs = true;
+----
+            return Then::Fails(done.is_none());
+        }
+        run.seen
+=>
+            return Then::Fails(true);
+        }
+        run.seen
+----
+        if envelope.store && is_kept(&status) {
+=>
+        if envelope.store {
+----
+        if envelope.store && is_kept(&status) {
+=>
+        if is_kept(&status) {
+----
+            if has_room(room, &all, body.len() as u64) {
+=>
+            if has_room(room, output.items.as_slice(), body.len() as u64) {
+----
+                envelope.store = false;
+                envelope.ignored.push(words(b"store"));
+=>
+                envelope.ignored.push(words(b"store"));
+----
+                envelope.store = false;
+                envelope.ignored.push(words(b"store"));
+=>
+                envelope.store = false;
+----
+        } else {
+            envelope.store = false;
+        }
+=>
+        }
+----
+stored = Some(Stored { id: joined(b"resp_", &envelope.id, b""), body, items: all });
+=>
+stored = Some(Stored { id: envelope.id.clone(), body, items: all });
+----
+            let all = with_items(items, output.items.as_slice());
+=>
+            let all = items;
+----
+        Status::Completed => b"completed",
+        _ => b"incomplete",
+=>
+        _ => b"completed",
+----
+        Some(End::Stop(_)) => Some(1),
+=>
+        Some(End::Stop(_)) => None,
+----
+    matches!(status, Status::Completed | Status::Incomplete)
+=>
+    matches!(status, Status::Completed)
+----
+        Fault::Refused => {
+            let message = b"Engine busy or admission rejected";
+            said(Code::Unavailable,
+=>
+        Fault::Refused => {
+            let message = b"Engine busy or admission rejected";
+            said(Code::Internal,
+----
+        Counts { prompt: self.prompt, cached, written: self.text.run.used, thought: Some(self.text.run.thought) }
+=>
+        Counts { prompt: self.prompt, cached, written: self.text.run.used, thought: None }
+----
+now.saturating_sub(began) / 1_000_000
+=>
+now.saturating_sub(began) / 1_000
+----
+        if u64::MAX - created < gone { u64::MAX } else { created + gone }
+=>
+        if u64::MAX - created < gone { created } else { created + gone }
+----
+        if c != b'\n' && c != b'\r' {
+=>
+        if c != b'\n' {
+----
+        let (single, decoder) = (!parallel, Decoder::new());
+=>
+        let (single, decoder) = (parallel, Decoder::new());
+----
+            max_tokens: most as u64,
+=>
+            max_tokens: size as u64,
+----
+            previous: lined(quoted_or_null(previous)),
+=>
+            previous: words(b"null"),
+----
+            tools: lined(shown),
+=>
+            tools: shown,

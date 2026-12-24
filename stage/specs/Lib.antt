@@ -132,8 +132,8 @@ cut_known half one known =
 
 abbrev pub may_cut : Cut → Known → Bool
 may_cut one known =
-    leb one.length known.length && (leb one.rows known.rows
-      && (eqb one.rows 0 || (eqb (known.from + one.rows) one.length && (known.unsure || eqb one.rows known.rows))))
+    (eqb known.kept 0 || ltb 0 one.length) && (leb one.length known.length && (leb one.rows known.rows
+      && (eqb one.rows 0 || (eqb (known.from + one.rows) one.length && (known.unsure || eqb one.rows known.rows)))))
 
 abbrev pub cut : Cut → Stage → Option Stage
 cut one stage =

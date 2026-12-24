@@ -19,7 +19,7 @@ from Rattle.seat.specs use
     requested, step, works
 from Rattle.seat.specs.Line use Flow
 from Rattle.seat.specs.Meaning use true_or_not
-from Rattle.seat.types use Answer, Asks, Ends, Fresh, Limits, Looks, Open, Probe, Reads, Runs, Stage, Whole
+from Rattle.seat.types use Answer, Asks, Ends, Fresh, Limits, Looks, Open, Probe, Reads, Response, Runs, Stage, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use eqb
@@ -400,6 +400,7 @@ break-quiet-one _ _ _ _ (Looks _) _ _ = refl
 break-quiet-one _ _ _ _ (Asks _) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ (Fresh _)) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ (Answer _)) _ _ = grind
+break-quiet-one _ _ _ _ (Runs _ (Response _)) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ Probe) _ _ = grind
 break-quiet-one _ _ _ _ Ends _ _ = refl
 

@@ -6,17 +6,19 @@ from Rattle.http.types use Reader, Request as Asked, Why
 from Rattle.intake.types use Draft
 from Rattle.job.specs use begun, client, taken
 from Rattle.job.types use Job, Then as Next
+from Rattle.respond.specs use News as RunNews, client as run_client, taken as run_taken
+from Rattle.respond.types use Run, Stored, Then
 from Rattle.seat.specs.Line use Flow, is_empty, is_stuck, later, took
 from Rattle.seat.specs.Play use
     Answer, Ask, Aside, Batch, Came, Enter, Look, Moment, News, Piece, Pictures, Real, Request, Say, Tick, Took,
     and_then, answer_for, has_same, hurries, in_steps, is_calm, is_entry, late_for, news_in, number_after, play, real,
-    refuses, saying, says, silent, speaks, step, then_on
+    refuses, saying, says, silent, speaks, step, storing, then_on
 from Rattle.seat.specs.Said use go_on, late, refused
 from Rattle.seat.specs.Step use
-    Place, add, answered, comment_for, end, entered, first_out, fresh, made, number_in, time_for, too_late
+    Place, add, answered, comment_for, end, entered, fresh, made, number_in, started, time_for, too_late
 from Rattle.seat.types use
-    Answer as Answer-of, Asks, Done, Ends, Fails, Fresh, Limits, Looks, Open, Reads, Runs, Stage, Stop,
-    Whole, Work
+    Answer as Answer-of, Asks, Done, Ends, Fails, Fresh, Length, Limits, Looks, Open, Reads, Response, Runs, Stage,
+    Stop, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -91,28 +93,28 @@ runs-news : (vocabulary : Vocabulary) (limits : Limits) (id : ℕ) (rest : List 
 runs-news vocabulary limits id rest more tokens done cached now work line until =
     elim (true_or_not (ltb limits.waits (length line.left))) [
       | inl crowded ↦ record { heard = 0; is_late = false; bytes = grind only crowded }
-      | inr fits ↦ by fits (made vocabulary work tokens done cached).work refl
+      | inr fits ↦ by fits (made vocabulary work tokens done cached now).work refl
     ]
   where
     by : ltb limits.waits (length line.left) ≡ false
-        → (next : Option Work) → (made vocabulary work tokens done cached).work ≡ next
+        → (next : Option Work) → (made vocabulary work tokens done cached now).work ≡ next
         → Heard vocabulary work (News tokens done cached now ∷ rest)
             (out vocabulary limits (at (Runs id work) line until) (News tokens done cached now ∷ rest))
     by fits None is = record {
       heard = 1;
       is_late = false;
       bytes = grind only
-        ( fits, is, append-nil (made vocabulary work tokens done cached).out,
-          quiet-end vocabulary limits (add now limits (made vocabulary work tokens done cached).out line) 0 rest );
+        ( fits, is, append-nil (made vocabulary work tokens done cached now).out,
+          quiet-end vocabulary limits (add now limits (made vocabulary work tokens done cached now).out line) 0 rest );
     }
     by fits (Some next) is =
-        let all = more next (add now limits (made vocabulary work tokens done cached).out line) until in
+        let all = more next (add now limits (made vocabulary work tokens done cached now).out line) until in
         record {
           heard = suc all.heard;
           is_late = all.is_late;
           bytes = grind only
             ( fits, is, all.bytes,
-              append_assoc (made vocabulary work tokens done cached).out
+              append_assoc (made vocabulary work tokens done cached now).out
                 (saying vocabulary next (take all.heard (news_in rest))).0
                 (late_for all.is_late (saying vocabulary next (take all.heard (news_in rest))).1) );
         }
@@ -194,7 +196,8 @@ data Answered (vocabulary : Vocabulary) (work : Work) (events : List Moment) : (
   spoke : (between after : List Moment) (id now heard : ℕ) (is_late : Bool)
       → events ≡ between ++ Enter id now ∷ after
       → Answered vocabulary work events
-          (first_out work ++ answer_for vocabulary work (take heard (news_in after)) is_late)
+          ((started work now).0
+            ++ answer_for vocabulary (started work now).1 (take heard (news_in after)) is_late)
 
 next-one : (vocabulary : Vocabulary) (work : Work) (event : Moment) (rest : List Moment) (out : List ℕ)
     → Answered vocabulary work rest out → Answered vocabulary work (event ∷ rest) out
@@ -209,9 +212,9 @@ asks-right : (vocabulary : Vocabulary) (limits : Limits) (work : Work) (events :
     → Answered vocabulary work events (out vocabulary limits (at (Asks work) line until) events)
 asks-right _ _ _ [] _ _ = nothing
 asks-right vocabulary limits work (Enter id now ∷ rest) line until =
-    let line = add now limits (first_out work) line in
-    let all = runs-right vocabulary limits id rest work line (later now (time_for work limits)) in
-    subst (λ out. Answered vocabulary work (Enter id now ∷ rest) (first_out work ++ out)) (sym all.bytes)
+    let line = add now limits (started work now).0 line in
+    let all = runs-right vocabulary limits id rest (started work now).1 line (later now (time_for work limits)) in
+    subst (λ out. Answered vocabulary work (Enter id now ∷ rest) ((started work now).0 ++ out)) (sym all.bytes)
       (spoke [] rest id now all.heard all.is_late refl)
 asks-right vocabulary limits work (Say answer now ∷ rest) line until =
     subst (λ out. Answered vocabulary work (Say answer now ∷ rest) out)
@@ -441,16 +444,16 @@ pub all-told : (vocabulary : Vocabulary) (limits : Limits) (id : ℕ) (events : 
       ≡ (saying vocabulary work (news_in events)).0
 all-told _ _ _ [] _ _ _ _ = refl
 all-told vocabulary limits id (News tokens done cached now ∷ rest) work line until calm =
-    by (all-told vocabulary limits id rest) (made vocabulary work tokens done cached).work refl
+    by (all-told vocabulary limits id rest) (made vocabulary work tokens done cached now).work refl
   where
     said : List ℕ
-    said = (made vocabulary work tokens done cached).out
+    said = (made vocabulary work tokens done cached now).out
     Told : Type 0
     Told = (work : Work) (line : Flow) (until : ℕ)
         → is_calm vocabulary limits (at (Runs id work) line until) rest ≡ true
         → real (play vocabulary limits (at (Runs id work) line until) rest).0
           ≡ (saying vocabulary work (news_in rest)).0
-    by : Told → (next : Option Work) → (made vocabulary work tokens done cached).work ≡ next
+    by : Told → (next : Option Work) → (made vocabulary work tokens done cached now).work ≡ next
         → real (play vocabulary limits (at (Runs id work) line until) (News tokens done cached now ∷ rest)).0
           ≡ (saying vocabulary work (news_in (News tokens done cached now ∷ rest))).0
     by _ None is = grind only (calm, is, append-nil said, quiet-end vocabulary limits (add now limits said line) 0 rest)
@@ -489,30 +492,30 @@ is_whole_end _ = true
 
 -- And that is what `job` says of these tokens. `whole` and `streamed` there say what it means.
 pub saying-is-client : (vocabulary : Vocabulary) (done : Done) → is_whole_end done ≡ true
-    → (cached : ℕ) (steps : List (List ℕ)) (last out : List ℕ) (job : Job)
+    → (cached : ℕ) (when : ℕ → ℕ) (steps : List (List ℕ)) (last out : List ℕ) (job : Job)
     → client vocabulary job steps last (code_for done) ≡ Some out
-    → (saying vocabulary (Answer-of job) (in_steps steps last done cached)).0 ≡ out
-saying-is-client vocabulary done whole cached [] last out job is =
+    → (saying vocabulary (Answer-of job) (in_steps steps last done cached when)).0 ≡ out
+saying-is-client vocabulary done whole cached when [] last out job is =
     by (taken vocabulary job last (Some (code_for done))).1 refl
   where
     by : (then : Next) → (taken vocabulary job last (Some (code_for done))).1 ≡ then
-        → (saying vocabulary (Answer-of job) (in_steps [] last done cached)).0 ≡ out
+        → (saying vocabulary (Answer-of job) (in_steps [] last done cached when)).0 ≡ out
     by (Next.Goes next) goes =
         grind only (whole, is, goes, append-nil (taken vocabulary job last (Some (code_for done))).0)
     by (Next.Over runs) over = grind only (whole, is, over)
     by (Next.Fails runs) fails = absurd (grind only (whole, is, fails))
-saying-is-client vocabulary done whole cached (step ∷ steps) last out job is =
-    by (saying-is-client vocabulary done whole cached steps last) (taken vocabulary job step None).1 refl
+saying-is-client vocabulary done whole cached when (step ∷ steps) last out job is =
+    by (saying-is-client vocabulary done whole cached when steps last) (taken vocabulary job step None).1 refl
   where
     Said : Type 0
     Said = (out : List ℕ) (job : Job) → client vocabulary job steps last (code_for done) ≡ Some out
-        → (saying vocabulary (Answer-of job) (in_steps steps last done cached)).0 ≡ out
+        → (saying vocabulary (Answer-of job) (in_steps steps last done cached when)).0 ≡ out
     by : Said → (then : Next) → (taken vocabulary job step None).1 ≡ then
-        → (saying vocabulary (Answer-of job) (in_steps (step ∷ steps) last done cached)).0 ≡ out
+        → (saying vocabulary (Answer-of job) (in_steps (step ∷ steps) last done cached when)).0 ≡ out
     by later (Next.Goes next) goes = more (client vocabulary next steps last (code_for done)) refl
       where
         more : (all : Option (List ℕ)) → client vocabulary next steps last (code_for done) ≡ all
-            → (saying vocabulary (Answer-of job) (in_steps (step ∷ steps) last done cached)).0 ≡ out
+            → (saying vocabulary (Answer-of job) (in_steps (step ∷ steps) last done cached when)).0 ≡ out
         more None never = absurd (grind only (is, goes, never))
         more (Some all) some = grind only (is, goes, some, later all next some)
     by _ (Next.Over runs) over = grind only (is, over)
@@ -524,29 +527,84 @@ then-more _ _ None _ = refl
 then-more told out (Some next) more = append_assoc told out (more next).0
 
 -- The client is first told how the answer begins.
-pub begins-first : (vocabulary : Vocabulary) (done : Done) (cached : ℕ) (steps : List (List ℕ)) (last : List ℕ)
-    → (job : Job)
-    → (saying vocabulary (Fresh job) (in_steps steps last done cached)).0
+pub begins-first : (vocabulary : Vocabulary) (done : Done) (cached : ℕ) (when : ℕ → ℕ)
+    → (steps : List (List ℕ)) (last : List ℕ) (job : Job)
+    → (saying vocabulary (Fresh job) (in_steps steps last done cached when)).0
       ≡ (begun job cached).0
-        ++ (saying vocabulary (Answer-of (begun job cached).1) (in_steps steps last done cached)).0
-begins-first vocabulary done cached steps last job = by steps
+        ++ (saying vocabulary (Answer-of (begun job cached).1) (in_steps steps last done cached when)).0
+begins-first vocabulary done cached when steps last job = by steps
   where
     next : Job
     next = (begun job cached).1
     told : List ℕ
     told = (begun job cached).0
-    first : (tokens : List ℕ) (ends : Option Done) (rest : List Batch)
-        → (saying vocabulary (Fresh job) (record { tokens = tokens; done = ends; cached = cached; } ∷ rest)).0
+    first : (tokens : List ℕ) (ends : Option Done) (now : ℕ) (rest : List Batch)
+        → (saying vocabulary (Fresh job)
+            (record { tokens = tokens; done = ends; cached = cached; now = now; } ∷ rest)).0
           ≡ told ++ (saying vocabulary (Answer-of next)
-              (record { tokens = tokens; done = ends; cached = cached; } ∷ rest)).0
-    first tokens ends rest =
+              (record { tokens = tokens; done = ends; cached = cached; now = now; } ∷ rest)).0
+    first tokens ends _ rest =
         let made = answered vocabulary next tokens ends in
         then-more told made.out made.work (λ next. saying vocabulary next rest)
     by : (steps : List (List ℕ))
-        → (saying vocabulary (Fresh job) (in_steps steps last done cached)).0
-          ≡ told ++ (saying vocabulary (Answer-of next) (in_steps steps last done cached)).0
-    by [] = first last (Some done) []
-    by (step ∷ steps) = first step None (in_steps steps last done cached)
+        → (saying vocabulary (Fresh job) (in_steps steps last done cached when)).0
+          ≡ told ++ (saying vocabulary (Answer-of next) (in_steps steps last done cached when)).0
+    by [] = first last (Some done) (when 0) []
+    by (step ∷ steps) = first step None (when (length (step ∷ steps))) (in_steps steps last done cached when)
+
+-- ## Responses
+
+abbrev pub is_well : Option Done → Bool
+is_well (Some (Fails _)) = false
+is_well _ = true
+
+abbrev pub all_well : List Batch → Bool
+all_well [] = true
+all_well (one ∷ rest) = is_well one.done && all_well rest
+
+abbrev pub end_code : Option Done → Option ℕ
+end_code None = None
+end_code (Some done) = Some (code_for done)
+
+-- The same news as `respond` has them.
+abbrev pub news_for : List Batch → List RunNews
+news_for [] = []
+news_for (one ∷ rest) =
+    record { tokens = one.tokens; done = end_code one.done; cached = one.cached; now = one.now; } ∷ news_for rest
+
+-- For a response that comes to its end, the client is told what `respond` says of these tokens, and just that is
+-- stored. `Streamed` and `Whole` there say what it means.
+pub saying-is-response : (vocabulary : Vocabulary) (news : List Batch) → all_well news ≡ true
+    → (run : Run) (runs : Bool) (stored : Option Stored)
+    → (run_client vocabulary run (news_for news)).1 ≡ Then.Over runs stored
+    → ((saying vocabulary (Response run) news).0 ≡ (run_client vocabulary run (news_for news)).0)
+      × (storing vocabulary (Response run) news ≡ stored)
+saying-is-response _ [] _ _ _ _ is = absurd (grind only is)
+saying-is-response vocabulary (one ∷ rest) well run runs stored is =
+    by (saying-is-response vocabulary rest (grind only well)) one.done refl
+      (run_taken vocabulary run one.tokens (end_code one.done) one.cached one.now).1 refl
+  where
+    More : Type 0
+    More = (run : Run) (runs : Bool) (stored : Option Stored)
+        → (run_client vocabulary run (news_for rest)).1 ≡ Then.Over runs stored
+        → ((saying vocabulary (Response run) rest).0 ≡ (run_client vocabulary run (news_for rest)).0)
+          × (storing vocabulary (Response run) rest ≡ stored)
+    out : List ℕ
+    out = (run_taken vocabulary run one.tokens (end_code one.done) one.cached one.now).0
+    by : More → (done : Option Done) → one.done ≡ done → (then : Then)
+        → (run_taken vocabulary run one.tokens (end_code one.done) one.cached one.now).1 ≡ then
+        → ((saying vocabulary (Response run) (one ∷ rest)).0 ≡ (run_client vocabulary run (news_for (one ∷ rest))).0)
+          × (storing vocabulary (Response run) (one ∷ rest) ≡ stored)
+    by _ (Some (Fails _)) fails _ _ = absurd (grind only (well, fails))
+    by more None goes (Then.Goes next) then = grind only (is, goes, then, more next runs stored)
+    by more (Some Stop) goes (Then.Goes next) then = grind only (is, goes, then, more next runs stored)
+    by more (Some Length) goes (Then.Goes next) then = grind only (is, goes, then, more next runs stored)
+    by _ None goes (Then.Over _ _) then = grind only (is, goes, then, append-nil out)
+    by _ (Some Stop) goes (Then.Over _ _) then = grind only (is, goes, then, append-nil out)
+    by _ (Some Length) goes (Then.Over _ _) then = grind only (is, goes, then, append-nil out)
+    by _ None goes (Then.Fails _) then = absurd (grind only (is, goes, then))
+    by _ (Some Stop) goes (Then.Fails _) then = absurd (grind only (is, goes, then))
+    by _ (Some Length) goes (Then.Fails _) then = absurd (grind only (is, goes, then))
 
 -- ## Whose request it is
 
@@ -561,9 +619,9 @@ same-news : (vocabulary : Vocabulary) (limits : Limits) (stage : Stage) (line : 
     → (tokens : List ℕ) (done : Option Done) (cached now : ℕ)
     → Same vocabulary limits (at stage line until) (News tokens done cached now)
 same-news vocabulary limits (Runs id work) line until tokens done cached now =
-    by (made vocabulary work tokens done cached).work refl
+    by (made vocabulary work tokens done cached now).work refl
   where
-    by : (next : Option Work) → (made vocabulary work tokens done cached).work ≡ next
+    by : (next : Option Work) → (made vocabulary work tokens done cached now).work ≡ next
         → Same vocabulary limits (at (Runs id work) line until) (News tokens done cached now)
     by None is = grind only (is, eqb-same id)
     by (Some next) is = grind only (is, eqb-same id)

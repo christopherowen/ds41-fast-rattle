@@ -101,7 +101,9 @@ Name::Special(_) => return Ok(()),
 ----
 some.push(self.starts[bytes[next] as usize]);
 =>
-some.push(bytes[next] as u32);
+let wrong = bytes[next] as u32;
+            some.push(self.starts[bytes[next] as usize]);
+            some[next] = wrong;
 ----
 if starts.len() >= sizes.len() {
 =>

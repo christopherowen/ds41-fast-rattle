@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.clerk.crate.given as given
+use Rattle.clerk.specs as specs
+from Rattle.desk.specs.State use State, view_desk
+from Rattle.desk.types use Act
+from Rattle.talks.types use Talks
+from std.List use List, ◌++◌
+
+-- Whatever comes of the rest, it is what comes of all.
+abbrev pub round {𝓁} : given.round-given {𝓁, _}
+round = record {
+  loop-act = λ here. (desk : State) → (talks : Talks) → (more : List Act)
+    → specs.Round here.act-iterator here.chance here.now (view_desk here.desk.old) here.talks.old desk talks more
+    → specs.Round (view_desk here.args.desk.old).acts here.args.chance here.now
+        (specs.taken (view_desk here.args.desk.old)) here.args.talks.old desk talks (here.left ++ more);
+}

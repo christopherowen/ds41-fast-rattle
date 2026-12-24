@@ -1,0 +1,216 @@
+-- The events of an answer: their numbers, and the items in them.
+from RattleGenerated.Prelude use ThisTarget
+mod Told where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.answers.specs use Frame, ascii, frame, frames
+from Rattle.answers.specs.Input use is_empty, read
+from Rattle.answers.specs.ResponseStream use
+    after, args_told, beginning_said, beginning_thought, begun_said, begun_thought, call_over, call_told, called,
+    calling, closed, closing, delta_after, delta_told, done_items, is_said, is_thought, more_text, numbered,
+    opening_said, opening_thought, tells_of, Told, with_args, with_said, with_text, with_thought
+from Rattle.answers.types use response_stream-Item as Item, response_stream-Output as Output, stream-Delta as Delta
+from Rattle.respond.specs use all_told
+from RattleGenerated.Prelude use cond
+from native.List use length, length-append
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists of events
+
+pub frames-more : (one other : List Frame) → frames (one ++ other) ≡ frames one ++ frames other
+frames-more [] _ = refl
+frames-more (first ∷ one) other =
+    grind only (frames-more one other, append_assoc (frame first) (frames one) (frames other))
+
+pub numbered-more : (from : ℕ) (one other : List Told)
+  → numbered from (one ++ other) ≡ numbered from one ++ numbered (from + length one) other
+numbered-more from [] other = let same : from + 0 ≡ from = omega only in grind only (same)
+numbered-more from (_ ∷ one) other =
+    let next : from + 1 + length one ≡ from + suc (length one) = omega only in
+    grind only (numbered-more (from + 1) one other, next)
+
+-- Two lists of events that follow each other.
+pub two-parts : (from at : ℕ) (one other : List Told) → at ≡ from + length one
+  → frames (numbered from one) ++ frames (numbered at other) ≡ frames (numbered from (one ++ other))
+two-parts from at one other is =
+    ap (λ at. frames (numbered from one) ++ frames (numbered at other)) is
+      ∙ sym (ap frames (numbered-more from one other)
+        ∙ frames-more (numbered from one) (numbered (from + length one) other))
+
+pub done-more : (one other : List Told) → done_items (one ++ other) ≡ done_items one ++ done_items other
+done-more [] _ = refl
+done-more (first ∷ one) other = grind (done-more one other)
+
+-- ---- What a delta does to the answer
+
+-- The next event has the number after the last one that was told, and the items are those that were told as done.
+abbrev pub Follows : Output → List Told → Output → Type 0
+Follows output told next =
+    (next.sequence ≡ output.sequence + length told) × (next.items ≡ output.items ++ done_items told)
+
+pub follows-none : (output : Output) → Follows output [] output
+follows-none output = (omega, sym (append-nil output.items))
+
+pub follows-more : (output middle last : Output) (one other : List Told)
+  → Follows output one middle → Follows middle other last → Follows output (one ++ other) last
+follows-more output middle last one other first second =
+    ( omega only (first.0, second.0, length-append one other),
+      grind only (first.1, second.1, done-more one other,
+        append_assoc output.items (done_items one) (done_items other)) )
+
+pub follows-closed : (status : List ℕ) (output : Output) → Follows output (closing status output) (closed status output)
+unfolding closing closed
+follows-closed _ _ = (refl, refl)
+
+pub closed-names : (status : List ℕ) (output : Output) → (closed status output).names ≡ output.names
+unfolding closed
+closed-names _ _ = refl
+
+follows-begun-thought : (output : Output) → Follows output (beginning_thought output) (begun_thought output)
+follows-begun-thought output = (refl, sym (append-nil output.items))
+
+follows-begun-said : (output : Output) → Follows output (beginning_said output) (begun_said output)
+follows-begun-said output = (refl, sym (append-nil output.items))
+
+abbrev completed-word : List ℕ
+completed-word = ascii "completed"
+
+follows-thought : (output : Output) → Follows output (opening_thought output) (with_thought output)
+unfolding opening_thought with_thought
+follows-thought output = go (is_thought output.item) refl
+  where
+    go : (is : Bool) → is_thought output.item ≡ is → Follows output (opening_thought output) (with_thought output)
+    go true is = subst (λ is. Follows output
+      (cond is [] (closing completed-word output ++ beginning_thought (closed completed-word output)))
+      (cond is output (begun_thought (closed completed-word output)))) (sym is) (follows-none output)
+    go false is = subst (λ is. Follows output
+      (cond is [] (closing completed-word output ++ beginning_thought (closed completed-word output)))
+      (cond is output (begun_thought (closed completed-word output)))) (sym is)
+        (follows-more output (closed completed-word output) (begun_thought (closed completed-word output))
+          (closing completed-word output) (beginning_thought (closed completed-word output))
+          (follows-closed completed-word output) (follows-begun-thought (closed completed-word output)))
+
+follows-said : (output : Output) → Follows output (opening_said output) (with_said output)
+unfolding opening_said with_said
+follows-said output = go (is_said output.item) refl
+  where
+    go : (is : Bool) → is_said output.item ≡ is → Follows output (opening_said output) (with_said output)
+    go true is = subst (λ is. Follows output
+      (cond is [] (closing completed-word output ++ beginning_said (closed completed-word output)))
+      (cond is output (begun_said (closed completed-word output)))) (sym is) (follows-none output)
+    go false is = subst (λ is. Follows output
+      (cond is [] (closing completed-word output ++ beginning_said (closed completed-word output)))
+      (cond is output (begun_said (closed completed-word output)))) (sym is)
+        (follows-more output (closed completed-word output) (begun_said (closed completed-word output))
+          (closing completed-word output) (beginning_said (closed completed-word output))
+          (follows-closed completed-word output) (follows-begun-said (closed completed-word output)))
+
+is-thought : (output : Output) → is_thought (with_thought output).item ≡ true
+unfolding with_thought closed
+is-thought output = go (is_thought output.item) refl
+  where
+    go : (is : Bool) → is_thought output.item ≡ is → is_thought (with_thought output).item ≡ true
+    go true is = grind only (is)
+    go false is = grind only (is)
+
+is-said : (output : Output) → is_said (with_said output).item ≡ true
+unfolding with_said closed
+is-said output = go (is_said output.item) refl
+  where
+    go : (is : Bool) → is_said output.item ≡ is → is_said (with_said output).item ≡ true
+    go true is = grind only (is)
+    go false is = grind only (is)
+
+follows-text : (text : List ℕ) (output : Output) → is_thought output.item || is_said output.item ≡ true
+  → Follows output (more_text text output) (with_text text output)
+unfolding more_text with_text
+follows-text text output is = go output.item refl
+  where
+    go : (item : Item) → output.item ≡ item → Follows output (more_text text output) (with_text text output)
+    go (Item.Thought _ _) here = (grind only (here), grind only (here, append-nil output.items))
+    go (Item.Said _ _) here = (grind only (here), grind only (here, append-nil output.items))
+    go Item.Nothing here = absurd (grind only (here, is))
+    go (Item.Call _ _ _) here = absurd (grind only (here, is))
+    go (Item.Custom _ _ _ _ _) here = absurd (grind only (here, is))
+
+follows-called : (name : List ℕ) (output : Output) → Follows output (calling name output) (called name output)
+unfolding calling called
+follows-called _ output = (refl, sym (append-nil output.items))
+
+follows-args : (json : List ℕ) (output : Output)
+  → Follows output (args_told output.seed (length output.items) json output.item) (with_args json output)
+unfolding with_args
+follows-args json output = go output.item refl
+  where
+    told : List Told
+    told = args_told output.seed (length output.items) json output.item
+    go : (item : Item) → output.item ≡ item → Follows output told (with_args json output)
+    go (Item.Thought _ _) here = (refl, grind only (here, append-nil output.items))
+    go (Item.Said _ _) here = (refl, grind only (here, append-nil output.items))
+    go Item.Nothing here = (refl, grind only (here, append-nil output.items))
+    go (Item.Call _ _ _) here = (refl, grind only (here, append-nil output.items))
+    go (Item.Custom n _ _ input _) here = go-input (is_empty (read input json).0) refl
+      where
+        go-input : (none : Bool) → is_empty (read input json).0 ≡ none → Follows output told (with_args json output)
+        go-input true none = (refl, grind only (here, none, append-nil output.items))
+        go-input false none = (refl, grind only (here, none, append-nil output.items))
+
+follows-over : (whole : Bool) (output : Output)
+  → Follows output (call_told output.seed (length output.items) whole output.item) (call_over whole output)
+unfolding call_over
+follows-over _ _ = (refl, refl)
+
+follows-delta : (output : Output) (delta : Delta) → Follows output (delta_told output delta) (delta_after output delta)
+unfolding delta_told delta_after
+follows-delta output (Delta.Thought text) =
+    follows-more output (with_thought output) (with_text text (with_thought output)) (opening_thought output)
+      (more_text text (with_thought output)) (follows-thought output)
+      (follows-text text (with_thought output) (grind only (is-thought output)))
+follows-delta output (Delta.Said text) =
+    follows-more output (with_said output) (with_text text (with_said output)) (opening_said output)
+      (more_text text (with_said output)) (follows-said output)
+      (follows-text text (with_said output) (either (is_thought (with_said output).item) (is-said output)))
+  where
+    either : (first : Bool) {second : Bool} → second ≡ true → first || second ≡ true
+    either true _ = refl
+    either false is = is
+follows-delta output (Delta.Called _ name) =
+    follows-more output (closed completed-word output) (called name (closed completed-word output))
+      (closing completed-word output) (calling name (closed completed-word output))
+      (follows-closed completed-word output) (follows-called name (closed completed-word output))
+follows-delta output (Delta.Args _ json) = follows-args json output
+follows-delta output (Delta.Ended _ whole) = follows-over whole output
+
+follows-one : (output : Output) (delta : Delta) → Follows output (tells_of output delta) (after output delta)
+unfolding tells_of after
+follows-one output delta = go (output.stopped || output.broken) refl
+  where
+    go : (is : Bool) → output.stopped || output.broken ≡ is
+      → Follows output (tells_of output delta) (after output delta)
+    go true is = subst
+      (λ is. Follows output (cond is [] (delta_told output delta)) (cond is output (delta_after output delta))) (sym is)
+      (follows-none output)
+    go false is = subst
+      (λ is. Follows output (cond is [] (delta_told output delta)) (cond is output (delta_after output delta))) (sym is)
+      (follows-delta output delta)
+
+pub follows-all : (output : Output) (deltas : List Delta)
+  → Follows output (all_told output deltas).0 (all_told output deltas).1
+follows-all output [] = follows-none output
+follows-all output (delta ∷ rest) =
+    let next = after output delta in
+    follows-more output next (all_told next rest).1 (tells_of output delta) (all_told next rest).0
+      (follows-one output delta) (follows-all next rest)
+
+-- The bytes of a delta, and then those of the others.
+pub told-next : (output : Output) (delta : Delta) (rest : List Delta)
+  → frames (numbered output.sequence (all_told output (delta ∷ rest)).0)
+    ≡ frames (numbered output.sequence (tells_of output delta))
+      ++ frames (numbered (after output delta).sequence (all_told (after output delta) rest).0)
+told-next output delta rest =
+    let one = tells_of output delta in let more = (all_told (after output delta) rest).0 in
+    ap frames (numbered-more output.sequence one more)
+      ∙ (frames-more (numbered output.sequence one) (numbered (output.sequence + length one) more)
+        ∙ ap (λ at. frames (numbered output.sequence one) ++ frames (numbered at more))
+            (sym (follows-one output delta).0))

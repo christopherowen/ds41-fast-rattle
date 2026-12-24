@@ -15,12 +15,14 @@ from Rattle.job.specs use streams
 from Rattle.job.types use fault-Fault as Fault
 from Rattle.pace.specs use admitted, after_all, earliest, given, left as left_in, slack as slack_in
 from Rattle.pace.types use News as Paced, Pace, stream-Sent as Sent
+from Rattle.replies.specs use is_on
+from Rattle.respond.types use Stored
 from Rattle.seat.specs use
     Ask, Enter, Look, Moment, News as Heard, Place as Seated, Say, Tick, asks, drafted, due as due_of, fresh, full,
-    is_reading, is_stuck, is_whole, looks, number_in, on, requested, sooner, step, works
+    is_open, is_reading, is_stuck, is_whole, looks, number_in, on, requested, sooner, step, stored_by, works
 from Rattle.seat.specs.Play use Came as came, Took as took
 from Rattle.seat.types use
-    Answer, Asks, Done, Fails, Fresh, Length, Limits, Probe, Runs, Seat, Stop, Work
+    Answer, Asks, Done, Fails, Fresh, Length, Limits, Probe, Response, Runs, Seat, Stop, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.Bool use eqb, ltb
@@ -61,6 +63,10 @@ close_after _ (Some _) = []
 abbrev pub cancel_after : Option ℕ → List Act
 cancel_after None = []
 cancel_after (Some id) = Act.Cancel id ∷ []
+
+abbrev pub keep_after : (number : ℕ) → Option Stored → List Act
+keep_after _ None = []
+keep_after number (Some stored) = Act.Keep number stored ∷ []
 
 abbrev pub after_one : (number : ℕ) → Option Seated × Option ℕ → List Spot × List Act
 after_one number after = (spot_after number after.0, close_after number after.0 ++ cancel_after after.1)
@@ -209,12 +215,29 @@ share_one vocabulary limits now sent news place = elim (number_in place.stage) [
   | Some id ↦ share_to vocabulary limits now (tokens_of id sent) (done_of id news) (cached_of id news) place
 ]
 
+-- The response that is over with these tokens. Its client is told so now, and nobody else can ask for it before.
+abbrev pub share_stored_to : Vocabulary → Limits → (now : ℕ) (tokens : List ℕ) → Option Done → (cached : Option ℕ)
+    → Seated → Option Stored
+share_stored_to vocabulary limits now tokens done (Some cached) place =
+    stored_by vocabulary limits place (Heard tokens done cached now)
+share_stored_to _ _ _ [] _ None _ = None
+share_stored_to vocabulary limits now tokens done None place =
+    stored_by vocabulary limits place (Heard tokens done 0 now)
+
+abbrev pub share_stored : Vocabulary → Limits → (now : ℕ) → List Sent → List News → Seated → Option Stored
+share_stored vocabulary limits now sent news place = elim (number_in place.stage) [
+  | None ↦ None
+  | Some id ↦
+      share_stored_to vocabulary limits now (tokens_of id sent) (done_of id news) (cached_of id news) place
+]
+
 abbrev pub share_all : Vocabulary → Limits → (now : ℕ) → List Sent → List News → List Spot → List Spot × List Act
 share_all _ _ _ _ _ [] = ([], [])
 share_all vocabulary limits now sent news (spot ∷ rest) =
+    let kept = keep_after spot.number (share_stored vocabulary limits now sent news spot.place) in
     let one = after_one spot.number (share_one vocabulary limits now sent news spot.place) in
     let all = share_all vocabulary limits now sent news rest in
-    (one.0 ++ all.0, one.1 ++ all.1)
+    (one.0 ++ all.0, (kept ++ one.1) ++ all.1)
 
 abbrev pub has_any : Option ℕ → List Sent → Bool
 has_any None _ = false
@@ -371,7 +394,9 @@ IsWanted state task = elim (first_whole state.spots) [
   | None ↦ ⊤
   | Some spot ↦ elim (requested spot.place).1 [
     | None ↦ ⊤
-    | Some request ↦ IsTask state.vocabulary state.hall.room state.hall.sees state.hall.remote request task
+    | Some request ↦
+        IsTask state.vocabulary state.hall.room state.hall.sees (is_on state.hall.replies) state.hall.remote
+          request task
   ]
 ]
 
@@ -398,6 +423,8 @@ carry_out number now (Plan.Look draft) state = tell number (Look draft) now (do_
 carry_out number now (Plan.Ask work request) state =
     tell number (Ask work) now (do_act (Act.Enter number request) state)
 carry_out number _ Plan.Page state = do_act (Act.Page number) state
+carry_out number _ (Plan.Talk talk) state = do_act (Act.Talk number talk) state
+carry_out number _ (Plan.Order order) state = do_act (Act.Order number order) state
 
 abbrev pub begin : (number : ℕ) → Task → (now created seed : ℕ) → State → State
 begin number task now created seed state =
@@ -412,6 +439,19 @@ prepared task now created seed state = elim (first_whole state.spots) [
       let taken = record state { spots = moved spot.number (λ place. (requested place).0) state.spots; } in
       (begin spot.number (without_pictures state task) now created seed taken, true)
 ]
+
+abbrev pub opens_in : Option Seated → Bool
+opens_in None = false
+opens_in (Some place) = is_open place.stage
+
+abbrev pub is_open_in : (number : ℕ) → List Place → Bool
+is_open_in number places = opens_in (find number (view_places places))
+
+-- The rest of a request whose conversation had to be found first.
+abbrev pub go_on : (number : ℕ) → Task → (now created seed : ℕ) → State → State
+go_on number task now created seed state =
+    cond (opens_in (find number state.spots))
+      (begin number (without_pictures state task) now created seed state) state
 
 abbrev pub looks_in : Option Seated → Option Draft
 looks_in None = None
@@ -443,6 +483,8 @@ asked_by ready (Answer job) =
     record { streams = streams job; prompt = job.prompt; refusal = no_room (Answer job) ready; }
 asked_by ready (Fresh job) =
     record { streams = streams job; prompt = job.prompt; refusal = no_room (Fresh job) ready; }
+asked_by ready (Response run) =
+    record { streams = run.streams; prompt = run.prompt; refusal = no_room (Response run) ready; }
 asked_by ready Probe = record { streams = false; prompt = 2; refusal = no_room Probe ready; }
 
 abbrev pub asked_of : Option Work → (ready : Bool) → Option Asked

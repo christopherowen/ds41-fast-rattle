@@ -1,0 +1,73 @@
+-- How many deltas there are at most for some events.
+from RattleGenerated.Prelude use ThisTarget
+mod Few where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.answers.specs use join, join_all, join_two, tell, tell_all
+from Rattle.answers.types use stream-Delta as Delta, stream-Teller as Teller
+from Rattle.calls.types use Event
+from native.Bool use eqb
+from native.List use length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+join-two-few : (one next : Delta) → length (join_two one next) ≤ 2
+join-two-few (Delta.Thought _) (Delta.Thought _) = omega
+join-two-few (Delta.Thought _) (Delta.Said _) = omega
+join-two-few (Delta.Thought _) (Delta.Called _ _) = omega
+join-two-few (Delta.Thought _) (Delta.Args _ _) = omega
+join-two-few (Delta.Thought _) (Delta.Ended _ _) = omega
+join-two-few (Delta.Said _) (Delta.Thought _) = omega
+join-two-few (Delta.Said _) (Delta.Said _) = omega
+join-two-few (Delta.Said _) (Delta.Called _ _) = omega
+join-two-few (Delta.Said _) (Delta.Args _ _) = omega
+join-two-few (Delta.Said _) (Delta.Ended _ _) = omega
+join-two-few (Delta.Called _ _) _ = omega
+join-two-few (Delta.Args _ _) (Delta.Thought _) = omega
+join-two-few (Delta.Args _ _) (Delta.Said _) = omega
+join-two-few (Delta.Args _ _) (Delta.Called _ _) = omega
+join-two-few (Delta.Args at one) (Delta.Args other more) = go (eqb at other) refl
+  where
+    go : (is : Bool) → eqb at other ≡ is → length (join_two (Delta.Args at one) (Delta.Args other more)) ≤ 2
+    go true is = grind only (is)
+    go false is = grind only (is)
+join-two-few (Delta.Args _ _) (Delta.Ended _ _) = omega
+join-two-few (Delta.Ended _ _) _ = omega
+
+join-few : (told : List Delta) (next : Delta) → length (join told next) ≤ length told + 1
+join-few [] _ = omega
+join-few (one ∷ []) next = omega only (join-two-few one next)
+join-few (one ∷ (two ∷ rest)) next = omega only (join-few (two ∷ rest) next)
+
+join-all-few : (told more : List Delta) → length (join_all told more) ≤ length told + length more
+join-all-few _ [] = omega
+join-all-few told (delta ∷ rest) = omega only (join-all-few (join told delta) rest, join-few told delta)
+
+tell-few : (tidied : List ℕ → List ℕ) (teller : Teller) (event : Event) → length (tell tidied teller event).0 ≤ 2
+tell-few _ _ (Event.Thought _) = omega
+tell-few _ _ (Event.Said _) = omega
+tell-few _ _ Event.Nameless = omega
+tell-few _ _ (Event.Called _) = omega
+tell-few _ _ (Event.Given _ true) = omega
+tell-few _ _ (Event.Given _ false) = omega
+tell-few tidied teller (Event.Part code) = go teller.is_text refl
+  where
+    go : (is : Bool) → teller.is_text ≡ is → length (tell tidied teller (Event.Part code)).0 ≤ 2
+    go true is = grind only (is)
+    go false is = grind only (is)
+tell-few _ _ Event.Whole = omega
+tell-few _ _ (Event.Ended true) = omega
+tell-few _ _ (Event.Ended false) = omega
+
+tell-all-few : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event)
+  → length (tell_all tidied teller events).0 ≤ 2 * length events
+tell-all-few _ _ [] = omega
+tell-all-few tidied teller (event ∷ rest) =
+    let one = tell tidied teller event in
+    omega only (tell-few tidied teller event, tell-all-few tidied one.1 rest,
+      length-append one.0 (tell_all tidied one.1 rest).0)
+
+pub deltas-few : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event)
+  → length (join_all [] (tell_all tidied teller events).0) ≤ 2 * length events
+deltas-few tidied teller events =
+    omega only (join-all-few [] (tell_all tidied teller events).0, tell-all-few tidied teller events)

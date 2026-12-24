@@ -20,6 +20,16 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
    kernel that waits only sometimes.
 4. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
    every launch, and an index past the end stops the kernel. No launch is `unsafe`.
+   It also says how many blocks the kernel needs, or too few of them leave rows as they were, and nothing reports it:
+   - A kernel that goes round until all is done (`at += thread::gridDim_x() * 256`) needs nothing. Any grid is enough.
+     Where ds41-fast's kernel goes round, ours does too, since ds41-fast limits its launches.
+   - One that writes each element of a slice, from one row of blocks, has `writes_all_elems(slice)`.
+   - Any other names the grid in `requires`: `rows <= 2 * grid.x` if a block does two rows. There is no division, so what
+     would be rounded up stands as a product on the other side. The sums are done in 64 bits, and one that is larger is
+     refused.
+   - `tests/ptx/rounds.py` lists what each kernel does whose C++ asks for the number of blocks, in `kernels/rounds.txt`.
+     It fails for one that has nothing. `tests/ptx/one_block.py` tries each kernel with a single block.
+   - `tests/ptx/tested.py` says which kernels have the PTX that their tests passed with, and which have to be tested again.
 5. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
    Try it for a kernel without tensor cores or asynchronous copies. Give up on it when the proof takes over a minute.
 6. **As fast.** Keep the block's shape, the tensor-core instructions, the copies and their order. Don't drop an

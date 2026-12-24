@@ -12,6 +12,9 @@
 // With LARGE=1 it measures requests of 400 KB, of 100,000 tokens and of 32 MB. ONLY=one_word+digits takes the kinds
 // with one of these texts in their names. DESK=./desk_run also gives each request of 1 MB to a whole desk, which has a
 // small vocabulary of its own.
+//
+// With LONG=TEXT it stores conversations of about 1,000, 30,000 and 128,000 tokens and measures a small request that
+// goes on from them. TEXT is a file from which their messages, calls and answers of tools are cut.
 #[cfg(test)]
 mod compares {
     use super::*;
@@ -82,7 +85,7 @@ mod compares {
             }
             steps.extend([words(&[4, 0]), words(&[2, 0, 1, 1 << 30])]);
         }
-        let game = [words(&[1 << 30, 256, 0, steps.len() as u32]), steps.concat()].concat();
+        let game = [words(&[1 << 30, 256, 0, 512, 256, steps.len() as u32]), steps.concat()].concat();
         let before = used_by_ended();
         let mut child = Command::new(program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
@@ -144,9 +147,20 @@ mod compares {
             (Ok(("POST", "/v1/messages")), Ok(root)) => {
                 serve_parsed_anthropic_messages_live(&engine, tokenizer, root, None, &mut out, &gone)
             }
+            (Ok(("POST", "/v1/responses")), _) => {
+                let limits = response_store::StoreLimits { max_responses: 512, max_bytes: 1 << 30, ttl: None };
+                let store = response_store::ResponseStore::new(limits);
+                let before = used(0);
+                responses::serve(&engine, tokenizer, &store, false, request.to_string(), &mut out, &gone);
+                // It has read the JSON itself.
+                return answer_of(engine, out, used(0) - before);
+            }
             _ => out = handle_http_with_backend(&engine, tokenizer, false, request, &gone).into_bytes(),
         }
-        let time = used(0) - before;
+        answer_of(engine, out, used(0) - before)
+    }
+
+    fn answer_of(engine: Notes, out: Vec<u8>, time: f64) -> (Answer, f64) {
         let answer = match engine.0.lock().unwrap().take() {
             Some(prompt) => (1, prompt.iter().flat_map(|token| token.to_le_bytes()).collect()),
             None => (0, out),
@@ -217,6 +231,26 @@ mod compares {
 
     fn with_field(field: &str) -> String {
         post("/v1/chat/completions", &format!("{{\"messages\":[{{\"role\":\"user\",\"content\":\"Hi\"}}],{field}}}"))
+    }
+
+    fn response(input: &str, more: &str) -> String {
+        post("/v1/responses", &format!("{{\"input\":[{input}]{more}}}"))
+    }
+
+    fn call_item(id: usize) -> String {
+        format!("{{\"type\":\"function_call\",\"call_id\":\"call_{id:06}\",\"name\":\"f\",\"arguments\":\"{{}}\"}}")
+    }
+
+    fn output_item(id: usize) -> String {
+        format!("{{\"type\":\"function_call_output\",\"call_id\":\"call_{id:06}\",\"output\":\"ok\"}}")
+    }
+
+    // Calls of a response's input, and then something else for each of them.
+    fn call_items(size: usize, id: impl Fn(usize) -> usize, after: impl Fn(usize, usize) -> String) -> String {
+        let n = count(size, call_item(0).len() + after(0, 1).len() + 2);
+        let calls = (0..n).map(|at| call_item(id(at)));
+        let all: Vec<_> = calls.chain((0..n).map(|at| after(at, n))).collect();
+        response(&format!("{},{USER}", all.join(",")), "")
     }
 
     const USER: &str = "{\"role\":\"user\",\"content\":\"Hi\"}";
@@ -495,6 +529,83 @@ mod compares {
             let body = format!("{{\"max_tokens\":9,\"system\":\"{lines}\",\"messages\":[{USER}]}}");
             post("/v1/messages/count_tokens", &body)
         }));
+
+        // Responses.
+        add("a response to a long text", Box::new(|size| {
+            post("/v1/responses", &format!("{{\"input\":\"{}\"}}", "The quick brown fox. ".repeat(size / 21)))
+        }));
+        add("long instructions of a response", Box::new(|size| {
+            response(USER, &format!(",\"instructions\":\"{}\"", "The quick brown fox. ".repeat(size / 21)))
+        }));
+        add("messages of a response", Box::new(|size| response(&many(size, |_| USER.into()), "")));
+        add("messages of a response by turns", Box::new(|size| {
+            let said = "{\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"}]}";
+            response(&many(size, |at| if at % 2 == 0 { USER.into() } else { said.into() }), "")
+        }));
+        add("parts of a message of a response", Box::new(|size| {
+            let parts = many(size, |_| "{\"type\":\"input_text\",\"text\":\"a\"}".into());
+            response(&format!("{{\"role\":\"user\",\"content\":[{parts}]}}"), "")
+        }));
+        add("thoughts of a response", Box::new(|size| {
+            let text = "{\"type\":\"reasoning_text\",\"text\":\"a\"}";
+            let one = format!("{{\"type\":\"reasoning\",\"summary\":[],\"content\":[{text}]}}");
+            response(&format!("{},{USER}", many(size, |_| one.clone())), "")
+        }));
+        add("calls of a response with their answers", Box::new(|size| {
+            call_items(size, |at| at, |at, _| output_item(at))
+        }));
+        add("calls of a response, answered the other way round", Box::new(|size| {
+            call_items(size, |at| at, |at, n| output_item(n - 1 - at))
+        }));
+        add("calls of a response with one name", Box::new(|size| call_items(size, |_| 0, |_, _| output_item(0))));
+        add("calls of a response, one of them never made", Box::new(|size| {
+            call_items(size, |at| at, |at, n| output_item(if at + 1 == n { 999_999 } else { at }))
+        }));
+        add("calls of a response, each answered at once", Box::new(|size| {
+            let both = |at: usize| format!("{},{}", call_item(at), output_item(at));
+            response(&format!("{},{USER}", many(size, both)), "")
+        }));
+        add("tools of a response", Box::new(|size| {
+            let one = |at| format!("{{\"type\":\"function\",\"name\":\"f{at}\",\"parameters\":{{\"a\":1}}}}");
+            response(USER, &format!(",\"tools\":[{}]", many(size, one)))
+        }));
+        add("tools of a response, the last one twice", Box::new(|size| {
+            let n = count(size, 60);
+            let one = |at| format!("{{\"type\":\"function\",\"name\":\"f{at:07}\",\"parameters\":null}}");
+            let tools: Vec<_> = (0..n).map(|at| one(at.min(n - 2))).collect();
+            response(USER, &format!(",\"tools\":[{}]", tools.join(",")))
+        }));
+        add("custom tools of a response", Box::new(|size| {
+            let one = |at| format!("{{\"type\":\"custom\",\"name\":\"f{at}\",\"description\":\"a\"}}");
+            response(USER, &format!(",\"tools\":[{}]", many(size, one)))
+        }));
+        add("things that a response includes", Box::new(|size| {
+            let names = many(size, |_| "\"reasoning.encrypted_content\"".into());
+            response(USER, &format!(",\"include\":[{names}]"))
+        }));
+        add("fields that a response doesn't know", Box::new(|size| {
+            response(USER, &format!(",{}", many(size, |at| format!("\"x{at}\":1"))))
+        }));
+        add("fields of the reasoning of a response", Box::new(|size| {
+            let fields = many(size, |at| format!("\"x{at}\":1"));
+            response(USER, &format!(",\"reasoning\":{{{fields}}}"))
+        }));
+        add("metadata of a response", Box::new(|size| {
+            let pairs = many(size, |at| format!("\"x{at}\":\"a\""));
+            response(USER, &format!(",\"metadata\":{{{pairs}}}"))
+        }));
+        add("one large value in the metadata of a response", Box::new(|size| {
+            response(USER, &format!(",\"metadata\":{{\"a\":\"{}\"}}", "a".repeat(size)))
+        }));
+        add("a schema for a response", Box::new(|size| {
+            let fields = many(size, |at| format!("\"x{at}\":{{\"type\":\"string\"}}"));
+            let schema = format!("{{\"type\":\"object\",\"properties\":{{{fields}}}}}");
+            let format = format!("{{\"type\":\"json_schema\",\"name\":\"a\",\"schema\":{schema}}}");
+            response(USER, &format!(",\"text\":{{\"format\":{format}}}"))
+        }));
+        add("a long name of an earlier response", Box::new(|size| {
+            response(USER, &format!(",\"previous_response_id\":\"resp_{}\"", "a".repeat(size)))
+        }));
         all
     }
 
@@ -558,6 +669,9 @@ mod compares {
         let kinds: Vec<Kind> = kinds().into_iter().filter(wanted).collect();
         let desk_run = std::env::var("DESK").ok();
         let desk_starts = desk_run.as_ref().map_or(0.0, |it| (0..3).map(|_| desk(it, None)).fold(f64::MAX, f64::min));
+        if let Ok(text) = std::env::var("LONG") {
+            return long(&mut program, &tokenizer, &std::fs::read_to_string(text).unwrap());
+        }
         if std::env::var("LARGE").is_ok() {
             return large(&mut program, &tokenizer, &kinds);
         }
@@ -600,6 +714,89 @@ mod compares {
         assert_eq!(slow, 0);
     }
 
+    // The items of a conversation with this many tokens, as one with a coding agent has them: a question, then five
+    // times a call with its answer, and a message of the model.
+    fn items(tokenizer: &tokenizer1214::BpeTokenizer1214, text: &str, tokens: usize) -> Vec<JsonVal> {
+        let chars: Vec<char> = text.chars().collect();
+        let (mut out, mut at, mut made) = (Vec::new(), 0, 0);
+        let field = |name: &str, value: &str| (name.to_string(), JsonVal::Str(value.to_string()));
+        while made < tokens {
+            let mut cut = |most: usize| {
+                let part: String = chars.iter().cycle().skip(at % chars.len()).take(most).collect();
+                at += most;
+                made += tokenizer.encode_literal_bpe_serial(&part).len();
+                part
+            };
+            let turn = out.len();
+            out.push(JsonVal::Obj(vec![field("role", "user"), field("content", &cut(400))]));
+            for nth in 0..5 {
+                let id = format!("call_{turn}_{nth}");
+                let arguments = JsonVal::Obj(vec![field("path", &cut(60))]).to_json_string();
+                let call = [("type", "function_call"), ("call_id", &id), ("name", "read"), ("arguments", &arguments)];
+                out.push(JsonVal::Obj(call.map(|(name, value)| field(name, value)).to_vec()));
+                let answer = [("type", "function_call_output"), ("call_id", &id), ("output", &cut(2500))];
+                out.push(JsonVal::Obj(answer.map(|(name, value)| field(name, value)).to_vec()));
+                if tokens < 5000 {
+                    break;
+                }
+            }
+            out.push(JsonVal::Obj(vec![field("role", "assistant"), field("content", &cut(900))]));
+        }
+        out
+    }
+
+    // The middle one and the largest of some times, in milliseconds.
+    fn usual(mut times: Vec<f64>) -> (f64, f64) {
+        times.sort_by(f64::total_cmp);
+        (times[times.len() / 2] * 1e3, times[times.len() - 1] * 1e3)
+    }
+
+    fn long(program: &mut Program, tokenizer: &tokenizer1214::BpeTokenizer1214, text: &str) {
+        const TIMES: usize = 30;
+        const NEW: &str = "Please go on with that, and tell me when you are done.";
+        println!("Milliseconds of {TIMES} times: the middle one (the largest)");
+        for tokens in [1_000, 30_000, 128_000] {
+            let items = items(tokenizer, text, tokens);
+            let all = JsonVal::Arr(items.clone()).to_json_string();
+            let stored = post("/v1/responses", &format!("{{\"input\":{all}}}"));
+            assert_eq!(program.ask(5, PIECE, &stored).0 .0, 16);
+            let limits = response_store::StoreLimits { max_responses: 512, max_bytes: 1 << 30, ttl: None };
+            let store = response_store::ResponseStore::new(limits);
+            store.insert("resp_long", "".into(), response_store::History::default().append(items));
+            let next = format!("{{\"previous_response_id\":\"resp_long\",\"input\":\"{NEW}\"}}");
+            let next = post("/v1/responses", &next);
+            let last = format!("{},{{\"role\":\"user\",\"content\":\"{NEW}\"}}]", &all[..all.len() - 1]);
+            let whole = post("/v1/responses", &format!("{{\"input\":{last}}}"));
+
+            let theirs = |request: &str| {
+                let (engine, mut out) = (Notes(Mutex::new(None)), Vec::new());
+                let before = used(0);
+                responses::serve(&engine, tokenizer, &store, false, request.to_string(), &mut out, &|| false);
+                answer_of(engine, out, used(0) - before)
+            };
+            let prompt = program.ask(4, PIECE, &next).0;
+            assert!(prompt.0 == 1 && prompt == theirs(&next).0 && prompt == theirs(&whole).0);
+            assert!(prompt == program.ask(4, PIECE, &whole).0);
+
+            let mut ours = |way: u32, request: &str| {
+                usual((0..TIMES).map(|_| program.ask(way, PIECE, request).1).collect())
+            };
+            let (request, read, drafted, done) = (ours(2, &next), ours(6, &next), ours(3, &next), ours(4, &next));
+            let (sent_draft, sent) = (ours(3, &whole), ours(4, &whole));
+            let original = [&next, &whole].map(|request| usual((0..TIMES).map(|_| theirs(request).1).collect()));
+            println!(
+                "{} tokens, {} bytes of stored items: {:.1} ({:.1}). Of these the request {:.1}, reading the items \
+                 {:.1}, the text {:.1} and the tokens {:.1}. The original {:.1} ({:.1})",
+                prompt.1.len() / 4, all.len(), done.0, done.1, request.0, read.0, drafted.0 - read.0 - request.0,
+                done.0 - drafted.0, original[0].0, original[0].1,
+            );
+            println!(
+                "  sent whole instead: {:.1} ({:.1}), of these the tokens {:.1}. The original {:.1} ({:.1})",
+                sent.0, sent.1, sent.0 - sent_draft.0, original[1].0, original[1].1,
+            );
+        }
+    }
+
     fn large(program: &mut Program, tokenizer: &tokenizer1214::BpeTokenizer1214, kinds: &[Kind]) {
         for (name, make) in kinds {
             let first = program.ask(4, PIECE, &make(1 << 16)).1;
@@ -614,6 +811,10 @@ mod compares {
                     continue;
                 }
                 let request = make(size);
+                if request.len() > 32 << 20 {
+                    // Both servers refuse it by its length alone, which `original` doesn't look at.
+                    continue;
+                }
                 let (answer, time) = program.ask(4, PIECE, &request);
                 let theirs = original(tokenizer, &request);
                 assert!(answer == theirs.0, "{name}");

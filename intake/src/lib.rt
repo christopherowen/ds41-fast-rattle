@@ -12,21 +12,24 @@
 pub mod draft;
 pub mod plain;
 pub mod refuse;
+pub mod reply;
 pub mod route;
+pub mod stored;
 pub mod turns;
 
-ghost { from Rattle.intake.specs use IsTask, models_said, no_json };
+ghost { from Rattle.intake.specs use IsTask, Wants, models_said, no_json, not_json };
 
 use ask::{Options, Params};
 use http::Request;
 use job::shape::Kind;
-use job::Wish;
 use json::message::{message_of, push_number};
 use json::read::parse_json;
-use json::Wrong;
+use json::{Json, Wrong};
 use refuse::{fine, nowhere, open_wrong, other_wrong};
+use responses::want::Want;
 use route::{find, Route};
 use std::vec::Vec;
+use stored::Order;
 use tokens::decode::Decoder;
 use tokens::prompt::Part;
 use tokens::vocabulary::Vocabulary;
@@ -53,17 +56,64 @@ pub struct Reads {
     pub decoder: Decoder,
 }
 
+/// A request for a response, before its earlier conversation is known (`Talk::draft`).
+#[derive(Drop)]
+pub struct Talk {
+    pub want: Want,
+    pub params: Params,
+}
+
+/// What a new response has that its request doesn't say.
+#[derive(Drop)]
+pub struct Fresh {
+    /// The random part of its name. Who knows it can read the response.
+    pub id: Vec<u8>,
+    /// The random part of the names of its items.
+    pub seed: Vec<u8>,
+    /// The time in seconds since 1970.
+    pub created: u64,
+}
+
+/// What a response should be like.
+#[derive(Drop)]
+pub struct Reply {
+    /// The request without its items.
+    pub want: Want,
+    pub params: Params,
+    pub fresh: Fresh,
+    /// The request's own items, each as JSON.
+    pub items: Vec<Vec<u8>>,
+    /// How many bytes there are to store it.
+    pub space: u64,
+    /// Where each picture stands in the request, for a client whose picture can't be read.
+    pub places: Vec<Vec<u8>>,
+}
+
+/// What a conversation is for.
+#[derive(Drop)]
+pub enum Goal {
+    /// The client of `/v1/messages/count_tokens` only wants to know how many tokens the prompt has.
+    Count,
+    Answer(Kind, Aim),
+    Response(Reply),
+}
+
 /// A conversation whose pictures aren't read yet.
 #[derive(Drop)]
 pub struct Draft {
-    pub kind: Kind,
+    pub goal: Goal,
     pub parts: Vec<Part>,
     /// The files of the pictures, as they came in the request.
     pub pictures: Vec<Vec<u8>>,
     /// The places of the pictures in the order in which the prompt shows them.
     pub shown: Vec<usize>,
-    /// Nothing if the client only wants to know how many tokens the prompt has.
-    pub aim: Option<Aim>,
+}
+
+/// What makes an answer of the engine's tokens.
+#[derive(Drop)]
+pub enum Wanted {
+    Answer(job::Wish),
+    Response(respond::Wish),
 }
 
 /// A request for the engine.
@@ -76,7 +126,7 @@ pub struct Asking {
     pub most: u32,
     pub params: Params,
     pub options: Options,
-    pub wish: Wish,
+    pub wish: Wanted,
     ghost short: { length prompt + most < 2 ^ 32 },
 }
 
@@ -89,6 +139,10 @@ pub enum Task {
     Look(Draft),
     /// The engine has to make an answer.
     Go(Asking),
+    /// The client wants a response. `Talk::draft` comes next, with the conversation that it goes on with.
+    Talk(Talk),
+    /// The client wants something of a stored response.
+    Order(Order),
     /// The client wants to know if the engine works.
     Health,
     /// The same, but the engine has to make a token first.
@@ -96,18 +150,26 @@ pub enum Task {
     Metrics,
 }
 
+#[total]
+fn not_json(text: &[u8], wrong: Wrong) -> Vec<u8>
+    ensures { result ≡ not_json text.now wrong }
+{
+    let mut message = Vec::new();
+    message.extend_from_copies(b"invalid JSON: ");
+    message.append(&mut message_of(text, wrong));
+    message
+}
+
 /// What is told about JSON that isn't any.
 #[total]
 fn no_json(route: Route, text: &[u8], wrong: Wrong) -> Vec<u8>
     ensures { result ≡ no_json route text.now wrong }
 {
-    let mut message = Vec::new();
-    message.extend_from_copies(b"invalid JSON: ");
-    message.append(&mut message_of(text, wrong));
     match route {
-        Route::Message => other_wrong(&message),
-        Route::Count => other_wrong(&message),
-        _ => open_wrong(&message),
+        Route::Message => other_wrong(&not_json(text, wrong)),
+        Route::Count => other_wrong(&not_json(text, wrong)),
+        Route::Response => responses::said::no_json(text, wrong),
+        _ => open_wrong(&not_json(text, wrong)),
     }
 }
 
@@ -134,13 +196,49 @@ fn looked(draft: Result<Draft, Vec<u8>>) -> Task
     }
 }
 
+#[total]
+fn talked(talk: Result<Talk, Vec<u8>>) -> Task
+    ensures { result ≡ specs.talked talk }
+{
+    match talk {
+        Ok(talk) => Task::Talk(talk),
+        Err(said) => Task::Say(said),
+    }
+}
+
+#[total]
+fn ordered(order: Result<Order, Vec<u8>>) -> Task
+    ensures { result ≡ specs.ordered order }
+{
+    match order {
+        Ok(order) => Task::Order(order),
+        Err(said) => Task::Say(said),
+    }
+}
+
+/// What a request with this JSON wants.
+#[total]
+fn wanted(route: Route, root: Json, vocabulary: &Vocabulary, most: u32, sees: bool, keeps: bool) -> Task
+    ensures { Wants vocabulary.now most sees keeps route root result }
+{
+    match route {
+        Route::Chat => looked(draft::chat(&root, sees)),
+        Route::Message => looked(draft::message(&root, sees)),
+        Route::Count => looked(draft::count(&root, sees)),
+        Route::Text => plain::text(vocabulary, &root, most),
+        Route::Split => Task::Say(plain::split(vocabulary, &root, most)),
+        Route::Response => talked(reply::talk_of(root, keeps)),
+        _ => Task::Say(plain::join(vocabulary, &root)),
+    }
+}
+
 /// What a request wants. `serve_owned_http_request` and `handle_http_with_backend` up to the engine.
 ///
-/// `most` is how many tokens a prompt and its answer can have, `sees` says that the model has vision, and `remote` that
-/// the server is open to other machines.
+/// `most` is how many tokens a prompt and its answer can have, `sees` says that the model has vision, `keeps` that the
+/// server stores responses, and `remote` that it is open to other machines.
 #[total]
-pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, remote: bool) -> Task
-    ensures { IsTask vocabulary.now most sees remote request.now result }
+pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, keeps: bool, remote: bool) -> Task
+    ensures { IsTask vocabulary.now most sees keeps remote request.now result }
 {
     let route = match find(&request.head, remote) {
         Ok(route) => route,
@@ -151,6 +249,7 @@ pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, r
         Route::Probe => return Task::Probe,
         Route::Metrics => return Task::Metrics,
         Route::Models => return Task::Say(models_said(most)),
+        Route::Stored => return ordered(stored::order_of(&request.head)),
         Route::Nowhere => return Task::Say(nowhere()),
         _ => {}
     }
@@ -158,12 +257,5 @@ pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, r
         Ok(root) => root,
         Err(wrong) => return Task::Say(no_json(route, &request.body, wrong)),
     };
-    match route {
-        Route::Chat => looked(draft::chat(&root, sees)),
-        Route::Message => looked(draft::message(&root, sees)),
-        Route::Count => looked(draft::count(&root, sees)),
-        Route::Text => plain::text(vocabulary, &root, most),
-        Route::Split => Task::Say(plain::split(vocabulary, &root, most)),
-        _ => Task::Say(plain::join(vocabulary, &root)),
-    }
+    wanted(route, root, vocabulary, most, sees, keeps)
 }

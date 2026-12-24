@@ -1,0 +1,10 @@
+-- What the client of a request to `/v1/responses` gets. Start at `taken`, and then see `Streamed`.
+
+pub mod Last
+pub mod Right
+pub mod Start
+pub mod Way
+pub from Last use *
+pub from Right use *
+pub from Start use *
+pub from Way use *

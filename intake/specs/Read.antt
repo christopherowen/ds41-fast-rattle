@@ -8,14 +8,18 @@ from Rattle.http.types use Bare, Elsewhere, Fine, Forbidden, Head, JsonText, NoH
 from Rattle.intake.specs.Draft use IsOpen, IsOther, IsText, Thinks, chat_draft, count_draft, message_draft
 from Rattle.intake.specs.Plain use joined, split, text_task
 from Rattle.intake.specs.Refuse use Or, open_wrong, other_wrong
-from Rattle.intake.types use Draft, Health, Look, Metrics, Probe, Say, Task, route-Route as Route
+from Rattle.intake.specs.Reply use IsTalk
+from Rattle.intake.specs.Stored use order_of, under
+from Rattle.intake.types use
+    Draft, Health, Look, Metrics, Probe, Say, Talk-Type as Talk, Task, route-Route as Route, stored-Order as Order
 from Rattle.job.specs use plain_failure
 from Rattle.json.specs use ascii, document, message, written
 from Rattle.json.types use Json, Wrong
+from Rattle.responses.specs use no_json as no_json_in
 from Rattle.tokens.specs.Words use Vocabulary
-from RattleGenerated.Prelude use Err, Ok, Result, cond
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, cond
 from std.Bool use Bool, false
-from std.List use List, ◌++◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub posted : (path : List ℕ) → Route
@@ -34,10 +38,17 @@ got path =
     cond (is_same path (ascii "/v1/models")) Route.Models (
     cond (is_same path (ascii "/metrics")) Route.Metrics Route.Nowhere)))
 
+abbrev pub under_route : (method rest : List ℕ) → Route
+under_route method [] = cond (is_same method (ascii "POST")) Route.Response Route.Stored
+under_route _ (_ ∷ _) = Route.Stored
+
 abbrev pub route_of : (method path : List ℕ) → Route
 route_of method path =
-    cond (is_same method (ascii "POST")) (posted path)
-      (cond (is_same method (ascii "GET")) (got path) Route.Nowhere)
+    elim (under path) [
+      | Some rest ↦ under_route method rest
+      | None ↦ cond (is_same method (ascii "POST")) (posted path)
+          (cond (is_same method (ascii "GET")) (got path) Route.Nowhere)
+    ]
 
 abbrev pub found_at : Head → (remote : Bool) → Or Route
 found_at head remote = elim (access_of head remote) [
@@ -51,44 +62,59 @@ models_said most = answer Fine JsonText
   (ascii "{\"object\":\"list\",\"data\":[{\"id\":\"deepseek-v4.1-flash-1214\","
     ++ (ascii "\"object\":\"model\",\"owned_by\":\"ds41\",\"max_model_len\":" ++ (of_natural most ++ ascii "}]}")))
 
+abbrev pub not_json : (text : List ℕ) → Wrong → List ℕ
+not_json text wrong = ascii "invalid JSON: " ++ message text wrong
+
 abbrev pub no_json : Route → (text : List ℕ) → Wrong → List ℕ
-no_json Route.Message text wrong = other_wrong (ascii "invalid JSON: " ++ message text wrong)
-no_json Route.Count text wrong = other_wrong (ascii "invalid JSON: " ++ message text wrong)
-no_json _ text wrong = open_wrong (ascii "invalid JSON: " ++ message text wrong)
+no_json Route.Message text wrong = other_wrong (not_json text wrong)
+no_json Route.Count text wrong = other_wrong (not_json text wrong)
+no_json Route.Response text wrong = no_json_in text wrong
+no_json _ text wrong = open_wrong (not_json text wrong)
 
 abbrev pub looked : Or Draft → Task
 looked (Ok draft) = Look draft
 looked (Err said) = Say said
 
--- What a request with this JSON wants.
-abbrev pub Wants : Vocabulary → (most : ℕ) (sees : Bool) → Route → Json → Task → Type 0
-Wants _ _ sees Route.Chat root task =
-    (params : Result Params Fault) × IsOpen root params × (task ≡ looked (chat_draft root sees params))
-Wants _ _ sees Route.Message root task =
-    (params : Result Params Fault) × IsOther root params × (task ≡ looked (message_draft root sees params))
-Wants _ _ sees Route.Count root task =
-    (effort : ℕ) × Thinks root effort × (task ≡ looked (count_draft root sees effort))
-Wants vocabulary most _ Route.Text root task =
-    (params : Result Params Fault) × IsText root params × (task ≡ text_task vocabulary root most params)
-Wants vocabulary most _ Route.Split root task = task ≡ Say (split vocabulary root most)
-Wants vocabulary _ _ _ root task = task ≡ Say (joined vocabulary root)
+abbrev pub talked : Or Talk → Task
+talked (Ok talk) = Task.Talk talk
+talked (Err said) = Say said
 
-abbrev pub WantsText : Vocabulary → (most : ℕ) (sees : Bool) → Route → (body : List ℕ) → Task → Type 0
-WantsText vocabulary most sees route body task = elim (document body) [
-  | Ok root ↦ Wants vocabulary most sees route root task
+abbrev pub ordered : Or Order → Task
+ordered (Ok order) = Task.Order order
+ordered (Err said) = Say said
+
+-- What a request with this JSON wants.
+abbrev pub Wants : Vocabulary → (most : ℕ) (sees keeps : Bool) → Route → Json → Task → Type 0
+Wants _ _ sees _ Route.Chat root task =
+    (params : Result Params Fault) × IsOpen root params × (task ≡ looked (chat_draft root sees params))
+Wants _ _ sees _ Route.Message root task =
+    (params : Result Params Fault) × IsOther root params × (task ≡ looked (message_draft root sees params))
+Wants _ _ sees _ Route.Count root task =
+    (effort : ℕ) × Thinks root effort × (task ≡ looked (count_draft root sees effort))
+Wants vocabulary most _ _ Route.Text root task =
+    (params : Result Params Fault) × IsText root params × (task ≡ text_task vocabulary root most params)
+Wants vocabulary most _ _ Route.Split root task = task ≡ Say (split vocabulary root most)
+Wants _ _ _ keeps Route.Response root task = (talk : Or Talk) × IsTalk root keeps talk × (task ≡ talked talk)
+Wants vocabulary _ _ _ _ root task = task ≡ Say (joined vocabulary root)
+
+abbrev pub WantsText : Vocabulary → (most : ℕ) (sees keeps : Bool) → Route → (body : List ℕ) → Task → Type 0
+WantsText vocabulary most sees keeps route body task = elim (document body) [
+  | Ok root ↦ Wants vocabulary most sees keeps route root task
   | Err wrong ↦ task ≡ Say (no_json route body wrong)
 ]
 
-abbrev pub IsAt : Vocabulary → (most : ℕ) (sees : Bool) → Route → (body : List ℕ) → Task → Type 0
-IsAt _ _ _ Route.Health _ task = task ≡ Health
-IsAt _ _ _ Route.Probe _ task = task ≡ Probe
-IsAt _ _ _ Route.Metrics _ task = task ≡ Metrics
-IsAt _ most _ Route.Models _ task = task ≡ Say (models_said most)
-IsAt _ _ _ Route.Nowhere _ task = task ≡ Say (answer NotFound Bare (ascii "Not Found"))
-IsAt vocabulary most sees route body task = WantsText vocabulary most sees route body task
+abbrev pub IsAt : Vocabulary → (most : ℕ) (sees keeps : Bool) → Route → Request → Task → Type 0
+IsAt _ _ _ _ Route.Health _ task = task ≡ Health
+IsAt _ _ _ _ Route.Probe _ task = task ≡ Probe
+IsAt _ _ _ _ Route.Metrics _ task = task ≡ Metrics
+IsAt _ most _ _ Route.Models _ task = task ≡ Say (models_said most)
+IsAt _ _ _ _ Route.Stored request task = task ≡ ordered (order_of request.head)
+IsAt _ _ _ _ Route.Nowhere _ task = task ≡ Say (answer NotFound Bare (ascii "Not Found"))
+IsAt vocabulary most sees keeps route request task =
+    WantsText vocabulary most sees keeps route request.body task
 
-abbrev pub IsTask : Vocabulary → (most : ℕ) (sees remote : Bool) → Request → Task → Type 0
-IsTask vocabulary most sees remote request task = elim (found_at request.head remote) [
+abbrev pub IsTask : Vocabulary → (most : ℕ) (sees keeps remote : Bool) → Request → Task → Type 0
+IsTask vocabulary most sees keeps remote request task = elim (found_at request.head remote) [
   | Err said ↦ task ≡ Say said
-  | Ok route ↦ IsAt vocabulary most sees route request.body task
+  | Ok route ↦ IsAt vocabulary most sees keeps route request task
 ]
