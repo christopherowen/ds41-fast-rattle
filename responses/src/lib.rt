@@ -1,0 +1,45 @@
+//! The requests of `/v1/responses`. The original is `front/src/responses.rs`.
+//!
+//! `want` reads a request: `fields` says what is wrong with its fields, and which of them do nothing, and `tools` reads
+//! its tools. `talk` makes the messages of the conversation: the items of earlier responses, and then those of the
+//! request. `said` has the answers that need no engine.
+//!
+//! Nothing here looks for one thing in all of the others: a client chooses how many tools, calls and items there are.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod fields;
+pub mod said;
+pub mod talk;
+pub mod tools;
+pub mod want;
+pub mod words;
+
+use std::vec::Vec;
+
+/// Why a request is refused.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Reason {
+    /// A value isn't one that the field can have.
+    Value,
+    /// This server doesn't do that.
+    Unsupported,
+    /// There is no such field.
+    Unknown,
+    Missing,
+    /// There is no response with the name that the request goes on with.
+    NoParent,
+    /// The conversation is too long for the model.
+    Long,
+}
+
+/// What is wrong with a request: the reason, the place in the request, and a sentence about it.
+#[derive(Drop)]
+#[total]
+pub struct Wrong {
+    pub reason: Reason,
+    pub param: Vec<u8>,
+    pub message: Vec<u8>,
+}

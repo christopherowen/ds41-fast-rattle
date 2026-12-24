@@ -1,0 +1,530 @@
+//! The fields of a request, in the order in which they come.
+//!
+//! The first one that is wrong is told. Fields that are null don't count. `tools` and the numbers for the drawing of
+//! tokens are looked at later (`tools`, `ask::params`).
+
+ghost {
+    from Rattle.responses.specs use
+        characters, field_named, fine_pair, ignored_by, ignored_in, included, is_group, is_off, is_text, is_zero,
+        not_here, other_field, wrong_field, wrong_in, wrong_include, wrong_reasoning, wrong_request, wrong_text,
+        wrong_truth, wrong_word
+};
+
+use crate::words::{joined, member, words, wrong};
+use crate::{Reason, Wrong};
+use ask::params::{effort_of, given, text_in};
+use ask::whole::whole_of;
+use decimal::float::size_in;
+use http::bytes::is_same;
+use json::{Entry, Json};
+use std::vec::Vec;
+
+/// What a field has to be.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Field {
+    /// A text.
+    Word,
+    /// A text, or the items.
+    Input,
+    YesNo,
+    Store,
+    Background,
+    /// `max_output_tokens`
+    Most,
+    /// It is looked at later.
+    Later,
+    Metadata,
+    Reasoning,
+    Text,
+    Truncation,
+    Include,
+    Tier,
+    StreamOptions,
+    /// `top_logprobs`
+    Odds,
+    /// It does nothing here, and the answer says so.
+    Unused,
+    /// It would mean something that this server doesn't do.
+    Refused,
+    Unknown,
+}
+
+/// The objects in which not everything can stand.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Group {
+    Reasoning,
+    Text,
+    StreamOptions,
+    /// A tool that takes a text.
+    Custom,
+    Function,
+}
+
+#[total]
+fn is_unused(key: &[u8]) -> bool
+    ensures { result ≡ specs.is_unused key.now }
+{
+    is_same(key, b"user")
+        || is_same(key, b"safety_identifier")
+        || is_same(key, b"prompt_cache_key")
+        || is_same(key, b"prompt_cache_retention")
+        || is_same(key, b"client_metadata")
+}
+
+#[total]
+fn is_refused(key: &[u8]) -> bool
+    ensures { result ≡ specs.is_refused key.now }
+{
+    is_same(key, b"conversation")
+        || is_same(key, b"prompt")
+        || is_same(key, b"max_tool_calls")
+        || is_same(key, b"context_management")
+}
+
+#[total]
+fn is_later(key: &[u8]) -> bool
+    ensures { result ≡ specs.is_later key.now }
+{
+    is_same(key, b"temperature")
+        || is_same(key, b"top_p")
+        || is_same(key, b"seed")
+        || is_same(key, b"tools")
+        || is_same(key, b"tool_choice")
+}
+
+/// The fields that change what the answer is.
+#[total]
+fn field_of_object(key: &[u8]) -> Field
+    ensures { result ≡ specs.field_of_object key.now }
+{
+    if is_same(key, b"metadata") {
+        return Field::Metadata;
+    }
+    if is_same(key, b"reasoning") {
+        return Field::Reasoning;
+    }
+    if is_same(key, b"text") {
+        return Field::Text;
+    }
+    if is_same(key, b"truncation") {
+        return Field::Truncation;
+    }
+    if is_same(key, b"include") {
+        return Field::Include;
+    }
+    if is_same(key, b"service_tier") {
+        return Field::Tier;
+    }
+    if is_same(key, b"stream_options") {
+        return Field::StreamOptions;
+    }
+    if is_same(key, b"top_logprobs") { Field::Odds } else { Field::Unknown }
+}
+
+#[total]
+pub fn field_named(key: &[u8]) -> Field
+    ensures { result ≡ field_named key.now }
+{
+    if is_same(key, b"model") || is_same(key, b"instructions") || is_same(key, b"previous_response_id") {
+        return Field::Word;
+    }
+    if is_same(key, b"input") {
+        return Field::Input;
+    }
+    if is_same(key, b"stream") || is_same(key, b"parallel_tool_calls") {
+        return Field::YesNo;
+    }
+    if is_same(key, b"store") {
+        return Field::Store;
+    }
+    if is_same(key, b"background") {
+        return Field::Background;
+    }
+    if is_same(key, b"max_output_tokens") {
+        return Field::Most;
+    }
+    if is_later(key) {
+        return Field::Later;
+    }
+    if is_unused(key) {
+        return Field::Unused;
+    }
+    if is_refused(key) { Field::Refused } else { field_of_object(key) }
+}
+
+#[total]
+fn is_known(group: Group, key: &[u8]) -> bool
+    ensures { result ≡ is_group group key.now }
+{
+    match group {
+        Group::Reasoning => {
+            is_same(key, b"effort") || is_same(key, b"summary") || is_same(key, b"generate_summary")
+        }
+        Group::Text => is_same(key, b"format") || is_same(key, b"verbosity"),
+        Group::StreamOptions => false,
+        Group::Custom => {
+            is_same(key, b"type")
+                || is_same(key, b"name")
+                || is_same(key, b"description")
+                || is_same(key, b"format")
+        }
+        Group::Function => {
+            is_same(key, b"type")
+                || is_same(key, b"name")
+                || is_same(key, b"description")
+                || is_same(key, b"parameters")
+                || is_same(key, b"strict")
+        }
+    }
+}
+
+/// Null, or `false`.
+#[total]
+fn is_off(value: &Json) -> bool
+    ensures { result ≡ is_off value.now }
+{
+    match value {
+        Json::Null => true,
+        Json::Bool(is) => !*is,
+        _ => false,
+    }
+}
+
+/// `'NAME' is not supported by this server`
+#[total]
+fn not_here(name: &[u8]) -> Vec<u8>
+    ensures { result ≡ not_here name.now }
+{
+    joined(b"'", name, b"' is not supported by this server")
+}
+
+/// `only_fields`: the first field that an object can't have here, unless it is off.
+#[total]
+pub fn other_field(path: &[u8], value: &Json, group: Group) -> Option<Wrong>
+    ensures { result ≡ other_field path.now value.now group }
+{
+    let Json::Obj(entries) = value else {
+        return Some(wrong(Reason::Value, path, b"Expected an object"));
+    };
+    for entry in entries {
+        if !is_known(group, &entry.key) && !is_off(&entry.value) {
+            let place = member(path, &entry.key);
+            let message = not_here(&place);
+            return Some(wrong(Reason::Unsupported, &place, &message));
+        }
+    }
+    None
+}
+
+#[total]
+fn wrong_word(key: &[u8], value: &Json) -> Option<Wrong>
+    ensures { result ≡ wrong_word key.now value.now }
+{
+    match value {
+        Json::Str(_) => None,
+        _ => Some(wrong(Reason::Value, key, b"Expected a string")),
+    }
+}
+
+/// `why` says that it can't be true, and why.
+#[total]
+fn wrong_truth(key: &[u8], value: &Json, why: Option<&[u8]>) -> Option<Wrong>
+    ensures { result ≡ wrong_truth key.now value.now (elim why [ Some why ↦ Some why.now | None ↦ None ]) }
+{
+    let Json::Bool(is) = value else {
+        return Some(wrong(Reason::Value, key, b"Expected a boolean"));
+    };
+    match why {
+        Some(message) => {
+            if *is {
+                Some(wrong(Reason::Unsupported, key, message))
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// How many characters a text has. Bytes that go on with a character don't count.
+#[total]
+fn characters(text: &[u8]) -> usize
+    ensures { result ≡ characters text.now }
+    ensures few { result ≤ length text.now }
+{
+    let mut count = 0;
+    for &c in text {
+        if c < 128 || c >= 192 {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[total]
+fn fine_pair(entry: &Entry) -> bool
+    ensures { result ≡ fine_pair entry.now }
+{
+    if characters(&entry.key) > 64 {
+        return false;
+    }
+    match &entry.value {
+        Json::Str(text) => characters(text) <= 512,
+        _ => false,
+    }
+}
+
+#[total]
+fn wrong_metadata(key: &[u8], value: &Json) -> Option<Wrong>
+    ensures { result ≡ specs.wrong_metadata key.now value.now }
+{
+    let Json::Obj(entries) = value else {
+        return Some(wrong(Reason::Value, key, b"Expected an object of strings"));
+    };
+    let told: &[u8] = b"Expected at most 16 pairs, keys up to 64 and string values up to 512 characters";
+    if entries.len() > 16 {
+        return Some(wrong(Reason::Value, key, told));
+    }
+    for entry in entries {
+        if !fine_pair(entry) {
+            return Some(wrong(Reason::Value, key, told));
+        }
+    }
+    None
+}
+
+/// `max_output_tokens`
+#[total]
+fn is_count(value: &Json) -> bool
+    ensures { result ≡ specs.is_count value.now }
+{
+    let Json::Num(text) = value else { return false };
+    match whole_of(text) {
+        Some(whole) => !whole.negative && whole.size >= 1 && whole.size <= 9_223_372_036_854_775_807,
+        None => false,
+    }
+}
+
+#[total]
+fn wrong_reasoning(key: &[u8], value: &Json) -> Option<Wrong>
+    ensures { result ≡ wrong_reasoning key.now value.now }
+{
+    if let Some(other) = other_field(key, value, Group::Reasoning) {
+        return Some(other);
+    }
+    match effort_of(given(value, b"effort")) {
+        Some(_) => None,
+        None => Some(wrong(
+            Reason::Value,
+            b"reasoning.effort",
+            b"Expected none, minimal, low, medium, high, xhigh, max or an integer in [0, 100]",
+        )),
+    }
+}
+
+/// Whether a value is this text.
+#[total]
+pub fn is_text(value: Option<&Json>, text: &[u8]) -> bool
+    ensures { result ≡ is_text (elim value [ Some value ↦ Some value.now | None ↦ None ]) text.now }
+{
+    match text_in(value) {
+        Some(found) => is_same(found, text),
+        None => false,
+    }
+}
+
+/// `text`: there is no form for the answer yet, and it is as long as it is.
+#[total]
+fn wrong_text(key: &[u8], value: &Json) -> Option<Wrong>
+    ensures { result ≡ wrong_text key.now value.now }
+{
+    if let Some(other) = other_field(key, value, Group::Text) {
+        return Some(other);
+    }
+    if let Some(form) = given(value, b"format") {
+        if !is_text(form.get(b"type"), b"text") {
+            return Some(wrong(
+                Reason::Unsupported,
+                b"text.format",
+                b"Only the 'text' format is supported unless DS41_JSON_SCHEMA=1 is enabled",
+            ));
+        }
+    }
+    let verbosity = given(value, b"verbosity");
+    if verbosity.is_some() && !is_text(verbosity, b"medium") {
+        return Some(wrong(
+            Reason::Unsupported,
+            b"text.verbosity",
+            b"Only the default verbosity 'medium' is supported",
+        ));
+    }
+    None
+}
+
+/// `include`: agents always ask for the encrypted thoughts. They just don't get them.
+#[total]
+fn wrong_include(value: &Json) -> Option<Wrong>
+    ensures { result ≡ wrong_include value.now }
+{
+    let Json::Arr(items) = value else {
+        return Some(wrong(Reason::Value, b"include", b"Expected an array"));
+    };
+    for item in items {
+        let Json::Str(text) = item else {
+            return Some(wrong(Reason::Value, b"include", b"Expected an array of strings"));
+        };
+        if !is_same(text, b"reasoning.encrypted_content") {
+            let message = joined(b"include value '", text, b"' is not supported");
+            return Some(wrong(Reason::Unsupported, b"include", &message));
+        }
+    }
+    None
+}
+
+/// Whether a value is the number 0, however it is written.
+#[total]
+fn is_zero(value: &Json) -> bool
+    ensures { result ≡ is_zero value.now }
+{
+    let Json::Num(text) = value else { return false };
+    match size_in(text) {
+        Some(size) => size.bits == 0,
+        None => false,
+    }
+}
+
+/// What is wrong with a field that isn't null. `stores` says that this server keeps responses.
+#[total]
+pub fn wrong_field(key: &[u8], value: &Json, stores: bool) -> Option<Wrong>
+    ensures { result ≡ wrong_field key.now value.now stores }
+{
+    match field_named(key) {
+        Field::Word => wrong_word(key, value),
+        Field::Input => match value {
+            Json::Str(_) => None,
+            Json::Arr(_) => None,
+            _ => Some(wrong(Reason::Value, b"input", b"Expected a string or an array of items")),
+        },
+        Field::YesNo => wrong_truth(key, value, None),
+        Field::Store => {
+            let no: &[u8] = b"Response storage is disabled on this server; send store=false";
+            wrong_truth(key, value, if stores { None } else { Some(no) })
+        }
+        Field::Background => {
+            wrong_truth(key, value, Some(b"Background mode is not supported; use stream=true"))
+        }
+        Field::Most => {
+            if is_count(value) { None } else { Some(wrong(Reason::Value, key, b"Expected an integer >= 1")) }
+        }
+        Field::Metadata => wrong_metadata(key, value),
+        Field::Reasoning => wrong_reasoning(key, value),
+        Field::Text => wrong_text(key, value),
+        Field::Truncation => {
+            if is_text(Some(value), b"disabled") {
+                return None;
+            }
+            let message: &[u8] = b"Only truncation='disabled' is supported; the server never drops input";
+            Some(wrong(Reason::Unsupported, key, message))
+        }
+        Field::Include => wrong_include(value),
+        Field::Tier => {
+            if is_text(Some(value), b"auto") || is_text(Some(value), b"default") {
+                return None;
+            }
+            Some(wrong(Reason::Unsupported, key, b"Only service_tier 'auto' and 'default' are supported"))
+        }
+        Field::StreamOptions => other_field(key, value, Group::StreamOptions),
+        Field::Odds => {
+            if is_zero(value) {
+                None
+            } else {
+                Some(wrong(Reason::Unsupported, key, b"Log probabilities are not supported"))
+            }
+        }
+        Field::Later => None,
+        Field::Unused => None,
+        Field::Refused => {
+            let message = not_here(key);
+            Some(wrong(Reason::Unsupported, key, &message))
+        }
+        Field::Unknown => {
+            let message = joined(b"Unknown parameter: '", key, b"'.");
+            Some(wrong(Reason::Unknown, key, &message))
+        }
+    }
+}
+
+#[total]
+fn is_null(value: &Json) -> bool
+    ensures { result ≡ specs.is_null value.now }
+{
+    match value {
+        Json::Null => true,
+        _ => false,
+    }
+}
+
+/// The first field that is wrong. `parse_request` up to the tools.
+#[total]
+pub fn wrong_request(root: &Json, stores: bool) -> Option<Wrong>
+    ensures { result ≡ wrong_request root.now stores }
+{
+    let Json::Obj(entries) = root else {
+        return Some(wrong(Reason::Value, b"body", b"Expected a JSON object"));
+    };
+    for entry in entries {
+        if is_null(&entry.value) {
+            continue;
+        }
+        if let Some(found) = wrong_field(&entry.key, &entry.value, stores) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Adds the names of what does nothing in this field.
+#[total]
+fn push_ignored(out: &mut Vec<Vec<u8>>, key: &[u8], value: &Json)
+    ensures { out.new ≡ out.old ++ ignored_by key.now value.now }
+{
+    match field_named(key) {
+        Field::Reasoning => {
+            if given(value, b"summary").is_some() {
+                out.push(words(b"reasoning.summary"));
+            }
+            if given(value, b"generate_summary").is_some() {
+                out.push(words(b"reasoning.generate_summary"));
+            }
+        }
+        Field::Include => {
+            if let Json::Arr(items) = value {
+                for item in items {
+                    if is_text(Some(item), b"reasoning.encrypted_content") {
+                        out.push(words(b"include[reasoning.encrypted_content]"));
+                    }
+                }
+            }
+        }
+        Field::Unused => out.push(words(key)),
+        _ => {}
+    }
+}
+
+/// The names of the fields that do nothing here, in the order in which they come. The answer has them.
+#[total]
+pub fn ignored_in(root: &Json) -> Vec<Vec<u8>>
+    ensures { result ≡ ignored_in root.now }
+{
+    let mut out = Vec::new();
+    if let Json::Obj(entries) = root {
+        for entry in entries {
+            if !is_null(&entry.value) {
+                push_ignored(&mut out, &entry.key, &entry.value);
+            }
+        }
+    }
+    out
+}

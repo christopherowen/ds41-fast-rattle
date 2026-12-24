@@ -1,0 +1,136 @@
+//! Answers of `/v1/responses` that need no engine: refusals, and stored responses.
+
+ghost { from Rattle.http.specs use answer };
+ghost { from Rattle.http.types use Fine, JsonText };
+ghost { from Rattle.responses.specs use deleted, no_cancel, no_json, no_query, not_found, nowhere, refused, said };
+
+use crate::words::joined;
+use crate::{Reason, Wrong};
+use answers::responses::push_error;
+use answers::write::push_quoted;
+use http::answer::push_answer;
+use http::{Kind, Status};
+use json::message::message_of;
+use std::vec::Vec;
+
+#[total]
+fn code_of(reason: Reason) -> &'static [u8]
+    ensures { result.now ≡ specs.code_of reason }
+{
+    match reason {
+        Reason::Value => b"invalid_value",
+        Reason::Unsupported => b"unsupported_parameter",
+        Reason::Unknown => b"unknown_parameter",
+        Reason::Missing => b"missing_required_parameter",
+        Reason::NoParent => b"previous_response_not_found",
+        Reason::Long => b"context_length_exceeded",
+    }
+}
+
+#[total]
+fn copied(text: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures { result ≡ elim text [ Some text ↦ Some text.now | None ↦ None ] }
+{
+    match text {
+        Some(text) => {
+            let mut out = Vec::new();
+            out.extend_from_copies(text);
+            Some(out)
+        }
+        None => None,
+    }
+}
+
+/// `error`
+#[total]
+pub fn said(status: Status, kind: &[u8], param: Option<&[u8]>, code: Option<&[u8]>, message: &[u8]) -> Vec<u8>
+    ensures {
+        result ≡ said status kind.now (elim param [ Some text ↦ Some text.now | None ↦ None ])
+          (elim code [ Some text ↦ Some text.now | None ↦ None ]) message.now
+    }
+{
+    let mut body = Vec::new();
+    push_error(&mut body, kind, &copied(param), &copied(code), message);
+    let mut out = Vec::new();
+    push_answer(&mut out, status, Kind::JsonText, &body);
+    out
+}
+
+/// The answer to a request that asks for something that it can't have.
+#[total]
+pub fn refused(wrong: &Wrong) -> Vec<u8>
+    ensures { result ≡ refused wrong.now }
+{
+    let code = code_of(wrong.reason);
+    said(Status::BadRequest, b"invalid_request_error", Some(&wrong.param), Some(code), &wrong.message)
+}
+
+/// The answer to a body that isn't JSON.
+#[total]
+pub fn no_json(text: &[u8], wrong: json::Wrong) -> Vec<u8>
+    ensures { result ≡ no_json text.now wrong }
+{
+    let message = joined(b"Invalid JSON: ", &message_of(text, wrong), b"");
+    said(Status::BadRequest, b"invalid_request_error", None, Some(b"invalid_json"), &message)
+}
+
+/// There is no response with this name. The answer is the same for one that is gone, and for one that never was.
+#[total]
+pub fn not_found(id: &[u8]) -> Vec<u8>
+    ensures { result ≡ not_found id.now }
+{
+    let message = joined(b"Response with id '", id, b"' not found.");
+    said(Status::NotFound, b"invalid_request_error", None, Some(b"response_not_found"), &message)
+}
+
+#[total]
+pub fn deleted(id: &[u8]) -> Vec<u8>
+    ensures { result ≡ deleted id.now }
+{
+    let mut body = Vec::new();
+    body.extend_from_copies(b"{\"id\":");
+    push_quoted(&mut body, id);
+    body.extend_from_copies(b",\"object\":\"response\",\"deleted\":true}");
+    stored(&body)
+}
+
+/// A response as it was.
+#[total]
+pub fn stored(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ answer Fine JsonText body.now }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::Fine, Kind::JsonText, body);
+    out
+}
+
+/// A response that is stored is over, so there is nothing to cancel.
+#[total]
+pub fn no_cancel() -> Vec<u8>
+    ensures { result ≡ no_cancel }
+{
+    let mut message = Vec::new();
+    message.extend_from_copies(b"Only background responses can be cancelled, and background mode is not supported; ");
+    message.extend_from_copies(b"close the connection to cancel");
+    said(Status::BadRequest, b"invalid_request_error", None, None, &message)
+}
+
+#[total]
+pub fn no_query() -> Vec<u8>
+    ensures { result ≡ no_query }
+{
+    let mut message = Vec::new();
+    message.extend_from_copies(b"Query parameters (stream, include, starting_after) are not supported; ");
+    message.extend_from_copies(b"the stored object is returned");
+    let code = Some(code_of(Reason::Unsupported));
+    said(Status::BadRequest, b"invalid_request_error", Some(b"query"), code, &message)
+}
+
+#[total]
+pub fn nowhere(method: &[u8], path: &[u8]) -> Vec<u8>
+    ensures { result ≡ nowhere method.now path.now }
+{
+    let mut message = joined(b"Unknown route: ", method, b" ");
+    message.extend_from_copies(path);
+    said(Status::NotFound, b"invalid_request_error", None, None, &message)
+}

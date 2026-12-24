@@ -163,7 +163,7 @@ fn effort_word(text: &[u8]) -> Option<u32>
 }
 
 #[total]
-fn effort_of(value: Option<&Json>) -> Option<u32>
+pub fn effort_of(value: Option<&Json>) -> Option<u32>
     ensures { result ≡ effort_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
 {
     let Some(value) = value else {

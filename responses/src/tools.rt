@@ -1,0 +1,374 @@
+//! The tools of a request.
+//!
+//! The model gets them in the form of `/v1/chat/completions`, which `ask` writes. The client gets them back in the
+//! answer as it sent them. A custom tool takes a text: for the model that is a function with the one argument `input`.
+
+ghost {
+    from Rattle.responses.specs use
+        advised, Agrees, chat_tool, choice_for, custom_names, custom_schema, echo_of, echoes, ignored_tools,
+        is_strict, kind_and_name, plain_entry, read_choice, read_tools, shown_description, shown_tools, text_entry,
+        tool_of, without_strict
+};
+ghost { from Rattle.std.specs.Collections.BTree use entries };
+
+use crate::fields::{is_text, other_field, Group};
+use crate::words::{copy_of, in_list, joined, member, words, wrong};
+use crate::{Reason, Wrong};
+use ask::block::text_or_empty;
+use ask::params::{field, given, text_in};
+use http::bytes::is_same;
+use json::{Entry, Json};
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+#[derive(Drop)]
+#[total]
+pub struct Tool {
+    pub name: Vec<u8>,
+    pub is_custom: bool,
+    /// The client wants arguments that keep to the schema. The model isn't held to it.
+    pub is_strict: bool,
+    /// It has a grammar for its text. The model sees that, and isn't held to it.
+    pub has_grammar: bool,
+    /// The tool as the model gets it.
+    pub shown: Json,
+    /// The tool as the client gets it back.
+    pub echo: Json,
+}
+
+/// The tools, and whether the one with a name is a custom one.
+#[derive(Drop)]
+pub struct Tools {
+    pub list: Vec<Tool>,
+    pub kinds: BTreeMap<Vec<u8>, bool>,
+}
+
+/// What `tool_choice` says to the model, and whether it only asks for something.
+#[derive(Drop)]
+#[total]
+pub struct Choice {
+    pub shown: Json,
+    pub is_advice: bool,
+}
+
+#[total]
+fn plain_entry(name: &[u8], value: Json) -> Entry
+    ensures { result ≡ plain_entry name.now value }
+{
+    Entry { key: words(name), value }
+}
+
+#[total]
+fn text_entry(name: &[u8], text: &[u8]) -> Entry
+    ensures { result ≡ text_entry name.now text.now }
+{
+    Entry { key: words(name), value: Json::Str(words(text)) }
+}
+
+/// If it is a custom tool, and its name.
+#[total]
+fn kind_and_name(path: &[u8], tool: &Json) -> Result<(bool, Vec<u8>), Wrong>
+    ensures { result ≡ kind_and_name path.now tool.now }
+{
+    let kind = text_or_empty(tool, b"type");
+    let is_custom = is_same(&kind, b"custom");
+    if !is_custom && !is_same(&kind, b"function") {
+        let end: &[u8] = b"' is not supported; only 'function' and 'custom' tools, run by the client, are";
+        let message = joined(b"Tool type '", &kind, end);
+        return Err(wrong(Reason::Unsupported, &member(path, b"type"), &message));
+    }
+    let name = text_or_empty(tool, b"name");
+    if name.is_empty() {
+        return Err(wrong(Reason::Value, &member(path, b"name"), b"Expected a non-empty string"));
+    }
+    Ok((is_custom, name))
+}
+
+/// The arguments of a custom tool: one text.
+#[total]
+fn custom_schema() -> Json
+    ensures { result ≡ custom_schema }
+{
+    let mut input = Vec::new();
+    input.push(text_entry(b"type", b"string"));
+    input.push(text_entry(b"description", b"Raw tool input"));
+    let mut properties = Vec::new();
+    properties.push(plain_entry(b"input", Json::Obj(input)));
+    let mut required = Vec::new();
+    required.push(Json::Str(words(b"input")));
+    let mut out = Vec::new();
+    out.push(text_entry(b"type", b"object"));
+    out.push(plain_entry(b"properties", Json::Obj(properties)));
+    out.push(plain_entry(b"required", Json::Arr(required)));
+    Json::Obj(out)
+}
+
+/// The grammar of a custom tool, if it has one: how it is written, and the grammar itself.
+#[total]
+fn grammar_of(path: &[u8], tool: &Json) -> Result<Option<(Vec<u8>, Vec<u8>)>, Wrong>
+    ensures { result ≡ specs.grammar_of path.now tool.now }
+{
+    let Some(form) = given(tool, b"format") else { return Ok(None) };
+    if is_text(field(form, b"type"), b"text") {
+        return Ok(None);
+    }
+    if is_text(field(form, b"type"), b"grammar") {
+        if let Some(syntax) = text_in(field(form, b"syntax")) {
+            if let Some(definition) = text_in(field(form, b"definition")) {
+                return Ok(Some((words(syntax), words(definition))));
+            }
+        }
+    }
+    let message: &[u8] = b"Expected type 'text', or 'grammar' with syntax and definition";
+    Err(wrong(Reason::Value, &member(path, b"format"), message))
+}
+
+/// What the model reads about a custom tool with a grammar.
+#[total]
+fn shown_description(tool: &Json, syntax: &[u8], definition: &[u8]) -> Vec<u8>
+    ensures { result ≡ shown_description tool.now syntax.now definition.now }
+{
+    let mut out = text_or_empty(tool, b"description");
+    if !out.is_empty() {
+        out.push(b'\n');
+        out.push(b'\n');
+    }
+    out.extend_from_copies(b"The input must match this ");
+    out.extend_from_copies(syntax);
+    out.extend_from_copies(b" grammar:\n");
+    out.extend_from_copies(definition);
+    out
+}
+
+/// A tool as `/v1/chat/completions` has it.
+#[total]
+fn chat_tool(name: &[u8], description: Option<Json>, schema: Option<Json>) -> Json
+    ensures { result ≡ chat_tool name.now description schema }
+{
+    let mut function = Vec::new();
+    function.push(text_entry(b"name", name));
+    if let Some(description) = description {
+        function.push(plain_entry(b"description", description));
+    }
+    if let Some(schema) = schema {
+        function.push(plain_entry(b"parameters", schema));
+    }
+    let mut out = Vec::new();
+    out.push(text_entry(b"type", b"function"));
+    out.push(plain_entry(b"function", Json::Obj(function)));
+    Json::Obj(out)
+}
+
+#[total]
+fn copied(value: Option<&Json>) -> Option<Json>
+    ensures { result ≡ elim value [ Some value ↦ Some value.now | None ↦ None ] }
+{
+    match value {
+        Some(value) => Some(copy_of(value)),
+        None => None,
+    }
+}
+
+/// `strict` is on in one of the entries.
+#[total]
+fn is_strict(tool: &Json) -> bool
+    ensures { result ≡ is_strict tool.now }
+{
+    let Json::Obj(entries) = tool else { return false };
+    for entry in entries {
+        if is_same(&entry.key, b"strict") {
+            if let Json::Bool(is) = &entry.value {
+                if *is {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// A function as the client gets it back: with `strict` off, whatever it said.
+#[total]
+fn echo_of(tool: &Json) -> Json
+    ensures { result ≡ echo_of tool.now }
+{
+    let Json::Obj(entries) = tool else { return copy_of(tool) };
+    let mut out = Vec::new();
+    for entry in entries {
+        if !is_same(&entry.key, b"strict") {
+            out.push(Entry { key: words(&entry.key), value: copy_of(&entry.value) });
+        }
+    }
+    out.push(plain_entry(b"strict", Json::Bool(false)));
+    Json::Obj(out)
+}
+
+/// A tool whose kind and name are read already.
+#[total]
+fn tool_of(path: &[u8], is_custom: bool, name: Vec<u8>, tool: &Json) -> Result<Tool, Wrong>
+    ensures { result ≡ tool_of path.now is_custom name tool.now }
+{
+    if !is_custom {
+        if let Some(other) = other_field(path, tool, Group::Function) {
+            return Err(other);
+        }
+        let shown = chat_tool(&name, copied(given(tool, b"description")), copied(given(tool, b"parameters")));
+        let (is_strict, echo) = (is_strict(tool), echo_of(tool));
+        return Ok(Tool { name, is_custom, is_strict, has_grammar: false, shown, echo });
+    }
+    if let Some(other) = other_field(path, tool, Group::Custom) {
+        return Err(other);
+    }
+    let (has_grammar, description) = match grammar_of(path, tool)? {
+        Some((syntax, definition)) => (true, Some(Json::Str(shown_description(tool, &syntax, &definition)))),
+        None => (false, copied(given(tool, b"description"))),
+    };
+    let shown = chat_tool(&name, description, Some(custom_schema()));
+    Ok(Tool { name, is_custom, is_strict: false, has_grammar, shown, echo: copy_of(tool) })
+}
+
+/// The tools of a request, or the first thing that is wrong with them. The first half of `parse_tools`.
+#[total]
+pub fn read_tools(tools: Option<&Json>) -> Result<Tools, Wrong>
+    ensures value {
+        elim result [ Ok tools ↦ Ok tools.list | Err wrong ↦ Err wrong ]
+        ≡ read_tools (elim tools [ Some tools ↦ Some tools.now | None ↦ None ])
+    }
+    ensures kinds { elim result [ Ok tools ↦ Agrees tools.list (entries tools.kinds) | Err _ ↦ ⊤ ] }
+{
+    let mut list = Vec::new();
+    let mut kinds: BTreeMap<Vec<u8>, bool> = BTreeMap::new();
+    let items: &[Json] = match tools {
+        None => &[],
+        Some(Json::Arr(items)) => items,
+        Some(_) => return Err(wrong(Reason::Value, b"tools", b"Expected an array")),
+    };
+    let mut at = 0;
+    for item in items {
+        let path = in_list(b"tools", at);
+        let (is_custom, name) = kind_and_name(&path, item)?;
+        if kinds.get(&name).is_some() {
+            let message = joined(b"Duplicate tool name '", &name, b"'");
+            return Err(wrong(Reason::Value, &member(&path, b"name"), &message));
+        }
+        kinds.insert(words(&name), is_custom);
+        list.push(tool_of(&path, is_custom, name, item)?);
+        at += 1;
+    }
+    Ok(Tools { list, kinds })
+}
+
+#[total]
+fn choice_for(name: &[u8]) -> Json
+    ensures { result ≡ choice_for name.now }
+{
+    let mut function = Vec::new();
+    function.push(text_entry(b"name", name));
+    let mut out = Vec::new();
+    out.push(text_entry(b"type", b"function"));
+    out.push(plain_entry(b"function", Json::Obj(function)));
+    Json::Obj(out)
+}
+
+/// The second half of `parse_tools`: which tools the model should call.
+#[total]
+pub fn read_choice(choice: Option<&Json>, tools: &Tools) -> Result<Choice, Wrong>
+    requires { Agrees tools.now.list (entries tools.now.kinds) }
+    ensures {
+        result ≡ read_choice (elim choice [ Some choice ↦ Some choice.now | None ↦ None ]) tools.now.list
+    }
+{
+    let Some(choice) = choice else {
+        return Ok(Choice { shown: Json::Str(words(b"auto")), is_advice: false });
+    };
+    match choice {
+        Json::Str(text) => {
+            let is_advice = is_same(text, b"required");
+            if is_advice || is_same(text, b"auto") || is_same(text, b"none") {
+                return Ok(Choice { shown: Json::Str(words(text)), is_advice });
+            }
+        }
+        Json::Obj(_) => {
+            let kind = text_or_empty(choice, b"type");
+            let is_custom = is_same(&kind, b"custom");
+            if !is_custom && !is_same(&kind, b"function") {
+                let message = joined(b"tool_choice type '", &kind, b"' is not supported");
+                return Err(wrong(Reason::Unsupported, b"tool_choice", &message));
+            }
+            let name = text_or_empty(choice, b"name");
+            let is_there = match tools.kinds.get(&name) {
+                Some(is) => *is == is_custom,
+                None => false,
+            };
+            if is_there {
+                return Ok(Choice { shown: choice_for(&name), is_advice: true });
+            }
+            let mut message = joined(b"Tool choice '", &name, b"' does not match a declared ");
+            message.extend_from_copies(&kind);
+            message.extend_from_copies(b" tool");
+            return Err(wrong(Reason::Value, b"tool_choice", &message));
+        }
+        _ => {}
+    }
+    Err(wrong(Reason::Value, b"tool_choice", b"Expected auto, none, required or a named tool"))
+}
+
+/// The tools as the model gets them, and as the client gets them back.
+#[total]
+pub fn shown_tools(tools: Vec<Tool>) -> (Json, Json)
+    ensures { result ≡ (shown_tools tools, echoes tools) }
+{
+    let (mut shown, mut echo) = (Vec::new(), Vec::new());
+    for tool in tools {
+        shown.push(tool.shown);
+        echo.push(tool.echo);
+    }
+    (Json::Arr(shown), Json::Arr(echo))
+}
+
+/// The names of the custom tools.
+#[total]
+pub fn custom_names(tools: &[Tool]) -> Vec<Vec<u8>>
+    ensures { result ≡ custom_names tools.now }
+{
+    let mut out = Vec::new();
+    for tool in tools {
+        if tool.is_custom {
+            out.push(words(&tool.name));
+        }
+    }
+    out
+}
+
+/// Adds the places of what `strict` would do.
+#[total]
+pub fn push_ignored(out: &mut Vec<Vec<u8>>, tools: &[Tool])
+    ensures { out.new ≡ out.old ++ ignored_tools 0 tools.now }
+{
+    let mut at = 0;
+    for tool in tools {
+        if tool.is_strict {
+            out.push(member(&in_list(b"tools", at), b"strict"));
+        }
+        at += 1;
+    }
+}
+
+/// The places of what the model only gets as advice.
+#[total]
+pub fn advised(tools: &[Tool], choice: &Choice) -> Vec<Vec<u8>>
+    ensures { result ≡ advised tools.now choice.now }
+{
+    let mut out = Vec::new();
+    let mut at = 0;
+    for tool in tools {
+        if tool.has_grammar {
+            out.push(member(&in_list(b"tools", at), b"format"));
+        }
+        at += 1;
+    }
+    if choice.is_advice {
+        out.push(words(b"tool_choice"));
+    }
+    out
+}

@@ -1,0 +1,76 @@
+-- The goals of `responses` that need more than their tactic.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.responses.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.json.specs use same
+from Rattle.json.types use Json
+from Rattle.responses.crate.proofs.Known use agrees-next, called-next, called-same, one-longer, taken-length, taken-next, tool-own
+from Rattle.responses.specs use
+    Agrees, Called, call_id_of, is_call, item_kind, kind_in, place_of, wrong_answer, wrong_answers
+from Rattle.responses.types use tools-Tool as Tool
+from Rattle.std.specs.Collections.BTree use entries, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use subst, sym, ◌≡◌
+
+pub tools-read_tools-loop-item-preserved : goal.tools-read_tools-loop-item-preserved-goal
+tools-read_tools-loop-item-preserved it =
+    let done : List Tool = it.loop-item.list in let tool : Tool = it.in_ok-tool_of.field-0 in
+    let (custom, name) = it.in_ok-is_custom.field-0 in
+    let kinds = entries it.loop-item.kinds in let more = entries it.borrow-insert.new in
+    let own = tool-own it.in_list-path.result name custom it.in-Some-next.field-0.now tool (grind) in
+    let word : it.words.result ≡ tool.name = grind (own) in
+    let new : kind_in tool.name done ≡ None = grind (own, it.loop-item.invariant.1 name) in
+    let inserts = it.insert.ensures.value.1 in
+    let added : (sought : List ℕ) → lookup (text_cmp sought) more
+      ≡ cond (same sought tool.name) (Some tool.is_custom) (lookup (text_cmp sought) kinds)
+          = λ sought. grind only (lookup-inserted text_total it.words.result custom sought kinds inserts.0.0.ascends,
+            inserts.1, own.1, word) in
+    let agrees = agrees-next done tool kinds more new it.loop-item.invariant.1 added in
+    let pushed : done ++ [ tool ] ≡ it.borrow-push.new = grind in
+    (grind (pushed, one-longer done tool), subst (λ list. Agrees list more) pushed agrees, grind (new, own), grind)
+
+pub talk-wrong_answers-loop-item-preserved : goal.talk-wrong_answers-loop-item-preserved-goal
+talk-wrong_answers-loop-item-preserved it =
+    let all : List Json = it.args.items.now in let at = it.loop-item.at in let item : Json = it.in-Some.field-0.now in
+    let rest = it.borrow-next.new in let known = it.args.known in let before = take at all in
+    let calls = entries it.loop-item.calls in let more = entries it.after-if-calls_tool.calls in
+    let called : Called calls before = it.loop-item.invariant.1.1.0 in
+    let next = taken-next all at item rest (grind) in
+    let size : length before ≡ at = taken-length all at it.loop-item.invariant.1.0 in
+    let step : (wrong_answer (place_of known at) before item ≡ None) × Called more (before ++ [ item ])
+          = elim it.after-if-calls_tool.branch [
+            | inl way ↦ elim way.if-calls_tool-then-is_output.branch [
+              | inl call ↦
+                let is-one : is_call (item_kind item) ≡ true = grind in
+                let inserts = call.insert.ensures.value.1 in
+                let own : way.text_or_empty-id.result ≡ call_id_of item = grind in
+                let added : (id : List ℕ) → lookup (text_cmp id) more
+                  ≡ cond (same id (call_id_of item)) (Some true) (lookup (text_cmp id) calls)
+                      = λ id. grind only (lookup-inserted text_total way.text_or_empty-id.result true id calls
+                        inserts.0.0.ascends, inserts.1, own, call.calls-is, way.calls-is) in
+                (grind (is-one, own), called-next before item calls more is-one called added)
+              | inr answer ↦
+                let other : is_call (item_kind item) ≡ false = grind in
+                let same-calls : calls ≡ more = grind in
+                (grind (other, called (call_id_of item)),
+                  subst (λ calls. Called calls (before ++ [ item ])) same-calls
+                    (called-same before item calls other called))
+            ]
+            | inr way ↦
+              let other : is_call (item_kind item) ≡ false = grind in
+              let same-calls : calls ≡ more = grind in
+              (grind (other), subst (λ calls. Called calls (before ++ [ item ])) same-calls
+                (called-same before item calls other called))
+          ] in
+    let one-more : suc at ≡ it.at.result = omega in
+    let taken : before ++ [ item ] ≡ take it.at.result all = grind only (next.0, one-more) in
+    (grind only (next.1.0, one-more), (omega only (next.1.1, one-more), (subst (Called more) taken step.1,
+      grind (step.0, taken, size))))

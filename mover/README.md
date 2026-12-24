@@ -126,6 +126,25 @@ python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced ran
 python3 tests/trace/launchable.py
 ```
 
+### The wider decode projection in v0.17
+
+`--features wide-wo-a` selects the same wide `wo_a` as ds41-fast `db202b1` for 49 through 64 decode rows.
+It uses the two groups of this rank and may overlap the preceding kernel. The pinned original (`d29e908`)
+still takes the old path, so keep the feature off for `compare.py` above. Then, with the same packs and `R`:
+
+```sh
+(cd mover && cargo oxide build --arch sm_121a --features wide-wo-a)
+python3 tests/trace/ranks.py $R wide.{rank}.txt mover/target/release/traced
+python3 tests/trace/woa.py rust.{rank}.txt wide.{rank}.txt
+```
+
+`woa.py` checks the traces and driver call counts. Only the wide launches may change: the two input scale
+lengths now count words of eight bytes, there is one more argument for the groups, and the launch overlaps.
+After `stop` the order within a run of frees or unmaps may differ. This does not compare GPU results or time a
+decode step.
+
+### Reading the traces
+
 `default_kernels.txt`, `default_variants.txt` and `default_lines.txt` in `tests/trace` say what ds41-fast does by
 default. They are made from the trace, so they are only as right as the stand-ins are. ds41-fast looks at the types of
 the weights and at what cuBLASLt offers, and picks other kernels without a word. Two such mistakes were in the lists

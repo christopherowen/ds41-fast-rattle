@@ -103,8 +103,8 @@ mover gets the paths as arguments, and leaves 4 GiB for slabs (`DS41_KV_VMM_ENGR
   header and places find in the same files. `run.py broken` lets a rank die, files be too short, wrong or cut off, and
   the disk fail.
 - `run.py mover` does the same as `right` with `mover/src/engram/disk.rs`, by way of `engram_disk` in `mover`. The
-  stand-in for the driver copies the rows, and does what the kernel does with ds41-fast's own functions for the CPU. The
-  numbers that a layer finds in its place are compared, and that nothing else was written there.
+  stand-in for the driver copies the rows and uses a table of the numbers the GPU would give. The test compares what
+  a layer finds in its place, and checks that nothing else was written there.
 - Unit tests: `cargo test`.
 
 "An exchange took too long" means that another rank came over 5 s late or is gone. The tests hit this on a busy host
@@ -112,4 +112,37 @@ when the tables weren't in its memory: in all 3 of 3 runs a rank was 5.3 to 10.8
 that had arrived. With a limit of 60 s, 2 of 2 runs were right, with a rank up to 5.8 s late. A rank waits up to 40 s
 for its own disk, so a slow disk in one rank shows up in the others as this message.
 
-Not checked: real tables, a real disk with `io_uring`, a real network, the kernel on a GPU, and any speed.
+Not checked: real tables, a real disk with `io_uring`, a real network, and any speed. The kernel has its own test:
+
+### The rows on one GPU
+
+`gpu` first checks the same bytes as `right`. It then sends the rows of all four local processes to one GPU and
+compares ds41-fast's kernel, `decode_rows` and the table used by `mover`. It also tries every scale with every code.
+Without this comparison, both sides of `mover` could be wrong in the same way: `files.cpp` and `kernel.cpp` use the
+same table. For [scale 255](../docs/ds41-fast-bugs.md#37-the-engrams-cpu-and-gpu-disagree) they were.
+
+The build below checks `decode_rows` with Lean. For `n` rows the launch needs `264 * n` bytes and `256 * n`
+outputs, and the mover launches `n` blocks of 256 threads. The ratio alone would also admit 33 bytes for 32
+outputs, but the first scale is at byte 256. Lean checks both reads and the write, that no two threads write the
+same word, and that a covering grid writes every word. It doesn't check the value written. That's what `gpu` tests.
+
+To try the proofs, change one thing at a time in `kernels/streams/src/engram.rs` and rebuild `streams`. Reading
+scales at `257 + thread / 32` instead of `256 + thread / 32` goes past the row. Writing `out[row * 256]` makes
+the threads collide. Guarding with `at + 1 < out.len()` leaves the last word unwritten. Each must fail verification.
+
+With CUDA 13.5, the checkouts of `upstreams.json` and `DS41` pointing to ds41-fast:
+
+```sh
+(cd kernels/streams && cargo oxide build --arch sm_121a)
+(cd mover-engram && cargo build --release --locked --bin engram_rank)
+out=$(mktemp -d)
+bash tests/trace/engram/build.sh "$DS41" "$out" kernels/streams/ds41_streams.ptx
+cp mover-engram/target/release/engram_rank "$out/"
+# On the Spark, in a fresh folder on a disk with sparse files, with the real driver on the library path:
+python3 tests/trace/engram/run.py "$out" "$(mktemp -d)" gpu 2 4
+python3 tests/trace/engram/run.py "$out" "$(mktemp -d)" gpu 1 9
+```
+
+The first two scripts use both file formats. The last has a prompt of 8,001 tokens and decode passes between its
+layers. The tables are made up. The network is a stand-in, and the GPU reads the result of the fetches, not the
+mover's staging buffers. This doesn't check `Disk`'s streams on a GPU, four machines, or speed.
