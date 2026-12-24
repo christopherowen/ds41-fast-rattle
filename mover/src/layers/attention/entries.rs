@@ -184,12 +184,13 @@ impl<'a> Making<'a> {
         Ok(Self { on, compressor, layer: number, source: source_of(number)?, rows, speeds })
     }
 
-    /// Makes the keys of some rows, counted from the first one here, and the weights if there are any.
+    /// Makes the keys of some rows, counted from the first one here, and the weights if there are any. Just these rows
+    /// are in `rows.input`, from `input` on.
     fn multiply(&self, input: usize, own: Range<usize>, few: bool, rows: &mut Rows) -> Result<()> {
         let (on, places) = (self.on, Places::of(rows));
         let stream = on.stream;
-        let x = |own: &Range<usize>| (input + own.start) * HIDDEN..(input + own.end) * HIDDEN;
-        let keys = stream.read(&rows.input, x(&own))?;
+        let x = input * HIDDEN..(input + own.len()) * HIDDEN;
+        let keys = stream.read(&rows.input, x.clone())?;
         let Some(gate) = &self.compressor.gate else {
             let to = stream.write(&mut rows.shared, places.pooled(own))?;
             return if few {
@@ -204,7 +205,7 @@ impl<'a> Making<'a> {
         } else {
             products::plain(on, &mut rows.large, keys, &self.compressor.keys, to)?;
         }
-        let x = stream.read(&rows.input, x(&own))?;
+        let x = stream.read(&rows.input, x)?;
         products::plain(on, &mut rows.large, x, gate, stream.write(&mut rows.shared, places.weights(own))?)
     }
 
