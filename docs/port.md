@@ -491,6 +491,24 @@ lists, small numbers and names in an object, the most was 2.1 GB.
 - **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of
   milliseconds, and not for moving data.
 
+### Speed: what grows with the requests
+
+These are instructions of rank 0, with the ARM64 engine d6003fcb…, `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and
+64 slots. *Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that
+nobody ran, or from reading the source where it says so. The times take 2.6 to 11.7 billion instructions for a second. That is
+an estimate too, and nobody has measured it on a Spark.
+
+| What | Counted | Reckoned |
+|---|---|---|
+| **Each pass**, all of it: up to the next order, and then the text and the sockets. It looks at every page that running requests hold, and a request gets its pages for the prompt and `max_tokens` when it comes in | One text of 200 tokens: 2.7 million. One of 100,000 tokens: 6.6. 6 of 16,000: 15.8. 32 of 200 with `max_tokens` 8,000: 27.2 to 28.4 | 2.2 million, 0.48 for each running request, and 0.001 for each page. 64 short chats: 53 million, 5 to 20 ms. All pages held: 0.8 billion, 0.07 to 0.3 s |
+| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 14,434 for a byte, and 12,940 if the same text came before. 131 KB: 1.9 billion | 100,000 tokens: 0.4 to 1.6 s. 1,000,000 tokens: 4 to 16 s |
+| `tokens::kind_of`, a tenth of that | 1,419 for a character that wasn't kept from before | ASCII has a table since then. How much that leaves isn't counted yet |
+| **A request that gets a slot**: `begin::donors` copies the prompts of all that run, twice | 6 of 16,000 tokens: 65 million, 335 for a token and copy | 32 of 100,000: 2.1 billion, 0.2 to 0.8 s |
+| **A request that waits for pages** while a slot is free: the same copies before every pass | | From reading: 0.6 to 2.7 s for each pass if long prompts fill all pages |
+| **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
+| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 0.5 to 2.3 s, once. All 400: 8 to 36 s |
+| **The look for spare slabs**, twice a second | 3.6 million, and 381 million before `spare` left out the slabs without memory | |
+
 ## Which cuda-oxide
 
 `upstreams.json` has the commit: `06dbe7a` of the branch `requires-grid` in our fork. The kernels need these of its commits,
