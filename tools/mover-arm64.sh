@@ -17,7 +17,8 @@
 #   rustup   a toolchain with its sources: lib/rustlib/src. `std` adds the library for ARM64 to it
 #   sysroot  usr/aarch64-linux-gnu and usr/lib/gcc-cross/aarch64-linux-gnu of Ubuntu's packages gcc-aarch64-linux-gnu
 #            and libc6-dev-arm64-cross
-# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts`, `pack` and `rows`. CUDA_OXIDE_BACKEND is as for other builds.
+# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts`, `pack` and `rows`. CUDA_OXIDE_BACKEND
+# is as for other builds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); at=$(realpath "$ARM64"); host=aarch64-unknown-linux-gnu; version=1.99.1
 export RUSTUP_HOME=$at/rustup RUSTC_BOOTSTRAP=1

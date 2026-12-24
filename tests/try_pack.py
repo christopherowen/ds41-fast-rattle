@@ -153,6 +153,21 @@ def one_scale_plain():
     assert said == 'NO' and 'only some of `layers.7.ffn.experts.` are coded' in lines[-3], lines[-5:]
     return lines[-3]
 
+def gates_of_a_real_pack(over=0):
+    """The gates of ds41-fast's converter: 512 rows, of which the mover wants one. The rest is judged all the same."""
+    pack = made(); gates = [name for name in pack.table if name.endswith('.wgate.weight')]
+    for name in gates:
+        pack.field(name, 144, '<Q', 512); pack.field(name, 184, '<2Q', 512 * 10240, 512 * 10240)
+    pack.matrix('layers.2.attn.indexer.wq_b', {7: (640, over)}); pack.file.close()
+    said, lines = tried('--no-sums', FOLDER)
+    why = [line for line in lines if "is Bf16 of [512, 5120], and the mover wants [1, 5120]" in line]
+    assert said == 'NO' and len(gates) == len(why) == 3 and len(matrices(lines)) == 100, lines[-5:]
+    assert any(line.startswith('closest to their limit of words: layers.2.attn.indexer.wq_b') for line in lines), lines[-5:]
+    assert ('and' if over else 'only') + ' the 3 gates keep' in lines[-3], lines[-5:]
+    return lines[-3]
+
+def gates_and_a_matrix(): return gates_of_a_real_pack(1)
+
 def another_type():
     return refused(lambda pack: (pack.field('norm.weight', 128, '<I', 0), pack.field('norm.weight', 144, '<Q', 2560)),
                    '`norm.weight` is F32 of [2560]')
@@ -187,7 +202,8 @@ def nothing_there():
     said, usage = tried(); assert said == 'NO', usage
     return lines[0]
 
-CASES = [just_fit, just_too_much, like_noise, all_scales_plain, one_scale_plain, another_type, one_missing,
+CASES = [just_fit, just_too_much, gates_of_a_real_pack, gates_and_a_matrix, like_noise, all_scales_plain, one_scale_plain,
+         another_type, one_missing,
          small_weights_of_the_engram, wrong_checksum, of_another_rank, cut_off, nothing_there]
 wrong = 0
 for case in CASES:
