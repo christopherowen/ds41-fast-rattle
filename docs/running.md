@@ -39,12 +39,10 @@ ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes
 mover makes the same from the pack when it starts.
 
 Compare the files after copying. A table of the Engram that has no header doesn't say which rank it is for. If two nodes have
-each other's, the engine starts, and its answers are wrong. So make a list where the files were made, copy it with them, and
-check it on each node. It has to name six files there, the three of all nodes and the three of its rank:
+each other's, the engine starts, and its answers are wrong. So make a list where the files were made, and copy it with them:
 
 ```sh
-cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS     # where they were made
-cd "$PACK" && sha256sum --ignore-missing -c SHA256SUMS                                    # on each node
+cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS
 ```
 
 This copies to each node what it needs, from the computer where `$PACK` is. The hosts are in the order of the ranks:
@@ -56,6 +54,17 @@ for rank in 0 1 2 3; do
   rsync -a "$PACK"/{SHA256SUMS,pack_manifest.json,tokenizer.json,engram_hash_meta_1214.bin} \
     "$PACK"/{rank$rank.ds41,engram_L1_rank$rank.bin,engram_L14_rank$rank.bin} "${hosts[$rank]}:models/ds41-pack-tp4/"
 done
+```
+
+Then this reads them back from the disk on each node, and compares. An ordinary `sha256sum -c` may read what the copy has left
+in memory, and `iflag=direct` doesn't. It has to call six files right, the three of all nodes and the three of its rank. Don't
+start anything before that:
+
+```sh
+cd ~/models/ds41-pack-tp4 && while read -r sum file; do
+  [ -e "$file" ] || continue
+  [ "$(dd if="$file" iflag=direct bs=16M status=none | sha256sum)" = "$sum  -" ] && echo "$file: right" || echo "$file: WRONG"
+done <SHA256SUMS
 ```
 
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
