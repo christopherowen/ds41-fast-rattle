@@ -131,8 +131,8 @@ class Switch(whole.Whole):
         for number, (at, order, back, answer) in enumerate(said[0]):
             name = ORDERS.get(order[0], f'cards {order[0]}') if order else 'NO ORDER'
             took = f'{back - at:8.3f} s' if at and back else '         -'
-            if order and name in ('Draft', 'Cut', 'Keep', 'Restore', 'Reset'): name += f' {list(order[1])[:12]}'
-            print(f'{(at or back) - began:8.2f} {name:9} {len(order[1]) if order else 0:5} {took} '
+            if order and 0 < len(order[1]) < 12: name += f' {list(order[1])}'
+            print(f'{(at or back) - began:8.2f} {name:24} {len(order[1]) if order else 0:5} {took} '
                   f'{self.answer_of(answer)[:200]}', file=sys.stderr)
             for rank in (1, 2, 3):
                 if number >= len(said[rank]):
@@ -242,6 +242,23 @@ class Switch(whole.Whole):
         self.stop()
         self.fine()
         self.went('Keep', 'Restore')
+
+    def test_the_other_orders(self):
+        """Memory for a long answer, which goes back when its client has left. A prompt that is like an earlier one up
+        to the middle. And more checkpoints than there is room for, which are two here."""
+        self.start(DS41_PREFIX_CKPT_HOST_MIB='16')
+        answer = Answer('/v1/completions', self.body('for long', 24000, True), limit=1500)
+        answer.until(1)
+        answer.leave()
+        dice = random.Random(3)
+        text = words(dice, 560)
+        self.ask(text, 2, 'a long one')
+        part = self.ask(text[:450] + words(dice, 100), 2, 'like it up to the middle')
+        self.assertGreater(part['prompt_tokens_details']['cached_tokens'], 256)
+        for _ in range(2): self.ask(words(dice, 560), 2, 'another long one')
+        self.stop()
+        self.fine()
+        self.went('Unmap', 'Replay', 'Ahead', 'Forget')
 
     def test_drafts(self):
         """Requests that write for longer, alone and two at once. The drafter's drafts are all right here, since they

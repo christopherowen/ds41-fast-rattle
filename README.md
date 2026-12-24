@@ -347,7 +347,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
   - Each ran once like that, with the engine 684645f8…, which orders no drafts. No mover refused an order but the one with
     the wrong pack, and no answer was one that the engine didn't expect.
-  - These orders haven't been there yet: `Draft`, `Cut`, `Branch`, `Join`, `Forget`, `Follow` and `Experts`.
+  - These orders weren't among them: `Draft`, `Cut`, `Unmap`, `Forget`, `Replay` and `Ahead`. The engine never gives
+    `Branch`, `Join`, `Follow` or `Experts` so far.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
     the Engram's tables have the right form and made-up numbers.
