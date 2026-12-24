@@ -2,10 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod Kinds {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.crate.contracts {𝓁} use kinds-ASCII-value
 from Rattle.tokens.specs.Kinds use in_runs, kind, runs
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_next, is_nil
 from RattleGenerated.Prelude use Some
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -53,13 +54,36 @@ skip (first ∷ rest) (suc at) c so_far {run = run} up is starts =
     grind only (skip rest at c (first % 512) (ascends-rest first rest up) is starts, starts,
       ascends-to first rest at up is)
 
-pub kinds-kind_of-in_bounds-value : goal.kinds-kind_of-in_bounds-value-goal
-kinds-kind_of-in_bounds-value it =
-    let (order, bound, before, after) = it.loop-high.invariant in
-    omega only (order, bound, runs-length, it.middle.is, it.loop-high-test.is)
+-- ## The first 128 characters
+
+kinds-from : (table : List ℕ) (first : ℕ) → Bool
+kinds-from [] _ = true
+kinds-from (one ∷ rest) first = eqb one (kind first) && kinds-from rest (suc first)
+
+kind-there : (table : List ℕ) (first at : ℕ) {one : ℕ} → kinds-from table first ≡ true
+    → get_elem? table at ≡ Some one → one ≡ kind (first + at)
+unfolding kinds-from
+kind-there [] first at all is = grind only (is)
+kind-there (one ∷ rest) first zero all is = grind only (all, is)
+kind-there (one ∷ rest) first (suc at) {one = found} all is =
+    kind-there rest (suc first) at {one = found} (grind only (all)) is ∙ ap kind (omega only)
+
+ascii-kinds : kinds-from kinds-ASCII-value 0 ≡ true
+unfolding kinds-from kind in_runs runs
+ascii-kinds = refl
+
+pub kinds-kind_of-returns-then-c-len : goal.kinds-kind_of-returns-then-c-len-goal
+kinds-kind_of-returns-then-c-len it =
+    kind-there kinds-ASCII-value 0 it.args.c {one = it.element-value.value} ascii-kinds it.element-value.is
+      ∙ ap kind {x = 0 + it.args.c} {y = it.args.c} (omega only)
 
 pub kinds-kind_of-in_bounds-value-2 : goal.kinds-kind_of-in_bounds-value-2-goal
 kinds-kind_of-in_bounds-value-2 it =
+    let (order, bound, before, after) = it.loop-high.invariant in
+    omega only (order, bound, runs-length, it.middle.is, it.loop-high-test.is)
+
+pub kinds-kind_of-in_bounds-value-3 : goal.kinds-kind_of-in_bounds-value-3-goal
+kinds-kind_of-in_bounds-value-3 it =
     let (order, bound, before, after) = it.loop-high.invariant in omega only (order, bound, runs-length)
 
 pub kinds-kind_of-loop-high-init : goal.kinds-kind_of-loop-high-init-goal
