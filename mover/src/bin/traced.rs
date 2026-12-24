@@ -308,6 +308,7 @@ fn token(at: u32) -> u32 {
 /// long each slot is.
 struct Engine {
     recorder: Recorder,
+    rank: u32,
     mover: Mover,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The tables that each slot had in its last pass, as all ranks know them.
@@ -325,9 +326,9 @@ enum Ends {
 }
 
 impl Engine {
-    fn new(recorder: Recorder, mover: Mover) -> Self {
+    fn new(recorder: Recorder, rank: u32, mover: Mover) -> Self {
         let (tables, free, lengths) = Default::default();
-        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+        Self { recorder, rank, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
     }
 
     fn phase(&self, name: &str) {
@@ -424,8 +425,11 @@ impl Engine {
         let other = self.length(8);
         let beside = self.work(Kind::Decode, &[(8, other, 1)]);
         self.run(&beside, 0, SAMPLE)?;
-        let experts = self.order(Order::Experts)?;
-        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        // Only rank 0 has them, and the engine asks nobody else.
+        if self.rank == 0 {
+            let experts = self.order(Order::Experts)?;
+            check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        }
         self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
         (work.from, work.to) = (5, 12);
         self.run(&work, ROWS, SAMPLE)?;
@@ -669,7 +673,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             }
         },
     );
-    let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
+    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), connect));
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;

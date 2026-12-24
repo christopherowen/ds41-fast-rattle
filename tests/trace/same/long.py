@@ -51,6 +51,12 @@ def split_weights(l):
     assert width == '5120'
     return 'split_weights', [weights, 122880, split, 368640]
 
+def no_bands(bands, stride, rows):
+    """Whether an output of the experts has all columns together. `stride` is the rows of a block, for bands. Without
+    any, no kernel reads it (ds41_prefill_mhc_opt.cuh:654, ds41_prefill_mhc_direct_ag.cuh:417). The last rank's block
+    may have fewer rows than the others."""
+    return bands == '0' and (int(stride) in (0, rows) or same.rank == 3 and int(stride) > rows)
+
 @same.launch('rt_mhc_p21b_128t_kernel')
 def mixes(l):
     streams, sub, after, matrix, second, second_after, second_matrix, premix, split = l[:9]
@@ -66,7 +72,7 @@ def mixes(l):
         return 'start_layer', [*row(streams, 2560), *row(premix, 4), *weights, *row(before, 4), *row(next_after, 4),
                                *row(next_matrix, 16), *input]
     if l.template == ['1', 'false', 'true']:
-        assert int(l[29]) in (0, rows)
+        assert no_bands(l[28], l[29], rows)
         apart = [*no, *no] if next_after == after else [*row(next_after, 4), *row(next_matrix, 16)]
         return 'end_layer', [*row(streams, 2560), *row(sub, 640), *row(after, 4), *row(matrix, 16), *row(second, 640),
                              *row(second_after, 4), *row(second_matrix, 16), 640, rows, *row(premix, 4), *weights,
@@ -82,10 +88,9 @@ def mixes(l):
 
 @same.launch('rt_mhc_post_update_skip_h4b_kernel')
 def update_twice(l):
-    # The last one is for an output of the experts in bands, and here they have been put together.
     streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, stride = l.arguments
     m = int(rows)
-    assert (width, bands) == ('5120', '0') and stride in ('0', rows)
+    assert width == '5120' and no_bands(bands, stride, m)
     # For `deal_streams` in `same/moves.py`.
     same.block = streams, m
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
