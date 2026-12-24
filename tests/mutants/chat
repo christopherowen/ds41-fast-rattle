@@ -75,39 +75,6 @@ push_answer(parts, keeps(setting, at), message);
 =>
 
 ----
-Role::Developer => out.push(Message { role: Role::System, ..message }),
-=>
-Role::Developer => out.push(message),
-----
-    if last.task.is_some() {
-        return false;
-    }
-
-=>
-
-----
-        calls = calls_at(&message, out.len(), calls);
-=>
-        calls = calls_at(&message, out.len(), None);
-----
-        found = first_if(same_text(&ids[at], id), at, found);
-=>
-        found = first_if(same_text(&ids[at], id), at, at);
-----
-            left.push(answer);
-=>
-            left.insert(0, answer);
-----
-            out.push(Piece::Close);
-
-=>
-
-----
-        Block::Answer { pieces, .. } => push_piece_images(pieces, out),
-
-=>
-
-----
         Role::System => at > 0,
         Role::User => user_starts(&message.blocks),
 =>
