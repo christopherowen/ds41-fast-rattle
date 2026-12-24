@@ -9,6 +9,10 @@ use crate::memory::Write;
 /// All ranks make the same calls in the same order, since the ranks answer each other in them. An error ends the mover,
 /// because the other ranks go on without knowing of it.
 pub trait Store {
+    /// All else has its memory, so rows that come more than once may stay in what is left. `later` MiB of that are
+    /// still going to be taken. This comes once, before all other calls. `init_hot_cache`.
+    fn keep(&self, later: u64) -> Result<()>;
+
     /// These rows are looked up soon, in layers 1 and 14. It returns at once, and nobody hears of a row that isn't
     /// there before it is fetched. `engram_c1_prefetch` and what the engine reads ahead of a chunk.
     fn ahead(&self, fours: &[Four]) -> Result<()>;
@@ -35,6 +39,10 @@ fn missing<T>() -> Result<T> {
 }
 
 impl Store for Missing {
+    fn keep(&self, _: u64) -> Result<()> {
+        Ok(())
+    }
+
     fn ahead(&self, _: &[Four]) -> Result<()> {
         missing()
     }

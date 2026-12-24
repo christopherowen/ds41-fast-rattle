@@ -118,7 +118,7 @@ impl Cluster {
     }
 
     /// Lets the CPUs of all ranks exchange something.
-    fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
+    pub(crate) fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
         match &mut *self.stage.borrow_mut() {
             Stage::Running(mesh) => Ok(mesh.hosts(work)?),
             stage => Err(Error::new(format!("the ring {}", stage.name()))),

@@ -1,4 +1,5 @@
 """Gives the mover orders through its pipes, with the stand-ins in place of the GPU: orders.py OUT PACK PROGRAM...
+PROGRAM... is the mover with the paths of its tables, and what starts it. `engram/tables.sh` makes tables for that.
 
 It checks the answers, that each call that fails reaches the engine as the last answer, that a slab for which there is
 no memory doesn't, and that the mover stops at any message that isn't an order. The bytes are written here once more,

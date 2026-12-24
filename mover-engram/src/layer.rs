@@ -2,7 +2,7 @@
 //! them. `resolve_and_fetch_owned_rows` and `prepare_local_rows_sparse_a2a` of `src/engine/07_engram_store.cuh`.
 
 use crate::check;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::files::Table;
 use crate::memory::{Memory, Pages, bytes};
 use crate::rules::{Cache, PAGE, ROW as WIDE, Run, at, held, is_ordered, once, runs};
@@ -53,17 +53,27 @@ fn loads(runs: &[Run]) -> impl Iterator<Item = Vec<(Run, u64)>> {
 }
 
 impl Layer {
-    /// `room` rows stay in memory. Only layer 1 has several readers, since the GPU waits for it first.
-    pub fn open(table: Arc<Table>, me: u32, room: usize, several: bool) -> Result<Self> {
+    /// Nothing stays in memory before `keep`. Only layer 1 has several readers, since the GPU waits for it first.
+    pub fn open(table: Arc<Table>, me: u32, several: bool) -> Result<Self> {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
         let disk = if several {
             Disk::Several(Readers::open(&table.path, &buffer)?)
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
+        Ok(Self { own: held(&table.pieces, me), table, disk, buffer, cache: Cache::new(0), kept: Vec::new() })
+    }
+
+    /// From now on `room` rows stay in memory: `init_hot_cache`.
+    pub fn keep(&mut self, room: usize) -> Result<()> {
+        let none = |why: &dyn std::fmt::Display| Error(format!("no memory for {room} rows of the Engram: {why}"));
+        let bytes = room.checked_mul(ROW).ok_or_else(|| none(&"too many"))?;
+        let mut kept = Vec::new();
+        kept.try_reserve_exact(bytes).map_err(|error| none(&error))?;
         // All bytes are written here, so that the system finds the memory now and not during a pass.
-        let kept = vec![0xFF; room * ROW];
-        Ok(Self { own: held(&table.pieces, me), table, disk, buffer, cache: Cache::new(room), kept })
+        kept.resize(bytes, 0xFF);
+        (self.cache, self.kept) = (Cache::new(room), kept);
+        Ok(())
     }
 
     /// Fills `out` with the rows of `lists`. `beat` is called whenever the disk has answered. If this fails, nothing

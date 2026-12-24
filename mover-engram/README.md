@@ -41,7 +41,8 @@ These environment variables are gone, and their defaults are the code: `DS41_ENG
 `DS41_ENGRAM_SAFETY_FLOOR_MIB` (9216), `DS41_ENGRAM_CACHE_MIB` (by the free memory), `DS41_ENGRAM_LEGACY_HASH`,
 `DS41_ENGRAM_FUSE_DECODE`, `DS41_ENGRAM_ASYNC_ROCE_PREFILL`, `DS41_ENGRAM_KEEPALIVE_ROTATE` and
 `DS41_ALLOW_NO_ENGRAM` (off). `DS41_ENGRAM_ASYNC_ROCE` and `DS41_ENGRAM_PAR_CACHE` are on in ds41-fast, and what they
-switch is done in another way here. `DS41_ENGRAM_DIR` is gone too: whoever makes the store says where the files are.
+switch is done in another way here. `DS41_ENGRAM_DIR` is gone too: whoever makes the store says where the files are. The
+mover gets the paths as arguments, and leaves 4 GiB for slabs (`DS41_KV_VMM_ENGRAM_RESERVE_MIB`).
 
 ## How it was checked
 
@@ -55,5 +56,10 @@ switch is done in another way here. `DS41_ENGRAM_DIR` is gone too: whoever makes
   stand-in for the driver copies the rows, and does what the kernel does with ds41-fast's own functions for the CPU. The
   numbers that a layer finds in its place are compared, and that nothing else was written there.
 - Unit tests: `cargo test`.
+
+"An exchange took too long" means that another rank came over 5 s late or is gone. The tests hit this on a busy host when
+the tables weren't in its memory: in all 3 of 3 runs a rank was 5.3 to 10.8 s late, and everything written before that
+had arrived. With a limit of 60 s, 2 of 2 runs were right, with a rank up to 5.8 s late. A rank waits up to 40 s for its
+own disk, so a slow disk in one rank shows up in the others as this message.
 
 Not checked: real tables, a real disk with `io_uring`, a real network, the kernel on a GPU, and any speed.

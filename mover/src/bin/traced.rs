@@ -270,6 +270,11 @@ impl Ring for Told {
 }
 
 impl Store for Told {
+    /// It keeps nothing. The driver of the original doesn't make its store either.
+    fn keep(&self, _: u64) -> Result<()> {
+        Ok(())
+    }
+
     fn ahead(&self, fours: &[Four]) -> Result<()> {
         self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
     }
@@ -652,7 +657,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
-        move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+        move |device: &Device, kernels: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
             let told = Rc::new(Told::new(recorder, device)?);
             match folder {

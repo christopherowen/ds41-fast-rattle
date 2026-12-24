@@ -114,7 +114,10 @@ $R rust.txt mover/target/release/traced
 python3 tests/trace/compare.py cpp.txt rust.txt         # --phase REGEX for some phases
 RANK=3 tests/trace/run.sh OUT OBJ rank3.ds41 cpp3.txt   # and so on for another rank, with a pack of its own
 python3 tests/trace/failures.py failures.txt $R OUT mover/target/release/traced
-python3 tests/trace/orders.py orders.txt rank0.ds41 $R /dev/null mover/target/release/mover
+tests/trace/engram/build.sh ORIG ROWS                   # with `libmemory.so`, and what makes tables of the Engram
+tests/trace/engram/tables.sh ROWS TABLES
+SET="LD_PRELOAD=ROWS/libmemory.so TRACE_MEMINFO=TABLES/meminfo" python3 tests/trace/orders.py orders.txt rank0.ds41 \
+    $R /dev/null mover/target/release/mover TABLES/engram_hash_meta_1214.bin TABLES
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
@@ -295,6 +298,8 @@ Rules for the engine that follow from this:
 token and the three before it, the nearest first, with 2 where there is none. The ranks have parts of the rows, so all
 of them make the same calls in the same order.
 
+- `keep(later)` comes once, when all else has its memory. The store may fill what is left with rows that it has read, but
+  for `later` MiB. The mover asks for as much as the slabs still lack, and for 4 GiB at most.
 - `ahead(fours)` says that rows are needed soon, in both layers. A decode pass calls it before layer 0, and so does the
   order `Ahead`. It returns at once.
 - `begin(fours, first, beside)` starts a prompt's pass, before its tokens are embedded. A long prompt runs in two
@@ -313,9 +318,16 @@ store say that it has no rows, and leaves the Engram out then. Here a rank witho
 
 `Disk` in `engram/disk.rs` is that store. The crate [mover-engram](../mover-engram) brings the rows, as bytes, into
 memory that the GPU can copy from. `Disk` has that memory, copies the rows to the GPU, and starts the kernel that makes
-numbers of them. It needs the ring's `Mesh`, since the ranks exchange rows over the same links. `main.rs` makes no `Disk`
-yet, since it has no ring either. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the network:
+numbers of them. The ring lends it the links between the hosts (`Links`), since the ranks exchange rows over the same
+ones. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the network:
 [mover-engram](../mover-engram/README.md#how-it-was-checked) says how, and it never ran on a GPU.
+
+The process gets the paths: `mover HASH FOLDER`. HASH is the file `engram_hash_meta_1214.bin`, and FOLDER has
+`engram_L1_rank{R}.bin` and `engram_L14_rank{R}.bin` of its rank. If they are missing or don't fit, the answer to `Load`
+is `Failed` and says why. The ranks compare their tables in the first fetch, as they aren't connected before.
+
+**The mover fills nearly all free memory with rows.** ds41-fast does so too: up to 24 GiB, as long as 9 GiB stay free. So
+a test on a computer that others use needs `tests/trace/memory.cpp`, which tells the mover of less free memory.
 
 In `bin/traced.rs` the ring's stand-in is the store too, with the lines of `hooks.hpp`.
 
