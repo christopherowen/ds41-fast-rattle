@@ -892,8 +892,10 @@ int main(int count, char **words) {
             Schedule again(at, requests, path, &breaker, others);
             again.play();
             const bool whole = again.hurt_whole();
-            if (whole) printf("nobody noticed the one in schedule %" PRIu64 "\n", at);
-            ++reasons[whole ? "nobody noticed" : "it was cancelled or had no numbers"];
+            if (whole && !breaker.draft) printf("nobody noticed the one in schedule %" PRIu64 "\n", at);
+            // A draft that was wrong before and still is changes nothing: a right one would leave another state.
+            ++reasons[!whole ? "it was cancelled or had no numbers" : breaker.draft ? "a draft that was wrong anyway"
+                : "nobody noticed"];
         } catch (const Failure &failure) {
             ++reasons[failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"

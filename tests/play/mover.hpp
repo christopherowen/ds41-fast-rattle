@@ -107,6 +107,7 @@ struct Breaker {
     bool done = false;
     u32 slot = kSlots, page = ~0u;  // where it went wrong, if that is one slot or page
     u32 who = 0;                    // the low half of the seed of the first sample that ran there from then on
+    bool draft = false;             // whether the changed word is a draft
     bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
         slot = where;
@@ -683,9 +684,11 @@ private:
         }
         List words = from.list();
         // A bit changes on the way from rank 0 to another one.
+        size_t changed = ~size_t{0};
         if (rank_ != 0 && breaker_ && breaker_->now("word", words.at(4) == 1 ? words.at(5 + 2 * words[3]) : kSlots)) {
             const u64 which = mix(breaker_->which, 8);
-            words[which % words.size()] ^= 1u << (which >> 32) % 32;
+            changed = which % words.size();
+            words[changed] ^= 1u << (which >> 32) % 32;
         }
         Words in(words);
         work.kind = in.one();
@@ -700,6 +703,7 @@ private:
             part.from = in.one();
             part.tokens = in.list();
             part.drafts = in.list();
+            if (changed < in.at && changed >= in.at - part.drafts.size()) breaker_->draft = true;
             const Slot &old = slot(part.slot);
             for (int source = 0; source < kSources; ++source) {
                 const u32 same = in.one();
