@@ -148,7 +148,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
             print(f'      {time.strftime("%T")} {NAMES[kind]}: answers after {took} s', flush=True)
         return last
     load = [message(LOAD, rank, most, 819456, 2048, 0, *text(f'{folder}/pack/rank{rank}.ds41')) for rank in range(4)]
-    loaded = all_do(load, 300)
+    loaded = all_do(load, max(300, 5 * PATIENCE))
     if any(answer is None or answer[0] != DONE for answer in loaded): outcome = 'load', None
     say = [rank.decides.open(**rails.get(rank.rank, {})) for rank in ranks]
     while outcome is None:
