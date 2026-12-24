@@ -45,7 +45,8 @@ ldconfig -p | grep -E 'libcuda.so.1|libibverbs.so.1'        # both
 ls /usr/local/cuda/lib64/libcublasLt.so.13                  # or in the folder of DS41_CUDA_LIB_DIR
 cat /proc/sys/kernel/io_uring_disabled                      # 0
 free -g; df -h .                                            # 100 GB of memory available for the third test
-ibv_devinfo -l                                              # rocep1s0f0 and roceP2p1s0f0
+ls /sys/class/infiniband                                    # rocep1s0f0 and roceP2p1s0f0 are among them
+ulimit -l                                                   # unlimited
 ```
 
 These only read, and take seconds.
@@ -174,6 +175,7 @@ through the CPU. All other steps should take less than a second or two. The test
 | :--- | :--- |
 | `load the weights` | The message names the file, the library or the memory that is missing. With `libcublasLt.so.13`: `LD_LIBRARY_PATH` doesn't have its folder. With `O_DIRECT` or `io_uring`: the tables are on a file system or a kernel that lacks it. With a number of CUDA: the lines before it say more |
 | `open the cards` | A card has another name (`--cards ONE,TWO`), or no address at this index (`--gid INDEX`, see `show_gids`) |
+| `open the cards`: `can't register ... bytes: Cannot allocate memory` | The session may not lock enough memory for the cards: `ulimit -l` has to say `unlimited`, also in the session of SSH that starts the test. Or, with kernel 7.0, `kho=off` is missing in `/proc/cmdline` |
 | `memory for two slabs`: `NO MEMORY` | Something else has the memory |
 | `read rows of the Engram`: `NOTHING CAME FROM THE DISK` | The tables don't have these rows, such as made-up ones for fewer than 256 tokens, or the disk can't be read |
 

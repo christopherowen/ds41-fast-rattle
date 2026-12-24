@@ -19,6 +19,7 @@ use mover_ring::slab::{Slab, is_up};
 use sockets::Addresses;
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::fmt::Display;
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::process::exit;
@@ -410,14 +411,19 @@ fn addresses(peers: &str) -> Option<[Ipv4Addr; 4]> {
     ranks.collect::<Option<Vec<_>>>()?.try_into().ok()
 }
 
+/// On a Spark a file that wasn't copied is a likely mistake, so it says which one.
+fn refuse(why: impl Display) -> ! {
+    eprintln!("ring_rank: {why}\nusage: ring_rank RANK PORT SEED SCRIPT");
+    exit(BAD_CALL)
+}
+
 fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [me, port, seed, script] = &arguments[..] else { exit(BAD_CALL) };
-    let (Ok(me), Ok(port), Ok(seed), Ok(script)) =
-        (me.parse::<u32>(), port.parse(), seed.parse(), std::fs::read_to_string(script))
-    else {
-        exit(BAD_CALL)
+    let [me, port, seed, script] = &arguments[..] else { refuse("it takes four arguments") };
+    let (Ok(me @ 0..4), Ok(port), Ok(seed)) = (me.parse::<u32>(), port.parse(), seed.parse()) else {
+        refuse("RANK is 0 to 3, and PORT and SEED are numbers")
     };
+    let script = std::fs::read_to_string(script).unwrap_or_else(|error| refuse(format_args!("{script}: {error}")));
     let known = Known { me: u64::from(me), seed };
     let ranks = std::env::var("DS41_PEERS").map_or(Some([Ipv4Addr::LOCALHOST; 4]), |peers| addresses(&peers));
     let Some(ranks) = ranks else { known.stop("DS41_PEERS has to be four addresses like 10.0.0.1:29610", BAD_CALL) };
