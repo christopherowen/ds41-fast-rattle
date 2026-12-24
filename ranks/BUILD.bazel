@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ranks",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//cards",
+        "//crew",
+        "//links",
+        "//orders",
+        "//pipes",
+        "//settings",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

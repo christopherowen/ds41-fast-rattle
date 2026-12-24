@@ -1,6 +1,6 @@
 -- What rank 0 and a worker do with messages and marks, and what is on the way between them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌
 from Rattle.wire.types use
     order-Event as Event, order-Line as Line, order-Mark as Mark, order-Packet as Packet, order-Plan as Plan,
     order-Receiver as Receiver, order-Ring as Ring, order-Sender as Sender
@@ -24,6 +24,12 @@ next_count count = (count + 1) % 4294967296
 abbrev pub most_bytes : Ring → ℕ
 most_bytes Ring.Own = 327664
 most_bytes Ring.Sparknet = 4080
+
+abbrev pub place_of : (count : ℕ) → ℕ
+place_of count = count % 64 * 327680
+
+abbrev pub are_apart : (size start other : ℕ) → Bool
+are_apart size start other = leb (start + size) other || leb (other + size) start
 
 abbrev pub is_short : Option Ring → (bytes : ℕ) → (needs_tcp : Bool) → Bool
 is_short none bytes needs_tcp = false

@@ -12,10 +12,14 @@
 
 pub mod agreement;
 pub mod command;
+pub mod defer;
 pub mod draft;
 pub mod forward;
 pub mod handshake;
+pub mod images;
+pub mod logits;
 pub mod order;
 pub mod parts;
 pub mod trailer;
+pub mod verify;
 pub mod words;

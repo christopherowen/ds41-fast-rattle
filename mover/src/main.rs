@@ -1,14 +1,17 @@
 //! The process between the engine and the libraries that it can't call. `README.md` says what goes through the pipes.
 
+use mover::cluster::Cluster;
 use mover::engram::store;
 use mover::error::Result;
-use mover::mover::Mover;
+use mover::mover::{Connect, Mover};
 use mover::pipe;
-use mover::ring;
 use std::rc::Rc;
 
 fn serve() -> Result<()> {
-    let mut mover = Mover::new(None, Box::new(|_| Ok((Rc::new(ring::Missing), Rc::new(store::Missing)))));
+    let connect: Connect = Box::new(|device, kernels, rank| {
+        Ok((Rc::new(Cluster::new(device, kernels, rank)?), Rc::new(store::Missing)))
+    });
+    let mut mover = Mover::new(None, connect);
     pipe::serve(&mut std::io::stdin().lock(), &mut pipe::answers()?, &mut mover)
 }
 

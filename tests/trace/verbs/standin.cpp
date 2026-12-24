@@ -518,7 +518,7 @@ int post_send(ibv_qp* pub, ibv_send_wr* first, ibv_send_wr** bad) {
         }
         uint64_t word = 0;
         if (next.is_inline && next.bytes == 8) memcpy(&word, next.copy.data(), 8);
-        trace("post pair=%u op=%d bytes=%u from=%s signaled=%d name=%lx imm=%x word=%lx to=%lx", qp->index,
+        trace("post pair=%u op=%d bytes=%u from=%s signaled=%d name=%lx imm=%x word=%lx to=%llx", qp->index,
             int(next.op), next.bytes, from.c_str(),
               int(next.signaled), next.name, next.op == IBV_WR_RDMA_WRITE_WITH_IMM ? ntohl(next.imm) : 0u, word,
                   next.to & 0xFFFFFFFFFFFFull);

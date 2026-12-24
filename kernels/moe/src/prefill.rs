@@ -26,14 +26,14 @@ const ONES: u32 = 0x7F7F_7F7F;
 /// 128 of the inner elements. The kernel multiplies one step while the next one arrives. A warp has 32 of the outputs,
 /// so that it finds their scale by itself. The caller gives 40960 bytes of shared memory for 64 rows, or 57344 for 128.
 macro_rules! up_wide {
-    ($name:ident, $rows:literal rows $subs:tt) => {
+    ($name:ident, $rows:literal rows $subs:tt, $bytes:literal bytes) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(384, 1)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (384, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (384, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 8 * x_scale.len(), rows.len() == shares.len(), 2 * codes.len() == scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(), tile_experts.len() == tile_rows.len(),
             ))]
@@ -235,8 +235,8 @@ macro_rules! up_wide {
         }
     };
 }
-up_wide!(up_wide_64, 64 rows [0]);
-up_wide!(up_wide_128, 128 rows [0 1]);
+up_wide!(up_wide_64, 64 rows [0], 40960 bytes);
+up_wide!(up_wide_128, 128 rows [0 1], 57344 bytes);
 
 /// Two times four sums.
 #[inline(always)]
@@ -254,14 +254,14 @@ fn added(a: [u32; 4], b: u128) -> u128 {
 /// and begin at output `base`. The shared expert's results come first: from `shared`, or they are in `band` already.
 /// The caller gives 49152 bytes of shared memory for 64 rows, or 65536 for 128.
 macro_rules! down_wide {
-    ($name:ident, $rows:literal rows $subs:tt, $turns:tt) => {
+    ($name:ident, $rows:literal rows $subs:tt, $turns:tt, $bytes:literal bytes) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
+            #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
                 tile_experts.len() == tile_rows.len(),
             ))]
@@ -514,5 +514,5 @@ macro_rules! down_wide {
         }
     };
 }
-down_wide!(down_wide_64, 64 rows [0], [0 1]);
-down_wide!(down_wide_128, 128 rows [0 1], [0 1 2 3]);
+down_wide!(down_wide_64, 64 rows [0], [0 1], 49152 bytes);
+down_wide!(down_wide_128, 128 rows [0 1], [0 1 2 3], 65536 bytes);

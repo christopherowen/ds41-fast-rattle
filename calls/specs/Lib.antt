@@ -1,5 +1,8 @@
 -- What the model's text means. Start at `read`.
 
+pub mod Meaning
+pub mod Order
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
 from Rattle.calls.types use Answer, Call, Event, Letter, Open, Param, Place, Reader, Segment, Sign, State
 from Rattle.core.specs.Text.Char use is_whitespace
@@ -244,6 +247,13 @@ step_for state held letter None =
 
 abbrev pub step : State → (held : List Letter) → Letter → List Event × State × List Letter
 step state held letter = step_for state held letter (find (signs state.tools state.place) (held ++ [ letter ]))
+
+abbrev pub steps : State → (held : List Letter) → List Letter → List Event × State × List Letter
+steps state held [] = ([], state, held)
+steps state held (letter ∷ rest) =
+    let (found, next, kept) = step state held letter in
+    let (more, last, left) = steps next kept rest in
+    (found ++ more, last, left)
 
 abbrev pub Waits : State → (held : List Letter) → Type 0
 Waits state held = (held ≡ [])

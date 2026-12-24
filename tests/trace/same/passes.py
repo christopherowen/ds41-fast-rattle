@@ -19,17 +19,12 @@ same.covers('(decode|verify)_.*|fork.*', '^copy-async d2h h_tetris_eids ')
 same.covers('prefill_.*|resume|image', BOTH)
 DECODES = '(decode|verify)_.*|fork.*'
 same.covers(DECODES, BOTH + r'|^(record|finish) ev_fwd_out')
-# After that event comes the graph that makes drafts ready for the drafter, which isn't here yet.
-same.covers(DECODES, '^(capture|captured|ready|run) graph', until='^record ev_fwd_out')
+same.covers(DECODES, '^(capture|captured|ready|run) graph')
 same.covers(DECODES, r'^([|>] )?ring (\w+_mix|(placed|two_waves|wave)_sum|prefetch_after_join) ')
 same.covers(DECODES, r'^([|>] )?launch rt_(embed_mhc_init|mhc_pre_mix_rmsnorm|mhc_post_update)_kernel')
 for side in 'cpp', 'rust':
-    same.only(side, r'^captured graph', "the graphs don't have all launches yet, so their lengths differ")
+    same.only(side, r'^captured graph', "where ds41-fast has a launch that signals an event, there are two steps here")
 
-# Package 2 takes this out.
-same.only('rust', r'^launch (project_16_in_40|balance_mixes|update_wide_and_norm_exact|update_streams) ',
-          "nothing turns the streams in the layers before the last one yet",
-          '.*_(600|[1-9]\\d{3,}|sliced)|resume|image')
 for side in 'cpp', 'rust':
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')
 same.only('cpp', '^finish stream', "nothing has gone to these buffers that would still be on its way",

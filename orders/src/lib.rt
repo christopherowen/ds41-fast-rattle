@@ -14,10 +14,11 @@ ghost {
     from Rattle.orders.specs use
         Sized, above, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
-        drafting_words, each_fits, each_of, each_rest, each_words, in_vocabulary, kind, list_rest, list_words,
-        lists_short, member, message_fits, message_words, once, order_fits, path_fits, read_answer, read_asked,
-        read_branch, read_cut, read_drafting, read_each, read_list, read_order, read_sample, read_sampling, read_text,
-        sample_fits, sample_words, sampling_fits, sampling_slot, sampling_words, short, slot_fits, suits, text_words,
+        drafting_words, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, in_vocabulary,
+        kind, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
+        order_fits, paired, path_fits, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
+        read_each, read_likely, read_list, read_order, read_pairs, read_sample, read_sampling, read_text, sample_fits,
+        sample_words, sampling_fits, sampling_slot, sampling_words, short, short_twice, slot_fits, suits, text_words,
         token_fits, tokens_fit
 };
 
@@ -31,6 +32,15 @@ pub const LONGEST: u32 = 1_048_576;
 pub const VOCABULARY: u32 = 129_280;
 /// No message has more words.
 pub const MOST_WORDS: u32 = 16_777_216;
+/// The experts of a layer.
+pub const EXPERTS: u32 = 384;
+/// `Experts` is about up to so many rows, and has so many numbers for each: six for each of four layers.
+pub const ROUTES: u32 = 64;
+pub const ROUTED: u32 = 24;
+/// The most drafts of a slot in one pass.
+pub const DEEPEST: u32 = 8;
+/// What stands for none.
+const NO_EXPERT: u32 = 65_535;
 
 /// How to choose a token from the logits. The temperature and `top_p` are the bits of floats.
 #[derive(Clone, Copy, Drop)]
@@ -86,6 +96,14 @@ pub struct Sampling {
     pub sample: Sample,
 }
 
+/// A token that the drafter found likely, or none if a row had numbers that aren't any. `chance` has the bits of the
+/// float that says how likely it is.
+#[derive(Clone, Copy, Drop)]
+pub struct Likely {
+    pub token: Option<u32>,
+    pub chance: u32,
+}
+
 #[derive(Drop)]
 pub enum Order {
     /// The first order: opens the GPU, loads the weights from the file `pack`, and makes all buffers.
@@ -117,6 +135,11 @@ pub enum Order {
     Ahead { slot: u32, from: u32, tokens: Vec<u32> },
     /// The last order.
     Stop,
+    /// Which experts the rows of the last pass got. Only rank 0's mover gets this, and `stage` says when.
+    Experts,
+    /// How the slot of the last `Draft` could go on if this token came after `before` of its drafts: `wanted` more
+    /// after that one. `stage` says when.
+    Follow { before: u32, token: u32, wanted: u32 },
 }
 
 #[derive(Drop)]
@@ -126,10 +149,26 @@ pub enum Answer {
     Full,
     /// Nothing for a row that had numbers that aren't any.
     Tokens { tokens: Vec<Option<u32>> },
-    /// Tokens for each slot, and for each the bits of the float that says how sure the drafter is.
-    Drafts { tokens: Vec<u32>, sure: Vec<u32> },
+    /// What the drafter says. The drafts come slot by slot, for each as many as the `count` of `Draft`. Those of a slot
+    /// after a missing one mean nothing.
+    Drafts {
+        /// The drafts. Of `Follow` too.
+        tokens: Vec<Option<u32>>,
+        /// For each one the bits of the float that says how sure the drafter is of it.
+        sure: Vec<u32>,
+        /// How likely each one is, as bits too. Of `Follow` too.
+        seen: Vec<u32>,
+        /// If only one slot drafts, the second and the third choice at each place.
+        others: Vec<Likely>,
+        /// If only one slot drafts, and its first draft has a second choice: up to two tokens that could come after
+        /// that.
+        after: Vec<Likely>,
+    },
     /// The last answer, and why.
     Failed { why: Vec<u8> },
+    /// Six experts of layer 8 for the first row of the last pass, then as many of layers 16, 24 and 36, and then the
+    /// same for each other row, in the order of the pass. Nothing if a row had numbers that aren't any.
+    Experts { experts: Vec<Option<u32>> },
 }
 
 /// What the bytes from the mover begin with.
@@ -235,6 +274,14 @@ fn short(count: usize) -> bool
     ensures { result ≡ short count }
 {
     count < 4_294_967_296
+}
+
+/// Whether so many things of two words are short.
+#[total]
+fn short_twice(count: usize) -> bool
+    ensures { result ≡ short_twice count }
+{
+    count < 2_147_483_648
 }
 
 #[total]
@@ -351,7 +398,8 @@ fn all_asked_fit(all: &[Asked]) -> bool
 fn drafting_fits(count: u32, one: &Drafting) -> bool
     ensures { result ≡ drafting_fits count one.now }
 {
-    one.token < VOCABULARY && one.position < LONGEST && one.depth <= count && sample_fits(&one.sample)
+    one.token < VOCABULARY && 0 < one.position && one.position < LONGEST && 0 < one.depth && one.depth <= count
+        && sample_fits(&one.sample)
 }
 
 #[total]
@@ -510,6 +558,11 @@ fn order_fits(order: &Order) -> bool
                 && tokens_fit(tokens.as_slice())
         }
         Order::Stop => true,
+        Order::Experts => true,
+        Order::Follow { before, token, wanted } => {
+            1 <= *wanted && *wanted <= 2 && *before < DEEPEST && *before + 1 + *wanted <= DEEPEST
+                && *token < VOCABULARY
+        }
     }
 }
 
@@ -537,6 +590,8 @@ fn kind(order: &Order) -> u32
         Order::Choose { .. } => 15,
         Order::Ahead { .. } => 16,
         Order::Stop => 17,
+        Order::Experts => 32,
+        Order::Follow { .. } => 56,
     }
 }
 
@@ -565,7 +620,7 @@ fn bytes_after(bytes: &[u8], count: usize) -> &[u8]
 
 /// Text as a count of bytes, and then its bytes, four in a word. The last word is filled up with zeros.
 #[total]
-fn push_text(words: &mut Vec<u32>, text: &[u8])
+pub fn push_text(words: &mut Vec<u32>, text: &[u8])
     requires { short (length text.now) ≡ true }
     ensures { words.new ≡ words.old ++ text_words text.now }
 {
@@ -680,6 +735,12 @@ fn body(order: &Order) -> Vec<u32>
             push_list(&mut words, tokens.as_slice());
         }
         Order::Stop => {}
+        Order::Experts => {}
+        Order::Follow { before, token, wanted } => {
+            words.push(*before);
+            words.push(*token);
+            words.push(*wanted);
+        }
     }
     words
 }
@@ -835,6 +896,8 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         14 => Order::Replay { slot: one, from: two, kept: three },
         15 => Order::Choose { slots: read_all_sampling(after(words, 1), one) },
         16 => Order::Ahead { slot: one, from: two, tokens: read_list(after(words, 2)) },
+        32 => Order::Experts,
+        56 => Order::Follow { before: one, token: two, wanted: three },
         _ => Order::Stop,
     }
 }
@@ -857,8 +920,13 @@ fn lists_short(answer: &Answer) -> bool
         Answer::Done => true,
         Answer::Full => true,
         Answer::Tokens { tokens } => short(tokens.len()),
-        Answer::Drafts { tokens, sure } => short(tokens.len()) && short(sure.len()),
+        Answer::Drafts { tokens, sure, seen, others, after: next } => {
+            short(tokens.len()) && short(sure.len()) && short(seen.len()) && short_twice(others.len())
+                && short_twice(next.len())
+        }
         Answer::Failed { why } => short(why.len()),
+        Answer::Experts { experts } => 0 < experts.len() && experts.len() <= (ROUTES * ROUTED) as usize
+            && experts.len() % ROUTED as usize == 0,
     }
 }
 
@@ -868,7 +936,10 @@ fn in_vocabulary(answer: &Answer) -> bool
 {
     match answer {
         Answer::Tokens { tokens } => are_tokens(tokens.as_slice()),
-        Answer::Drafts { tokens, sure: _ } => tokens_fit(tokens.as_slice()),
+        Answer::Drafts { tokens, sure: _, seen: _, others, after: next } => {
+            are_tokens(tokens.as_slice()) && all_likely_fit(others.as_slice()) && all_likely_fit(next.as_slice())
+        }
+        Answer::Experts { experts } => are_experts(experts.as_slice()),
         _ => true,
     }
 }
@@ -890,10 +961,111 @@ fn are_tokens(tokens: &[Option<u32>]) -> bool
     true
 }
 
+#[total]
+fn all_likely_fit(all: &[Likely]) -> bool
+    ensures { result ≡ each_fits likely_fits all.now }
+{
+    for one in all {
+        let fits = match one.token {
+            Some(token) => token < VOCABULARY,
+            None => true,
+        };
+        if !fits {
+            return false;
+        }
+    }
+    true
+}
+
+/// Two words for each.
+#[total]
+fn push_likely(words: &mut Vec<u32>, all: &[Likely])
+    requires { short_twice (length all.now) ≡ true }
+    ensures { words.new ≡ words.old ++ list_words (each_words likely_words all.now) }
+{
+    words.push(2 * all.len() as u32);
+    for one in all {
+        words.push(word(one.token));
+        words.push(one.chance);
+    }
+}
+
+#[total]
+fn read_likely(words: &[u32]) -> Vec<Likely>
+    ensures { result ≡ read_likely words.now }
+{
+    let (mut all, mut rest) = (Vec::new(), words);
+    while let [token, chance, later @ ..] = rest {
+        all.push(Likely { token: number(*token), chance: *chance });
+        rest = later;
+    }
+    all
+}
+
+/// Whether each number is an expert, or there is none.
+#[total]
+fn are_experts(experts: &[Option<u32>]) -> bool
+    ensures { result ≡ each_fits expert_fits experts.now }
+{
+    for &expert in experts {
+        let fits = match expert {
+            Some(expert) => expert < EXPERTS,
+            None => true,
+        };
+        if !fits {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn half(expert: Option<u32>) -> u32
+    requires { expert_fits expert ≡ true }
+    ensures { result ≡ half expert }
+{
+    match expert {
+        Some(expert) => expert,
+        None => NO_EXPERT,
+    }
+}
+
+/// Two of them in a word, the first one in the low half.
+#[total]
+fn push_pairs(words: &mut Vec<u32>, experts: &[Option<u32>])
+    requires { each_fits expert_fits experts.now ≡ true }
+    ensures { words.new ≡ words.old ++ paired experts.now }
+{
+    let mut rest = experts;
+    while let [first, second, later @ ..] = rest {
+        words.push(half(*first) + 65_536 * half(*second));
+        rest = later;
+    }
+}
+
+#[total]
+fn expert_of(half: u32) -> Option<u32>
+    ensures { result ≡ expert_of half }
+{
+    if half == NO_EXPERT { None } else { Some(half) }
+}
+
+#[total]
+fn read_pairs(words: &[u32]) -> Vec<Option<u32>>
+    ensures { result ≡ read_pairs words.now }
+{
+    let mut experts = Vec::new();
+    for &word in words {
+        experts.push(expert_of(word % 65_536));
+        experts.push(expert_of(word / 65_536));
+    }
+    experts
+}
+
 /// The words after the first two.
 #[total]
 fn answer_words(answer: &Answer) -> Vec<u32>
-    requires { lists_short answer.now ≡ true }
+    requires { lists_short answer.now && in_vocabulary answer.now ≡ true }
     ensures { result ≡ answer_words answer.now }
 {
     let mut words = Vec::new();
@@ -904,11 +1076,19 @@ fn answer_words(answer: &Answer) -> Vec<u32>
             words.push(tokens.len() as u32);
             push_options(&mut words, tokens.as_slice());
         }
-        Answer::Drafts { tokens, sure } => {
-            push_list(&mut words, tokens.as_slice());
+        Answer::Drafts { tokens, sure, seen, others, after: next } => {
+            words.push(tokens.len() as u32);
+            push_options(&mut words, tokens.as_slice());
             push_list(&mut words, sure.as_slice());
+            push_list(&mut words, seen.as_slice());
+            push_likely(&mut words, others.as_slice());
+            push_likely(&mut words, next.as_slice());
         }
         Answer::Failed { why } => push_text(&mut words, why.as_slice()),
+        Answer::Experts { experts } => {
+            words.push(experts.len() as u32 / 2);
+            push_pairs(&mut words, experts.as_slice());
+        }
     }
     words
 }
@@ -924,6 +1104,7 @@ fn answer_message(answer: &Answer) -> Vec<u32>
         Answer::Tokens { .. } => 3,
         Answer::Drafts { .. } => 4,
         Answer::Failed { .. } => 5,
+        Answer::Experts { .. } => 32,
     };
     let words = answer_words(answer);
     let mut message = Vec::new();
@@ -941,14 +1122,31 @@ fn read_answer(kind: u32, words: &[u32]) -> Answer
     match kind {
         2 => Answer::Full,
         3 => Answer::Tokens { tokens: read_options(after(words, 1), at(words, 0) as usize) },
-        4 => Answer::Drafts { tokens: read_list(words), sure: read_list(list_rest(words)) },
+        4 => read_drafts(words),
         5 => Answer::Failed { why: read_text(words) },
+        32 => Answer::Experts { experts: read_pairs(read_list(words).as_slice()) },
         _ => Answer::Done,
     }
 }
 
-/// Whether an answer can be one to this order. How many tokens a pass gives depends on its work, so for `Run` the caller
-/// has to look at that.
+#[total]
+fn read_drafts(words: &[u32]) -> Answer
+    ensures { result ≡ read_drafts words.now }
+{
+    let second = list_rest(words);
+    let third = list_rest(second);
+    let fourth = list_rest(third);
+    Answer::Drafts {
+        tokens: read_options(after(words, 1), at(words, 0) as usize),
+        sure: read_list(second),
+        seen: read_list(third),
+        others: read_likely(read_list(fourth).as_slice()),
+        after: read_likely(read_list(list_rest(fourth)).as_slice()),
+    }
+}
+
+/// Whether an answer can be one to this order. How many tokens a pass gives depends on its work, so for `Run` the
+/// caller has to look at that. The same holds for `Experts`, which is about the rows of the last pass.
 #[total]
 pub fn suits(order: &Order, answer: &Answer) -> bool
     ensures { result ≡ suits order.now answer.now }
@@ -958,6 +1156,8 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
             Order::Run { .. } => false,
             Order::Draft { .. } => false,
             Order::Choose { .. } => false,
+            Order::Experts => false,
+            Order::Follow { .. } => false,
             _ => true,
         },
         Answer::Full => match order {
@@ -969,13 +1169,49 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
             Order::Choose { slots } => tokens.len() == slots.len(),
             _ => false,
         },
-        Answer::Drafts { tokens, sure } => match order {
+        Answer::Drafts { tokens, sure, seen, others, after: next } => match order {
             Order::Draft { count, slots } => {
-                sure.len() == tokens.len() && 64 >= slots.len() && 8 >= *count
-                    && tokens.len() == *count as usize * slots.len()
+                let is_small = slots.len() <= SLOTS as usize && *count <= DEEPEST;
+                if !is_small {
+                    return false;
+                }
+                let all = *count as usize * slots.len();
+                let is_one = slots.len() == 1;
+                let (some, more) = if is_one { (2 * all, goes_on(*count, others.as_slice())) } else { (0, 0) };
+                tokens.len() == all && sure.len() == all && seen.len() == all && others.len() == some
+                    && next.len() == more
+            }
+            Order::Follow { before: _, token: _, wanted } => {
+                let all = *wanted as usize;
+                tokens.len() == all && sure.len() == 0 && seen.len() == all && others.len() == 0 && next.len() == 0
             }
             _ => false,
         },
+        Answer::Experts { .. } => match order {
+            Order::Experts => true,
+            _ => false,
+        },
         Answer::Failed { .. } => true,
+    }
+}
+
+/// How many tokens come after the second choice for the first draft, if there is one.
+#[total]
+fn goes_on(count: u32, others: &[Likely]) -> usize
+    ensures { result ≡ goes_on count others.now }
+{
+    let has_second = match others {
+        [first, ..] => match first.token {
+            Some(_) => true,
+            None => false,
+        },
+        _ => false,
+    };
+    if !has_second || count == 0 {
+        0
+    } else if count > 2 {
+        2
+    } else {
+        count as usize - 1
     }
 }

@@ -24,11 +24,14 @@ pub struct Batch {
     pub last_tokens: [i32; DRAFTS],
     pub temperatures: [f32; DRAFTS],
     pub most_likely: [f32; DRAFTS],
+    /// Zero, as the gaps would be between fields that don't fill their places.
+    pub gap: u32,
     pub seeds: [u64; DRAFTS],
     pub steps: [u64; DRAFTS],
     pub commit_rows: [i32; COMMITS],
     pub commit_slots: [i32; COMMITS],
     pub commit_positions: [i32; COMMITS],
+    pub rest: [u32; 14],
 }
 
 const _: () = {

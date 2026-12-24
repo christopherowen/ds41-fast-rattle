@@ -4,6 +4,7 @@ rattle_library(
     name = "answers",
     deps = [
         "//calls",
+        "//json",
         "//stops",
         "@rattle//library/std",
     ],

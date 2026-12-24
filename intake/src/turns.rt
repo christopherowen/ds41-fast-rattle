@@ -1,0 +1,107 @@
+//! The messages of a request in the form that `chat` writes.
+
+ghost { from Rattle.ask.types use Block-list-back as Block_list_back };
+ghost { from Rattle.intake.specs use block_of, message_of, messages_of, pieces_in };
+
+use ask::{Block as Asked, Call as AskedCall, Message as AskedMessage};
+use chat::message::{Block, Call, Message, Param, Piece, Role, Task};
+use std::vec::Vec;
+
+#[total]
+fn words(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(text);
+    out
+}
+
+/// Adds what a tool has answered. An answer in the answer stands between `Open` and `Close`.
+#[total]
+fn push_pieces(out: &mut Vec<Piece>, blocks: &[Asked])
+    ensures { out.new ≡ out.old ++ pieces_in (Block_list_back blocks.now) }
+{
+    for block in blocks {
+        match block {
+            Asked::Text(text) => out.push(Piece::Text(words(text))),
+            Asked::Image(at) => out.push(Piece::Image(*at)),
+            Asked::Unsupported(name) => out.push(Piece::Other(words(name))),
+            Asked::Tools(_, _) => out.push(Piece::Misplaced),
+            Asked::Format(_) => out.push(Piece::Misplaced),
+            Asked::Results(_, inner) => {
+                out.push(Piece::Open);
+                push_pieces(out, inner);
+                out.push(Piece::Close);
+            }
+        }
+    }
+}
+
+#[total]
+fn block_of(block: Asked) -> Block
+    ensures { result ≡ block_of block }
+{
+    match block {
+        Asked::Text(text) => Block::Text(text),
+        Asked::Tools(schemas, instruction) => Block::Tools { schemas, instruction },
+        Asked::Format(text) => Block::Format(text),
+        Asked::Image(at) => Block::Image(at),
+        Asked::Unsupported(name) => Block::Other(name),
+        Asked::Results(id, inner) => {
+            let mut pieces = Vec::new();
+            push_pieces(&mut pieces, &inner);
+            Block::Answer { id, pieces }
+        }
+    }
+}
+
+#[total]
+fn call_of(call: AskedCall) -> Call
+    ensures { result ≡ specs.call_of call }
+{
+    let mut params = Vec::new();
+    for param in call.params {
+        params.push(Param { name: param.name, is_text: param.is_string, value: param.value });
+    }
+    Call { name: call.name, params }
+}
+
+#[total]
+fn message_of(message: AskedMessage) -> Message
+    ensures { result ≡ message_of message }
+{
+    let mut blocks = Vec::new();
+    for block in message.blocks {
+        blocks.push(block_of(block));
+    }
+    let mut calls = Vec::new();
+    for call in message.calls {
+        calls.push(call_of(call));
+    }
+    Message {
+        role: Role::read(&message.role),
+        blocks,
+        reasoning: message.reasoning.unwrap_or(Vec::new()),
+        calls,
+        ids: message.call_ids,
+        answers: message.call_id,
+        has_tools: message.has_tools,
+        task: match &message.task {
+            Some(name) => Some(Task::read(name)),
+            None => None,
+        },
+        goes_on: message.is_open,
+    }
+}
+
+/// The same messages, with the same pictures in the same places.
+#[total]
+pub fn messages_of(messages: Vec<AskedMessage>) -> Vec<Message>
+    ensures { result ≡ messages_of messages }
+{
+    let mut out = Vec::new();
+    for message in messages {
+        out.push(message_of(message));
+    }
+    out
+}

@@ -1,0 +1,298 @@
+-- The goals of slabs that get memory, and lose it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Counts use in_uses
+from Rattle.pool.crate.proofs.Four use kept-empty, length-zeros
+from Rattle.pool.crate.proofs.FourSlots {𝓁} use all-empty
+from Rattle.pool.crate.proofs.Moves {𝓁} use read
+from Rattle.pool.crate.proofs.Split use
+    away-few, free-has, length-parts, less-accounts, less-apart, less-size, more-accounts, more-apart, more-size, none-there,
+    one-more-away, used-has
+from Rattle.pool.specs use Accounts, Apart, UsedSlab, all_away, empties, in_slab, other_slabs, slab_of, uses
+from Rattle.pool.specs.Slots use Kept
+from native.List use get_or, get_or-eq_default, length, length-append, set
+from native.Nat use div-eq_of_lt-le, div-mul-le_self, lt-div-mul-add
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Apart
+
+mod _ (size slab page : ℕ) {rest later : List ℕ} (starts : rest ≡ page ∷ later) where
+  is-in : page / size ≡ slab → (in_slab size slab rest ≡ page ∷ in_slab size slab later) × (other_slabs size slab rest ≡ other_slabs size slab later)
+  is-in is = rw starts (grind only is, grind only is)
+
+  isnt-in : page / size ≢ slab → (in_slab size slab rest ≡ in_slab size slab later) × (other_slabs size slab rest ≡ page ∷ other_slabs size slab later)
+  isnt-in differs = rw starts (grind only differs, grind only differs)
+
+-- One more is taken from what is left.
+one-taken : {page : ℕ} {done done' left left' all : List ℕ} → done' ≡ done ++ [ page ] → left ≡ page ∷ left'
+    → done ++ left ≡ all → done' ++ left' ≡ all
+one-taken {page} {done} {left' = left'} grown first so_far =
+    ap (◌++ left') grown ∙ append_assoc done [ page ] left' ∙ ap (done ++◌) (sym first) ∙ so_far
+
+none-taken : {done done' left left' all : List ℕ} → done' ≡ done → left ≡ left' → done ++ left ≡ all → done' ++ left' ≡ all
+none-taken {done} {left' = left'} same first so_far = ap (◌++ left') same ∙ ap (done ++◌) (sym first) ∙ so_far
+
+pub slabs-split-loop-rest-preserved : goal.slabs-split-loop-rest-preserved-goal
+slabs-split-loop-rest-preserved it =
+    let (inside, outside) = it.loop-rest.invariant in
+    let starts : it.loop-rest.rest.now ≡ it.element-rest.value ∷ it.middle-later.result.now =
+      it.element-rest.starts ∙ ap (it.element-rest.value ∷◌) it.middle-later.ensures.rest in
+    elim it.if-page-slab.branch [
+      | inl way ↦
+          let (first, others) = is-in it.args.size it.args.slab it.element-rest.value starts way.if-page-slab.is in
+          (one-taken (way.inside-is ∙ way.push.ensures.value) first inside, none-taken way.outside-is others outside)
+      | inr way ↦
+          let (first, others) = isnt-in it.args.size it.args.slab it.element-rest.value starts way.if-page-slab.is in
+          (none-taken way.inside-is first inside, one-taken (way.outside-is ∙ way.push-else-page-slab.ensures.value) others outside)
+    ]
+
+no-more : (size slab : ℕ) (rest : List ℕ) → length rest < 1 → (in_slab size slab rest ≡ []) × (other_slabs size slab rest ≡ [])
+no-more _ _ [] _ = (refl, refl)
+no-more _ _ (_ ∷ _) some = absurd (omega only some)
+
+pub slabs-split-returns : goal.slabs-split-returns-goal
+slabs-split-returns it =
+    let (inside, outside) = it.loop-rest.invariant in
+    let (none, no_others) = no-more it.args.size it.args.slab it.loop-rest.rest.now it.if-len-ge1.is in
+    (sym (append-nil it.loop-rest.inside) ∙ ap (it.loop-rest.inside ++◌) (sym none) ∙ inside,
+      sym (append-nil it.loop-rest.outside) ∙ ap (it.loop-rest.outside ++◌) (sym no_others) ∙ outside)
+
+-- ## A pool without memory
+
+pub slabs-impl-Pool-bare-loop-left-preserved : goal.slabs-impl-Pool-bare-loop-left-preserved-goal
+slabs-impl-Pool-bare-loop-left-preserved it =
+    let (are, all) = it.loop-left.invariant in
+    let old = it.loop-left.mapped in
+    let size : length it.borrow-push.new ≡ length old + 1 = ap length it.push.ensures.value ∙ length-append old [ false ] in
+    (it.push.ensures.value ∙ ap (λ those. those ++ [ false ]) are ∙ one-more-away (length old)
+        ∙ ap all_away {x = suc (length old)} (omega only size),
+      omega only (size, all, it.left.is, it.loop-left-test.is))
+
+pub slabs-impl-Pool-bare-invariant_of-pool : goal.slabs-impl-Pool-bare-invariant_of-pool-goal
+slabs-impl-Pool-bare-invariant_of-pool it =
+    let pool = it.new-pool.result in
+    let away = it.replace-away.result in
+    let all : pool.backing.away ++ pool.free ≡ away =
+      ap (◌++ pool.free) it.new-pool.ensures.all_there.0 ∙ sym it.replace-away.ensures.value in
+    let accounts : Accounts away pool.holders pool.tables =
+      subst (λ those. Accounts those pool.holders pool.tables) all it.new-pool.range-invariant.accounts in
+    let none : it.borrow-replace.new ≡ [] = grind only (it.replace-away.ensures, it.new.ensures.value) in
+    let mapped = it.loop-left.invariant.0 in
+    record {
+      accounts = subst (λ those. Accounts those pool.holders pool.tables) (sym (ap (away ++◌) none ∙ append-nil away)) accounts;
+      apart =
+          subst (λ mapped. Apart (record { slab = it.args.slab; mapped = mapped; away = away }) (length pool.holders)) (sym mapped)
+            (none-there {free = away} {holders = pool.holders} {tables = it.args.tables} {size = it.args.slab} {slabs = length it.loop-left.mapped}
+              (subst (Accounts away pool.holders) it.new-pool.ensures.empty accounts));
+    }
+
+pub slots-slabs-impl-Slots-bare-invariant_of-result : goal.slots-slabs-impl-Slots-bare-invariant_of-result-goal
+slots-slabs-impl-Slots-bare-invariant_of-result it =
+    record { kept = rw (it.bare.ensures.empty, it.no_entries.ensures.value) (kept-empty (4 * it.args.slots)) }
+
+pub slots-slabs-impl-Slots-bare-returns-clause-empty : goal.slots-slabs-impl-Slots-bare-returns-clause-empty-goal
+slots-slabs-impl-Slots-bare-returns-clause-empty it slot =
+    all-empty (4 * it.args.slots) slot it.bare.ensures.empty it.no_entries.ensures.value
+
+pub slots-slabs-impl-Slots-bare-returns-clause-size : goal.slots-slabs-impl-Slots-bare-returns-clause-size-goal
+slots-slabs-impl-Slots-bare-returns-clause-size it =
+    ap length it.no_entries.ensures.value ∙ length-zeros (4 * it.args.slots)
+
+pub slots-impl-Slots-new-returns-clause-size : goal.slots-impl-Slots-new-returns-clause-size-goal
+slots-impl-Slots-new-returns-clause-size it = ap length it.no_entries.ensures.value ∙ length-zeros (4 * it.args.slots)
+
+-- ## What has memory
+
+pub slabs-impl-Pool-backing-returns-clause-have_memory : goal.slabs-impl-Pool-backing-returns-clause-have_memory-goal
+slabs-impl-Pool-backing-returns-clause-have_memory it page table there =
+    let pool = it.args.self.now in
+    used-has {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
+      it.ranges.self-invariant.accounts it.ranges.self-invariant.apart page (omega only (there, in_uses page pool.tables table))
+
+pub slabs-impl-Pool-backing-returns-clause-free_have_memory : goal.slabs-impl-Pool-backing-returns-clause-free_have_memory-goal
+slabs-impl-Pool-backing-returns-clause-free_have_memory it page there =
+    let pool = it.args.self.now in
+    free-has {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
+      it.ranges.self-invariant.accounts it.ranges.self-invariant.apart page there
+
+pub slabs-impl-Pool-pages-overflow_sub-result : goal.slabs-impl-Pool-pages-overflow_sub-result-goal
+slabs-impl-Pool-pages-overflow_sub-result it =
+    let pool = it.args.self.now in
+    let few = away-few {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
+      it.ranges.self-invariant.accounts it.ranges.self-invariant.apart in
+    omega only (few, it.len.ensures.value, it.len-2.ensures.value)
+
+pub slabs-impl-Pool-pages-returns : goal.slabs-impl-Pool-pages-returns-goal
+slabs-impl-Pool-pages-returns it =
+    let pool = it.args.self.now in
+    let few = away-few {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
+      it.ranges.self-invariant.accounts it.ranges.self-invariant.apart in
+    omega only (few, it.len.ensures.value, it.len-2.ensures.value)
+
+-- ## Whether a slab is in use
+
+below-or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below-or _ zero = inr omega
+below-or zero (suc _) = inl omega
+below-or (suc a) (suc b) = elim (below-or a b) [ inl less ↦ inl (omega only less) | inr more ↦ inr (omega only more) ]
+
+pub slabs-impl-Pool-in_use-loop-page-preserved : goal.slabs-impl-Pool-in_use-loop-page-preserved-goal
+slabs-impl-Pool-in_use-loop-page-preserved it =
+    let (from, to, none) = it.loop-page.invariant in
+    let holders = it.args.self.now.holders in
+    let here : get_or holders it.loop-page.page 0 ≡ 0 =
+      omega only (read 0 (omega only (it.if-page-len.is, it.len.ensures.value)) it.deref.ensures.value it.element-value.is, it.if-deref-gt0.is) in
+    (omega only (from, it.page.is), omega only (it.page.is, it.if-page-start.is), λ page after before.
+      elim (below-or page it.loop-page.page) [
+        | inl less ↦ none page after less
+        | inr more ↦ ap (λ n. get_or holders n 0) {x = page} {y = it.loop-page.page} (omega only (more, before, it.page.is)) ∙ here
+      ])
+
+pub slabs-impl-Pool-in_use-returns-then-deref-gt0 : goal.slabs-impl-Pool-in_use-returns-then-deref-gt0-goal
+slabs-impl-Pool-in_use-returns-then-deref-gt0 it =
+    let pool = it.args.self.now in
+    let page = it.loop-page.page in
+    let (from, to, _) = it.loop-page.invariant in
+    let held = read 0 (omega only (it.if-page-len.is, it.len.ensures.value)) it.deref.ensures.value it.element-value.is in
+    let start : it.start.result ≡ it.args.slab * pool.backing.slab = it.start.is ∙ ap (it.args.slab *◌) it.size.is in
+    let first : it.args.slab * pool.backing.slab ≤ page = omega only (from, start) in
+    let end : page < (it.args.slab + 1) * pool.backing.slab = omega only (it.if-page-start.is, start, it.size.is) in
+    (page, div-eq_of_lt-le {k = it.args.slab} pool.backing.slab first end,
+      omega only (held, it.if-deref-gt0.is, it.ranges.self-invariant.accounts.held page))
+
+pub slabs-impl-Pool-in_use-returns : goal.slabs-impl-Pool-in_use-returns-goal
+slabs-impl-Pool-in_use-returns it page is =
+    let pool = it.args.self.now in
+    let size = pool.backing.slab in
+    let (_, _, none) = it.loop-page.invariant in
+    let some : 0 < size = it.ranges.self-backing-invariant.some in
+    let start : it.start.result ≡ it.args.slab * size = it.start.is ∙ ap (it.args.slab *◌) it.size.is in
+    let first : it.args.slab * size ≤ page = subst (λ s. s * size ≤ page) is (div-mul-le_self page size) in
+    let end : page < it.args.slab * size + size = subst (λ s. page < s * size + size) is (lt-div-mul-add {a = page} {b = size} some) in
+    let after : it.start.result ≤ page = omega only (first, start) in
+    sym (it.ranges.self-invariant.accounts.held page) ∙ elim (below-or page it.loop-page.page) [
+      | inl less ↦ none page after less
+      | inr more ↦ get_or-eq_default pool.holders 0 (elim it.not-then-page-len.branch [
+          | inl way ↦ omega only (more, way.if-page-len.is, it.len.ensures.value)
+          | inr way ↦ absurd (omega only (more, way.if-page-start.is, end, start, it.size.is))
+        ])
+    ]
+
+-- ## A slab that gets memory
+
+pub slabs-impl-Pool-add_slab-returns-then-deref-clause-refused : goal.slabs-impl-Pool-add_slab-returns-then-deref-clause-refused-goal
+slabs-impl-Pool-add_slab-returns-then-deref-clause-refused it _ =
+    (it.end-self, elim it.after-if-slab-len-2.branch [
+      | inl way ↦ inl (omega only (way.if-slab-len.is, it.len.ensures.value))
+      | inr way ↦ inr (sym (read false (omega only (way.if-slab-len.is, it.len.ensures.value)) way.deref.ensures.value way.element-value.is)
+          ∙ way.if-deref.is)
+    ])
+
+pub slabs-impl-Pool-add_slab-invariant_of-self : goal.slabs-impl-Pool-add_slab-invariant_of-self-goal
+slabs-impl-Pool-add_slab-invariant_of-self it =
+    let old = it.args.self.old in
+    let slab = it.args.slab in
+    let here : slab < length old.backing.mapped = omega only (it.if-slab-len.is, it.len.ensures.value) in
+    let was : get_or old.backing.mapped slab false ≡ false = sym (read false here it.deref.ensures.value it.element-value.is) ∙ it.if-deref.is in
+    let mapped : it.borrow-deref_mut.new ≡ set old.backing.mapped slab true =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    let free : it.borrow-extend_from_copies.new ≡ in_slab old.backing.slab slab old.backing.away ++ old.free =
+      cc only (it.extend_from_copies.ensures.value, it.split-free.ensures.value.0, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
+    let away : it.split-free.result.1 ≡ other_slabs old.backing.slab slab old.backing.away =
+      cc only (it.split-free.ensures.value.1, it.as_slice.ensures.value) in
+    let some = it.ranges.self-backing-invariant.some in
+    let accounts = it.ranges.self-invariant.accounts in
+    let apart = it.ranges.self-invariant.apart in
+    record {
+      accounts = rw (free, away) (more-accounts {backing = old.backing} {free = old.free} accounts apart slab here some was);
+      apart = rw (mapped, away) (more-apart {backing = old.backing} {free = old.free} accounts apart slab here some was);
+    }
+
+pub slabs-impl-Pool-add_slab-returns-clause-added : goal.slabs-impl-Pool-add_slab-returns-clause-added-goal
+slabs-impl-Pool-add_slab-returns-clause-added it _ =
+    let old = it.args.self.old in
+    let slab = it.args.slab in
+    let here : slab < length old.backing.mapped = omega only (it.if-slab-len.is, it.len.ensures.value) in
+    let was : get_or old.backing.mapped slab false ≡ false = sym (read false here it.deref.ensures.value it.element-value.is) ∙ it.if-deref.is in
+    let mapped : it.borrow-deref_mut.new ≡ set old.backing.mapped slab true =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    let new = in_slab old.backing.slab slab old.backing.away in
+    let free : it.borrow-extend_from_copies.new ≡ new ++ old.free =
+      cc only (it.extend_from_copies.ensures.value, it.split-free.ensures.value.0, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
+    let away : it.split-free.result.1 ≡ other_slabs old.backing.slab slab old.backing.away =
+      cc only (it.split-free.ensures.value.1, it.as_slice.ensures.value) in
+    let size = more-size {backing = old.backing} {free = old.free} it.ranges.self-invariant.accounts it.ranges.self-invariant.apart slab here
+      it.ranges.self-backing-invariant.some was in
+    rw it.end-self (record {
+      was = (here, was);
+      mapped = mapped;
+      same = record { tables = refl; holders = refl; size = refl };
+      free = omega only (ap length free, length-append new old.free, size);
+      away = omega only (ap length away, length-parts old.backing.slab slab old.backing.away, size);
+    })
+
+-- ## A slab that loses it
+
+pub slabs-impl-Pool-take_slab-returns-then-in_use-clause-refused : goal.slabs-impl-Pool-take_slab-returns-then-in_use-clause-refused-goal
+slabs-impl-Pool-take_slab-returns-then-in_use-clause-refused it _ =
+    let old = it.args.self.old in
+    (it.end-self, elim it.after-if-slab-len-2.branch [
+      | inl way ↦ inl (elim way.after-if-slab-len-3.branch [
+          | inl none ↦ get_or-eq_default old.backing.mapped false (omega only (none.if-slab-len.is, it.len.ensures.value))
+          | inr has ↦ sym (read false (omega only (has.if-slab-len.is, it.len.ensures.value)) has.deref.ensures.value has.element-value.is)
+              ∙ has.if-not-deref.is
+        ])
+      | inr way ↦ inr (subst (λ is. UsedSlab is it.args.slab old) way.if-in_use.is way.in_use.ensures.value)
+    ])
+
+pub slabs-impl-Pool-take_slab-invariant_of-self : goal.slabs-impl-Pool-take_slab-invariant_of-self-goal
+slabs-impl-Pool-take_slab-invariant_of-self it =
+    let old = it.args.self.old in
+    let slab = it.args.slab in
+    let here : slab < length old.backing.mapped = omega only (it.if-slab-len.is, it.len.ensures.value) in
+    let was : get_or old.backing.mapped slab false ≡ true = sym (read false here it.deref.ensures.value it.element-value.is) ∙ it.if-not-deref.is in
+    let unused = subst (λ is. UsedSlab is slab old) it.if-in_use.is it.in_use.ensures.value in
+    let mapped : it.borrow-deref_mut.new ≡ set old.backing.mapped slab false =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    let free : it.split-gone.result.1 ≡ other_slabs old.backing.slab slab old.free =
+      cc only (it.split-gone.ensures.value.1, it.as_slice.ensures.value) in
+    let away : it.borrow-extend_from_copies.new ≡ old.backing.away ++ in_slab old.backing.slab slab old.free =
+      cc only (it.extend_from_copies.ensures.value, it.split-gone.ensures.value.0, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
+    let some = it.ranges.self-backing-invariant.some in
+    let accounts = it.ranges.self-invariant.accounts in
+    let apart = it.ranges.self-invariant.apart in
+    record {
+      accounts = rw (free, away) (less-accounts {backing = old.backing} {free = old.free} accounts apart slab here some was unused);
+      apart = rw (mapped, away) (less-apart {backing = old.backing} {free = old.free} accounts apart slab here some was unused);
+    }
+
+pub slabs-impl-Pool-take_slab-returns-clause-taken : goal.slabs-impl-Pool-take_slab-returns-clause-taken-goal
+slabs-impl-Pool-take_slab-returns-clause-taken it _ =
+    let old = it.args.self.old in
+    let slab = it.args.slab in
+    let here : slab < length old.backing.mapped = omega only (it.if-slab-len.is, it.len.ensures.value) in
+    let was : get_or old.backing.mapped slab false ≡ true = sym (read false here it.deref.ensures.value it.element-value.is) ∙ it.if-not-deref.is in
+    let unused = subst (λ is. UsedSlab is slab old) it.if-in_use.is it.in_use.ensures.value in
+    let mapped : it.borrow-deref_mut.new ≡ set old.backing.mapped slab false =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    let gone = in_slab old.backing.slab slab old.free in
+    let free : it.split-gone.result.1 ≡ other_slabs old.backing.slab slab old.free =
+      cc only (it.split-gone.ensures.value.1, it.as_slice.ensures.value) in
+    let away : it.borrow-extend_from_copies.new ≡ old.backing.away ++ gone =
+      cc only (it.extend_from_copies.ensures.value, it.split-gone.ensures.value.0, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
+    let size = less-size {backing = old.backing} {free = old.free} it.ranges.self-invariant.accounts it.ranges.self-invariant.apart slab here
+      it.ranges.self-backing-invariant.some was unused in
+    rw it.end-self (record {
+      was = (here, was);
+      unused = unused;
+      mapped = mapped;
+      same = record { tables = refl; holders = refl; size = refl };
+      free = omega only (ap length free, length-parts old.backing.slab slab old.free, size);
+      away = omega only (ap length away, length-append old.backing.away gone, size);
+    })

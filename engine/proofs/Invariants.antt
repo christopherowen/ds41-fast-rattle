@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.engine.crate.given as given
+from Rattle.std.specs.System.Linux use ends_at_first_zero
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub files-is_string {𝓁} : given.files-is_string-given {𝓁, _}
+files-is_string = record {
+  loop-rest = λ now. ends_at_first_zero now.text.now ≡ ends_at_first_zero now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}

@@ -1,0 +1,2 @@
+-- `engine` promises nothing of its own here. What it says to the movers, the other ranks and the clients is in the
+-- contracts of the packages that it uses. tools/arm64.sh expects that each package has this folder.

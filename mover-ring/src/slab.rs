@@ -22,17 +22,20 @@
 //! What a card raises is a write of 8 bytes on the same queue pair as the bytes before it. RDMA keeps the order of
 //! writes on one pair, and none between two pairs. So each rail has flags of its own, and whoever waits looks at both.
 
-use crate::error::{During, Result};
+use crate::error::{During, Error, Result};
 use crate::layout::{Control, PEERS, RANKS, SLAB, SLOTS, SUMMED, Slot, fault, incoming, outgoing, sums};
 use crate::memory::{Memory, Pages, before_gpu_sees};
 use crate::rounds::{AREA, BOTH_RAILS, ROOM};
 use std::ops::Range;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 
 /// The slab of one rank.
 pub struct Slab {
     memory: Box<dyn Memory>,
+    /// What the CPU saw when it stopped the ring.
+    trouble: OnceLock<String>,
 }
 
 impl Slab {
@@ -49,7 +52,7 @@ impl Slab {
         crate::check!((rank as usize) < RANKS, "there is no rank {rank}");
         // SAFETY: that many bytes are there. The atomics below are all fine if their bytes are 0.
         unsafe { memory.start().write_bytes(0, SLAB) };
-        let slab = Self { memory };
+        let slab = Self { memory, trouble: OnceLock::new() };
         let control = slab.control();
         control.rank.store(rank, Relaxed);
         control.ranks.store(RANKS as u32, Relaxed);
@@ -97,6 +100,21 @@ impl Slab {
     /// Stops the ring for good. The first reason stays.
     pub fn stop_for(&self, why: u32) {
         let _ = self.control().fault.compare_exchange(fault::NONE, why, AcqRel, Acquire);
+    }
+
+    /// Notes what happened, for whoever asks `is_well`. The first note stays.
+    pub fn note(&self, what: String) {
+        let _ = self.trouble.set(what);
+    }
+
+    /// Fails if the ring has stopped, and says why: `check_ring_fault`.
+    pub fn is_well(&self) -> Result<()> {
+        let why = fault::why(self.fault());
+        match (self.fault(), self.trouble.get()) {
+            (fault::NONE, _) => Ok(()),
+            (_, None) => Err(Error(format!("the ring has stopped: {why}"))),
+            (_, Some(what)) => Err(Error(format!("the ring has stopped: {why}: {what}"))),
+        }
     }
 
     /// Why the ring has stopped, or 0.

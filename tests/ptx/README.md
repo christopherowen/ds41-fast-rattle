@@ -9,6 +9,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `ptx.py` | `Module`, `Call`, `Slice`, and `Pair.check`, which does the comparison |
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
+| `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
 | `rules.py` | Tests what `ptx.py` says of kernels that read or write too early |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
@@ -42,6 +43,9 @@ What a test does, for each of its cases:
   one of them lets the next kernel start early. `early='...'` says why it's fine. A buffer that no launch writes, like the
   weights, may be read at any time: the test marks it with `fixed(...)`, and fails if a kernel writes to it. `rules.py` tests
   all this with small kernels.
+- Each test of `moe.py` has one more case, whose inputs also have infinities, NaNs, floats without a leading bit, and the
+  first and last codes and scales (`STRANGE` in `inputs.py`). `moe.py strange` runs all cases with such
+  inputs.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
 - Then it spoils results of the Rust kernel's instructions, one at a time, and counts how many of them change the outcome. If few

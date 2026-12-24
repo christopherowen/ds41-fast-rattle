@@ -1,0 +1,103 @@
+-- Words, their bytes, and that no two messages look alike.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.links.specs.Frame use frame_bytes, framed
+from Rattle.wire.specs use AreWords, bytes, starts_with
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub bytes_append : (first second : List ℕ) → bytes (first ++ second) ≡ bytes first ++ bytes second
+bytes_append [] _ = refl
+bytes_append (word ∷ first) second =
+    ap (little_endian 4 word ++◌) (bytes_append first second) ∙ sym (append_assoc (little_endian 4 word) (bytes first) (bytes second))
+
+pub are_words_append : (first second : List ℕ) → AreWords first → AreWords second → AreWords (first ++ second)
+are_words_append [] _ _ those = those
+are_words_append (_ ∷ first) second (small, are) those = (small, are_words_append first second are those)
+
+-- What a list of `u32`s has.
+pub are_words : (all : List ℕ) → ((index item : ℕ) → get_elem? all index ≡ some item → item < 2 ^ 32) → AreWords all
+are_words [] _ = tt
+are_words (word ∷ all) each = (each 0 word refl, are_words all (λ index. each (suc index)))
+
+same_word : (a b : ℕ) (rest others : List ℕ) → a < 2 ^ 32 → b < 2 ^ 32
+    → little_endian 4 a ++ rest ≡ little_endian 4 b ++ others → (a ≡ b) × (rest ≡ others)
+same_word a b rest others a_small b_small same =
+    let first : a % 256 ≡ b % 256 = grind in
+    let second : a / 256 % 256 ≡ b / 256 % 256 = grind in
+    let third : a / 256 / 256 % 256 ≡ b / 256 / 256 % 256 = grind in
+    let fourth : a / 256 / 256 / 256 % 256 ≡ b / 256 / 256 / 256 % 256 = grind in
+    let last : rest ≡ others = grind in
+    (omega only (first, second, third, fourth, a_small, b_small), last)
+
+-- Bytes that begin with as many words begin with the same ones.
+pub same_words : (words others : List ℕ) (rest after : List ℕ) → AreWords words → AreWords others
+    → length words ≡ length others → bytes words ++ rest ≡ bytes others ++ after
+    → (words ≡ others) × (rest ≡ after)
+same_words [] [] _ _ _ _ _ same = (refl, same)
+same_words [] (_ ∷ others) _ _ _ _ long _ = absurd (omega only long)
+same_words (_ ∷ words) [] _ _ _ _ long _ = absurd (omega only long)
+same_words (word ∷ words) (other ∷ others) rest after (small, are) (small_too, are_too) long same =
+    let (is, left) = same_word word other (bytes words ++ rest) (bytes others ++ after) small small_too
+      (sym (append_assoc (little_endian 4 word) (bytes words) rest) ∙ same
+        ∙ append_assoc (little_endian 4 other) (bytes others) after) in
+    let (are_same, rest_is) = same_words words others rest after are are_too (omega only long) left in
+    (ap (◌∷ words) is ∙ ap (other ∷◌) are_same, rest_is)
+
+pub length_bytes : (words : List ℕ) → length (bytes words) ≡ 4 * length words
+length_bytes [] = refl
+length_bytes (word ∷ words) = grind (length_bytes words)
+
+-- ## The front and the back of a list
+
+pub front_of : (first second : List ℕ) → take (length first) (first ++ second) ≡ first
+front_of [] _ = refl
+front_of (one ∷ first) second = ap (one ∷◌) (front_of first second)
+
+pub back_of : (first second : List ℕ) → drop (length first) (first ++ second) ≡ second
+back_of [] _ = refl
+back_of (_ ∷ first) second = back_of first second
+
+pub starts : (words start : List ℕ) → starts_with words start ≡ true → take (length start) words ≡ start
+starts _ [] _ = refl
+starts [] (_ ∷ _) not_so = absurd (grind only not_so)
+starts (word ∷ words) (first ∷ start) is = grind (starts words start)
+
+pub starts_again : (words start : List ℕ) → take (length start) words ≡ start → starts_with words start ≡ true
+starts_again _ [] _ = refl
+starts_again [] (_ ∷ _) not_so = absurd (grind only not_so)
+starts_again (word ∷ words) (first ∷ start) is = grind (starts_again words start)
+
+-- A connection has one meaning: if two messages begin the same bytes, then they are the same message.
+pub one_frame : {turn kind other_turn other_kind : ℕ} (body other more later : List ℕ)
+    → AreWords (framed turn kind body) → AreWords (framed other_turn other_kind other)
+    → frame_bytes turn kind body ++ more ≡ frame_bytes other_turn other_kind other ++ later
+    → (turn ≡ other_turn) × (kind ≡ other_kind) × (body ≡ other) × (more ≡ later)
+one_frame {turn} {kind} {other_turn} {other_kind} body other more later
+    (size_small, (turn_small, (kind_small, small))) (other_size_small, (other_turn_small, (other_kind_small, other_small))) same =
+    let head = [ length body, turn, kind ] in
+    let other_head = [ length other, other_turn, other_kind ] in
+    let (heads, rest) = same_words head other_head (bytes body ++ more) (bytes other ++ later)
+      (size_small, (turn_small, (kind_small, tt))) (other_size_small, (other_turn_small, (other_kind_small, tt))) refl
+      (sym (append_assoc (bytes head) (bytes body) more) ∙ same ∙ append_assoc (bytes other_head) (bytes other) later) in
+    let size : length body ≡ length other = ap (λ those. get_or those 0 0) heads in
+    let (bodies, left) = same_words body other more later small other_small size rest in
+    (ap (λ those. get_or those 1 0) heads, ap (λ those. get_or those 2 0) heads, bodies, left)
+
+-- ## Numbers
+
+pub is_not_zero : (rank : ℕ) → (rank ≡ 0 → ⊥) → eqb rank 0 ≡ false
+is_not_zero zero not_so = absurd (not_so refl)
+is_not_zero (suc _) _ = grind
+
+pub one_more : (count ranks : ℕ) → 1 < ranks → count + count * (ranks - 1) ≡ ranks * count
+one_more count zero few = absurd (omega only few)
+one_more count (suc others) _ = grind
+
+pub no_offset : (count : ℕ) → count * 0 ≡ 0
+no_offset count = grind

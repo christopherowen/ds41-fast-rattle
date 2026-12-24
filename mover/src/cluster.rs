@@ -1,0 +1,335 @@
+//! The ring of the four ranks: `ClusterMesh` in `06_cluster_mesh.cuh`, as far as the mover uses it.
+//!
+//! A kernel puts bytes into the slab and rings a bell. The thread of `mover-ring` lets the network cards write them
+//! into the slabs of the other ranks, and kernels of `kernels/ring` wait for what comes from these. So all of this only
+//! launches kernels, except for the few bytes that go from host to host.
+//!
+//! - `launches` has what most launches need, and the kernels that send and wait.
+//! - `sums` has the sums, and `moves` the gathers, the swaps and the bands of long prompts.
+//! - `ahead` has what the kernels that wait read into the cache.
+//!
+//! The memory is made with the weights. Then `meet` carries out the orders of `cards`, which connect the ranks. If
+//! anything goes wrong, the ring stops, and each call from then on fails with the reason.
+
+mod ahead;
+mod launches;
+mod moves;
+mod sums;
+
+use crate::cards::{Answer, Order};
+use crate::check;
+use crate::device::{Device, Stream};
+use crate::error::{Error, Result};
+use crate::kernels::Kernels;
+use crate::memory::{Read, Write};
+use crate::model::HIDDEN;
+use crate::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Way};
+use crate::slab;
+use ahead::Ahead;
+use ds41_ring::state::{BALANCE, op};
+use mover_ring::cpu;
+use mover_ring::hosts::Hosts;
+use mover_ring::layout::fault;
+use mover_ring::mesh::{Mesh, Opened};
+use mover_ring::serve::Cpus;
+use mover_ring::slab::Slab;
+use std::cell::{Cell, RefCell};
+use std::mem::replace;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// `kRingFlagInlineHint`, which only the CPU looks at.
+const INLINE_HINT: u32 = 1 << 2;
+/// The most numbers of a sum: `ring_max_elems_`.
+const MOST_ROWS: usize = 1024;
+/// From how many numbers on each rank adds up a part of them, and the parts are gathered: `decode_rsag_min_bytes_`.
+const SCATTER_FROM: usize = 16384;
+
+/// How far the ranks are.
+enum Stage {
+    Closed,
+    Opened(Opened),
+    Running(Mesh),
+    /// It was closed, or could not be opened.
+    Ended,
+}
+
+impl Stage {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Closed => "isn't open yet",
+            Self::Opened(_) => "is open",
+            Self::Running(_) => "runs",
+            Self::Ended => "has ended",
+        }
+    }
+}
+
+pub struct Cluster {
+    rank: u32,
+    device: Device,
+    kernels: Rc<Kernels>,
+    memory: Memory,
+    slab: Arc<Slab>,
+    stage: RefCell<Stage>,
+    ahead: Ahead,
+    /// The kernel that adds up a single row waits by itself.
+    waits: Cell<bool>,
+}
+
+impl Cluster {
+    /// Makes the memory. Nothing can be sent before `meet` has connected the ranks.
+    pub fn new(device: &Device, kernels: &Rc<Kernels>, rank: u32) -> Result<Self> {
+        let (slab, open) = slab::slab(device, rank)?;
+        let state = slab::state(device, &slab, rank)?;
+        Ok(Self {
+            rank,
+            device: device.clone(),
+            kernels: Rc::clone(kernels),
+            memory: Memory::new(device, open, state)?,
+            slab,
+            stage: RefCell::new(Stage::Closed),
+            ahead: Ahead::new(device)?,
+            waits: Cell::new(false),
+        })
+    }
+
+    /// For tests that do on the CPU what the experts' kernels do.
+    pub fn slab(&self) -> &Slab {
+        &self.slab
+    }
+
+    /// Fails unless the ranks are connected and nothing went wrong. All launches begin with this.
+    /// `ring_host_load_acquire_u32(&control->fault)`.
+    fn goes(&self) -> Result<()> {
+        let stage = self.stage.borrow();
+        check!(matches!(*stage, Stage::Running(_)), "the ring {}", stage.name());
+        Ok(self.slab.is_well()?)
+    }
+
+    /// Does one thing that all ranks do. After an error in it they no longer agree on what comes next. So the ring
+    /// stops, and kernels that wait end. `quiesce_and_poison_ring`.
+    fn together<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.goes()?;
+        work().inspect_err(|error| {
+            self.slab.note(error.0.clone());
+            self.slab.stop_for(fault::SHUTDOWN);
+        })
+    }
+
+    /// Lets the CPUs of all ranks exchange something.
+    fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
+        match &mut *self.stage.borrow_mut() {
+            Stage::Running(mesh) => Ok(mesh.hosts(work)?),
+            stage => Err(Error::new(format!("the ring {}", stage.name()))),
+        }
+    }
+
+    /// `Order::Start`: the thread that serves the kernels, and a first word from and to each rank.
+    fn start(&self, opened: Opened, messages: bool, step: Option<u32>) -> Result<Mesh> {
+        let cpus = step.map(|step| {
+            let ring = cpu::for_ring(step as usize);
+            // This looks at where the thread may run, so it comes before the thread stays anywhere.
+            Cpus { ring, helpers: cpu::for_helpers(step as usize, ring) }
+        });
+        let mut mesh = opened.start(cpus)?;
+        if let Some(step) = step {
+            cpu::stay_on(step as usize)?;
+        }
+        mesh.greet(messages)?;
+        Ok(mesh)
+    }
+}
+
+impl Ring for Cluster {
+    fn meet(&self, order: Order) -> Result<Answer> {
+        let mut stage = self.stage.borrow_mut();
+        // After an error it has ended: nobody tries again.
+        let (next, answer) = match (replace(&mut *stage, Stage::Ended), order) {
+            (Stage::Closed, Order::Open(cards)) => {
+                let opened = Opened::new(self.rank, &cards, Arc::clone(&self.slab))?;
+                let offer = Box::new(*opened.offer());
+                (Stage::Opened(opened), Answer::Opened(offer))
+            }
+            (Stage::Opened(mut opened), Order::Connect(offers)) => {
+                let messages = opened.connect(&offers)?;
+                (Stage::Opened(opened), Answer::Connected { messages })
+            }
+            (Stage::Opened(opened), Order::Start { messages, cpu }) => {
+                (Stage::Running(self.start(opened, messages, cpu)?), Answer::Started)
+            }
+            (before, order) => {
+                return Err(Error::new(format!(
+                    "order {} doesn't come here: the ring {}",
+                    order.kind(),
+                    before.name()
+                )));
+            }
+        };
+        *stage = next;
+        Ok(answer)
+    }
+
+    /// `drain_gpu_for_teardown`, and then what `ClusterMesh` does when it goes away.
+    fn close(&self) -> Result<()> {
+        // Even without other ranks, nothing may use the slab any more.
+        slab::finish_all(&self.device)?;
+        if let Stage::Running(mut mesh) = replace(&mut *self.stage.borrow_mut(), Stage::Ended) {
+            self.slab.is_well()?;
+            mesh.drain()?;
+            // A rank whose bytes haven't all been taken needs the others' queue pairs still. So they all say that
+            // theirs have, before anybody goes.
+            mesh.hosts(|hosts| hosts.small(&[1]))?;
+            mesh.close();
+        }
+        Ok(())
+    }
+
+    fn memory(&self) -> Result<&Memory> {
+        Ok(&self.memory)
+    }
+
+    fn way(&self, values: usize) -> Result<Way> {
+        check!(0 < values && values <= MOST_ROWS * HIDDEN, "a sum of {values} numbers");
+        let op = if values >= SCATTER_FROM { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS };
+        Ok(Way { op, flags: self.flags()? })
+    }
+
+    fn flags(&self) -> Result<u32> {
+        Ok(BALANCE | INLINE_HINT)
+    }
+
+    fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        self.together(|| self.add_up(on, values, meanwhile))
+    }
+
+    fn sum_placed(
+        &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        self.together(|| {
+            meanwhile.map_or(Ok(()), |run| run(on))?;
+            self.take_sum(on, values, halves, self.ahead.take())
+        })
+    }
+
+    fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        self.together(|| {
+            meanwhile.map_or(Ok(()), |run| run(on))?;
+            self.take_two_waves(on, values)
+        })
+    }
+
+    fn begin_waves(&self, on: &Stream, rows: usize, halves: bool, overlaps: bool) -> Result<()> {
+        self.together(|| self.begin_four_waves(on, rows, halves, overlaps))
+    }
+
+    fn sum_waves(
+        &self, on: &Stream, values: &mut Write<'_, f32>, _halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        self.together(|| {
+            meanwhile.map_or(Ok(()), |run| run(on))?;
+            self.take_four_waves(on, values)
+        })
+    }
+
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
+        self.together(|| {
+            self.wait_for_rows(on, rows.scale.len(), sent)?;
+            self.mix(on, sent, rows)
+        })
+    }
+
+    fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
+        self.together(|| self.wait_for_placed(on, values, Sent::placed(way)))
+    }
+
+    fn sum_and_mix_draft(&self, on: &Stream, way: Way, rows: DraftMixing<'_>) -> Result<()> {
+        self.together(|| self.mix_draft(on, Sent::placed(way), rows))
+    }
+
+    fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
+        self.together(|| self.gather_halves(on, own, all))
+    }
+
+    fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
+        self.together(|| self.gather_bytes(on, None, all))
+    }
+
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        self.together(|| self.gather_bytes(on, Some(own), all))
+    }
+
+    fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(own.len() <= 8192, "{} bytes are too many for this", own.len());
+        self.together(|| self.gather_bytes(on, Some(own), all))
+    }
+
+    fn wait_placed(&self, on: &Stream, quarter: usize, next: Option<&Read<'_, u8>>) -> Result<()> {
+        self.together(|| self.wait_for_halves(on, quarter, next))
+    }
+
+    fn gather_placed(&self, on: &Stream, all: &mut Write<'_, u16>) -> Result<()> {
+        self.together(|| self.take_halves(on, all))
+    }
+
+    fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
+        self.together(|| self.swap_bytes(on, from, to))
+    }
+
+    fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
+        self.together(|| self.reserve(on, band, own))
+    }
+
+    fn send_band(&self, on: &Stream, values: usize, at: u32) -> Result<()> {
+        self.together(|| self.send_reserved(on, values, at, None))
+    }
+
+    fn sum_band(
+        &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
+    ) -> Result<()> {
+        self.together(|| self.take_band(on, own, values, to, columns, None))
+    }
+
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        self.together(|| self.send_reserved(on, values, at, Some(slot)))
+    }
+
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
+    ) -> Result<()> {
+        self.together(|| self.take_band(on, own, own.len(), to, columns, Some(slot)))
+    }
+
+    fn read_ahead(&self, first: &Read<'_, u8>, second: Option<&Read<'_, u8>>) -> Result<()> {
+        self.ahead.first(first, second)
+    }
+
+    fn read_ahead_too(&self, third: &Read<'_, u8>) -> Result<()> {
+        self.ahead.third(third)
+    }
+
+    fn read_after(&self, nanoseconds: u32) -> Result<()> {
+        self.ahead.after(nanoseconds);
+        Ok(())
+    }
+
+    fn wait_for_reads(&self, on: &Stream) -> Result<()> {
+        self.ahead.join(on)
+    }
+
+    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
+        self.hosts(|hosts| hosts.small(own))
+    }
+
+    /// `vote_bool_all_ranks`. A rank whose ring has stopped doesn't answer, and then the others stop too.
+    fn vote(&self, yes: bool) -> Result<bool> {
+        let said = self.hosts(|hosts| hosts.small(&[if yes { 1 } else { 2 }]))?;
+        check!(said.iter().all(|one| [1, 2].contains(one)), "the ranks voted {said:?}");
+        Ok(said.iter().all(|&one| one == 1))
+    }
+
+    /// Before the ranks are connected, nothing has come over the ring that could be wrong.
+    fn check(&self) -> Result<()> {
+        Ok(self.slab.is_well()?)
+    }
+}

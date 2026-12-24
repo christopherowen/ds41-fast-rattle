@@ -1,0 +1,55 @@
+-- What a client gets that isn't made of tokens.
+
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs use answer, event_text, keepalive
+from Rattle.http.types use
+    BadHead, BadLength, BadRequest, Both, ChunkEnd, Coding, Ended, Fine, JsonText, LongSize, LongTrailer, NotUtf8,
+    PayloadTooLarge, Size, Status, Timeout, TooLarge, Trailer, TwoLengths, Unavailable, Why
+from Rattle.job.specs use plain_failure
+from Rattle.json.specs use ascii, written
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌
+
+abbrev pub failure : Status → (message : List ℕ) → List ℕ
+failure status message = answer status JsonText (written false (plain_failure message))
+
+abbrev pub why_said : Why → List ℕ
+why_said BadHead = ascii "invalid HTTP request head"
+why_said BadLength = ascii "invalid Content-Length header"
+why_said TwoLengths = ascii "conflicting Content-Length headers"
+why_said Coding = ascii "unsupported Transfer-Encoding"
+why_said Both = ascii "conflicting Content-Length and Transfer-Encoding headers"
+why_said TooLarge = ascii "request payload too large"
+why_said Size = ascii "invalid chunk size"
+why_said LongSize = ascii "chunk size line too long"
+why_said ChunkEnd = ascii "missing CRLF after chunk data"
+why_said Trailer = ascii "invalid chunked trailer"
+why_said LongTrailer = ascii "chunked trailer line too long"
+why_said NotUtf8 = ascii "invalid UTF-8 in HTTP request"
+why_said Ended = ascii "the request isn't complete"
+
+abbrev pub status_for : Why → Status
+status_for TooLarge = PayloadTooLarge
+status_for _ = BadRequest
+
+abbrev pub refused : Why → List ℕ
+refused why = failure (status_for why) (why_said why)
+
+abbrev pub late : List ℕ
+late = failure Timeout (ascii "request read timeout")
+
+abbrev pub crowded : List ℕ
+crowded = failure Unavailable (ascii "too many concurrent connections")
+
+abbrev pub go_on : List ℕ
+go_on = ascii "HTTP/1.1 100 Continue\r\n\r\n"
+
+abbrev pub comment : (pings : Bool) → List ℕ
+comment true = event_text (record { kind = ascii "ping"; text = ascii "{\"type\":\"ping\"}"; })
+comment false = keepalive
+
+abbrev pub well : List ℕ
+well = answer Fine JsonText (ascii "{\"status\":\"ok\"}")
+
+abbrev pub unwell : List ℕ
+unwell = answer Unavailable JsonText (ascii "{\"status\":\"unhealthy\"}")

@@ -1,0 +1,175 @@
+-- All ranks do the same.
+--
+-- Rank 0 sends orders, and each other rank gets the front of them: that is what `links` has. So here are the two theorems
+-- for which `crew` is made. The movers of any two ranks were given the same orders, and two ranks that are idle after the
+-- same orders have the same slabs.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crew.crate.proofs.History use
+    LeavesMaps, alike, ended, first_step, follows, forget_step, heads, later_step, mine, so_far, then
+from Rattle.crew.crate.proofs.RootHistory use Rest, root_follows
+from Rattle.crew.crate.proofs.RootSlabs use IsSound, in_hand, root_slabs_after
+from Rattle.crew.crate.proofs.SameSlabs use Memory, same_slabs_after
+from Rattle.crew.specs.Follower use Outcome, answers_in, takes_in, wrong
+from Rattle.crew.specs.History use
+    AreNew, Deals, Met, RootMet, SoFar, all_done, as_it_is, came, has_after, history, root_has_after, root_history, took
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, root-Phase as RootPhase, root-Root as Root
+from Rattle.orders.types use Order
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What a rank takes is the front of what came
+
+taken_or_not : (me : Follower) (phase : Phase) (order : Order) (available : Option ℕ)
+    → (takes_in me phase order available ≡ wrong) ⊎ ((took order (takes_in me phase order available)).0 ≡ [ order ])
+taken_or_not me Phase.New order _ = elim (first_step me order) [
+      | inl is ↦ inl is
+      | inr (_, is) ↦ inr (ap (λ (outcome : Outcome). (took order outcome).0) is)
+    ]
+taken_or_not me Phase.Idle order available = elim (later_step me order available) [
+      | inl is ↦ inl is
+      | inr (inl (is, _)) ↦ inr (ap (λ (outcome : Outcome). (took order outcome).0) is)
+      | inr (inr (_, _, is)) ↦ inr (ap (λ (outcome : Outcome). (took order outcome).0) is)
+    ]
+taken_or_not me (Phase.Refused slabs) order available = elim (forget_step slabs order available) [
+      | inl is ↦ inl is
+      | inr (_, _, _, is) ↦ inr (ap (λ (outcome : Outcome). (took order outcome).0) is)
+    ]
+taken_or_not _ (Phase.Busy _) _ _ = inl refl
+taken_or_not _ Phase.Ended _ _ = inl refl
+
+nothing_taken : (me : Follower) (later : List Met) {orders : List Order}
+    → (rest : List Order) × (orders ≡ (history me Phase.Ended later).0 ++ rest)
+nothing_taken me later {orders = orders} = (orders, ap (◌++ orders) (sym (ended me later).0))
+
+one_taken : {order : Order} {orders rest given : List Order} → given ≡ [ order ]
+    → order ∷ (orders ++ rest) ≡ (given ++ orders) ++ rest
+one_taken {orders = orders} {rest = rest} is = ap (λ (given : List Order). (given ++ orders) ++ rest) (sym is)
+
+pub taken_front : (me : Follower) (phase : Phase) (events : List Met)
+    → (rest : List Order) × (came events ≡ (history me phase events).0 ++ rest)
+taken_front _ _ [] = ([], refl)
+taken_front me phase (Met.Comes order available ∷ later) = elim (taken_or_not me phase order available) [
+      | inl is ↦ subst (λ (outcome : Outcome). (rest : List Order)
+            × (order ∷ came later ≡ (then me later (took order outcome)).0 ++ rest))
+          (sym is) (nothing_taken me later)
+      | inr is ↦
+          let (rest, front) = taken_front me (took order (takes_in me phase order available)).2 later in
+          (rest, ap (order ∷◌) front ∙ one_taken is)
+    ]
+taken_front me phase (Met.Nonsense ∷ later) = nothing_taken me later
+taken_front me phase (Met.Answers answer ∷ later) = taken_front me (answers_in phase answer).1 later
+
+-- ## The same orders
+
+leaves : (me : Follower) → LeavesMaps (mine me)
+leaves _ _ = (refl, refl)
+
+as_they_are : LeavesMaps as_it_is
+as_they_are _ = (refl, refl)
+
+abbrev taken : Follower → List Met → List Order
+taken me events = (history me Phase.New events).0
+
+abbrev given : Follower → List Met → List (List ℕ)
+given me events = (history me Phase.New events).1
+
+so_far_alike : {own other_own : Order → Order} → LeavesMaps own → LeavesMaps other_own → (orders more : List Order)
+    {others : List Order} {given given_others : List (List ℕ)}
+    → others ≡ orders ++ more → Deals own orders given → Deals other_own others given_others
+    → SoFar own other_own orders others given given_others
+so_far_alike leaves_one leaves_other orders more goes_on one other =
+    let (front, back, splits, ends, begins) = so_far leaves_other orders more goes_on other in
+    record {
+      more = more; front = front; back = back; goes_on = goes_on; splits = splits; ends = ends;
+      same = alike leaves_one leaves_other one begins;
+    }
+
+-- Rank 0 begins with nothing in hand.
+from_new : (phase : RootPhase) → phase ≡ RootPhase.New → (orders : List Order) (words : List (List ℕ)) → Rest phase orders words
+    → Deals as_it_is orders words
+from_new RootPhase.New _ _ _ deals = deals
+from_new RootPhase.Idle is_new _ _ _ = absurd (grind only is_new)
+from_new RootPhase.Ended is_new _ _ _ = absurd (grind only is_new)
+from_new (RootPhase.Waiting _) is_new _ _ _ = absurd (grind only is_new)
+
+deals_of : (root : Root) (sending : List RootMet) → root.phase ≡ RootPhase.New
+    → Deals as_it_is (root_history root sending).0 (root_history root sending).1
+deals_of root sending is_new = from_new root.phase is_new _ _ (root_follows root sending)
+
+-- One of two fronts of a list is the front of the other.
+two_fronts : {A : Type 0} (one other more others : List A) → one ++ more ≡ other ++ others
+    → ((rest : List A) × (other ≡ one ++ rest)) ⊎ ((rest : List A) × (one ≡ other ++ rest))
+two_fronts [] other _ _ _ = inl (other, refl)
+two_fronts (first ∷ one) [] _ _ _ = inr (first ∷ one, refl)
+two_fronts (first ∷ one) (second ∷ other) more others same =
+    let (head, tail) = heads same in
+    elim (two_fronts one other more others tail) [
+      | inl (rest, is) ↦ inl (rest, ap (◌∷ other) (sym head) ∙ ap (first ∷◌) is)
+      | inr (rest, is) ↦ inr (rest, ap (◌∷ one) head ∙ ap (second ∷◌) is)
+    ]
+
+-- Any rank and rank 0. The orders that came to the rank are the first ones that rank 0 sent.
+pub same_as_rank_0 : (root : Root) (sending : List RootMet) (me : Follower) (events : List Met) (unsent : List Order)
+    → root.phase ≡ RootPhase.New → (root_history root sending).0 ≡ came events ++ unsent
+    → SoFar (mine me) as_it_is (taken me events) (root_history root sending).0 (given me events) (root_history root sending).1
+same_as_rank_0 root sending me events unsent is_new sent =
+    let (rest, front) = taken_front me Phase.New events in
+    so_far_alike (leaves me) as_they_are (taken me events) (rest ++ unsent)
+      (sent ∙ ap (◌++ unsent) front ∙ append_assoc (taken me events) rest unsent)
+      (follows me Phase.New events) (deals_of root sending is_new)
+
+-- Any two other ranks. One of them may have got more than the other.
+pub same_orders : (one other : Follower) (events others : List Met) (sent missing also_missing : List Order)
+    → sent ≡ came events ++ missing → sent ≡ came others ++ also_missing
+    → SoFar (mine one) (mine other) (taken one events) (taken other others) (given one events) (given other others)
+      ⊎ SoFar (mine other) (mine one) (taken other others) (taken one events) (given other others) (given one events)
+same_orders one other events others sent missing also_missing first second =
+    let (rest, front) = taken_front one Phase.New events in
+    let (other_rest, other_front) = taken_front other Phase.New others in
+    let both : taken one events ++ (rest ++ missing) ≡ taken other others ++ (other_rest ++ also_missing) =
+      sym (append_assoc (taken one events) rest missing) ∙ ap (◌++ missing) (sym front) ∙ sym first ∙ second
+        ∙ ap (◌++ also_missing) other_front ∙ append_assoc (taken other others) other_rest also_missing in
+    elim (two_fronts (taken one events) (taken other others) _ _ both) [
+      | inl (more, is) ↦ inl (so_far_alike (leaves one) (leaves other) (taken one events) more is
+          (follows one Phase.New events) (follows other Phase.New others))
+      | inr (more, is) ↦ inr (so_far_alike (leaves other) (leaves one) (taken other others) more is
+          (follows other Phase.New others) (follows one Phase.New events))
+    ]
+
+-- ## The same slabs
+
+root_from_new : (root : Root) (sending : List RootMet) (has : Memory) → root.phase ≡ RootPhase.New
+    → (root_history root sending).2.phase ≡ RootPhase.Idle → AreNew (root_history root sending).0 has
+    → root_has_after root sending has ≡ all_done (root_history root sending).0 has
+root_from_new root sending has is_new idle are_new =
+    let sound = subst IsSound (sym is_new) tt in
+    let nothing : in_hand root.phase ≡ [] = ap in_hand is_new in
+    let orders = (root_history root sending).0 in
+    let same = ap (λ (before : List Order). before ++ orders) nothing in
+    root_slabs_after root sending has sound idle (subst (λ (orders : List Order). AreNew orders has) (sym same) are_new)
+      ∙ ap (λ (orders : List Order). all_done orders has) same
+
+-- If no `Map` names a slab that has memory, then two ranks that are idle after the same orders have the same slabs, also
+-- if one of them had no memory for some of the orders, and the other had.
+pub same_slabs_mapped : (one other : Follower) (events others : List Met) (has : Memory)
+    → (history one Phase.New events).2 ≡ Phase.Idle → (history other Phase.New others).2 ≡ Phase.Idle
+    → taken one events ≡ taken other others → AreNew (taken one events) has
+    → has_after one Phase.New events has ≡ has_after other Phase.New others has
+same_slabs_mapped one other events others has idle other_idle same are_new =
+    same_slabs_after one Phase.New events has idle are_new ∙ ap (λ (orders : List Order). all_done orders has) same
+      ∙ sym (same_slabs_after other Phase.New others has other_idle
+          (subst (λ (orders : List Order). AreNew orders has) same are_new))
+
+pub same_slabs_as_rank_0 : (root : Root) (sending : List RootMet) (me : Follower) (events : List Met) (has : Memory)
+    → root.phase ≡ RootPhase.New → (root_history root sending).2.phase ≡ RootPhase.Idle
+    → (history me Phase.New events).2 ≡ Phase.Idle
+    → taken me events ≡ (root_history root sending).0 → AreNew (taken me events) has
+    → has_after me Phase.New events has ≡ root_has_after root sending has
+same_slabs_as_rank_0 root sending me events has is_new root_idle idle same are_new =
+    same_slabs_after me Phase.New events has idle are_new ∙ ap (λ (orders : List Order). all_done orders has) same
+      ∙ sym (root_from_new root sending has is_new root_idle
+          (subst (λ (orders : List Order). AreNew orders has) same are_new))

@@ -1,0 +1,138 @@
+        return Route::Count;
+    }
+    if is_same(path, b"/v1/completions")
+=>
+        return Route::Message;
+    }
+    if is_same(path, b"/v1/completions")
+----
+    if is_same(method, b"GET") { got(path) } else { Route::Nowhere }
+=>
+    got(path)
+----
+        Access::NoHost => Err(unnamed()),
+=>
+        Access::NoHost => Err(closed()),
+----
+            let path = head.target.as_slice().split_at(path_end(&head.target)).0;
+=>
+            let path = head.target.as_slice();
+----
+        Some(Json::Bool(is)) => Ok(Some(*is)),
+        Some(_) => Err(invalid(name, b"Expected a boolean")),
+=>
+        Some(Json::Bool(is)) => Ok(Some(*is)),
+        Some(_) => Ok(None),
+----
+    if whole.negative || whole.size > 9_223
+=>
+    if whole.size > 9_223
+----
+    if number > most { Err(invalid(name, larger)) } else { Ok(true) }
+=>
+    if number > most { Err(invalid(name, larger)) } else { Ok(number > 0) }
+----
+        Some(1) => Ok(true),
+        _ => Err(invalid(name, message)),
+=>
+        Some(_) => Ok(true),
+        _ => Err(invalid(name, message)),
+----
+    if id >= TOKENS {
+=>
+    if id > TOKENS {
+----
+    if vocabulary.has(id as u32) { Some(id as u32) } else { None }
+=>
+    Some(id as u32)
+----
+text: if start { None } else { Some(characters(text)) }
+=>
+text: Some(characters(text))
+----
+            if items.len() > 1 {
+=>
+            if items.len() > 2 {
+----
+    decoder.push(vocabulary, prompt, &mut letters);
+
+=>
+
+----
+    if flags.echo && flags.scores || flags.scores_prompt {
+        if flags.streams {
+=>
+    if flags.scores_prompt {
+        if flags.streams {
+----
+reads = Reads { thinks: false, usage: flags.usage,
+=>
+reads = Reads { thinks: false, usage: false,
+----
+        Ok(start) => start.unwrap_or(true),
+=>
+        Ok(start) => start.unwrap_or(false),
+----
+    if size >= most as usize {
+=>
+    if size > most as usize {
+----
+    Some(if wanted < left { wanted } else { left })
+=>
+    Some(wanted)
+----
+encode(&messages, effort > 0, effort)
+=>
+encode(&messages, true, effort)
+----
+Ok(Written { parts, pictures: talk.pictures, shown: talk.shown })
+=>
+Ok(Written { parts, pictures: talk.pictures, shown: Vec::new() })
+----
+        return other(Err(fault));
+
+=>
+        let _ = fault;
+
+----
+    if options.salt.is_some() {
+        return Some(b"cache_salt");
+    }
+=>
+
+----
+reads = Reads { thinks: opens_thinking(&parts),
+=>
+reads = Reads { thinks: true,
+----
+            Asked::Image(at) => out.push(Piece::Image(*at)),
+=>
+            Asked::Image(at) => out.push(Piece::Image(*at + 1)),
+----
+                push_pieces(out, inner);
+                out.push(Piece::Close);
+=>
+                push_pieces(out, inner);
+----
+is_text: param.is_string,
+=>
+is_text: true,
+----
+        goes_on: message.is_open,
+=>
+        goes_on: false,
+----
+        Route::Count => other_wrong(&message),
+        _ => open_wrong(&message),
+=>
+        _ => open_wrong(&message),
+----
+        Route::Count => looked(draft::count(&root, sees)),
+=>
+        Route::Count => looked(draft::message(&root, sees)),
+----
+    push_number(&mut body, most as u64);
+    body.extend_from_copies(b"}]}");
+=>
+    push_number(&mut body, 1);
+    body.extend_from_copies(b"}]}");

@@ -1,0 +1,73 @@
+//! Slabs of pages that get memory, or lose it, also while a part is begun.
+
+ghost { from Rattle.weave.specs use begun_part };
+ghost { from Rattle.serve.specs use job_of };
+ghost { from Rattle.serve.specs.Right use Right };
+ghost { from Rattle.accept.specs use Model };
+ghost { from Rattle.admit.specs.Memory use MustStay, Unmoved };
+ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
+ghost { from Rattle.pool.specs.Cells use Cells, Rows };
+ghost { from Rattle.pool.specs.Slots use pages };
+
+use crate::Loop;
+use serve::Engine;
+
+impl Loop {
+    /// As `Engine::bare`.
+    #[total]
+    pub fn bare(count: u32, capacity: u32, slab: u32) -> Loop
+        requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
+        requires some { 0 < slab }
+        ensures nobody { (slot : _) → job_of slot result.engine ≡ None }
+        ensures size { result.engine.memory.count ≡ count }
+        ensures nothing { result.begun ≡ None }
+        ensures none_mapped {
+            (result.engine.memory.slots.pool.backing.slab ≡ slab)
+            × (result.engine.memory.slots.pool.backing.mapped
+                ≡ all_away (slabs_of (pages ((5 * capacity + 1) / 2) + 4 * count) slab))
+        }
+    {
+        Loop { engine: Engine::bare(count, capacity, slab), begun: None }
+    }
+
+    /// As `Engine::add_slab`.
+    #[total]
+    pub fn add_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.engine.memory.slots.pool }
+        ensures added {
+            result ≡ true → AddsSlab slab self.old.engine.memory.slots.pool self.new.engine.memory.slots.pool
+        }
+        ensures same { Unmoved self.old.engine.memory self.new.engine.memory }
+        ensures same_texts {
+            (self.new.engine.texts ≡ self.old.engine.texts) × (self.new.engine.jobs ≡ self.old.engine.jobs)
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
+            → Right model rows cells self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+    {
+        self.engine.add_slab(slab)
+    }
+
+    /// As `Engine::take_slab`.
+    #[total]
+    pub fn take_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old.engine.memory }
+        ensures taken {
+            result ≡ true → TakesSlab slab self.old.engine.memory.slots.pool self.new.engine.memory.slots.pool
+        }
+        ensures same { Unmoved self.old.engine.memory self.new.engine.memory }
+        ensures same_texts {
+            (self.new.engine.texts ≡ self.old.engine.texts) × (self.new.engine.jobs ≡ self.old.engine.jobs)
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
+            → Right model rows cells self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+    {
+        self.engine.take_slab(slab)
+    }
+}

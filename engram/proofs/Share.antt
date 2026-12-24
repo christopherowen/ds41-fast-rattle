@@ -1,0 +1,80 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Share {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.engram.crate.needs {𝓁} as goal
+from Rattle.engram.specs.Share use Once, sent, times, wants
+from Rattle.engram.types use share-Pass as Pass
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## How often a row is sent
+
+times-first : (index first : ℕ) (rest : List ℕ) (is : Bool) → times index rest ≡ 0 → index ≢ first
+    → times index (cond is (first ∷ rest) rest) ≡ 0
+times-first index first rest true none differs = grind only (none, differs)
+times-first _ _ _ false none _ = none
+
+before : (pass : Pass) (from to index start : ℕ) (owners : List ℕ) → index < start
+    → times index (sent pass from to start owners) ≡ 0
+before _ _ _ _ _ [] _ = refl
+before pass from to index start (owner ∷ rest) low =
+    times-first index start (sent pass from to (suc start) rest) (eqb owner from && wants pass to (start / 24))
+      (before pass from to index (suc start) rest (omega only low)) (λ same. omega only (same, low))
+
+behind : (pass : Pass) (from to index start : ℕ) (owners : List ℕ) → start + length owners ≤ index
+    → times index (sent pass from to start owners) ≡ 0
+behind _ _ _ _ _ [] _ = refl
+behind pass from to index start (owner ∷ rest) high =
+    times-first index start (sent pass from to (suc start) rest) (eqb owner from && wants pass to (start / 24))
+      (behind pass from to index (suc start) rest (omega only high)) (λ same. omega only (same, high))
+
+here : (start : ℕ) (rest : List ℕ) (is : Bool) → times start rest ≡ 0
+    → times start (cond is (start ∷ rest) rest) ≡ cond is 1 0
+here start rest true none = grind only none
+here _ _ false none = none
+
+past : (index start : ℕ) (rest : List ℕ) (is : Bool) → index ≢ start
+    → times index (cond is (start ∷ rest) rest) ≡ times index rest
+past index start rest true differs = grind only differs
+past _ _ _ false _ = refl
+
+among : (pass : Pass) (from to start : ℕ) (owners : List ℕ) (at owner : ℕ) → get_elem? owners at ≡ Some owner
+    → times (start + at) (sent pass from to start owners) ≡ cond
+        (eqb owner from && wants pass to ((start + at) / 24)) 1 0
+among _ _ _ _ [] _ _ never = absurd (grind only never)
+among pass from to start (first ∷ rest) zero owner is =
+    let same : first ≡ owner = grind only is in
+    let none : start + 0 ≡ start = omega only in
+    ap (λ index. times index (sent pass from to start (first ∷ rest))) none
+      ∙ here start (sent pass from to (suc start) rest) (eqb first from && wants pass to (start / 24))
+          (before pass from to start (suc start) rest (omega only))
+      ∙ ap (λ it. cond (eqb it from && wants pass to (start / 24)) 1 0) same
+      ∙ ap (λ index. cond (eqb owner from && wants pass to (index / 24)) 1 0) (sym none)
+among pass from to start (first ∷ rest) (suc at) owner is =
+    let next : start + suc at ≡ suc start + at = omega only in
+    past (start + suc at) start (sent pass from to (suc start) rest) (eqb first from && wants pass to (start / 24))
+        (λ same. omega only same)
+      ∙ ap (λ index. times index (sent pass from to (suc start) rest)) next
+      ∙ among pass from to (suc start) rest at owner is
+      ∙ ap (λ index. cond (eqb owner from && wants pass to (index / 24)) 1 0) (sym next)
+
+once : (pass : Pass) (from to : ℕ) (owners : List ℕ) → Once pass from to owners (sent pass from to 0 owners)
+once pass from to owners =
+    (λ index owner is.
+        (let none : 0 + index ≡ index = omega only in
+          ap (λ at. times at (sent pass from to 0 owners)) (sym none) ∙ among pass from to 0 owners index owner is
+            ∙ ap (λ at. cond (eqb owner from && wants pass to (at / 24)) 1 0) none),
+      λ index high. behind pass from to index 0 owners (omega only high))
+
+pub share-sent-returns-clause-once : goal.share-sent-returns-clause-once-goal
+share-sent-returns-clause-once it =
+    let (pass, from, to, owners) : Pass × ℕ × ℕ × List ℕ =
+        (it.args.pass.now, it.args.from, it.args.to, it.args.owners.now) in
+    subst (Once pass from to owners)
+      (sym (grind only (it.loop-owner.invariant, it.next.ensures.value, it.in-None.is, append-nil it.loop-owner.found)))
+      (once pass from to owners)

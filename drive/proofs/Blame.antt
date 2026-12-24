@@ -1,0 +1,129 @@
+-- After a fault, nobody may use a slot that has entries in common with its request.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Blame {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.accept.types use Reason
+from Rattle.begin.specs.Faults use marked, origin_at
+from Rattle.begin.types use Pasts, faults-Origin as Origin
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs use Blamed
+from Rattle.drive.types use books-Books as Books
+from Rattle.serve.types use Answer, Part
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub long-marked : (family : ℕ) (slots : List Origin) → length (marked family slots) ≡ length slots
+long-marked _ [] = refl
+long-marked family (_ ∷ slots) = ap suc (long-marked family slots)
+
+or-left : (a b : Bool) → a ≡ true → (a || b) ≡ true
+or-left true _ _ = refl
+or-left false _ never = absurd (grind only never)
+
+or-right : (a b : Bool) → b ≡ true → (a || b) ≡ true
+or-right true _ _ = refl
+or-right false _ is = is
+
+pub still-bad : (family : ℕ) (slots : List Origin) (place : ℕ) → (origin_at place slots).bad ≡ true
+    → (origin_at place (marked family slots)).bad ≡ true
+still-bad _ [] _ is = is
+still-bad family (one ∷ _) zero is = or-left one.bad (eqb one.family family) is
+still-bad family (_ ∷ slots) (suc place) is = still-bad family slots place is
+
+pub now-bad : (family : ℕ) (slots : List Origin) (place : ℕ) → place < length slots
+    → (origin_at place slots).family ≡ family → (origin_at place (marked family slots)).bad ≡ true
+now-bad _ [] _ never _ = absurd (omega only never)
+now-bad family (one ∷ _) zero _ is = or-right one.bad (eqb one.family family) (grind only is)
+now-bad family (_ ∷ slots) (suc place) inside is = now-bad family slots place (omega only inside) is
+
+pub inside-of : {A : Type 0} (list : List A) (at : ℕ) (one : A) → get_elem? list at ≡ Some one → at < length list
+inside-of [] _ _ is = absurd (grind only is)
+inside-of (_ ∷ _) zero _ _ = omega
+inside-of (_ ∷ list) (suc at) one is = omega only (inside-of list at one is)
+
+-- The part at `count` had a fault, and its family is marked.
+pub blamed-more : {count : ℕ} {parts : List Part} {answers : List Answer} {slots : List Origin} (family : ℕ) (one : Part)
+    → get_elem? parts count ≡ Some one → (origin_at one.slot slots).family ≡ family
+    → Blamed count parts answers slots → Blamed (count + 1) parts answers (marked family slots)
+blamed-more {count = count} {slots = slots} family one here is before at part answer small is_part is_answer fault inside =
+    let room : part.slot < length slots = subst (λ many. part.slot < many) (long-marked family slots) inside in
+    let cases : (at < count) ⊎ (at ≡ count) = omega only small in
+    elim cases [
+      | inl less ↦ still-bad family slots part.slot (before at part answer less is_part is_answer fault room)
+      | inr same ↦
+          let found : one ≡ part = cc only (here, is_part, same) in
+          now-bad family slots part.slot room (subst (λ (it : Part). (origin_at it.slot slots).family ≡ family) found is)
+    ]
+
+-- It had none.
+pub blamed-on : {count : ℕ} {parts : List Part} {answers : List Answer} {slots : List Origin} (one : Answer)
+    → get_elem? answers count ≡ Some one → (one.reason ≡ Some Reason.Fault → ⊥)
+    → Blamed count parts answers slots → Blamed (count + 1) parts answers slots
+blamed-on {count = count} one here none before at part answer small is_part is_answer fault inside =
+    let cases : (at < count) ⊎ (at ≡ count) = omega only small in
+    elim cases [
+      | inl less ↦ before at part answer less is_part is_answer fault inside
+      | inr same ↦
+          let found : answer ≡ one = cc only (here, is_answer, same) in
+          absurd (none (subst (λ (it : Answer). it.reason ≡ Some Reason.Fault) found fault))
+    ]
+
+-- One of the two lists is at its end.
+pub blamed-all : {count : ℕ} {parts : List Part} {answers : List Answer} {slots : List Origin}
+    → (length parts ≤ count) ⊎ (length answers ≤ count) → Blamed count parts answers slots → Blamed (length parts) parts answers slots
+blamed-all {parts = parts} {answers = answers} ends before at part answer _ is_part is_answer =
+    let one = inside-of parts at part is_part in
+    let other = inside-of answers at answer is_answer in
+    before at part answer (elim ends [ inl end ↦ omega only (one, end) | inr end ↦ omega only (other, end) ]) is_part is_answer
+
+pub books-impl-Books-blame-loop-at-preserved : goal.books-impl-Books-blame-loop-at-preserved-goal
+books-impl-Books-blame-loop-at-preserved it =
+    let (settings, slots, many, before) = it.loop-at.invariant in
+    let old = it.loop-at.self-pasts.origins.slots in
+    let parts = it.args.parts.now in
+    let answers = it.args.answers.now in
+    let Goes : Pasts → Type 0 = λ pasts. (it.args.self.old.settings ≡ it.args.self.old.settings)
+        × (pasts.slots ≡ it.args.self.old.pasts.slots)
+        × (length pasts.origins.slots ≡ length it.args.self.old.pasts.origins.slots)
+        × Blamed it.at.result parts answers pasts.origins.slots in
+    elim it.after-match-reason.branch [
+      | inl way ↦
+          let family = way.family-family.result in
+          let marks : way.borrow-fault.new.origins.slots ≡ marked family old = way.fault.ensures.origins in
+          let more = blamed-more {answers = answers} {slots = old} family way.element-parts.value way.element-parts.is
+            (sym way.family-family.ensures.value) before in
+          subst Goes (sym way.self-pasts-is)
+            (settings, way.fault.ensures.same.1 ∙ slots, ap length marks ∙ long-marked family old ∙ many,
+              subst (λ count. Blamed count parts answers way.borrow-fault.new.origins.slots) (sym it.at.is)
+                (subst (λ slots. Blamed (it.loop-at.at + 1) parts answers slots) (sym marks) more))
+      | inr way ↦
+          let none : it.element-answers.value.reason ≡ Some Reason.Fault → ⊥ = λ fault. elim way.not-in-Some.branch [
+              | inl way ↦ cc only (fault, way.in-None.is)
+              | inr way ↦ elim way.in_default.is [
+                  | inl other ↦ cc only (fault, way.in-Some.is, other.is)
+                  | inr other ↦ cc only (fault, way.in-Some.is, other.is)
+                ]
+            ] in
+          subst Goes (sym way.self-pasts-is)
+            (settings, slots, many,
+              subst (λ count. Blamed count parts answers old) (sym it.at.is)
+                (blamed-on {parts = parts} {slots = old} it.element-answers.value it.element-answers.is none before))
+    ]
+
+pub books-impl-Books-blame-returns-clause-bad : goal.books-impl-Books-blame-returns-clause-bad-goal
+books-impl-Books-blame-returns-clause-bad it =
+    let (_, _, _, before) = it.loop-at.invariant in
+    let parts = it.args.parts.now in
+    let answers = it.args.answers.now in
+    let ends : (length parts ≤ it.loop-at.at) ⊎ (length answers ≤ it.loop-at.at) = elim it.not-then-at-len.branch [
+        | inl way ↦ inl (omega only (it.len.ensures.value, way.if-at-len.is))
+        | inr way ↦ inr (omega only (way.len-then-at-len.ensures.value, way.if-at-len-then-at-len.is))
+      ] in
+    subst (λ (books : Books). Blamed (length parts) parts answers books.pasts.origins.slots) (sym it.end-self)
+      (blamed-all {parts = parts} {answers = answers} ends before)

@@ -2,12 +2,13 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 use Rattle.pool.crate.needs {𝓁} as goal
 from Rattle.pool.crate.proofs.Counts use fills, one_more_empty, starts, IsFilled
-from Rattle.pool.specs use Accounts, empties
+from Rattle.pool.crate.proofs.Split use all-there
+from Rattle.pool.specs use Accounts, Apart, empties
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length
-from std.List use List, []
+from std.List use List, [], ◌++◌
 from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -43,12 +44,18 @@ impl-Pool-new-invariant_of-result it =
     let done : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
     record {
       accounts =
-          subst (Accounts it.loop-left.free it.loop-left.holders) (sym it.loop-count.invariant.0)
-            (starts it.args.pages it.loop-count.count it.loop-left.free it.loop-left.holders
+          subst (λ away. Accounts (away ++ it.loop-left.free) it.loop-left.holders it.loop-count.all) (sym it.new-5.ensures.value)
+            (subst (Accounts it.loop-left.free it.loop-left.holders) (sym it.loop-count.invariant.0) (starts it.args.pages it.loop-count.count it.loop-left.free it.loop-left.holders
               (omega only (it.requires, it.loop-count.invariant.1))
               (subst (λ left. IsFilled it.args.pages left it.loop-left.free it.loop-left.holders) done
-                it.loop-left.invariant));
+                it.loop-left.invariant)));
+      apart = rw (counted, it.new-5.ensures.value, it.push-4.ensures.value, it.new-mapped.ensures.value) (all-there few);
     }
+  where
+    counted : length it.loop-left.holders ≡ it.args.pages
+    counted = omega only (it.loop-left.invariant.known, it.loop-left-test.is)
+    few : it.args.pages ≤ 4294967295
+    few = omega only it.ranges
 
 pub impl-Pool-table-returns : goal.impl-Pool-table-returns-goal
 impl-Pool-table-returns it =

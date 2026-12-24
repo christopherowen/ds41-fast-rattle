@@ -4,7 +4,5 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
 pub mod Goals
-pub mod Meaning
-pub mod Order
 pub mod Written
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

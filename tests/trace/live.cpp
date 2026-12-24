@@ -1,0 +1,118 @@
+// Lets the kernels of some modules really run, on the CPU: `tests/ptx/interpret.cpp` carries out their PTX. With this
+// in the stand-in for the driver, four movers on one machine can exchange something over the ring.
+//
+// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. A launch ends when
+// its kernel has, so whatever a kernel waits for has to come from another process or thread.
+#include "recorder.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unistd.h>
+
+extern "C" {
+const char* px_error();
+void* px_open(const char* path);
+const char* px_params(void* module, const char* kernel);
+int px_run(void* module, const char* kernel, const int* grid, const int* block, const void* params, uint64_t nparams,
+           uint64_t shared, const uint64_t* buffers, int count, const char* names, int jobs, uint64_t limit, int flip,
+           int reverse, int races, uint64_t seed, uint64_t* ran);
+}
+
+namespace {
+
+std::map<std::string, void*> modules;   // by the symbol of a kernel
+std::mutex one_at_a_time;               // the interpreter keeps its last error and other things for all
+
+[[noreturn]] void stop(const std::string& what) {
+    std::fprintf(stderr, "live: %s\n", what.c_str());
+    std::_Exit(3);
+}
+
+// Each kernel's symbol: the word after `.entry`.
+std::vector<std::string> symbols(const std::string& text) {
+    std::vector<std::string> all;
+    for (size_t at = 0; (at = text.find(".entry", at)) != std::string::npos;) {
+        const size_t start = text.find_first_not_of(" \t\n", at + 6), end = text.find_first_of("( \t\n{", start);
+        if (end == std::string::npos) break;
+        all.push_back(text.substr(start, end - start));
+        at = end;
+    }
+    return all;
+}
+
+}  // namespace
+
+namespace trace {
+
+void read_code(const char* code, size_t length) {
+    static const std::string wanted = [] { const char* it = std::getenv("TRACE_LIVE"); return std::string(it ? it : ""); }();
+    const std::string text(code, length);
+    const auto all = symbols(text);
+    std::istringstream names(wanted);
+    bool is_wanted = false;
+    for (std::string name; std::getline(names, name, ',');) {
+        is_wanted |= std::any_of(all.begin(), all.end(), [&](const std::string& symbol) { return symbol == name; });
+    }
+    if (!is_wanted) return;
+    // The interpreter reads a file.
+    char path[] = "/tmp/live-XXXXXX";
+    const int file = mkstemp(path);
+    if (file < 0 || write(file, text.data(), text.size()) != static_cast<ssize_t>(text.size())) stop("no space in /tmp");
+    close(file);
+    void* module = px_open(path);
+    unlink(path);
+    if (!module) stop(px_error());
+    for (const auto& symbol : all) modules[symbol] = module;
+}
+
+std::function<void()> ran(const Launch& l) {
+    const auto found = modules.find(l.kernel->symbol);
+    if (found == modules.end()) return {};
+    void* module = found->second;
+    const std::string& symbol = found->first;
+    std::string places;
+    {
+        std::lock_guard<std::mutex> guard(one_at_a_time);
+        const char* told = px_params(module, symbol.c_str());
+        if (!told) stop(symbol + ": " + px_error());
+        places = told;
+    }
+    // A line with the sizes of its blocks, and then one for each parameter: its name, its place and its size.
+    std::istringstream lines(places);
+    std::string line, name;
+    std::getline(lines, line);
+    std::vector<uint8_t> params;
+    for (size_t i = 0; std::getline(lines, line); ++i) {
+        size_t at = 0, size = 0;
+        std::istringstream(line) >> name >> at >> size;
+        if (i >= l.kernel->sizes.size() || l.kernel->sizes[i] != size) stop(symbol + " has other parameters");
+        params.resize(std::max(params.size(), at + size));
+        std::memcpy(params.data() + at, l.arguments[i], size);
+    }
+    const std::vector<int> grid(l.grid, l.grid + 3), block(l.block, l.block + 3);
+    return [=, shared = l.shared] {
+        std::vector<uint64_t> places;
+        std::string names;
+        for (const auto& [start, bytes] : buffers()) {
+            places.insert(places.end(), {start, bytes, 1});
+            names += std::to_string(names.size()) + "\n";
+        }
+        uint64_t count = 0;
+        const int jobs = std::min<int>(2, grid[0] * grid[1] * grid[2]);
+        std::lock_guard<std::mutex> guard(one_at_a_time);
+        if (px_run(module, symbol.c_str(), grid.data(), block.data(), params.data(), params.size(), shared,
+                   places.data(), static_cast<int>(places.size() / 3), names.c_str(), jobs, uint64_t{1} << 40, -1, 0,
+                   0, 0, &count) != 0) {
+            stop(symbol + ": " + px_error());
+        }
+    };
+}
+
+}  // namespace trace

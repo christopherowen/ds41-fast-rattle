@@ -1,0 +1,81 @@
+//! The two pipes between an engine and its mover, and how much memory Linux has left.
+//!
+//! The mover reads its orders from one pipe, and writes its answers into the other one. A write waits until the mover
+//! has room for it. That can't take long: an order only goes out when the mover waits for one. Before a read, the caller
+//! waits with `links::wait::ready`, which waits for its sockets too.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+ghost { from Rattle.wire.specs use bytes };
+
+use crew::memory;
+use std::io;
+use std::os::linux;
+use std::vec::Vec;
+use wire::words;
+
+/// The numbers of the pipes' files: orders go into the first, and answers come out of the second.
+#[derive(Clone, Copy)]
+pub struct Pipes {
+    pub orders: u32,
+    pub answers: u32,
+}
+
+/// Gives the mover these words. If it can't take them all, it has ended.
+#[partial]
+#[never_panics]
+pub fn give(pipes: Pipes, words: &[u32]) -> bool
+    always io { Own (specs.Writing pipes.orders (bytes words.now) io.old) io.log }
+    ensures io { specs.Given pipes.orders (bytes words.now) io.old io.new result }
+{
+    io::write_all(pipes.orders, words::to_bytes(words).as_slice()).is_ok()
+}
+
+/// Takes what has come out of the mover, or nothing if it has ended. If nothing has come yet, it waits.
+#[partial]
+#[never_panics]
+pub fn take(pipes: Pipes) -> Option<Vec<u8>>
+    ensures some_bytes { (bytes : _) → result ≡ Some bytes → 0 < length bytes }
+    always io { Own (specs.Reading pipes.answers io.old) io.log }
+    ensures io { specs.Took pipes.answers io.old io.new result }
+{
+    let mut buffer = [0; 65536];
+    match io::read(pipes.answers, &mut buffer) {
+        Ok(count) if count > 0 => {
+            let mut bytes = Vec::new();
+            bytes.extend_from_copies(buffer.split_at(count).0);
+            Some(bytes)
+        }
+        _ => None,
+    }
+}
+
+const ABOUT_MEMORY: &[u8] = b"/proc/meminfo\0";
+/// `AT_FDCWD`. ARM64 has no call `open`.
+const HERE: u32 = 0xffff_ff9c;
+/// `O_CLOEXEC` and `O_NOCTTY`.
+const FOR_ITSELF: u32 = 0x80100;
+
+/// How many MiB Linux could give to somebody now: `MemAvailable`. Nothing if it doesn't say.
+#[partial]
+#[never_panics]
+pub fn available() -> Option<u64>
+    always io { Own (specs.Asking io.old) io.log }
+    ensures io { specs.Asking io.old io.new }
+{
+    let file = linux::openat(HERE, ABOUT_MEMORY, FOR_ITSELF, 0);
+    if file < 0 || file > 0x7fff_ffff {
+        return None;
+    }
+    let mut buffer = [0; 4096];
+    let count = match io::read(file as u32, &mut buffer) {
+        Ok(count) => count,
+        Err(_) => 0,
+    };
+    // Nobody else has this file.
+    unsafe { linux::close(file as u32) };
+    memory::available_in(buffer.split_at(count).0)
+}

@@ -3,24 +3,33 @@
 //! The engine puts each order through `Stage` before the mover gets it. An order that the mover would refuse never
 //! leaves, and neither does one that it takes although the result would be wrong: a slot that runs on without the last
 //! rows of its text, or a page without memory. The mover's own checks are in `slots.rs`, `branches.rs`, `pages.rs`,
-//! `work.rs` and `pass.rs` of `mover/src`. Orders with branches aren't here yet, so they are refused.
+//! `work.rs`, `pass.rs`, `passes.rs`, `passes/` and `drafter/` of `mover/src`. `mover/src/bin/parts/stage.rs` tries
+//! random orders on both.
+//!
+//! An order also has to be one that `orders::message` writes. That it fits by itself isn't checked again here. Where
+//! the mover takes more than `Stage`, the comment of the function says why. `Stage` only counts tokens. That a slot
+//! gets those of its own text is for the caller to see to.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
 ghost {
     from Rattle.stage.specs use
-        all_mapped, asked_well, copies_there, cut, cut_known, each, forget, fresh, give, goes_on, half_takes, has_memory, has_point,
-        is_half, is_in, is_whole, keep, known_of, map_one, many, may_choose, may_draft, once, part_known, part_one,
-        part_takes, point_of, put, replay, reset, restore, rows_in, rows_of, run, start, tokens_fit, unmap_one, without
+        all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
+        fresh, give, goes_on, half_takes, has_memory, has_point, in_fork, is_branch, is_half, is_in, is_whole, join,
+        join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
+        may_follow, may_run, once, pages_for, part_known, part_one, part_takes, point_of, prompt_of, prompts_go_on,
+        put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
+        split_one, start, stops_well, tokens_fit, unmap_one, without
 };
 ghost { from native.List use get_or, length, set };
 ghost { from std.List use ◌∷◌ };
 
-use orders::{Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
+use orders::{Asked, Branch, Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
 use pool::Copied;
 use share::{Rows, Work};
 use std::vec::Vec;
+use wire::words::{copy, starts_with};
 
 /// The layers of the model.
 pub const LAYERS: u32 = 40;
@@ -39,6 +48,22 @@ const BEFORE: u32 = 3;
 const SHARED: u32 = 128;
 /// No table has more pages.
 const TABLE: usize = 16384;
+/// The entries of a page.
+const PAGE: u64 = 64;
+/// An image has this token for each of its rows.
+const IMAGE: u32 = 129_264;
+/// So many rows several prompts may have together: `TOGETHER` of the mover.
+const TOGETHER: u64 = 2048;
+/// From so many rows on the ranks share those of a prompt: `SHARED` of the mover.
+const MANY: u64 = 640;
+/// A chunk stops before one of the layers from the first to the second, but not before the third.
+const STOPS: (u32, u32, u32) = (2, 20, 14);
+/// Of so many rows at most the mover remembers the experts.
+const ROUTES: u64 = 64;
+/// The most branches, the most tokens of the first one, and the most drafts before one.
+const BRANCHES: usize = 4;
+const BRANCH: u32 = 3;
+const DEPTH: u32 = 7;
 
 /// What the mover knows of a slot.
 #[derive(Clone, Copy, Drop)]
@@ -52,6 +77,12 @@ pub struct Known {
     pub unsure: bool,
     /// How many of its last tokens the mover remembers.
     pub last: u32,
+    /// The upper layers have left out rows that only a prompt of at least so many tokens doesn't need. Up to that
+    /// length nothing else may run in the slot.
+    pub whole: u32,
+    /// The entries before this position are there already, from another slot. Until the slot is that far, each pass has
+    /// to have their pages.
+    pub kept: u32,
     /// The window has the rows right before `length`.
     pub window: bool,
     /// The state after the last row is there.
@@ -67,13 +98,23 @@ pub struct Point {
     pub end: bool,
 }
 
-/// A chunk of a prompt that has stopped before `layer`.
-#[derive(Clone, Copy, Drop)]
+/// A chunk of a prompt that has stopped before `layer`. The rest has to say the same of it again.
+#[derive(Drop)]
 pub struct Half {
-    pub slot: u32,
-    pub from: u32,
-    pub rows: u64,
+    pub part: Rows,
+    pub kind: u32,
+    pub prompt: u32,
     pub layer: u32,
+}
+
+/// Slots that try other tokens, from `Fork` until `Join`.
+#[derive(Drop)]
+pub struct Forked {
+    pub slot: u32,
+    pub base: u32,
+    pub branches: Vec<Branch>,
+    /// Their pass has been.
+    pub ran: bool,
 }
 
 #[derive(Drop)]
@@ -87,6 +128,11 @@ pub struct Stage {
     pub slots: Vec<Known>,
     pub points: Vec<Point>,
     pub half: Option<Half>,
+    pub forked: Option<Forked>,
+    /// How many rows the last pass had, if `Experts` may ask about them, or 0.
+    pub routed: u32,
+    /// How many drafts the last `Draft` was for, if `Follow` may go on from them, or 0.
+    pub drafted: u32,
     ghost some: { 0 < slab },
 }
 
@@ -107,46 +153,71 @@ impl Stage {
             slots.push(fresh());
             left -= 1;
         }
-        Stage { most, pages, slab, mapped, slots, points: Vec::new(), half: None }
+        Stage { most, pages, slab, mapped, slots, points: Vec::new(), half: None, forked: None, routed: 0, drafted: 0 }
     }
 
     /// What the mover knows after an order, or nothing if it mustn't get this one now. For a pass there is `run`.
+    ///
+    /// Nothing comes after `Stop`. Whoever gives that sends no other order.
     #[total]
     pub fn give(self, order: &Order) -> Option<Stage>
         ensures { result ≡ give order.now self }
     {
+        let mut this = self;
         match order {
-            Order::Load { .. } => None,
-            Order::Map { slabs } => self.map(slabs.as_slice()),
-            Order::Unmap { slabs } => self.unmap(slabs.as_slice()),
-            Order::Warm => Some(self),
-            Order::Run { .. } => None,
-            Order::Draft { count: _, slots } => if self.may_draft(slots.as_slice()) { Some(self) } else { None },
-            Order::Shorten { slots } => self.cut(slots.as_slice()),
-            Order::Fork { .. } => None,
-            Order::Join { .. } => None,
-            Order::Keep { slot, length, number } => self.keep(*slot, *length, *number),
-            Order::Restore { slot, length, number } => self.restore(*slot, *length, *number),
-            Order::Forget { numbers } => self.forget(numbers.as_slice()),
-            Order::Reset { slots } => self.reset(slots.as_slice()),
-            Order::Replay { slot, from, kept } => self.replay(*slot, *from, *kept),
-            Order::Choose { slots } => if self.may_choose(slots.as_slice()) { Some(self) } else { None },
-            Order::Ahead { slot, from, tokens } => self.ahead(*slot, *from, tokens.len()),
-            Order::Stop => Some(self),
+            Order::Map { slabs } => return this.map(slabs.as_slice()),
+            Order::Unmap { slabs } => return this.unmap(slabs.as_slice()),
+            Order::Experts => return if this.routed > 0 { Some(this) } else { None },
+            Order::Follow { before, token: _, wanted } => {
+                return if this.may_follow(*before, *wanted) { Some(this) } else { None };
+            }
+            _ => {}
+        }
+        // All others use what the drafter has left.
+        this.drafted = 0;
+        match order {
+            Order::Draft { count, slots } => {
+                if !this.may_draft(slots.as_slice()) {
+                    return None;
+                }
+                this.drafted = if slots.len() == 1 { *count } else { 0 };
+                Some(this)
+            }
+            Order::Warm => Some(this),
+            Order::Shorten { slots } => this.cut(slots.as_slice()),
+            Order::Fork { slot, base, branches } => this.fork(*slot, *base, branches.as_slice()),
+            Order::Join { slot, winner, kept } => this.join(*slot, *winner, *kept),
+            Order::Keep { slot, length, number } => this.keep(*slot, *length, *number),
+            Order::Restore { slot, length, number } => this.restore(*slot, *length, *number),
+            Order::Forget { numbers } => this.forget(numbers.as_slice()),
+            Order::Reset { slots } => this.reset(slots.as_slice()),
+            Order::Replay { slot, from, kept } => this.replay(*slot, *from, *kept),
+            Order::Choose { slots } => if this.may_choose(slots.as_slice()) { Some(this) } else { None },
+            Order::Ahead { slot, from, tokens } => this.ahead(*slot, *from, tokens.len()),
+            Order::Stop => Some(this),
+            _ => None,
         }
     }
 
-    /// The same for a pass. `asked` is for how many parts it says how to choose their tokens.
+    /// The same for a pass. `asked` is what it says of each part.
     #[total]
-    pub fn run(self, asked: usize, work: &Work) -> Option<Stage>
-        ensures { result ≡ run asked work.now self }
+    pub fn run(self, asked: &[Asked], work: &Work) -> Option<Stage>
+        ensures { result ≡ run asked.now work.now self }
     {
-        if !self.asked_well(asked, work) || !half_takes(&self.half, work) || !self.copies_there(work.copies.as_slice()) {
+        if !self.may_run(asked, work) {
             return None;
         }
+        let parts = work.parts.as_slice();
         let mut this = self;
-        for part in work.parts.as_slice() {
-            this = this.part_one(work.kind, work.from, work.to, part)?;
+        this.drafted = 0;
+        let rows = rows_in(parts);
+        this.routed = if work.kind == DECODE && rows <= ROUTES { rows as u32 } else { 0 };
+        let whole = leaves_out(work.kind, asked, parts);
+        for part in parts {
+            this = this.part_one(work.kind, work.from, work.to, prompt_of(asked), whole, part)?;
+        }
+        if let Some(forked) = &mut this.forked {
+            forked.ran = true;
         }
         Some(this)
     }
@@ -223,12 +294,13 @@ impl Stage {
         if (slot as usize) < self.slots.len() { self.slots[slot as usize] } else { fresh() }
     }
 
-    /// Whether nothing of a slot is open: no drafts, and no chunk that has stopped.
+    /// Whether nothing of a slot is open: no drafts, no chunk that has stopped, and no branches.
     #[total]
     pub fn is_whole(&self, slot: u32) -> bool
         ensures { result ≡ is_whole self.now slot }
     {
         (slot as usize) < self.slots.len() && !self.known(slot).unsure && !is_half(&self.half, slot)
+            && !in_fork(&self.forked, slot)
     }
 
     /// The slot gets this, and has no chunk that has stopped any more.
@@ -245,6 +317,8 @@ impl Stage {
         this
     }
 
+    /// The mover also cuts slots that take part in branches. The `Join` after that would find other rows than it needs,
+    /// so here it has to come first.
     #[total]
     fn cut(self, cuts: &[Cut]) -> Option<Stage>
         ensures { result ≡ each cut cuts.now (Some self) }
@@ -254,7 +328,8 @@ impl Stage {
             let known = this.known(one.slot);
             let is_end = one.rows == 0
                 || known.from as u64 + one.rows as u64 == one.length as u64 && (known.unsure || one.rows == known.rows);
-            if !((one.slot as usize) < this.slots.len() && one.length <= known.length && one.rows <= known.rows && is_end) {
+            let is_there = (one.slot as usize) < this.slots.len() && !in_fork(&this.forked, one.slot);
+            if !(is_there && one.length <= known.length && one.rows <= known.rows && is_end) {
                 return None;
             }
             let half = is_half(&this.half, one.slot);
@@ -263,13 +338,14 @@ impl Stage {
         Some(this)
     }
 
+    /// The mover would also reset a slot that has branches, or is one. `Join` would find other rows than it needs.
     #[total]
     fn reset(self, slots: &[u32]) -> Option<Stage>
         ensures { result ≡ each reset slots.now (Some self) }
     {
         let mut this = self;
         for &slot in slots {
-            if slot as usize >= this.slots.len() {
+            if slot as usize >= this.slots.len() || in_fork(&this.forked, slot) {
                 return None;
             }
             this = this.put(slot, fresh());
@@ -277,6 +353,8 @@ impl Stage {
         Some(this)
     }
 
+    /// The mover would also do this for a slot whose drafts are open or that is a branch, if it has no rows below them.
+    /// The `Cut` or `Join` that still has to come would find something else.
     #[total]
     fn replay(self, slot: u32, from: u32, kept: u32) -> Option<Stage>
         ensures { result ≡ replay slot from kept self }
@@ -285,9 +363,12 @@ impl Stage {
         if !(is_empty && 0 < from && from < kept && kept < LONGEST && from % SHARED == 0 && kept % SHARED == 0) {
             return None;
         }
-        Some(self.put(slot, Known { length: from, from: 0, rows: 0, unsure: false, last: 0, window: true, end: false }))
+        Some(self.put(slot, Known { length: from, kept, ..fresh() }))
     }
 
+    /// The mover compares the tokens that have run with those that it remembers, and ends if they aren't the same. Here
+    /// nobody knows which these are. So a slot whose last tokens it remembers doesn't hear them again: that is refused,
+    /// though the mover would take the right ones.
     #[total]
     fn ahead(self, slot: u32, from: u32, count: usize) -> Option<Stage>
         ensures { result ≡ specs.ahead slot from count self }
@@ -298,20 +379,100 @@ impl Stage {
         let known = self.known(slot);
         let before = if from < known.length { known.length - from } else { 0 };
         let ran = if (before as usize) < count { before } else { count as u32 };
-        if from + ran != known.length || ran <= known.last {
+        if from + ran != known.length || ran == 0 {
             return Some(self);
+        }
+        if known.last > 0 {
+            return None;
         }
         Some(self.put(slot, Known { last: smaller(REMEMBERED, ran), ..known }))
     }
 
+    // ## Branches
+
+    /// The branches get the state of the slot after some of the drafts that come next. What they had before is gone, as
+    /// after a `Reset`.
+    ///
+    /// The mover would also branch a slot whose drafts are open, or whose window lacks rows. The branches would read
+    /// the wrong rows then.
+    #[total]
+    fn fork(self, slot: u32, base: u32, branches: &[Branch]) -> Option<Stage>
+        ensures { result ≡ fork slot base branches.now self }
+    {
+        if let Some(_) = self.forked {
+            return None;
+        }
+        let known = self.known(slot);
+        let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
+        if !(is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < branches.len() && branches.len() <= BRANCHES) {
+            return None;
+        }
+        let last = smaller(REMEMBERED, known.last);
+        let (mut this, mut most, mut all) = (self, BRANCH, Vec::new());
+        for one in branches {
+            this = this.split_one(slot, base, last, most, one)?;
+            most = 1;
+            all.push(Branch { slot: one.slot, depth: one.depth, length: one.length });
+        }
+        this.forked = Some(Forked { slot, base, branches: all, ran: false });
+        Some(this)
+    }
+
+    /// One branch, with at most so many tokens. `last` is how many of the slot's last tokens the mover knows. It adds
+    /// the drafts before the branch when these run.
+    #[total]
+    fn split_one(self, slot: u32, base: u32, last: u32, most: u32, one: &Branch) -> Option<Stage>
+        requires fits { (base ≤ 1048564) × (last ≤ 16) }
+        ensures { result ≡ split_one slot base last most one.now self }
+    {
+        let is_there = (one.slot as usize) < self.slots.len() && one.slot != slot && !is_half(&self.half, one.slot);
+        if !(is_there && one.depth <= DEPTH && 0 < one.length && one.length <= most) {
+            return None;
+        }
+        let before = one.depth + 1;
+        Some(self.put(one.slot, Known { length: base + before, last: last + before, ..fresh() }))
+    }
+
+    /// Ends the branches, which start over. The winner's first tokens become the slot's own. Without one the slot stays
+    /// as it is, so a `Shorten` has to follow. That is also how a request ends whose branches haven't run.
+    #[total]
+    fn join(self, slot: u32, winner: Option<u32>, kept: u32) -> Option<Stage>
+        ensures { result ≡ join slot winner kept self }
+    {
+        let mut this = self;
+        let forked = this.forked?;
+        this.forked = None;
+        if forked.slot != slot {
+            return None;
+        }
+        if let Some(winner) = winner {
+            let length = length_of(winner, forked.branches.as_slice())?;
+            if !(forked.ran && 0 < kept && kept <= length && (slot as usize) < this.slots.len()) {
+                return None;
+            }
+            let known = join_known(length - kept, &this.known(winner), &this.known(slot));
+            this = this.put(slot, known);
+        }
+        for one in forked.branches.as_slice() {
+            if one.slot as usize >= this.slots.len() {
+                return None;
+            }
+            this = this.put(one.slot, fresh());
+        }
+        Some(this)
+    }
+
     // ## Checkpoints
 
+    /// The mover would also keep a slot whose drafts are open or whose window lacks rows. Whatever begins from that
+    /// would read the wrong rows.
     #[total]
     fn keep(self, slot: u32, length: u32, number: u32) -> Option<Stage>
         ensures { result ≡ keep slot length number self }
     {
         let known = self.known(slot);
-        if !(self.is_whole(slot) && known.window && 0 < length && length == known.length) || self.has_point(number) {
+        let has_all = known.window && known.whole <= known.length;
+        if !(self.is_whole(slot) && has_all && 0 < length && length == known.length) || self.has_point(number) {
             return None;
         }
         let mut this = self;
@@ -319,6 +480,7 @@ impl Stage {
         Some(this)
     }
 
+    /// Open drafts and branches have to end first here, as for `replay`.
     #[total]
     fn restore(self, slot: u32, length: u32, number: u32) -> Option<Stage>
         ensures { result ≡ restore slot length number self }
@@ -327,7 +489,7 @@ impl Stage {
         if !(self.is_whole(slot) && length == point.length) {
             return None;
         }
-        Some(self.put(slot, Known { length, from: 0, rows: 0, unsure: false, last: point.last, window: true, end: point.end }))
+        Some(self.put(slot, Known { length, last: point.last, end: point.end, ..fresh() }))
     }
 
     #[total]
@@ -371,27 +533,42 @@ impl Stage {
 
     // ## Tokens
 
+    /// The mover looks whether a slot ends where its drafts begin. It doesn't look whether older drafts are still open,
+    /// or whether the state of the last row is there, and would guess from whatever it finds.
     #[total]
     fn may_draft(&self, slots: &[Drafting]) -> bool
         ensures { result ≡ may_draft self.now slots.now }
     {
         for one in slots {
             let known = self.known(one.slot);
-            if !(self.is_whole(one.slot) && known.window && known.end && one.position == known.length) {
+            let has_all = known.window && known.whole <= known.length && known.end;
+            let fits = one.position == known.length && 0 < one.depth && 0 < one.position;
+            if !(self.is_whole(one.slot) && has_all && fits) {
                 return false;
             }
         }
         true
     }
 
-    /// The noise of a token is that of the row before it.
+    /// The drafter goes on from the drafts of the last `Draft`, if that was for one slot. No other order than `Map`,
+    /// `Unmap` and `Experts` may come between, since they use the same memory.
+    #[total]
+    fn may_follow(&self, before: u32, wanted: u32) -> bool
+        ensures { result ≡ may_follow self.now before wanted }
+    {
+        before < self.drafted && wanted < self.drafted - before
+    }
+
+    /// The noise of a token is that of the row before it. The mover doesn't look whether the state is there.
     #[total]
     fn may_choose(&self, slots: &[Sampling]) -> bool
         ensures { result ≡ may_choose self.now slots.now }
     {
         for one in slots {
             let known = self.known(one.slot);
-            if !(self.is_whole(one.slot) && known.end && one.position < known.length && known.length - one.position == 1) {
+            let has_all = known.window && known.whole <= known.length && known.end;
+            let fits = one.position < known.length && known.length - one.position == 1;
+            if !(self.is_whole(one.slot) && has_all && fits) {
                 return false;
             }
         }
@@ -400,15 +577,53 @@ impl Stage {
 
     // ## Passes
 
-    /// What doesn't depend on any slot.
     #[total]
-    fn asked_well(&self, asked: usize, work: &Work) -> bool
-        ensures { result ≡ asked_well self.now asked work.now }
+    fn may_run(&self, asked: &[Asked], work: &Work) -> bool
+        ensures { result ≡ may_run self.now asked.now work.now }
     {
-        let rows = rows_in(work.parts.as_slice());
-        let is_whole = rows <= FEW && work.from == 0 && work.to == LAYERS;
-        work.kind <= DECODE && work.from < work.to && work.to <= LAYERS && asked == work.parts.len()
-            && once(work.parts.as_slice()) && 0 < rows && rows <= self.most as u64 && (work.kind != DECODE || is_whole)
+        self.asked_well(asked, work) && half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
+            && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
+            && self.copies_there(work.copies.as_slice())
+    }
+
+    /// What doesn't depend on any slot. The mover can stop before some other layers too. Before 14 the rows of the
+    /// Engram for that layer are under way, and after 20 it depends on the prompt's length whether the ranks still
+    /// share the rows. The engine only chooses between the ones that are allowed here.
+    #[total]
+    fn asked_well(&self, asked: &[Asked], work: &Work) -> bool
+        ensures { result ≡ asked_well self.now asked.now work.now }
+    {
+        let parts = work.parts.as_slice();
+        let rows = rows_in(parts);
+        let fits = if work.kind == DECODE {
+            rows <= FEW && work.from == 0 && work.to == LAYERS
+        } else {
+            let ends = parts.len() != 1 || work.kind == PROMPT || prompt_of(asked) as u64 <= end_of(parts);
+            ends && (parts.len() == 1 || rows <= TOGETHER) && (work.to == LAYERS || stops_well(rows, work.to, parts))
+        };
+        work.kind <= DECODE && work.from < work.to && work.to <= LAYERS && asked.len() == parts.len() && once(parts)
+            && 0 < rows && rows <= self.most as u64 && fits
+    }
+
+    /// Whether each part goes on as its slot has to: if rows are left out above, then with a prompt that doesn't need
+    /// them. The mover would run it, and read rows that aren't there.
+    #[total]
+    fn prompts_go_on(&self, decodes: bool, asked: &[Asked], parts: &[Rows]) -> bool
+        ensures { result ≡ prompts_go_on self.now decodes asked.now parts.now }
+    {
+        let (mut asked, mut parts) = (asked, parts);
+        while let [part, later @ ..] = parts {
+            let [one, others @ ..] = asked else {
+                return false;
+            };
+            let known = self.known(part.slot);
+            if !(known.whole <= known.length || !decodes && known.whole <= one.prompt) {
+                return false;
+            }
+            asked = others;
+            parts = later;
+        }
+        true
     }
 
     #[total]
@@ -418,11 +633,16 @@ impl Stage {
         let known = self.known(part.slot);
         let (count, drafts) = (part.tokens.len(), part.drafts.len());
         let fits = if decodes { count <= UNSURE && drafts <= UNSURE && count + drafts <= UNSURE } else { drafts == 0 };
-        (part.slot as usize) < self.slots.len() && !known.unsure && known.window && part.from == known.length && 0 < count
-            && fits && count <= LONGEST as usize && part.from as usize + (count + drafts) <= LONGEST as usize
-            && (!begins || smaller(BEFORE, part.from) <= known.last)
+        let goes_on = !known.unsure && known.window && part.from == known.length;
+        if !((part.slot as usize) < self.slots.len() && goes_on && 0 < count && fits && count <= LONGEST as usize
+            && part.from as usize + (count + drafts) <= LONGEST as usize)
+        {
+            return false;
+        }
+        (!begins || smaller(BEFORE, part.from) <= known.last)
             && tokens_fit(part.tokens.as_slice()) && tokens_fit(part.drafts.as_slice())
             && self.tables_there(part.tables.as_slice())
+            && cover(part.tables.as_slice(), reach_of(&self.forked, &known, part))
     }
 
     #[total]
@@ -438,8 +658,8 @@ impl Stage {
     }
 
     #[total]
-    fn part_one(self, kind: u32, from: u32, to: u32, part: &Rows) -> Option<Stage>
-        ensures { result ≡ part_one kind from to part.now self }
+    fn part_one(self, kind: u32, from: u32, to: u32, prompt: u32, whole: u32, part: &Rows) -> Option<Stage>
+        ensures { result ≡ part_one kind from to prompt whole part.now self }
     {
         if !self.part_takes(kind == DECODE, from == 0, part) {
             return None;
@@ -448,12 +668,22 @@ impl Stage {
         let rows = (part.tokens.len() + part.drafts.len()) as u32;
         if to < LAYERS {
             let mut this = self.put(part.slot, Known { rows: 0, ..known });
-            this.half = Some(Half { slot: part.slot, from: part.from, rows: rows as u64, layer: to });
+            this.half = Some(Half { part: copy_part(part), kind, prompt, layer: to });
             return Some(this);
         }
-        let (unsure, last) = (part.drafts.len() > 0, smaller(REMEMBERED, smaller(REMEMBERED, known.last) + rows));
-        let end = !unsure && kind != PROMPT;
-        Some(self.put(part.slot, Known { length: part.from + rows, from: part.from, rows, unsure, last, window: true, end }))
+        let unsure = part.drafts.len() > 0 && !is_branch(&self.forked, part.slot);
+        let next = Known {
+            length: part.from + rows,
+            from: part.from,
+            rows,
+            unsure,
+            last: smaller(REMEMBERED, smaller(REMEMBERED, known.last) + rows),
+            whole: if whole > 0 { whole } else { known.whole },
+            kept: known.kept,
+            window: true,
+            end: !unsure && kind != PROMPT,
+        };
+        Some(self.put(part.slot, next))
     }
 }
 
@@ -462,7 +692,7 @@ impl Stage {
 pub fn fresh() -> Known
     ensures { result ≡ fresh }
 {
-    Known { length: 0, from: 0, rows: 0, unsure: false, last: 0, window: true, end: false }
+    Known { length: 0, from: 0, rows: 0, unsure: false, last: 0, whole: 0, kept: 0, window: true, end: false }
 }
 
 #[total]
@@ -473,11 +703,26 @@ fn smaller(one: u32, other: u32) -> u32
 }
 
 #[total]
+fn larger(one: u64, other: u64) -> u64
+    ensures { result ≡ larger one other }
+{
+    if one < other { other } else { one }
+}
+
+/// `one - other`, or 0 if that is less.
+#[total]
+fn less(one: u32, other: u32) -> u32
+    ensures { result ≡ one - other }
+{
+    if other < one { one - other } else { 0 }
+}
+
+#[total]
 fn is_half(half: &Option<Half>, slot: u32) -> bool
     ensures { result ≡ is_half half.now slot }
 {
     match half {
-        Some(half) => half.slot == slot,
+        Some(half) => half.part.slot == slot,
         None => false,
     }
 }
@@ -495,6 +740,8 @@ fn cut_known(half: bool, one: &Cut, known: &Known) -> Known
         rows: 0,
         unsure: false,
         last: if lost < known.last { known.last - lost } else { 0 },
+        whole: known.whole,
+        kept: known.kept,
         window: known.window && !half && (same || known.unsure && known.from <= one.length),
         end: if one.rows == 0 { known.end && !half && same } else { known.unsure || known.end },
     }
@@ -516,12 +763,13 @@ fn without(points: &[Point], number: u32) -> Vec<Point>
     left
 }
 
+/// Rows of images are refused: no order says yet what is in them.
 #[total]
 fn tokens_fit(tokens: &[u32]) -> bool
     ensures { result ≡ tokens_fit tokens.now }
 {
     for &token in tokens {
-        if token >= VOCABULARY {
+        if token >= VOCABULARY || token == IMAGE {
             return false;
         }
     }
@@ -532,6 +780,7 @@ fn tokens_fit(tokens: &[u32]) -> bool
 #[total]
 fn rows_in(parts: &[Rows]) -> u64
     ensures { result ≡ rows_in 0 parts.now }
+    ensures small { result ≤ 12884901885 }
 {
     let mut rows = 0;
     for part in parts {
@@ -573,25 +822,274 @@ fn is_in(slot: u32, parts: &[Rows]) -> bool
 
 /// A chunk that has stopped goes on where it was. Meanwhile only slots that write run, and not its own.
 #[total]
-fn half_takes(half: &Option<Half>, work: &Work) -> bool
-    ensures { result ≡ half_takes half.now work.now }
+fn half_takes(half: &Option<Half>, asked: &[Asked], work: &Work) -> bool
+    ensures { result ≡ half_takes half.now asked.now work.now }
 {
     let parts = work.parts.as_slice();
     let Some(half) = half else {
-        return work.from == 0 && (work.to == LAYERS || parts.len() == 1);
+        return work.from == 0;
     };
     if work.from == 0 {
-        return work.to == LAYERS && work.kind == DECODE && !is_in(half.slot, parts);
+        return work.kind == DECODE && !is_in(half.part.slot, parts);
     }
-    work.from == half.layer && work.kind != DECODE && goes_on(half, parts)
+    work.from == half.layer && work.kind == half.kind && prompt_of(asked) == half.prompt && goes_on(&half.part, parts)
 }
 
+/// Whether this is the same part again, and no other.
 #[total]
-fn goes_on(half: &Half, parts: &[Rows]) -> bool
+fn goes_on(half: &Rows, parts: &[Rows]) -> bool
     ensures { result ≡ goes_on half.now parts.now }
 {
     let [part] = parts else {
         return false;
     };
-    part.slot == half.slot && part.from == half.from && rows_in(parts) == half.rows
+    same_part(half, part)
+}
+
+#[total]
+fn same_part(one: &Rows, other: &Rows) -> bool
+    ensures { result ≡ same_part one.now other.now }
+{
+    one.slot == other.slot && one.from == other.from && same_words(one.tokens.as_slice(), other.tokens.as_slice())
+        && same_words(one.drafts.as_slice(), other.drafts.as_slice())
+        && same_tables(one.tables.as_slice(), other.tables.as_slice())
+}
+
+#[total]
+fn same_words(one: &[u32], other: &[u32]) -> bool
+    ensures { result ≡ same_words one.now other.now }
+{
+    one.len() == other.len() && starts_with(one, other)
+}
+
+#[total]
+fn same_tables(one: &[Vec<u32>], other: &[Vec<u32>]) -> bool
+    ensures { result ≡ same_tables one.now other.now }
+{
+    let (mut one, mut other) = (one, other);
+    while let [first, later @ ..] = one {
+        let [second, others @ ..] = other else {
+            return false;
+        };
+        if !same_words(first.as_slice(), second.as_slice()) {
+            return false;
+        }
+        one = later;
+        other = others;
+    }
+    other.len() == 0
+}
+
+#[total]
+fn copy_part(part: &Rows) -> Rows
+    ensures { result ≡ part.now }
+{
+    let mut tables = Vec::new();
+    for table in part.tables.as_slice() {
+        tables.push(copy(table.as_slice(), table.len()));
+    }
+    Rows {
+        slot: part.slot,
+        from: part.from,
+        tokens: copy(part.tokens.as_slice(), part.tokens.len()),
+        drafts: copy(part.drafts.as_slice(), part.drafts.len()),
+        tables,
+    }
+}
+
+/// How long the first part's prompt is.
+#[total]
+fn prompt_of(asked: &[Asked]) -> u32
+    ensures { result ≡ prompt_of asked.now }
+{
+    match asked {
+        [one, ..] => one.prompt,
+        _ => 0,
+    }
+}
+
+/// The position after the last row of the first part.
+#[total]
+fn end_of(parts: &[Rows]) -> u64
+    ensures { result ≡ specs.end_of parts.now }
+{
+    match parts {
+        [part, ..] => part.from as u64 + rows_in(parts),
+        _ => 0,
+    }
+}
+
+/// A prompt that is alone in its pass, and longer than that: the upper layers only run the rows that its end needs.
+#[total]
+fn leaves_out(kind: u32, asked: &[Asked], parts: &[Rows]) -> u32
+    ensures { result ≡ leaves_out kind asked.now parts.now }
+{
+    let prompt = prompt_of(asked);
+    if kind != DECODE && parts.len() == 1 && end_of(parts) < prompt as u64 { prompt } else { 0 }
+}
+
+/// Whether a chunk may stop before a layer: if it is one prompt's, and the ranks share its rows.
+#[total]
+fn stops_well(rows: u64, to: u32, parts: &[Rows]) -> bool
+    ensures { result ≡ stops_well rows to parts.now }
+{
+    parts.len() == 1 && rows >= MANY && to >= STOPS.0 && to <= STOPS.1 && to != STOPS.2
+}
+
+// ## Pages
+
+#[total]
+fn pages_for(entries: u64) -> u64
+    ensures { result ≡ pages_for entries }
+{
+    entries / PAGE + if entries % PAGE == 0 { 0 } else { 1 }
+}
+
+/// Whether the tables have a page for each entry of so many tokens. Three sources have an entry for each two tokens.
+/// The mover leaves out entries without a page, and says nothing.
+#[total]
+fn cover(tables: &[Vec<u32>], reach: u64) -> bool
+    ensures { result ≡ cover tables.now reach }
+{
+    let [first, second, third, last] = tables else {
+        return false;
+    };
+    let halves = pages_for(reach / 2);
+    halves <= first.len() as u64 && halves <= second.len() as u64 && halves <= third.len() as u64
+        && pages_for(reach) <= last.len() as u64
+}
+
+/// So many of its tokens the slot has to have pages for: those with this pass, those that another slot had already, and
+/// those of its branches.
+#[total]
+fn reach_of(forked: &Option<Forked>, known: &Known, part: &Rows) -> u64
+    requires fits { part.now.from + rows_of part.now ≤ 1048576 }
+    ensures { result ≡ reach_of forked.now known.now part.now }
+{
+    let end = part.from as u64 + (part.tokens.len() + part.drafts.len()) as u64;
+    let end = if part.from < known.kept { larger(end, known.kept as u64) } else { end };
+    match forked {
+        Some(forked) => {
+            if forked.slot == part.slot { longest(forked.base, forked.branches.as_slice(), end) } else { end }
+        }
+        None => end,
+    }
+}
+
+// ## Branches
+
+/// How many tokens the branch in this slot has.
+#[total]
+fn length_of(slot: u32, branches: &[Branch]) -> Option<u32>
+    ensures { result ≡ length_of slot branches.now }
+{
+    for one in branches {
+        if one.slot == slot {
+            return Some(one.length);
+        }
+    }
+    None
+}
+
+#[total]
+fn is_branch(forked: &Option<Forked>, slot: u32) -> bool
+    ensures { result ≡ is_branch forked.now slot }
+{
+    match forked {
+        Some(forked) => match length_of(slot, forked.branches.as_slice()) {
+            Some(_) => true,
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// Whether a slot has branches, or is one.
+#[total]
+fn in_fork(forked: &Option<Forked>, slot: u32) -> bool
+    ensures { result ≡ in_fork forked.now slot }
+{
+    match forked {
+        Some(both) => both.slot == slot || is_branch(forked, slot),
+        None => false,
+    }
+}
+
+/// The last position of the branches, or `end` if that is later.
+#[total]
+fn longest(base: u32, branches: &[Branch], end: u64) -> u64
+    ensures { result ≡ longest base branches.now end }
+{
+    let mut end = end;
+    for one in branches {
+        end = larger(end, base as u64 + one.depth as u64 + 1 + one.length as u64);
+    }
+    end
+}
+
+/// What is known of the slot after its winner lost so many of its tokens.
+#[total]
+fn join_known(lost: u32, winner: &Known, known: &Known) -> Known
+    ensures { result ≡ join_known lost winner.now known.now }
+{
+    Known {
+        length: less(winner.length, lost),
+        from: known.from,
+        rows: 0,
+        unsure: false,
+        last: less(winner.last, lost),
+        whole: known.whole,
+        kept: known.kept,
+        window: true,
+        end: true,
+    }
+}
+
+/// The pass after `Fork` has the slot with all drafts that come before a branch, and all rows of each branch. After it
+/// comes `Join`.
+///
+/// The mover runs other passes too, before that one and after it. Before it that would only make the slot wait, and
+/// after it nobody knows yet what the slot goes on with.
+#[total]
+fn fork_takes(forked: &Option<Forked>, work: &Work) -> bool
+    ensures { result ≡ fork_takes forked.now work.now }
+{
+    let Some(forked) = forked else {
+        return true;
+    };
+    let parts = work.parts.as_slice();
+    !forked.ran && work.kind == DECODE && branches_run(rows_at(forked.slot, parts), parts, forked.branches.as_slice())
+}
+
+#[total]
+fn branches_run(own: u64, parts: &[Rows], branches: &[Branch]) -> bool
+    ensures { result ≡ branches_run own parts.now branches.now }
+{
+    for one in branches {
+        if !((one.depth as u64) < own && rows_at(one.slot, parts) == one.length as u64) {
+            return false;
+        }
+    }
+    true
+}
+
+/// How many rows a slot has in a pass.
+#[total]
+fn rows_at(slot: u32, parts: &[Rows]) -> u64
+    ensures { result ≡ rows_at slot parts.now }
+{
+    for part in parts {
+        if part.slot == slot {
+            return count_rows(part);
+        }
+    }
+    0
+}
+
+#[total]
+fn count_rows(part: &Rows) -> u64
+    ensures { result ≡ rows_in 0 [ part.now ] }
+{
+    let (count, drafts) = (part.tokens.len() as u64, part.drafts.len() as u64);
+    if count > 4294967295 || drafts > 4294967295 { 4294967296 } else { count + drafts }
 }
