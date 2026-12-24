@@ -1,6 +1,6 @@
 -- What it means to cut reads up, and to hear of them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.reads.types use Answer, Batch, Broken, Filler, Heard, Read, Unknown, Whole
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -8,6 +8,12 @@ from native.List use get_elem?, length, set
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+
+abbrev pub covering : (start bytes end : ℕ) → Option (ℕ × ℕ)
+covering start bytes end =
+    let first = start / 65536 * 65536 in
+    let last = (start + bytes + 65535) / 65536 * 65536 in
+    cond (ltb 0 bytes && (eqb (end % 65536) 0 && leb (start + bytes) end)) (some (first, last - first)) none
 
 abbrev pub is_size : (most : ℕ) → Bool
 is_size most = not (eqb most 0) && eqb (most % 4096) 0

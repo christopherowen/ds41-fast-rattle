@@ -251,6 +251,77 @@ fn aligned(room: &mut Vec<u8>, len: usize) -> &mut [u8] {
     &mut room[skip..][..len]
 }
 
+fn directory(file: &File, room: &mut Vec<u8>) -> Result<(Header, Vec<Entry>)> {
+    file.read_exact_at(aligned(room, ALIGNED), 0).during("read the header")?;
+    let header = header(aligned(room, ALIGNED))?;
+    let length = file.metadata().during("ask for the length")?.len();
+    check!(length >= header.end as u64, "the file ends after {length} of {} bytes", header.end);
+    let front = aligned(room, header.data);
+    file.read_exact_at(front, 0).during("read the table")?;
+    let table = front[header.table..].chunks_exact(ENTRY).take(header.entries);
+    let entries = table.map(|bytes| entry(bytes, &header)).collect::<Result<Vec<_>>>()?;
+    Ok((header, entries))
+}
+
+fn by_name(entries: Vec<Entry>) -> Result<HashMap<String, Entry>> {
+    let mut names = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(twice) = names.insert(entry.name.clone(), entry) {
+            return Err(Error(format!("`{}` is there twice", twice.name)));
+        }
+    }
+    Ok(names)
+}
+
+/// The rank pack kept open for routed FP4 weights. Only the directory and one read buffer stay here.
+/// Scales, row offsets and device pointers are separate. This does not load a model.
+pub struct ExpertFile {
+    file: File,
+    header: Header,
+    entries: HashMap<String, Entry>,
+    room: Vec<u8>,
+    inner: usize,
+}
+
+impl ExpertFile {
+    /// Check the requested rank and the partition before any weight is read.
+    pub fn open(path: &Path, rank: usize, ranks: usize) -> Result<Self> {
+        let file = open(path).during(path.display())?;
+        let (header, entries) = directory(&file, &mut Vec::new())?;
+        check!(rank == header.rank && ranks == header.ranks, "wrong rank or number of ranks in the pack");
+        let whole = crate::model::INNER * crate::model::RANKS;
+        check!(whole.is_multiple_of(ranks) && (whole / ranks).is_multiple_of(32), "uneven expert partition");
+        Ok(Self { file, header, entries: by_name(entries)?, room: Vec::new(), inner: whole / ranks })
+    }
+
+    /// Read one main layer's expert in the order of `bind_experts`. Return nothing on a short read
+    /// or a wrong checksum, even if the earlier matrices were good.
+    pub fn read(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        use crate::model::{EXPERTS, HIDDEN, LAYERS};
+        check!(layer < LAYERS && expert < EXPERTS, "no expert {expert} in layer {layer}");
+        let mut weights = [Vec::new(), Vec::new(), Vec::new()];
+        for (out, which) in weights.iter_mut().zip([1, 3, 2]) {
+            let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.weight");
+            let tensor = self.entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))?;
+            let shape = if which == 2 { [HIDDEN, self.inner / 2] } else { [self.inner, HIDDEN / 2] };
+            check!(tensor.kind == Kind::Fp4 && tensor.shape == shape, "wrong type or shape for `{name}`");
+            check!(tensor.start.is_multiple_of(16), "unaligned weight `{name}`");
+            let start = (self.header.data + tensor.start) as u64;
+            let bytes = u32::try_from(tensor.bytes).map_err(|_| Error(format!("`{name}` is too long")))?;
+            let (first, len) = mover_disk::rules::covering(start, bytes, self.header.end as u64)
+                .ok_or_else(|| Error(format!("bad range for `{name}`")))?;
+            let buffer = aligned(&mut self.room, len as usize);
+            self.file.read_exact_at(buffer, first).during(&name)?;
+            let data = &buffer[(start - first) as usize..][..tensor.bytes];
+            let mut sum = Sum::new(tensor);
+            sum.add(data);
+            check!(sum.end()?.is_none(), "short weight `{name}`");
+            out.extend_from_slice(data);
+        }
+        Ok(weights)
+    }
+}
+
 impl Pack {
     /// Puts the file on the GPU. `check` says whether the checksums are taken, which costs more than reading.
     /// `PackVmmLoader::load_file`.
@@ -261,14 +332,7 @@ impl Pack {
     fn load_from(device: &Device, path: &Path, check: bool) -> Result<Self> {
         let file = open(path).during("open")?;
         let mut room = Vec::new();
-        file.read_exact_at(aligned(&mut room, ALIGNED), 0).during("read the header")?;
-        let header = header(aligned(&mut room, ALIGNED))?;
-        let length = file.metadata().during("ask for the length")?.len();
-        check!(length >= header.end as u64, "the file ends after {length} of {} bytes", header.end);
-        let front = aligned(&mut room, header.data);
-        file.read_exact_at(front, 0).during("read the table")?;
-        let table = front[header.table..].chunks_exact(ENTRY).take(header.entries);
-        let mut entries = table.map(|bytes| entry(bytes, &header)).collect::<Result<Vec<_>>>()?;
+        let (header, mut entries) = directory(&file, &mut room)?;
         entries.sort_by_key(|entry| entry.start);
 
         let size = header.end - header.data;
@@ -293,12 +357,7 @@ impl Pack {
         // SAFETY: the file is open, and this only says that its pages needn't stay in memory.
         unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         device.settle()?;
-        let mut names = HashMap::with_capacity(entries.len());
-        for entry in entries {
-            if let Some(twice) = names.insert(entry.name.clone(), entry) {
-                return Err(Error(format!("`{}` is there twice", twice.name)));
-            }
-        }
+        let names = by_name(entries)?;
         Ok(Self { rank: header.rank, ranks: header.ranks, entries: names, bytes: bytes.fix()?, device: device.clone() })
     }
 
@@ -363,6 +422,50 @@ mod tests {
     fn read(bytes: &[u8]) -> Result<Entry> {
         let header = header(bytes)?;
         entry(&bytes[header.table..], &header)
+    }
+
+    #[test]
+    fn one_expert_from_a_two_rank_pack() {
+        let bytes = 1152 * 2560;
+        let end = (ALIGNED + 3 * (bytes + 256)).next_multiple_of(ALIGNED);
+        let mut pack = front(|_| {});
+        pack[12..16].copy_from_slice(&1u32.to_le_bytes());
+        pack[16..20].copy_from_slice(&2u32.to_le_bytes());
+        pack[24..32].copy_from_slice(&3u64.to_le_bytes());
+        pack[48..56].copy_from_slice(&(end as u64).to_le_bytes());
+        pack.truncate(HEADER);
+        pack.resize(end, 0);
+        for (i, which) in [2, 3, 1].into_iter().enumerate() {
+            let start = ALIGNED + 256 + i * (bytes + 256);
+            let data = &mut pack[start..start + bytes];
+            data.fill(which);
+            let digest = sum(data);
+            let at = HEADER + i * ENTRY;
+            let tensor = &mut pack[at..at + ENTRY];
+            let name = format!("layers.0.ffn.experts.1.w{which}.weight");
+            tensor[..name.len()].copy_from_slice(name.as_bytes());
+            tensor[128] = 4; // MXFP4
+            tensor[136] = 2;
+            let (rows, columns) = if which == 2 { (5120, 576) } else { (1152, 2560) };
+            for (at, value) in [(144, rows), (152, columns), (176, start), (184, bytes), (192, bytes)] {
+                tensor[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
+            }
+            tensor[200..232].copy_from_slice(&digest);
+        }
+        let path = std::env::temp_dir().join(format!("expert-{}.ds41", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        file.write_all_at(&pack, 0).unwrap();
+        let opened = ExpertFile::open(&path, 1, 2);
+        std::fs::remove_file(path).unwrap();
+        let mut reader = opened.unwrap();
+        assert!(reader.read(0, 2).is_err());
+        let weights = reader.read(0, 1).unwrap();
+        for (matrix, which) in weights.iter().zip([1, 3, 2]) {
+            assert_eq!(matrix.len(), bytes);
+            assert!(matrix.iter().all(|&byte| byte == which));
+        }
+        file.write_all_at(&[0], (ALIGNED + 256) as u64).unwrap();
+        assert!(reader.read(0, 1).is_err());
     }
 
     #[test]

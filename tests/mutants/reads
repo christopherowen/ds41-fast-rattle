@@ -99,3 +99,23 @@ answer.got >= 2_147_483_648 {
         self.is_over() && !self.failed
 =>
         !self.failed
+----
+bytes == 0 || end % 65536 != 0
+=>
+end % 65536 != 0
+----
+end % 65536 != 0
+=>
+end % 4096 != 0
+----
+bytes as u64 > end - start
+=>
+bytes as u64 >= end - start
+----
+skip + bytes as u64 + 65535
+=>
+skip + bytes as u64 + 65534
+----
+Some((start - skip, len))
+=>
+Some((start, len))

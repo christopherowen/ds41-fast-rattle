@@ -8,10 +8,11 @@
 //! - 2, a long `first`, `fillers`, a count, the length of each piece, a count, and for each answer of the disk a long name
 //!   and its bytes. The answer has for each 0 to 3 for whole, broken, a filler and unknown, and then whether the batch is
 //!   over, and whether it is good.
+//! - 3, a long start, length and long file end. Returns 0 or 1 and two longs for the enclosing blocks.
 
 #![targets("x86_64-linux")]
 
-use reads::{fillers_for, split, Answer, Batch, Heard, Read};
+use reads::{covering, fillers_for, split, Answer, Batch, Heard, Read};
 use std::io;
 use std::vec::Vec;
 
@@ -29,6 +30,16 @@ fn main() -> u8 {
         } else if kind == 1 {
             let (count, depth) = (next(&input, &mut at), next(&input, &mut at));
             put(&mut output, fillers_for(count, depth));
+        } else if kind == 3 {
+            let (start, bytes, end) = (long(&input, &mut at), next(&input, &mut at), long(&input, &mut at));
+            match covering(start, bytes, end) {
+                None => put(&mut output, 0),
+                Some((first, len)) => {
+                    put(&mut output, 1);
+                    output.extend_from_copies(&first.to_le_bytes());
+                    output.extend_from_copies(&len.to_le_bytes());
+                }
+            }
         } else {
             hear(&input, &mut at, &mut output);
         }
