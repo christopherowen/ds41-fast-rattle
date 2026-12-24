@@ -1,0 +1,97 @@
+-- If the ranks don't agree whether there is memory for a picture, then the engine ends.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Rattle.crew.specs.History use IsLook
+from Rattle.crew.specs.Root use
+    all_in, any_full, closes, did_of, fails, is_full, other_than, refuses, same_did, settles, undoes
+from Rattle.crew.types use
+    reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root
+from Rattle.orders.types use Answer, Order
+from RattleGenerated.Prelude use cond
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Each other rank said `Full`, or each did what it was told.
+abbrev pub AllSaid : (full : Bool) → List (Option Reply) → Type 0
+AllSaid full replies =
+    (at : ℕ) → at < length replies
+      → (reply : Reply) × (get_or replies at none ≡ some reply) × (is_full reply.did ≡ full)
+
+same_is : (own_is_full : Bool) (reply : Reply) → same_did own_is_full (some reply) ≡ true → is_full reply.did ≡ own_is_full
+same_is true _ same = same
+same_is false _ same = grind only same
+
+one_more : {full : Bool} {reply : Reply} {replies : List (Option Reply)} → is_full reply.did ≡ full → AllSaid full replies
+    → AllSaid full (some reply ∷ replies)
+one_more {reply = reply} said _ zero _ = (reply, refl, said)
+one_more _ rest (suc at) inside = rest at (omega only inside)
+
+none_other : (own_is_full : Bool) (rank : ℕ) (replies : List (Option Reply)) → other_than own_is_full rank replies ≡ none
+    → AllSaid own_is_full replies
+none_other _ _ [] _ = λ _ inside. absurd (omega only inside)
+none_other _ _ (none ∷ _) is = absurd (grind only is)
+none_other own_is_full rank (some reply ∷ replies) is =
+    one_or_other (none_other own_is_full (rank + 1) replies) (same_did own_is_full (some reply)) refl is
+  where
+    one_or_other : (other_than own_is_full (rank + 1) replies ≡ none → AllSaid own_is_full replies)
+        → (same : Bool) → same_did own_is_full (some reply) ≡ same
+        → cond same (other_than own_is_full (rank + 1) replies) (some rank) ≡ none
+        → AllSaid own_is_full (some reply ∷ replies)
+    one_or_other _ false _ never = absurd (grind only never)
+    one_or_other later true same rest = one_more (same_is own_is_full reply same) (later rest)
+
+none_full : (replies : List (Option Reply)) → all_in replies ≡ true → any_full replies ≡ false → AllSaid false replies
+none_full [] _ _ = λ _ inside. absurd (omega only inside)
+none_full (none ∷ _) all _ = absurd (grind only all)
+none_full (some reply ∷ replies) all nobody =
+    one_more (grind only nobody) (none_full replies (grind only all) (grind only nobody))
+
+-- What rank 0 can make of a `Look` once all have answered.
+abbrev pub Outcome : Root → Answer → News × Root → Type 0
+Outcome me own outcome =
+    -- All did it.
+    ((outcome ≡ (News.Done own, record me { phase = Phase.Idle })) × (is_full (did_of own) ≡ false)
+      × AllSaid false me.replies)
+    -- None has memory for it, and all go on.
+    ⊎ ((outcome ≡ (News.Full, record me { phase = Phase.Idle })) × (is_full (did_of own) ≡ true) × AllSaid true me.replies)
+    -- They don't agree, and the engine ends.
+    ⊎ ((rank : ℕ) × (outcome ≡ fails me rank))
+
+refused : (me : Root) (own : Answer) (own_is_full : Bool) → is_full (did_of own) ≡ own_is_full
+    → (is_full (did_of own) || any_full me.replies) ≡ true
+    → (other : Option ℕ) → other_than own_is_full 1 me.replies ≡ other → Outcome me own (refuses me other)
+refused me _ _ _ _ (some rank) _ = inr (inr (rank % 4294967296, refl))
+refused me own true own_full _ none is = inr (inl (refl, own_full, none_other true 1 me.replies is))
+refused me own false own_not some_full none is =
+    absurd (nobody_is me.replies (none_other false 1 me.replies is) (grind only (own_not, some_full)))
+  where
+    nobody_is : (replies : List (Option Reply)) → AllSaid false replies → any_full replies ≡ true → ⊥
+    nobody_is [] _ never = grind only never
+    nobody_is (one ∷ replies) all some_is =
+        let (_, is, not_full) = all 0 (omega only) in
+        nobody_is replies (λ at inside. all (suc at) (omega only inside)) (grind only (is, not_full, some_is))
+
+look_closes : (me : Root) (number rows columns : ℕ) (patches : List ℕ) (own : Answer) → all_in me.replies ≡ true
+    → (some_full : Bool) → (is_full (did_of own) || any_full me.replies) ≡ some_full
+    → Outcome me own
+        (cond some_full (undoes me (Order.Look number rows columns patches) (is_full (did_of own)))
+          (News.Done own, record me { phase = Phase.Idle }))
+look_closes me _ _ _ _ own _ true some_is =
+    refused me own (is_full (did_of own)) refl some_is (other_than (is_full (did_of own)) 1 me.replies) refl
+look_closes me _ _ _ _ own all false none_is =
+    inl (refl, grind only none_is, none_full me.replies all (grind only none_is))
+
+-- Rank 0 settles a `Look` when nothing is missing. A rank that alone says `Full`, or alone doesn't, ends the engine. No
+-- rank fails here: that has ended it already (`counts`). And `back` is set only for an `Unmap` (`RootSlabs`).
+pub looks_agree : (me : Root) (order : Order) (own : Answer) → IsLook order → all_in me.replies ≡ true
+    → Outcome me own (settles me order (some own) false)
+looks_agree me order own (number, rows, columns, patches, is) all =
+    subst (λ (order : Order). Outcome me own (settles me order (some own) false)) (sym is)
+      (subst (λ (in_ : Bool). Outcome me own
+          (cond in_ (closes me (Order.Look number rows columns patches) own false)
+            (News.Wait, record me { phase = Phase.Waiting (record { order = Order.Look number rows columns patches; own = some own; back = false; }) })))
+        (sym all) (look_closes me number rows columns patches own all (is_full (did_of own) || any_full me.replies) refl))

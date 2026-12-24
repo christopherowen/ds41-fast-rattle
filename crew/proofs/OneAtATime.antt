@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.crew.specs.History use RootMet, is_from, is_new, is_own, root_meets, sends, undoes_in, waits_for
 from Rattle.crew.specs.Root use
     all_in, any_full, closes, counts, did_of, ends, fails, gives_in, has_room_for, hears_in, is_full, may_come, misses, missing_from, missing_in,
-    nobody, own_in, settles, undoes, waits
+    nobody, other_than, own_in, refuses, settles, undoes, waits
 from Rattle.crew.types use
     reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root, root-Round as Round,
     root-Sent as Sent
@@ -188,6 +188,10 @@ Anew me step =
     → (round : Round) × (step.2.phase ≡ Phase.Waiting round) × (step.2.replies ≡ nobody (length me.replies))
       × (step.1 ≡ [] ⊎ (round.own ≡ none))
 
+refuses_anew : (me now : Root) (other : Option ℕ) → Anew me (undoes_in (refuses now other))
+refuses_anew _ _ none = λ sent. absurd (grind only sent)
+refuses_anew _ _ (some _) = λ sent. absurd (grind only sent)
+
 undo_anew : (me now : Root) → length now.replies ≡ length me.replies → (order : Order) (own_is_full : Bool)
     → Anew me (undoes_in (undoes now order own_is_full))
 undo_anew me now long (Order.Map slabs) true =
@@ -196,6 +200,7 @@ undo_anew me now long (Order.Map slabs) true =
 undo_anew me now long (Order.Map slabs) false =
     if_true (λ (outcome : News × Root). Anew me (undoes_in outcome)) (message_fits (Order.Unmap slabs))
       (λ _ _. (_, refl, ap nobody long, inr refl)) (λ sent. absurd (grind only sent))
+undo_anew me now long (Order.Look _ _ _ _) own_is_full = refuses_anew me now (other_than own_is_full 1 now.replies)
 undo_anew me now long order own_is_full = λ sent. absurd (grind only sent)
 
 settle_anew : (me now : Root) → length now.replies ≡ length me.replies → (order : Order) (own : Option Answer) (back : Bool)

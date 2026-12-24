@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod History
 pub mod Inbox
+pub mod Looks
 pub mod Memory
 pub mod Missing
 pub mod OneAtATime

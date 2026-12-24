@@ -226,6 +226,8 @@ fn done_in(order: Order, answer: &Answer) -> (Did, Phase)
         Answer::Failed { .. } => (Did::Failed, Phase::Ended),
         Answer::Full => match order {
             Order::Map { slabs } => (Did::Full, Phase::Refused(slabs)),
+            // There is nothing to give back.
+            Order::Look { .. } => (Did::Full, Phase::Idle),
             _ => (Did::Failed, Phase::Ended),
         },
         _ => match order {

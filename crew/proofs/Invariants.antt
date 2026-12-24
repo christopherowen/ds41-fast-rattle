@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.crew.crate.given as given
-from Rattle.crew.specs.Root use all_in, any_full, least_of, missing_from, missing_in, nobody
+from Rattle.crew.specs.Root use all_in, any_full, least_of, missing_from, missing_in, nobody, other_than
 from Rattle.crew.specs.Memory use available_from, number_at, read_on
 from Rattle.wire.specs use starts_with
 from Prim.Native.Nat use ◌+◌, ◌≤◌
@@ -53,6 +53,13 @@ abbrev pub root-least {𝓁} : given.root-least-given {𝓁, _}
 root-least = record {
   loop-index = λ now. (now.index ≤ length now.replies.now) × (some now.least ≡ least_of (drop now.index now.replies.now));
   loop-index-measure = λ now. now.index;
+}
+
+abbrev pub root-other_than {𝓁} : given.root-other_than-given {𝓁, _}
+root-other_than = record {
+  loop-rest = λ now. (now.at + length now.rest.now ≡ length now.replies.now)
+    × (other_than now.own_is_full (now.at + 1) now.rest.now ≡ other_than now.own_is_full 1 now.replies.now);
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub root-impl-Root-missing {𝓁} : given.root-impl-Root-missing-given {𝓁, _}

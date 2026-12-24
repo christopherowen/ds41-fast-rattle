@@ -1,6 +1,6 @@
 -- What rank 0 does with each order, and with what comes back.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
 from Rattle.crew.specs.Follower use has_room
 from Rattle.crew.types use
     reply-Did as Did, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root,
@@ -99,10 +99,11 @@ did_of Answer.Full = Did.Full
 did_of (Answer.Failed _) = Did.Failed
 did_of _ = Did.Done
 
--- Whether an order can go so. Only a `Map` can lack memory.
+-- Whether an order can go so. Only a `Map` and a `Look` can lack memory.
 abbrev pub counts : Order → Did → Bool
 counts _ Did.Done = true
 counts (Order.Map _) Did.Full = true
+counts (Order.Look _ _ _ _) Did.Full = true
 counts _ _ = false
 
 abbrev pub ends : Root → Root
@@ -116,7 +117,23 @@ abbrev pub goes_on : Order → Phase
 goes_on Order.Stop = Phase.Ended
 goes_on _ = Phase.Idle
 
--- A rank had no memory for the slabs of this order. Whoever has them gives them back.
+abbrev pub same_did : (own_is_full : Bool) → Option Reply → Bool
+same_did _ none = false
+same_did own_is_full (some reply) = cond own_is_full (is_full reply.did) (not (is_full reply.did))
+
+-- The first rank, from `rank` on, that said `Full` though rank 0's own mover didn't, or the other way round.
+abbrev pub other_than : (own_is_full : Bool) → (rank : ℕ) → List (Option Reply) → Option ℕ
+other_than _ _ [] = none
+other_than own_is_full rank (reply ∷ replies) =
+    cond (same_did own_is_full reply) (other_than own_is_full (rank + 1) replies) (some rank)
+
+-- No rank has the picture. If another rank says something else than its own mover, then the engine ends.
+abbrev pub refuses : Root → (other : Option ℕ) → News × Root
+refuses me none = (News.Full, record me { phase = Phase.Idle })
+refuses me (some rank) = fails me (rank % 4294967296)
+
+-- A rank had no memory for the slabs of this order. Whoever has them gives them back. There is nothing to give back of a
+-- picture, since all movers ask each other before one of them keeps it.
 abbrev pub undoes : Root → Order → (own_is_full : Bool) → News × Root
 undoes me (Order.Map slabs) own_is_full =
     cond (message_fits (Order.Unmap slabs))
@@ -126,6 +143,7 @@ undoes me (Order.Map slabs) own_is_full =
           replies = nobody (length me.replies);
         })
       (fails me 0)
+undoes me (Order.Look _ _ _ _) own_is_full = refuses me (other_than own_is_full 1 me.replies)
 undoes me _ _ = fails me 0
 
 -- All have answered.

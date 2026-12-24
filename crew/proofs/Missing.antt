@@ -6,7 +6,7 @@ from Rattle.crew.specs.History use
     RootMet, passes_on, root_history, root_meets, sends, sent_words, undo_words, undoes_in, words_of
 from Rattle.crew.specs.Root use
     all_in, any_full, closes, counts, did_of, ends, fails, gives_in, goes_on, has_room_for, hears_in, is_full, may_come,
-    misses, missing_from, missing_in, nobody, own_in, settles, undoes, waits
+    misses, missing_from, missing_in, nobody, other_than, own_in, refuses, settles, undoes, waits
 from Rattle.crew.types use
     reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root, root-Round as Round,
     root-Sent as Sent
@@ -42,11 +42,16 @@ if_so : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (te
 if_so _ true one _ = one refl
 if_so _ false _ other = other refl
 
+refuses_awake : (now : Root) (other : Option ℕ) → 0 < length now.replies → Fine (refuses now other)
+refuses_awake _ none others = (others, tt)
+refuses_awake _ (some _) others = (others, tt)
+
 undo_awake : (now : Root) (order : Order) (own_is_full : Bool) → 0 < length now.replies → Fine (undoes now order own_is_full)
 undo_awake now (Order.Map slabs) own_is_full others =
     let long : 0 < length (nobody (length now.replies)) = subst (0 <◌) (sym (long_nobody (length now.replies))) others in
     if_so Fine (message_fits (Order.Unmap slabs)) (λ _. (long, inr (nobody_yet (length now.replies) others)))
       (λ _. (others, tt))
+undo_awake now (Order.Look _ _ _ _) own_is_full others = refuses_awake now (other_than own_is_full 1 now.replies) others
 undo_awake now order own_is_full others = grind
 
 goes_awake : (order : Order) (replies : List (Option Reply)) → Awaits (goes_on order) replies
@@ -120,8 +125,13 @@ never_stuck me (met ∷ later) round awake waiting = never_stuck (root_meets me 
 abbrev Told : News × Root → Type 0
 Told outcome = undo_words outcome.0 ≡ words_of (undoes_in outcome).0
 
+refuses_told : (now : Root) (other : Option ℕ) → Told (refuses now other)
+refuses_told _ none = refl
+refuses_told _ (some _) = refl
+
 undo_told : (now : Root) (order : Order) (own_is_full : Bool) → Told (undoes now order own_is_full)
 undo_told now (Order.Map slabs) own_is_full = if_so Told (message_fits (Order.Unmap slabs)) (λ _. refl) (λ _. refl)
+undo_told now (Order.Look _ _ _ _) own_is_full = refuses_told now (other_than own_is_full 1 now.replies)
 undo_told now order own_is_full = grind
 
 settle_told : (now : Root) (order : Order) (own : Option Answer) (back : Bool) → Told (settles now order own back)

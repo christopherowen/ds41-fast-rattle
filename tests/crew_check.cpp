@@ -113,7 +113,7 @@ void memory() {
 
 // ## All ranks
 
-enum Kind { LOAD = 1, MAP, UNMAP, WARM, FORGET = 12, RESET = 13, CHOOSE = 15, STOP = 17 };
+enum Kind { LOAD = 1, MAP, UNMAP, WARM, FORGET = 12, RESET = 13, CHOOSE = 15, STOP = 17, LOOK = 40 };
 
 struct Rank {
     std::vector<Words> given;         // What its mover got.
@@ -127,6 +127,7 @@ struct Rank {
 };
 
 size_t runs = 0, orders = 0, refused = 0, early = 0, broken = 0, maps = 0, both_full = 0, stops = 0, least_known = 0;
+size_t looks = 0, no_picture = 0, disagreed = 0;
 
 Words list(uint32_t kind, const std::vector<uint32_t>& numbers) {
     Words order{kind, uint32_t(numbers.size() + 1), uint32_t(numbers.size())};
@@ -139,6 +140,9 @@ struct Run {
     std::vector<Words> sent;
     uint64_t slab_bytes, floor;
     bool idle = true, ended = false, undoing = false, any_full = false, faulty;
+    // Whether the movers have no memory for a picture. They ask each other, so all say the same, but for the `odd` one.
+    bool lacks = false;
+    size_t odd = ~size_t(0);
     Words now;
 
     uint64_t free() const {
@@ -168,7 +172,12 @@ struct Run {
             case 4: return list(RESET, {uint32_t(below(4)), uint32_t(4 + below(4))});
             case 5: return list(FORGET, {uint32_t(below(1000))});
             case 6: return Words{CHOOSE, 8, 1, uint32_t(below(8)), uint32_t(below(1000)), 7, 0, 0, 0x3f800000, 0};
-            default: return below(12) ? Words{WARM, 0} : Words{STOP, 0};
+            default: {
+                if (below(3)) return below(12) ? Words{WARM, 0} : Words{STOP, 0};
+                Words look{LOOK, 4 + 588, uint32_t(below(1000)), 1, 1, 588};
+                for (int i = 0; i < 588; ++i) look.push_back(uint32_t(below(1u << 30)));
+                return look;
+            }
         }
     }
 
@@ -177,7 +186,10 @@ struct Run {
         const Words& order = rank.busy;
         Words words{1, 0};
         if (order[0] == MAP && below(6) == 0) words = {2, 0}, rank.full = true;
-        else if (order[0] == CHOOSE) words = {3, 2, 1, uint32_t(below(129280))};
+        else if (order[0] == LOOK) {
+            rank.full = lacks != (size_t(&rank - ranks.data()) == odd);
+            if (rank.full) words = {2, 0};
+        } else if (order[0] == CHOOSE) words = {3, 2, 1, uint32_t(below(129280))};
         if (order[0] == MAP && !rank.full) for (size_t i = 3; i < order.size(); ++i) expect(rank.slabs.insert(order[i]).second, "mapped twice", order);
         if (order[0] == UNMAP) for (size_t i = 3; i < order.size(); ++i) expect(rank.slabs.erase(order[i]) == 1, "wasn't mapped", order);
         rank.left.assign(reinterpret_cast<const char*>(words.data()), words.size() * 4);
@@ -193,6 +205,7 @@ struct Run {
     void goes_out(const Words& order, bool own) {
         for (Rank& rank : ranks) expect(rank.replied && rank.busy.empty(), "an order went out too early", order);
         sent.push_back(order), now = order, idle = false, any_full = false;
+        lacks = below(3) == 0, odd = below(10) ? ~size_t(0) : below(ranks.size());
         for (size_t i = 0; i < ranks.size(); ++i) {
             if (i > 0) ranks[i].coming.push_back(order);
             ranks[i].replied = i == 0 && !own;
@@ -208,6 +221,12 @@ struct Run {
         if (undoing) {
             expect(said == Words{33}, "nobody has the slabs", said);
             undoing = false, idle = true;
+        } else if (now[0] == LOOK && odd < ranks.size()) {
+            expect(said == Words{34, odd == 0 ? 1u : uint32_t(odd)}, "the ranks don't agree, and it has to end", said);
+            nothing_more(), ++disagreed;
+        } else if (now[0] == LOOK && any_full) {
+            expect(said == Words{33}, "no rank has the picture", said);
+            idle = true, ++no_picture;
         } else if (any_full) {
             const bool own = !ranks[0].full;
             Words undo = now;
@@ -246,7 +265,7 @@ struct Run {
         }
         question.insert(question.end(), next.begin(), next.end());
         const Words said = ask(question);
-        ++orders, maps += next[0] == MAP;
+        ++orders, maps += next[0] == MAP, looks += next[0] == LOOK;
         if (!fits(next, known, free)) { ++refused; return expect(said == Words{1}, "rank 0 has no memory", said); }
         Words wanted{0};
         wanted.insert(wanted.end(), next.begin(), next.end());
@@ -308,6 +327,15 @@ struct Run {
         news(ask({6, who, reply[0], reply[1]}), who);
     }
 
+    // It has ended.
+    void nothing_more() {
+        Words again{4};
+        maybe(again, true, ~0u);
+        again.insert(again.end(), {WARM, 0});
+        expect(ask(again) == Words{2}, "nothing goes out any more", again);
+        ended = true;
+    }
+
     // One of the ways in which all ends. Afterwards nothing may go out, whatever comes.
     void breaks() {
         ++broken;
@@ -348,15 +376,12 @@ struct Run {
             }
         }
         expect(said == Words{34, named}, "it has to end", said);
-        Words again{4};
-        maybe(again, true, ~0u);
-        again.insert(again.end(), {WARM, 0});
-        expect(ask(again) == Words{2}, "nothing goes out any more", again);
-        ended = true;
+        nothing_more();
     }
 
     // Each mover was given all orders in turn, up to some point, but for each `Map` that its rank had no memory for,
     // together with the `Unmap` after it. If the mover itself said `Full`, it was given the `Map`, but not the `Unmap`.
+    // After a `Look` without memory nothing comes for it.
     // That is `Deals` in crew/specs/History.antt. The same `Map` may come twice, so all ways to skip some are tried.
     void check_given() const {
         for (size_t who = 0; who < ranks.size(); ++who) {
@@ -374,7 +399,7 @@ struct Run {
                     if (undone) found[i + 2].insert(at);
                     if (at == given.size() || given[at] != own) continue;
                     all = all || at + 1 == given.size();
-                    if (!ranks[who].said_full[at]) found[i + 1].insert(at + 1);
+                    if (!ranks[who].said_full[at] || sent[i][0] == LOOK) found[i + 1].insert(at + 1);
                     else if (undone) found[i + 2].insert(at + 1);
                 }
             }
@@ -446,6 +471,8 @@ int main(int argc, char** argv) {
     std::printf("%zu texts of /proc/meminfo, of which %zu had a number, and %zu sums, of which %zu fitted\n", texts, numbers, sums, fitting);
     std::printf("%zu runs with %zu orders, %zu of them a Map: %zu times a rank had no memory, and %zu times more than one\n",
                 runs, orders, maps, refused, both_full);
+    std::printf("%zu of them a Look: %zu times no rank had memory, and %zu times the ranks didn't agree\n",
+                looks, no_picture, disagreed);
     std::printf("%zu orders came too early or were wrong, %zu runs broke, %zu ended with Stop, %zu knew the least memory\n",
                 early, broken, stops, least_known);
     std::printf("[PASS]\n");

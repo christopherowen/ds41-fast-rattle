@@ -185,6 +185,10 @@ abbrev pub has_after : Follower → Phase → List Met → (has : ℕ → Bool) 
 has_after _ _ [] has = has
 has_after me phase (met ∷ later) has = has_after me (meets me phase met).2 later (changes phase met has)
 
+abbrev pub IsLook : Order → Type 0
+IsLook order =
+    (number : ℕ) × (rows : ℕ) × (columns : ℕ) × (patches : List ℕ) × (order ≡ Order.Look number rows columns patches)
+
 -- No `Map` names a slab that has memory. Rank 0 sees to that.
 abbrev pub IsNew : Order → (has : ℕ → Bool) → Type 0
 IsNew (Order.Map slabs) has = (slab : ℕ) → is_among slab slabs ≡ true → has slab ≡ false

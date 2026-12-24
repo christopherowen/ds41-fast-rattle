@@ -213,3 +213,28 @@
         self.replies[rank - 1].is_some()
 =>
         self.replies[rank - 1].is_none()
+----
+            Order::Look { .. } => (Did::Full, Phase::Idle),
+=>
+            Order::Look { .. } => (Did::Done, Phase::Idle),
+----
+            Order::Look { .. } => true,
+=>
+            Order::Look { .. } => false,
+----
+            Some(reply) => if own_is_full { is_full(reply.did) } else { !is_full(reply.did) },
+=>
+            Some(reply) => !own_is_full || is_full(reply.did),
+----
+                return News::Failed((rank as u64 % 4_294_967_296) as u32);
+=>
+                return News::Failed(0);
+----
+        rest = later;
+        at += 1;
+    }
+    None
+=>
+        rest = later;
+    }
+    None

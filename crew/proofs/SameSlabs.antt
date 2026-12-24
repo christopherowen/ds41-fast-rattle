@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.crew.crate.proofs.History use answer_step, ended, first_step, forget_step, later_step, mine, then
 from Rattle.crew.specs.Follower use answers_in, gives, says, takes_in, wrong
 from Rattle.crew.specs.History use
-    AreNew, IsNew, Met, all_done, changes, does, has_after, history, if_done, is_among, meets, took
+    AreNew, IsLook, IsNew, Met, all_done, changes, does, has_after, history, if_done, is_among, meets, took
 from Rattle.crew.specs.Root use is_load
 from Rattle.crew.types use
     follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did
@@ -62,6 +62,18 @@ given_back : (slabs again : List ℕ) (order : Order) (has : Memory) → order �
 given_back slabs again order has is_unmap same are_new =
     ap (λ (order : Order). does order (does (Order.Map slabs) has)) (is_unmap ∙ ap Order.Unmap same) ∙ undone slabs has are_new
 
+-- A `Look` changes no slab, whether there was memory for the picture or not.
+pub look_does : (order : Order) (has : Memory) → IsLook order → does order has ≡ has
+look_does order has (number, rows, columns, patches, is) = ap (λ (order : Order). does order has) is
+
+pub look_new : (order : Order) (orders : List Order) (has : Memory) → IsLook order → AreNew (order ∷ orders) has
+    → AreNew orders has
+look_new order orders has is_look are_new = subst (AreNew orders) (look_does order has is_look) are_new.1
+
+pub look_done : (order : Order) (orders : List Order) (has : Memory) → IsLook order
+    → all_done orders has ≡ all_done (order ∷ orders) has
+look_done order orders has is_look = ap (all_done orders) (sym (look_does order has is_look))
+
 pub same_slabs_after : (me : Follower) (phase : Phase) (events : List Met) (has : Memory) → Right me phase events has
 same_slabs_after _ Phase.New [] _ = λ _ _. refl
 same_slabs_after _ Phase.Idle [] _ = λ _ _. refl
@@ -83,10 +95,13 @@ same_slabs_after me (Phase.Busy order) (Met.Answers answer ∷ later) has =
     elim (answer_step order answer) [
       | inl is ↦ λ idle. never me later (sym (ap (λ (phase : Phase). (history me phase later).2) is) ∙ idle)
       | inr (inl is) ↦ subst goal (sym is) (λ idle are_new. same_slabs_after me Phase.Idle later (does order has) idle are_new.1)
-      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym is)
+      | inr (inr (inl (slabs, is_map, is))) ↦ subst goal (sym is)
           (subst (λ (order : Order). Has (order ∷ (history me (Phase.Refused slabs) later).0) has
               (has_after me (Phase.Refused slabs) later has) (history me (Phase.Refused slabs) later).2)
             (sym is_map) (same_slabs_after me (Phase.Refused slabs) later has))
+      | inr (inr (inr (is_look, is))) ↦ subst goal (sym is) (λ idle are_new.
+          same_slabs_after me Phase.Idle later has idle (look_new order (history me Phase.Idle later).0 has is_look are_new)
+            ∙ look_done order (history me Phase.Idle later).0 has is_look)
     ]
 same_slabs_after me Phase.New (Met.Comes order _ ∷ later) has =
     let goal = λ (outcome : Step × Phase). let step = took order outcome in

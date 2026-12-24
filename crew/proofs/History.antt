@@ -1,13 +1,13 @@
 -- The movers of all ranks are given the same orders.
 
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.crew.specs.Follower use answers_in, first_in, forgets_in, goes_on_in, gives, own_order, same_slabs, says, takes_in, wrong
+from Rattle.crew.specs.Follower use answers_in, done_in, first_in, forgets_in, goes_on_in, gives, own_order, same_slabs, says, takes_in, wrong
 from Rattle.crew.specs.History use
-    Alike, Deals, IsPart, IsSome, Met, SoFar, as_it_is, came, history, meets, took
+    Alike, Deals, IsLook, IsPart, IsSome, Met, SoFar, as_it_is, came, history, meets, took
 from Rattle.crew.specs.Root use is_load
 from Rattle.crew.types use
     follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did
-from Rattle.orders.specs use message_fits, message_words
+from Rattle.orders.specs use message_fits, message_words, suits
 from Rattle.orders.types use Answer, Order
 from Rattle.wire.specs use starts_with
 from RattleGenerated.Prelude use cond
@@ -159,7 +159,24 @@ pub answer_step : (order : Order) (answer : Answer)
     → ((answers_in (Phase.Busy order) answer).1 ≡ Phase.Ended)
       ⊎ (answers_in (Phase.Busy order) answer ≡ (Did.Done, Phase.Idle))
       ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × (answers_in (Phase.Busy order) answer ≡ (Did.Full, Phase.Refused slabs)))
+      ⊎ (IsLook order × (answers_in (Phase.Busy order) answer ≡ (Did.Full, Phase.Idle)))
 answer_step (Order.Map slabs) answer = grind
+answer_step (Order.Look number rows columns patches) answer =
+    look_step (suits (Order.Look number rows columns patches) answer) answer
+  where
+    look_step : (suited : Bool) (answer : Answer)
+        → let outcome = cond suited (done_in (Order.Look number rows columns patches) answer) (Did.Failed, Phase.Ended) in
+          (outcome.1 ≡ Phase.Ended) ⊎ (outcome ≡ (Did.Done, Phase.Idle))
+          ⊎ ((slabs : List ℕ) × (Order.Look number rows columns patches ≡ Order.Map slabs)
+            × (outcome ≡ (Did.Full, Phase.Refused slabs)))
+          ⊎ (IsLook (Order.Look number rows columns patches) × (outcome ≡ (Did.Full, Phase.Idle)))
+    look_step false _ = inl refl
+    look_step true Answer.Full = inr (inr (inr ((number, rows, columns, patches, refl), refl)))
+    look_step true (Answer.Failed _) = inl refl
+    look_step true Answer.Done = inr (inl refl)
+    look_step true (Answer.Tokens _) = inr (inl refl)
+    look_step true (Answer.Drafts _ _ _ _ _) = inr (inl refl)
+    look_step true (Answer.Experts _) = inr (inl refl)
 answer_step order answer = grind
 
 -- Once it has ended, it takes nothing.
@@ -240,8 +257,9 @@ follows me (Phase.Busy order) (Met.Answers answer ∷ later) =
     elim (answer_step order answer) [
       | inl is ↦ subst goal (sym is) (inl (follows me Phase.Ended later))
       | inr (inl is) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is)) (inl (follows me Phase.Idle later))
-      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is))
+      | inr (inr (inl (slabs, is_map, is))) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is))
           (inr (slabs, is_map, follows me (Phase.Refused slabs) later))
+      | inr (inr (inr (_, is))) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is)) (inl (follows me Phase.Idle later))
     ]
 follows me (Phase.Busy _) (Met.Comes _ _ ∷ later) = inl (follows me Phase.Ended later)
 follows me Phase.New (Met.Comes order _ ∷ later) =
