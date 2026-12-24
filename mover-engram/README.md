@@ -63,6 +63,15 @@ compares ds41-fast's kernel, `decode_rows` and the table used by `mover`. It als
 Without this comparison, both sides of `mover` could be wrong in the same way: `files.cpp` and `kernel.cpp` use the
 same table. For [scale 255](../docs/ds41-fast-bugs.md#36-the-engrams-cpu-and-gpu-disagree) they were.
 
+The build below checks `decode_rows` with Lean. For `n` rows the launch needs `264 * n` bytes and `256 * n`
+outputs, and the mover launches `n` blocks of 256 threads. The ratio alone would also admit 33 bytes for 32
+outputs, but the first scale is at byte 256. Lean checks both reads and the write, that no two threads write the
+same word, and that a covering grid writes every word. It doesn't check the value written. That's what `gpu` tests.
+
+To try the proofs, change one thing at a time in `kernels/streams/src/engram.rs` and rebuild `streams`. Reading
+scales at `257 + thread / 32` instead of `256 + thread / 32` goes past the row. Writing `out[row * 256]` makes
+the threads collide. Guarding with `at + 1 < out.len()` leaves the last word unwritten. Each must fail verification.
+
 With CUDA 13.5, the checkouts of `upstreams.json` and `DS41` pointing to ds41-fast:
 
 ```sh

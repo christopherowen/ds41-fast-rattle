@@ -53,7 +53,8 @@ int main(int argc, char** argv) {
         size_t bytes = count * 264, words = count * 256;
         check(cuMemcpyHtoD(source, rows.data(), bytes));
         void* a[] = {&source, &to, &count};
-        void* b[] = {&source, &bytes, &to, &words};
+        uint32_t n = uint32_t(count);
+        void* b[] = {&source, &bytes, &to, &words, &n};
         // Different fills catch unwritten words even when both kernels skip them. Launch an extra block as in streams.py.
         for (int k = 0; k < 2; ++k) {
             const size_t size = 2 * words + 2 * guard;
