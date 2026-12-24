@@ -8,7 +8,7 @@ use crate::kernels::On;
 use crate::layers::plan::{TOGETHER, TRIMS};
 use crate::layers::shared::{Places, each};
 use crate::long::Long;
-use crate::long::experts::TASKS;
+use crate::long::experts::{FED, TASKS};
 use crate::long::plan::{Bands, Batch};
 use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, RANKS, SCALED};
@@ -82,7 +82,11 @@ impl Experts {
                 // So many tasks if each expert has some that aren't full.
                 let blocks = ((count * CHOSEN).div_ceil(TASK) + EXPERTS) * PARTS;
                 self.list_tasks(on, blocks.min(TASKS), None)?;
-                self.first_96(on, &forward.experts, count, blocks.min(TASKS), rows)?;
+                if count < FED {
+                    self.first_96(on, &forward.experts, count, blocks.min(TASKS), rows)?;
+                } else {
+                    self.first_fed(on, &forward.experts, count, blocks.min(TASKS), rows)?;
+                }
             }
         }
         let (bands, first) = match by_turns {
@@ -201,9 +205,11 @@ impl Experts {
 }
 
 /// The first step for a list of tasks. The list only gets as long as its kernel has said, so there are as many blocks
-/// as could be needed. `rt_prefill_moe_w1w3_p24d_384t_kernel`.
+/// as could be needed. `rt_prefill_moe_w1w3_p24d_384t_kernel`, and `rt_prefill_moe_w1w3_p24d_ws_kernel` for `first_fed`.
 macro_rules! first_of_tasks {
-    ($($function:ident: $name:ident $prepare:ident, $bytes:literal, $list:expr;)*) => {
+    ($(
+        $function:ident: $name:ident $prepare:ident, $threads:literal, $bytes:literal, $list:expr $(, $more:expr)?;
+    )*) => {
         impl Experts {
             $(fn $function(
                 &mut self, on: On<'_>, experts: &weights::Experts, count: usize, blocks: usize, rows: &Rows,
@@ -219,7 +225,7 @@ macro_rules! first_of_tasks {
                 };
                 program.$name(
                     stream,
-                    &*kernels.one_sharing(blocks, 384, $bytes, |shape| program.$prepare(shape))?,
+                    &*kernels.one_sharing(blocks, $threads, $bytes, |shape| program.$prepare(shape))?,
                     &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
                     &*stream.nothing()?,
                     &*stream.nothing()?,
@@ -243,6 +249,7 @@ macro_rules! first_of_tasks {
                     INNER as u32,
                     &*stream.read(&self.pairs.tasks, tasks)?.of()?,
                     &*counted,
+                    $($more,)?
                 )?;
                 Ok(())
             })*
@@ -251,9 +258,10 @@ macro_rules! first_of_tasks {
 }
 
 first_of_tasks! {
-    first_32: up_32 prepare_up_32, 61440, 1;
-    first_64: up_64 prepare_up_64, 70528, 2;
-    first_96: up_96 prepare_up_96, 79616, 0;
+    first_32: up_32 prepare_up_32, 384, 61440, 1;
+    first_64: up_64 prepare_up_64, 384, 70528, 2;
+    first_96: up_96 prepare_up_96, 384, 79616, 0;
+    first_fed: up_team prepare_up_team, 512, 90368, 0, false;
 }
 
 /// Where this rank packs its rows in `Rows::shared`, for the other ranks.

@@ -298,6 +298,10 @@ launch/stop.sh --config cluster.conf        # where start.sh ran
 `start.sh` compares the programs, the weights' manifest, the tokenizer and the map on all nodes, and starts nothing if one
 differs. If a rank ends, all end, and it shows the last lines of each. The logs are in `~/.cache/ds41-rattle` on each node.
 
+Before the first pass, each mover asks cuBLASLt how to multiply, once for each number of rows from 1,025 on that a rank can
+get. That is 3,072 times for each kind of matrix, and 1,280 times for the Engram's. Nobody has measured yet how long this
+takes on a Spark.
+
 ### If a rank stands still
 
 No rank waits for ever. After 5 s the ring's thread stops, or after 10 s if the CPUs exchange something. The mover ends then, and

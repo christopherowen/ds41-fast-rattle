@@ -59,6 +59,10 @@ impl Passes {
 }
 
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
+///
+/// `_as_many` changes nothing. ds41-fast can force the kernels for many rows onto up to 1,024 rows of one slot's text.
+/// But with `DS41_BATCH_INVARIANT_EXACT`, which is on by default, those have them anyway: `class_chunk` in
+/// `29_decode_forward.cuh:685`. Nothing else there reads `micro_forced_class`, but for a check that such a pass fits.
 pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());

@@ -27,7 +27,7 @@ const COUNT_FOR: usize = IDS + PICKED;
 /// The processors of the GPU. Kernels that take their work from a list have a block for each.
 pub const PROCESSORS: usize = 48;
 /// From so many rows on, some threads of a block only load tiles for the others. `kW1W3P24dWsMinMAuto`.
-const FED: usize = 12000;
+pub const FED: usize = 12000;
 /// From so many rows on, there is enough to do for each expert to have the next tiles on their way meanwhile.
 const PIPED: usize = 14336;
 /// Up to so many rows, a turn is for 64 columns, and else for 256. `kPrefillMoeP13cMaxM`.

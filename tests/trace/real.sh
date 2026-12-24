@@ -24,3 +24,9 @@ fi
 ranks env TRACE_RING="$work" "SET=RING_SEA=$work/sea RING_RANK={rank} $cables" "$here/run.sh" "$built" "$obj" \
     "$packs/rank{rank}.ds41" "$out/ring_rust.{rank}.txt" "$traced"
 python3 "$here/compare.py" "$out/ring_cpp.{rank}.txt" "$out/ring_rust.{rank}.txt" --more real "${@:6}"
+# No slot of the ring may be written to while another rank still reads it.
+python3 "$here/slots_test.py"
+for trace in ring_cpp ring_rust; do
+    echo "== $trace"
+    python3 "$here/slots.py" "$out/$trace.{rank}.txt"
+done

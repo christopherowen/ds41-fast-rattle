@@ -90,7 +90,7 @@ for source in range(4):
 same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages "
           "that another slot reads, and as many -1", 'resume')
 # Only slots that had rows before wait. The prompts of all these phases are in the slots of others.
-for phases, until in (r'resume|prefill_(\d{1,3}|2x\d+|301_and_50|24x64)|image', '^launch '), \
+for phases, until in (r'resume|prefill_(\d{1,3}|2x\d+|301_and_50|24x64)|image(_\d+)?', '^launch '), \
         ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'):
     same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", phases,
               until)

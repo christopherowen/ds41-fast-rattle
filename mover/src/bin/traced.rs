@@ -31,6 +31,7 @@ use mover::work::{Copied, Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -461,6 +462,15 @@ impl Engine {
         Ok(())
     }
 
+    /// One chunk of a prompt that has `after` more tokens behind it. A picture may fill some of its rows.
+    fn chunk(&mut self, slot: u32, rows: usize, after: usize, picture: Range<usize>) -> Result<()> {
+        self.reset(&[slot])?;
+        let mut work = self.work(if after == 0 { Kind::PromptEnd } else { Kind::Prompt }, &[(slot, 0, rows)]);
+        work.parts[0].tokens[picture].fill(IMAGE);
+        self.run(&work, rows + after, SAMPLE)?;
+        Ok(())
+    }
+
     /// What `first.py ask` of `tests/digests` sends: prompts of these lengths, each one twice, and each time with the
     /// token that comes after it.
     fn ask(&mut self, lengths: &str) -> Result<()> {
@@ -783,6 +793,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("warm");
     all.order(Order::Warm)?;
 
+    if std::env::var_os("MORE").is_some_and(|more| !more.is_empty()) {
+        return more(&mut all);
+    }
+
     if let Ok(lengths) = std::env::var("TRACE_PROMPTS") {
         all.ask(&lengths)?;
         all.phase("stop");
@@ -872,10 +886,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.run(&work, 4096 + 40, SAMPLE)?;
     all.phase("image");
     // There is no order yet that says what is in the image. These tokens say which rows it fills.
-    all.reset(&[7])?;
-    let mut work = all.work(Kind::PromptEnd, &[(7, 0, 1200)]);
-    work.parts[0].tokens[100..500].fill(IMAGE);
-    all.run(&work, 1200, SAMPLE)?;
+    all.chunk(7, 1200, 0, 100..500)?;
 
     for (name, branches, ends) in [
         ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),
@@ -890,6 +901,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    for rows in [9000, 13001, 16383] {
+        all.phase(&format!("image_{rows}"));
+        all.chunk(52, rows, 0, rows / 4..rows / 4 + rows / 2)?;
+    }
     for count in [301, 1001, 5001, 9001] {
         all.phase(&format!("prefill_2x{count}"));
         all.chunks(51, 2 * count, count)?;
@@ -949,6 +964,56 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("draft_in_two");
     all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
+    all.phase("stop");
+    all.order(Order::Stop)?;
+    Ok(())
+}
+
+/// Passes of many more sizes than ds41-fast has in its trace. With MORE=1 they come instead of the others, and
+/// `slots.py` looks for places where a slot of the ring is written to too early.
+fn more(all: &mut Engine) -> Result<()> {
+    const SIZES: [usize; 22] = [
+        1, 4, 9, 40, 64, 100, 192, 300, 640, 1000, 1024, 1025, 2048, 4096, 5001, 7167, 7168, 8192, 8193, 9001, 12289,
+        16384,
+    ];
+    for rows in SIZES {
+        // The upper layers of a chunk only run if few enough tokens come after it.
+        for after in [0, 1, 100, 640, 2500, 5000] {
+            for (name, picture) in [("picture", rows / 4..(rows * 3).div_ceil(4)), ("chunk", 0..0)] {
+                all.phase(&format!("{name}_{rows}_and_{after}"));
+                all.chunk(63, rows, after, picture)?;
+            }
+        }
+    }
+    for rows in (2..200).step_by(3).chain((200..1100).step_by(61)).chain((1100..ROWS).step_by(487)) {
+        all.phase(&format!("prompt_{rows}"));
+        all.chunk(63, rows, 0, 0..0)?;
+    }
+    for (count, length) in [
+        (2, 1), (2, 3), (3, 5), (5, 13), (2, 100), (5, 130), (2, 319), (2, 320), (7, 64), (12, 170), (32, 64),
+        (2, 1024),
+    ] {
+        all.phase(&format!("prompts_{count}_of_{length}"));
+        all.prompts(&(0..count).collect::<Vec<_>>(), length)?;
+    }
+    for (first, last) in [(0, 32), (32, 63)] {
+        all.phase("filled");
+        all.prompts(&(first..last).collect::<Vec<_>>(), 64)?;
+    }
+    for rows in 1..=192 {
+        all.phase(&format!("decode_{rows}"));
+        all.wide(rows, SAMPLE)?;
+    }
+    for depth in 1..=7 {
+        for count in [1, 2, 3, 4, 6, 8, 11, 16, 23, 32, 45, 63] {
+            all.phase(&format!("draft_{count}_of_{depth}"));
+            all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
+            if count as usize * (depth as usize + 1) <= 192 {
+                all.phase(&format!("verify_{count}_of_{depth}"));
+                all.verify(&(0..count).collect::<Vec<_>>(), depth as usize, depth as usize / 2)?;
+            }
+        }
+    }
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

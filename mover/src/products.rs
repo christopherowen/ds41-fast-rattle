@@ -6,11 +6,11 @@
 use crate::check;
 use crate::cublaslt::{Library, ROOM, Scales, Shape, TILE, Way};
 use crate::device::Device;
+use crate::engram::LOOKED;
+use crate::engram::fours::BLOCK;
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::Rows;
-use crate::layers::plan;
-use crate::engram::LOOKED;
 use crate::memory::{Buffer, Fixed, Plain, Read, Write};
 use crate::model::{HIDDEN, QUERY, RANKS, SCALED};
 use crate::weights::{Compressor, Fp8, Weights};
@@ -346,10 +346,11 @@ pub struct Large {
     room: Buffer<u8>,
 }
 
-/// The most rows that a rank has of a pass whose rows they share, if a pass has up to `most`.
-fn most_of_a_rank(most: usize) -> usize {
-    let batches = (plan::LONG..=most).map(|rows| plan::first_batch(rows).max(rows - plan::first_batch(rows)));
-    batches.max().unwrap_or(0).max(most.min(plan::LONG - 1)).div_ceil(RANKS)
+/// The most rows that a rank multiplies with a matrix at once, if a pass has up to `most`: its quarter of them. With a
+/// picture they are in one batch, however many (`plan::in_one_batch`). Those of the Engram come in blocks.
+fn most_at_once(shape: &Shape, most: usize) -> usize {
+    let own = most.div_ceil(RANKS);
+    if shape.reads == LOOKED { own.min(BLOCK) } else { own }
 }
 
 /// Puts the scales of so many rows into tiles. Each row of scales counts for `each` rows.
@@ -384,9 +385,9 @@ fn scales_of<'a>(
 impl Large {
     /// For passes of up to `most` rows.
     pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
-        let (stream, most) = (on.stream, most_of_a_rank(most));
-        let matrices = matrices(weights);
-        let tiles = matrices.iter().filter(|(shape, _)| shape.coded).map(|(shape, _)| shape.tiles(most)).max();
+        let (stream, matrices) = (on.stream, matrices(weights));
+        let coded = matrices.iter().map(|(shape, _)| shape).filter(|shape| shape.coded);
+        let tiles = coded.map(|shape| shape.tiles(most_at_once(shape, most))).max();
         let mut all = Self {
             library: Library::load()?,
             ways: Vec::new(),
@@ -396,6 +397,7 @@ impl Large {
         };
         device.settle()?;
         for (shape, matrix) in matrices {
+            let most = most_at_once(&shape, most);
             let scales = if let Matrix::Coded(matrix) = matrix {
                 let name = format!("{}.tiles", matrix.scale.name());
                 let mut tiled = device.unwritten(name, shape.tiles(shape.makes))?;
@@ -498,9 +500,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rank_has_a_quarter_of_the_larger_batch() {
-        assert_eq!(most_of_a_rank(16384), 2304);
-        assert_eq!(most_of_a_rank(8192), 1792);
-        assert_eq!(most_of_a_rank(4096), 1024);
+    fn a_rank_has_a_quarter_of_the_rows() {
+        let of = |reads, most| most_at_once(&Shape { rows: 0, makes: 512, reads, coded: true, rounded: true }, most);
+        assert_eq!([16384, 4097, 4096].map(|most| of(QUERY, most)), [4096, 1025, 1024]);
+        assert_eq!([16384, 9217, 9216, 8192].map(|most| of(LOOKED, most)), [2304, 2304, 2304, 2048]);
     }
 }

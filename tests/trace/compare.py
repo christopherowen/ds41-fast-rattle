@@ -386,4 +386,4 @@ def main():
     ranks.end(wrong or not compared, f'{compared} lines are the same'
               + f' in the phases {options["--phase"]}' * (options['--phase'] is not None))
 
-main()
+if __name__ == '__main__': main()

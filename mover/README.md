@@ -243,12 +243,15 @@ stand-in for libibverbs. ds41-fast uses the same one.
 - With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
   ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
-  and with which arguments. No kernel runs there.
+  and with which arguments. No kernel runs there. Then `slots.py` looks in both traces whether a slot of the ring could be
+  written to while another rank still reads it: see
+  [Who may write into a slot](../mover-ring/README.md#who-may-write-into-a-slot).
 
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
 did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
-mutants haven't run yet.
+exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. The mutants haven't run
+yet.
 
 ### Sends that no run on a GPU has shown yet
 
@@ -749,13 +752,14 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
-Long passes with images aren't done. They go in one batch, and two things here only know long passes in two:
+Long passes with images go in one batch, and all others in two. So with an image a rank has up to 4,096 rows at once and
+not 2,304. From 12,000 rows on, the experts' first step is `up_team` there too, and from 9,729 on a kernel makes only
+half a band. The phases `image_9000`, `image_13001` and `image_16383` compare this with ds41-fast. One thing isn't done:
 
-- `most_of_a_rank` in `products.rs` asks cuBLASLt for no more than 2,304 rows, a rank's part of the longest batch. So a
-  pass with images and more than 9,216 rows stops the mover when it makes entries: "cuBLASLt wasn't asked at the start".
-  ds41-fast runs it. This was tried with 13,001 rows.
-- From 12,000 rows on, ds41-fast multiplies with the experts by `rt_prefill_moe_w1w3_p24d_ws_kernel` in one batch too,
-  which is `up_team` here. `Experts::first_96` always launches `up_96`.
+- With exactly 16,384 rows, the first three layers that search the entries let the ranks take the rows by turns in
+  ds41-fast (`use_strided_enc_idx`), since a later row has more to search. Here each rank takes its quarter in one
+  piece. ds41-fast's comment says that both find the same, "strictly 0-ULP", so only the time differs. This takes two
+  swaps that the ring doesn't have yet, `alltoall_idx_q` and `alltoall_idx_topk`.
 
 Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
