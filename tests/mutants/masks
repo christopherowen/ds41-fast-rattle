@@ -4,7 +4,7 @@ drafts.len() > left
 ----
 ready(size, later, after(words, 3))
 =>
-true
+later.len() == 0 || ready(size, later, after(words, 3))
 ----
 first <= emitted
 =>
