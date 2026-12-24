@@ -477,6 +477,10 @@ Two things are missing in cuda-oxide:
 The kernels would also have to compute a row's place from the round in each round, where they now add to the last one. Lean forgets
 what such a sum was. This changes their PTX, so all three come after the first start.
 
+That they stay within their buffers (`no_oob_idx`) can't be proved alone either. They write through a `DisjointSlice`, whose check
+ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no trap, and then cuda-oxide wants the proof of
+`disjoint_writes` as well. So the check stays in these kernels, and stops one that would write past the end.
+
 ## Rules
 
 1. A part is done when its proofs check, it matches the C++ in a differential test, and deliberate bugs make the
