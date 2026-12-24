@@ -64,7 +64,7 @@ tests/digests/both.sh BUILT OBJ PTX TRACED FOLDER   # the mover and ds41-fast wi
 | :--- | :--- |
 | `four.py` | Four movers with the program `digests` agree in all rows of a prompt with 48 tokens, both times. If one rank has another bit after a layer, `first.py` names that rank, layer and row. Few kernels run there, so all other numbers are zero |
 | `mistakes.py` | `first.py` finds each of 21 mistakes that are put into such logs, or lets those pass that aren't any |
-| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer. With prompts of 4 and 48 tokens the mover and ds41-fast write the same digests. Attention and the experts don't run there, so it says nothing about them |
+| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer. With prompts of 4, 48 and 1000 tokens the mover and ds41-fast write the same digests as each rank. Attention and the experts don't run there, so it says nothing about them. In the prompt of 1000 the ranks swap rows, and there each gets its own ones back, so it doesn't show that the right rows arrive |
 
 `both.sh` needs PTX of ds41-fast that is optimized as for a Spark. With what `tests/trace/build.sh` makes, some rows had one
 number that was rounded another way: there the compiler doesn't put a product and a sum into one step.
