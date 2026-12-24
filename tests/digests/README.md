@@ -115,9 +115,10 @@ Then copy that file to the other three nodes, and compare the sums: all four nee
 - **The compiler matters.** The kernels here were ported from what nvcc 13.5.79 makes, and ds41-fast has some of them only
   with that one. Its default is 13.0.88 in `/usr/local/cuda`. A plain `make -B lib-cuda` takes that and makes
   `build/libds41_fast.so`. Its numbers were never compared with the mover's.
-- **While it runs** it needs `libcublasLt.so.13`: 13.11.0.59 is in `$cuda/targets/sbsa-linux/lib` now, and
-  `DS41_CUDA_LIB_DIR` has to name that folder on all four nodes. The mover needs the same version. CUDA's runtime is linked
-  into the library. ds41-fast was qualified with driver 595.91.07. Whether 580 takes these kernels isn't known.
+- **While it runs** it needs `libcublasLt.so.13`. The block above brings 13.11.0.59 to
+  `~/toolchains/ds41-cuda135/root/usr/local/cuda-13.5/targets/sbsa-linux/lib`. Copy that folder to the same place on the
+  other nodes, and name it in `DS41_CUDA_LIB_DIR`. The mover needs the same version. CUDA's runtime is linked into the
+  library. ds41-fast was qualified with driver 595.91.07. Whether 580 takes these kernels isn't known.
 - **The server** is `ds41-serve`, which the patch doesn't change. One that is there already will do.
 - **How long it takes** isn't known: ds41-fast says nothing of it, and nobody has measured it. It uses only the CPU, and
   writes only into those three folders. But a build beside a measurement disturbs it.
