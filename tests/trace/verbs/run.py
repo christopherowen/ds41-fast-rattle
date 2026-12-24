@@ -13,12 +13,15 @@ which one.
 `asleep` needs `cables`. There SparkNet's threads are held between their looks and their sleep (`held.py`), and none may
 sleep on although there is something to do. COUNT rings have scripts, orders and delays of their own, from SEED on.
 
+`library` needs `cables` too. There SparkNet's library is missing, or it is another release. Each message has to say
+which one is needed.
+
 `like` has a folder in the place of COUNT, where `four.py` left what its four movers asked SparkNet for. ds41-fast does
 the same operations then, and has to make the same writes.
 
 With `cables` there is no switch, and each rank has cables to its neighbours only. Then both programs call SparkNet's
 library, and `same` compares these calls. FOLDER needs what `build.sh` makes with a third argument."""
-import collections, itertools, json, os, random, re, signal, subprocess, sys, tempfile, time
+import collections, itertools, json, os, pathlib, random, re, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from ring_map import ring_map
 
@@ -357,5 +360,29 @@ elif kind == "asleep":
             counts.update(dict(zip(("slept", "refused by the kernel", "seen before", "lost"), total)))
     if not early: failed(seed0, [], [], [], "the test doesn't notice a thread that looks too early")
     print(f"{rounds * len(places)} rings: {dict(counts)}. With a thread that looks too early: {early} lost. {bad} bad")
+elif kind == "library":
+    source = pathlib.Path(__file__).resolve().parents[3] / "mover-ring/src/sparknet.rs"
+    if not source.exists(): source = pathlib.Path("/src/mover-ring/src/sparknet.rs")
+    functions = re.findall(r'= c"(\w+)": fn', source.read_text())
+    # All functions return 0, but for the one that says the version.
+    def says(version):
+        return "".join(f"int {name}(void) {{ return {version if 'version_number' in name else 0}; }}\n"
+            for name in functions)
+    needed = "v0.8.0 of dgx-spark-networking"
+    cases = {"none": (None, "cannot open shared object file"),
+        "one without a version": (says(0).replace("sparknet_version_number", "other"), 'no "sparknet_version_number"'),
+        "0.7.0": (says(700), "are (700, 0, 0, 0, 0) instead of (800, "),
+        "0.9.0": (says(900), "are (900, 0, 0, 0, 0) instead of (800, ")}
+    for what, (code, why) in cases.items():
+        # Not in RING_TMP, which may be memory that no program can run from.
+        with tempfile.TemporaryDirectory() as place:
+            os.symlink(f"{folder}/libibverbs.so.1", f"{place}/libibverbs.so.1")
+            if code: subprocess.run(["gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", f"{place}/libsparknet_roce.so"],
+                input=code, text=True, check=True)
+            said, codes, _ = ring(["ring_rank"] * 4, ["small 8"], seed0, {"LD_LIBRARY_PATH": place})
+        if not all(codes) or not all(why in text and needed in text for text in said):
+            failed(seed0, [what], said, codes, "nobody says which library it has to be")
+        print(f"{what}: {said[0].strip().splitlines()[-1]}")
+    print(f"{len(cases)} wrong libraries, {bad} bad")
 else: sys.exit(__doc__)
 sys.exit(bad != 0)
