@@ -44,7 +44,7 @@
 ----
             Taken::Whole(answer, count) if count == self.bytes.len() => {
 =>
-            Taken::Whole(answer, _) => {
+            Taken::Whole(answer, count) if count <= self.bytes.len() => {
 ----
                 self.bytes = Vec::new();
 
@@ -212,4 +212,4 @@
 ----
         self.replies[rank - 1].is_some()
 =>
-        self.replies[rank - 1].is_none()
+        !self.replies[rank - 1].is_some()

@@ -4,7 +4,7 @@
 ----
         Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { Some(End::NoMover) },
 =>
-        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { None } else { None },
+        Step::Give(words) => if pipes::give(pipes, words.as_slice()) { Some(End::NoMover) } else { None },
 ----
         Step::Say(reply) => if links.reply(&encode(reply), after(limit)) { None } else { Some(End::NoLeader) },
 =>
@@ -27,7 +27,7 @@
 ----
                 if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
 =>
-                if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Yes }
+                if self.send(words.as_slice(), true, most) { Gave::Broken } else { Gave::Yes }
 ----
                 if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
 =>
@@ -67,7 +67,7 @@
 ----
             those.push(self.interest(those.len(), file));
 =>
-            those.push(self.interest(0, file));
+            those.push(self.interest(those.len() / 2, file));
 ----
         those.push(self.interest(0, self.pipes.answers));
         for &file in self.links.descriptors() {

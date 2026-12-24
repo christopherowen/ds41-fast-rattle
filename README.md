@@ -275,7 +275,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
 | `talks` | 20 of 20 | |
-| `links` | 61 of 61, older rule | |
+| `links` | 69 of 69 | |
+| `cards` | 35 of 35 | |
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
