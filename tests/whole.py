@@ -341,9 +341,10 @@ class Whole(unittest.TestCase):
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
 
-    def start(self, words=FEW, bad=0, told=(), **settings):
-        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a
-        prompt and what the toy says after it."""
+    def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, told=(), **settings):
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. Of 100 drafts so many are
+        right and so many are missing, and `manner` is how the drafter says how sure it is (see `tests/play/mover.hpp`).
+        `told` has pairs of a prompt and what the toy says after it."""
         self.model = Model(self.built / 'alone', words)
         self.addCleanup(self.model.close)
         # Each answer is a line of sums and tokens.
@@ -351,7 +352,7 @@ class Whole(unittest.TestCase):
         says = ''.join(' '.join(map(str, line)) + '\n' for line in numbers)
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
-                f'toy {words} 639 4294967295 {bad} 1\n{says}')
+                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}\n{says}')
         status, said = self.call('start.sh', **settings)
         self.assertEqual(status, 0, said + self.logs())
         self.assertIn('it answers', said)
@@ -693,6 +694,22 @@ class Whole(unittest.TestCase):
                 else: calls[-1][1] += data['delta']['partial_json']
         calls = [(name, json.loads(arguments)) for name, arguments in calls]
         return text, calls, why.get(ends, ends), self.message_usage(usage)['prompt']
+
+    def test_drafts(self):
+        # Whatever the drafter says, the answers are the same.
+        for right, missing, manner in (100, 0, 0), (0, 0, 2), (50, 30, 3):
+            with self.subTest(right=right, missing=missing, manner=manner):
+                self.start(right=right, missing=missing, manner=manner)
+                self.ask(random.Random(12), 'text', True, prompt=words(random.Random(13), 40), most=600)
+                self.at_once(8, 2)
+                found = self.numbers()
+                drafts, taken = found['ds41_draft_tokens_total'], found['ds41_accepted_tokens_total']
+                print(f'right {right}: {drafts:.0f} drafts, {taken:.0f} taken, '
+                      f'{found["ds41_emitted_tokens_total"]:.0f} tokens', file=sys.stderr)
+                self.assertGreater(drafts, 0)
+                self.assertLessEqual(taken, drafts)
+                if right == 100: self.assertGreater(taken, 0.8 * drafts)
+                self.stop()
 
     def test_a_ring_of_cables(self):
         for rank in range(4):

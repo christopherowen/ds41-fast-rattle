@@ -1,0 +1,286 @@
+-- What one more row changes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.shares.crate.proofs.Best use
+    lower, offers-length, plain, true_or_not, winner-below, with-fair, with-length, with-total, with-worth, zeros-fair,
+    zeros-length, zeros-total
+from Rattle.shares.specs use
+    Each_below, Fair, all_bring, counts, give_out, is_size, lowest, offer, offers_of, pays, price, sum_of, sure, winner,
+    wins, with_one, worth
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, replicate, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## Rows in their order
+
+pub counts-more : (taken order : List ℕ) (slot : ℕ)
+    → counts taken (order ++ (slot ∷ [])) ≡ with_one (counts taken order) slot
+counts-more taken [] slot = refl
+counts-more taken (one ∷ rest) slot = counts-more (with_one taken one) rest slot
+
+pub below-more : (slots : ℕ) (order : List ℕ) (slot : ℕ) → Each_below slots order → slot < slots
+    → Each_below slots (order ++ (slot ∷ []))
+below-more slots [] slot _ inside = grind only inside
+below-more slots (_ ∷ rest) slot (one, below) inside = (one, below-more slots rest slot below inside)
+
+pub take-before : (keep : ℕ) (order more : List ℕ) → keep ≤ length order → take keep (order ++ more) ≡ take keep order
+take-before zero _ _ _ = grind only
+take-before (suc _) [] _ never = absurd (omega only never)
+take-before (suc keep) (one ∷ rest) more few = grind only (take-before keep rest more (omega only few))
+
+pub take-all : (order : List ℕ) → take (length order) order ≡ order
+take-all [] = grind only
+take-all (one ∷ rest) = grind only (take-all rest)
+
+pub length-more : (order : List ℕ) (slot : ℕ) → length (order ++ (slot ∷ [])) ≡ suc (length order)
+length-more [] _ = refl
+length-more (_ ∷ rest) slot = ap suc (length-more rest slot)
+
+pub offers-with : (chances : List ℕ) (start : ℕ) (taken : List ℕ) (slot : ℕ) → slot < length taken
+    → offers_of chances start (with_one taken slot)
+      ≡ set (offers_of chances start taken) slot (offer chances (start + slot) (suc (get_or taken slot 0)))
+offers-with _ _ [] _ never = absurd (omega only never)
+offers-with chances start (_ ∷ _) zero _ = grind only
+offers-with chances start (_ ∷ rest) (suc slot) inside =
+    grind only (offers-with chances (suc start) rest slot (omega only inside))
+
+pub zeros-bring : (chances : List ℕ) (start count : ℕ) → all_bring chances start (replicate count 0) ≡ 0
+unfolding replicate
+zeros-bring _ _ zero = refl
+zeros-bring chances start (suc count) = grind only (zeros-bring chances (suc start) count)
+
+pub zeros-worth : (chances : List ℕ) (count : ℕ) → worth chances (replicate count 0) ≡ count * sure
+zeros-worth chances count = grind only (zeros-bring chances 0 count, zeros-length count)
+
+pub zeros-more : (count : ℕ) → replicate {A = ℕ} count 0 ++ (0 ∷ []) ≡ replicate (suc count) 0
+unfolding replicate
+zeros-more zero = refl
+zeros-more (suc count) = ap (λ l. 0 ∷ l) (zeros-more count)
+
+pub offers-more : (chances : List ℕ) (start : ℕ) (taken : List ℕ) (last : ℕ)
+    → offers_of chances start (taken ++ (last ∷ []))
+      ≡ offers_of chances start taken ++ (offer chances (start + length taken) last ∷ [])
+offers-more chances start [] last = grind only
+offers-more chances start (_ ∷ rest) last = grind only (offers-more chances (suc start) rest last)
+
+pub offer-few : (chances : List ℕ) (slot taken : ℕ) → (offer chances slot taken ≤ sure)
+    × (0 < offer chances slot taken → taken < 8)
+offer-few chances slot taken =
+    (elim (true_or_not (ltb taken 8)) [
+        | inl is ↦ grind only (is, lower chances slot 0 (suc taken))
+        | inr isnt ↦ grind only isnt
+      ], grind only)
+
+pub fair-few : (chances : List ℕ) (start : ℕ) (taken : List ℕ) (at : ℕ) → Fair chances start taken → at < length taken
+    → get_or taken at 0 ≤ 8
+fair-few _ _ [] _ _ never = absurd (omega only never)
+fair-few _ _ (_ ∷ _) zero (few, _, _) _ = grind only few
+fair-few chances start (_ ∷ rest) (suc at) (_, _, fair) inside =
+    grind only (fair-few chances (suc start) rest at fair (omega only inside))
+
+-- ## What the rows given out so far have come to
+
+pub record Given (chances : List ℕ) (cap fixed first slots : ℕ) (taken offers order : List ℕ) (keep value kept cost : ℕ)
+    : Type 0 where
+  pub taken-is : taken ≡ counts (replicate slots 0) order
+  pub offers-are : offers ≡ offers_of chances 0 taken
+  pub slots-are : length taken ≡ slots
+  pub rows-are : sum_of taken ≡ length order
+  pub value-is : value ≡ worth chances taken
+  pub kept-is : kept ≡ worth chances (counts (replicate slots 0) (take keep order))
+  pub cost-is : cost ≡ price (slots + keep) slots fixed
+  pub best-slots : length (counts (replicate slots 0) (take keep order)) ≡ slots
+  pub best-rows : sum_of (counts (replicate slots 0) (take keep order)) ≡ keep
+  pub value-few : value ≤ (slots + length order) * 1073741824
+  pub kept-few : kept ≤ (slots + keep) * 1073741824
+  pub keep-few : keep ≤ length order
+  pub rows-few : slots + length order ≤ cap
+  pub below : Each_below slots order
+  pub fair : Fair chances 0 taken
+  pub left : give_out chances fixed first (cap - slots - length order) taken
+      (counts (replicate slots 0) (take keep order))
+    ≡ give_out chances fixed first (cap - slots) (replicate slots 0) (replicate slots 0)
+
+pub given-start : (chances : List ℕ) (cap fixed first slots : ℕ) → slots ≤ cap
+    → Given chances cap fixed first slots (replicate slots 0) (offers_of chances 0 (replicate slots 0)) [] 0
+      (slots * 1073741824)
+      (slots * 1073741824) (price slots slots fixed)
+given-start chances cap fixed first slots few =
+    let worthy = zeros-worth chances slots in
+    let same : slots + 0 ≡ slots = omega only in
+    let less : cap - slots - 0 ≡ cap - slots = omega only in
+    record {
+      taken-is = refl;
+      offers-are = refl;
+      slots-are = zeros-length slots;
+      rows-are = zeros-total slots;
+      value-is = sym worthy;
+      kept-is = sym worthy;
+      cost-is = ap (λ rows. price rows slots fixed) (sym same);
+      best-slots = zeros-length slots;
+      best-rows = zeros-total slots;
+      value-few = grind only same;
+      kept-few = grind only same;
+      keep-few = omega only;
+      rows-few = omega only few;
+      below = grind only;
+      fair = zeros-fair chances 0 slots;
+      left = ap (λ n. give_out chances fixed first n (replicate slots 0) (replicate slots 0)) less;
+    }
+
+abbrev pub paid : (fixed slots rows value kept cost : ℕ) → Bool
+paid fixed slots rows value kept cost = is_size rows && ltb (kept * price rows slots fixed) (value * cost)
+
+-- What is kept after one more row.
+abbrev pub Kept_on : (fixed slots rows keep value kept cost keep' kept' cost' : ℕ) → Type 0
+Kept_on fixed slots rows keep value kept cost keep' kept' cost' =
+    ((paid fixed slots rows value kept cost ≡ true)
+        × (keep' ≡ rows - slots) × (kept' ≡ value) × (cost' ≡ price rows slots fixed))
+      ⊎ ((paid fixed slots rows value kept cost ≡ false) × (keep' ≡ keep) × (kept' ≡ kept) × (cost' ≡ cost))
+
+pub given-next : (chances : List ℕ) (cap fixed first slots : ℕ) (taken offers order : List ℕ) (keep value kept cost : ℕ)
+    → Given chances cap fixed first slots taken offers order keep value kept cost
+    → (slot chance keep' kept' cost' : ℕ) → first < slots → slots + length order < cap
+    → slot ≡ winner chances taken first → chance ≡ offer chances slot (get_or taken slot 0) → 0 < chance
+    → Kept_on fixed slots (slots + suc (length order)) keep (value + chance) kept cost keep' kept' cost'
+    → Given chances cap fixed first slots (with_one taken slot)
+      (set offers slot (offer chances slot (suc (get_or taken slot 0)))) (order ++ (slot ∷ [])) keep' (value + chance)
+        kept' cost'
+given-next chances cap fixed first slots taken offers order keep value kept cost given slot chance keep' kept' cost'
+    inside
+    more slot-is chance-is some on =
+    let old = counts (replicate slots 0) (take keep order) in
+    let next = with_one taken slot in
+    let rows = suc (length order) in
+    let below : slot < length taken = grind only
+        (slot-is, winner-below chances taken first (grind only (given.slots-are, inside))) in
+    let few = offer-few chances slot (get_or taken slot 0) in
+    let long : length next ≡ slots = with-length taken slot (suc (get_or taken slot 0)) ∙ given.slots-are in
+    let total : sum_of next ≡ rows = with-total taken slot below ∙ ap suc given.rows-are in
+    let brought = with-worth chances 0 taken slot below (grind only (few, chance-is, some)) in
+    let worthy : value + chance ≡ worth chances next =
+        grind only (brought, given.value-is, chance-is, long, given.slots-are) in
+    let next-is : next ≡ counts (replicate slots 0) (order ++ (slot ∷ [])) =
+        ap (λ l. with_one l slot) given.taken-is ∙ sym (counts-more (replicate slots 0) order slot) in
+    let left-is : cap - slots - length order ≡ suc (cap - slots - rows) = omega only more in
+    let is-offer : eqb (offer chances (winner chances taken first) (get_or taken (winner chances taken first) 0)) 0 ≡
+        false =
+        grind only (subst (λ n. 0 < offer chances n (get_or taken n 0)) slot-is (grind only (chance-is, some))) in
+    let left-on : give_out chances fixed first (cap - slots - length order) taken old
+          ≡ give_out chances fixed first (cap - slots - rows) next (cond (pays chances fixed old next) next old) =
+        ap (λ n. give_out chances fixed first n taken old) left-is
+          ∙ ap (λ b. cond b old (give_out chances fixed first (cap - slots - rows)
+            (with_one taken (winner chances taken first))
+              (cond (pays chances fixed old (with_one taken (winner chances taken first)))
+                (with_one taken (winner chances taken first)) old))) is-offer
+          ∙ ap (λ n. give_out chances fixed first (cap - slots - rows) (with_one taken n)
+              (cond (pays chances fixed old (with_one taken n)) (with_one taken n) old)) (sym slot-is) in
+    let pays-is : pays chances fixed old next ≡ paid fixed slots (slots + rows) (value + chance) kept cost =
+        ap (λ n. is_size (n + sum_of next) && ltb (worth chances old * price (n + sum_of next) n fixed)
+              (worth chances next * price (length old + sum_of old) (length old) fixed)) long
+          ∙ ap (λ n. is_size (slots + n) && ltb (worth chances old * price (slots + n) slots fixed)
+              (worth chances next * price (length old + sum_of old) (length old) fixed)) total
+          ∙ ap (λ n. is_size (slots + rows) && ltb (worth chances old * price (slots + rows) slots fixed)
+              (worth chances next * price (n + sum_of old) n fixed)) given.best-slots
+          ∙ ap (λ n. is_size (slots + rows) && ltb (worth chances old * price (slots + rows) slots fixed)
+              (worth chances next * price (slots + n) slots fixed)) given.best-rows
+          ∙ ap (λ n. is_size (slots + rows) && ltb (worth chances old * price (slots + rows) slots fixed)
+              (worth chances next * n)) (sym given.cost-is)
+          ∙ ap (λ n. is_size (slots + rows) && ltb (n * price (slots + rows) slots fixed) (worth chances next * cost))
+              (sym given.kept-is)
+          ∙ ap (λ n. is_size (slots + rows) && ltb (kept * price (slots + rows) slots fixed) (n * cost)) (sym worthy) in
+    let order-long = length-more order slot in
+    let offers-next : set offers slot (offer chances slot (suc (get_or taken slot 0))) ≡ offers_of chances 0 next =
+        ap (λ l. set l slot (offer chances slot (suc (get_or taken slot 0)))) given.offers-are
+          ∙ ap (λ n. set (offers_of chances 0 taken) slot (offer chances n (suc (get_or taken slot 0))))
+            (sym (plain slot))
+          ∙ sym (offers-with chances 0 taken slot below) in
+    let value-next : value + chance ≤ (slots + length (order ++ (slot ∷ []))) * 1073741824 =
+        grind only (given.value-few, few, chance-is, order-long) in
+    let fair-next = with-fair chances 0 taken slot given.fair below (grind only (chance-is, some)) in
+    let below-next = below-more slots order slot given.below (grind only (below, given.slots-are)) in
+    elim on [
+      | inl (is, keep-is, kept-is, cost-is) ↦
+          let all : take keep' (order ++ (slot ∷ [])) ≡ order ++ (slot ∷ []) =
+              ap (λ n. take n (order ++ (slot ∷ []))) (grind only (keep-is, order-long))
+                ∙ take-all (order ++ (slot ∷ [])) in
+          let best : counts (replicate slots 0) (take keep' (order ++ (slot ∷ []))) ≡ next =
+              ap (counts (replicate slots 0)) all ∙ sym next-is in
+          let keep-rows : keep' ≡ rows = omega only keep-is in
+          record {
+            taken-is = next-is;
+            offers-are = offers-next;
+            slots-are = long;
+            rows-are = total ∙ sym order-long;
+            value-is = worthy;
+            kept-is = kept-is ∙ worthy ∙ ap (worth chances) (sym best);
+            cost-is = cost-is ∙ ap (λ n. price (slots + n) slots fixed) (sym keep-rows);
+            best-slots = ap length best ∙ long;
+            best-rows = ap sum_of best ∙ total ∙ sym keep-rows;
+            value-few = value-next;
+            kept-few = grind only (kept-is, keep-rows, value-next, order-long);
+            keep-few = omega only (keep-rows, order-long);
+            rows-few = omega only (more, order-long);
+            below = below-next;
+            fair = fair-next;
+            left = ap (λ n. give_out chances fixed first (cap - slots - n) next
+                (counts (replicate slots 0) (take keep' (order ++ (slot ∷ []))))) order-long
+              ∙ ap (give_out chances fixed first (cap - slots - rows) next)
+                (best ∙ sym (ap (λ b. cond b next old) (pays-is ∙ is)))
+              ∙ sym left-on ∙ given.left;
+          }
+      | inr (isnt, keep-is, kept-is, cost-is) ↦
+          let best : counts (replicate slots 0) (take keep' (order ++ (slot ∷ []))) ≡ old =
+              ap (λ n. counts (replicate slots 0) (take n (order ++ (slot ∷ [])))) keep-is
+                ∙ ap (counts (replicate slots 0)) (take-before keep order (slot ∷ []) given.keep-few) in
+          record {
+            taken-is = next-is;
+            offers-are = offers-next;
+            slots-are = long;
+            rows-are = total ∙ sym order-long;
+            value-is = worthy;
+            kept-is = kept-is ∙ given.kept-is ∙ ap (worth chances) (sym best);
+            cost-is = cost-is ∙ given.cost-is ∙ ap (λ n. price (slots + n) slots fixed) (sym keep-is);
+            best-slots = ap length best ∙ given.best-slots;
+            best-rows = ap sum_of best ∙ given.best-rows ∙ sym keep-is;
+            value-few = value-next;
+            kept-few = grind only (kept-is, keep-is, given.kept-few);
+            keep-few = omega only (keep-is, order-long, given.keep-few);
+            rows-few = omega only (more, order-long);
+            below = below-next;
+            fair = fair-next;
+            left = ap (λ n. give_out chances fixed first (cap - slots - n) next
+                (counts (replicate slots 0) (take keep' (order ++ (slot ∷ []))))) order-long
+              ∙ ap (give_out chances fixed first (cap - slots - rows) next)
+                (best ∙ sym (ap (λ b. cond b next old) (pays-is ∙ isnt)))
+              ∙ sym left-on ∙ given.left;
+          }
+    ]
+
+-- And what is kept in the end.
+pub given-end : (chances : List ℕ) (cap fixed first slots : ℕ) (taken offers order : List ℕ) (keep value kept cost : ℕ)
+    → Given chances cap fixed first slots taken offers order keep value kept cost
+    → (cap ≤ slots + length order) ⊎ (offer chances (winner chances taken first)
+      (get_or taken (winner chances taken first) 0) ≡ 0)
+    → counts (replicate slots 0) (take keep order)
+      ≡ give_out chances fixed first (cap - slots) (replicate slots 0) (replicate slots 0)
+given-end chances cap fixed first slots taken offers order keep value kept cost given ends =
+    let best = counts (replicate slots 0) (take keep order) in
+    elim ends [
+      | inl all ↦
+          let none : cap - slots - length order ≡ 0 = omega only all in
+          sym (ap (λ n. give_out chances fixed first n taken best) none) ∙ given.left
+      | inr nothing ↦ sym (stops (cap - slots - length order) best nothing) ∙ given.left
+    ]
+  where
+    stops : (left : ℕ) (best : List ℕ)
+        → offer chances (winner chances taken first) (get_or taken (winner chances taken first) 0) ≡ 0
+        → give_out chances fixed first left taken best ≡ best
+    stops zero best _ = refl
+    stops (suc left) best nothing = grind only nothing

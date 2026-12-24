@@ -1,0 +1,241 @@
+//! How many drafts of each slot a pass checks.
+//!
+//! Every row of a pass costs time, and a draft that is likely to be wrong isn't worth its row. So the rows go to the
+//! drafts with the best chances, and only as many as bring the most tokens for their time. `specs` says what that is.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use get_or, length, replicate, take };
+ghost { from std.Bool use true };
+ghost {
+    from Rattle.shares.specs use
+        Each_below, Fair, beats, between, counts, forward, is_size, lesser, line_of, lowest, offer, price, share,
+        sum_of,
+        wins, worth
+};
+
+use std::vec::Vec;
+
+/// The chance of a draft that is surely right. A chance is a part of this.
+pub const SURE: u32 = 1_073_741_824;
+/// No slot has more drafts than this: `kMaxSpecK`.
+pub const DRAFTS: usize = 8;
+/// No pass has more rows than this: `kMaxVerifyRows`.
+pub const ROWS: u32 = 192;
+/// Time that has nothing to do with the rows is counted up to this, about 84 ms.
+const FIXED: u32 = 8_388_608;
+
+/// `CostTable::ms`: tenths of a millisecond for 1, 8, 9, 16, 17, 24, 32, 48 and 64 rows, for 2, 4, 8 and 16 slots.
+const PRICES: [u32; 36] = [
+    194, 367, 401, 538, 582, 704, 843, 1029, 1203,
+    212, 400, 447, 608, 655, 785, 882, 1051, 1225,
+    286, 442, 487, 650, 693, 837, 980, 1149, 1323,
+    219, 375, 419, 575, 619, 723, 829, 999, 1196,
+];
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}
+
+/// `feasible_rows_ext`: the counts of rows that passes are made for.
+#[total]
+pub fn is_size(rows: u32) -> bool
+    ensures { result ≡ is_size rows }
+{
+    rows <= 24 || rows == 28 || rows == 32 || rows == 36 || rows == 40 || rows == 48 || rows == 56 || rows == 64
+        || rows == 80 || rows == 96 || rows == 128 || rows == 160 || rows == 192
+}
+
+/// The column of `PRICES` at or before these rows, and how far they are to the next one, in 112ths.
+#[total]
+fn between(rows: u32) -> (u32, u32)
+    requires { 1 ≤ rows × rows ≤ 64 }
+    ensures is { result ≡ between rows }
+    ensures inside { result.0 ≤ 7 × result.1 ≤ 112 }
+{
+    if rows <= 8 {
+        (0, (rows - 1) * 16)
+    } else if rows == 9 {
+        (1, 112)
+    } else if rows <= 16 {
+        (2, (rows - 9) * 16)
+    } else if rows == 17 {
+        (3, 112)
+    } else if rows <= 24 {
+        (4, (rows - 17) * 16)
+    } else if rows <= 32 {
+        (5, (rows - 24) * 14)
+    } else if rows <= 48 {
+        (6, (rows - 32) * 7)
+    } else {
+        (7, (rows - 48) * 7)
+    }
+}
+
+/// The line of `PRICES` at or before this count of slots, and how far it is to the next one, in eighths.
+#[total]
+fn line_of(slots: u32) -> (u32, u32)
+    ensures is { result ≡ line_of slots }
+    ensures inside { result.0 ≤ 2 × result.1 ≤ 8 }
+{
+    if slots <= 2 {
+        (0, 0)
+    } else if slots <= 4 {
+        (0, (slots - 2) * 4)
+    } else if slots <= 8 {
+        (1, (slots - 4) * 2)
+    } else if slots <= 16 {
+        (2, slots - 8)
+    } else {
+        (2, 8)
+    }
+}
+
+/// `forward_ms` for one line of the table, in 1120ths of a millisecond.
+#[total]
+fn forward(line: u32, rows: u32) -> u32
+    requires { line ≤ 3 × 1 ≤ rows × rows ≤ 64 }
+    ensures is { result ≡ forward line rows }
+    ensures inside { result ≤ 148176 }
+{
+    let (column, far) = between(rows);
+    let at = (line * 9 + column) as usize;
+    (112 - far) * PRICES[at] + far * PRICES[at + 1]
+}
+
+/// `step_ms`: what a pass costs, in units of 10 ns. `fixed` is the part that has nothing to do with its rows.
+#[total]
+pub fn price(rows: u32, slots: u32, fixed: u32) -> u32
+    requires { 1 ≤ rows × rows ≤ 192 }
+    ensures is { result ≡ price rows slots fixed }
+    ensures inside { 0 < result × result < 33554432 }
+{
+    let (line, far) = line_of(slots);
+    let some = lesser(rows, 64);
+    let table = (8 - far) * forward(line, some) + far * forward(line + 1, some);
+    let tail = (rows - some) * 7168;
+    ((table + tail) as u64 * 625 / 56) as u32 + lesser(fixed, FIXED)
+}
+
+/// The chance that this draft of a slot is right, and all before it.
+#[total]
+fn chance_of(chances: &[u32], slot: usize, taken: u32, before: u32) -> u32
+    requires {
+        slot < length chances.now / 8 × taken ≤ 8
+            × (before ≡ lowest chances.now slot taken)
+    }
+    ensures is { result ≡ offer chances.now slot taken }
+{
+    if taken == 8 {
+        return 0;
+    }
+    lesser(chances[8 * slot + taken as usize], before)
+}
+
+/// Whether a slot gets a row before the best one so far.
+#[total]
+fn beats(offers: &[u32], taken: &[u32], slot: usize, best: usize) -> bool
+    requires { slot < length offers.now × best < length offers.now × (length taken.now ≡ length offers.now) }
+    ensures { result ≡ beats offers.now taken.now slot best }
+{
+    let (old, new, few, many) = (offers[best], offers[slot], taken[slot], taken[best]);
+    old < new || (old == new && few < many)
+}
+
+/// The slot that gets the next row: the one with the best chance. Among equals it is the one with fewer rows, and then
+/// the one whose turn is first.
+#[total]
+fn pick(offers: &[u32], taken: &[u32], first: usize) -> usize
+    requires { first < length offers.now × (length taken.now ≡ length offers.now) }
+    ensures is { result ≡ wins offers.now taken.now first (length offers.now - 1) }
+    ensures inside { result < length offers.now }
+{
+    let slots = offers.len();
+    let (mut best, mut slot, mut left) = (first, first, slots - 1);
+    while 0 < left {
+        slot = if slot + 1 == slots { 0 } else { slot + 1 };
+        if beats(offers, taken, slot, best) {
+            best = slot;
+        }
+        left -= 1;
+    }
+    best
+}
+
+/// `plan`: how many drafts of each slot are checked. `chances` has eight numbers for each slot: how likely it is that
+/// this draft and all before it are right. A draft counts with the lowest chance up to its own. A pass has at most
+/// `rows` rows, and one of them is each slot's own. `fixed` is what the pass costs without its rows, in units of 10 ns.
+#[total]
+pub fn share(chances: &[u32], rows: u32, fixed: u32, turn: u32) -> Vec<u32>
+    ensures is { result ≡ share chances.now rows fixed turn }
+    ensures count { length result ≡ length chances.now / 8 }
+    ensures fair { Fair chances.now 0 result }
+    ensures fits { 0 < sum_of result → length result + sum_of result ≤ lesser rows 192 }
+    ensures size { 0 < sum_of result → is_size (length result + sum_of result) ≡ true }
+    ensures best {
+        (other : List ℕ) → length other ≡ length result → 0 < length other → Fair chances.now 0 other
+            → length other + sum_of other ≤ lesser rows 192 → is_size (length other + sum_of other) ≡ true
+            → worth chances.now other * price (length result + sum_of result) (length result) fixed
+                ≤ worth chances.now result * price (length other + sum_of other) (length result) fixed
+    }
+{
+    let slots = chances.len() / DRAFTS;
+    let (mut taken, mut offers) = (Vec::new(), Vec::new());
+    while taken.len() < slots {
+        offers.push(chance_of(chances, taken.len(), 0, SURE));
+        taken.push(0);
+    }
+    let cap = lesser(rows, ROWS) as usize;
+    if slots == 0 || cap <= slots {
+        return taken;
+    }
+    let first = turn as usize % slots;
+    let base = slots as u32;
+    // Who got a row, one after another, and how many of these rows are worth their time.
+    let (mut order, mut keep) = (Vec::new(), 0);
+    let (mut value, mut kept) = (base as u64 * SURE as u64, base as u64 * SURE as u64);
+    let mut cost = price(base, base, fixed);
+    while slots + order.len() < cap {
+        let slot = pick(offers.as_slice(), taken.as_slice(), first);
+        let chance = offers[slot];
+        if chance == 0 {
+            break;
+        }
+        order.push(slot);
+        taken[slot] += 1;
+        offers[slot] = chance_of(chances, slot, taken[slot], chance);
+        value += chance as u64;
+        let now = base + order.len() as u32;
+        if is_size(now) {
+            let next = price(now, base, fixed);
+            if kept * (next as u64) < value * (cost as u64) {
+                keep = order.len();
+                kept = value;
+                cost = next;
+            }
+        }
+    }
+    count(order.as_slice(), keep, slots)
+}
+
+/// How many of the first `keep` rows each slot got.
+#[total]
+fn count(order: &[usize], keep: usize, slots: usize) -> Vec<u32>
+    requires { keep ≤ length order.now × length order.now ≤ 192 × Each_below slots order.now }
+    ensures is { result ≡ counts (replicate slots 0) (take keep order.now) }
+{
+    let mut taken = Vec::new();
+    while taken.len() < slots {
+        taken.push(0);
+    }
+    let mut at = 0;
+    while at < keep {
+        taken[order[at]] += 1;
+        at += 1;
+    }
+    taken
+}

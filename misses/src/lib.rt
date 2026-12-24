@@ -1,0 +1,187 @@
+//! What the model chose after the last wrong draft, and what that says about the next ones.
+//!
+//! When a draft is wrong, the rows after it have chosen tokens too, for the places that come next. The next pass asks
+//! for the same places, so these tokens are a second opinion on what the drafter says there. They only change how
+//! likely the drafter's tokens are: no token comes in, and none goes. Chances are parts of `SURE`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.misses.specs use
+        Each_within, Same_tokens, Within, chosen_at, inside, is_token, lesser, raised, raised_all, together
+};
+ghost { from native.List use drop, length, take };
+ghost { from std.List use [] };
+
+use std::vec::Vec;
+
+/// The chance of what is certain.
+pub const SURE: u32 = 1_073_741_824;
+/// So many places after a wrong draft are kept: `kWprV2MaxEntries`.
+const PLACES: usize = 4;
+/// What is added by the place's distance from the first one: 0.07 for the drafter's own token and 0.14 for another one,
+/// times 1, 0.82, 0.65 and 0.5.
+const OWN: [u32; 4] = [75_161_928, 61_632_781, 48_855_253, 37_580_964];
+const OTHER: [u32; 4] = [150_323_855, 123_265_561, 97_710_506, 75_161_928];
+/// No more than this is reached so: 0.34 and 0.28, and 0.14 times the same.
+const SECOND: [u32; 4] = [515_396_076, 488_337_782, 462_782_726, 440_234_148];
+const THIRD: [u32; 4] = [450_971_566, 423_913_272, 398_358_217, 375_809_638];
+/// A chance of the drafter's own token isn't raised above 0.94, or 0.9 if the chances aren't those of the draw itself.
+const DRAWN: u32 = 1_009_317_315;
+const GUESSED: u32 = 966_367_642;
+
+/// What the drafter says of one place: its token, and up to two others that could come there.
+#[derive(Clone, Copy)]
+pub struct Guess {
+    pub token: u32,
+    pub second: Option<u32>,
+    pub third: Option<u32>,
+    /// How likely each of them is.
+    pub one: u32,
+    pub two: u32,
+    pub three: u32,
+}
+
+/// `WrongPathReuseState`: the tokens that the model chose after a wrong draft.
+#[derive(Drop)]
+pub struct Miss {
+    /// The place of the first one.
+    at: u64,
+    tokens: Vec<u32>,
+}
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}
+
+#[total]
+fn is_token(there: Option<u32>, token: u32) -> bool
+    ensures { result ≡ is_token there token }
+{
+    match there {
+        Some(there) => there == token,
+        None => false,
+    }
+}
+
+impl Guess {
+    /// No chance is above `SURE`.
+    #[total]
+    fn inside(self) -> Guess
+        ensures is { result ≡ inside self }
+        ensures within { Within result }
+    {
+        Guess { one: lesser(self.one, SURE), two: lesser(self.two, SURE), three: lesser(self.three, SURE), ..self }
+    }
+
+    /// `apply_wpr_v2_to_fork_depth_f2`: the model chose `token` for this place, `depth` places after the first one.
+    /// `drawn` says that the chances are those of the draw itself (`is_gumbel_posterior`).
+    #[total]
+    fn raise(self, token: u32, depth: usize, drawn: bool) -> Guess
+        requires { Within self × depth < 4 }
+        ensures is { result ≡ raised self token depth drawn }
+        ensures same { Same_tokens self result }
+        ensures within { Within result }
+        ensures together { together self ≤ 1073741824 → together result ≤ 1073741824 }
+    {
+        let rest = SURE - self.one;
+        if self.token == token {
+            let most = if drawn { DRAWN } else { GUESSED };
+            if most <= self.one {
+                return self;
+            }
+            let one = lesser(most, self.one + OWN[depth]);
+            let two = lesser(self.two, SURE - one);
+            return Guess { one, two, three: lesser(self.three, SURE - one - two), ..self };
+        }
+        // A millionth or less is nothing.
+        if rest <= 1073 {
+            return self;
+        }
+        if is_token(self.second, token) {
+            let two = lesser(rest, lesser(SECOND[depth], self.two + OTHER[depth]));
+            if two <= self.two { self } else { Guess { two, three: lesser(self.three, rest - two), ..self } }
+        } else if is_token(self.third, token) {
+            let left = if self.two < rest { rest - self.two } else { 0 };
+            let three = lesser(left, lesser(THIRD[depth], self.three + OTHER[depth]));
+            if three <= self.three {
+                self
+            } else if self.two < three {
+                Guess { second: self.third, third: self.second, two: three, three: self.two, ..self }
+            } else {
+                Guess { three, ..self }
+            }
+        } else {
+            self
+        }
+    }
+}
+
+impl Miss {
+    #[total]
+    pub fn new() -> Miss
+        ensures { result ≡ record { at = 0; tokens = []; } }
+    {
+        Miss { at: 0, tokens: Vec::new() }
+    }
+
+    /// `record_multi`: a pass is over. Its first row was at `at`, and `chosen` has what the model chose in each row of
+    /// the drafts' own line. The first `accepted` drafts were right. If all were, there is nothing to keep.
+    #[total]
+    pub fn learn(&mut self, at: u32, chosen: &[u32], accepted: u32)
+        ensures { self.new ≡ record { at = at + accepted + 1; tokens = take 4 (drop (accepted + 1) chosen.now); } }
+    {
+        self.at = at as u64 + accepted as u64 + 1;
+        self.tokens = Vec::new();
+        let mut index = accepted as usize + 1;
+        while index < chosen.len() && self.tokens.len() < PLACES {
+            self.tokens.push(chosen[index]);
+            index += 1;
+        }
+    }
+
+    /// The last pass says nothing about the next one: its request took a branch, or it has a grammar.
+    #[total]
+    pub fn forget(&mut self)
+        ensures { self.new ≡ record { at = 0; tokens = []; } }
+    {
+        self.at = 0;
+        self.tokens = Vec::new();
+    }
+
+    /// `find_at`: what the model chose for a place.
+    #[total]
+    fn chosen(&self, place: u64) -> Option<u32>
+        ensures { result ≡ chosen_at self.now place }
+    {
+        if self.at <= place && place - self.at < self.tokens.len() as u64 {
+            Some(self.tokens[(place - self.at) as usize])
+        } else {
+            None
+        }
+    }
+
+    /// `apply_wpr_v2_multi_depth`: the drafter's guesses for the places from `at` on, with what the last miss says
+    /// about the first four of them.
+    #[total]
+    pub fn raise(&self, at: u32, guesses: &[Guess], drawn: bool) -> Vec<Guess>
+        ensures is { result ≡ raised_all self.now at 0 drawn guesses.now }
+        ensures count { length result ≡ length guesses.now }
+        ensures within { Each_within result }
+    {
+        let (mut all, mut depth) = (Vec::new(), 0);
+        while depth < guesses.len() {
+            let guess = guesses[depth].inside();
+            all.push(match self.chosen(at as u64 + depth as u64) {
+                Some(token) => if depth < PLACES { guess.raise(token, depth, drawn) } else { guess },
+                None => guess,
+            });
+            depth += 1;
+        }
+        all
+    }
+}

@@ -58,9 +58,9 @@ slots-length rules engine (part ∷ rest) alone slots =
 
 pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
 books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
-    let same = it.as_slice-4.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let same = it.as_slice-5.ensures.value ∙ it.copy_parts-parts.ensures.value in
     let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
-    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-2.ensures.value
+    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value
       ∙ it.take-stepper.ensures.passed.same_size.0 in
     (omega only (there, count), omega only few)
 
@@ -71,10 +71,11 @@ books-impl-Books-land-invariant_of-self it =
     let slots = it.ranges.self-invariant.sizes in
     record {
       sizes = goes.sweeps.0
-        ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots;
+        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-5.result.now it.as_slice-6.result.now old.pasts.slots ∙ slots;
       limited = it.ranges.self-invariant.limited;
       bounded = it.ranges.self-invariant.bounded;
       some = it.ranges.self-invariant.some;
+      right = it.ranges.self-invariant.right;
     }
 
 -- The same after the parked slots that are too many were emptied.
@@ -97,13 +98,14 @@ books-impl-Books-land-invariant_of-self-2 it =
           limited = subst limits_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.limited;
           bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-2.self-invariant.bounded;
           some = subst Some_pages (sym way.self-is) way.ranges-returned-self-2.self-invariant.some;
+          right = it.loop-answer.invariant;
         }
       | inr way ↦
           let same = it.blame.ensures.same in
           record {
             sizes = subst sizes_of (sym way.self-is)
               (ap length it.blame.ensures.slots ∙ goes.sweeps.0
-                ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots
+                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-5.result.now it.as_slice-6.result.now old.pasts.slots
                 ∙ slots ∙ sym (ap (λ (settings : Settings). settings.slots) same));
             limited = subst limits_of (sym way.self-is)
               (ap length it.blame.ensures.limits ∙ it.ranges.self-invariant.limited
@@ -113,6 +115,7 @@ books-impl-Books-land-invariant_of-self-2 it =
                 it.ranges.self-invariant.bounded);
             some = subst Some_pages (sym way.self-is)
               (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges.self-invariant.some);
+            right = it.loop-answer.invariant;
           }
     ]
 
