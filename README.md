@@ -86,10 +86,15 @@ adds a small verified backend for ARM64 Linux. `tools/arm64.sh` uses it to make 
 proof checker that Rattle is built on, checks that these bytes, run by Linux, keep the program's claim. Neither
 Rattle's compiler nor the backend has to be right for that.
 
-Two programs are proved so far. The claim of `passes` is all that it is for. `tests/serve_run` has the whole step loop,
-with every crate that it needs. Its claim is only that it never panics, uses no memory that it doesn't have, and does
-nothing but read its input and write its output. That its tokens are right is proved of the Rattle code, not named in the
-claim.
+Three programs are proved so far:
+
+- `engine`, the whole engine but for the movers: the server, the step loop, and what the ranks say to each other. Its claim
+  is that it never panics, uses no memory that it doesn't have, and makes only system calls that Rattle allows, with
+  buffers of its own. What it says to clients, ranks and movers is proved of the Rattle code, not named in the claim.
+- `tests/serve_run`, the step loop alone, with the same claim, and it only reads its input and writes its output.
+- `passes`, whose claim is all that it is for.
+
+All ranks run the same `engine`. What the movers do on the GPU isn't proved.
 
 What does have to be right: the claim itself (a program's folder `claim` and the specs that it names), the models of ARM64's
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
