@@ -48,6 +48,7 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
             for half in &halves[first..end] {
                 states::keep_means(on, *half, 0, weights.rank, &mut layers.rows, pass, slots)?;
                 layers.run(on, *half, weights, slots, pass, engram)?;
+                layers.rows.show(on, half, weights.rank)?;
             }
             if end == LAYERS {
                 choose(on, weights, slots, pass, &mut layers.rows, &mut passes.head)?;
@@ -91,6 +92,7 @@ fn choose(
     let early = count <= EARLY;
     states::keep_last(on, 0..count, rows, pass, slots, early)?;
     states::norm(on, &weights.norm, rows, 0..count, 0, early)?;
+    rows.show_heads(on, 0..count)?;
     head.choose(on, weights, &rows.input, pass, &slots.faults, count, true)?;
     head.pack(on, pass, &slots.faults, count, Suspects::All, early)?;
     head.gather(on, count)?;

@@ -1,0 +1,384 @@
+diff --git a/include/ds41_digests.hpp b/include/ds41_digests.hpp
+new file mode 100644
+index 0000000..18ec0cf
+--- /dev/null
++++ b/include/ds41_digests.hpp
+@@ -0,0 +1,212 @@
++// Digests of the rows that each layer passes on, to compare them with those of the port in Rust. `mover/src/digests.rs`
++// there says what the lines on stderr are. It is only for that comparison: each pass waits for its end and copies its
++// rows to the host.
++#pragma once
++
++#include "ds41_tp4_runtime.hpp"
++
++#include <cuda_bf16.h>
++#include <cuda_runtime.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <numeric>
++#include <string>
++#include <vector>
++
++namespace ds41::digests {
++
++constexpr int kKept = 128;                                       // rows of a pass at each place
++constexpr size_t kStreams = static_cast<size_t>(kHcMult) * kHiddenSize;  // numbers of a row
++constexpr int kEmbedded = 0;                                     // places: this, then each layer plus 1, then the head
++constexpr int kHead = kNumLayers + 1;
++
++struct Taken {
++    int place, first, step, count;
++};
++
++struct State {
++    __nv_bfloat16* streams = nullptr;
++    __nv_bfloat16* heads = nullptr;
++    std::vector<Taken> taken;
++    uint32_t with_engram = 0;  // a bit for each layer that got its rows
++    bool graphs = false;
++    bool failed = false;
++    int passes = 0;
++};
++
++inline State& state() {
++    static State one;
++    return one;
++}
++
++inline bool allocate() {
++    State& all = state();
++    if (all.heads != nullptr) return true;
++    const size_t row = kHiddenSize * sizeof(__nv_bfloat16);
++    return cudaMalloc(&all.streams, static_cast<size_t>(kHead) * kKept * kHcMult * row) == cudaSuccess &&
++           cudaMalloc(&all.heads, static_cast<size_t>(kKept) * row) == cudaSuccess;
++}
++
++inline uint64_t mix(uint64_t hash, uint64_t word) {
++    hash = (hash ^ word) * 0x100000001b3ull;
++    return hash ^ (hash >> 32);
++}
++
++constexpr uint64_t kStart = 0xcbf29ce484222325ull;
++
++inline uint64_t digest_of(const uint16_t* row, size_t numbers) {
++    uint64_t hash = kStart;
++    for (size_t i = 0; i < numbers; i += 4) {
++        uint64_t word;
++        std::memcpy(&word, row + i, 8);
++        hash = mix(hash, word);
++    }
++    return hash;
++}
++
++// Keeps the last ones of `count` rows. The first is row `first` of the pass, and the next one is `step` rows after it.
++inline void take(cudaStream_t stream, int place, const __nv_bfloat16* rows, int first, int step, int count) {
++    State& all = state();
++    if (count <= 0 || all.heads == nullptr) return;
++    const size_t width = place == kHead ? kHiddenSize : kStreams;
++    const int left_out = std::max(0, count - kKept);
++    count -= left_out;
++    __nv_bfloat16* to = place == kHead ? all.heads : all.streams + static_cast<size_t>(place) * kKept * kStreams;
++    if (cudaMemcpyAsync(to, rows + static_cast<size_t>(left_out) * width,
++                        static_cast<size_t>(count) * width * sizeof(__nv_bfloat16), cudaMemcpyDeviceToDevice,
++                        stream) != cudaSuccess) {
++        all.failed = true;
++    }
++    // A graph copies them again when it runs, but doesn't come here: `decodes` has noted them already.
++    if (!all.graphs) all.taken.push_back({place, first + left_out * step, step, count});
++}
++
++// After a layer of a pass with `M` rows. Those from `first` on came out of it. `rows` is where row `from` is, or if the
++// ranks have every fourth row, the first own one that isn't before it.
++inline void layer(cudaStream_t stream, int layer_id, const __nv_bfloat16* rows, int M, int from, int first,
++                  bool blocks, bool fourths, int rank) {
++    const auto before = [&](int row) { return (row + 3 - rank) / 4; };
++    if (fourths) {
++        const int start = before(first);
++        take(stream, layer_id + 1, rows + static_cast<size_t>(start - before(from)) * kStreams, 4 * start + rank, 4,
++             before(M) - start);
++    } else if (blocks) {
++        const int each = (M - from + 3) / 4;
++        const int start = std::min(M, std::max(first, from + rank * each));
++        take(stream, layer_id + 1, rows + static_cast<size_t>(start - from) * kStreams, start, 1,
++             std::min(M, from + (rank + 1) * each) - start);
++    } else {
++        take(stream, layer_id + 1, rows + static_cast<size_t>(first - from) * kStreams, first, 1, M - first);
++    }
++}
++
++// The pass runs in graphs, with all rows in each layer.
++inline void decodes(int M, bool head) {
++    State& all = state();
++    all.graphs = true;
++    all.taken.clear();
++    const int count = std::min(M, kKept);
++    for (int place = kEmbedded; place <= (head ? kHead : kNumLayers); ++place) {
++        all.taken.push_back({place, M - count, 1, count});
++    }
++}
++
++// The Engram's rows for a layer have arrived.
++inline void with_engram(int layer_id) { state().with_engram |= 1u << layer_id; }
++
++// One pass, from the start of `forward_tokens` until everything else there is gone. Then it writes the lines.
++class Pass {
++public:
++    Pass(cudaStream_t stream, const int32_t* slots, const int32_t* tokens, const int32_t* positions, int M,
++         const runtime::ForwardOutput* out)
++        : stream_(stream), out_(out), rows_(M) {
++        State& all = state();
++        all.taken.clear();
++        all.with_engram = 0;
++        all.graphs = false;
++        all.failed = !allocate();
++        one_slot_ = tokens != nullptr;
++        for (int m = 1; m < M && one_slot_; ++m) {
++            one_slot_ = slots[m] == slots[0] && positions[m] == positions[0] + m;
++        }
++        if (one_slot_) {
++            from_ = positions[0];
++            tokens_ = std::accumulate(tokens, tokens + M, kStart, [](uint64_t hash, int32_t token) {
++                return mix(hash, static_cast<uint64_t>(token));
++            });
++        }
++    }
++    Pass(const Pass&) = delete;
++    Pass& operator=(const Pass&) = delete;
++
++    // `forward_tokens` returns true.
++    bool ended() {
++        ended_ = true;
++        return true;
++    }
++
++    ~Pass() {
++        if (!one_slot_) return;
++        State& all = state();
++        const int pass = ++all.passes;
++        std::string lines;
++        const auto say = [&](const char* format, auto... values) {
++            char text[160];
++            std::snprintf(text, sizeof text, format, values...);
++            lines += text;
++        };
++        const auto number = [](uint64_t value) { return static_cast<unsigned long long>(value); };
++        if (pass == 1) {
++            std::vector<uint16_t> row(kStreams);
++            std::iota(row.begin(), row.end(), uint16_t{0});
++            say("digest test %016llx\n", number(digest_of(row.data(), row.size())));
++        }
++        say("digest pass %d %d %d %016llx\n", pass, from_, rows_, number(tokens_));
++        for (const int layer_id : kEngramLayers) {
++            if ((all.with_engram >> layer_id & 1u) == 0) say("digest without %d %d\n", pass, layer_id);
++        }
++        bool fine = ended_ && !all.failed && cudaStreamSynchronize(stream_) == cudaSuccess;
++        std::vector<uint16_t> here;
++        for (const Taken& one : all.taken) {
++            if (!fine) break;
++            const size_t width = one.place == kHead ? kHiddenSize : kStreams;
++            here.resize(static_cast<size_t>(one.count) * width);
++            const __nv_bfloat16* rows =
++                one.place == kHead ? all.heads : all.streams + static_cast<size_t>(one.place) * kKept * kStreams;
++            fine = cudaMemcpy(here.data(), rows, here.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) == cudaSuccess;
++            if (!fine) break;
++            say("digest rows %d %d %d %d", pass, one.place, from_ + one.first, one.step);
++            for (int i = 0; i < one.count; ++i) {
++                say(" %016llx", number(digest_of(here.data() + static_cast<size_t>(i) * width, width)));
++            }
++            lines += "\n";
++        }
++        if (!fine) say("digest failed %d\n", pass);
++        if (out_ != nullptr && out_->sampled.size() == static_cast<size_t>(rows_)) {
++            const int32_t token = out_->sampled.back().token_id;
++            if (token >= 0) say("digest token %d %d\n", pass, token);
++            else say("digest token %d none\n", pass);
++        }
++        // In one piece, since others write to the same log.
++        for (size_t at = 0; at < lines.size();) {
++            const ssize_t done = ::write(STDERR_FILENO, lines.data() + at, lines.size() - at);
++            if (done <= 0) break;
++            at += static_cast<size_t>(done);
++        }
++    }
++
++private:
++    cudaStream_t stream_;
++    const runtime::ForwardOutput* out_;
++    int rows_;
++    int from_ = 0;
++    bool one_slot_ = false;
++    bool ended_ = false;
++    uint64_t tokens_ = 0;
++};
++
++}  // namespace ds41::digests
+diff --git a/src/ds41_tp4_runtime.cu b/src/ds41_tp4_runtime.cu
+index 137a00c..74daad2 100644
+--- a/src/ds41_tp4_runtime.cu
++++ b/src/ds41_tp4_runtime.cu
+@@ -22,6 +22,7 @@
+ #include "ds41_conc_unify.hpp"
+ #include "ds41_prefill_cdfp16_gate.hpp"
+ #include "ds41_decode_stage_telemetry.hpp"
++#include "ds41_digests.hpp"
+ #include "ds41_decode_ar_overlap.hpp"
+ #include "ds41_dspark_body_opt.cuh"
+ #include "ds41_dspark_int8_head.cuh"
+diff --git a/src/runtime/24_engram_kv_write.cuh b/src/runtime/24_engram_kv_write.cuh
+index eedabf3..73dc2bf 100644
+--- a/src/runtime/24_engram_kv_write.cuh
++++ b/src/runtime/24_engram_kv_write.cuh
+@@ -76,6 +76,7 @@ bool Ds41Tp4Runtime::run_engram_layer(
+             }
+             return false;
+         }
++        ds41::digests::with_engram(layer_id);
+         // Pass 6B P1-1: When a >8-row chunk intersects this rank's SP slice in <=8 rows,
+         // project the full `mc` chunk on MMA to preserve exact 0-ULP K32 accumulation order!
+         const SpEngramChunkPlan plan = plan_sp_engram_chunk(m0, mc, sp_active, sp_row_off, sp_rows);
+diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.cuh
+index aed0fb2..32c0c82 100644
+--- a/src/runtime/29_decode_forward.cuh
++++ b/src/runtime/29_decode_forward.cuh
+@@ -86,6 +86,7 @@ bool Ds41Tp4Runtime::run_decode_graph_segment(
+         rt_embed_mhc_init_kernel<<<dim3((kHiddenSize + 255) / 256, M), 256, 0, stream_>>>(
+             d_token_ids_, ew.data, ew.dtype, d_h4_a_, d_pre_mix_a_, M, kHiddenSize, ew.rows,
+             d_comp_topk_n_, d_cand_count_);
++        ds41::digests::take(stream_, ds41::digests::kEmbedded, d_h4_a_, 0, 1, M);
+     }
+
+     // Note: At L=0->1 and L=13->14, `is_engram_layer(L + 1)` is true so `next_lw` is ALWAYS
+@@ -139,6 +140,7 @@ bool Ds41Tp4Runtime::run_decode_graph_segment(
+             (void)rejoin_aux_stream("run_decode_graph_segment layer error aux join");
+             return false;
+         }
++        ds41::digests::layer(stream_, L, d_h4_a_, M, 0, 0, false, false, 0);
+         stamp_decode(p36a::offset(L, p36a::LayerEnd));
+         attn_carry = next_carry;
+         glp_fused_prev = glp_fused_next;
+@@ -183,6 +185,7 @@ bool Ds41Tp4Runtime::run_decode_graph_segment(
+                 rt_mhc_pre_mix_rmsnorm_kernel<false><<<M, 256, 0, stream_>>>(
+                     d_h4_a_, d_pre_mix_a_, fnw.data, fnw.dtype, d_x_norm_, M, kHiddenSize, kRmsNormEps);
+             }
++            ds41::digests::take(stream_, ds41::digests::kHead, d_x_norm_, 0, 1, M);
+
+             const int V_local = hw.rows;
+             const int vocab_off = weights_->head_vocab_offset();
+@@ -505,6 +508,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+         return false;
+     }
+     if (!prefill_slice_rows_ok(M, err_out)) return false;
++    ds41::digests::Pass digests(stream_, slot_ids, token_ids, positions, M, out);
+     if (aux_stream_drain_failed_) {
+         if (!rejoin_aux_stream_checked(err_out, "forward_tokens entry")) return false;
+     }
+@@ -1572,6 +1576,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+                 l1_lid,
+                 l14_lid);
+
++            ds41::digests::decodes(M, do_head);
+             uint8_t engram_bits = 0u;
+             if (use_engram_split) {
+                 prestaged_engram_mask_ = 0x80u;
+@@ -1653,6 +1658,9 @@ bool Ds41Tp4Runtime::forward_tokens(
+                 }
+             }
+
++            for (int li = 0; li < 2; ++li) {
++                if (engram_bits & (1u << li)) ds41::digests::with_engram(ds41::kEngramLayers[li]);
++            }
+             dspark_last_batch_m_ = M;
+             for (int m = 0; m < M; ++m) {
+                 sync_dspark_slot_state(slot_ids[m]);
+@@ -1749,7 +1757,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+                     }
+                     inflight_win_guard.retire_synced();
+                     fwd_dma_guard.armed = false;
+-                    return true;
++                    return digests.ended();
+                 }
+                 if (weights_->world_size() > 1 && !use_graph_ring_argmax) {
+                     const uint32_t seq = comm_seq_++;
+@@ -1775,7 +1783,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+                     inflight_win_guard.retire_synced();
+                 }
+                 fwd_dma_guard.armed = false;
+-                return true;
++                return digests.ended();
+             }
+             if (!sync_forward(true, "sync forward_tokens graph")) {
+                 return false;
+@@ -1795,7 +1803,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+             }
+             inflight_win_guard.retire_synced();
+             fwd_dma_guard.armed = false;
+-            return true;
++            return digests.ended();
+         }
+     }
+
+@@ -2285,6 +2293,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+         rt_embed_mhc_init_kernel<<<dim3((kHiddenSize + 255) / 256, M), 256, 0, stream_>>>(
+             d_token_ids_, ew.data, ew.dtype, d_h4_a_, d_pre_mix_a_, M, kHiddenSize, ew.rows,
+             d_comp_topk_n_, d_cand_count_);
++        ds41::digests::take(stream_, ds41::digests::kEmbedded, d_h4_a_, 0, 1, M);
+         if (vis_chunk_active_) {
+             const int K_vis = static_cast<int>(vis_plan.chunk_rows.size());
+             if (vis_buf_cap_ < M || (pin_vis_plan && (!h_vis_chunk_rows_ || !h_vis_embed_idx_ || !h_vis_row_mask_))) {
+@@ -3557,6 +3566,8 @@ bool Ds41Tp4Runtime::forward_tokens(
+             (void)rejoin_aux_stream_checked(err_out, "forward_tokens layer error aux join");
+             return false;
+         }
++        ds41::digests::layer(stream_, L, d_h4_a_, M, ced_view.cur_off, last_moe_only ? M - 1 : off_q_layer,
++                             sp_active && !sp_cyclic4, sp_active && sp_cyclic4, weights_->rank());
+         attn_carry = next_carry;
+         if (cur_M_q == 0) {
+             ced_stopped_early = true;
+@@ -3662,7 +3673,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+         if (!validate_vision_rx_completion()) return false;
+         fwd_dma_guard.armed = false;
+         l20_publish_capture();
+-        return true;
++        return digests.ended();
+     }
+
+     // Optional 4-stream output capture (for single-layer parity tests; copies surviving rows [final_off..M))
+@@ -3723,6 +3734,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+                 d_pre_mix_a_ + static_cast<size_t>(m_head_start) * kHcMult,
+                 fnw.data, fnw.dtype, d_x_norm_, M_head, kHiddenSize, kRmsNormEps);
+         }
++        ds41::digests::take(stream_, ds41::digests::kHead, d_x_norm_, M - M_head, 1, M_head);
+
+         const int V_local = hw.rows;
+         const int vocab_off = weights_->head_vocab_offset();
+@@ -3945,7 +3957,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+             if (out) out->sampled.clear();
+             inflight_win_guard.retire_synced();
+             fwd_dma_guard.armed = false;
+-            return true;
++            return digests.ended();
+         }
+         // A terminal prompt needs just one candidate. Use the same
+         // rank-ordered byte gather as decode, then reproduce both host
+@@ -4048,7 +4060,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+         inflight_win_guard.retire_synced();
+         fwd_dma_guard.armed = false;
+         l20_publish_capture();
+-        return true;
++        return digests.ended();
+     }
+
+     if (!rejoin_aux_stream_checked(err_out, "forward_tokens no-head aux join")) return false;
+@@ -4064,7 +4076,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+     if (!validate_vision_rx_completion()) return false;
+     fwd_dma_guard.armed = false;
+     l20_publish_capture();
+-    return true;
++    return digests.ended();
+ }
+
+ bool Ds41Tp4Runtime::forward_tokens_paired_32k(

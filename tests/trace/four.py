@@ -14,6 +14,10 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
   Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
   the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
   ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
+- `digests`: `digests` runs such a prompt twice, each time with the token that comes after it, and `first.py` of
+  `tests/digests` has to find that all ranks agree. Then a number changes on one rank, and it has to find that place.
+  These prompts have SEED tokens, or 4. LOGS=FOLDER gets what the ranks wrote: `case0.0` to `case0.3` are
+  of the first prompt, where nothing changes.
 - `engram`: the mover itself runs prompts of all lengths and passes of slots that write. No kernel runs but a stand-in
   for the one that makes numbers of the Engram's rows. All rows that it gets are compared with those of ds41-fast, as
   each of the four ranks, and where they go. The tables need the rows of 7,400 tokens: `engram/tables.sh`.
@@ -37,6 +41,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.append(f'{os.path.dirname(os.path.abspath(__file__))}/verbs')
 from ring_map import ring_map
+
+DIGESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../digests')
 
 cables = 'cables' in sys.argv
 if cables: sys.argv.remove('cables')
@@ -104,7 +110,7 @@ class Rank:
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
-        if program == 'mover':
+        if program != 'ringed':
             # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
             env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
             # A container has no io_uring, and without that the store refuses to start. The stand-in only reads files
@@ -144,13 +150,14 @@ def reason(answer):
     return struct.pack(f'<{len(answer) - 3}I', *answer[3:])[:answer[2]].decode()
 
 def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None, most=16384,
-         tables={}):
+         tables={}, logs=None):
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
     step at which its process dies. `rails` has the names of a rank's cards, or in a ring of cables what alters its
-    map. No pass has more than `most` rows, and `tables` has the folders of ranks whose tables are elsewhere."""
+    map. No pass has more than `most` rows, and `tables` has the folders of ranks whose tables are elsewhere. An order
+    may be a function of the last answer. The folder `logs` gets what each rank wrote."""
     def how(rank):
-        if program != 'mover': return [] if os.environ.get('WHOLE') else ['bare']
+        if program == 'ringed': return [] if os.environ.get('WHOLE') else ['bare']
         return [f'{folder}/tables/engram_hash_meta_1214.bin', tables.get(rank, f'{folder}/tables')]
     place = tempfile.mkdtemp(prefix='four-', dir=os.environ.get('RING_TMP', '/tmp'))
     ranks = [Rank(rank, place, program, how(rank), {**settings, **each.get(rank, {})}) for rank in range(4)]
@@ -189,7 +196,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
         else: outcome = heard[0]
     if outcome[0] == 'ready':
         for order in [*orders, message(STOP)]:
-            answers = all_do([order] * 4, 3000)
+            answers = all_do([order(last[0]) if callable(order) else order] * 4, 3000)
             wrong = [rank for rank, answer in enumerate(answers) if answer is None or answer[0] not in (DONE, TOKENS)]
             if wrong:
                 outcome = 'failed', wrong
@@ -212,6 +219,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
             for rank in ranks:
                 rank.said.seek(0)
                 file.write(f'== rank {rank.rank}, ends {codes[rank.rank]}\n{rank.said.read()}')
+    if logs: subprocess.run(['cp', *(f'{place}/said{rank}' for rank in range(4)), logs], check=True)
     subprocess.run(['rm', '-rf', place])
     return outcome, [reason(answer) for answer in last], codes, said
 
@@ -219,6 +227,10 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
 # RAN=FOLDER keeps a list of the kernels that ran in each mover: `live.cpp`.
 LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
         'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': os.environ.get('RING_SLOW', '200')}
+# For whole passes, where the kernels that only copy take hours. The cards take their delays from the slow clock too.
+FLAGS = {'RING_DELAY': '0'} if 'COPIES' in os.environ else {
+    'TRACE_NO_COPIES': '1', 'RING_SLOW': os.environ.get('RING_SLOW', '10'), 'RING_DELAY': '3'}
+RAN = {rank: {'TRACE_RAN': f'{os.environ["RAN"]}/ran{rank}'} for rank in range(4)} if 'RAN' in os.environ else {}
 bad = 0
 def judge(what, fine, result):
     global bad
@@ -230,14 +242,16 @@ def judge(what, fine, result):
     sys.stdout.flush()
 
 class Slots:
-    """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, and each has a slab."""
-    def __init__(self): self.had = collections.defaultdict(lambda: [0] * 4)
+    """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, or the one in `tokens`,
+    and each has a slab."""
+    def __init__(self, tokens=range(1000, 100000)):
+        self.had, self.tokens = collections.defaultdict(lambda: [0] * 4), tokens
     def run(self, kind, parts, prompt=0):
         """Each part is a slot, its length up to now, and how many tokens and drafts it gets."""
         work = [kind, 0, 40, 0, len(parts)]
         for slot, start, count, drafts in parts:
-            tokens, end = 1000 + start + count, start + count + drafts
-            work += [slot, start, count, *range(1000 + start, tokens), drafts, *range(tokens, tokens + drafts)]
+            now, end = start + count, start + count + drafts
+            work += [slot, start, count, *self.tokens[start:now], drafts, *self.tokens[now:end]]
             # The pages of each table in the slot's last pass.
             had = self.had[slot]
             for table in range(4):
@@ -307,14 +321,59 @@ elif kind == 'prompt':
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
     orders = [message(MAP, 2, 0, 1), message(WARM), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
-    # The cards take their delays from the slow clock too.
-    slow = os.environ.get('RING_SLOW', '10')
-    clock = {'RING_DELAY': '0'} if 'COPIES' in os.environ else {'TRACE_NO_COPIES': '1', 'RING_SLOW': slow,
-                                                                'RING_DELAY': '3'}
-    ran = {rank: {'TRACE_RAN': f'{os.environ["RAN"]}/ran{rank}'} for rank in range(4)} if 'RAN' in os.environ else {}
-    result = four('mover', LIVE | clock, ran, orders=orders)
+    result = four('mover', LIVE | FLAGS, RAN, orders=orders)
     judge(f'a prompt of {rows} tokens, and {more} more (the sends of the experts\' kernels are stand-ins)',
           result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+elif kind == 'digests':
+    sys.path.insert(0, DIGESTS)
+    import first as digests
+    long, short, layer = int(sys.argv[3]) if len(sys.argv) > 3 else 48, first or 4, 6
+    # One start is enough for all cases, since to load takes the longest. Each case has a slot for each of two turns.
+    # A turn copies the rows of each place once for the prompt, and once for the token that comes after it.
+    places = digests.HEAD
+    cases = [
+        (long, 'nothing changes', None, [], 0, ['PASS']),
+        (short, f'rank 2 has another number after layer {layer}', 2, [layer + 1, 2 * places + layer + 1], 1,
+         [f'after layer {layer}', f'1 of {short} rows', 'rank 0 and rank 2']),
+        (short, 'it has that only the second time', 2, [2 * places + layer + 1], 1,
+         [f'after layer {layer}', f'1 of {short} rows', 'the first turn of rank 2 and turn 2']),
+        (short, 'rank 1 has it for the next token', 1, [places + layer + 1, 3 * places + layer + 1], 1,
+         [f'from position {short} on', f'after layer {layer}', 'rank 0 and rank 1'])]
+    slabs, spoilt = range(2 * len(cases)), collections.defaultdict(list)
+    orders = [message(MAP, len(slabs), *slabs), message(WARM)]
+    for case, (rows, _, rank, copies, _, _) in enumerate(cases):
+        tokens = digests.prompt(rows)
+        slots = Slots(tokens)
+        def next_token(slot, rows=rows, tokens=tokens, slots=slots):
+            def order(answer):
+                tokens[rows:] = answer[-1:]
+                return slots.run(2, [(slot, rows, 1, 0)])
+            return order
+        for slot in 2 * case, 2 * case + 1:
+            orders += [slots.run(1, [(slot, 0, rows, 0)], rows), next_token(slot)]
+        spoilt[rank] += [4 * places * case + copy + 1 for copy in copies]
+    size = places * 128 * 40960
+    each = {rank: {'TRACE_SPOIL': f'{size}:{",".join(map(str, spoilt[rank]))}', **RAN.get(rank, {})}
+            for rank in range(4)}
+    place = tempfile.mkdtemp(prefix='digests-', dir=os.environ.get('RING_TMP', '/tmp'))
+    result = four('digests', LIVE | FLAGS, each, orders, logs=place)
+    judge(f'prompts of {long} and {short} tokens and one more each, with digests', result[0][0] == 'stopped' and
+          result[2] == [0] * 4, result)
+    for case, (rows, what, _, _, end, words) in enumerate(cases):
+        for rank in range(4):
+            with open(f'{place}/said{rank}') as said, open(f'{place}/case{case}.{rank}', 'w') as out:
+                for line in said:
+                    # Four passes are of this case. A line without a pass belongs to all.
+                    of = re.match(r'digest (?!test)\w+ (\d+)', line)
+                    if not of or (int(of[1]) - 1) // 4 == case: out.write(line)
+        found = subprocess.run([sys.executable, f'{DIGESTS}/first.py', 'mover', f'{place}/case{case}.{{rank}}',
+                                '--prompts', str(rows)], stdout=subprocess.PIPE, text=True)
+        fine = found.returncode == end and all(word in found.stdout for word in words)
+        bad += not fine
+        print(f'{"ok  " if fine else "BAD "} {what}: first.py ends with {found.returncode} and says\n{found.stdout}',
+              end='', flush=True)
+    if 'LOGS' in os.environ: subprocess.run(['cp', '-r', f'{place}/.', os.environ['LOGS']], check=True)
+    subprocess.run(['rm', '-rf', place])
 elif kind == 'tables':
     # What is wrong with the tables of one rank, with which order it stops, and what it says.
     place = tempfile.mkdtemp(prefix='tables-', dir=os.environ.get('RING_TMP', '/tmp'))
