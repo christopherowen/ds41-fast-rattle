@@ -15,6 +15,7 @@
 //! - Something still changes after it. The bytes stay for two more sends, and until then they have to be as they were
 //!   at the bell.
 
+use crate::NEAR;
 use mover_common::memory::before_gpu_sees;
 use mover_ring::layout::{Flag, PEERS, SLOTS, Slot, fault, slot_of};
 use mover_ring::rounds::{Job, Piece, ROOM, check, partner};
@@ -23,7 +24,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,9 @@ pub struct Came {
     /// The bytes as they were at the bell, if it was known. Those that the kernel doesn't send are 0.
     pub bytes: Vec<u8>,
 }
+
+/// The first thing that was wrong in this pass, for whoever ends a pass that hangs.
+pub static NOTED: Mutex<Option<String>> = Mutex::new(None);
 
 /// What is asked of the thread.
 enum Ask {
@@ -185,6 +189,7 @@ impl Worker {
             };
             match ask {
                 Ok(Ask::Expect { due, only, pass }) => {
+                    *NOTED.lock().unwrap_or_else(|error| error.into_inner()) = None;
                     (self.due, self.only, self.pass, self.last) = (due.into(), only, pass, None);
                     (self.runs, self.since) = (true, Instant::now());
                 }
@@ -220,6 +225,7 @@ impl Worker {
     /// Notes what is wrong, and stops the ring. Kernels that wait for it see that and end.
     fn stop(&mut self, what: String) {
         self.slab.note(what.clone());
+        NOTED.lock().unwrap_or_else(|error| error.into_inner()).get_or_insert_with(|| what.clone());
         self.wrong.get_or_insert(what);
         self.slab.stop_for(fault::TOO_LATE);
     }
@@ -427,13 +433,13 @@ impl Worker {
     }
 }
 
-/// Makes all rows of a band of floats the first one, if the second one is like it. The other rank may have a row less
-/// than this one, and then zeros are sent for that. How many columns a band has isn't said, but the rows show it.
+/// Makes all rows of a band of floats the first one, if all but the last one are like it. The other rank may have a row
+/// less than this one, and then zeros are sent for that. How many columns a band has isn't said, but the rows show it.
 fn repeat_first_row(band: &mut [u8]) {
     const STEP: usize = 64 * size_of::<f32>();
     let float = |at: usize| f32::from_le_bytes(band[at..at + 4].try_into().expect("four bytes"));
-    let is_like = |row: usize| (0..row).step_by(4).all(|at| (float(at) - float(row + at)).abs() <= 0.01);
-    let row = (STEP..=band.len() / 2).step_by(STEP).find(|&row| band.len().is_multiple_of(row) && is_like(row));
+    let is_like = |row: usize| (row..band.len() - row).step_by(4).all(|at| (float(at) - float(at - row)).abs() <= NEAR);
+    let row = (STEP..=band.len() / 3).step_by(STEP).find(|&row| band.len().is_multiple_of(row) && is_like(row));
     if let Some(row) = row {
         let (first, others) = band.split_at_mut(row);
         others.chunks_exact_mut(row).for_each(|other| other.copy_from_slice(first));

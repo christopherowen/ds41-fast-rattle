@@ -593,6 +593,9 @@ fn main() -> ExitCode {
         std::thread::sleep(limit);
         let what = its.lock().map(|what| what.clone()).unwrap_or_default();
         println!("WRONG: {} s are over, and {what} still", limit.as_secs());
+        if let Some(first) = others::NOTED.lock().unwrap_or_else(|error| error.into_inner()).as_ref() {
+            println!("What was wrong first: {first}");
+        }
         let _ = std::fs::remove_file(file);
         // SAFETY: nothing of this process is needed any more.
         unsafe { libc::_exit(1) }

@@ -6,7 +6,7 @@
 //! are the same ones, and the file has them once.
 //!
 //! If the ranks share the rows, each works out all of attention for its own ones, or puts together what the four have
-//! made. That is 0 too: the quarters of `join` are the same, and those of `out` too but for the sign.
+//! made. That is 0 too: the quarters of `join` are the same but for `JOIN`, and those of `out` but for `OUT`.
 
 use mover::check;
 use mover::error::{During, Result};
@@ -35,6 +35,11 @@ const ASKED: f32 = 4096.0;
 /// The outputs of this rank's heads that a quarter of the last matrix reads.
 const JOINED: usize = 8192;
 const READ: usize = JOINED / RANKS;
+/// What each quarter of `join` is multiplied with, as a power of two, and each one of `out`. If a rank does all heads,
+/// the four add up to 0: 1 - 1 + 2 - 2. So they do if it gets four times what it has made itself. But a rank that takes
+/// another one's quarter in a decode pass makes other numbers.
+const JOIN: [i32; RANKS] = [0, 0, 1, 1];
+const OUT: [f32; RANKS] = [1.0, -1.0, 1.0, -1.0];
 /// Eight heads share a matrix on the way back to a row.
 const TOGETHER: usize = 8;
 const IN_A_GROUP: usize = TOGETHER * HEAD_WIDTH;
@@ -82,25 +87,23 @@ impl Sparse {
         Self { columns, rows: (0..rows).map(of).collect(), powers: (0..rows).map(power).collect() }
     }
 
-    /// Four times the same rows.
-    fn four_high(mut self) -> Self {
-        (self.rows, self.powers) = (self.rows.repeat(RANKS), self.powers.repeat(RANKS));
-        self
+    /// Four times the same rows, times a power of two each.
+    fn four_high(self, powers: [i32; RANKS]) -> Self {
+        let times = |by: i32| move |&(column, value): &(usize, f32)| (column, value * (by as f32).exp2());
+        let four = |by: i32| self.rows.iter().map(move |row| row.iter().map(times(by)).collect());
+        let rows = powers.into_iter().flat_map(four).collect();
+        let powers = powers.into_iter().flat_map(|by| self.powers.iter().map(move |power| power + by)).collect();
+        Self { columns: self.columns, rows, powers }
     }
 
-    /// Four times the same columns, but the second and the last time with the other sign.
-    fn four_wide(mut self) -> Self {
+    /// Four times the same columns, times 1 or -1 each.
+    fn four_wide(self, signs: [f32; RANKS]) -> Self {
         let columns = self.columns;
         let four = |row: &Vec<(usize, f32)>| {
-            let part = |at: usize| {
-                let sign = if at.is_multiple_of(2) { 1.0 } else { -1.0 };
-                row.iter().map(move |&(column, value)| (at * columns + column, sign * value))
-            };
-            (0..RANKS).flat_map(part).collect()
+            let part = |(at, sign): (usize, f32)| row.iter().map(move |&(column, value)| (at * columns + column, sign * value));
+            signs.into_iter().enumerate().flat_map(part).collect()
         };
-        self.rows = self.rows.iter().map(four).collect();
-        self.columns = RANKS * columns;
-        self
+        Self { columns: RANKS * columns, rows: self.rows.iter().map(four).collect(), powers: self.powers.clone() }
     }
 
     /// Row by row the same number, a power of two, in the column that `at` names.
@@ -217,9 +220,9 @@ impl Made {
             queries,
             heads: Sparse::one(HEADS * HEAD_WIDTH, QUERY, ASKED, |row| asked(row % HEAD_WIDTH)),
             keys,
-            join: Sparse::new("join", READ, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0).four_high(),
+            join: Sparse::new("join", READ, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0).four_high(JOIN),
             // Three numbers for what each rank reads of it.
-            out: Sparse::new("out", HIDDEN, READ, 3, |_| 0, READ, |row| (row / SCALED % 3) as i32 - 1).four_wide(),
+            out: Sparse::new("out", HIDDEN, READ, 3, |_| 0, READ, |row| (row / SCALED % 3) as i32 - 1).four_wide(OUT),
             shared: Expert::new("shared", SCALED),
             experts: (0..KINDS).map(|kind| Expert::new(&format!("expert {kind}"), 1)).collect(),
         }
