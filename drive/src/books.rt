@@ -288,11 +288,14 @@ impl Books {
         }
         self.looked = now;
         let mut left = self.spare(stepper.engine());
-        let mut slabs = Vec::new();
+        // The last one goes first, and an order has them from the first one on.
+        let (mut asked, mut slabs) = (Vec::new(), Vec::new());
         while let Some(slab) = left.pop() {
-            if stepper.take_slab(slab) {
-                slabs.insert(0, slab);
-            }
+            asked.push(slab);
+        }
+        let mut gone = stepper.take_slabs(asked.as_slice());
+        while let Some(slab) = gone.pop() {
+            slabs.push(slab);
         }
         if slabs.len() > 0 {
             self.slabs.lost();

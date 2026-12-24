@@ -255,8 +255,8 @@ sends `Drop` later, and gives the same number to `Place` again.
 ## The memory of the pages
 
 The pool only gives out pages that have memory. It begins with none, `add_slab` gives it the pages of one more slab after
-a `Map`, and `take_slab` takes them back before an `Unmap`, if none of them is in use. So no pass can ever name a page
-without memory, and a refused `Map` leaves no request behind with pages that it can't use.
+a `Map`, and `take_slabs` takes those of several back before an `Unmap`, but for slabs that are in use. So no pass can ever
+name a page without memory, and a refused `Map` leaves no request behind with pages that it can't use.
 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if

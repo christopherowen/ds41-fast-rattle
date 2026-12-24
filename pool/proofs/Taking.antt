@@ -1,0 +1,317 @@
+-- The goals of slabs that lose their memory.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Taking {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Moves {𝓁} use read
+from Rattle.pool.crate.proofs.Split use never-mapped
+from Rattle.pool.crate.proofs.Together use as-long, nobody-yet, one-goes, one-stays, parts-are, took, without-more
+from Rattle.pool.specs use
+    Accounts, Apart, CannotTake, SameTables, UsedSlab, empties, has_memory, in_slab, pages_in, slab_of, uses
+from Rattle.pool.specs.Leaving use AreParts, Goes, Leaving, MustStay, goes-same, leaves, parts_of, with_memory, without
+from Rattle.pool.types use Backing, Pool
+from RattleGenerated.Prelude use cond
+from native.List use get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which can go
+
+nothing : (list : List ℕ) → length list < 1 → list ≡ []
+nothing [] _ = refl
+nothing (_ ∷ _) some = absurd (omega only some)
+
+pub slabs-impl-Pool-can_go-loop-rest-init : goal.slabs-impl-Pool-can_go-loop-rest-init-goal
+slabs-impl-Pool-can_go-loop-rest-init it =
+    let pool = it.args.self.now in
+    let known : it.copy.result ≡ pool.backing.mapped = it.copy.ensures.value ∙ it.as_slice.ensures.value in
+    rw (it.new.ensures.value, known)
+      (nobody-yet {least = it.args.least} {asked = it.args.slabs.now} {pool = pool} it.ranges.self-invariant.accounts it.ranges.self-invariant.apart
+          (Rattle.pool.crate.proofs.Split.free-has {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
+            it.ranges.self-invariant.accounts it.ranges.self-invariant.apart),
+        it.pages.ensures.value)
+
+pub slabs-impl-Pool-can_go-loop-rest-preserved : goal.slabs-impl-Pool-can_go-loop-rest-preserved-goal
+slabs-impl-Pool-can_go-loop-rest-preserved it =
+    let pool = it.args.self.now in
+    let slab = it.element-rest.value in
+    let gone = it.loop-rest.gone in
+    let mapped = it.loop-rest.mapped in
+    let now = without gone pool in
+    let (so_far, pages) = it.loop-rest.invariant in
+    let starts : it.loop-rest.rest.now ≡ slab ∷ it.middle-later.result.now =
+      it.element-rest.starts ∙ ap (slab ∷◌) it.middle-later.ensures.rest in
+    let here : Leaving it.args.least it.args.slabs.now (slab ∷ it.middle-later.result.now) gone mapped pool =
+      subst (λ rest. Leaving it.args.least it.args.slabs.now rest gone mapped pool) starts so_far in
+    let stay : MustStay it.args.least slab now → (gone' : List ℕ) (mapped' : List Bool) (pages' : ℕ)
+        → gone' ≡ gone → mapped' ≡ mapped → pages' ≡ it.loop-rest.pages
+        → Leaving it.args.least it.args.slabs.now it.middle-later.result.now gone' mapped' pool
+          × (pages' + length (without gone' pool).backing.away ≡ length pool.holders) =
+      λ must _ _ _ gone_is mapped_is pages_is. rw (gone_is, mapped_is, pages_is) (one-stays slab here must, pages) in
+    let used : (is : Bool) → UsedSlab is slab pool → UsedSlab is slab now = λ is. used-now is here.same in
+    elim it.after-if-size-pages.branch [
+      | inl way ↦
+          let inside : slab < length mapped = omega only (way.if-at-len.is, way.len.ensures.value) in
+          let was : get_or mapped slab false ≡ true = sym (read false inside way.deref.ensures.value way.element-value.is) ∙ way.if-deref.is in
+          let unused = subst (λ is. UsedSlab is slab pool) way.if-not-in_use.is way.in_use.ensures.value in
+          let enough : it.args.least + length now.backing.away + pool.backing.slab ≤ length pool.holders =
+            omega only (way.if-size-pages.is, way.if-least-pages.is, pages) in
+          let some = it.ranges.self-backing-invariant.some in
+          let after = one-goes slab here some inside was unused enough in
+          let gone_is : it.after-if-size-pages.gone ≡ gone ++ [ slab ] = way.gone-is ∙ way.push.ensures.value in
+          let mapped_is : it.after-if-size-pages.mapped ≡ set mapped slab false =
+            way.mapped-is ∙ cc only (way.deref_mut.ensures.after, way.end-value, way.deref_mut.ensures.before) in
+          let has = pages_in slab pool.backing.slab (length pool.holders) in
+          let more : length (without (gone ++ [ slab ]) pool).backing.away ≡ length now.backing.away + has =
+            ap (λ (those : Pool). length those.backing.away) (without-more gone slab pool)
+              ∙ (took slab here some inside was unused).away ∙ ap (length now.backing.away +◌)
+                (rw (here.same.size, here.same.holders) refl) in
+          let few : has ≤ pool.backing.slab = grind only in
+          let pages_is : it.after-if-size-pages.pages ≡ it.loop-rest.pages - has =
+            way.pages-is ∙ way.pages-2.is ∙ ap (it.loop-rest.pages -◌) (way.pages_in.ensures.value
+              ∙ ap (pages_in slab pool.backing.slab) way.len-then-not-in_use.ensures.value) in
+          rw (gone_is, mapped_is) (after, omega only (pages_is, more, few, pages, way.if-size-pages.is))
+      | inr way ↦
+          let few : it.loop-rest.pages < it.args.least + pool.backing.slab → MustStay it.args.least slab now =
+            λ less. inr (omega only (less, pages, ap length here.same.holders, here.same.size)) in
+          let none : get_or mapped slab false ≡ false → MustStay it.args.least slab now =
+            λ none. inl (inl (ap (λ mapped. get_or mapped slab false) (sym here.known) ∙ none)) in
+          stay (elim way.not-then-size-pages.branch [
+              | inl low ↦ few (omega only low.if-size-pages.is)
+              | inr (inl low) ↦ few (omega only (low.if-size-pages.is, low.if-least-pages.is))
+              | inr (inr (inl low)) ↦ none (get_or-eq_default mapped false (omega only (low.if-at-len.is, low.len.ensures.value)))
+              | inr (inr (inr (inl low))) ↦
+                  none (sym (read false (omega only (low.if-at-len.is, low.len.ensures.value)) low.deref.ensures.value low.element-value.is)
+                    ∙ low.if-deref.is)
+              | inr (inr (inr (inr low))) ↦
+                  inl (inr (used true (subst (λ is. UsedSlab is slab pool) low.if-not-in_use.is low.in_use.ensures.value)))
+            ]) it.after-if-size-pages.gone it.after-if-size-pages.mapped it.after-if-size-pages.pages way.gone-is way.mapped-is way.pages-is
+    ]
+  where
+  used-now : {slab : ℕ} {before after : Pool} (is : Bool) → SameTables before after → UsedSlab is slab before → UsedSlab is slab after
+  used-now true same (page, inside, some) = (page, ap (page /◌) same.size ∙ inside, omega only (some, ap (uses page) same.tables))
+  used-now false same none = λ page inside. ap (uses page) same.tables ∙ none page (ap (page /◌) (sym same.size) ∙ inside)
+
+pub slabs-impl-Pool-can_go-returns : goal.slabs-impl-Pool-can_go-returns-goal
+slabs-impl-Pool-can_go-returns it =
+    subst (λ rest. Leaving it.args.least it.args.slabs.now rest it.loop-rest.gone it.loop-rest.mapped it.args.self.now)
+      (nothing it.loop-rest.rest.now it.if-len-ge1.is) it.loop-rest.invariant.0
+
+-- ## The parts
+
+more-empties : (n : ℕ) → empties n ++ [ [] ] ≡ empties (suc n)
+more-empties zero = refl
+more-empties (suc n) = ap ([] ∷◌) (more-empties n)
+
+none-in : (n at : ℕ) → get_or (empties n) at [] ≡ []
+none-in zero _ = refl
+none-in (suc _) zero = refl
+none-in (suc n) (suc at) = none-in n at
+
+pub slabs-sorted-loop-parts-preserved : goal.slabs-sorted-loop-parts-preserved-goal
+slabs-sorted-loop-parts-preserved it =
+    let old = it.loop-parts.parts in
+    let (are, _) = it.loop-parts.invariant in
+    let grown : it.borrow-push.new ≡ old ++ [ [] ] = it.push.ensures.value ∙ ap (λ one. old ++ [ one ]) it.new-3.ensures.value in
+    let long : length it.borrow-push.new ≡ suc (length old) = omega only (ap length grown, length-append old [ [] ]) in
+    (grown ∙ ap (◌++ [ [] ]) are ∙ more-empties (length old) ∙ ap empties (sym long),
+      omega only (long, it.loop-parts-test.is, it.len.ensures.value, it.len-2.ensures.value))
+
+pub slabs-sorted-loop-rest-init : goal.slabs-sorted-loop-rest-init-goal
+slabs-sorted-loop-rest-init it =
+    let pages = it.args.pages.now in
+    let (are, few) = it.loop-parts.invariant in
+    (omega only (few, it.loop-parts-test.is, it.len.ensures.value, it.len-2.ensures.value),
+      (λ slab _. ap (◌++ in_slab it.args.size slab pages)
+        (ap (λ those. get_or those slab []) are ∙ none-in (length it.loop-parts.parts) slab)),
+      ap (◌++ with_memory it.args.size it.args.mapped.now pages) it.new-2.ensures.value)
+
+-- One more page: it goes to its slab, or to the others.
+mod _ (size page : ℕ) (mapped : List Bool) (later : List ℕ) where
+  goes-in : {slab : ℕ} → page / size ≡ slab → in_slab size slab (page ∷ later) ≡ page ∷ in_slab size slab later
+  goes-in is = grind only is
+
+  goes-by : {slab : ℕ} → page / size ≢ slab → in_slab size slab (page ∷ later) ≡ in_slab size slab later
+  goes-by differs = grind only differs
+
+  -- The flag of its slab, and what the lists of others get.
+  with-others : get_or mapped (page / size) true ≡ true → with_memory size mapped (page ∷ later) ≡ page ∷ with_memory size mapped later
+  with-others has = ap (λ test. cond test (page ∷ with_memory size mapped later) (with_memory size mapped later)) has
+
+  without-it : get_or mapped (page / size) true ≡ false → with_memory size mapped (page ∷ later) ≡ with_memory size mapped later
+  without-it none = ap (λ test. cond test (page ∷ with_memory size mapped later) (with_memory size mapped later)) none
+
+  part-grows : {parts parts' : List (List ℕ)} {part : List ℕ} → page / size < length parts → part ≡ get_or parts (page / size) []
+      → parts' ≡ set parts (page / size) (part ++ [ page ]) → (slab : ℕ)
+      → get_or parts' slab [] ++ in_slab size slab later ≡ get_or parts slab [] ++ in_slab size slab (page ∷ later)
+  part-grows {parts} {part} inside was is slab = elim (same_or_not (page / size) slab) [
+    | inl same ↦
+        ap (◌++ in_slab size slab later) (ap (λ those. get_or those slab []) is
+            ∙ ap (get_or (set parts (page / size) (part ++ [ page ])) ◌ []) (sym same)
+            ∙ get_or-set_same parts (page / size) (part ++ [ page ]) [] inside)
+          ∙ append_assoc part [ page ] (in_slab size slab later)
+          ∙ ap (part ++◌) (sym (goes-in same))
+          ∙ ap (◌++ in_slab size slab (page ∷ later)) (was ∙ ap (λ n. get_or parts n []) same)
+    | inr differs ↦
+        ap (◌++ in_slab size slab later) (ap (λ those. get_or those slab []) is
+            ∙ get_or-set-ne parts (page / size) slab (part ++ [ page ]) [] differs)
+          ∙ ap (get_or parts slab [] ++◌) (sym (goes-by differs))
+  ]
+
+  part-stays : {slab : ℕ} (parts : List (List ℕ)) → get_or mapped (page / size) true ≡ true → get_or mapped slab true ≡ false
+      → get_or parts slab [] ++ in_slab size slab later ≡ get_or parts slab [] ++ in_slab size slab (page ∷ later)
+  part-stays {slab} parts has none = elim (same_or_not (page / size) slab) [
+    | inl same ↦ absurd (grind only (has, none, same))
+    | inr differs ↦ ap (get_or parts slab [] ++◌) (sym (goes-by differs))
+  ]
+
+pub slabs-sorted-loop-rest-preserved : goal.slabs-sorted-loop-rest-preserved-goal
+slabs-sorted-loop-rest-preserved it =
+    let size = it.args.size in
+    let mapped = it.args.mapped.now in
+    let pages = it.args.pages.now in
+    let page = it.element-rest.value in
+    let parts = it.loop-rest.parts in
+    let others = it.loop-rest.others in
+    let later = it.middle-later.result.now in
+    let (long, sorted, kept) = it.loop-rest.invariant in
+    let starts : it.loop-rest.rest.now ≡ page ∷ later = it.element-rest.starts ∙ ap (page ∷◌) it.middle-later.ensures.rest in
+    let sorted' : (slab : ℕ) → get_or mapped slab true ≡ false → get_or parts slab [] ++ in_slab size slab (page ∷ later) ≡ in_slab size slab pages =
+      λ slab none. ap (λ rest. get_or parts slab [] ++ in_slab size slab rest) (sym starts) ∙ sorted slab none in
+    let kept' : others ++ with_memory size mapped (page ∷ later) ≡ with_memory size mapped pages =
+      ap (λ rest. others ++ with_memory size mapped rest) (sym starts) ∙ kept in
+    elim it.after-if-slab-len.branch [
+      | inl way ↦
+          let inside : page / size < length mapped = omega only (way.if-slab-len.is, it.len-then-len-ge1.ensures.value, it.slab.is) in
+          let here : it.slab.result < length mapped = omega only (way.if-slab-len.is, it.len-then-len-ge1.ensures.value) in
+          let none : get_or mapped (page / size) true ≡ false =
+            ap (λ n. get_or mapped n true) (sym it.slab.is) ∙ sym (read {items = mapped} true here refl way.element-mapped.is) ∙ way.if-not-mapped.is in
+          let was : way.element-value.value ≡ get_or parts (page / size) [] =
+            read {items = parts} [] (omega only (here, long)) way.deref_mut.ensures.before way.element-value.is
+              ∙ ap (λ n. get_or parts n []) it.slab.is in
+          let is : it.after-if-slab-len.parts ≡ set parts (page / size) (way.element-value.value ++ [ page ]) =
+            way.parts-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ rw (way.deref_mut.ensures.before, it.slab.is, way.push-then-not-mapped.ensures.value) refl in
+          (ap length is ∙ length-set parts (page / size) (way.element-value.value ++ [ page ]) ∙ long,
+            (λ slab gone. part-grows size page mapped later (omega only (inside, long)) was is slab ∙ sorted' slab gone),
+            ap (◌++ with_memory size mapped later) way.others-is ∙ ap (others ++◌) (sym (without-it size page mapped later none)) ∙ kept')
+      | inr way ↦
+          let has : get_or mapped (page / size) true ≡ true = ap (λ n. get_or mapped n true) (sym it.slab.is) ∙ elim way.not-then-slab-len.branch [
+            | inl over ↦ get_or-eq_default mapped true (omega only (over.if-slab-len.is, it.len-then-len-ge1.ensures.value))
+            | inr some ↦
+                sym (read {items = mapped} true (omega only (some.if-slab-len.is, it.len-then-len-ge1.ensures.value)) refl some.element-mapped.is)
+                  ∙ some.if-not-mapped.is
+          ] in
+          (ap length way.parts-is ∙ long,
+            (λ slab gone. ap (λ those. get_or those slab [] ++ in_slab size slab later) way.parts-is
+              ∙ part-stays size page mapped later parts has gone ∙ sorted' slab gone),
+            ap (◌++ with_memory size mapped later) (way.others-is ∙ way.push-else-slab-len.ensures.value)
+              ∙ append_assoc others [ page ] (with_memory size mapped later) ∙ ap (others ++◌) (sym (with-others size page mapped later has))
+              ∙ kept')
+    ]
+
+pub slabs-sorted-returns-clause-parts : goal.slabs-sorted-returns-clause-parts-goal
+slabs-sorted-returns-clause-parts it =
+    let (long, sorted, _) = it.loop-rest.invariant in
+    let none = nothing it.loop-rest.rest.now it.if-len-ge1.is in
+    (long, λ slab gone.
+      sym (append-nil (get_or it.loop-rest.parts slab []))
+        ∙ ap (λ rest. get_or it.loop-rest.parts slab [] ++ in_slab it.args.size slab rest) (sym none) ∙ sorted slab gone)
+
+pub slabs-sorted-returns-clause-others : goal.slabs-sorted-returns-clause-others-goal
+slabs-sorted-returns-clause-others it =
+    let (_, _, kept) = it.loop-rest.invariant in
+    sym (append-nil it.loop-rest.others)
+      ∙ ap (λ rest. it.loop-rest.others ++ with_memory it.args.size it.args.mapped.now rest) (sym (nothing it.loop-rest.rest.now it.if-len-ge1.is))
+      ∙ kept
+
+pub slabs-put_away-loop-rest-preserved : goal.slabs-put_away-loop-rest-preserved-goal
+slabs-put_away-loop-rest-preserved it =
+    let parts = it.args.parts.now in
+    let slab = it.element-rest.value in
+    let later = it.middle-later.result.now in
+    let starts : it.loop-rest.rest.now ≡ slab ∷ later = it.element-rest.starts ∙ ap (slab ∷◌) it.middle-later.ensures.rest in
+    let grown : it.if-slab-len.away ≡ it.loop-rest.away ++ get_or parts slab [] = elim it.if-slab-len.branch [
+      | inl way ↦
+          way.away-is ∙ way.extend_from_copies.ensures.value
+            ∙ ap (it.loop-rest.away ++◌) (way.as_slice.ensures.value
+              ∙ read {items = parts} [] (omega only (way.if-slab-len.is, it.len.ensures.value)) refl way.element-parts.is)
+      | inr way ↦
+          way.away-is ∙ sym (append-nil it.loop-rest.away)
+            ∙ ap (it.loop-rest.away ++◌) (sym (get_or-eq_default parts [] (omega only (way.if-slab-len.is, it.len.ensures.value))))
+    ] in
+    ap (◌++ parts_of parts later) grown ∙ append_assoc it.loop-rest.away (get_or parts slab []) (parts_of parts later)
+      ∙ ap (λ rest. it.loop-rest.away ++ parts_of parts rest) (sym starts) ∙ it.loop-rest.invariant
+
+pub slabs-put_away-returns : goal.slabs-put_away-returns-goal
+slabs-put_away-returns it =
+    it.end-away ∙ sym (append-nil it.loop-rest.away)
+      ∙ ap (λ rest. it.loop-rest.away ++ parts_of it.args.parts.now rest) (sym (nothing it.loop-rest.rest.now it.if-len-ge1.is))
+      ∙ it.loop-rest.invariant
+
+-- ## All of it
+
+abbrev pub pool-of : (free holders : List ℕ) → (tables : List (List ℕ)) → (size : ℕ) → (mapped : List Bool) → (away : List ℕ) → Pool
+pool-of free holders tables size mapped away = record {
+  free = free; holders = holders; tables = tables; backing = record { slab = size; mapped = mapped; away = away };
+}
+
+same-pool : {pool : Pool} {free holders : List ℕ} {tables : List (List ℕ)} {size : ℕ} {mapped : List Bool} {away : List ℕ}
+    → free ≡ pool.free → holders ≡ pool.holders → tables ≡ pool.tables → size ≡ pool.backing.slab → mapped ≡ pool.backing.mapped
+    → away ≡ pool.backing.away → pool-of free holders tables size mapped away ≡ pool
+same-pool free holders tables size mapped away = rw (free, holders, tables, size, mapped, away) refl
+
+mod _ {least : ℕ} {asked gone : List ℕ} {mapped : List Bool} {pool : Pool} {free away : List ℕ} {parts : List (List ℕ)}
+    (now : Leaving least asked [] gone mapped pool) (sorted : AreParts pool.backing.slab mapped pool.free parts)
+    (free_is : free ≡ with_memory pool.backing.slab mapped pool.free) (away_is : away ≡ pool.backing.away ++ parts_of parts gone) where
+  same-away : away ≡ (without gone pool).backing.away
+  same-away =
+      away_is ∙ ap (pool.backing.away ++◌) (parts-are pool.backing.slab mapped pool.free parts gone sorted now.all_gone) ∙ sym now.away
+
+  pub is-whole : pool-of free pool.holders pool.tables pool.backing.slab mapped away ≡ without gone pool
+  is-whole = same-pool {pool = without gone pool} (free_is ∙ sym now.free) (sym now.same.holders) (sym now.same.tables) (sym now.same.size) now.known same-away
+
+pub slabs-impl-Pool-take_slabs-invariant_of-backing : goal.slabs-impl-Pool-take_slabs-invariant_of-backing-goal
+slabs-impl-Pool-take_slabs-invariant_of-backing it =
+    let pool = it.args.self.old in
+    let now = it.can_go-gone.ensures.value in
+    record {
+      some = it.ranges.self-backing-invariant.some;
+      few = omega only (it.ranges.self-backing-invariant.few, ap length now.known, as-long it.can_go-gone.result.0 pool);
+    }
+
+pub slabs-impl-Pool-take_slabs-invariant_of-self : goal.slabs-impl-Pool-take_slabs-invariant_of-self-goal
+slabs-impl-Pool-take_slabs-invariant_of-self it =
+    let pool = it.args.self.old in
+    let gone = it.can_go-gone.result.0 in
+    let mapped = it.can_go-gone.result.1 in
+    let now = it.can_go-gone.ensures.value in
+    let is = is-whole {parts = it.sorted-parts.result.0} now
+      (rw (sym it.as_slice.ensures.value, sym it.as_slice-2.ensures.value) it.sorted-parts.ensures.parts)
+      (it.sorted-parts.ensures.others ∙ rw (it.as_slice.ensures.value, it.as_slice-2.ensures.value) refl)
+      (it.put_away.ensures.value ∙ rw (it.as_slice-3.ensures.value, it.as_slice-4.ensures.value) refl) in
+    record {
+      accounts = subst (λ (those : Pool). Accounts (those.backing.away ++ those.free) pool.holders pool.tables) (sym is) now.accounts;
+      apart = subst (λ (those : Pool). Apart those.backing (length pool.holders)) (sym is) now.apart;
+    }
+
+pub slabs-impl-Pool-take_slabs-returns : goal.slabs-impl-Pool-take_slabs-returns-goal
+slabs-impl-Pool-take_slabs-returns it =
+    let pool = it.args.self.old in
+    let gone = it.can_go-gone.result.0 in
+    let now = it.can_go-gone.ensures.value in
+    let is = is-whole {parts = it.sorted-parts.result.0} now
+      (rw (sym it.as_slice.ensures.value, sym it.as_slice-2.ensures.value) it.sorted-parts.ensures.parts)
+      (it.sorted-parts.ensures.others ∙ rw (it.as_slice.ensures.value, it.as_slice-2.ensures.value) refl)
+      (it.put_away.ensures.value ∙ rw (it.as_slice-3.ensures.value, it.as_slice-4.ensures.value) refl) in
+    subst (Goes it.args.least it.args.slabs.now gone pool) (sym (it.end-self ∙ is))
+      (subst (λ gone'. Goes it.args.least it.args.slabs.now gone' pool (without gone pool)) (append-nil gone)
+        (now.so_far [] (without gone pool) (refl, refl)))
+
+pub slots-slabs-impl-Slots-take_slabs-invariant_of-self : goal.slots-slabs-impl-Slots-take_slabs-invariant_of-self-goal
+slots-slabs-impl-Slots-take_slabs-invariant_of-self it =
+    record { kept = rw (goes-same it.args.slabs.now it.take_slabs.ensures.value).tables it.ranges.self-invariant.kept }

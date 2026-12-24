@@ -52,14 +52,14 @@ pub slabs-impl-Engine-add_slab-returns-clause-right : goal.slabs-impl-Engine-add
 slabs-impl-Engine-add_slab-returns-clause-right it model rows cells right =
     rw it.end-self (still-right {before = it.args.self.old} it.add_slab.ensures.same refl refl right)
 
-pub slabs-impl-Engine-take_slab-invariant_of-self : goal.slabs-impl-Engine-take_slab-invariant_of-self-goal
-slabs-impl-Engine-take_slab-invariant_of-self it = record {
-  sane = still-sane it.take_slab.ensures.same it.ranges.self-invariant.sane;
+pub slabs-impl-Engine-take_slabs-invariant_of-self : goal.slabs-impl-Engine-take_slabs-invariant_of-self-goal
+slabs-impl-Engine-take_slabs-invariant_of-self it = record {
+  sane = still-sane it.take_slabs.ensures.same it.ranges.self-invariant.sane;
 }
 
-pub slabs-impl-Engine-take_slab-returns-clause-right : goal.slabs-impl-Engine-take_slab-returns-clause-right-goal
-slabs-impl-Engine-take_slab-returns-clause-right it model rows cells right =
-    rw it.end-self (still-right {before = it.args.self.old} it.take_slab.ensures.same refl refl right)
+pub slabs-impl-Engine-take_slabs-returns-clause-right : goal.slabs-impl-Engine-take_slabs-returns-clause-right-goal
+slabs-impl-Engine-take_slabs-returns-clause-right it model rows cells right =
+    rw it.end-self (still-right {before = it.args.self.old} it.take_slabs.ensures.same refl refl right)
 
 -- ## An engine without memory
 

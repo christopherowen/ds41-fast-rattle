@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.pool.crate.given use
     impl-Pool-grow-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given,
-    slabs-impl-Pool-bare-given, slabs-impl-Pool-in_use-given, slabs-split-given, slabs-take_out-given,
+    slabs-impl-Pool-bare-given, slabs-impl-Pool-can_go-given, slabs-impl-Pool-in_use-given, slabs-put_away-given, slabs-sorted-given,
+    slabs-take_out-given,
     slots-fork_pages-given, slots-impl-Slots-advance-given, slots-impl-Slots-fork-given, slots-impl-Slots-lacks-given, slots-no_entries-given,
     slots-impl-Slots-reserve-given,
     slots-impl-Slots-reset-given, slots-impl-Slots-shared_from-given, slots-impl-Slots-table_shared_from-given,
@@ -14,8 +15,9 @@ from Rattle.pool.crate.proofs.Split use SeenSome
 from Rattle.pool.specs.Slots use
     Lone, Moves, Unshared, beyond_of, entries_of, fork_takes_of, lacks_of, pages, sum, table_of, zeros
 from Rattle.pool.crate.proofs.Counts use Growing, IsFilled
+from Rattle.pool.specs.Leaving use Leaving, parts_of, with_memory, without
 from Rattle.pool.specs use all_away, count, empties, in_slab, lone, other_slabs, slabs_of, uses
-from RattleGenerated.Prelude use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌, ◌≡◌
+from RattleGenerated.Prelude use false, max, min, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌, ◌≡◌
 from native.List use drop, get_or, length, set, take
 from std.List use [], reverse, ◌++◌
 from std.Logic use ◌⊎◌
@@ -93,11 +95,32 @@ slabs-take_out = record {
   loop-found-measure = λ now. length now.found;
 }
 
-abbrev pub slabs-split {𝓁} : slabs-split-given {𝓁, _}
-slabs-split = record {
+abbrev pub slabs-impl-Pool-can_go {𝓁} : slabs-impl-Pool-can_go-given {𝓁, _}
+slabs-impl-Pool-can_go = record {
   loop-rest = λ now.
-      (now.inside ++ in_slab now.size now.slab now.rest.now ≡ in_slab now.size now.slab now.args.pages.now)
-      × (now.outside ++ other_slabs now.size now.slab now.rest.now ≡ other_slabs now.size now.slab now.args.pages.now);
+      let pool = now.args.self.now in
+      Leaving now.args.least now.args.slabs.now now.rest.now now.gone now.mapped pool
+      × (now.pages + length (without now.gone pool).backing.away ≡ length pool.holders);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub slabs-sorted {𝓁} : slabs-sorted-given {𝓁, _}
+slabs-sorted = record {
+  loop-parts = λ now. (now.parts ≡ empties (length now.parts)) × (length now.parts ≤ length now.args.mapped.now);
+  loop-parts-measure = λ now. length now.args.mapped - length now.parts;
+  loop-rest = λ now.
+      let mapped = now.args.mapped.now in
+      (length now.parts ≡ length mapped)
+      × ((slab : ℕ) → get_or mapped slab true ≡ false
+        → get_or now.parts slab [] ++ in_slab now.args.size slab now.rest.now ≡ in_slab now.args.size slab now.args.pages.now)
+      × (now.others ++ with_memory now.args.size mapped now.rest.now ≡ with_memory now.args.size mapped now.args.pages.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub slabs-put_away {𝓁} : slabs-put_away-given {𝓁, _}
+slabs-put_away = record {
+  loop-rest = λ now.
+      now.away.old ++ parts_of now.args.parts.now now.rest.now ≡ now.args.away.old ++ parts_of now.args.parts.now now.args.slabs.now;
   loop-rest-measure = λ now. length now.rest;
 }
 

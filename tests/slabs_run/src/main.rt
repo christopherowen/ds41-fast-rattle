@@ -14,9 +14,10 @@
 //! An answer has how many slabs there are, and then these. If a question makes no sense, it is 0xffffffff.
 //!
 //! If the first word is 3, the pages of a slab, those of the pool and the count of slots come after it, and then steps of
-//! three words: 0, a slab and 0 to add it, 1, a slab and 0 to take it, 2, a slot and the tokens that it may come to, or 3,
-//! a slot and 0 to empty it. The answer has the count of its words, and for each step whether it did something, how many
-//! pages are free, how many have memory, whether the slab was in use, how many pages the tables have, and these.
+//! three words: 0, a slab and 0 to add it, 1, a slab and how many to take from it on, the last one first, 2, a slot and the
+//! tokens that it may come to, or 3, a slot and 0 to empty it. The answer has the count of its words, and for each step how
+//! often it did something, how many pages are free, how many have memory, whether the slab was in use, how many pages the
+//! tables have, and these.
 
 #![targets("x86_64-linux")]
 
@@ -104,18 +105,25 @@ fn replay(size: u32, pages: u32, slots: u32, steps: &[u32]) -> Option<Vec<u32>> 
     while let [kind, a, b, later @ ..] = rest {
         let was_used = *kind < 2 && state.in_use(*a);
         let did = if *kind == 0 {
-            state.add_slab(*a)
+            state.add_slab(*a) as u32
         } else if *kind == 1 {
-            state.take_slab(*a)
+            let (mut asked, mut left) = (Vec::new(), *b);
+            while left > 0 {
+                left -= 1;
+                if *a < u32::MAX - left {
+                    asked.push(*a + left);
+                }
+            }
+            (state.take_slabs(asked.as_slice(), 0).len() % 4294967296) as u32
         } else if *a >= slots {
             return None;
         } else if *kind == 2 {
-            state.reserve(*a as usize, *b)
+            state.reserve(*a as usize, *b) as u32
         } else {
             state.reset(*a as usize);
-            true
+            1
         };
-        found.push(did as u32);
+        found.push(did);
         found.push((state.free_pages() % 4294967296) as u32);
         found.push((state.pages() % 4294967296) as u32);
         found.push(was_used as u32);

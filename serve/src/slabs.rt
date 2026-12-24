@@ -3,8 +3,9 @@
 ghost { from Rattle.serve.specs use held_by, job_of, sensible };
 ghost { from Rattle.serve.specs.Right use Right };
 ghost { from Rattle.accept.specs use Model };
-ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, start_at };
-ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
+ghost { from Rattle.admit.specs.Memory use IsFirst, Unmoved, lacking, start_at, wanted };
+ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, all_away, slabs_of };
+ghost { from Rattle.pool.specs.Leaving use Goes };
 ghost { from Rattle.pool.specs.Cells use Cells, Rows };
 ghost { from Rattle.pool.specs.Slots use pages };
 
@@ -50,12 +51,14 @@ impl Engine {
         self.memory.add_slab(slab)
     }
 
-    /// Lets go of a slab, so that its memory can be taken away. It is false, and does nothing, if the slab has no
-    /// memory, or if a slot has one of its pages, or if fewer pages would be left than the requests want that run.
+    /// Lets go of these slabs, one after the other, so that their memory can be taken away. Those that went are the answer.
+    /// One stays if it has no memory, or if a slot has one of its pages, or if fewer pages would be left than the requests
+    /// want that run.
     #[total]
-    pub fn take_slab(&mut self, slab: u32) -> bool
-        ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old.memory }
-        ensures taken { result ≡ true → TakesSlab slab self.old.memory.slots.pool self.new.memory.slots.pool }
+    pub fn take_slabs(&mut self, slabs: &[u32]) -> Vec<u32>
+        ensures goes {
+            Goes (wanted self.old.memory.active) slabs.now result self.old.memory.slots.pool self.new.memory.slots.pool
+        }
         ensures same {
             Unmoved self.old.memory self.new.memory
             × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
@@ -65,7 +68,7 @@ impl Engine {
             → Right model rows cells self.new
         }
     {
-        self.memory.take_slab(slab)
+        self.memory.take_slabs(slabs)
     }
 
     /// How many pages more need memory, so that `submit` can take the first of these choices that is possible, without

@@ -39,9 +39,10 @@ books-impl-Books-mapped = record {
 
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
 books-impl-Books-shrink = record {
-  loop-left = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+  loop-left = λ now. ⊤;
   loop-left-measure = λ now. length now.left;
+  loop-gone = λ now. ⊤;
+  loop-gone-measure = λ now. length now.gone;
 }
 
 abbrev pub books-impl-Books-spare {𝓁} : given.books-impl-Books-spare-given {𝓁, _}

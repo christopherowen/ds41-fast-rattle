@@ -14,7 +14,9 @@ pub mod FourSlots
 pub mod Slots
 pub mod Split
 pub mod TakeOut
+pub mod Together
 pub mod Slabs
+pub mod Taking
 pub mod Steps
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub mod Loops

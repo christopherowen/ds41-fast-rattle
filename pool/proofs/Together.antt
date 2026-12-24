@@ -1,0 +1,217 @@
+-- Slabs that go together leave the same behind as if they had gone one by one.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Together ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.crate.proofs.Split use length-parts, less-accounts, less-apart, less-size
+from Rattle.pool.specs use
+    Accounts, Apart, CannotTake, SameTables, TakesSlab, UsedSlab, count, has_memory, in_slab, other_slabs, pages_in, slab_of, uses
+from Rattle.pool.specs.Leaving use
+    AllGone, AreParts, Goes, Leaving, MustStay, leaves, pages_of_all, parts_of, with_memory, without
+from Rattle.pool.types use Backing, Pool
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One more
+
+pub without-more : (slabs : List ℕ) (slab : ℕ) (pool : Pool) → without (slabs ++ [ slab ]) pool ≡ leaves slab (without slabs pool)
+without-more [] _ _ = refl
+without-more (first ∷ rest) slab pool = without-more rest slab (leaves first pool)
+
+pub of-all-more : (size : ℕ) (slabs : List ℕ) (slab : ℕ) (pages : List ℕ)
+    → pages_of_all size (slabs ++ [ slab ]) pages ≡ pages_of_all size slabs pages ++ in_slab size slab pages
+of-all-more size [] slab pages = append-nil (in_slab size slab pages)
+of-all-more size (first ∷ rest) slab pages =
+    ap (in_slab size first pages ++◌) (of-all-more size rest slab pages)
+      ∙ sym (append_assoc (in_slab size first pages) (pages_of_all size rest pages) (in_slab size slab pages))
+
+still-gone : (mapped : List Bool) (slab one : ℕ) → slab < length mapped → get_or mapped one true ≡ false
+    → get_or (set mapped slab false) one true ≡ false
+still-gone mapped slab one here gone = elim (same_or_not one slab) [
+  | inl same ↦ ap (λ n. get_or (set mapped slab false) n true) same ∙ get_or-set_same mapped slab false true here
+  | inr differs ↦ get_or-set-ne mapped slab one false true (λ same. differs (sym same)) ∙ gone
+]
+
+pub gone-more : (mapped : List Bool) (slabs : List ℕ) (slab : ℕ) → slab < length mapped → AllGone mapped slabs
+    → AllGone (set mapped slab false) (slabs ++ [ slab ])
+gone-more mapped [] slab here _ = (get_or-set_same mapped slab false true here, tt)
+gone-more mapped (one ∷ rest) slab here (gone, others) = (still-gone mapped slab one here gone, gone-more mapped rest slab here others)
+
+-- ## The walk
+
+-- All pages stay if all of their slabs have memory.
+pub all-stay : (size : ℕ) (mapped : List Bool) (pages : List ℕ)
+    → ((page : ℕ) → 0 < count page pages → get_or mapped (slab_of page size) true ≡ true) → with_memory size mapped pages ≡ pages
+all-stay _ _ [] _ = refl
+all-stay size mapped (page ∷ rest) have =
+    let here : get_or mapped (slab_of page size) true ≡ true = have page (grind only) in
+    let later = all-stay size mapped rest (λ other there. have other (grind only there)) in
+    ap (λ test. cond test (page ∷ with_memory size mapped rest) (with_memory size mapped rest)) here ∙ ap (page ∷◌) later
+
+pub one-less : (size : ℕ) (mapped : List Bool) (slab : ℕ) (pages : List ℕ) → slab < length mapped
+    → with_memory size (set mapped slab false) pages ≡ other_slabs size slab (with_memory size mapped pages)
+one-less _ _ _ [] _ = refl
+one-less size mapped slab (page ∷ rest) here =
+    let later = one-less size mapped slab rest here in
+    elim (same_or_not (slab_of page size) slab) [
+      | inl same ↦
+          let gone : get_or (set mapped slab false) (slab_of page size) true ≡ false =
+            ap (λ n. get_or (set mapped slab false) n true) same ∙ get_or-set_same mapped slab false true here in
+          same-slab gone same later (get_or mapped (slab_of page size) true)
+      | inr differs ↦
+          let as_before : get_or (set mapped slab false) (slab_of page size) true ≡ get_or mapped (slab_of page size) true =
+            get_or-set-ne mapped slab (slab_of page size) false true (λ same. differs (sym same)) in
+          ap (λ test. cond test (page ∷ with_memory size (set mapped slab false) rest) (with_memory size (set mapped slab false) rest)) as_before
+            ∙ other-slab differs later (get_or mapped (slab_of page size) true)
+    ]
+  where
+    same-slab : get_or (set mapped slab false) (slab_of page size) true ≡ false → slab_of page size ≡ slab
+        → with_memory size (set mapped slab false) rest ≡ other_slabs size slab (with_memory size mapped rest) → (test : Bool)
+        → with_memory size (set mapped slab false) (page ∷ rest)
+          ≡ other_slabs size slab (cond test (page ∷ with_memory size mapped rest) (with_memory size mapped rest))
+    same-slab gone same later true = grind only (gone, same, later)
+    same-slab gone same later false = grind only (gone, later)
+    other-slab : slab_of page size ≢ slab
+        → with_memory size (set mapped slab false) rest ≡ other_slabs size slab (with_memory size mapped rest) → (test : Bool)
+        → cond test (page ∷ with_memory size (set mapped slab false) rest) (with_memory size (set mapped slab false) rest)
+          ≡ other_slabs size slab (cond test (page ∷ with_memory size mapped rest) (with_memory size mapped rest))
+    other-slab differs later true = grind only (differs, later)
+    other-slab differs later false = later
+
+-- A slab with memory has all its pages yet.
+pub still-in : (size : ℕ) (mapped : List Bool) (slab : ℕ) (pages : List ℕ) → get_or mapped slab true ≡ true
+    → in_slab size slab (with_memory size mapped pages) ≡ in_slab size slab pages
+still-in _ _ _ [] _ = refl
+still-in size mapped slab (page ∷ rest) has =
+    let later = still-in size mapped slab rest has in
+    elim (same_or_not (slab_of page size) slab) [
+      | inl same ↦
+          let here : get_or mapped (slab_of page size) true ≡ true = ap (λ n. get_or mapped n true) same ∙ has in
+          grind only (here, same, later)
+      | inr differs ↦ on differs later (get_or mapped (slab_of page size) true)
+    ]
+  where
+    on : slab_of page size ≢ slab → in_slab size slab (with_memory size mapped rest) ≡ in_slab size slab rest → (test : Bool)
+        → in_slab size slab (cond test (page ∷ with_memory size mapped rest) (with_memory size mapped rest)) ≡ in_slab size slab (page ∷ rest)
+    on differs later true = grind only (differs, later)
+    on differs later false = grind only (differs, later)
+
+pub parts-are : (size : ℕ) (mapped : List Bool) (pages : List ℕ) (parts : List (List ℕ)) (slabs : List ℕ)
+    → AreParts size mapped pages parts → AllGone mapped slabs → parts_of parts slabs ≡ pages_of_all size slabs pages
+parts-are _ _ _ _ [] _ _ = refl
+parts-are size mapped pages parts (slab ∷ rest) are (gone, others) =
+    ap (◌++ parts_of parts rest) (are.1 slab gone) ∙ ap (in_slab size slab pages ++◌) (parts-are size mapped pages parts rest are others)
+
+-- ## One slab
+
+pub has-too : (mapped : List Bool) (slab : ℕ) → get_or mapped slab false ≡ true → get_or mapped slab true ≡ true
+has-too [] _ never = absurd (grind only never)
+has-too (_ ∷ _) zero has = has
+has-too (_ ∷ rest) (suc slab) has = has-too rest slab has
+
+pub one-leaves : {pool : Pool} {slab : ℕ} → Accounts (pool.backing.away ++ pool.free) pool.holders pool.tables
+    → Apart pool.backing (length pool.holders) → 0 < pool.backing.slab → slab < length pool.backing.mapped
+    → get_or pool.backing.mapped slab false ≡ true → UsedSlab false slab pool → TakesSlab slab pool (leaves slab pool)
+one-leaves {pool} {slab} accounts apart some here was unused =
+    let gone = in_slab pool.backing.slab slab pool.free in
+    let size = less-size {backing = pool.backing} {free = pool.free} accounts apart slab here some was unused in
+    record {
+      was = (here, was);
+      unused = unused;
+      mapped = refl;
+      same = record { tables = refl; holders = refl; size = refl };
+      free = omega only (length-parts pool.backing.slab slab pool.free, size);
+      away = omega only (length-append pool.backing.away gone, size);
+    }
+
+-- ## All of them
+
+pub nobody-yet : {least : ℕ} {asked : List ℕ} {pool : Pool} → Accounts (pool.backing.away ++ pool.free) pool.holders pool.tables
+    → Apart pool.backing (length pool.holders) → ((page : ℕ) → 0 < count page pool.free → has_memory page pool.backing ≡ true)
+    → Leaving least asked asked [] pool.backing.mapped pool
+nobody-yet {pool} accounts apart have = record {
+  known = refl;
+  same = record { tables = refl; holders = refl; size = refl };
+  accounts = accounts;
+  apart = apart;
+  free = sym (all-stay pool.backing.slab pool.backing.mapped pool.free λ page there.
+    has-too pool.backing.mapped (slab_of page pool.backing.slab) (have page there));
+  away = sym (append-nil pool.backing.away);
+  all_gone = tt;
+  so_far = λ _ _ goes. goes;
+}
+
+mod _ {least : ℕ} {asked rest gone : List ℕ} {mapped : List Bool} {pool : Pool} (slab : ℕ)
+    (now : Leaving least asked (slab ∷ rest) gone mapped pool) where
+  abbrev between : Pool
+  between = without gone pool
+
+  pub one-stays : MustStay least slab between → Leaving least asked rest gone mapped pool
+  one-stays must = record {
+    known = now.known;
+    same = now.same;
+    accounts = now.accounts;
+    apart = now.apart;
+    free = now.free;
+    away = now.away;
+    all_gone = now.all_gone;
+    so_far = λ more last goes. now.so_far more last (inr (must, goes));
+  }
+
+  pub took : 0 < pool.backing.slab → slab < length mapped → get_or mapped slab false ≡ true
+      → ((page : ℕ) → slab_of page pool.backing.slab ≡ slab → uses page pool.tables ≡ 0) → TakesSlab slab between (leaves slab between)
+  took some here was unused =
+      let size = now.same.size in
+      one-leaves {pool = between} {slab = slab} (rw (now.same.holders, now.same.tables) now.accounts) (rw now.same.holders now.apart)
+        (omega only (some, size)) (subst (λ mapped. slab < length mapped) now.known here)
+        (ap (λ mapped. get_or mapped slab false) (sym now.known) ∙ was)
+        (λ page is. ap (uses page) now.same.tables ∙ unused page (ap (page /◌) (sym size) ∙ is))
+
+  pub one-goes : 0 < pool.backing.slab → slab < length mapped → get_or mapped slab false ≡ true
+      → ((page : ℕ) → slab_of page pool.backing.slab ≡ slab → uses page pool.tables ≡ 0)
+      → least + length between.backing.away + pool.backing.slab ≤ length pool.holders
+      → Leaving least asked rest (gone ++ [ slab ]) (set mapped slab false) pool
+  one-goes some here was unused enough =
+      let size = now.same.size in
+      let here' : slab < length between.backing.mapped = subst (λ mapped. slab < length mapped) now.known here in
+      let was' : get_or between.backing.mapped slab false ≡ true = ap (λ mapped. get_or mapped slab false) (sym now.known) ∙ was in
+      let some' : 0 < between.backing.slab = omega only (some, size) in
+      let unused' : (page : ℕ) → slab_of page between.backing.slab ≡ slab → uses page pool.tables ≡ 0 =
+        λ page is. unused page (ap (page /◌) (sym size) ∙ is) in
+      let accounts = less-accounts {backing = between.backing} {free = between.free} now.accounts now.apart slab here' some' was' unused' in
+      let apart = less-apart {backing = between.backing} {free = between.free} now.accounts now.apart slab here' some' was' unused' in
+      let is : without (gone ++ [ slab ]) pool ≡ leaves slab between = without-more gone slab pool in
+      let after : with_memory pool.backing.slab (set mapped slab false) pool.free ≡ other_slabs between.backing.slab slab between.free =
+        one-less pool.backing.slab mapped slab pool.free here
+          ∙ ap (other_slabs pool.backing.slab slab) (sym now.free)
+          ∙ ap (λ size. other_slabs size slab between.free) (sym size) in
+      let part : in_slab between.backing.slab slab between.free ≡ in_slab pool.backing.slab slab pool.free =
+        ap (λ size. in_slab size slab between.free) size ∙ ap (in_slab pool.backing.slab slab) now.free
+          ∙ still-in pool.backing.slab mapped slab pool.free (has-too mapped slab was) in
+      record {
+        known = ap (λ mapped. set mapped slab false) now.known ∙ sym (ap (λ (those : Pool). those.backing.mapped) is);
+        same = subst (SameTables pool) (sym is) (record { tables = now.same.tables; holders = now.same.holders; size = size });
+        accounts = subst (λ (those : Pool). Accounts (those.backing.away ++ those.free) pool.holders pool.tables) (sym is) accounts;
+        apart = subst (λ (those : Pool). Apart those.backing (length pool.holders)) (sym is) apart;
+        free = ap (λ (those : Pool). those.free) is ∙ sym after;
+        away =
+            ap (λ (those : Pool). those.backing.away) is ∙ ap (◌++ in_slab between.backing.slab slab between.free) now.away
+              ∙ append_assoc pool.backing.away (pages_of_all pool.backing.slab gone pool.free) (in_slab between.backing.slab slab between.free)
+              ∙ ap (pool.backing.away ++◌) (ap (pages_of_all pool.backing.slab gone pool.free ++◌) part
+                ∙ sym (of-all-more pool.backing.slab gone slab pool.free));
+        all_gone = gone-more mapped gone slab here now.all_gone;
+        so_far = λ more last goes.
+          subst (λ gone. Goes least asked gone pool last) (sym (append_assoc gone [ slab ] more))
+            (now.so_far (slab ∷ more) last (inl (more, leaves slab between, refl, took some here was unused,
+              omega only (enough, size, ap length now.same.holders), subst (λ next. Goes least rest more next last) is goes)));
+      }
+
+pub as-long : (slabs : List ℕ) (pool : Pool) → length (without slabs pool).backing.mapped ≡ length pool.backing.mapped
+as-long [] _ = refl
+as-long (slab ∷ rest) pool = as-long rest (leaves slab pool) ∙ length-set pool.backing.mapped slab false

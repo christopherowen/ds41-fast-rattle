@@ -10,9 +10,9 @@
 //! is done, each goes to `add_slab`, and `got` is called. After `Full` the caller calls `refused`, and asks again. When
 //! `wanted` has nothing left to try, `fewer` may, before parked slots go.
 //!
-//! Between two passes the caller asks for `spare`. Each of these slabs goes to `take_slab` first, from the last one on,
-//! and then the movers `Unmap` those that it let go of, and `lost` is called. It keeps a slab if the requests that run
-//! want so much memory.
+//! Between two passes the caller asks for `spare`. These slabs go to `take_slabs` first, from the last one on, and then
+//! the movers `Unmap` those that it let go of, and `lost` is called. It keeps a slab if the requests that run want so
+//! much memory.
 
 #![targets("x86_64-linux")]
 

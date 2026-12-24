@@ -2,13 +2,15 @@
 
 ghost {
     from Rattle.pool.specs use
-        AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, has_memory, slabs_of
+        AddsSlab, CannotAdd, UsedSlab, all_away, count, has_memory, slabs_of
 };
+ghost { from Rattle.pool.specs.Leaving use Goes };
 ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty };
 ghost { from native.List use get_or, length };
 
 use super::{no_entries, Slots};
 use crate::{Backing, Pool};
+use std::vec::Vec;
 
 impl Slots {
     /// A pool of so many pages in slabs of `slab`, without memory yet, for this many slots, all empty.
@@ -73,13 +75,12 @@ impl Slots {
         self.pool.add_slab(slab)
     }
 
-    /// As `Pool::take_slab`.
+    /// As `Pool::take_slabs`.
     #[total]
-    pub fn take_slab(&mut self, slab: u32) -> bool
-        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotTake slab self.old.pool }
-        ensures taken { result ≡ true → TakesSlab slab self.old.pool self.new.pool }
+    pub fn take_slabs(&mut self, slabs: &[u32], least: usize) -> Vec<u32>
+        ensures goes { Goes least slabs.now result self.old.pool self.new.pool }
         ensures same { self.new.entries ≡ self.old.entries }
     {
-        self.pool.take_slab(slab)
+        self.pool.take_slabs(slabs, least)
     }
 }

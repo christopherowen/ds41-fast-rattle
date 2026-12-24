@@ -219,6 +219,52 @@ self.pool.fork(to, from, whole, held)
 =>
         inside.insert(0, page);
 ----
-!self.backing.mapped[slab as usize] || self.in_use(slab) {
+&& mapped[at] && !self.in_use(*slab) {
 =>
-!self.backing.mapped[slab as usize] {
+&& mapped[at] {
+----
+            if size <= pages && least <= pages - size && at
+=>
+            if size <= pages && at
+----
+            if size <= pages && least <= pages - size && at
+=>
+            if least + size <= pages + 1 && at
+----
+                pages -= pages_in(*slab, self.backing.slab, self.holders.len());
+                gone
+=>
+                gone
+----
+                mapped[at] = false;
+                pages
+=>
+                pages
+----
+        if slab < mapped.len() && !mapped[slab] {
+=>
+        if slab < mapped.len() && mapped[slab] {
+----
+            parts[slab].push(*page);
+=>
+            parts[0].push(*page);
+----
+        if (*slab as usize) < parts.len() {
+=>
+        if 0 < *slab && (*slab as usize) < parts.len() {
+----
+        self.free = free;
+        self.backing.mapped = mapped;
+=>
+        self.backing.mapped = mapped;
+----
+        self.backing.mapped = mapped;
+        put_away
+=>
+        put_away
+----
+        if gone.len() == 0 {
+            return gone;
+=>
+        if gone.len() <= 1 {
+            return gone;

@@ -10,7 +10,8 @@ from Rattle.admit.crate.proofs.Lists use drop-found
 from Rattle.admit.crate.proofs.Stays use below-or, few-in-use, never-short, takes-few, wanted-few
 from Rattle.admit.specs.Memory use HasAll, Sound, Usable, promised, start_at, wanted
 from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
-from Rattle.pool.specs use TakesSlab, pages_in
+from Rattle.pool.specs use SameTables
+from Rattle.pool.specs.Leaving use goes-enough, goes-same
 from Rattle.pool.specs.Slots use fork_takes
 from Rattle.pool.types use Backing, slots-Slots as Slots
 from RattleGenerated.Prelude use Some, ⊤
@@ -153,17 +154,43 @@ memory-slabs-impl-Memory-lacks-returns it =
             it.fork_pages.ensures.value, it.pages.ensures.value)
       ])
 
--- ## A slab that loses its memory
+-- ## Slabs that lose their memory
 
--- What is left when nothing happened, or when the slab is gone.
-kept-there : {slots slots' : Slots} {active : List Active} (slab : ℕ)
-    → length slots.pool.backing.away + (wanted active + slots.pool.backing.slab) ≤ length slots.pool.holders
-    → TakesSlab slab slots.pool slots'.pool → HasAll slots' active
-kept-there {slots} slab enough took =
-    let few : pages_in slab slots.pool.backing.slab (length slots.pool.holders) ≤ slots.pool.backing.slab = grind in
-    omega only (enough, took.away, ap length took.same.holders, few)
+still-sound : {slots slots' : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ}
+    → SameTables slots.pool slots'.pool → slots'.entries ≡ slots.entries → Sound slots parked active count capacity
+    → Sound slots' parked active count capacity
+still-sound same entries sound = record {
+  size = ap length entries ∙ sound.size;
+  few = sound.few;
+  apart = sound.apart;
+  inside = sound.inside;
+  unused = λ slot inside none. rw (same.tables, entries) (sound.unused slot inside none);
+  holds = λ slot inside. rw entries (sound.holds slot inside);
+  parked_hold = rw entries sound.parked_hold;
+  active_have = rw (same.tables, entries) sound.active_have;
+  fits = sound.fits;
+  enough = omega only (sound.enough, ap length same.holders);
+}
 
-pub memory-slabs-impl-Memory-take_slab-overflow_add-wanted : goal.memory-slabs-impl-Memory-take_slab-overflow_add-wanted-goal
-memory-slabs-impl-Memory-take_slab-overflow_add-wanted it =
-    omega only (it.wanted.ensures.value, ap (λ (those : Backing). those.slab) it.backing.ensures.is, it.backing.range-slab,
-      few-pages {now = it.args.self.old} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
+-- What is left for those that run.
+pub memory-slabs-impl-Memory-take_slabs-invariant_of-self : goal.memory-slabs-impl-Memory-take_slabs-invariant_of-self-goal
+memory-slabs-impl-Memory-take_slabs-invariant_of-self it =
+    let old = it.ranges.self-invariant in
+    let same = goes-same it.args.slabs.now it.take_slabs.ensures.goes in
+    let there = goes-enough it.args.slabs.now it.take_slabs.ensures.goes (omega only (old.there, it.wanted.ensures.value)) in
+    record {
+      sound = still-sound same it.take_slabs.ensures.same old.sound;
+      kept = rw (same.tables, it.take_slabs.ensures.same) old.kept;
+      bounded = old.bounded;
+      there = omega only (there, it.wanted.ensures.value);
+    }
+
+pub memory-slabs-impl-Memory-take_slabs-returns-clause-same : goal.memory-slabs-impl-Memory-take_slabs-returns-clause-same-goal
+memory-slabs-impl-Memory-take_slabs-returns-clause-same it =
+    let same = goes-same it.args.slabs.now it.take_slabs.ensures.goes in
+    rw it.end-self (record {
+      lists = (refl, refl, refl);
+      limits = (refl, refl);
+      entries = it.take_slabs.ensures.same;
+      tables = same.tables;
+    })

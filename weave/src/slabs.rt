@@ -4,8 +4,9 @@ ghost { from Rattle.weave.specs use begun_part };
 ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Right use Right };
 ghost { from Rattle.accept.specs use Model };
-ghost { from Rattle.admit.specs.Memory use MustStay, Unmoved };
-ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, all_away, slabs_of };
+ghost { from Rattle.admit.specs.Memory use Unmoved, wanted };
+ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, all_away, slabs_of };
+ghost { from Rattle.pool.specs.Leaving use Goes };
 ghost { from Rattle.pool.specs.Cells use Cells, Rows };
 ghost { from Rattle.pool.specs.Slots use pages };
 
@@ -51,12 +52,12 @@ impl Loop {
         self.engine.add_slab(slab)
     }
 
-    /// As `Engine::take_slab`.
+    /// As `Engine::take_slabs`.
     #[total]
-    pub fn take_slab(&mut self, slab: u32) -> bool
-        ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old.engine.memory }
-        ensures taken {
-            result ≡ true → TakesSlab slab self.old.engine.memory.slots.pool self.new.engine.memory.slots.pool
+    pub fn take_slabs(&mut self, slabs: &[u32]) -> Vec<u32>
+        ensures goes {
+            Goes (wanted self.old.engine.memory.active) slabs.now result self.old.engine.memory.slots.pool
+                self.new.engine.memory.slots.pool
         }
         ensures same { Unmoved self.old.engine.memory self.new.engine.memory }
         ensures same_texts {
@@ -68,6 +69,6 @@ impl Loop {
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
     {
-        self.engine.take_slab(slab)
+        self.engine.take_slabs(slabs)
     }
 }

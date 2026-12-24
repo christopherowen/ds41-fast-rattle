@@ -165,13 +165,6 @@ pub record Fits (start : Start) (end : ℕ) (now : Memory) : Type 0 where
   pub pages : takes start end now ≤ length now.slots.pool.free
   pub slot : HasSlot start now
 
--- Why a slab has to stay: it has no memory, or a slot has one of its pages, or without so many pages there wouldn't be
--- all that the requests want.
-abbrev pub MustStay : (slab : ℕ) → Memory → Type 0
-MustStay slab now = CannotTake slab now.slots.pool
-    ⊎ (length now.slots.pool.holders
-      < wanted now.active + length now.slots.pool.backing.away + now.slots.pool.backing.slab)
-
 -- How many pages more need memory, so that there is room for a request that goes to `end` when nothing is parked.
 abbrev pub must : (end : ℕ) → Memory → ℕ
 must end now = wanted now.active + fork_takes 0 end + length now.slots.pool.backing.away - length now.slots.pool.holders

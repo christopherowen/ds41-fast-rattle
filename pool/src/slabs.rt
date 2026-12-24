@@ -5,10 +5,11 @@
 
 ghost {
     from Rattle.pool.specs use
-        AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, empties, has_memory, in_slab,
-        other_slabs, pages_in, slabs_of
+        AddsSlab, CannotAdd, UsedSlab, all_away, count, empties, has_memory, in_slab, other_slabs, pages_in, slabs_of
 };
+ghost { from Rattle.pool.specs.Leaving use AreParts, Goes, Leaving, parts_of, with_memory };
 ghost { from native.List use get_or, length };
+ghost { from std.List use [], ◌++◌ };
 
 use crate::{Backing, Pool};
 use std::mem;
@@ -85,22 +86,42 @@ impl Pool {
         true
     }
 
-    /// Lets go of a slab, so that its memory can be taken away. It is false, and does nothing, if the slab has no
-    /// memory, or if one of its pages is in a table. Nothing else needs a page: a request gets all pages that it can
-    /// come to need at once.
+    /// Lets go of these slabs, one after the other, so that their memory can be taken away. Those that went are the answer.
+    /// One stays if it has no memory, or if one of its pages is in a table, or if fewer than `least` pages would have some
+    /// then. Nothing else needs a page: a request gets all pages that it can come to need at once.
+    ///
+    /// There may be hundreds of thousands of free pages, so all slabs share one walk through them.
     #[total]
-    pub fn take_slab(&mut self, slab: u32) -> bool
-        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotTake slab self.old }
-        ensures taken { result ≡ true → TakesSlab slab self.old self.new }
+    pub fn take_slabs(&mut self, slabs: &[u32], least: usize) -> Vec<u32>
+        ensures { Goes least slabs.now result self.old self.new }
     {
-        if slab as usize >= self.backing.mapped.len() || !self.backing.mapped[slab as usize] || self.in_use(slab) {
-            return false;
+        let (gone, mapped) = self.can_go(slabs, least);
+        if gone.len() == 0 {
+            return gone;
         }
-        let (gone, free) = split(self.free.as_slice(), self.backing.slab, slab);
+        let (parts, free) = sorted(self.free.as_slice(), self.backing.slab, mapped.as_slice());
         self.free = free;
-        self.backing.away.extend_from_copies(gone.as_slice());
-        self.backing.mapped[slab as usize] = false;
-        true
+        self.backing.mapped = mapped;
+        put_away(&mut self.backing.away, gone.as_slice(), parts.as_slice());
+        gone
+    }
+
+    /// Which of these slabs can go, and what has memory without them.
+    #[total]
+    fn can_go(&self, slabs: &[u32], least: usize) -> (Vec<u32>, Vec<bool>)
+        ensures { Leaving least slabs.now [] result.0 result.1 self.now }
+    {
+        let (mut gone, mut mapped, mut pages, mut rest) = (Vec::new(), copy(self.backing.mapped.as_slice()), self.pages(), slabs);
+        while let [slab, later @ ..] = rest {
+            let (at, size) = (*slab as usize, self.backing.slab as usize);
+            if size <= pages && least <= pages - size && at < mapped.len() && mapped[at] && !self.in_use(*slab) {
+                mapped[at] = false;
+                pages -= pages_in(*slab, self.backing.slab, self.holders.len());
+                gone.push(*slab);
+            }
+            rest = later;
+        }
+        (gone, mapped)
     }
 
     /// Whether a page of this slab is in a table.
@@ -161,20 +182,48 @@ fn take_out(pages: &mut Vec<u32>, size: u32, slab: u32, count: usize) -> Vec<u32
     inside
 }
 
-/// The pages of this slab, and the others, as they come. A slab has `size` pages.
+/// The pages of each slab without memory, and those with memory, as they come. A slab has `size` pages.
 #[total]
-fn split(pages: &[u32], size: u32, slab: u32) -> (Vec<u32>, Vec<u32>)
+fn sorted(pages: &[u32], size: u32, mapped: &[bool]) -> (Vec<Vec<u32>>, Vec<u32>)
     requires some { 0 < size }
-    ensures { (result.0 ≡ in_slab size slab pages.now) × (result.1 ≡ other_slabs size slab pages.now) }
+    ensures parts { AreParts size mapped.now pages.now result.0 }
+    ensures others { result.1 ≡ with_memory size mapped.now pages.now }
 {
-    let (mut inside, mut outside, mut rest) = (Vec::new(), Vec::new(), pages);
+    let (mut parts, mut others, mut rest) = (Vec::new(), Vec::new(), pages);
+    while parts.len() < mapped.len() {
+        parts.push(Vec::new());
+    }
     while let [page, later @ ..] = rest {
-        if *page / size == slab {
-            inside.push(*page);
+        let slab = (*page / size) as usize;
+        if slab < mapped.len() && !mapped[slab] {
+            parts[slab].push(*page);
         } else {
-            outside.push(*page);
+            others.push(*page);
         }
         rest = later;
     }
-    (inside, outside)
+    (parts, others)
+}
+
+/// Puts the parts of these slabs to the pages that are away.
+#[total]
+fn put_away(away: &mut Vec<u32>, slabs: &[u32], parts: &[Vec<u32>])
+    ensures { away.new ≡ away.old ++ parts_of parts.now slabs.now }
+{
+    let mut rest = slabs;
+    while let [slab, later @ ..] = rest {
+        if (*slab as usize) < parts.len() {
+            away.extend_from_copies(parts[*slab as usize].as_slice());
+        }
+        rest = later;
+    }
+}
+
+#[total]
+fn copy(flags: &[bool]) -> Vec<bool>
+    ensures { result ≡ flags.now }
+{
+    let mut all = Vec::new();
+    all.extend_from_copies(flags);
+    all
 }

@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
         for (uint32_t step = 0; step < 60; ++step) {
             const uint32_t kind = below(4);
             const uint32_t what = kind < 2 ? below(count + (below(20) == 0 ? 3 : 0)) : below(pool.slots);
-            const uint32_t tokens = kind == 2 ? below(below(2) ? 400 : 3000) : 0;
+            const uint32_t tokens = kind == 2 ? below(below(2) ? 400 : 3000) : kind == 1 ? 1 + below(below(2) ? 2 : count + 2) : 0;
             pool.steps.insert(pool.steps.end(), {kind, what, tokens});
         }
         asked.insert(asked.end(), {uint32_t(4 + pool.steps.size()), 3, pool.size, pool.pages, pool.slots});
@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
         check(std::equal(wanted[question].begin(), wanted[question].end(), got.begin() + long(at) + 1), "other slabs", question);
         at += 1 + got[at];
     }
-    long added = 0, taken_away = 0, in_use = 0, given = 0, no_room = 0;
+    long added = 0, taken_away = 0, together = 0, in_use = 0, given = 0, no_room = 0;
     for (const Pool& pool : pools) {
         check(at < got.size() && at + 1 + got[at] <= got.size(), "the answer should be whole", at);
         const size_t end = at + 1 + got[at];
@@ -182,18 +182,27 @@ int main(int argc, char** argv) {
         for (size_t step = 0; step < pool.steps.size(); step += 3) {
             const uint32_t kind = pool.steps[step], slab = pool.steps[step + 1];
             check(at + 5 <= end && at + 5 + got[at + 4] <= end, "the step should be there", at);
-            const bool did = got[at], used = got[at + 3];
+            const uint32_t did = got[at];
+            const bool used = got[at + 3];
             const uint32_t free = got[at + 1], with_memory = got[at + 2];
             const Words held(got.begin() + long(at) + 5, got.begin() + long(at) + 5 + got[at + 4]);
             at += 5 + held.size();
             const auto in_slab = [&](uint32_t page) { return page / pool.size == slab; };
             if (kind < 2) {
-                const bool there = slab < mapped.size(), now_used = std::any_of(before.begin(), before.end(), in_slab);
+                const bool now_used = std::any_of(before.begin(), before.end(), in_slab);
                 check(held == before, "a table has changed", at);
                 check(used == now_used, "whether the slab is in use", at);
-                check(did == (there && (kind == 0 ? !mapped[slab] : mapped[slab] && !now_used)), "whether it is possible", at);
-                if (did) mapped[slab] = kind == 0;
+                // One slab gets memory. Of those that shall lose it, each goes that has some and isn't in use.
+                uint32_t can = 0;
+                for (size_t one = slab; one < std::min(mapped.size(), size_t(slab) + (kind == 0 ? 1 : pool.steps[step + 2])); ++one) {
+                    const auto in_this = [&](uint32_t page) { return page / pool.size == one; };
+                    if (kind == 0 ? mapped[one] : !mapped[one] || std::any_of(before.begin(), before.end(), in_this)) continue;
+                    mapped[one] = kind == 0;
+                    ++can;
+                }
+                check(did == can, "how many slabs can do it", at);
                 kind == 0 ? added += did : taken_away += did;
+                together += kind == 1 && did > 1;
                 in_use += kind == 1 && now_used;
             } else {
                 kind == 2 && !did ? ++no_room : ++given;
@@ -212,8 +221,9 @@ int main(int argc, char** argv) {
         check(at == end, "there should be no more steps", at);
     }
     check(at == got.size(), "there should be no more answers", wanted.size());
-    std::printf("%zu pools: %ld slabs got memory and %ld lost it, %ld weren't let go because they were in use; %ld times slots took "
-        "pages or gave them back, and %ld times there were too few\n", pools.size(), added, taken_away, in_use, given, no_room);
+    std::printf("%zu pools: %ld slabs got memory and %ld lost it, %ld times several at once, %ld weren't let go because they were "
+        "in use; %ld times slots took pages or gave them back, and %ld times there were too few\n", pools.size(), added, taken_away,
+        together, in_use, given, no_room);
     std::printf("[PASS] %zu questions: %ld times slabs were needed, %ld times fewer after a refusal, %ld times none, "
         "%ld times all together weren't enough or just enough; %ld times slabs could go, %ld of them under pressure, "
         "and %ld times none; %ld slabs at most\n",

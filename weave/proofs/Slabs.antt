@@ -35,16 +35,16 @@ slabs-impl-Loop-add_slab-returns-clause-begun it =
     let same = it.add_slab.ensures.same in
     rw it.end-self (refl, same-begun {before = it.args.self.old.engine} same.0 (same.1, same.2) it.args.self.old.begun)
 
-pub slabs-impl-Loop-take_slab-invariant_of-self : goal.slabs-impl-Loop-take_slab-invariant_of-self-goal
-slabs-impl-Loop-take_slab-invariant_of-self it =
-    let same = it.take_slab.ensures.same in
+pub slabs-impl-Loop-take_slabs-invariant_of-self : goal.slabs-impl-Loop-take_slabs-invariant_of-self-goal
+slabs-impl-Loop-take_slabs-invariant_of-self it =
+    let same = it.take_slabs.ensures.same in
     record {
       there = λ one begun.
         let (part, is) = it.ranges.self-invariant.there one begun in
         (part, same-part {before = it.args.self.old.engine} same.0 (same.1, same.2) (chunk one.rows) one.slot ∙ is);
     }
 
-pub slabs-impl-Loop-take_slab-returns-clause-begun : goal.slabs-impl-Loop-take_slab-returns-clause-begun-goal
-slabs-impl-Loop-take_slab-returns-clause-begun it =
-    let same = it.take_slab.ensures.same in
+pub slabs-impl-Loop-take_slabs-returns-clause-begun : goal.slabs-impl-Loop-take_slabs-returns-clause-begun-goal
+slabs-impl-Loop-take_slabs-returns-clause-begun it =
+    let same = it.take_slabs.ensures.same in
     rw it.end-self (refl, same-begun {before = it.args.self.old.engine} same.0 (same.1, same.2) it.args.self.old.begun)

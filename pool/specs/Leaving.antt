@@ -1,0 +1,99 @@
+-- Slabs that lose their memory together.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.pool.specs use Accounts, Apart, CannotTake, SameTables, TakesSlab, in_slab, other_slabs, pages_in, slab_of
+from Rattle.pool.types use Backing, Pool
+from RattleGenerated.Prelude use cond, ⊤
+from native.List use get_or, length, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- Why a slab stays: it has no memory, or a table has one of its pages, or fewer than `least` pages would have some then.
+abbrev pub MustStay : (least slab : ℕ) → Pool → Type 0
+MustStay least slab pool =
+    CannotTake slab pool ⊎ (length pool.holders < least + length pool.backing.away + pool.backing.slab)
+
+-- What becomes of slabs that are asked for in this order: one goes, or has to stay, and then it's the next one's turn.
+abbrev pub Goes : (least : ℕ) → (asked gone : List ℕ) → (before after : Pool) → Type 0
+Goes _ [] gone before after = (gone ≡ []) × (after ≡ before)
+Goes least (slab ∷ rest) gone before after =
+    ((others : List ℕ) × (next : Pool) × (gone ≡ slab ∷ others) × TakesSlab slab before next
+      × (least + length before.backing.away + before.backing.slab ≤ length before.holders) × Goes least rest others next after)
+    ⊎ (MustStay least slab before × Goes least rest gone before after)
+
+-- The slots keep all that they have.
+pub goes-same : {least : ℕ} (asked : List ℕ) {gone : List ℕ} {before after : Pool} → Goes least asked gone before after
+    → SameTables before after
+goes-same [] (_, is) = rw is (record { tables = refl; holders = refl; size = refl })
+goes-same (_ ∷ rest) (inl (_, _, _, took, _, later)) =
+    let others = goes-same rest later in
+    record {
+      tables = others.tables ∙ took.same.tables;
+      holders = others.holders ∙ took.same.holders;
+      size = others.size ∙ took.same.size;
+    }
+goes-same (_ ∷ rest) (inr (_, later)) = goes-same rest later
+
+-- And `least` pages have memory, if so many had some before.
+pub goes-enough : {least : ℕ} (asked : List ℕ) {gone : List ℕ} {before after : Pool} → Goes least asked gone before after
+    → least + length before.backing.away ≤ length before.holders → least + length after.backing.away ≤ length after.holders
+goes-enough [] (_, is) enough = rw is enough
+goes-enough (slab ∷ rest) {before} (inl (_, _, _, took, left, later)) _ =
+    let few : pages_in slab before.backing.slab (length before.holders) ≤ before.backing.slab = grind only in
+    goes-enough rest later (omega only (took.away, few, left, ap length took.same.holders))
+goes-enough (_ ∷ rest) (inr (_, later)) enough = goes-enough rest later enough
+
+-- ## In one walk
+
+-- The free pages of slabs with memory.
+abbrev pub with_memory : (size : ℕ) → (mapped : List Bool) → List ℕ → List ℕ
+with_memory _ _ [] = []
+with_memory size mapped (page ∷ rest) =
+    cond (get_or mapped (slab_of page size) true) (page ∷ with_memory size mapped rest) (with_memory size mapped rest)
+
+-- Each slab without memory has its pages at its place.
+abbrev pub AreParts : (size : ℕ) → (mapped : List Bool) → (pages : List ℕ) → (parts : List (List ℕ)) → Type 0
+AreParts size mapped pages parts =
+    (length parts ≡ length mapped)
+    × ((slab : ℕ) → get_or mapped slab true ≡ false → get_or parts slab [] ≡ in_slab size slab pages)
+
+abbrev pub parts_of : List (List ℕ) → (slabs : List ℕ) → List ℕ
+parts_of _ [] = []
+parts_of parts (slab ∷ rest) = get_or parts slab [] ++ parts_of parts rest
+
+-- The pool, after it let go of one slab or of several.
+abbrev pub leaves : (slab : ℕ) → Pool → Pool
+leaves slab pool = record pool {
+  free = other_slabs pool.backing.slab slab pool.free;
+  backing = record {
+    slab = pool.backing.slab;
+    mapped = set pool.backing.mapped slab false;
+    away = pool.backing.away ++ in_slab pool.backing.slab slab pool.free;
+  };
+}
+
+abbrev pub without : (slabs : List ℕ) → Pool → Pool
+without [] pool = pool
+without (slab ∷ rest) pool = without rest (leaves slab pool)
+
+abbrev pub pages_of_all : (size : ℕ) → (slabs pages : List ℕ) → List ℕ
+pages_of_all _ [] _ = []
+pages_of_all size (slab ∷ rest) pages = in_slab size slab pages ++ pages_of_all size rest pages
+
+abbrev pub AllGone : (mapped : List Bool) → List ℕ → Type 0
+AllGone _ [] = ⊤
+AllGone mapped (slab ∷ rest) = (get_or mapped slab true ≡ false) × AllGone mapped rest
+
+-- What is known of the first of these slabs, when the pool still has all their pages: `gone` can go, and `mapped` has memory then.
+pub record Leaving (least : ℕ) (asked rest gone : List ℕ) (mapped : List Bool) (pool : Pool) : Type 0 where
+  pub known : mapped ≡ (without gone pool).backing.mapped
+  pub same : SameTables pool (without gone pool)
+  pub accounts : Accounts ((without gone pool).backing.away ++ (without gone pool).free) pool.holders pool.tables
+  pub apart : Apart (without gone pool).backing (length pool.holders)
+  pub free : (without gone pool).free ≡ with_memory pool.backing.slab mapped pool.free
+  pub away : (without gone pool).backing.away ≡ pool.backing.away ++ pages_of_all pool.backing.slab gone pool.free
+  pub all_gone : AllGone mapped gone
+  pub so_far : (more : List ℕ) (last : Pool) → Goes least rest more (without gone pool) last
+      → Goes least asked (gone ++ more) pool last

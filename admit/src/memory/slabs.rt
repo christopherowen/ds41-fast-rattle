@@ -1,7 +1,8 @@
 //! Slabs of pages that get memory, or lose it.
 
-ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, must, start_at };
-ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, UsedSlab, count, has_memory };
+ghost { from Rattle.admit.specs.Memory use IsFirst, Unmoved, lacking, must, start_at, wanted };
+ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, UsedSlab, count, has_memory };
+ghost { from Rattle.pool.specs.Leaving use Goes };
 ghost { from native.List use get_or };
 
 use super::{Memory, Start};
@@ -39,19 +40,16 @@ impl Memory {
         self.slots.add_slab(slab)
     }
 
-    /// Lets go of a slab, so that its memory can be taken away. It is false, and does nothing, if the slab has no
-    /// memory, or if a slot has one of its pages, or if fewer pages would be left than the requests want that run. They
-    /// may share pages now, and don't any more if one of them begins again.
+    /// Lets go of these slabs, one after the other, so that their memory can be taken away. Those that went are the answer.
+    /// One stays if it has no memory, or if a slot has one of its pages, or if fewer pages would be left than the requests
+    /// want that run. They may share pages now, and don't any more if one of them begins again.
     #[total]
-    pub fn take_slab(&mut self, slab: u32) -> bool
-        ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old }
-        ensures taken { result ≡ true → TakesSlab slab self.old.slots.pool self.new.slots.pool }
+    pub fn take_slabs(&mut self, slabs: &[u32]) -> Vec<u32>
+        ensures goes { Goes (wanted self.old.active) slabs.now result self.old.slots.pool self.new.slots.pool }
         ensures same { Unmoved self.old self.new }
     {
-        if self.slots.pages() < self.wanted() + self.slots.backing().slab as usize {
-            return false;
-        }
-        self.slots.take_slab(slab)
+        let least = self.wanted();
+        self.slots.take_slabs(slabs, least)
     }
 
     /// How many pages more need memory, so that there is room for a request that goes to `end` when nothing is parked.
