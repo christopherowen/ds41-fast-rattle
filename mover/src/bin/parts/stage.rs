@@ -15,6 +15,7 @@ use mover::device::Device;
 use mover::engram::fours::IMAGE;
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
+use mover::kernels::Kernels;
 use mover::model::{LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sampling};
@@ -38,9 +39,9 @@ const SLOTS: u32 = 10;
 const ORDERS: usize = 80;
 const BESIDE: usize = 4;
 
-/// The first orders of each run. The mover gets them only once.
-fn first(pack: &str) -> [Order; 2] {
-    let load = Order::Load { rank: 0, rows: ROWS, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() };
+/// The first orders of each run. The mover gets them only once. `Stage` gets them as rank 0, where the engine has it.
+fn first(rank: u32, pack: &str) -> [Order; 2] {
+    let load = Order::Load { rank, rows: ROWS, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() };
     [load, Order::Map { slabs: (0..MAPPED).collect() }]
 }
 
@@ -771,7 +772,7 @@ fn copied(run: impl FnOnce() -> i32) -> Result<libc::pid_t> {
 fn one(mover: &mut Mover, program: &str, seed: u64) -> Result<(BTreeMap<String, u64>, Vec<String>, Result<()>)> {
     let mut stage = Stage::start(program)?;
     let mut seen = Seen::default();
-    for order in first("pack") {
+    for order in first(0, "pack") {
         let (said, next) = stage.ask(&order)?;
         check!(said == Said::Taken, "`Stage` doesn't take {order:?}");
         seen = next;
@@ -790,12 +791,15 @@ fn one(mover: &mut Mover, program: &str, seed: u64) -> Result<(BTreeMap<String, 
 /// All runs. It fails if one of them does.
 pub fn run(recorder: Recorder, pack: &str, out: &str, program: &str, runs: u64, seed: u64) -> Result<()> {
     leave_out_what_is_missing();
-    let connect = Box::new(move |device: &Device| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
-        let told = Rc::new(Told::new(recorder, device)?);
-        Ok((told.clone(), told))
-    });
+    let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    let connect = Box::new(
+        move |device: &Device, _: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+            let told = Rc::new(Told::new(recorder, rank, device)?);
+            Ok((told.clone(), told))
+        },
+    );
     let mut mover = Mover::new(None, connect);
-    for order in first(pack) {
+    for order in first(rank, pack) {
         check!(mover.obey(order)? == Answer::Done, "no memory");
     }
     let failed = |error: std::io::Error| Error::new(format!("{out}: {error}"));
