@@ -418,8 +418,8 @@ fn run() {
     let Some(ranks) = ranks else { known.stop("DS41_PEERS has to be four addresses like 10.0.0.1:29610", BAD_CALL) };
     let addresses = Addresses { ranks, port };
     let slab = known.need(Slab::ordinary(me));
-    // As in the original, a map says that there is no switch.
-    let connected = match std::env::var_os("DS41_SPARKNET_MAP") {
+    // As in the original, a map says that there is no switch, and an empty name is none.
+    let connected = match std::env::var_os("DS41_SPARKNET_MAP").filter(|map| !map.is_empty()) {
         Some(map) => cables::connect(me, &addresses, 43, slab, Path::new(&map)),
         None => sockets::connect(me, &addresses, 43, slab),
     };
