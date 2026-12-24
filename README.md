@@ -269,6 +269,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `desk` | 66 of 66 | |
 | `job` | 29 of 29 | |
 | `intake` | 44 of 44 | |
+| `clerk` | 21 of 21 | |
+| `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
 | `talks` | 20 of 20 | |
 | `links` | 61 of 61 | |
@@ -410,6 +412,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
 - The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
   of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
+  The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
+  one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
+  others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.

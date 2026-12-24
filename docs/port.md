@@ -500,8 +500,21 @@ lists, small numbers and names in an object, the most was 2.1 GB.
 - **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
-- **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of
-  milliseconds, and not for moving data.
+- **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
+  times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
+  for a long prompt, and 5 times for a stream, where much of the time is Linux's. These are the ARM64 engine's instructions
+  for one step of plain decoding (eac73b8c…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
+
+  | Streams at once | 1 | 8 | 16 |
+  |---|---|---|---|
+  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.8 | 6.1 |
+  | Rank 0, the rest: text, JSON and sockets. That runs beside the pass | 0.2 | 1.5 | 3.0 |
+  | Rank 1, from the order's arrival to its mover having it | 0.18 | | 0.91 |
+
+  Nobody has measured on a Spark how long that takes. At 3.9 GHz and 1 to 3 instructions per cycle, 6.1 million would be 0.5 to
+  1.6 milliseconds. More than half of it is `drive` choosing what comes next, and a quarter is writing the order, once for
+  each rank. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens
+  took 1,250 million instructions, 0.1 to 0.3 seconds, in which no other stream gets on.
 
 ## Which cuda-oxide
 
