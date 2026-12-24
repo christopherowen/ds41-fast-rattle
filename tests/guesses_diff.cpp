@@ -296,7 +296,12 @@ int main(int argc, char** argv) {
                     const auto from = heard.tokens.begin() + slot.neural * deepest;
                     checked[i].assign(from, from + std::min(slot.k, there[i]));
                     const int pos = std::max(0, limits.places - 1 - r.next_pos), gen = std::max(0, r.left - 1);
-                    const int room = std::min({4, std::min({8, pos, gen}) - slot.k, batch - used});
+                    // 3764: a sampled tree has its own bound, and here the tree has all drafts that stayed.
+                    int bound = 8;
+                    if (who.size() == 1 && r.temperature > 0)
+                        bound = ds41::routing::sam_chain_k_limit(slot.k, slot.drafted, std::min(8, limits.rows), 0,
+                                                                 ds41::routing::routing_sam_chain_enabled());
+                    const int room = std::min({4, std::min({bound, pos, gen}) - slot.k, batch - used});
                     if (!whole || slot.k < 1 || there[i] < slot.k || room < 2) continue;
                     std::vector<int32_t> tail(r.text.end() - long(std::min<size_t>(65, r.text.size())), r.text.end());
                     tail.insert(tail.end(), checked[i].begin(), checked[i].end());

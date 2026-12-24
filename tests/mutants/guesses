@@ -58,9 +58,9 @@ less(lesser(ROWS, limits.rows), 0)
 =>
         others = part(others, 1, others.len());
 ----
-    let drawn = 0 < temperature && temperature < 0x8000_0000;
+    0 < temperature && temperature < 0x8000_0000
 =>
-    let drawn = 0 < temperature;
+    0 < temperature
 ----
         all.push(Some(guess.one));
 =>
@@ -93,6 +93,14 @@ less(lesser(ROWS, limits.rows), 0)
         let whole = whole && asked.held <= 2;
 =>
         let whole = whole && asked.held <= 3;
+----
+whole: few == count && !drawn(asked.temperature)
+=>
+whole: few == count
+----
+whole: few == count && !drawn(asked.temperature)
+=>
+whole: !drawn(asked.temperature)
 ----
 (if number == 1 { 2 * all } else { 0 })
 =>

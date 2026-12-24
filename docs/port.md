@@ -215,6 +215,13 @@ Not in it yet:
   the C++ it stays with the request. The loop names every slot that writes in each `plan`, so none of them sits out.
 - **`guesses`, numbers that aren't any.** If the drafter has no token at some place, the slot's drafts end there. If its
   answer hasn't as many numbers as were asked for, the pass has no drafts.
+- **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
+  slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
+  counter goes on with each pass in which slots write, so it may be another slot's turn.
+- **`guesses`, one slot that writes.** The C++ then plans a tree, which may also check fewer of the drafter's tokens. Here
+  all are checked but for the unlikely ones.
+- **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
+  words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
   was. If either has changed before the pass runs, the slot has none.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.

@@ -17,7 +17,7 @@ does without them. The values below were printed by a small program that calls e
 |---|---|---|---|
 | 1, and no other request | greedy | 5, 6, 7 or 8 by what was accepted | depth and siblings chosen together, or a copy |
 | 1, and no other request | temperature above 0 | the same | a tree with at most one branch, or a copy |
-| 1, but others wait or read their prompts | any | 5, or 7 after 5 accepted drafts | the drafts as they are; or a copy; then the text's tail |
+| 1, but others wait or read their prompts | any | 5, or 7 after 5 accepted drafts | the same as for one request: the trees only ask for one slot that decodes |
 | 2 to 7 | any | 5, or 7 for a slot whose runs are long | shares by expected tokens per time |
 | 8 to 16 | any | 3, 5 or 7, the same for all slots | the same |
 | 17 to 64 | any | 4, 3 or 2 rows for each slot | the same |
@@ -58,7 +58,8 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | the same without experts | |
 | A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | |
 | The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | `misses` changes the chances |
-| Going on after the drafts from the text | 4215–4560 | on for 1 or 2 requests, up to 4 tokens | text with the drafts | `alone`: `copies` finds it |
+| Going on after the drafts from the text | 4215–4560, `propose_for_tail` | on for 1 or 2 requests, up to 4 tokens, but not after a tree that has a bound: a sampled one, or a greedy one with a branch or fewer drafts | text with the drafts | `alone`: `copies` finds it |
+| The same with other words, or from the tables of what followed what | 4473, `SkeletonSamIndex::extend_chain`, and 4490, `query_post_dspark_chain` | on where the text has no such place | as above | |
 | Whether a branch has its pages | 4588–4850 | on | free pages | |
 
 ## After the check
@@ -98,7 +99,7 @@ What happens inside, with several slots:
 3. `drafts::cut` says from the drafter's numbers how many of them are checked. A slot that writes alone while others
    wait has all of them checked, but for those that `alone::keep` leaves out.
 4. With up to two requests, `alone::go_on` lets up to four tokens of the text follow the drafter's. Two slots have 12
-   rows together then.
+   rows together then. None follow the drafts of a slot that writes alone if they were drawn.
 5. After the pass, `Request::learn` gets the drafts that came from its source. What followed them only counts as time:
    1750 microseconds for each.
 
@@ -111,7 +112,64 @@ With one request in the engine:
 3. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
    model chose after the first wrong draft.
 
-Branches aren't in it yet. The next part says what they need.
+Branches aren't in it yet, nor what the trees do to a slot's own drafts. [Below](#what-branches-need-from-the-loop) is
+what they need.
+
+## Between the drafter's answer and the pass
+
+These are the steps of `step_locked_tp4` from the drafter's order to the pass, lines 2940 to 4960, and what
+`tests/guesses_diff.cpp` does about each. They were found by reading, with the script's settings in mind.
+
+The test calls these functions of the original:
+
+| Lines | What |
+|---|---|
+| 3446 | `apply_wpr_v2_multi_depth`. The test always gives it the third choices. The original does so only if a branch can run, but the chance of the draft itself comes out the same |
+| 3506 | `calibrate_tree_probs`: only makes 0 of what is no chance |
+| 3525 | `dual_conf_prefix_limit` |
+| 3764 | `sam_chain_k_limit`: no text follows the drafts of a sampled tree |
+| 4038, 4081 | `accept_probability`, `copy_survival` |
+| 4111, 4116 | `draft_cost_scale` and `profiled_budget::plan` |
+| 4227, 4464 | `resolve_conc_b18_row_cap`, and `propose_for_tail` |
+
+These it has lines of its own for:
+
+| Lines | What | Why it is the same |
+|---|---|---|
+| 4034 | A sampled slot's second number only counts if the drafter marked it as a posterior | It does so for every sampled slot with two tokens that have finite numbers |
+| 4110 | How many rows the drafter had for each slot | The test asks `resolve_dspark_body_blk`, which the drafter asks too, with the same numbers |
+| 4117 | The deepest that a slot may be | The test takes the deepest that one is. None is deeper than its bound, since line 2688 raises it for longer copies |
+| 2256, 4118 | Whose turn it is among equals: the original counts all passes for the one, and those with several slots for the other | It isn't the same slot, as there is one counter here, for the passes in which slots write. But each has its turn as often, and the slots together get as many drafts |
+| 4166–4190, 4549–4563 | A copy gets shorter, and the rows are counted | Written again line by line |
+
+These it leaves out, and they change nothing with the script's settings:
+
+| Lines | What | Why |
+|---|---|---|
+| 2945–3060, 3209–3230, 4254–4399 | Tables, scales and mixtures for block checks | No slot is checked that way. `DS41_PROPOSAL_CALIBRATE` is off as well |
+| 3061–3152 | `set_p25b_draft_state` | Its three switches are off, or off for 64 slots |
+| 3158–3170 | `try_reuse_c1_draft` | `DS41_C1_GPU_PIPELINE` |
+| 3298–3421 | Plans of `ds41_smdp_rls_control.hpp` | `DS41_SMDP_RLS` |
+| 3432, 3712, 4194 | `tree_probs`, `continuation_prob` and its budget | Only with a file for `DS41_DSPARK_B2_ADAPTER` |
+| 3479–3488 | Second and third choices that are the same token | Only the trees use them |
+| 3553, 3726 | `c2t_calibrate_chain` | `DS41_C1_C2T_CALIB` |
+| 3558–3604, 4497–4527 | Tails from a corpus | `DS41_CORPUS_SUFFIX_PATH` |
+| 3847–3866 | `c1_dink_ctrl` | `DS41_C1_DINKELBACH` |
+| 4000, 4073 | `DS41_MARGIN_IRLS`, and `survival_curve` where the drafter gave no numbers | The first is off. The second isn't reached, since `plan` always has the second number |
+| 4123–4165 | Other budgets than `profiled_budget::plan` | It comes first for 2 to 64 slots |
+
+And these it leaves out although they do change something. In all of them ds41-fast checks other drafts than the port, so
+"the same drafts" in the README is meant without them:
+
+| Lines | What | For whom | What it changes |
+|---|---|---|---|
+| 3607–3798 | The tree of a sampled slot | One slot that writes | A slot has as many drafts as the tree has levels, which may be fewer than stayed, and a branch |
+| 3815–3845 | `should_choose_linear_k8` | The same, with 8 drafts | All 8 are checked, and no branch |
+| 3867–3994 | The tree of a greedy slot: `plan_opt_tree`, or `select_verify_k_linear` and `plan_greedy_adapt_k_v2` | One slot that writes | The same. Here all drafts are checked |
+| 4473 | `SkeletonSamIndex::extend_chain` | A greedy slot alone, or two slots | More tokens after the drafter's, if the text has no such place |
+| 4490 | `query_post_dspark_chain` | The same | The same |
+| 4588–4830 | Whether the branches have a slot and pages | One slot that writes | Only branches |
+| 4907–4933 | Masks of a grammar for each draft | A slot with a grammar | It has no drafts at all here |
 
 ## What branches need from the loop
 

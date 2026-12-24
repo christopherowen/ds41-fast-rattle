@@ -14,8 +14,8 @@ ghost { from Rattle.orders.types use Order as OrderOf };
 ghost {
     from Rattle.guesses.specs use
         All_served, Asked_right, Each_inside, Empty, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of,
-        counted_of, drafting_of, ends_same, first_source, fits, guessed, heard_of, known, lesser, matching, of_one,
-        place_of, plain, plan_of, planned, ready_from, rows_after, rows_free, settled, slots_fit, slots_of,
+        counted_of, drafting_of, drawn, ends_same, first_source, fits, guessed, heard_of, known, lesser, matching,
+        of_one, place_of, plain, plan_of, planned, ready_from, rows_after, rows_free, settled, slots_fit, slots_of,
         sources_of, stay, tail_from, use_of
 };
 ghost { from native.List use drop, length, take };
@@ -370,6 +370,14 @@ fn chance_in(list: &[u32]) -> u32
     if let [first, ..] = list && let Some(chance) = read(*first) { chance } else { 0 }
 }
 
+/// Whether a slot's tokens are drawn, and not the likeliest ones.
+#[total]
+fn drawn(temperature: u32) -> bool
+    ensures is { result ≡ drawn temperature }
+{
+    0 < temperature && temperature < 0x8000_0000
+}
+
 /// How many of one slot's drafts stay, by how likely each of them is: the drafter's own number and that of the draw,
 /// after the last miss has had its say.
 #[total]
@@ -381,8 +389,7 @@ fn stay(miss: &Miss, at: u32, temperature: u32, drafts: &[u32], sure: &[u32], se
     if count > DRAFTS as usize || sure.len() < count || seen.len() < count {
         return at_most(count, 4_294_967_295);
     }
-    let drawn = 0 < temperature && temperature < 0x8000_0000;
-    let guesses = miss.raise(at, guessed(drafts, seen, others).as_slice(), drawn);
+    let guesses = miss.raise(at, guessed(drafts, seen, others).as_slice(), drawn(temperature));
     let sure = numbers(part(sure, 0, count));
     keep(sure.as_slice(), raised(guesses.as_slice()).as_slice(), temperature)
 }
@@ -457,7 +464,7 @@ struct Counted {
     counts: Vec<u32>,
     /// `Cut::chances`.
     chances: Vec<u32>,
-    /// None was left out because it was unlikely, or missing.
+    /// Text may follow them: none was left out because it was unlikely.
     whole: bool,
 }
 
@@ -754,7 +761,8 @@ impl Guesses {
         };
         let mut counts = Vec::new();
         counts.push(few);
-        Counted { counts, chances: Vec::new(), whole: few == count }
+        // `sam_chain_k_limit`: no text follows the drafts of a slot that writes alone, if its tokens are drawn.
+        Counted { counts, chances: Vec::new(), whole: few == count && !drawn(asked.temperature) }
     }
 
     #[total]

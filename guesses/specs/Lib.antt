@@ -276,11 +276,14 @@ abbrev pub raised : List Guess → List (Option ℕ)
 raised [] = []
 raised (guess ∷ guesses) = Some guess.one ∷ raised guesses
 
+-- The temperature is above 0.
+abbrev pub drawn : (temperature : ℕ) → Bool
+drawn temperature = ltb 0 temperature && ltb temperature 2147483648
+
 abbrev pub stay : Miss → (at temperature : ℕ) → (drafts sure seen : List ℕ) → (others : List Likely) → ℕ
 stay miss at temperature drafts sure seen others =
     let count = length drafts in
-    let guesses = misses-specs.raised_all miss at 0 (ltb 0 temperature && ltb temperature 2147483648)
-        (guessed drafts seen others) in
+    let guesses = misses-specs.raised_all miss at 0 (drawn temperature) (guessed drafts seen others) in
     cond (ltb 8 count || (ltb (length sure) count || ltb (length seen) count)) (lesser count 4294967295)
       (alone-specs.keep (numbers (take count sure)) (raised guesses) temperature)
 
@@ -294,13 +297,14 @@ abbrev pub head_source : List Source → Source
 head_source [] = Source.Nothing
 head_source (source ∷ _) = source
 
--- A slot that writes alone has all its drafts checked but for the unlikely ones. With others, the budget decides.
+-- A slot that writes alone has all its drafts checked but for the unlikely ones. Text may follow them if none was left
+-- out and the tokens aren't drawn. With others, the budget decides.
 abbrev pub counted_one : Guesses → Asked → (slot : ℕ) → Source → List (Option ℕ) → (sure seen : List ℕ) → List Likely
     → Counted
 counted_one self asked slot source heard sure seen others =
     let few = first_stay (get_elem? self.requests slot) (get_elem? self.beside slot) source asked.temperature heard
         sure seen others in
-    record { counts = few ∷ []; chances = []; whole = eqb few (count_of source); }
+    record { counts = few ∷ []; chances = []; whole = eqb few (count_of source) && not (drawn asked.temperature); }
 
 abbrev pub counted_many : Guesses → Asked → (sure seen : List ℕ) → Counted
 counted_many self asked sure seen =
