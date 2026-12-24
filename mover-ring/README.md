@@ -147,6 +147,10 @@ are those of `_roce_proxy.c`, and the instructions what GCC 13 makes of them:
 - If W3 sees the sleeper, then it saw S2, and S1 is older than that. So W4 finds "I sleep" and takes it back. The kernel
   compares under a lock: the thread either doesn't sleep at all, or W5 finds it.
 - If S3 sees the wake, the thread looks at the number again. W1 is older than W2, so the new one is there.
+- `roce_stop` (2142) doesn't count a wake. It says "stop" (`swpal`), takes "I sleep" back (`stlr`) and wakes the thread. If
+  S1 comes after that, the thread looks at "stop" behind S1 and S2 (`ldar`, 2017), and finds it. If S1 comes before,
+  the kernel compares as above. By the rules of C alone the second look wouldn't have to find it, since it is no
+  `seq_cst` one, but the instructions leave no other way.
 
 x86-64 would hide a missing order, so running it there proves nothing about that. What a test there can show is each
 order in time. `run.py V asleep cables` holds both sides at nine places for up to 1 ms (`held.py`, a changed copy of
