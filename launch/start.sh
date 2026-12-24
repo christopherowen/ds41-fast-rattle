@@ -195,6 +195,10 @@ pipe() {
 pipe ORDERS_OUT ORDERS_IN && pipe ANSWERS_OUT ANSWERS_IN && pipe STOP_OUT STOP_IN || { say "no pipes"; exit 1; }
 # Whoever writes to one that is gone gets an error, and can say so. Both inherit this.
 trap "" PIPE
+# This has to come before the two start: a signal can be here before the next line runs. The engine then finds its input ended.
+TOLD=0
+told() { [ $TOLD = 1 ] || { TOLD=1; exec {STOP_IN}>&-; }; }
+trap told TERM INT HUP
 # The mover opens the tables of the Engram itself: what they were made with, and the folder with those of its rank.
 "$MOVER" "$TABLE" "$PACKS" <&$ORDERS_OUT >&$ANSWERS_IN \
   {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&- {STOP_IN}>&- &
@@ -203,9 +207,6 @@ MOVER_PID=$!
   {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&- {STOP_IN}>&- &
 ENGINE_PID=$!
 exec {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&-
-TOLD=0
-told() { [ $TOLD = 1 ] || { TOLD=1; exec {STOP_IN}>&-; }; }
-trap told TERM INT HUP
 runs() { kill -0 "$1" 2>/dev/null; }
 # A signal during `wait` can cost the status of a process that ends at that moment, and `wait -n` can lose it altogether. So
 # this looks ten times a second whether both still run, and only waits for them when signals are ignored.
@@ -260,7 +261,8 @@ for ((i = 0; i < 100; i++)); do
   ! is_ours "$PID" "$START" || break
   sleep 0.1
 done
-is_ours "$PID" "$START" || { kill -KILL "$PID" 2>/dev/null; fail "process $PID did not start"; }
+# If it ends from here on, the check of all ranks says so, with its log.
+[ "$i" -lt 100 ] || { kill -KILL "$PID" 2>/dev/null; fail "process $PID did not start"; }
 printf "%s %s %s\n" "$PID" "$START" "$OURS" >"$FILE.new" && mv -f "$FILE.new" "$FILE" || { kill -TERM "$PID"; fail "can not write $FILE"; }
 echo "STARTED process $PID, log $LOG"
 '
