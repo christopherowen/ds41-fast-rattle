@@ -12,7 +12,6 @@ rattle_binary(
         "//respond",
         "//responses",
         "//talks",
-        "//tests/frames",
         "//tokens",
         "//wire",
         "@rattle//library/std",

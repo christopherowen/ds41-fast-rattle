@@ -1,6 +1,5 @@
 stall_run ..
 wire ../../../wire
-frames ../../../tests/frames
 talks ../../../talks
 lists ../../../lists
 intake ../../../intake

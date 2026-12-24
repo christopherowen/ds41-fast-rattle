@@ -13,7 +13,6 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use frames::{put_frame, put_number};
 use http::Reader;
 use intake::{read, Asking, Fresh, Talk, Task};
 use json::read::parse_json;
@@ -152,6 +151,15 @@ fn one(
         }
         _ => none(2, output),
     }
+}
+
+fn put_number(output: &mut Vec<u8>, value: usize) {
+    output.extend_from_copies(&((value % 4294967296) as u32).to_le_bytes());
+}
+
+fn put_frame(output: &mut Vec<u8>, bytes: &[u8]) {
+    put_number(output, bytes.len());
+    output.extend_from_copies(bytes);
 }
 
 fn none(code: usize, output: &mut Vec<u8>) {
