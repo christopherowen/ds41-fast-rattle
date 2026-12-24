@@ -1,6 +1,9 @@
 // The hooks of ds41-fast's own `ClusterMesh`, for the traced original with RING=1: what they ask of CUDA, with no other
 // ranks. No kernel runs here, so nobody rings the bell of the thread that would send something.
 //
+// With SparkNet's header it is the ring of cables, and then all four ranks run at once: SparkNet connects them, through
+// the stand-in for libibverbs. DS41_SPARKNET_MAP has the map, and in the folder TRACE_RING they exchange their cards.
+//
 // `mesh.inc` is `src/ds41_engine.cu` up to `06_cluster_mesh.cuh`.
 #include <algorithm>
 #include <array>
@@ -34,6 +37,26 @@
 #undef private
 #include "recorder.hpp"
 
+#if DS41_HAS_SPARKNET
+// What `tcp_allgather` does over the sockets of the ranks, with files.
+static bool exchange(int rank, const void* own, void* all, size_t bytes) {
+    static int turn = 0;
+    const std::string folder = std::string(std::getenv("TRACE_RING")) + "/cpp." + std::to_string(turn++) + ".";
+    const std::string mine = folder + std::to_string(rank);
+    std::ofstream(mine + ".part", std::ios::binary).write(static_cast<const char*>(own), std::streamsize(bytes));
+    if (std::rename((mine + ".part").c_str(), mine.c_str()) != 0) return false;
+    for (int r = 0; r < 4; ++r) {
+        for (int wait = 0;; ++wait) {
+            std::ifstream file(folder + std::to_string(r), std::ios::binary);
+            if (file && file.read(static_cast<char*>(all) + size_t(r) * bytes, std::streamsize(bytes))) break;
+            if (wait == 60000) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    return true;
+}
+#endif
+
 static ClusterMesh* the_mesh;
 
 // What `14_c_api.cuh` tells the ring as soon as the runtime has made its streams. Kernels beside this one get fewer
@@ -63,6 +86,15 @@ ds41::runtime::Tp4CommHooks real_ring(int rank) {
     trace_name(mesh.ring_alloc_.control_dev(), "ring_control");
     trace_name(mesh.ring_alloc_.dev_state(), "ring_state");
     mesh.ring_slot_max_elems_ = std::min(slab.slot_tx_bytes, slab.slot_rx_bytes) / sizeof(float);
+#if DS41_HAS_SPARKNET
+    std::string why;
+    const auto others = [rank](const void* own, void* all, size_t bytes) { return exchange(rank, own, all, bytes); };
+    const bool connected = mesh.sparknet_.init(rank, 4, mesh.ring_alloc_.slab_host_ptr(), mesh.ring_alloc_.slab_bytes(),
+                                               others, why);
+    if (!connected) std::fprintf(stderr, "mesh: %s\n", why.c_str());
+    need(connected && mesh.sparknet_ring4(), "SparknetTransport::init");
+    mesh.ring_rsbal_min_bytes_ = 4096u;
+#endif
     mesh.ring_proxy_.cfg_.pairwise_min_bytes = mesh.ring_pairwise_min_bytes_;
     mesh.ring_proxy_.direct_mr_used_atomic_ = true;
     mesh.ring_proxy_.running_ = true;

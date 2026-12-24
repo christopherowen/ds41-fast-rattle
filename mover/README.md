@@ -194,22 +194,33 @@ tests/trace/four.py FOUR exam                           # they use the ring in e
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
 tests/trace/four.py FOUR broken 60 1                    # a call of one fails, or it dies: all have to stop
+tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES TAG    # for cables too
+tests/trace/four.py FOUR exam cables                    # each check above also goes in a ring of cables
+tests/trace/four.py FOUR cabling cables                 # a cable is missing or two are swapped: a rank names its card
 RING=1 tests/trace/build.sh ORIG OBJ2 OUT2              # the traced original with its own `ClusterMesh`
 tests/trace/real.sh OUT2 OBJ2 FOUR/pack mover/target/release/traced OUT2    # all launches of both rings, in all phases
+RING=1 SPARKNET=TAG tests/trace/build.sh ORIG OBJ3 OUT3 # the same with the cables of ds41-fast
+CABLES=1 tests/trace/real.sh OUT3 OBJ3 FOUR/pack mover/target/release/traced OUT3
 REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # with bugs: a check has to fail
 ```
+
+TAG is the tree of dgx-spark-networking at v0.8.0. Its library is built from there and runs unchanged, on the
+stand-in for libibverbs. ds41-fast uses the same one.
 
 - `four.py` starts four movers. The network cards are the stand-ins of `tests/trace/verbs`, and `tests/cards_run`, which is
   the package `cards` of the engine, decides on each rank what comes next. Its only own part is to carry the words.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
-- In `prompt` and `engram` the ring's kernels and those of the streams run too. The kernels of the experts and of the
-  attention's last product don't, since they are too slow for the interpreter. But they send their results themselves:
-  both in decode passes, and the experts in each layer of a prompt that keeps 4 to 192 rows. In a long prompt that is
-  the last layer but one, which keeps 128. `sends.cpp` does that part of them and nothing else. So `prompt` shows that
-  each send has its wait on all ranks, and says nothing about the numbers. With `RAN=FOLDER` each rank keeps a list of
-  the kernels that ran, with times. 100 tokens and one more take 30 minutes on a busy host.
+- In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
+  size. The kernels of the experts, of the attention's last product and of the streams don't run, since they are too
+  slow for the interpreter. But they send their results themselves: the first two in decode passes, and the experts in
+  each layer of a prompt that keeps 4 to 192 rows. In a long prompt that is the last layer but one, which keeps 128.
+  `sends.cpp` does that part of them and nothing else. So `prompt` shows that each send has its wait on all ranks, and
+  says nothing about the numbers. With `COPIES=1` the ring's other kernels run too, and those of the streams, which
+  takes long. With `RAN=FOLDER` each rank keeps a list of the kernels that ran, with times.
+- With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
+  ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
   and with which arguments. No kernel runs there.
 
@@ -274,6 +285,10 @@ of the x86-64 program too, line by line. Only the order of what the driver frees
 x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
 or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
 
+In `four` the movers and the ring's threads are ARM64 code, and what stands for the GPU isn't: QEMU gives the kernels to
+the interpreter of `tests/ptx` outside of the emulation, see `tests/trace/outside.hpp`. That takes as long as on x86-64.
+Only loading is slow, so `PATIENCE=300` gives it more time. In the emulated computer everything is emulated.
+
 In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
 too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
 but nobody has shown that this was it. If it comes again, keep the times of all four ranks.
@@ -314,6 +329,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Open` | index of the address, text*2: the network cards of both rails | Opened |
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
+| 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
@@ -327,6 +343,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Opened` | the 105 words of an offer, see below |
 | 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
 | 35 | `Started`: this rank has heard from all others over the ring | |
+| 36 | `OpenedCables` | the 207 words of an offer with cables, see below |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
@@ -359,6 +376,12 @@ their numbers, and 65535 stands for none, if the row had numbers that aren't any
 | 2 | where the slab starts |
 | 2 × 4 | the address (GID) of each rail's card, its bytes in their order |
 | 4 × 21 | for each rank, how it reaches this one: for each rail a queue pair, its first number, a key and an address for the bells, a queue pair and its first number for the slab, and the slab's key; then a queue pair, its first number, a key and an address (2) for messages, zeros if there are none. For the rank itself all are zeros |
+
+With cables, `Connect` has 828 words: what the four ranks answered to `OpenCables`. The first 13 words of such an offer and
+the two addresses are as above, 21 in all. Then come 272 bytes that SparkNet's library says about the way over the cables,
+`roce_mesh_blob_t`, and 472 bytes about its messages between CPUs, `roce_blob_t`. The library passes data on through the
+ranks in between, so that the kernels and all that uses the ring don't know which of the two it is. See
+[mover-ring](../mover-ring/README.md).
 
 After `Start` the ring's thread runs (`mover-ring`). If anything goes wrong there, the kernels that wait give up, the next
 call of the ring fails with the reason, and the mover answers `Failed`. `Stop` waits for the GPU, lets all bytes arrive that
@@ -547,7 +570,8 @@ pass.
   `SP_W2_OVERLAP`, `RING_PREFILL_RS`, `RING_PREFILL_AG`, `RING_DECODE_AG` and `RDMA_CTRL`. Their limits are the defaults:
   sums of up to 1024 rows, a sum in quarters from 16,384 numbers on, both rails from 24,576 bytes on, one phase up to
   524,288 bytes, pieces of 12 MiB, or of 9 MiB for each rank in a swap, and 8 blocks on the streams beside the main one.
-  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` and SparkNet are off, and not ported.
+  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` is off, and not ported. `SPARKNET_MAP` is off too, but
+  it is ported: `OpenCables`.
 - **An argument of `Open` and `Start`:** `VERBS` and `PIN_CPU`. The CPUs of the ring's threads follow from the latter, as in
   ds41-fast without `RING_PIN_CPU`.
 - **An argument of `Load`:** the checksums of the pack, the most rows of a pass, the pages, and the pages of a slab.

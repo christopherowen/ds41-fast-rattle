@@ -1,0 +1,343 @@
+-- The conversation of a request: its items, and the messages that they make.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Prim.Native.String use String
+from Rattle.ask.specs use
+    all_of, field_of, given, is_role, join, list_of, or_empty, ordered_messages, params_of, picture_item, plain_message,
+    shown_in, text_in, text_of, tools_block, trimmed_text, with_tools
+from Rattle.ask.types use Block, Call, Message, Param, Text
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.http.specs use is_same
+from Rattle.json.specs use ascii, document
+from Rattle.json.types use Arr, Json, Json-list-view, Obj, Str
+from Rattle.responses.specs.Fields use is_text, or_else
+from Rattle.responses.specs.Tools use Said, entry, object, word_entry
+from Rattle.responses.specs.Words use in_list, member, told, wrong
+from Rattle.responses.types use
+    Missing, Unsupported, Value, Wrong, talk-Heard as Heard, talk-Seen as Seen, talk-State as State
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ---- Items
+
+abbrev pub item_kind : Json → List ℕ
+item_kind item = elim (text_of "type" item) [
+  | Some kind ↦ kind
+  | None ↦ elim (field_of "role" item) [ Some _ ↦ ascii "message" | None ↦ [] ]
+]
+
+abbrev pub is_call : (kind : List ℕ) → Bool
+is_call kind = is_same kind (ascii "function_call") || is_same kind (ascii "custom_tool_call")
+
+abbrev pub is_output : (kind : List ℕ) → Bool
+is_output kind = is_same kind (ascii "function_call_output") || is_same kind (ascii "custom_tool_call_output")
+
+abbrev pub text_item : (text : List ℕ) → Json
+text_item text = object [ word_entry "type" "message", word_entry "role" "user", entry "content" (Str text) ]
+
+abbrev pub items_of : Option Json → List Json
+items_of (Some (Str text)) = [ text_item text ]
+items_of (Some (Arr items)) = Json-list-view items
+items_of _ = []
+
+-- Where an item stands. The first `known` are from earlier responses.
+abbrev pub place_of : (known at : ℕ) → List ℕ
+place_of known at = cond (ltb at known) (ascii "previous_response_id") (in_list (ascii "input") (at - known))
+
+-- ---- Each answer of a tool belongs to an earlier call
+
+abbrev pub call_id_of : Json → List ℕ
+call_id_of item = or_empty (text_of "call_id" item)
+
+abbrev pub has_called : (id : List ℕ) → List Json → Bool
+has_called _ [] = false
+has_called id (item ∷ rest) = (is_call (item_kind item) && is_same (call_id_of item) id) || has_called id rest
+
+abbrev pub no_call : (place id : List ℕ) → Wrong
+no_call place id =
+    wrong Value place (ascii "No tool call found for tool output with call_id '" ++ (id ++ ascii "'."))
+
+-- `before` are the items before this one.
+abbrev pub wrong_answer : (place : List ℕ) (before : List Json) → Json → Option Wrong
+wrong_answer place before item =
+    let kind = item_kind item in let id = call_id_of item in
+    cond (is_call kind || is_output kind)
+      (cond (eqb (length id) 0) (Some (told Value (member place (ascii "call_id")) "Expected a non-empty string"))
+        (cond (is_call kind || has_called id before) None (Some (no_call place id)))) None
+
+abbrev pub wrong_answers : (known : ℕ) (before : List Json) → List Json → Option Wrong
+wrong_answers _ _ [] = None
+wrong_answers known before (item ∷ rest) =
+    or_else (wrong_answer (place_of known (length before)) before item) (wrong_answers known (before ++ [ item ]) rest)
+
+-- `calls` has the names of the calls in these items.
+abbrev pub Called : List (List ℕ × Bool) → List Json → Type 0
+Called calls items = (id : List ℕ) → lookup (text_cmp id) calls ≡ cond (has_called id items) (Some true) None
+
+-- ---- Pieces of messages
+
+abbrev pub Pieces : Type 0
+Pieces = List Block × Seen
+
+abbrev pub asks_more : Json → Bool
+asks_more part =
+    elim (given "detail" part) [ Some detail ↦ not (is_text (Some detail) (ascii "auto")) | None ↦ false ]
+
+abbrev pub with_picture_at : (path : List ℕ) (part : Json) → Seen → (pictures : List (List ℕ)) → Seen
+with_picture_at path part seen pictures = record {
+  pictures = pictures;
+  places = seen.places ++ [ path ];
+  asks_detail = seen.asks_detail || asks_more part;
+}
+
+abbrev pub with_image : (path : List ℕ) (part : Json) (sees : Bool) → Pieces → Said Pieces
+with_image path part sees (blocks, seen) = elim (text_of "image_url" part) [
+  | None ↦ Err (told Unsupported path
+    "Expected 'image_url' with a base64 PNG or JPEG data URL; file_id is not supported")
+  | Some _ ↦ elim (picture_item sees (ascii "image_url") part (blocks, seen.pictures)) [
+    | Ok (blocks, pictures) ↦ Ok (blocks, with_picture_at path part seen pictures)
+    | Err message ↦ Err (wrong Value path message)
+  ]
+]
+
+abbrev pub is_text_part : (kind : List ℕ) → Bool
+is_text_part kind =
+    is_same kind (ascii "refusal") || (is_same kind (ascii "input_text") || (is_same kind (ascii "output_text")
+      || is_same kind (ascii "text")))
+
+abbrev pub text_name : (kind : List ℕ) → String
+text_name kind = cond (is_same kind (ascii "refusal")) "refusal" "text"
+
+abbrev pub with_text_part : (path : List ℕ) (name : String) (part : Json) → Pieces → Said Pieces
+with_text_part path name part (blocks, seen) = elim (text_of name part) [
+  | Some text ↦ Ok (blocks ++ [ Text text ], seen)
+  | None ↦ Err (told Value (member path (ascii name)) "Expected a string")
+]
+
+abbrev pub with_part : (path : List ℕ) (part : Json) (shows sees : Bool) → Pieces → Said Pieces
+with_part path part shows sees pieces =
+    let kind = or_empty (text_of "type" part) in
+    cond (is_text_part kind) (with_text_part path (text_name kind) part pieces)
+      (cond (is_same kind (ascii "input_image"))
+        (cond shows (with_image path part sees pieces)
+          (Err (told Unsupported path "Images are only supported in user messages and tool outputs")))
+        (Err (wrong Unsupported path (ascii "Content type '" ++ (kind ++ ascii "' is not supported")))))
+
+abbrev pub with_parts : (path : List ℕ) (at : ℕ) → List Json → (shows sees : Bool) → Said Pieces
+  → Said Pieces
+with_parts _ _ _ _ _ (Err wrong) = Err wrong
+with_parts _ _ [] _ _ (Ok pieces) = Ok pieces
+with_parts path at (part ∷ rest) shows sees (Ok pieces) =
+    with_parts path (suc at) rest shows sees (with_part (in_list path at) part shows sees pieces)
+
+abbrev pub content_of : Option Json → (path : List ℕ) (shows sees : Bool) → Seen → Said Pieces
+content_of (Some (Str text)) _ _ _ seen = Ok ([ Text text ], seen)
+content_of (Some (Arr parts)) path shows sees seen =
+    with_parts path 0 (Json-list-view parts) shows sees (Ok ([], seen))
+content_of _ path _ _ _ = Err (told Value path "Expected a string or an array of content parts")
+
+-- Thoughts with more of them, after an empty line.
+abbrev pub thought : (before : Option (List ℕ)) (text : List ℕ) → List ℕ
+thought None text = text
+thought (Some before) text = before ++ (10 ∷ 10 ∷ text)
+
+abbrev pub thoughts_from : (before : Option (List ℕ)) → List Json → Option (List ℕ)
+thoughts_from before [] = before
+thoughts_from before (part ∷ rest) = elim (text_of "text" part) [
+  | Some text ↦ thoughts_from (Some (thought before text)) rest
+  | None ↦ thoughts_from before rest
+]
+
+abbrev pub thoughts_in : (item : Json) (name : List ℕ) → Option (List ℕ)
+thoughts_in item name = thoughts_from None (list_of (Rattle.ask.specs.field_at name item))
+
+-- All thoughts if the client has kept them, and otherwise the summary.
+abbrev pub thoughts_of : (item : Json) (path : List ℕ) → Said (List ℕ)
+thoughts_of item path = elim (thoughts_in item (ascii "content")) [
+  | Some text ↦ Ok text
+  | None ↦ elim (thoughts_in item (ascii "summary")) [
+    | Some text ↦ Ok text
+    | None ↦ elim (given "encrypted_content" item) [
+      | Some _ ↦ Err (told Unsupported (member path (ascii "encrypted_content"))
+        "Encrypted reasoning comes from another provider and cannot be read; remove the item")
+      | None ↦ Ok []
+    ]
+  ]
+]
+
+abbrev pub params_in : Json → Option (List Param)
+params_in (Obj entries) = Some (params_of (Some (Obj entries)))
+params_in _ = None
+
+-- The arguments of an earlier call. Nothing for a text that isn't an object.
+abbrev pub params_from : Option (List ℕ) → Option (List Param)
+params_from None = None
+params_from (Some text) =
+    cond (eqb (length (trimmed_text text)) 0) (Some [])
+      (elim (document text) [ Ok parsed ↦ params_in parsed | Err _ ↦ None ])
+
+abbrev pub input_param : (text : List ℕ) → Param
+input_param text = record { name = ascii "input"; is_string = true; value = text; }
+
+abbrev pub call_params : (item : Json) (path : List ℕ) (is_custom : Bool) → Said (List Param)
+call_params item path true = elim (text_of "input" item) [
+  | Some text ↦ Ok [ input_param text ]
+  | None ↦ Err (told Value (member path (ascii "input")) "Expected a string")
+]
+call_params item path false = elim (params_from (text_of "arguments" item)) [
+  | Some params ↦ Ok params
+  | None ↦ Err (told Value (member path (ascii "arguments")) "Expected a string holding a JSON object")
+]
+
+-- ---- The conversation grows
+
+abbrev pub begun : State
+begun = record {
+  done = []; last = None; turn = None; seen = record { pictures = []; places = []; asks_detail = false; };
+}
+
+abbrev pub joined_to : State → Message → State
+joined_to state message =
+    let next = join (state.done, state.last) message in record state { done = next.0; last = next.1; }
+
+-- The model's message is over.
+abbrev pub closed : State → State
+closed state = elim state.turn [
+  | None ↦ state
+  | Some turn ↦ joined_to (record state { turn = None; }) turn
+]
+
+abbrev pub pushed : State → Message → State
+pushed state message = joined_to (closed state) message
+
+-- The message that the model writes, or a new one.
+abbrev pub turn_of : Option Message → Message
+turn_of (Some turn) = turn
+turn_of None = plain_message (ascii "assistant") []
+
+abbrev pub is_author : (role : List ℕ) → Bool
+is_author role =
+    is_role "user" role || (is_role "assistant" role || (is_role "system" role || is_role "developer" role))
+
+abbrev pub said_by : State → (role : List ℕ) → Pieces → State
+said_by state role (blocks, seen) =
+    let state = record state { seen = seen; } in let turn = turn_of state.turn in
+    cond (is_role "assistant" role) (record state { turn = Some (record turn { blocks = turn.blocks ++ blocks; }); })
+      (pushed state (plain_message role blocks))
+
+abbrev pub with_message : State → (item : Json) (path : List ℕ) (sees : Bool) → Said State
+with_message state item path sees =
+    let role = or_empty (text_of "role" item) in
+    cond (is_author role)
+      (elim (content_of (field_of "content" item) (member path (ascii "content")) (is_role "user" role) sees
+          state.seen) [
+        | Ok pieces ↦ Ok (said_by state role pieces)
+        | Err wrong ↦ Err wrong
+      ])
+      (Err (told Value (member path (ascii "role")) "Expected user, assistant, system or developer"))
+
+abbrev pub has_begun : Option Message → Bool
+has_begun None = false
+has_begun (Some turn) = not (eqb (length turn.blocks) 0) || not (eqb (length turn.calls) 0)
+
+abbrev pub thinks : State → (text : List ℕ) → State
+thinks state text =
+    let state = cond (has_begun state.turn) (closed state) state in let turn = turn_of state.turn in
+    record state { turn = Some (record turn { reasoning = Some (thought turn.reasoning text); }); }
+
+-- The model thinks before it writes, so thoughts begin a new message.
+abbrev pub with_thoughts : State → (item : Json) (path : List ℕ) → Said State
+with_thoughts state item path = elim (thoughts_of item path) [
+  | Err wrong ↦ Err wrong
+  | Ok text ↦ Ok (cond (eqb (length text) 0) state (thinks state text))
+]
+
+abbrev pub calls_tool : State → (name id : List ℕ) (params : List Param) → State
+calls_tool state name id params =
+    let turn = turn_of state.turn in record state {
+      turn = Some (record turn {
+        calls = turn.calls ++ [ record { name = name; params = params; } ];
+        call_ids = turn.call_ids ++ [ id ];
+      });
+    }
+
+abbrev pub with_call : State → (item : Json) (path : List ℕ) (is_custom : Bool) → Said State
+with_call state item path is_custom =
+    let name = or_empty (text_of "name" item) in
+    cond (eqb (length name) 0) (Err (told Value (member path (ascii "name")) "Expected a non-empty string"))
+      (elim (given "namespace" item) [
+        | Some _ ↦ Err (told Unsupported (member path (ascii "namespace")) "Tool namespaces are not supported")
+        | None ↦ elim (call_params item path is_custom) [
+          | Err wrong ↦ Err wrong
+          | Ok params ↦ Ok (calls_tool state name (or_empty (text_of "call_id" item)) params)
+        ]
+      ])
+
+abbrev pub answered_by : State → (id : List ℕ) → Pieces → State
+answered_by state id (blocks, seen) =
+    pushed (record state { seen = seen; })
+      (record (plain_message (ascii "tool") blocks) { call_id = id; })
+
+abbrev pub with_output : State → (item : Json) (path : List ℕ) (sees : Bool) → Said State
+with_output state item path sees =
+    elim (content_of (field_of "output" item) (member path (ascii "output")) true sees
+        state.seen) [
+      | Ok pieces ↦ Ok (answered_by state (or_empty (text_of "call_id" item)) pieces)
+      | Err wrong ↦ Err wrong
+    ]
+
+abbrev pub with_item : State → (item : Json) (path : List ℕ) (sees : Bool) → Said State
+with_item state item path sees =
+    let kind = item_kind item in
+    cond (is_same kind (ascii "message")) (with_message state item path sees)
+      (cond (is_same kind (ascii "reasoning")) (with_thoughts state item path)
+        (cond (is_call kind) (with_call state item path (is_same kind (ascii "custom_tool_call")))
+          (cond (is_output kind) (with_output state item path sees)
+            (Err (wrong Unsupported path (ascii "Input item type '" ++ (kind ++ ascii "' is not supported")))))))
+
+abbrev pub items_from : (known at : ℕ) → List Json → (sees : Bool) → Said State → Said State
+items_from _ _ _ _ (Err wrong) = Err wrong
+items_from _ _ [] _ (Ok state) = Ok state
+items_from known at (item ∷ rest) sees (Ok state) =
+    items_from known (suc at) rest sees (with_item state item (place_of known at) sees)
+
+abbrev pub instructed : (instructions : Option (List ℕ)) → State
+instructed None = begun
+instructed (Some text) = pushed begun (plain_message (ascii "system") [ Text text ])
+
+-- The conversation after the instructions and all items.
+abbrev pub state_after : List Json → (known : ℕ) (instructions : Option (List ℕ)) (sees : Bool) → Said State
+state_after items known instructions sees = items_from known 0 items sees (Ok (instructed instructions))
+
+-- ---- The whole conversation
+
+-- Without any message, the tools still need one.
+abbrev pub at_least_one : (tools : Option Block) → List Message → List Message
+at_least_one (Some _) [] = [ plain_message (ascii "system") [] ]
+at_least_one _ messages = messages
+
+abbrev pub heard_with : State → (tools : Option Block) → Heard
+heard_with state tools =
+    let state = closed state in let messages = ordered_messages [] (all_of (state.done, state.last)) in
+      let all = with_tools tools (at_least_one tools messages) in
+    record { messages = all; seen = state.seen; shown = shown_in all; }
+
+abbrev pub heard_from : (chat : Json) → Said State → Said Heard
+heard_from _ (Err wrong) = Err wrong
+heard_from chat (Ok state) = elim (tools_block chat) [
+  | Ok tools ↦ Ok (heard_with state tools)
+  | Err message ↦ Err (wrong Value (ascii "tools") message)
+]
+
+abbrev pub heard : List Json → (known : ℕ) (instructions : Option (List ℕ)) (chat : Json) (sees : Bool)
+  → Said Heard
+heard [] _ _ _ _ = Err (told Missing (ascii "input") "Missing required parameter: 'input'.")
+heard (item ∷ items) known instructions chat sees = elim (wrong_answers known [] (item ∷ items)) [
+  | Some wrong ↦ Err wrong
+  | None ↦ heard_from chat (state_after (item ∷ items) known instructions sees)
+]

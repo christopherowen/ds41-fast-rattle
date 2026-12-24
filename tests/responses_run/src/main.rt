@@ -1,0 +1,202 @@
+//! Reads requests of `/v1/responses`, for a comparison with the original.
+//!
+//! The input is a list of orders. 0 is for a request: if the model has eyes, if the server keeps responses, how many
+//! items there are from earlier responses, these items, and the body. Its answer is a 0 and what the client is told, a
+//! 1 and all that was read, or a 2 if the numbers for the drawing of tokens are wrong. The others are for the answers
+//! that need no engine, and have two texts each: 1 for a response that isn't there, 2 for one that is deleted, 3 for
+//! one that is over, 4 for a question about one, 5 for a path that there isn't, and 6 for a stored response. Each
+//! answer is one frame.
+
+#![targets("x86_64-linux")]
+
+use ask::params::open_params;
+use ask::{Block, Message};
+use frames::{put_frame, put_number, write_output, Input};
+use json::read::parse_json;
+use json::write::to_json;
+use json::Json;
+use responses::said::{deleted, no_cancel, no_json, no_query, not_found, nowhere, refused, stored};
+use responses::talk::{heard, Heard};
+use responses::want::{read, Want};
+use std::vec::Vec;
+
+fn put_texts(output: &mut Vec<u8>, texts: &[Vec<u8>]) {
+    put_number(output, texts.len());
+    for text in texts {
+        put_frame(output, text);
+    }
+}
+
+fn put_optional(output: &mut Vec<u8>, text: &Option<Vec<u8>>) {
+    match text {
+        Some(text) => {
+            put_number(output, 1);
+            put_frame(output, text);
+        }
+        None => put_number(output, 0),
+    }
+}
+
+fn put_blocks(output: &mut Vec<u8>, blocks: &[Block]) {
+    put_number(output, blocks.len());
+    for block in blocks {
+        match block {
+            Block::Text(text) => {
+                put_number(output, 0);
+                put_frame(output, text);
+            }
+            Block::Tools(lines, told) => {
+                put_number(output, 1);
+                put_frame(output, lines);
+                put_frame(output, told);
+            }
+            Block::Format(text) => {
+                put_number(output, 2);
+                put_frame(output, text);
+            }
+            Block::Image(at) => {
+                put_number(output, 3);
+                put_number(output, *at);
+            }
+            Block::Results(id, inner) => {
+                put_number(output, 4);
+                put_frame(output, id);
+                put_blocks(output, inner);
+            }
+            Block::Unsupported(kind) => {
+                put_number(output, 5);
+                put_frame(output, kind);
+            }
+        }
+    }
+}
+
+fn put_message(output: &mut Vec<u8>, message: &Message) {
+    put_frame(output, &message.role);
+    put_blocks(output, &message.blocks);
+    put_optional(output, &message.reasoning);
+    put_number(output, message.calls.len());
+    for call in &message.calls {
+        put_frame(output, &call.name);
+        put_number(output, call.params.len());
+        for param in &call.params {
+            put_frame(output, &param.name);
+            put_number(output, param.is_string as usize);
+            put_frame(output, &param.value);
+        }
+    }
+    put_texts(output, &message.call_ids);
+    put_frame(output, &message.call_id);
+    put_number(output, message.has_tools as usize);
+    put_optional(output, &message.task);
+    put_number(output, message.is_open as usize);
+}
+
+// The pictures come first, so that the comparison finds them.
+fn put_heard(output: &mut Vec<u8>, heard: &Heard) {
+    put_texts(output, &heard.seen.pictures);
+    put_texts(output, &heard.seen.places);
+    put_number(output, heard.shown.len());
+    for at in &heard.shown {
+        put_number(output, *at);
+    }
+    put_number(output, heard.seen.asks_detail as usize);
+    put_number(output, heard.messages.len());
+    for message in &heard.messages {
+        put_message(output, message);
+    }
+}
+
+fn put_want(output: &mut Vec<u8>, want: &Want) {
+    put_frame(output, &want.temperature);
+    put_frame(output, &want.top_p);
+    put_number(output, want.streams as usize);
+    put_number(output, want.stores as usize);
+    put_number(output, want.parallel as usize);
+    put_optional(output, &want.instructions);
+    put_optional(output, &want.previous);
+    put_texts(output, &want.custom);
+    put_frame(output, &want.metadata);
+    put_frame(output, &want.effort);
+    put_frame(output, &want.choice);
+    put_frame(output, &want.tools);
+    put_texts(output, &want.ignored);
+    put_texts(output, &want.advisory);
+    put_frame(output, &to_json(&want.chat, false));
+}
+
+fn answer(sees: bool, keeps: bool, earlier: Vec<Vec<u8>>, body: &[u8]) -> Vec<u8> {
+    let mut output = Vec::new();
+    let root = match parse_json(body) {
+        Ok(root) => root,
+        Err(wrong) => {
+            put_number(&mut output, 0);
+            put_frame(&mut output, &no_json(body, wrong));
+            return output;
+        }
+    };
+    let mut want = match read(root, keeps) {
+        Ok(want) => want,
+        Err(wrong) => {
+            put_number(&mut output, 0);
+            put_frame(&mut output, &refused(&wrong));
+            return output;
+        }
+    };
+    if open_params(&want.chat).is_err() {
+        put_number(&mut output, 2);
+        return output;
+    }
+    let mut items: Vec<Json> = Vec::new();
+    for text in &earlier {
+        if let Ok(item) = parse_json(text) {
+            items.push(item);
+        }
+    }
+    let known = items.len();
+    items.append(&mut want.input);
+    match heard(&items, known, want.instructions.as_ref(), &want.chat, sees) {
+        Ok(heard) => {
+            put_number(&mut output, 1);
+            put_heard(&mut output, &heard);
+            put_want(&mut output, &want);
+        }
+        Err(wrong) => {
+            put_number(&mut output, 0);
+            put_frame(&mut output, &refused(&wrong));
+        }
+    }
+    output
+}
+
+#[unconfined]
+fn main() {
+    let Some(mut input) = Input::read() else {
+        return;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let order = input.number();
+        if order == 0 {
+            let (sees, keeps, count) = (input.number() == 1, input.number() == 1, input.number());
+            let mut earlier = Vec::new();
+            while earlier.len() < count && !input.is_over() {
+                earlier.push(input.frame());
+            }
+            let body = input.frame();
+            put_frame(&mut output, &answer(sees, keeps, earlier, &body));
+            continue;
+        }
+        let (one, other) = (input.frame(), input.frame());
+        let said = match order {
+            1 => not_found(&one),
+            2 => deleted(&one),
+            3 => no_cancel(),
+            4 => no_query(),
+            5 => nowhere(&one, &other),
+            _ => stored(&one),
+        };
+        put_frame(&mut output, &said);
+    }
+    write_output(&output);
+}

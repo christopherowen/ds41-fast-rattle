@@ -1,0 +1,92 @@
+-- What a request wants, once its fields and tools are read.
+
+from Prim.Native.String use String
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs use quoted
+from Rattle.ask.specs use entry_in, field_of, given, python_number, text_in, unless_null
+from Rattle.json.specs use ascii, written
+from Rattle.json.types use Bool as Truth, Entry, Entry-list-back, Entry-list-view, Json, Num, Obj, make
+from Rattle.responses.specs.Fields use ignored_in, wrong_request
+from Rattle.responses.specs.Talk use items_of
+from Rattle.responses.specs.Tools use
+    Said, advised, custom_names, echoes, ignored_tools, read_choice, read_tools, shown_tools
+from Rattle.responses.types use tools-Choice as Choice, tools-Tool as Tool, want-Want as Want
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub given_at : (name : List ℕ) → Json → Option Json
+given_at name root = unless_null (Rattle.ask.specs.field_at name root)
+
+abbrev pub says : Json → (name : List ℕ) (usual : Bool) → Bool
+says root name usual = elim (given_at name root) [ Some (Truth is) ↦ is | _ ↦ usual ]
+
+abbrev pub text_said : Json → (name : List ℕ) → Option (List ℕ)
+text_said root name = text_in (given_at name root)
+
+-- The name of an effort. A number has none.
+abbrev pub effort_said : Option Json → List ℕ
+effort_said effort = elim (text_in effort) [ Some text ↦ quoted text | None ↦ ascii "null" ]
+
+-- A number of the request, or 1.
+abbrev pub number_said : Option Json → List ℕ
+number_said (Some (Num text)) = python_number text
+number_said _ = ascii "1"
+
+abbrev pub if_there : (name : List ℕ) → Option Json → List Entry
+if_there name (Some value) = [ make name value ]
+if_there _ None = []
+
+abbrev pub effort_in : Json → Option Json
+effort_in root = elim (given "reasoning" root) [ Some reasoning ↦ given "effort" reasoning | None ↦ None ]
+
+-- The fields that `/v1/chat/completions` has too, by the names that they have there.
+abbrev pub chat_of : Json → (tools choice : Json) → Json
+chat_of root tools choice = Obj (Entry-list-back (
+  if_there (ascii "max_completion_tokens") (given "max_output_tokens" root)
+    ++ (if_there (ascii "temperature") (given "temperature" root)
+    ++ (if_there (ascii "top_p") (given "top_p" root)
+    ++ (if_there (ascii "seed") (given "seed" root)
+    ++ (if_there (ascii "reasoning_effort") (effort_in root)
+    ++ [ make (ascii "tools") tools, make (ascii "tool_choice") choice ]))))))
+
+abbrev pub json_or : Option Json → (usual : List ℕ) → List ℕ
+json_or (Some value) _ = written false value
+json_or None usual = usual
+
+abbrev pub input_of : Json → List Json
+input_of (Obj entries) = items_of (entry_in (ascii "input") (Entry-list-view entries))
+input_of _ = []
+
+abbrev pub want_with : Json → (keeps : Bool) → List Tool → Choice → Want
+want_with root keeps tools choice = record {
+  chat = chat_of root (shown_tools tools) choice.shown;
+  input = input_of root;
+  instructions = text_said root (ascii "instructions");
+  previous = text_said root (ascii "previous_response_id");
+  streams = says root (ascii "stream") false;
+  stores = says root (ascii "store") keeps;
+  parallel = says root (ascii "parallel_tool_calls") true;
+  custom = custom_names tools;
+  metadata = json_or (given "metadata" root) (ascii "{}");
+  effort = effort_said (effort_in root);
+  temperature = number_said (given "temperature" root);
+  top_p = number_said (given "top_p" root);
+  choice = json_or (given "tool_choice" root) (ascii "\"auto\"");
+  tools = written false (echoes tools);
+  ignored = ignored_in root ++ ignored_tools 0 tools;
+  advisory = advised tools choice;
+}
+
+-- `keeps` says that this server stores responses.
+abbrev pub read : Json → (keeps : Bool) → Said Want
+read root keeps = elim (wrong_request root keeps) [
+  | Some wrong ↦ Err wrong
+  | None ↦ elim (read_tools (given "tools" root)) [
+    | Err wrong ↦ Err wrong
+    | Ok tools ↦ elim (read_choice (given "tool_choice" root) tools) [
+      | Err wrong ↦ Err wrong
+      | Ok choice ↦ Ok (want_with root keeps tools choice)
+    ]
+  ]
+]

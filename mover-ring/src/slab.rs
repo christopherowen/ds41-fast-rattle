@@ -25,7 +25,7 @@
 use crate::error::{During, Error, Result};
 use crate::layout::{Control, PEERS, RANKS, SLAB, SLOTS, SUMMED, Slot, fault, incoming, outgoing, sums};
 use crate::memory::{Memory, Pages, before_gpu_sees};
-use crate::rounds::{AREA, BOTH_RAILS, ROOM};
+use crate::rounds::{AREA, BOTH_CABLES, BOTH_RAILS, ROOM};
 use std::ops::Range;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
@@ -81,6 +81,13 @@ impl Slab {
         let pages = Pages::new(SLAB, 0).during("no memory for the slab")?;
         let address = pages.start() as u64;
         Self::new(Box::new(pages), address, rank)
+    }
+
+    /// Lets shorter pieces use both rails, as a ring of cables does. No kernel may have used the slab yet: the first one
+    /// takes this over.
+    pub fn use_cables(&self) {
+        self.control().both_rails_from.store(BOTH_CABLES, Relaxed);
+        before_gpu_sees();
     }
 
     pub fn control(&self) -> &Control {

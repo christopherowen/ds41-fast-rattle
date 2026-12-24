@@ -4,7 +4,8 @@
 #![forbid(unsafe_code)]
 
 use mover_ring::rounds::{
-    Piece, both_rails, check, chunk, halves, hop, may_overlap, op_for_sum, quarter_sent, source, turn,
+    Piece, around, both_rails, check, chunk, goes_around, halves, hop, may_overlap, op_for_sum, quarter_sent, source,
+    turn, way,
 };
 use std::io::{Read, Write};
 
@@ -22,9 +23,9 @@ impl Input {
     }
 }
 
-fn put_step(output: &mut Vec<u32>, (to, area): (u32, u32), piece: Piece, flags: u32) {
+fn put_step(output: &mut Vec<u32>, (to, area): (u32, u32), piece: Piece, both: bool) {
     output.extend([to, area]);
-    let (one, two) = halves(piece, both_rails(flags, piece.len));
+    let (one, two) = halves(piece, both);
     for piece in [one, two.unwrap_or(Piece { from: 0, at: 0, len: 0 })] {
         output.extend([piece.from, piece.at, piece.len].map(|value| value as u32));
     }
@@ -32,16 +33,35 @@ fn put_step(output: &mut Vec<u32>, (to, area): (u32, u32), piece: Piece, flags: 
 
 fn plan(input: &mut Input, output: &mut Vec<u32>) {
     let (op, items, width, extra, flags) = (input.next(), input.long(), input.next(), input.next(), input.next());
+    let cables = input.next() != 0;
     let Some(job) = check(op, items, width, extra) else { return output.push(0) };
-    output.extend([1, job.waves(), u32::from(job.in_phases), u32::from(job.has_sum())]);
+    let way = way(op, job.in_phases, cables);
+    let both = |piece: Piece| both_rails(flags, piece.len, cables);
+    let circles = goes_around(op, job.in_phases, cables, both(job.first(0, 0, 0)));
+    output.extend([1, job.waves(), u32::from(job.in_phases), u32::from(job.has_sum()), u32::from(circles)]);
+    if circles {
+        let (one, two) = halves(job.first(0, 0, 0), true);
+        for me in 0..4 {
+            for (back, piece) in [(false, Some(one)), (true, two)] {
+                for step in 0..3 {
+                    let ((to, area, here), Piece { from, at, len }) = (around(me, step, back), piece.unwrap());
+                    let here = here.map_or(0, |area| area + 1);
+                    output.extend([to, area, here, from as u32, at as u32, len as u32]);
+                }
+            }
+        }
+        return;
+    }
     for me in 0..4 {
         for wave in 0..job.waves() {
             for step in 0..3 {
-                let (to, area) = turn(me, step, job.in_phases);
-                put_step(output, (to, area), job.first(wave, to, area), flags);
+                let (to, area) = turn(me, step, way);
+                let piece = job.first(wave, to, area);
+                put_step(output, (to, area), piece, both(piece));
             }
             for step in 0..if job.has_sum() { 3 } else { 0 } {
-                put_step(output, turn(me, step, job.in_phases), job.second(wave, me), flags);
+                let piece = job.second(wave, me);
+                put_step(output, turn(me, step, way), piece, both(piece));
             }
         }
     }

@@ -1,9 +1,13 @@
-//! One rank of the ring on the CPU, against the stand-in for libibverbs: `ring_rank RANK PORT SEED SCRIPT`.
+//! One rank of the ring on the CPU: `ring_rank RANK PORT SEED SCRIPT`.
+//!
+//! All four run on this computer, against the stand-in for libibverbs. With their addresses in `DS41_PEERS` they run on
+//! four, with real cards. That tries the network before the engine starts, without a GPU: see `tests/try_ring.txt`.
 //!
 //! It does what `tests/trace/verbs/original.cpp` does with ds41-fast's ring, so ranks of both kinds can form one ring.
 //! Only what a GPU does is written here: fill a slot, raise the flag, wait for the others' flags, and read. Each result
 //! is compared with plain arithmetic on what all ranks sent, which anybody can compute.
 
+mod cables;
 mod net;
 mod sockets;
 
@@ -16,6 +20,7 @@ use sockets::Addresses;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::process::exit;
 use std::sync::atomic::Ordering::{Relaxed, Release};
 use std::time::{Duration, Instant};
@@ -115,6 +120,8 @@ struct Gpu<'a> {
     /// Slots that the kernels are done with: the operation, and how many bytes went out and were added up.
     spent: RefCell<Vec<(u64, usize, usize)>>,
     order: u64,
+    /// From the script's line `silent RANK` on, the last wave of each operation of this rank never gets ready.
+    silent: bool,
 }
 
 impl Gpu<'_> {
@@ -122,7 +129,7 @@ impl Gpu<'_> {
         let start = Instant::now();
         while !ready() {
             if self.slab.fault() != 0 {
-                self.known.stop(&format!("fault {}", self.slab.fault()), STOPPED);
+                self.known.stop(&format!("fault {0}, {1}", self.slab.fault(), fault::why(self.slab.fault())), STOPPED);
             }
             if start.elapsed() > Duration::from_secs(20) {
                 // A kernel that has waited too long raises the fault too.
@@ -199,7 +206,7 @@ impl Gpu<'_> {
                 order.swap(i, (self.order >> 33) as usize % (i + 1));
             }
             let each = count / waves as u64;
-            for wave in &order[..waves] {
+            for wave in &order[..waves - usize::from(self.silent)] {
                 self.fill_reals(at, 4 * *wave as u64 * each, number, *wave as u64 * each, each);
                 slot.wave_ready[*wave].0.store(seq, Release);
             }
@@ -272,6 +279,10 @@ impl Gpu<'_> {
                     _ => known.same(got, (0..bytes).map(|i| known.byte(number, from, i)), "wrong bytes"),
                 }
             }
+        }
+        if self.silent {
+            // A stream would stand still here too, until the ring stops.
+            self.until("nobody missed its own numbers", || false);
         }
         if self.slab.fault() != 0 {
             known.stop("fault", STOPPED);
@@ -364,20 +375,16 @@ fn hosts(known: Known, mesh: &mut Mesh, number: u64, what: &str, n: [u64; 2]) {
             let slab = mesh.slab().clone();
             if me == 0 {
                 for rank in 1..4 {
-                    let Some(messages) = mesh.messages(rank) else { known.stop("no messages", STOPPED) };
                     // Nobody answers here, but a barrier follows long before the window is full.
-                    messages.answered();
-                    known.need(messages.send(&text, seq));
+                    known.need(mesh.answered(rank));
+                    known.need(mesh.send(rank, &text, seq));
                 }
                 for rank in 1..4 {
-                    if let Some(messages) = mesh.messages(rank) {
-                        known.need(messages.sent());
-                    }
+                    known.need(mesh.sent(rank, seq));
                 }
             } else {
-                let Some(messages) = mesh.messages(0) else { known.stop("no messages", STOPPED) };
                 let (mut got, start) = (Vec::new(), Instant::now());
-                while !known.need(messages.take(seq, &mut got)) {
+                while !known.need(mesh.take(0, seq, &mut got)) {
                     if slab.fault() != 0 {
                         known.stop(&format!("fault {}", slab.fault()), STOPPED);
                     }
@@ -398,6 +405,12 @@ fn main() {
     exit(why.downcast_ref::<Stopped>().map_or(101, |stopped| stopped.0))
 }
 
+/// The four addresses, separated by commas. As the engine uses the port of each, only PORT and those behind it are used.
+fn addresses(peers: &str) -> Option<[Ipv4Addr; 4]> {
+    let ranks = peers.split(',').map(|peer| peer.split(':').next().unwrap_or("").trim().parse().ok());
+    ranks.collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
 fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [me, port, seed, script] = &arguments[..] else { exit(BAD_CALL) };
@@ -407,11 +420,19 @@ fn run() {
         exit(BAD_CALL)
     };
     let known = Known { me: u64::from(me), seed };
-    let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port };
+    let ranks = std::env::var("DS41_PEERS").map_or(Some([Ipv4Addr::LOCALHOST; 4]), |peers| addresses(&peers));
+    let Some(ranks) = ranks else { known.stop("DS41_PEERS has to be four addresses like 10.0.0.1:29610", BAD_CALL) };
+    let addresses = Addresses { ranks, port };
     let slab = known.need(Slab::ordinary(me));
-    let (mut mesh, sockets) = known.need(sockets::connect(me, &addresses, 43, slab));
+    // As in the original, a map says that there is no switch, and an empty name is none.
+    let connected = match std::env::var_os("DS41_SPARKNET_MAP").filter(|map| !map.is_empty()) {
+        Some(map) => cables::connect(me, &addresses, 43, slab, Path::new(&map)),
+        None => sockets::connect(me, &addresses, 43, slab),
+    };
+    let (mut mesh, sockets) = known.need(connected);
     let slab = mesh.slab().clone();
-    let mut gpu = Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed };
+    let mut gpu =
+        Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed, silent: false };
     let mut number = 0;
     for line in script.lines() {
         let mut words = line.split_whitespace();
@@ -425,7 +446,9 @@ fn run() {
             gpu.finish();
         }
         doing(format!("line {number}"));
-        if what == "gpu" {
+        if what == "silent" {
+            gpu.silent = n[0] == u64::from(me);
+        } else if what == "gpu" {
             gpu.begin(number, n[0] as u32, n[1], n[2], n[3] as u32, n[4] as u32);
         } else {
             hosts(known, &mut mesh, number, what, [n[0], n[1]]);

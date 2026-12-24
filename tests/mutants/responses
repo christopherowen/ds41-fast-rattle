@@ -1,0 +1,167 @@
+        if is_null(&entry.value) {
+            continue;
+        }
+=>
+
+----
+        if !is_known(group, &entry.key) && !is_off(&entry.value) {
+=>
+        if !is_known(group, &entry.key) {
+----
+    if entries.len() > 16 {
+=>
+    if entries.len() > 17 {
+----
+        if c < 128 || c >= 192 {
+=>
+        if c < 192 {
+----
+        Some(whole) => !whole.negative && whole.size >= 1 && whole.size <= 9_223_372_036_854_775_807,
+=>
+        Some(whole) => !whole.negative && whole.size <= 9_223_372_036_854_775_807,
+----
+            wrong_truth(key, value, Some(b"Background mode is not supported; use stream=true"))
+=>
+            wrong_truth(key, value, None)
+----
+            wrong_truth(key, value, if stores { None } else { Some(no) })
+=>
+            wrong_truth(key, value, None)
+----
+        Field::Unused => out.push(words(key)),
+        _ => {}
+=>
+        _ => {}
+----
+    if verbosity.is_some() && !is_text(verbosity, b"medium") {
+=>
+    if !is_text(verbosity, b"medium") {
+----
+        kinds.insert(words(&name), is_custom);
+=>
+        kinds.insert(words(&name), true);
+----
+        if kinds.get(&name).is_some() {
+            let message = joined(b"Duplicate tool name '", &name, b"'");
+            return Err(wrong(Reason::Value, &member(&path, b"name"), &message));
+        }
+=>
+
+----
+                Some(is) => *is == is_custom,
+=>
+                Some(_) => true,
+----
+            let is_advice = is_same(text, b"required");
+=>
+            let is_advice = !is_same(text, b"auto");
+----
+        if !is_same(&entry.key, b"strict") {
+            out.push(Entry { key: words(&entry.key), value: copy_of(&entry.value) });
+        }
+=>
+        out.push(Entry { key: words(&entry.key), value: copy_of(&entry.value) });
+----
+        if tool.is_custom {
+            out.push(words(&tool.name));
+        }
+=>
+        out.push(words(&tool.name));
+----
+    if at < known { words(b"previous_response_id") } else { in_list(b"input", at - known) }
+=>
+    if at <= known { words(b"previous_response_id") } else { in_list(b"input", at - known) }
+----
+            if calls_tool {
+                calls.insert(id, true);
+            } else if calls.get(&id).is_none() {
+=>
+            calls.insert(words(&id), true);
+            if !calls_tool && calls.get(&id).is_none() {
+----
+            if id.is_empty() {
+                let place = member(&place_of(known, at), b"call_id");
+                return Some(wrong(Reason::Value, &place, b"Expected a non-empty string"));
+            }
+=>
+
+----
+    if detail.is_some() && !is_text(detail, b"auto") {
+=>
+    if detail.is_some() {
+----
+            seen.places.push(words(path));
+            Ok(())
+=>
+            Ok(())
+----
+        let message: &[u8] = b"Images are only supported in user messages and tool outputs";
+        return Err(wrong(Reason::Unsupported, path, message));
+=>
+        return Ok(());
+----
+    if let Some(text) = thoughts_in(item, b"content") {
+        return Ok(text);
+    }
+    if let Some(text) = thoughts_in(item, b"summary") {
+        return Ok(text);
+    }
+=>
+    if let Some(text) = thoughts_in(item, b"summary") {
+        return Ok(text);
+    }
+    if let Some(text) = thoughts_in(item, b"content") {
+        return Ok(text);
+    }
+----
+        let state = if has_begun { self.closed() } else { self };
+=>
+        let state = self;
+----
+        let State { done, last, turn, seen } = self.closed();
+=>
+        let State { done, last, turn, seen } = self;
+----
+        message.call_ids.push(text_or_empty(item, b"call_id"));
+=>
+
+----
+        message.call_id = text_or_empty(item, b"call_id");
+=>
+
+----
+    if messages.is_empty() && tools.is_some() {
+        messages.push(plain_message(b"system", Vec::new()));
+    }
+=>
+
+----
+    if let Some(wrong) = wrong_answers(items, known) {
+        return Err(wrong);
+    }
+=>
+
+----
+    push_if_there(&mut out, b"max_completion_tokens", given(root, b"max_output_tokens"));
+=>
+    push_if_there(&mut out, b"max_completion_tokens", field(root, b"max_output_tokens"));
+----
+    let (streams, stores) = (says(&root, b"stream", false), says(&root, b"store", keeps));
+=>
+    let (streams, stores) = (says(&root, b"stream", false), says(&root, b"store", true));
+----
+    let parallel = says(&root, b"parallel_tool_calls", true);
+=>
+    let parallel = says(&root, b"parallel_tool_calls", false);
+----
+        _ => words(b"1"),
+=>
+        _ => words(b"0"),
+----
+    said(Status::NotFound, b"invalid_request_error", None, Some(b"response_not_found"), &message)
+=>
+    said(Status::BadRequest, b"invalid_request_error", None, Some(b"response_not_found"), &message)
+----
+    push_quoted(&mut body, id);
+=>
+    body.extend_from_copies(id);

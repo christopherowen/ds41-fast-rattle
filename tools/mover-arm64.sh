@@ -4,7 +4,9 @@
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
 #   mover    only the mover, which takes a minute if no kernel has changed
-#   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run
+#   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run.
+#            If ORIG is the tree of ds41-fast, also what `four.py engram` needs. If SPARKNET is that of
+#            dgx-spark-networking at v0.8.0, also its library for a ring of cables
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
 #
@@ -57,12 +59,16 @@ library() {
   local flags="$cross -fuse-ld=lld -g -Wall -Wextra -Wno-unused-parameter -fPIC -nostdinc++
     -isystem /usr/include/c++/13 -isystem /usr/include/x86_64-linux-gnu/c++/13 -nostdlib++"
   local cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6 traces=$here/tests/trace folder live
+  local exact="-std=c++20 -O2 -frounding-math -ffp-contract=off -w"
   local cuda="-std=c++17 -O1 -I/usr/local/cuda/include -I/usr/local/cuda/include/cccl"
-  mkdir -p "$at/lib" "$at/live/verbs"
-  clang++ $flags -std=c++20 -O2 -frounding-math -ffp-contract=off -w -c "$here/tests/ptx/interpret.cpp" \
-    -o "$at/live/interpret.o"
-  for folder in lib live; do
-    live=; [ $folder = lib ] || live="$traces/live.cpp $at/live/interpret.o"
+  mkdir -p "$at/lib" "$at/live/verbs" "$at/outside"
+  clang++ $flags $exact -c "$here/tests/ptx/interpret.cpp" -o "$at/live/interpret.o"
+  # The same with the interpreter in QEMU, and not in the program.
+  clang++ $flags -std=c++20 -O2 -c "$traces/outside.cpp" -o "$at/outside/interpret.o"
+  g++ $exact -march=native -fPIC -shared -static-libstdc++ -static-libgcc "$traces/inside_qemu.cpp" \
+    "$here/tests/ptx/interpret.cpp" -o "$at/outside/inside_qemu.so" -lpthread
+  for folder in lib live outside; do
+    live=; [ $folder = lib ] || live="$traces/live.cpp $traces/sends.cpp $at/$folder/interpret.o"
     clang++ $flags $cuda -shared -Wl,-soname,libcuda.so.1 "$traces"/{recorder,driver,runtime}.cpp $live "$cpp" \
       -o "$at/$folder/libcuda.so.1"
     clang++ $flags $cuda -shared -Wl,-soname,libcublasLt.so.13 -I"$traces" "$traces/cublaslt.cpp" "$cpp" \
@@ -75,6 +81,25 @@ library() {
   # For the store of the Engram's rows: another free memory, and a disk that a container has too.
   clang++ $flags -std=c++20 -O2 -shared "$traces/memory.cpp" "$cpp" -o "$at/live/libmemory.so"
   clang++ $flags -std=c++20 -O2 -U_FORTIFY_SOURCE -shared "$traces/disk/standin.cpp" "$cpp" -o "$at/live/libdisk.so"
+  if [ -n "${SPARKNET:-}" ]; then
+    # As in `tests/trace/verbs/sparknet.sh`. Clang also warns of unused functions if they are inline, and gcc doesn't.
+    local file made=()
+    for file in _roce_proxy _roce_config; do
+      clang $cross -O2 -g -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -fPIC \
+        -I"$SPARKNET/include" -I"$traces/verbs" -c "$SPARKNET/sparknet/oneshot/$file.c" -o "$at/live/$file.o"
+      made+=("$at/live/$file.o")
+    done
+    clang $cross -fuse-ld=lld -shared "${made[@]}" -L"$at/lib" -l:libibverbs.so.1 -o "$at/live/verbs/sparknet_real.so"
+    clang++ $flags -std=c++17 -O2 -shared -I"$traces/verbs" -I"$SPARKNET/include" "$traces/verbs/sparknet_log.cpp" \
+      "$cpp" -Wl,-soname,libsparknet_roce.so -o "$at/live/verbs/libsparknet_roce.so"
+  fi
+  [ -n "${ORIG:-}" ] || return 0
+  # What `four.py engram` needs beside the tables, as in `tests/trace/engram/build.sh`.
+  local engram="$flags -std=c++20 -O2 -isystem /usr/local/cuda/include -I$at/live -I$ORIG -I$ORIG/include"
+  sed -n '/^inline float host_ue8m0_to_float/,/^}/p; /^inline float host_fp8_e4m3_to_float/,/^}/p' \
+    "$ORIG/src/engine/07_engram_store.cuh" > "$at/live/decode.inc"
+  clang++ $engram "$traces/engram/files.cpp" "$cpp" -o "$at/live/files"
+  clang++ $engram -shared "$traces/engram/kernel.cpp" "$cpp" -o "$at/live/libkernel.so"
 }
 
 parts() {

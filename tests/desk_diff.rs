@@ -32,6 +32,8 @@ mod compares {
         said: String,
         // The engine is gone before the answer is whole.
         breaks: bool,
+        // It is whole before the engine ends it.
+        is_early: bool,
     }
 
     fn put(out: &mut Vec<u8>, number: u32) {
@@ -59,7 +61,8 @@ mod compares {
         out
     }
 
-    // The steps in which the engine makes an answer, each with the code of its end or 0.
+    // The steps in which the engine makes an answer, each with the code of its end or 0. A fault comes without tokens:
+    // the original drops those that come with it.
     fn steps_of(random: &mut Random) -> Vec<(Vec<i32>, u8)> {
         let thinks = random.is();
         let tokens = answer(random, thinks);
@@ -73,19 +76,21 @@ mod compares {
             rest = &rest[size..];
         }
         match steps.last_mut() {
+            Some(_) if last > 2 => steps.push((Vec::new(), last)),
             Some((step, code)) => {
                 if last == 1 {
                     step.push(1);
                 }
                 *code = last;
             }
-            None => steps.push((vec![1], last)),
+            None => steps.push((if last > 2 { Vec::new() } else { vec![1] }, last)),
         }
         steps
     }
 
     fn results(steps: &[(Vec<i32>, u8)]) -> Vec<StepResult> {
         let batch = |(step, code): &(Vec<i32>, u8)| {
+            let step = if step.is_empty() { &vec![0] } else { step };
             let records = step.iter().enumerate().map(|(place, token)| {
                 let ends = *code != 0 && place + 1 == step.len();
                 ffi::Ds41StepToken {
@@ -102,6 +107,17 @@ mod compares {
         steps.iter().map(batch).collect()
     }
 
+    // The same request, for a stream.
+    fn as_stream(req: String) -> String {
+        let Some((head, body)) = req.split_once("\r\n\r\n{") else { return req };
+        let (length, rest) = (format!("Content-Length: {}", body.len() + 1), body.trim_start());
+        if !head.contains(&length) || rest.starts_with('}') {
+            return req;
+        }
+        let body = format!("{{\"stream\":true,{body}");
+        format!("{}\r\n\r\n{body}", head.replace(&length, &format!("Content-Length: {}", body.len())))
+    }
+
     fn client(
         random: &mut Random,
         tokenizer: &tokenizer1214::BpeTokenizer1214,
@@ -113,35 +129,60 @@ mod compares {
         while req.starts_with("GET /metrics ") {
             req = request(random);
         }
+        if random.is() {
+            req = as_stream(req);
+        }
         let mut steps = steps_of(random);
         if breaks {
             steps.truncate(random.below(steps.len() as u64) as usize);
         }
-        let mut made = results(&steps);
-        if breaks {
-            made.push(Err(ffi::DS41_ERR_INTERNAL));
+        // The engine makes one token for `/health_generate`, and ends with it.
+        let is_probe = req.starts_with("GET /health_generate");
+        let first = if is_probe { steps.first().and_then(|(step, _)| step.first().copied()) } else { None };
+        if let Some(token) = first {
+            steps = vec![(vec![token], 2)];
         }
-        let mut engine = Script::new(made, random.below(9) as u32);
-        engine.most = room;
+        let breaks = breaks && first.is_none();
+        // The engine tells this number with its first news. If it is gone before, nobody knows it.
+        let cached = if steps.is_empty() { 0 } else { random.below(9) as u32 };
         let refused = random.rarely(9);
-        if refused {
-            engine.refuses = Some(ffi::DS41_ERR_ADMISSION);
-        }
-        NEXT_REQ_ID.store(key as u64, Ordering::Relaxed);
-        let expected = serve(&engine, tokenizer, &req);
-        let asked = engine.asked.lock().unwrap().take();
+        // What the original gives, or what it would if something else came last.
+        let given = |other: bool| {
+            let mut made = results(&steps);
+            if breaks {
+                made.push(Err(ffi::DS41_ERR_INTERNAL));
+            }
+            if other {
+                made.pop();
+                made.push(Err(ffi::DS41_ERR_ADMISSION));
+            }
+            let mut engine = Script::new(made, cached);
+            engine.most = room;
+            if refused {
+                engine.refuses = Some(ffi::DS41_ERR_ADMISSION);
+            }
+            NEXT_REQ_ID.store(key as u64, Ordering::Relaxed);
+            // The original counts steps, and not the time alone.
+            TEST_MAX_STEPS_OVERRIDE.with(|cell| cell.set(Some(1 << 20)));
+            let expected = serve(&engine, tokenizer, &req);
+            let asked = engine.asked.lock().unwrap().take();
+            (expected, asked)
+        };
+        let (expected, asked) = given(false);
+        // The answer is over before the last step, and the engine has to be told.
+        let has_more = first.is_none() && steps.len() + breaks as usize > 1;
+        let is_early = asked.is_some() && !refused && has_more && timeless(&given(true).0) == timeless(&expected);
 
         // What happens, the last thing first.
         let mut later = Vec::new();
         if asked.is_some() && !refused {
             for (at, (step, code)) in steps.iter().enumerate().rev() {
                 let end = match code {
-                    3 => 5,
-                    4 => 3,
+                    4 => 5,
                     code => *code as u32,
                 };
                 // The number counts in the first news only.
-                let cached = if at == 0 { engine.cached } else { random.below(9) as u32 };
+                let cached = if at == 0 { cached } else { random.below(9) as u32 };
                 let mut news = vec![5, 0, 1, key, end, cached, step.len() as u32];
                 news.extend(step.iter().map(|token| *token as u32));
                 later.push(news);
@@ -150,7 +191,8 @@ mod compares {
         let bytes = req.as_bytes();
         let mut end = bytes.len();
         while end > 0 {
-            let start = end - (1 + random.below(random.pick(&[3, 90, 5000])) as usize).min(end);
+            let most = random.pick(&[3, 90, 5000]);
+            let start = end - (1 + random.below(most) as usize).min(end);
             let mut came = vec![1, 0, key, (end - start) as u32];
             came.extend(bytes[start..end].iter().map(|byte| *byte as u32));
             later.push(came);
@@ -161,8 +203,8 @@ mod compares {
         }
         let has_seed = parse_json(req.split_once("\r\n\r\n").unwrap().1)
             .is_ok_and(|root| root.get("seed").is_some_and(|value| !matches!(value, JsonVal::Null)));
-        let said = format!("steps {steps:?}\nrefused {refused}, breaks {breaks}, cached {}", engine.cached);
-        Client { request: req, expected, asked, has_seed, later, leaves: random.rarely(12), said, breaks }
+        let said = format!("steps {steps:?}\nrefused {refused}, breaks {breaks}, cached {cached}");
+        Client { request: req, expected, asked, has_seed, later, leaves: random.rarely(12), said, breaks, is_early }
     }
 
     fn play(step: &[u32], input: &mut Vec<u8>) {
@@ -243,6 +285,19 @@ mod compares {
         u32::from_le_bytes(word.try_into().unwrap())
     }
 
+    // Whether that is all right, though the original gives something else. `job_diff.rs` and `intake_diff.rs` say why: an
+    // error after a broken call, and a request for the probabilities of the prompt's tokens.
+    fn is_known(client: &Client, got: &[u8]) -> bool {
+        let (ours, theirs) = (String::from_utf8_lossy(got), String::from_utf8_lossy(&client.expected));
+        if theirs.starts_with("HTTP/1.1 400") {
+            return ours.starts_with("HTTP/1.1 501") && ours.ends_with("does not support prompt logprobs\"}}");
+        }
+        let Some((before, error)) = ours.rsplit_once("event: error\n") else { return false };
+        let Some((before, stop)) = before.rsplit_once("event: content_block_stop\n") else { return false };
+        let same = format!("{before}event: error\n{error}");
+        !stop.contains("event: ") && timeless(same.as_bytes()) == timeless(&client.expected)
+    }
+
     // What is wrong with what a client got, or nothing.
     fn wrong(client: &Client, rest: &mut &[u8]) -> Option<String> {
         let (closed, cancelled) = (next(rest), next(rest));
@@ -262,10 +317,10 @@ mod compares {
             let (ours, theirs) = (timeless(got), timeless(&client.expected));
             // A time may be cut in the middle.
             let ours = &ours[..ours.len() - ours.iter().rev().take_while(|byte| byte.is_ascii_digit()).count()];
-            return (!theirs.starts_with(ours) || cancelled > 1)
+            return (!theirs.starts_with(ours) && !is_known(client, got) || cancelled > 1)
                 .then(|| format!("left, cancelled {cancelled}, got {}", String::from_utf8_lossy(got)));
         }
-        if timeless(got) != timeless(&client.expected) || cancelled > 0 {
+        if timeless(got) != timeless(&client.expected) && !is_known(client, got) || cancelled != client.is_early as u32 {
             return Some(format!("cancelled {cancelled}, got {}", String::from_utf8_lossy(got)));
         }
         let Some((params, prompt, opts)) = &client.asked else {
@@ -313,7 +368,7 @@ mod compares {
                     broken += (client.breaks && client.asked.is_some()) as u64;
                     if let Some(why) = wrong(client, &mut rest) {
                         differ += 1;
-                        if differ <= 3 {
+                        if differ <= 8 {
                             println!("{}\n{}\nours: {why}\ntheirs:\n{text}\n", client.request, client.said);
                         }
                     }
