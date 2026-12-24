@@ -244,6 +244,14 @@ Not in it yet:
   looks at both, so it can refuse a request for the first one.
 - **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
   trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
+- **`respond`, when a response is complete.** `completed_at` is `created_at` and the seconds since the engine took the
+  request. The server's Rust looks at the clock of the day again, which somebody may have set meanwhile.
+- **`respond`, a request that the engine refuses.** It always gets 503. The original says 400 if the engine calls the
+  request wrong, and 500 for a fault that it doesn't know.
+- **`respond`, a failure before the engine's first news.** The response says 0 cached tokens. The original knows the
+  number as soon as the engine takes the request.
+- **`desk`, how many responses are stored.** 512, with 256 MiB, and an hour after the last use, as in the original without
+  other settings. `DS41_RESPONSES_STORE_MAX`, `DS41_RESPONSES_STORE_MIB` and `DS41_RESPONSES_TTL_SECS` aren't read.
 - **`schema`, which reason.** A schema that isn't supported is refused, and nothing says why. The C++'s server, which is
   Rust, has a text for each reason. Both refuse the same ones, except for the next point.
 - **`schema`, many names and words.** The original puts all names and all words of an `enum` into tries, with at most

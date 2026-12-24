@@ -274,6 +274,8 @@ mod compares {
         put(input, room as u32);
         put(input, 256);
         put(input, 0);
+        put(input, 512);
+        put(input, 256);
         put(input, steps.len() as u32);
         steps.iter().for_each(|step| play(step, input));
         clients

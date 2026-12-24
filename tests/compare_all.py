@@ -27,7 +27,7 @@ CU = {'admit': 20000, 'slots': 20000}
 NAMED = {'ask': 5000, 'decimal': 20000, 'http': 5000, 'http_answers': 5000, 'json': 20000, 'lists': 500, 'talk': 2000}
 PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300}
 LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
-ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'respond': 2000, 'responses': 5000}
+ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'respond': 2000, 'responses': 5000, 'talks': 2000}
 OTHERS = {'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
 # The items of main.rs that `stops` is compared with.
 STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct ReasoningTokens', 'impl ReasoningTokens',
@@ -37,7 +37,8 @@ STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct Reasoni
 def build_and_run(name, ds41, programs, more, seed, made):
     """The program that is compared, and the commands, of which the last one compares."""
     front, tests = ds41 / 'front/src', HERE
-    program = str(programs / f'tests/{name}_run/{name}_run')
+    of = 'desk' if name == 'talks' else name
+    program = str(programs / f'tests/{of}_run/{of}_run')
     count = lambda n: str(n * more)
     rustc = lambda *a, year='2021': ['rustc', '--edition', year, '-O', '-A', 'warnings', *map(str, a)]
     if name in CPP:
@@ -80,9 +81,9 @@ def build_and_run(name, ds41, programs, more, seed, made):
         (made / 'src').mkdir(); os.symlink(front.parent / 'testdata', made / 'testdata')
         for file in front.iterdir():
             if file.is_file(): shutil.copy(file, made / 'src')
-        # `respond` and `responses` go to the end of responses.rs, and the others to that of main.rs.
+        # These go to the end of responses.rs, and the others to that of main.rs.
         (made / 'src/diff.rs').write_text((front / 'main.rs').read_text() + (tests / 'requests.rs').read_text())
-        to = 'responses.rs' if name in ('respond', 'responses') else 'diff.rs'
+        to = 'responses.rs' if name in ('respond', 'responses', 'talks') else 'diff.rs'
         with open(made / 'src' / to, 'a') as end: end.write((tests / f'{name}_diff.rs').read_text())
         # `responses` has its own pictures in place of the original's decoder.
         decoder = name != 'responses'

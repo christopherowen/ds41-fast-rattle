@@ -2,11 +2,15 @@
 
 mod Held where
 from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.http.specs use answer
+from Rattle.http.types use Fine, JsonText
+from Rattle.intake.types use stored-Order as Order
 from Rattle.replies.specs use
-    End, chain, end_of, ends, ends_below, find, fresh, history, is_end, is_known, is_one_of, without_one
+    End, are_fresh, body_of, chain, end_of, ends, ends_below, find, fresh, has, history, is_end, is_known, is_one_of,
+    without_one
 from Rattle.replies.types use Open, Replies, shelf-Entry as Entry, turns-Turn as Turn
 from Rattle.talks.specs use
-    Same, are_distinct, conversation, end_in, ends_of, how_many, is_running, opened, parent_for, without_it
+    Same, answered, are_distinct, conversation, end_in, ends_of, how_many, is_running, opened, parent_for, without_it
 from Rattle.talks.types use Running, Talks
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -216,3 +220,16 @@ pub conversation-stays : (number : ℕ) (before after : Talks)
     → conversation number after ≡ conversation number before
 conversation-stays number before after same held whole =
     conversation-is number before after same λ end is. whole end (known number after.running after.replies end held is)
+
+-- ## A response that is stored can be asked for
+
+fresh-all : (idle : Option ℕ) (now : ℕ) (entries : List Entry) → are_fresh idle now entries ≡ true
+    → fresh idle now entries ≡ entries
+fresh-all _ _ [] _ = refl
+fresh-all idle now (_ ∷ rest) young = grind (young, fresh-all idle now rest (grind only young))
+
+pub is-found : (idle : Option ℕ) (now : ℕ) (id body : List ℕ) (entries : List Entry)
+    → are_fresh idle now entries ≡ true → has id entries ≡ true → body_of (find id entries) ≡ Some body
+    → answered (Order.Fetch id) (fresh idle now entries) ≡ answer Fine JsonText body
+is-found idle now id body entries young there found =
+    grind only (fresh-all idle now entries young, there, found)
