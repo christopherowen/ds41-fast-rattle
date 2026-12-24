@@ -721,6 +721,8 @@ fn real(device: &Device, kernels: &Rc<Kernels>, rank: u32, folder: &Path) -> Res
     check!(matches!(own, cards::Answer::Opened(_) | cards::Answer::OpenedCables(_)), "the ring has no addresses");
     let told = through(folder, rank, "offer", &own.words())?;
     ring.meet(cards::Order::read(34, &told)?)?;
+    // The engine lets nobody start before all are connected. A card gives up soon if the other end isn't there.
+    through(folder, rank, "connected", &[])?;
     ring.meet(cards::Order::Start { messages: true, cpu: None })?;
     Ok(ring)
 }
@@ -748,6 +750,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let names = Rc::new(move |what, name: &str| recorder.named(what, name));
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    let others = folder.clone();
     let connect = Box::new(
         move |device: &Device, kernels: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
@@ -765,6 +768,11 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
+    if let Some(folder) = others {
+        // The engine gives no further order before all ranks have loaded. The CPUs exchange something in the next one,
+        // and no rank waits longer than 10 s for another one there.
+        through(&folder, rank, "loaded", &[])?;
+    }
     all.phase("warm");
     all.order(Order::Warm)?;
 

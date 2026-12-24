@@ -10,6 +10,7 @@
 
 use crate::check;
 use crate::error::{Error, Result};
+use crate::late::{self, Part};
 use crate::layout::RANKS;
 use crate::link::WINDOW;
 use crate::map::{DEVICES, Map, SYSTEM};
@@ -20,7 +21,10 @@ use libc::{c_char, c_int, c_void};
 use std::ffi::CStr;
 use std::path::Path;
 use std::ptr::{NonNull, null};
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::Acquire;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// What a rank has to know of another one to connect with its mesh, and with its host part: `roce_mesh_blob_t` and
 /// `roce_blob_t`. Only the library looks inside.
@@ -37,7 +41,11 @@ pub const ONE_LANE: usize = 24_576;
 pub const MESSAGE: usize = 4080;
 /// How long an exchange between CPUs may take, in microseconds: `kDefaultTimeoutUs`.
 const PATIENCE: u32 = 10_000_000;
-/// The same for the very last one, in which nothing is told.
+/// How long the library's thread may take to see that one took too long.
+const THREAD_PATIENCE: Duration = Duration::from_millis(500);
+/// What lies between two flags for such exchanges.
+const FLAG: usize = 128;
+/// The same as `PATIENCE` for the very last one, in which nothing is told.
 const LAST_PATIENCE: u32 = 1_000_000;
 /// How long a message may take to go out, in milliseconds.
 const MESSAGE_PATIENCE: c_int = 5000;
@@ -52,6 +60,10 @@ mod bits {
     pub const TO_EACH: u32 = 1 << 31;
     pub const ONE_LANE: u32 = 1 << 30;
     pub const PATIENCE_AT: usize = 7;
+    /// There the library puts the number of an exchange that took too long.
+    pub const LATE_AT: usize = 2;
+    /// For `roce_stat`: the last exchange that the library's thread is done with. `SPARKNET_ROCE_STAT_LAST_SEQ`
+    pub const LAST: i32 = 2;
 }
 
 mod raw {
@@ -90,38 +102,43 @@ mod raw {
         exchange = c"roce_host_op": fn(*mut c_void, u32, u32, u64) -> c_int;
         host_failed = c"roce_failed": fn(*mut c_void) -> c_int;
         host_error = c"roce_error": fn(*mut c_void) -> *const c_char;
+        host_count = c"roce_stat": fn(*mut c_void, c_int) -> u64;
         free_host = c"roce_destroy": fn(*mut c_void);
     }
 }
 use raw::Library;
 
-/// The library, if it is the right one. Both sizes are those of the cards above, so it writes no more than they have.
+/// The library, if it is the right one. It is opened once.
 fn library() -> Result<&'static Library> {
     static LIBRARY: OnceLock<std::result::Result<Library, String>> = OnceLock::new();
-    let found = LIBRARY.get_or_init(|| {
-        let found = crate::library::open(c"libsparknet_roce.so").map_err(|error| error.0)?;
-        // SAFETY: it was opened just now, and is never closed.
-        let library = unsafe { Library::find(found) }?;
-        // SAFETY: these take nothing and only return a number.
-        let is = unsafe {
-            (
-                (library.version)(),
-                (library.host_layout)(),
-                (library.mesh_layout)(),
-                (library.mesh_card)(),
-                (library.host_card)(),
-            )
-        };
-        let wanted = (VERSION, 10, 1, MESH_CARD as c_int, HOST_CARD as u64);
-        if is != wanted {
-            return Err(format!(
-                "libsparknet_roce.so isn't v0.8.0 of dgx-spark-networking: its version, layouts and sizes are {is:?} \
-                 instead of {wanted:?}"
-            ));
-        }
-        Ok(library)
-    });
-    found.as_ref().map_err(|error| Error(error.clone()))
+    LIBRARY.get_or_init(|| the_right_one(c"libsparknet_roce.so")).as_ref().map_err(|error| Error(error.clone()))
+}
+
+/// Opens it and looks at its version. Both sizes are those of the cards above, so it writes no more than they have.
+fn the_right_one(name: &CStr) -> std::result::Result<Library, String> {
+    // Releases before 0.8.0 lack some of the functions, `sparknet_version_number` among them.
+    let which = |why| format!("{why}. It has to be v0.8.0 of dgx-spark-networking");
+    let found = crate::library::open(name).map_err(|error| which(error.0))?;
+    // SAFETY: it was opened just now, and is never closed.
+    let library = unsafe { Library::find(found) }.map_err(which)?;
+    // SAFETY: these take nothing and only return a number.
+    let is = unsafe {
+        (
+            (library.version)(),
+            (library.host_layout)(),
+            (library.mesh_layout)(),
+            (library.mesh_card)(),
+            (library.host_card)(),
+        )
+    };
+    let wanted = (VERSION, 10, 1, MESH_CARD as c_int, HOST_CARD as u64);
+    if is != wanted {
+        return Err(format!(
+            "libsparknet_roce.so isn't v0.8.0 of dgx-spark-networking: its version, layouts and sizes are {is:?} \
+             instead of {wanted:?}"
+        ));
+    }
+    Ok(library)
 }
 
 /// The library reads and writes cards as structs that start at a multiple of 8.
@@ -328,6 +345,18 @@ impl Messages {
         if failed != 0 { Err(self.mesh.error(&format!("a message to rank {to} didn't go out"))) } else { Ok(()) }
     }
 
+    /// Over which cable the messages of rank 0 come, for an error.
+    pub fn way_from(&self, rank: u32) -> String {
+        let map = &self.mesh.map;
+        if self.me == rank ^ 2 {
+            // The library always sends these forward.
+            let by = (rank + 1) % RANKS as u32;
+            format!(", which rank {by} should pass on over {}", map.cable_to(by))
+        } else {
+            format!(" over {}", map.cable_to(rank))
+        }
+    }
+
     /// Waits until a message has gone out. It has to be asked before the next one goes to the same rank.
     pub fn sent(&mut self, to: u32, seq: u32) -> Result<()> {
         let Handle { mesh, library, .. } = &*self.mesh;
@@ -379,6 +408,9 @@ pub struct Host {
     /// Where what comes in and what goes out start there.
     incoming: usize,
     outgoing: usize,
+    /// Where the other ranks' cards say that something has come, and where the words are that the library shares.
+    flags: usize,
+    words: usize,
     me: u32,
     seq: u32,
     /// All ranks are connected, and no exchange has failed.
@@ -416,8 +448,12 @@ impl Host {
             unsafe { (library.places)(RANKS as c_int, SLOT as u64, places.as_mut_ptr()) } == 0,
             "roce_layout failed"
         );
-        let [incoming, _, outgoing, words, all, ..] = places.map(|place| place as usize);
-        let fits = incoming + 2 * RANKS * SLOT <= outgoing && outgoing + 2 * SLOT <= words && words + 128 <= all;
+        let [incoming, flags, outgoing, words, all, apart, _] = places.map(|place| place as usize);
+        let fits = incoming + 2 * RANKS * SLOT <= flags
+            && flags + 2 * RANKS * DEVICES * FLAG <= outgoing
+            && outgoing + 2 * SLOT <= words
+            && words + 128 <= all
+            && apart == FLAG;
         check!(fits, "the library's places overlap: {places:?}");
         let region = Pages::new(all, 0)?;
         // SAFETY: nobody else knows the region yet.
@@ -446,7 +482,7 @@ impl Host {
         };
         let host = NonNull::new(host).ok_or_else(|| Error(format!("roce_create failed: {}", said(&why))))?;
         let (map, me) = (map.clone(), map.rank);
-        let host = Self { host, library, map, region, incoming, outgoing, me, seq: 0, works: false };
+        let host = Self { host, library, map, region, incoming, outgoing, flags, words, me, seq: 0, works: false };
         let mut card = Aligned([0; HOST_CARD]);
         // SAFETY: the object lives, and the card has the size that the library asks for.
         let failed = unsafe { (library.own_card)(host.host.as_ptr(), card.0.as_mut_ptr().cast(), HOST_CARD as u64) };
@@ -513,12 +549,70 @@ impl Host {
         self.works = false;
         self.seq = self.seq.wrapping_add(1);
         let how = if to_each { bits::TO_EACH } else { 0 } | if len <= ONE_LANE { bits::ONE_LANE } else { 0 };
+        let start = Instant::now();
         // SAFETY: the object lives, and its thread runs. It uses only the region.
         let failed =
             unsafe { (self.library.exchange)(self.host.as_ptr(), self.seq, len as u32 | how, patience.into()) };
-        check!(failed == 0, "{}", self.error("an exchange between the CPUs failed"));
+        if failed != 0 {
+            return Err(self
+                .late(len, start.elapsed())
+                .unwrap_or_else(|| self.error("an exchange between the CPUs failed")));
+        }
         self.works = true;
         Ok(Got { slot: (self.seq % 2) as usize, host: self, len })
+    }
+
+    /// A word that the library or a card may write at any time.
+    fn word(&self, at: usize) -> u32 {
+        assert!(at.is_multiple_of(4) && at + 4 <= self.region.len());
+        // SAFETY: the word is inside of the region, and any bytes are fine for an atomic one.
+        unsafe { (*self.region.start().add(at).cast::<AtomicU32>()).load(Acquire) }
+    }
+
+    /// Whom this rank waited for, if the last exchange took too long. The library doesn't say it, and its text may be a
+    /// mix of two, as its thread writes one at the same time.
+    fn late(&self, len: usize, took: Duration) -> Option<Error> {
+        // Either this thread's own limit has ended, or that of the library's thread, which waits as long for the same.
+        let limit = Duration::from_micros(PATIENCE.into());
+        if self.word(self.words + 4 * bits::LATE_AT) != self.seq && took < limit * 9 / 10 {
+            return None;
+        }
+        let what = format!("exchange {} between the CPUs took longer than {} s", self.seq, PATIENCE / 1_000_000);
+        // The library's thread ends as soon as it sees that. So if it doesn't, it isn't running.
+        let end = Instant::now() + THREAD_PATIENCE;
+        while !self.has_failed() {
+            // SAFETY: the object lives.
+            let last = unsafe { (self.library.host_count)(self.host.as_ptr(), bits::LAST) } as u32;
+            if last == self.seq {
+                break;
+            }
+            if Instant::now() > end {
+                return Some(Error(format!(
+                    "{what}: this rank's own thread sparknet-proxy stands still at exchange {}. Is its CPU busy, which \
+                     SPARKNET_ROCE_PROXY_CPU names?",
+                    last.wrapping_add(1)
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // One flag for each lane of a neighbour's cable, and two for each lane of the opposite rank, one each way.
+        let (each, lanes) = (2 * self.map.lanes, if len <= ONE_LANE { 1 } else { self.map.lanes });
+        let parts = (0..RANKS as u32).filter(|from| *from != self.me).flat_map(|from| {
+            let count = if from == self.me ^ 2 { 2 * lanes } else { lanes };
+            (0..count).map(move |nth| {
+                let at = ((2 * from as usize + (self.seq % 2) as usize) * each + nth) * FLAG;
+                let came = self.word(self.flags + at) == self.seq;
+                Part { from, by: late::hands_over(self.me, from, nth), came }
+            })
+        });
+        let said = late::say(self.me, &parts.collect::<Vec<_>>(), Some(&self.map));
+        let said = said.unwrap_or_else(|| "the last of it came just after that. A rank is too slow".into());
+        Some(Error(format!("{what}: {said}{}", self.map.dark_ports(Path::new(SYSTEM)))))
+    }
+
+    fn has_failed(&self) -> bool {
+        // SAFETY: the object lives.
+        unsafe { (self.library.host_failed)(self.host.as_ptr()) != 0 }
     }
 
     fn error(&self, what: &str) -> Error {
@@ -529,9 +623,7 @@ impl Host {
 
     /// Why this has failed, if it has.
     pub fn trouble(&self) -> Option<String> {
-        // SAFETY: the object lives.
-        let failed = unsafe { (self.library.host_failed)(self.host.as_ptr()) } != 0;
-        failed.then(|| self.error("the exchanges between the CPUs").0)
+        self.has_failed().then(|| self.error("the exchanges between the CPUs").0)
     }
 }
 

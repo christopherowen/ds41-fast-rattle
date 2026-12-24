@@ -6,15 +6,23 @@
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
 rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
 `broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
-ever send something long to the same one at once. In `silent` a kernel of one rank never says that its numbers are there,
-and then that rank has to say so, and no other. COUNT rings have scripts, orders and delays of their own, from SEED on.
+ever send something long to the same one at once. In `silent` a kernel of one rank never says that its numbers are
+there, and then that rank has to say so, and no other. In `late` one rank stands still, and the others have to say
+which one.
+
+`asleep` needs `cables`. There SparkNet's threads are held between their looks and their sleep (`held.py`), and none may
+sleep on although there is something to do. COUNT rings have scripts, orders and delays of their own, from SEED on.
+
+`library` needs `cables` too. There SparkNet's library is missing, or it is another release. Each message has to say
+which one is needed.
 
 `like` has a folder in the place of COUNT, where `four.py` left what its four movers asked SparkNet for. ds41-fast does
 the same operations then, and has to make the same writes.
 
 With `cables` there is no switch, and each rank has cables to its neighbours only. Then both programs call SparkNet's
 library, and `same` compares these calls. FOLDER needs what `build.sh` makes with a third argument."""
-import collections, itertools, json, os, random, re, signal, subprocess, sys, tempfile, time
+import collections, itertools, json, os, pathlib, random, re, signal, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from ring_map import ring_map
 
 cables = "cables" in sys.argv
@@ -85,13 +93,13 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
     with open(f"{place}/script", "w") as f: f.write("\n".join(lines) + "\n")
     if cables:
         with open(f"{place}/map.json", "w") as f: json.dump(ring_map(), f)
-        settings = dict(settings, RING_CABLES="1", DS41_SPARKNET_MAP=f"{place}/map.json",
-            SPARKNET_REAL=f"{folder}/sparknet_real.so")
+        settings = {"SPARKNET_REAL": f"{folder}/sparknet_real.so", **settings, "RING_CABLES": "1",
+            "DS41_SPARKNET_MAP": f"{place}/map.json"}
     # Linux gives ports from 32768 on to whoever connects.
     port, running = 12000 + (os.getpid() * 131 + seed * 257) % 20000, []
     for rank, program in enumerate(programs):
-        env = dict(os.environ, RING_SEA=f"{place}/sea", RING_RANK=str(rank), RING_SEED=str(seed),
-            LD_LIBRARY_PATH=folder, **settings, **each.get(rank, {}))
+        env = {**os.environ, "RING_SEA": f"{place}/sea", "RING_RANK": str(rank), "RING_SEED": str(seed),
+            "LD_LIBRARY_PATH": folder, **settings, **each.get(rank, {})}
         if trace: env["SPARKNET_LOG" if cables and trace != "verbs" else "RING_TRACE"] = f"{place}/trace{rank}"
         out = open(f"{place}/out{rank}", "w")
         running.append(subprocess.Popen([f"{folder}/{program}", str(rank), str(port), str(seed), f"{place}/script"],
@@ -291,5 +299,90 @@ elif kind == "silent":
         if codes != [3] * 4 or [own in text for text in said] != [other == rank for other in range(4)]:
             failed(seed, lines, said, codes, f"only rank {rank} should say that it is its own GPU")
     print(f"{rounds} rings with a silent GPU, {bad} bad")
+elif kind == "late":
+    # Which rank stands still, how, and what the others say. The rank's neighbours hear from it over their cables, and
+    # the opposite rank both ways. Whoever has only waited for one of those may say something else, but later.
+    own = "this rank's own thread sparknet-proxy stands still"
+    ways = ["nap host", "nap gpu"] + (["proxy", "mesh"] if cables else [])
+    def standing(seed):
+        way, rank, long = ways[seed % len(ways)], seed // len(ways) % 4, seed // len(ways) // 4 % 2
+        work = [f"small {[8, 40_000][long]}"] if way in ("nap host", "proxy") else \
+            [[gpu(3, 20_000, 4)], [gpu(4 if way == "mesh" else 8, 600_000, 1)]][long]
+        lines = ["small 8", *work, *([f"nap {rank} 25000"] if "nap" in way else []), *work * 12]
+        each = {rank: {"SPARKNET_REAL": f"{folder}/sparknet_held.so", "SPARKNET_STUCK": f"{way}:4"}}
+        return way, rank, long, lines, *ring(["ring_rank"] * 4, lines, seed, each={} if "nap" in way else each)
+    seeds = range(seed0, seed0 + rounds)
+    # They wait most of the time.
+    with ThreadPoolExecutor(4) as pool:
+        for seed, (way, rank, long, lines, said, codes, _) in zip(seeds, pool.map(standing, seeds)):
+            near, far = [(rank + 1) % 4, (rank + 3) % 4], (rank + 2) % 4
+            end = [text.strip().splitlines()[-1] if text.strip() else "" for text in said]
+            # Whoever waits for something that isn't passed on says so before the others blame that one.
+            if way == "mesh": right = any(f"rank {rank} didn't pass on what rank {near[1 - i]} sent" in said[near[i]]
+                for i in range(2))
+            elif cables:
+                silent = [f"nothing came from rank {one} over the cable to rank {one} (" for one in range(4)]
+                right = all(silent[rank] in end[one] for one in near)
+                # The long operation 8 goes around the ring. There the opposite rank has only the two between to wait
+                # for, and these name the right one.
+                around = [silent[one] for one in near] if way == "nap gpu" and long else \
+                    [f"nothing came from rank {rank}, neither way around"]
+                right = right and all(text in end[far] for text in around)
+            # Through a switch some exchanges go in turns, so one rank may wait for one that waits for this one.
+            else: right = sum(f"nothing came from rank {rank}," in end[one] or f"exchange with rank {rank} " in end[one]
+                for one in [*near, far]) >= 2
+            if codes != [3] * 4 or not right or (own in end[rank]) != (way == "proxy"):
+                failed(seed, [way, rank, *lines[:3]], said, codes, f"rank {rank} stands still, and nobody says it")
+            if os.environ.get("RING_SAY"): print(f"{way} rank {rank} {codes}", *said, sep="\n    ", flush=True)
+    print(f"{rounds} rings in which a rank stood still, {bad} bad")
+elif kind == "asleep":
+    # Each place by itself, one of each side, and all of them. Then the thread looks too early, which has to be seen.
+    places = [str(place) for place in range(1, 10)] + ["1,7", "3,6", "3,7", "5,8", "5,9", "2,3,4,5,6,7,8,9"]
+    # The second exchange of each pair meets a thread that goes to sleep after the first one.
+    lines, counts, early = ["small 8", "small 8", "nap 4 120"] * 150, collections.Counter(), 0
+    def sleepers(what):
+        seed, hold = what
+        settings = {"SPARKNET_REAL": f"{folder}/sparknet_held.so", "SPARKNET_ROCE_IDLE_SPIN_MS": "0",
+            "SPARKNET_HOLD_US": "1000", "RING_DELAY": "0", "SPARKNET_HOLD": "1,2,3" if hold == "early" else hold}
+        if hold == "early": settings["SPARKNET_EARLY"] = "1"
+        return seed, hold, *ring(["ring_rank"] * 4, lines, seed, settings)
+    turns = [(seed * 100 + i, hold) for seed in range(seed0, seed0 + rounds)
+        for i, hold in enumerate(places + ["early"])]
+    with ThreadPoolExecutor(4) as pool:
+        for seed, hold, said, codes, _ in pool.map(sleepers, turns):
+            found = [re.search(r"slept (\d+), refused (\d+), seen before (\d+), lost (\d+)", text) for text in said]
+            numbers = [[int(number) for number in one.groups()] if one else [0] * 4 for one in found]
+            total = [sum(column) for column in zip(*numbers)]
+            if os.environ.get("RING_SAY"):
+                print(f"held at {hold}: slept, refused, seen, lost {total} {codes}", flush=True)
+            if hold == "early": early += total[3]; continue
+            if codes != [0] * 4 or not all(found) or total[3]: failed(seed, [hold], said, codes, "a thread slept on")
+            counts.update(dict(zip(("slept", "refused by the kernel", "seen before", "lost"), total)))
+    if not early: failed(seed0, [], [], [], "the test doesn't notice a thread that looks too early")
+    print(f"{rounds * len(places)} rings: {dict(counts)}. With a thread that looks too early: {early} lost. {bad} bad")
+elif kind == "library":
+    source = pathlib.Path(__file__).resolve().parents[3] / "mover-ring/src/sparknet.rs"
+    if not source.exists(): source = pathlib.Path("/src/mover-ring/src/sparknet.rs")
+    functions = re.findall(r'= c"(\w+)": fn', source.read_text())
+    # All functions return 0, but for the one that says the version.
+    def says(version):
+        return "".join(f"int {name}(void) {{ return {version if 'version_number' in name else 0}; }}\n"
+            for name in functions)
+    needed = "v0.8.0 of dgx-spark-networking"
+    cases = {"none": (None, "cannot open shared object file"),
+        "one without a version": (says(0).replace("sparknet_version_number", "other"), 'no "sparknet_version_number"'),
+        "0.7.0": (says(700), "are (700, 0, 0, 0, 0) instead of (800, "),
+        "0.9.0": (says(900), "are (900, 0, 0, 0, 0) instead of (800, ")}
+    for what, (code, why) in cases.items():
+        # Not in RING_TMP, which may be memory that no program can run from.
+        with tempfile.TemporaryDirectory() as place:
+            os.symlink(f"{folder}/libibverbs.so.1", f"{place}/libibverbs.so.1")
+            if code: subprocess.run(["gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", f"{place}/libsparknet_roce.so"],
+                input=code, text=True, check=True)
+            said, codes, _ = ring(["ring_rank"] * 4, ["small 8"], seed0, {"LD_LIBRARY_PATH": place})
+        if not all(codes) or not all(why in text and needed in text for text in said):
+            failed(seed0, [what], said, codes, "nobody says which library it has to be")
+        print(f"{what}: {said[0].strip().splitlines()[-1]}")
+    print(f"{len(cases)} wrong libraries, {bad} bad")
 else: sys.exit(__doc__)
 sys.exit(bad != 0)

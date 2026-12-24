@@ -24,10 +24,12 @@ CPP = {
 CHECKS = {'crew': (['include'], ['2000']), 'links': (['include', 'src'], ['40']), 'serve': ([], ['3000']), 'drive': ([], ['20', '40'])}
 CU = {'admit': 20000, 'slots': 20000}
 # In these the original's parts stand in lines `//! original`, `//@`, or it is linked, or the comparison goes to its end.
-NAMED = {'ask': 5000, 'decimal': 20000, 'http': 5000, 'http_answers': 5000, 'json': 20000, 'lists': 500, 'talk': 2000}
+NAMED = {'ask': 5000, 'decimal': 20000, 'http': 5000, 'http_answers': 5000, 'json': 20000, 'lists': 500, 'numbers': 200, 'talk': 2000}
 PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300}
 LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
 ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'responses': 5000}
+# These only measure times, and need DeepSeek's tokenizer.json: the first lines of the file say how. They are never run here.
+MEASURES = {'stall'}
 OTHERS = {'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
 # The items of main.rs that `stops` is compared with.
 STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct ReasoningTokens', 'impl ReasoningTokens',
@@ -63,6 +65,7 @@ def build_and_run(name, ds41, programs, more, seed, made):
              f'{made}/diff.o'], ['g++', '-std=c++17', '-O1', f'{made}/diff.o', f'{tests}/fake_cuda.cpp', '-ldl', '-o', f'{made}/diff'],
             ['env', 'DS41_KV_VMM=0', f'{made}/diff', count(CU[name]), seed, program]]
     if name in NAMED:
+        if name == 'numbers': program = str(programs / 'tests/talk_run/talk_run')
         return program, [['bash', f'{tests}/rust_diff.sh', str(front), name, program, seed, count(NAMED[name])]]
     if name in PUT:
         os.symlink(front, made / 'original')
@@ -127,7 +130,8 @@ def main():
     known = [*CPP, *CHECKS, *CU, *NAMED, *PUT, *LINKED, *ENDS, *OTHERS]
     # Each comparison has to be in one of the lists.
     files = {p.name.rsplit('_', 1)[0] for end in ('diff.cpp', 'check.cpp', 'diff.cu', 'diff.rs') for p in HERE.glob(f'*_{end}')}
-    if files != set(known): sys.exit(f'not in the lists: {sorted(files - set(known))}, without a file: {sorted(set(known) - files)}')
+    listed = {*known, *MEASURES}
+    if files != listed: sys.exit(f'not in the lists: {sorted(files - listed)}, without a file: {sorted(listed - files)}')
     if unknown := set(options.names) - set(known): sys.exit(f'no comparisons: {sorted(unknown)}')
     states = []
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:

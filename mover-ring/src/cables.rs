@@ -104,7 +104,7 @@ impl Opened {
         };
         let (mesh, mesh_card) = sparknet::Mesh::open(map, &slab).map_err(explain)?;
         let (host, host_card) = Host::open(map).map_err(explain)?;
-        slab.use_cables();
+        slab.use_cables(map);
         let gid = |to| gid_of(&mesh_card, map.cable(to).next().unwrap_or(0));
         let offer = Offer {
             rank: map.rank,

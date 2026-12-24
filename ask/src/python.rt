@@ -2,22 +2,18 @@
 
 ghost {
     from Rattle.ask.specs use
-        exponent_text, is_whole, laid_out, pointed, python_number, python_text, pythonic, short_text, size_text,
-        zeros
+        exponent_text, is_whole, laid_out, pointed, python_number, python_text, pythonic, short_text, zeros
 };
+ghost { from Rattle.decimal.types use Fewest, Infinite, Zero };
 ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
 
 use crate::image::words;
-use decimal::float::size_in;
-use decimal::shortest::shortest;
-use decimal::Short;
+use decimal::plain::written;
+use decimal::{Meant, Short};
 use json::message::push_number;
 use json::write::to_json;
 use json::{Entry, Json};
 use std::vec::Vec;
-
-/// The bits of infinity.
-const INFINITE: u64 = 9_218_868_437_227_405_312;
 
 #[total]
 fn push_zeros(out: &mut Vec<u8>, count: usize)
@@ -117,19 +113,20 @@ fn is_whole(text: &[u8]) -> bool
 }
 
 #[total]
-fn push_size(out: &mut Vec<u8>, bits: u64)
-    requires { bits ≤ 9218868437227405312 }
-    ensures { out.new ≡ out.old ++ size_text bits }
+fn push_meant(out: &mut Vec<u8>, meant: Meant)
+    ensures {
+        out.new ≡ out.old ++ elim meant [
+            Zero ↦ [ 48, 46, 48 ]
+            | Infinite ↦ [ 73, 110, 102, 105, 110, 105, 116, 121 ]
+            | Fewest short ↦ short_text short
+        ]
+    }
 {
-    if bits == 0 {
-        out.extend_from_copies(b"0.0");
-        return;
+    match meant {
+        Meant::Zero => out.extend_from_copies(b"0.0"),
+        Meant::Infinite => out.extend_from_copies(b"Infinity"),
+        Meant::Fewest(short) => push_short(out, short),
     }
-    if bits == INFINITE {
-        out.extend_from_copies(b"Infinity");
-        return;
-    }
-    push_short(out, shortest(bits));
 }
 
 /// `python_number`: `repr` of the number that Python reads from a text.
@@ -143,12 +140,12 @@ pub fn number_text(text: &[u8]) -> Vec<u8>
     if is_whole(text) {
         return if text.len() == 2 && text[0] == b'-' && text[1] == b'0' { words(b"0") } else { words(text) };
     }
-    let Some(size) = size_in(text) else { return words(text) };
+    let Some(found) = written(text) else { return words(text) };
     let mut out = Vec::new();
-    if size.negative {
+    if found.negative {
         out.push(b'-');
     }
-    push_size(&mut out, size.bits);
+    push_meant(&mut out, found.meant);
     out
 }
 

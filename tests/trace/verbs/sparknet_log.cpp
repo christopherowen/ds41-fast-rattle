@@ -202,6 +202,7 @@ int roce_host_op(roce_ctx_t* c, uint32_t seq, uint32_t raw, uint64_t timeout_us)
     return fails("host_op") ? -1 : REAL(roce_host_op)(c, seq, raw, timeout_us);
 }
 int roce_failed(roce_ctx_t* c) { return REAL(roce_failed)(c); }
+uint64_t roce_stat(roce_ctx_t* c, int which) { return REAL(roce_stat)(c, which); }
 const char* roce_error(roce_ctx_t* c) { return REAL(roce_error)(c); }
 // Only ds41-fast calls this, and `roce_host_op` does it too.
 void roce_wake_all(void) { REAL(roce_wake_all)(); }

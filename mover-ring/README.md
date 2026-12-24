@@ -115,6 +115,45 @@ the library says that it has failed. Nobody connects again, neither here nor in 
 | The two others | Notice it when nothing comes for 5 s, or for 10 s between CPUs | The same, or before, because the engine stops all ranks when one fails |
 | Afterwards | The mesh is poisoned until the engine starts again | The mover answers `Failed` and ends |
 
+**If a rank stands still**, or a thread of it does, then the others stop too, and say which rank it is. Whoever waits
+looks at the flags in its own memory (`late.rs`). Each belongs to a rank, and what comes from the opposite rank to the
+neighbour that hands it over. So a message has the rank, and the cable with its cards.
+
+| Who waits | How long | What a rank says |
+| :--- | :--- | :--- |
+| The ring's thread, for an operation of the kernels | 5 s, `PATIENCE` in `link.rs` | "operation 812: nothing came from rank 2 over the cable to rank 2 (rocep1s0f0, roceP2p1s0f0). …" |
+| A kernel, if that thread is done already | as long as it counts, like ds41-fast's | The same. After 3 s the thread writes it to the log too |
+| The CPUs, for an exchange | 10 s, `kDefaultTimeoutUs` | "exchange 3 between the CPUs took longer than 10 s: nothing came from rank 2 …" |
+| The same, if the rank's own thread in the library doesn't run | 10 s | "… this rank's own thread sparknet-proxy stands still at exchange 4. …" |
+
+### Can SparkNet's threads miss a wake?
+
+Its thread `sparknet-proxy` sleeps without a limit once the CPUs have had nothing to exchange for 0.5 s. This is the
+only such sleep: `sparknet-mesh` and this package's own thread nap for 0.05 to 1 ms at most. So a lost wake would
+stop an exchange until this rank begins the next one. By the code of v0.8.0 none is lost, on ARM64 either. The lines
+are those of `_roce_proxy.c`, and the instructions what GCC 13 makes of them:
+
+| The thread, `proxy_main` | | Whoever wakes it, `roce_host_op` and `roce_wake_all` | |
+| :--- | :--- | :--- | :--- |
+| S1, 2008: "I sleep" | `stlr` | W1, 2163: the new number | `stlr` |
+| S2, 2009: counts itself | `ldaddal` | W2, 1823: counts the wake | `ldaddal` |
+| S3, 2010: has somebody woken it? | `ldar` | W3, 1825: does anybody sleep? | `ldar` |
+| S4, 2016: is there a new number? | `ldar` | W4, 1828: takes "I sleep" back | `swpal` |
+| S5, 2028: `futex` sleeps only if S1 still stands | system call | W5, 1829: `futex` wakes it | system call |
+
+- ARM64 lets a load pass an older store. But no `ldar` passes an older `stlr` or `ldaddal`. So S3 stays behind S2, and W3
+  behind W2. Then either S3 sees the wake, or W3 sees the sleeper. Without the LSE instructions both `ldaddal` are
+  `ldaxr` and `stlxr`, and the same holds.
+- If W3 sees the sleeper, then it saw S2, and S1 is older than that. So W4 finds "I sleep" and takes it back. The kernel
+  compares under a lock: the thread either doesn't sleep at all, or W5 finds it.
+- If S3 sees the wake, the thread looks at the number again. W1 is older than W2, so the new one is there.
+
+x86-64 would hide a missing order, so running it there proves nothing about that. What a test there can show is each
+order in time. `run.py V asleep cables` holds both sides at nine places for up to 1 ms (`held.py`, a changed copy of
+the library's source). In 15 rings the thread slept 11,822 times. In 286 cases it saw the wake by itself, in 130 the
+kernel saw it, and none was lost. If the thread does S3 and S4 before S1, as if they had been moved, 32 are lost in one
+ring, so the test would notice.
+
 ## Where it differs from the C++ on purpose
 
 - **Every wait ends.** In the C++, `accept` and the reads from a socket while the ranks find each other have no limit.
@@ -131,6 +170,8 @@ the library says that it has failed. Nobody connects again, neither here nor in 
 - **A kernel that doesn't say that its numbers are there** is an error of its own, and its own rank has it: "this rank's
   own GPU didn't put its numbers in place in time". In ds41-fast it is the same one as for a peer that is late.
 - **A half of a sum** is added up as soon as its rail has it, also in the operations with waves.
+- **A wait that takes too long names the rank and the cable.** ds41-fast says "fault 5", or what the library says, which
+  has neither.
 - **Statistics** other than counts of operations and writes aren't kept.
 
 In a ring of cables also:
@@ -158,7 +199,9 @@ delivers writes in any order that RDMA allows, late, or not at all. `run.py` the
 - compares what this ring and ds41-fast's post, queue pair by queue pair;
 - lets a call fail in one rank, or pulls a cable, and looks at how all four end, and at what is left of the card's
   objects. All have to stop, except when a queue pair could be made with less room, or the one for messages is missing;
-- looks whether two ranks ever send something long to the same one at once, in operations that go in phases.
+- looks whether two ranks ever send something long to the same one at once, in operations that go in phases;
+- lets a whole rank stand still for 25 s, or one of SparkNet's threads for good (`late`), and looks whether the others
+  name that rank and its cable. And whenever a ring of the other tests has ended well, nothing in it may count as late.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 
@@ -169,6 +212,22 @@ sits `sparknet_log.cpp`, which writes down each call: `same` compares those of t
 checksum of the bytes that the CPUs exchange. `like` does that for the writes of four whole movers, which
 `tests/trace/four.py` runs. It also plugs cables in wrongly, and looks at what the ranks say. `maps.py` compares
 `map.rs` with the C++ over random and broken maps.
+
+`late` had no bad ring on 24 December, out of 32 with cables and 16 with a switch. The run before that had 8 bad ones
+with cables. Its outputs are gone, all but two. Of the 32 scripts exactly 8 are of two kinds that the test got wrong,
+and the outputs of an earlier run show it for each of them. In four, everything goes around the ring. There the
+opposite rank only waits for its two neighbours and names these, and they name the right one. In the other four,
+SparkNet's thread that stood still had nothing to pass on, and all results were right. The test expects the first now,
+and has another operation for the second.
+
+**`tests/trace/real.sh` failed in 4 of 8 runs with cables**, on a busy computer, with exchanges between the CPUs that
+took longer than 10 s. Shown: if one rank is held for 15 s while it reads its weights, the others end like that, and
+name it. The test let the ranks begin to exchange something before all had loaded. The engine waits for all of them,
+and now the test does too: it passes with a rank held there, and 7 of 7 times without one. Concluded, as those four
+logs name no rank: that it was the same there.
+
+`library` starts rings with a wrong library of SparkNet: with none, with one that lacks `sparknet_version_number`, and
+with ones that say 0.7.0 and 0.9.0. Each message names v0.8.0.
 
 The unit tests also passed as an ARM64 program, in an emulator.
 
