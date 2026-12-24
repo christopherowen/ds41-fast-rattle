@@ -8,6 +8,7 @@ pub mod plan;
 pub mod shared;
 
 use crate::device::{Device, Event};
+use crate::digests::Digests;
 use crate::engram::{Engram, MADE};
 use crate::error::Result;
 use crate::kernels::On;
@@ -85,6 +86,8 @@ pub struct Rows {
     pub routes: Buffer<u16>,
     /// What multiplies more rows than the kernels here do.
     pub large: Large,
+    /// Only the program `digests` has it, and `traced` if it is asked to.
+    pub digests: Option<Digests>,
 }
 
 /// The layers whose experts the engine gets to know, and of how many rows. `kTapLayers` and `kMaxTetrisM`.
@@ -128,6 +131,7 @@ impl Rows {
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {
             large,
+            digests: None,
             streams: device.zeros("d_h4_a", most * 4 * HIDDEN)?,
             next: device.zeros("d_h4_b", (most + 8) * 4 * HIDDEN)?,
             weighed: device.zeros("d_pre_mix_a", most * 4)?,

@@ -22,7 +22,7 @@ use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::kernels::Kernels;
 use crate::memory::{Read, Write};
-use crate::model::HIDDEN;
+use crate::model::{HIDDEN, RANKS};
 use crate::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Way};
 use crate::slab;
 use ahead::Ahead;
@@ -55,6 +55,8 @@ enum Stage {
     /// The same if there is no switch.
     OpenedCables(cables::Opened),
     Running(Mesh),
+    /// There are no other ranks: `alone`.
+    Alone,
     /// It was closed, or could not be opened.
     Ended,
 }
@@ -65,6 +67,7 @@ impl Stage {
             Self::Closed => "isn't open yet",
             Self::Opened(_) | Self::OpenedCables(_) => "is open",
             Self::Running(_) => "runs",
+            Self::Alone => "has no other ranks",
             Self::Ended => "has ended",
         }
     }
@@ -104,11 +107,23 @@ impl Cluster {
         &self.slab
     }
 
+    /// For `bin/bells`: this rank is by itself, and whoever has the slab answers its kernels in place of the others. What
+    /// the CPUs of the ranks tell each other comes from this one four times.
+    pub fn alone(&self) -> Arc<Slab> {
+        *self.stage.borrow_mut() = Stage::Alone;
+        Arc::clone(&self.slab)
+    }
+
+    fn is_alone(&self) -> bool {
+        matches!(*self.stage.borrow(), Stage::Alone)
+    }
+
     /// Fails unless the ranks are connected and nothing went wrong. All launches begin with this.
     /// `ring_host_load_acquire_u32(&control->fault)`.
     fn goes(&self) -> Result<()> {
         match &*self.stage.borrow() {
             Stage::Running(mesh) => Ok(mesh.is_well()?),
+            Stage::Alone => Ok(self.slab.is_well()?),
             stage => Err(Error::new(format!("the ring {}", stage.name()))),
         }
     }
@@ -356,12 +371,12 @@ impl Ring for Cluster {
     }
 
     fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
-        self.hosts(|hosts| hosts.small(own))
+        if self.is_alone() { Ok(own.repeat(RANKS)) } else { self.hosts(|hosts| hosts.small(own)) }
     }
 
     /// `vote_bool_all_ranks`. A rank whose ring has stopped doesn't answer, and then the others stop too.
     fn vote(&self, yes: bool) -> Result<bool> {
-        let said = self.hosts(|hosts| hosts.small(&[if yes { 1 } else { 2 }]))?;
+        let said = self.gather_host(&[if yes { 1 } else { 2 }])?;
         check!(said.iter().all(|one| [1, 2].contains(one)), "the ranks voted {said:?}");
         Ok(said.iter().all(|&one| one == 1))
     }

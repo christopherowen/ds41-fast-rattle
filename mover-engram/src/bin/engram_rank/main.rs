@@ -26,7 +26,7 @@ use mover_engram::store::{Fill, Staging, Store, TOKEN};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Ordinary memory instead of what a GPU would read.
 #[derive(Default)]
@@ -105,13 +105,14 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
                 let late = layer == LAYERS[1] as usize;
                 let found = mesh.hosts(|hosts| store.fetch(hosts, late, some(from, count)?, &mut here));
                 clock.note(number, &store)?;
-                let found = found?;
+                let (found, since) = (found?, Instant::now());
                 let tokens = found.tokens.len();
                 for word in [number, found.tokens.start as u32, tokens as u32] {
                     out.write_all(&word.to_le_bytes()).map_err(error)?;
                 }
                 let place = &here.places[usize::from(late)][usize::from(found.prompt)];
                 out.write_all(&place[found.from * TOKEN..(found.from + tokens) * TOKEN]).map_err(error)?;
+                clock.count(since);
                 fetched += tokens as u64;
             }
             ("cut", &[rank, layer, pages]) => {

@@ -108,33 +108,37 @@ mod raw {
 }
 use raw::Library;
 
-/// The library, if it is the right one. Both sizes are those of the cards above, so it writes no more than they have.
+/// The library, if it is the right one. It is opened once.
 fn library() -> Result<&'static Library> {
     static LIBRARY: OnceLock<std::result::Result<Library, String>> = OnceLock::new();
-    let found = LIBRARY.get_or_init(|| {
-        let found = crate::library::open(c"libsparknet_roce.so").map_err(|error| error.0)?;
-        // SAFETY: it was opened just now, and is never closed.
-        let library = unsafe { Library::find(found) }?;
-        // SAFETY: these take nothing and only return a number.
-        let is = unsafe {
-            (
-                (library.version)(),
-                (library.host_layout)(),
-                (library.mesh_layout)(),
-                (library.mesh_card)(),
-                (library.host_card)(),
-            )
-        };
-        let wanted = (VERSION, 10, 1, MESH_CARD as c_int, HOST_CARD as u64);
-        if is != wanted {
-            return Err(format!(
-                "libsparknet_roce.so isn't v0.8.0 of dgx-spark-networking: its version, layouts and sizes are {is:?} \
-                 instead of {wanted:?}"
-            ));
-        }
-        Ok(library)
-    });
-    found.as_ref().map_err(|error| Error(error.clone()))
+    LIBRARY.get_or_init(|| the_right_one(c"libsparknet_roce.so")).as_ref().map_err(|error| Error(error.clone()))
+}
+
+/// Opens it and looks at its version. Both sizes are those of the cards above, so it writes no more than they have.
+fn the_right_one(name: &CStr) -> std::result::Result<Library, String> {
+    // Releases before 0.8.0 lack some of the functions, `sparknet_version_number` among them.
+    let which = |why| format!("{why}. It has to be v0.8.0 of dgx-spark-networking");
+    let found = crate::library::open(name).map_err(|error| which(error.0))?;
+    // SAFETY: it was opened just now, and is never closed.
+    let library = unsafe { Library::find(found) }.map_err(which)?;
+    // SAFETY: these take nothing and only return a number.
+    let is = unsafe {
+        (
+            (library.version)(),
+            (library.host_layout)(),
+            (library.mesh_layout)(),
+            (library.mesh_card)(),
+            (library.host_card)(),
+        )
+    };
+    let wanted = (VERSION, 10, 1, MESH_CARD as c_int, HOST_CARD as u64);
+    if is != wanted {
+        return Err(format!(
+            "libsparknet_roce.so isn't v0.8.0 of dgx-spark-networking: its version, layouts and sizes are {is:?} \
+             instead of {wanted:?}"
+        ));
+    }
+    Ok(library)
 }
 
 /// The library reads and writes cards as structs that start at a multiple of 8.

@@ -24,17 +24,21 @@
 =>
         Chance { id: self.id, items: self.items.next(), seed: self.seed, created: self.created }
 ----
-            let task = talks.begin(number, talk, fresh, desk.sees(), now);
+            if desk.opens(number) {
 =>
-            let task = talks.begin(number, talk, fresh, true, now);
+            if true {
 ----
-            desk.go_on(number, task, now, chance.created, chance.seed);
+                let task = talks.begin(number, talk, chance.fresh(), desk.sees(), now);
+=>
+                let task = talks.begin(number, talk, chance.fresh(), true, now);
+----
+                desk.go_on(number, task, now, chance.created, chance.seed);
 =>
 
 ----
-            desk.go_on(number, task, now, chance.created, chance.seed);
+                desk.go_on(number, task, now, chance.created, chance.seed);
 =>
-            desk.go_on(number, task, now, chance.seed, chance.created);
+                desk.go_on(number, task, now, chance.seed, chance.created);
 ----
             desk.say(number, talks.order(order, now), now);
 =>

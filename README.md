@@ -7,7 +7,8 @@ function states what it does, and the build fails unless a proof shows that it d
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-haven't run together. What isn't there: the engine's drafts, its pictures, and answers by a grammar. What there is:
+have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
+the engine's drafts, its pictures, and answers by a grammar. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -54,7 +55,7 @@ haven't run together. What isn't there: the engine's drafts, its pictures, and a
 | `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
 | `replies` | The answers that `/v1/responses` keeps, so that a later request can go on from one. A conversation is a chain of turns, and answers to the same turn share all before it. It keeps all its items in order for as long as an answer or a request needs it, whatever is deleted. After each call there are no more answers and bytes than the limits say, and none that is too old. The first to go is the one that nobody asked for longest | Proved, with sizes that `replies` counts itself |
 | `gauges` | What the server counts itself, and the whole answer to `/metrics`. Whoever reads the text line by line finds each name with its number, and no others. The server's numbers follow from all that has happened. Each bucket has the count of all times up to its bound. In the text no bucket has less than the one before it, and the last one has the count of all. Fractions have the digits that `{:.6}` gives, and the text has at most 12,000 bytes | Proved, without floats |
-| `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved. DeepSeek's own file hasn't been tried |
+| `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved |
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
 | `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved |
 | `respond` | What the client of a response gets for the engine's tokens, whole or as a stream of events, and what is stored of it. A stream's events have numbers without a gap, each item is opened and closed once, and what the last event has is what the others said. Only a response that is over without an error is stored, with the items that its client got | Proved |
@@ -126,7 +127,7 @@ research preview that its authors say isn't maintained or audited.
 | `engram` | `ExactHash`, `BalancedShardHeaderV2`, `EngramCoalescingPlan`, `SessionEngramReplayCache`, `compute_safe_engram_cache_mib`, and copies of the lines that share rows out | 46,000 questions, with 75,000 tokens hashed and 780,000 looks into the cache, all the same. `mover-engram` was asked the same. With it, four processes also fetched rows from made-up tables, [with what goes wrong](mover-engram/README.md#how-it-was-checked) |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
 | `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
-| `chat` | `encoding1214.rs` of the server | 300,000 conversations, as they are and with their messages in order, those that it refuses too. All the same but for 2,566 and 3,575 with an image where the prompt has no place for one: `chat` refuses these |
+| `chat` | `encoding1214.rs` of the server | 20,000 conversations, as they are and with their messages in order, those that it refuses too. All the same but for 170 and 226 with an image where the prompt has no place for one: `chat` refuses these |
 | `shelf` and `label` | `nvme_kv::Store` and `Writer`, with real files | 42,000 calls and 16,000 records. The file is the same byte by byte, also after 3,400 starts with 970 damaged entries, but for [what differs on purpose](docs/port.md#where-it-differs-from-the-c-on-purpose). The C++'s `nvme_kv_ctl.py` reads it too. Then 2,200 power cuts, which kept, lost or tore any write that wasn't synced: each record that was found had all of its data, and none was missing |
 | `recall` | `Index`, `rows_left`, `stored_len`, the chains, `SegmentList`, `Reader` with real files, and copies of `Writer::pace` and `nvme_kv_spill_one_locked` | 200,000 questions of one record, 21,000 searches, 10,000 payloads, 1,200 records read and 1.1 million other steps, all the same but for what differs on purpose: 755 searches gave a better answer |
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
@@ -141,7 +142,7 @@ research preview that its authors say isn't maintained or audited.
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
 | `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
-| `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64`, and `{:.6}` | 100,000 texts, 100,000 floats and 100,000 quotients, all the same |
+| `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64`, `{:.6}`, and the fewest digits that read as an `f64` | 1,000,000 texts, 1,000,000 floats and 1,000,000 quotients, and the fewest digits of 2,000,000 texts, all the same |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
@@ -210,13 +211,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gauges` | 26 of 26 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
-| `chat` | 30 of 30 | |
+| `chat` | 30 of 30 | That was with `order`, which is gone from `chat`. The 23 that are left haven't run without it |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
 | `lists` | 26 of 26 | |
 | `json` | 24 of 24 | |
-| `decimal` | 53 of 53 | |
+| `decimal` | 53 of 53 | That was before the ways without long numbers. The bugs for the present code are written, but they haven't run |
 | `http` | 33 of 33 | |
 | `responses` | 34 of 34 | |
 | `respond` | 31 of 31 | |
@@ -260,8 +261,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. The 16 tests that were there first pass, and so do those with calls and with other
-  marks, but all of them haven't run together on x86-64.
+  computed one token at a time. On x86-64, with the engine f3d18334… from f5cdd76d, all 24 tests that were there ran
+  together: 21 passed, and three were left out. Two of these need `strace` and passed apart. The third is the one below
+  that needs a slow engine.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -289,14 +291,79 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - The program after it is ea193583… for x86-64 and 39c5199d… for ARM64. With the latter, the tests with a stop while
     requests are open and with a killed mover also passed, 3 times of 3 each. The other tests haven't run with it.
   - The two holds are tests of their own, which need strace and an engine that runs natively. As such they passed once
-    with 684645f8… and failed once with the program before. The third one runs only in QEMU.
+    with 684645f8… and failed once with the program before. The third one needs an engine that is emulated.
   - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
     that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
     before it, so it was no good and is gone.
+- The ARM64 engine for the first start (4a15a543…, from 075bdf06) ran in an emulated computer with the Sparks' kernel,
+  7.0.0-1019-nvidia-64k, and its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
+
+  | Test | Passed |
+  |---|---|
+  | A start, a stream and a stop | 3 of 3 |
+  | Rank 0 is held for 35 seconds in a turn, and for 5 seconds after the last order | 1 of 1 each |
+  | Rank 0 gets hardly any CPU | 1 of 3, and the other two gave no result |
+  | Long prompts that begin alike, with `Replay` and `Ahead` | 1 of 1 |
+  | The commands of `docs/running.md` for these, with DeepSeek's tokenizer | 1 of 1 |
+
+  - There is no `strace` for ARM64 there. A small program of our own held rank 0 instead. With it, the x86-64 engine from
+    before ff84b21 fails both tests, and the present one passes them.
+  - The logs of all four ranks were the same as with 39c5199d…, but for the times.
+  - **One crash isn't explained.** At the beginning of the test with hardly any CPU, the emulated computer's process 1, a
+    `busybox` shell, once died of a memory fault, and the kernel stopped: `Attempted to kill init! exitcode=0x0000000b`.
+    It happened in the first of the three tries, and not in the two after it.
+  - The third try was cut off by our own limit after more than 40 minutes in that test. The one that passed took 7. The
+    test waits until an answer has lain unread for 35 seconds, for up to 40 minutes. So rank 0 may have looked too often,
+    or something stood still. The logs were lost with the computer, so nobody can tell.
 - The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
   its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
+- `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.
+  In no other test do both meet. It is about the orders and their answers, and says nothing about the tokens.
+
+  | | At a switch | In a ring of cables |
+  |---|---|---|
+  | A short prompt, one of 53 tokens, a stream, two at once that begin alike, the stop | passed | passed |
+  | A prompt of 604 tokens, the same with more after it, and the same again: `Keep` and `Restore` | passed | passed |
+  | A killed mover, `start.sh` right after it, and once more when all have ended | passed | passed |
+  | Rank 1 has the pack of rank 2 | refused, as it should be | refused, as it should be |
+  | Three long answers, which take memory and give it back, and more checkpoints than there is room for: `Unmap`, `Forget` | passed | not yet run |
+
+  - Each ran once like that. The first four rows had the engine 684645f8…, and the last one had 285dfa08…, an engine from
+    the branch with the drafts. No mover refused an order but the one with the wrong pack, and no answer was one that the
+    engine didn't expect.
+  - Since 4c6f55b6 the test also fails if a rank gets another order than rank 0, or gives another answer. Only the last row
+    of the table ran with that. The others ran before, and then the test printed where the kind of an order or of an answer
+    differed. It printed none but the refused pack.
+  - The real mover hasn't had `Replay` and `Ahead` from the engine, see below. The engine never gives `Branch`, `Join`,
+    `Follow` or `Experts` so far.
+  - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
+    with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
+    the Engram's tables have the right form and made-up numbers.
+  - Of the kernels only those run that wait for the ring or signal to it, with the sums that they do meanwhile, and an
+    interpreter runs them. For the kernels that multiply, `tests/trace/sends.cpp` sends what happens to lie there. The
+    others don't run at all.
+  - Seven of the ring's kernels ask the cache for the next weights while they wait. That part is left out here, since the
+    interpreter takes most of its time for it: `wait_for_peers_and_fetch`, `wait_for_quarters_and_fetch`,
+    `wait_for_four_waves_and_fetch`, `wait_for_four_waves_early_and_fetch`, `wait_for_two_waves_and_fetch`,
+    `wait_for_two_waves_early_and_fetch` and `wait_for_two_waves_then_early_and_fetch`. So their waiting has been here, as
+    far as a pass launched them, but not their fetching.
+  - So nothing chooses a token, and each one is number 0. A wrong number in an order shows only if the mover refuses it.
+  - The drafter's tokens are 0 too, and so are its chances. Alone, a greedy request has all its drafts checked, whatever
+    their chances are, as in ds41-fast. Of two slots none is checked: two zeros count as a chance of 0.00004, and a row
+    isn't worth its time below 0.05 at the least. That rule is the original's too. Copies from the prompt count as 0.99
+    for each token, so they are checked there as well, and those in this test are wrong.
+  - The movers' clock goes ten times slower, or the ring would give up on kernels that are interpreted. So no time here says
+    anything about a Spark. After a kill the other movers were killed too, 20 seconds later, since they still waited. The
+    ring gives up when nothing has come for 5 seconds of its own clock. How long that takes on a Spark wasn't measured.
+  - A pass with 604 rows took 23 seconds at the switch and 43 in the ring. The engine waits 60 for an order, so
+    much longer prompts don't fit into this test. It never has `Replay` and `Ahead` for that reason: like ds41-fast, the
+    engine runs rows of another slot again only for prompts of 5,228 tokens or more, with 2,688 that are the same.
+    `tests/whole.py` has these two with its toys, with the least prompt, the least that is the same, and one token less of
+    that. `docs/running.md` says how to see them on four Sparks.
+  - On a computer that is too busy the test fails, and that says nothing: a pass takes more than the 60 seconds then, or
+    the 10 that the engine has for `/health_generate`.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
