@@ -123,7 +123,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
         last = [rank.answer(patience) for rank in ranks]
         return last
     load = [message(LOAD, rank, 16384, 819456, 2048, 0, *text(f'{folder}/pack/rank{rank}.ds41')) for rank in range(4)]
-    loaded = all_do(load, 300)
+    loaded = all_do(load, 5 * PATIENCE)
     if any(answer is None or answer[0] != DONE for answer in loaded): outcome = 'load', None
     say = [rank.decides.open(**rails.get(rank.rank, {})) for rank in ranks]
     while outcome is None:
@@ -160,7 +160,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
 
 # The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
 LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
-        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': '200'}
+        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': os.environ.get('RING_SLOW', '200')}
 bad = 0
 def judge(what, fine, result):
     global bad

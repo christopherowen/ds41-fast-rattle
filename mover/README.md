@@ -206,6 +206,7 @@ ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build libr
 # With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
 tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
 tests/trace/arm64.sh DIR rings X86 mixed 6
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS prompt 100
 tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
 ```
 
@@ -213,6 +214,10 @@ tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $
 of the x86-64 program too, line by line. Only the order of what the driver frees in the end may differ. QEMU runs on an
 x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
 or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
+
+In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
+too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
+but nobody has shown that this was it. If it comes again, keep the times of all four ranks.
 
 ## The pipes
 
@@ -541,6 +546,8 @@ to do for it has the package's number:
   ds41-fast each rank then makes all of them alone.
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
+- Threads on the host wait for the GPU and the cards with `yield`. So does ds41-fast by default. With `DS41_HOST_WFET=1`
+  its ring's thread sleeps with `WFET` after half a millisecond without work, which saves power. That isn't here.
 
 ## What is left
 

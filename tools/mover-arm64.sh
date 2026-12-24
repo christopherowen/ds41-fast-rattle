@@ -3,7 +3,7 @@
 # the container of cuda-oxide and needs no network. The steps, in this order:
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
-#   library  the stand-ins for CUDA's driver and for libibverbs
+#   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
 #
@@ -11,7 +11,7 @@
 #   rustup   a toolchain with its sources: lib/rustlib/src. `std` adds the library for ARM64 to it
 #   sysroot  usr/aarch64-linux-gnu and usr/lib/gcc-cross/aarch64-linux-gnu of Ubuntu's packages gcc-aarch64-linux-gnu
 #            and libc6-dev-arm64-cross
-# It gets `target` with the programs, `lib` with the stand-ins, and `parts`. CUDA_OXIDE_BACKEND is as for other builds.
+# It gets `target` with the programs, `lib` and `live` with the stand-ins, and `parts`. CUDA_OXIDE_BACKEND is as for other builds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); at=$(realpath "$ARM64"); host=aarch64-unknown-linux-gnu; version=1.99.1
 export RUSTUP_HOME=$at/rustup RUSTC_BOOTSTRAP=1
@@ -51,14 +51,24 @@ build() {
 
 library() {
   # Ubuntu's packages have libstdc++ for ARM64, but its headers only for this computer. They are the same.
-  local flags="$cross -fuse-ld=lld -std=c++17 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -nostdinc++
+  local flags="$cross -fuse-ld=lld -g -Wall -Wextra -Wno-unused-parameter -fPIC -nostdinc++
     -isystem /usr/include/c++/13 -isystem /usr/include/x86_64-linux-gnu/c++/13 -nostdlib++"
-  local cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6 traces=$here/tests/trace
-  mkdir -p "$at/lib"
-  clang++ $flags -O1 -I/usr/local/cuda/include -I/usr/local/cuda/include/cccl -Wl,-soname,libcuda.so.1 \
-    "$traces"/{recorder,driver,runtime}.cpp "$cpp" -o "$at/lib/libcuda.so.1"
-  clang++ $flags -O2 -Wno-format -I"$traces/verbs" -Wl,-soname,libibverbs.so.1 "$traces/verbs/standin.cpp" "$cpp" \
-    -o "$at/lib/libibverbs.so.1"
+  local cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6 traces=$here/tests/trace folder live
+  local cuda="-std=c++17 -O1 -I/usr/local/cuda/include -I/usr/local/cuda/include/cccl"
+  mkdir -p "$at/lib" "$at/live/verbs"
+  clang++ $flags -std=c++20 -O2 -frounding-math -ffp-contract=off -w -c "$here/tests/ptx/interpret.cpp" \
+    -o "$at/live/interpret.o"
+  for folder in lib live; do
+    live=; [ $folder = lib ] || live="$traces/live.cpp $at/live/interpret.o"
+    clang++ $flags $cuda -shared -Wl,-soname,libcuda.so.1 "$traces"/{recorder,driver,runtime}.cpp $live "$cpp" \
+      -o "$at/$folder/libcuda.so.1"
+    clang++ $flags $cuda -shared -Wl,-soname,libcublasLt.so.13 -I"$traces" "$traces/cublaslt.cpp" "$cpp" \
+      -L"$at/$folder" -l:libcuda.so.1 -o "$at/$folder/libcublasLt.so.13"
+  done
+  clang++ $flags -std=c++17 -O2 -Wno-format -shared -I"$traces/verbs" -Wl,-soname,libibverbs.so.1 \
+    "$traces/verbs/standin.cpp" "$cpp" -o "$at/live/verbs/libibverbs.so.1"
+  clang++ $flags -std=c++17 -O2 -shared "$traces/verbs/slow.cpp" "$cpp" -o "$at/live/verbs/libslow.so"
+  cp "$at/live/verbs/libibverbs.so.1" "$at/lib/"
 }
 
 parts() {
