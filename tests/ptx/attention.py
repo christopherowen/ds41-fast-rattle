@@ -653,7 +653,6 @@ def groups(name, cpp):
 
 
 test('project_groups', cases=[dict(m=130, k=64), dict(m=77, k=128, n=256), dict(m=1040, k=192, count=1), dict(m=5, k=320)])(groups('project_groups', WIDE.format('true, false, false, false')))
-test('project_groups_once', cases=[dict(m=130, k=64), dict(m=70, k=256)])(groups('project_groups_once', WIDE.format('true, false, false, true')))
 test('project_groups_narrow', cases=SMALL)(groups('project_groups_narrow', None))
 
 

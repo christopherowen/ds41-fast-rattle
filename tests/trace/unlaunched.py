@@ -9,7 +9,7 @@ without a launch and without a reason is wrong, and so is one with two reasons, 
 """
 import collections, os, re, subprocess, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
-KINDS = ('default', 'setting', 'missing', 'part', 'never')
+KINDS = ('default', 'setting', 'missing', 'part')
 
 
 def reasons():

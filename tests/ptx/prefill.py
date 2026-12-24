@@ -871,13 +871,6 @@ for name, step, cpp, size, block in (('mapped_sum', 128, 'rt_tma_256t_wob_128x12
             Call(name, grid, block, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('y', m * n // 8), *[Slice(it, b[it].size // 2) for it in kept], m, n, k, stride, along, 4 * k, n], size)
 
 
-@test('mapped_gate', cases=[dict(m=150, n=256, k=384), dict(m=20, n=128, k=128, more=4)], flips=12)
-def _(rng, m, n, k, more=0):
-    b = mapped(rng, m, n, k); other = mapped(rng, 1, n, k); stride = k // 32 + more; b |= dict(x_scales=scales(rng, (m, stride)), w3=other['w'], w3_scales=other['w_scales'], codes=junk(rng, (m, n), np.uint8), scales=junk(rng, (m, n // 32), np.uint8)); grid = (n // 128, blocks(m, 128)); maps = [by_value(b, it, 128, 128) for it in ('x', 'w', 'w3')]
-    return b, Call('rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel', grid, 256, [*maps, 'x_scales', 'w_scales', 'w3_scales', 'codes', 'scales', m, n, k, more and stride], 99456), \
-        Call('mapped_gate', grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('w3_scales'), Slice('codes', m * n // 16), Slice('scales', m * n // 32), m, n, k, stride], 99456)
-
-
 # ---------------------------------------------------------------- window.rs
 @test('keep_window', cases=[dict(rows=5), dict(rows=140)])
 def _(rng, rows, layer=1, layers=3):

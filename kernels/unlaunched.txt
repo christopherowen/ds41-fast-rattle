@@ -3,7 +3,6 @@
 # setting: ds41-fast launches it only with this setting, which isn't its default.
 # missing: ds41-fast falls back to it when something is missing or has failed. Ours never does.
 # part: it belongs to a part that isn't ported.
-# never: ds41-fast never launches it for this model, or not at all.
 
 default: the strided search of a chunk of exactly 16,384 rows (src/runtime/25_attention.cuh:1510)
   ring: stage_queries take_queries stage_found take_found
@@ -365,34 +364,3 @@ part: grammars
 
 part: the probabilities of a prompt's tokens (src/runtime/33_verify.cuh:767)
   core: find_bad_logits
-
-never: no kernel of ds41-fast at all: a small one to try a step
-  core: mxfp8_mxfp4_tile
-
-never: the only way to it is a parameter that every caller leaves off (include/ds41_prefill_attn_opt.cuh:1875)
-  attention: project_groups_once
-
-never: for 512 inner columns of an expert on a rank, and here they are 576
-  moe: last_512_8 last_512_8_early last_512_16 last_512_16_early last_512_32 last_512_8_waves last_512_8_waves_early last_512_16_waves
-  moe: last_512_16_waves_early last_512_32_waves down_512 down_512_32 down_512_full turns_512 turns_512_32 turns_512_full both_512_16 both_512_16_early
-  moe: both_512_32 both_512_32_early both_512_full both_512_full_early both_512_16_in_turn both_512_16_in_turn_early both_512_32_in_turn
-  moe: both_512_32_in_turn_early both_512_full_in_turn both_512_full_in_turn_early
-
-never: for packed matrices of up to 1152 rows (include/ds41_z2b_mxfp8_cuda.cuh:2502), and only those of 4096 or more are packed (include/ds41_z2b_mxfp8.hpp:190)
-  moe: together_8 together_8_early together_16 together_16_early together_8_any together_8_any_early together_16_any together_16_any_early
-
-never: only if its number is forced, and nobody does (include/ds41_z2b_mxfp8_cuda.cuh:2502)
-  moe: few_16 few_16_early
-
-never: for up to 16 rows of input and a packed matrix with an odd number of panels, and the only such matrix has a kernel of its own there (include/ds41_z2b_mxfp8_cuda.cuh:2907)
-  moe: few_8_any few_8_any_early few_16_any few_16_any_early many_16_any many_16_any_early
-
-never: for other inner columns than 576 (include/ds41_z2b_runtime_bridge.cuh:134)
-  moe: apart_1280 apart_2048 apart_4096 together_5120
-
-never: for packed matrices of up to 2048 rows (include/ds41_z2b_mxfp8_cuda.cuh:2372), and only those of 4096 or more are packed (include/ds41_z2b_mxfp8.hpp:190), or for more than 48 rows of input, which never go there (include/ds41_z2b_runtime_bridge.cuh:149)
-  moe: many_16x16 many_16x16_early many_32x16 many_48x16 many_64x16 many_16x16_any many_16x16_any_early many_32x16_any many_48x16_any many_64x16_any
-  moe: many_32x8 many_48x8 many_64x8 many_32x8_any many_48x8_any many_64x8_any
-
-never: for shared experts of 1024 columns or more on a rank, and here they are 576 (include/ds41_prefill_tma.cuh:120)
-  prefill: mapped_gate

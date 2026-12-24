@@ -1564,18 +1564,6 @@ down!(turns_32,
     at least 3, 7360 words, by_number, inner 576, room 36, most 32, |rows| true, [in_turn [0 1], none]);
 down!(turns_full,
     at least 2, 7872 words, by_number, inner 576, room 40, most 32, |rows| true, [in_turn [0 1], none]);
-down!(down_512,
-    at least 3, 5312 words, order_many, inner 512, room 40, most 16, |rows| true, [pairs [0], none]);
-down!(down_512_32,
-    at least 3, 7360 words, order_many, inner 512, room 36, most 32, |rows| true, [pairs [0 1], none]);
-down!(down_512_full,
-    at least 2, 7872 words, order_many, inner 512, room 40, most 32, |rows| true, [pairs [0 1], none]);
-down!(turns_512,
-    at least 3, 5312 words, by_number, inner 512, room 40, most 16, |rows| true, [in_turn [0], none]);
-down!(turns_512_32,
-    at least 3, 7360 words, by_number, inner 512, room 36, most 32, |rows| true, [in_turn [0 1], none]);
-down!(turns_512_full,
-    at least 2, 7872 words, by_number, inner 512, room 40, most 32, |rows| true, [in_turn [0 1], none]);
 
 /// `rt_moe_decode_w2_lpt_redasync_kernel` (:3168): the last layer, while `up_early` still runs. A block waits for an
 /// expert until all parts of its first layers are done. After `spins` looks it gives up, and so do the other blocks.
@@ -1985,24 +1973,3 @@ twins!(both!(both_8_up | both_8_up_early, at least 3, 6144 words, order_few, inn
     |rows| true, [turns 8 at 2048, none], [pairs [0]]));
 twins!(both!(both_8 | both_8_early, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
     |rows| true, [turns 8 at 2048, none], [few [0]]));
-twins!(both!(both_512_16 | both_512_16_early, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]));
-twins!(both!(both_512_32 | both_512_32_early, at least 3, 7360 words, order_many, inner 512, room 36, most 32,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]));
-twins!(both!(both_512_full | both_512_full_early, at least 2, 8192 words, order_many, inner 512, room 40, most 32,
-    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]));
-twins!(
-    both!(both_512_16_in_turn | both_512_16_in_turn_early, at least 3, 6144 words, order_many, inner 512, room 40,
-        most 16,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]])
-);
-twins!(
-    both!(both_512_32_in_turn | both_512_32_in_turn_early, at least 3, 7360 words, order_many, inner 512, room 36,
-        most 32,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]])
-);
-twins!(
-    both!(both_512_full_in_turn | both_512_full_in_turn_early, at least 2, 8192 words, order_many, inner 512, room 40,
-        most 32,
-    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]])
-);
