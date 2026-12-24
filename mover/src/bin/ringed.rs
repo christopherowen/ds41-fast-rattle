@@ -56,6 +56,17 @@ fn sum(turn: usize, i: usize) -> i32 {
     (0..RANKS).map(|rank| number(turn, rank, i)).sum()
 }
 
+/// What `rank` has in place `i` of the part of a band that rank `of` adds up.
+fn in_band(turn: usize, rank: usize, of: usize, i: usize) -> i32 {
+    let columns = HIDDEN / RANKS;
+    number(turn, rank, i / columns * HIDDEN + of * columns + i % columns)
+}
+
+/// Whether a rank has the row of this place. The last row of rank 3 has nothing in it.
+fn has_row(rank: usize, i: usize, rows: usize) -> bool {
+    rank != 3 || i < (rows - 1) * (HIDDEN / RANKS)
+}
+
 /// A bf16 of a whole number that fits.
 fn half(number: i32) -> u16 {
     ((number as f32).to_bits() >> 16) as u16
@@ -72,6 +83,37 @@ struct Exam {
     /// Weights to read ahead.
     weights: Fixed<u8>,
     turn: usize,
+    /// The rows of each band, and how it goes.
+    bands: Vec<(usize, How)>,
+}
+
+/// How the exam sends a band.
+#[derive(Clone, Copy)]
+enum How {
+    /// Its sum follows right away.
+    Alone,
+    /// This slot keeps its number, and another operation comes before its sum.
+    Slot(usize),
+    /// It is so many bands, and each goes out before the one in front of it is added up.
+    Many(usize),
+}
+
+/// EXAM=PART leaves all other parts out, and EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7,
+/// three of 600 rows that overlap, and one of 4 rows.
+fn wanted() -> Result<(String, Vec<(usize, How)>)> {
+    let all = std::env::var("EXAM").unwrap_or_default();
+    let (part, bands) = all.split_once(':').unwrap_or((&all, "4,64,600,600*4,128+0,600+7,103+2"));
+    let number = |text: &str| text.parse().map_err(|_| Error(format!("EXAM={all}: {text} is no number")));
+    let one = |band: &str| {
+        Ok(if let Some((rows, slot)) = band.split_once('+') {
+            (number(rows)?, How::Slot(number(slot)?))
+        } else if let Some((rows, count)) = band.split_once('*') {
+            (number(rows)?, How::Many(number(count)?))
+        } else {
+            (number(band)?, How::Alone)
+        })
+    };
+    Ok((part.into(), bands.split(',').map(one).collect::<Result<_>>()?))
 }
 
 impl Exam {
@@ -87,6 +129,7 @@ impl Exam {
             beside: device.stream("beside", 0, true)?,
             weights: weights.fix()?,
             turn: 0,
+            bands: wanted()?.1,
         })
     }
 
@@ -100,20 +143,28 @@ impl Exam {
         Ok(buffer)
     }
 
-    /// Fails unless the kernels leave `expected` there.
+    /// Fails unless the kernels leave `expected` there, and says how many places are wrong.
     fn same<T: mover::memory::Plain + PartialEq + std::fmt::Debug>(
         &self, what: &str, buffer: &Buffer<T>, expected: impl Fn(usize) -> T,
     ) -> Result<()> {
         self.main.finish()?;
         self.beside.finish()?;
         self.ring.check()?;
+        let (mut wrong, mut first, mut last) = (0, None, 0);
         for from in (0..buffer.len()).step_by(AT_ONCE / size_of::<T>()) {
             let to = buffer.len().min(from + AT_ONCE / size_of::<T>());
             for (i, got) in (from..).zip(self.device.get_now(buffer, from..to)?) {
-                check!(got == expected(i), "{what}: {got:?} instead of {:?} in place {i}", expected(i));
+                if got != expected(i) {
+                    (wrong, last) = (wrong + 1, i);
+                    first.get_or_insert((i, got));
+                }
             }
         }
-        Ok(())
+        let Some((i, got)) = first else { return Ok(()) };
+        Err(Error(format!(
+            "{what}: {got:?} instead of {:?} in place {i}. {wrong} places are wrong, up to {last}",
+            expected(i)
+        )))
     }
 
     fn numbers(&self, count: usize) -> Vec<f32> {
@@ -343,53 +394,66 @@ impl Exam {
     /// The bands of a long prompt: kernels put what each other rank adds up right where it goes out from, and this
     /// rank's quarter beside it.
     fn bands(&mut self) -> Result<()> {
-        // With a slot, another operation comes between a band and its sum.
-        for (rows, slot) in [(4, None), (64, None), (600, None), (64, Some(0)), (600, Some(7)), (4, Some(2))] {
-            self.turn += 1;
-            let (on, turn, me) = (&self.beside, self.turn, self.rank);
+        for (rows, how) in self.bands.clone() {
             // Each rank adds up a quarter of the columns of all rows, in a band that starts with column 0.
-            let (columns, values) = (HIDDEN / RANKS, rows * HIDDEN / RANKS);
-            let part = |rank: usize, of: usize, i: usize| {
-                number(turn, rank, i / columns * HIDDEN + of * columns + i % columns)
-            };
-            // The last row of rank 3 has nothing in it.
-            let empty = values - columns;
-            let mut own = self.put(&vec![7f32; values])?;
-            let band = Band { at: 1, values, empty, empties: columns, ranks: 1 << 3, ahead: 0 };
-            self.ring.reserve_band(on, band, &mut on.write(&mut own, ..)?)?;
-            on.finish()?;
-            let has = |of: usize, i: usize| of != 3 || i < empty;
-            let slab = self.ring.slab();
-            let at = slot_of(slab.control().begun.load(Acquire) + 1);
-            for of in (0..RANKS).filter(|&of| of != me) {
-                let start = ((me ^ of) - 1) * values * 4;
-                let to = slab.outgoing(at, start..start + 4 * values).cast::<f32>();
-                for i in (0..values).filter(|&i| has(of, i)) {
-                    // SAFETY: `outgoing` checked the range. The kernel before has waited for the slot, and its bell is
-                    // silent.
-                    unsafe { to.add(i).write(part(me, of, i) as f32) };
+            let values = rows * HIDDEN / RANKS;
+            let columns = |lag: u64| Columns { row: HIDDEN / RANKS, count: HIDDEN / RANKS, from: 0, split: 0, lag };
+            let mut sums = Vec::new();
+            let count = if let How::Many(count) = how { count } else { 1 };
+            for i in 0..count {
+                self.turn += 1;
+                let on = &self.beside;
+                sums.push((self.turn, self.reserved(self.turn, rows)?, self.put(&vec![0u16; values])?));
+                if let How::Slot(slot) = how {
+                    self.ring.send_band_in(on, values, 1, slot)?;
+                    let few = self.put(&self.bytes(self.rank, 100))?;
+                    let mut all = self.put(&[0u8; RANKS * 100])?;
+                    self.ring.gather_small(on, &on.read(&few, ..)?, &mut on.write(&mut all, ..)?)?;
+                    let (_, own, to) = &mut sums[i];
+                    self.ring.sum_band_in(on, &on.read(own, ..)?, &mut on.write(to, ..)?, columns(0), slot)?;
+                    self.same("bytes gathered beside a band", &all, |i| byte(self.turn, i / 100, i % 100))?;
+                    continue;
+                }
+                self.ring.send_band(on, values, 1)?;
+                let last = i + 1 == count;
+                for (at, lag) in [(i > 0).then(|| (i - 1, 1)), last.then_some((i, 0))].into_iter().flatten() {
+                    let (_, own, to) = &mut sums[at];
+                    self.ring.sum_band(on, &on.read(own, ..)?, values, &mut on.write(to, ..)?, columns(lag))?;
                 }
             }
-            let mine: Vec<f32> = (0..if me == 3 { empty } else { values }).map(|i| part(me, me, i) as f32).collect();
-            self.device.put_now(&mut own, 0, &mine)?;
-            let mut to = self.put(&vec![0u16; values])?;
-            let how = Columns { row: columns, count: columns, from: 0, split: 0, lag: 0 };
-            if let Some(slot) = slot {
-                self.ring.send_band_in(on, values, 1, slot)?;
-                let few = self.put(&self.bytes(me, 100))?;
-                let mut all = self.put(&[0u8; RANKS * 100])?;
-                self.ring.gather_small(on, &on.read(&few, ..)?, &mut on.write(&mut all, ..)?)?;
-                self.ring.sum_band_in(on, &on.read(&own, ..)?, &mut on.write(&mut to, ..)?, how, slot)?;
-                self.same("bytes gathered beside a band", &all, |i| byte(turn, i / 100, i % 100))?;
-            } else {
-                self.ring.send_band(on, values, 1)?;
-                self.ring.sum_band(on, &on.read(&own, ..)?, values, &mut on.write(&mut to, ..)?, how)?;
+            for (turn, _, to) in &sums {
+                self.same(&format!("a band in exchange {turn}"), to, |i| {
+                    let sum = (0..RANKS).map(|rank| in_band(*turn, rank, self.rank, i)).sum();
+                    half(if has_row(self.rank, i, rows) { sum } else { 0 })
+                })?;
             }
-            self.same("a band", &to, |i| {
-                half(if has(me, i) { (0..RANKS).map(|rank| part(rank, me, i)).sum() } else { 0 })
-            })?;
         }
         Ok(())
+    }
+
+    /// Fills a band for the other ranks right in the slab, and returns this rank's own part.
+    fn reserved(&self, turn: usize, rows: usize) -> Result<Buffer<f32>> {
+        let (on, me, columns) = (&self.beside, self.rank, HIDDEN / RANKS);
+        let values = rows * columns;
+        let mut own = self.put(&vec![7f32; values])?;
+        let band = Band { at: 1, values, empty: values - columns, empties: columns, ranks: 1 << 3, ahead: 0 };
+        self.ring.reserve_band(on, band, &mut on.write(&mut own, ..)?)?;
+        on.finish()?;
+        let slab = self.ring.slab();
+        let at = slot_of(slab.control().begun.load(Acquire) + 1);
+        for of in (0..RANKS).filter(|&of| of != me) {
+            let start = ((me ^ of) - 1) * values * 4;
+            let to = slab.outgoing(at, start..start + 4 * values).cast::<f32>();
+            for i in (0..values).filter(|&i| has_row(of, i, rows)) {
+                // SAFETY: `outgoing` checked the range. The kernel before has waited for the slot, and its bell is
+                // silent.
+                unsafe { to.add(i).write(in_band(turn, me, of, i) as f32) };
+            }
+        }
+        let has = if me == 3 { values - columns } else { values };
+        let mine: Vec<f32> = (0..has).map(|i| in_band(turn, me, me, i) as f32).collect();
+        self.device.put_now(&mut own, 0, &mine)?;
+        Ok(own)
     }
 
     /// What goes from CPU to CPU.
@@ -418,8 +482,7 @@ impl Exam {
             ("bands", Self::bands),
             ("what goes from CPU to CPU", Self::hosts),
         ];
-        // EXAM=gathers leaves the rest out.
-        let some = std::env::var("EXAM").unwrap_or_default();
+        let (some, _) = wanted()?;
         for (name, part) in parts.iter().chain(&parts).filter(|(name, _)| name.starts_with(&some)) {
             part(self)?;
             eprintln!("rank {}: {name}, up to exchange {}", self.rank, self.turn);

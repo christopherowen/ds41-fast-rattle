@@ -51,6 +51,55 @@ The names of the two cards and their GID index are settings (`Cards`), as `DS41_
 A rank goes on if it can't set up a queue pair for messages, as in the C++, and `connect` says which it has. Before any
 rank uses `messages`, all have to know that each has its own.
 
+## Who may write into a slot
+
+The slab has three slots for what arrives, so operation s + 3 lands where s was. A rank knows when its own cards have
+read what it sends. But nobody tells it when the others have added up or copied what they got. So this has to follow
+from something else:
+
+> Before a rank sends operation s + 3, it has waited for something that each other rank sent after it was done with s.
+
+- If a rank does all its operations in one stream, that is always so. It sends s + 1 after it has read s, and the others
+  wait for s + 1 before they get to s + 3.
+- A piece of more than 512 KiB goes in phases. Both sides first say that they have begun the same operation. So a rank
+  that begins s + 3 only when it is done with s is safe, whatever the others know.
+- A smaller piece is written at once. If a band is added up after something else was sent, and small operations follow,
+  then the third one can land in a slot that a slower rank still adds up. Nothing notices that: the flags are there, and
+  only the sum is wrong.
+
+So `Ring::send_band_in`, and `sum_band` for the band before the last one, refuse bands of 512 KiB or less. ds41-fast
+keeps to the same bound (`can_use_w2_decoupled_tx_split_ab` and `dmr_lag1`). All bands that `long/plan.rs` makes are
+larger, 2,361,344 bytes at least, and a unit test goes through all lengths. The ring itself doesn't look at each
+operation yet, so a new sequence can still break the rule.
+
+**The exam broke it until 24 December**, and no pass did. `ringed` sent a band of 600 rows, 100 bytes, a band of 4 rows
+and 100 bytes, before the first band had to be added up everywhere. In 3 of 19 runs on a busy computer a sum was wrong.
+If one sum starts 8 s late, it is wrong each time, in 25 places: the 100 bytes. With one band less, or with a second
+small band in place of the last 100 bytes, all sums are right in spite of the delay.
+
+`tests/trace/slots.py` looks for such places in a recorded pass, with the streams, events and CPU threads of all four
+ranks. It finds those of the old exam, which `slots_test.py` keeps, and `real.sh` runs both. Now the exam keeps to the
+rule, and the mover refuses the old bands. On 24 December:
+
+| Recording | Operations of each rank | Reads that were checked | Too early |
+| :--- | ---: | ---: | ---: |
+| The mover | 18,727 | 438,012 | 0 |
+| ds41-fast | 18,234 | 428,396 | 0 |
+| The old exam's bands | 18 | 212 | 24 |
+
+This holds for what was recorded, over cables:
+
+- decode passes of 1 to 192 rows: 1 to 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192, and of 1 to 64
+  slots;
+- prompts of 1 to 40,000 tokens, 41 lengths. The passes have up to 16,384 rows. From 7,168 rows on there are two batches,
+  whose bands go together up to 8,192 rows and apart above that;
+- prompts in two chunks (2 of 301, 1,001, 5,001 and 9,001 tokens, and 301 and 50), several prompts at once (3 of 300 and
+  24 of 64), a prompt of 9,000 rows that stops twice between layers, and one of 1,200 rows with a picture;
+- the drafter with 1 to 56 slots and up to 7 tokens, and the passes that check its tokens;
+- forks, a checkpoint that is restored, a prompt that shares 4,096 tokens, and the Engram's rows in all of these.
+
+Not recorded: a pass of 7,168 rows or more with a picture, which runs in one batch.
+
 ## A ring of cables
 
 Each Spark has a cable to the one before it and to the one after it, and there is no switch. What is for the opposite
@@ -78,8 +127,11 @@ ds41-fast compiles the same `_roce_proxy.c` with the same flags into its own lib
 
 `sparknet/build/libsparknet_roce.so` has to be where the loader looks, for example in a folder of `LD_LIBRARY_PATH`. It
 is under the Apache License 2.0, and nothing of it is in this repository. A rank asks the library for its version, the
-versions of its layouts and the sizes of its two cards (272 and 472 bytes), and refuses anything but v0.8.0. In v0.9.0
-the thread that passes things on sleeps in another way, which nobody has tried with this.
+versions of its layouts and the sizes of its two cards (272 and 472 bytes), and refuses anything but v0.8.0. From
+v0.9.0 on, the thread that passes things on can sleep until its own rank wakes it, and what a neighbour sends doesn't.
+In v0.8.0 it naps for 50 µs and looks again (`mesh_relay_main`, line 4018 of `_roce_proxy.c`), so a rank that sends
+late is passed on. Whoever takes a v0.9.x has to leave out `roce_set_host_wake(1)`, as ds41-fast does there, or needs a
+patch of the library: a wait with a limit in that thread, which v0.9.4 doesn't have yet.
 
 Before `roce_mesh_create`, ds41-fast sets one thing in v0.8.0: `roce_set_host_wake(1)`. So does this.
 

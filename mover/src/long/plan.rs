@@ -187,6 +187,8 @@ mod tests {
             let both = Batch::both(rows, 3).unwrap();
             let mut all = vec![Bands::of(&both[0]), Bands::of(&both[1])];
             all.extend(Bands::of_both(&both));
+            // `Ring::send_band_in` only takes such bands.
+            assert!(all.iter().all(|bands| 4 * bands.values() > 512 << 10), "{rows} rows");
             for bands in all {
                 assert_eq!(bands.count * bands.columns, HIDDEN);
                 assert!(bands.missing < RANKS);

@@ -1,21 +1,22 @@
 """Looks for writes into a slot of the ring that another rank may still read:
-slots.py TRACE [--show N] [--small], with `{rank}` in the name of the trace
+slots.py TRACE [--show N], with `{rank}` in the name of the trace
 
-The ring has three slots, so operation s + 3 lands where s was. A rank waits until its own cards have read what it sends,
-but nothing tells it that the others have taken what they got. That has to follow from what it waited for in between.
-This program checks it for each operation of a trace, with the kernels of all four ranks and their CPU threads. The trace
-is one with the real ring, as `real.sh` makes, of the mover or of ds41-fast. Launches of ds41-fast are read by the rules
-in `same/`.
+The ring has three slots, so operation s + 3 lands where s was. A rank waits until its own cards have read what it
+sends, but nothing tells it that the others have taken what they got. That has to follow from what it waited for in
+between. This program checks it for each operation of a trace, with the kernels of all four ranks and their CPU threads.
+The trace is one with the real ring, as `real.sh` makes, of the mover or of ds41-fast. Launches of ds41-fast are read by
+the rules in `same/`.
 
-For each launch it works out what has ended for certain before it starts, whatever else is slow: what its stream has done,
-what events and the host have waited for, and what other ranks had to do so that something of theirs arrives. The rules
-are those of `mover-ring/src/serve.rs`, through a switch. With cables a thread waits for more, and never for less.
+For each launch it works out what has ended for certain before it starts, whatever else is slow: what its stream has
+done, what events and the host have waited for, and what other ranks had to do so that something of theirs arrives. The
+rules are those of `mover-ring/src/serve.rs`, through a switch. With cables a thread waits for more, and never for less.
 
-Pieces above 512 KiB are only written once the other side has said that it has begun the same operation. With `--small`
-the program acts as if no piece was that big, and so shows which places are only safe because of their size.
+Pieces above 512 KiB are only written once the other side has said that it has begun the same operation. Where nothing
+else keeps them apart, the program says which kernels these are, and how small the smallest piece was: the same with
+fewer rows would be wrong, unless the engine then does it differently.
 
 What it takes for granted: a kernel that may start before the one in front of it has ended waits for that end before it
-touches the ring.
+touches the ring. `slots_test.py` checks this program.
 """
 import collections, glob, importlib.util, os, re, sys
 import compare
@@ -30,14 +31,12 @@ def share(count, rank): return count - 3 * quarter(count) if rank == 3 else quar
 
 class Op:
     """An operation as one rank has it. `check` in `mover-ring/src/rounds.rs` knows these kinds."""
-    one_phase = 524288
-
     def __init__(self, kind, count, width, rows, at):
         self.kind, self.count, self.width, self.rows, self.at = kind, count, width, rows, at
         self.sums = kind in (3, 11, 12)
         if kind not in (1, 3, 4, 6, 7, 8, 10, 11, 12): raise Wrong(f'an operation of kind {kind} at {at}')
         self.bytes = {1: 4 * count, 4: count * width, 6: 4 * count, 7: 2 * count, 8: count, 10: 4 * count}.get(kind, 0)
-        self.in_phases = kind in (4, 6, 8) and self.bytes > Op.one_phase
+        self.in_phases = kind in (4, 6, 8) and self.bytes > 524288
         # What a kernel, or a rank's own thread, has done before the bell, and what was there before the thread's turn.
         self.bell = self.start = self.end = None
 
@@ -69,7 +68,8 @@ def sent(name, a):
     if name.startswith('send_bytes_'): return word(a[8]), word(a[7]), 1, 0
     if name.startswith('begin_waves'): return waves(word(a[4]), word(a[5]))
     if name == 'up_early': return waves(12, word(a[44]))
-    if name == 'down_early_8' or name == 'down_8' and a[32] == a[36] == '1': return *waves(word(a[41]), word(a[43]))[:3], 0
+    if name == 'down_early_8' or name == 'down_8' and a[32] == a[36] == '1':
+        return *waves(word(a[41]), word(a[43]))[:3], 0
     if name in ('few_8_early', 'many_16_early', 'many_32', 'many_48') or name == 'few_8' and a[30] == '1':
         return (*waves(word(a[38]), word(a[21]))[:3], 0) if word(a[40]) & 1 else None
     if name == 'sent_64' and a[18] == '1': return word(a[16]), 5120 * word(a[21]), 4, 0
@@ -105,11 +105,12 @@ READS = {
 ENDS = re.compile(r'end_(floats|quarters)_in_\d+(_early)?')
 # Those that only fill what goes out, or ring for waves of an operation that has begun, or do nothing with it.
 FILLS = re.compile(r'stage_\w+|reserve|wait_for_credit|down')
-OTHERS = re.compile(r'up_early_8|last_\d+_waves|down_early_\d+|down_8|few_8(_early)?|many_\d+(_early)?|project_share|sent_64|'
-                    r'(all_)?last_layers_\d+_to_ring(_early)?|project_queries_\w+|norm_projections')
+OTHERS = re.compile(r'up_early_8|last_\d+_waves|down_early_\d+|down_8|few_8(_early)?|many_\d+(_early)?|project_share|'
+                    r'sent_64|(all_)?last_layers_\d+_to_ring(_early)?|project_queries_\w+|norm_projections')
 
-OURS = re.compile('|'.join([*map(re.escape, [*WAITS, *READS]), ENDS.pattern, FILLS.pattern, r'send_(floats|bf16|bytes)_\d+',
-                            'signal', 'signal_band', 'wait_for_band', 'add_quarter_to_rows_of_band', 'begin_waves(_early)?']))
+OURS = re.compile('|'.join([*map(re.escape, [*WAITS, *READS]), ENDS.pattern, FILLS.pattern, 'signal', 'signal_band',
+                            r'send_(floats|bf16|bytes)_\d+', 'wait_for_band', 'add_quarter_to_rows_of_band',
+                            'begin_waves(_early)?']))
 
 class Rank:
     def __init__(self, me, lines, all):
@@ -150,11 +151,12 @@ class Rank:
             if inside: self.streams[stream]
             if words[0] == 'record': self.events[words[1]] = join(self.streams.get(stream), self.host)
             elif words[0] == 'wait':
-                if inside and words[1] not in self.events: raise Wrong(f'rank {self.me}: line {number} waits for an event from outside')
+                if inside and words[1] not in self.events:
+                    raise Wrong(f'rank {self.me}: line {number} waits for an event from outside')
                 self.streams[stream] = join(self.streams.get(stream), self.events.get(words[1]))
             elif words[0] == 'finish':
                 for name in list(self.streams) if words[1] == 'device' else [words[1]]:
-                    self.host = join(self.host, self.streams.get(name) if name in self.streams else self.events.get(name))
+                    self.host = join(self.host, (self.streams if name in self.streams else self.events).get(name))
             elif words[0] == 'launch':
                 # Such an event only says that all blocks of the launch let others start, and not that it has ended.
                 if early := re.search(r' signals (\S+) \(', line):
@@ -181,18 +183,20 @@ class Rank:
         if name in WAITS or name == 'wait_for_band':
             lag, fits = WAITS.get(name, (None, lambda op, a: 4 * word(a[4]) == op.bytes))
             seq = self.bands[slot][0] if band else the_last(word(a[lag]) if lag else 0)
-            if seq < 1 or not fits(self.ops[seq], a): raise Wrong(f'rank {self.me}: {where} waits for something else than '
-                                                                  f'operation {seq}, {seq and self.ops[seq].what()}')
+            if seq < 1 or not fits(self.ops[seq], a):
+                raise Wrong(f'rank {self.me}: {where} waits for something else than operation {seq}, '
+                            f'{seq and self.ops[seq].what()}')
             peers = [self.me ^ word(a[5]) + 1] if name == 'wait_for_peer' else [r for r in RANKS if r != self.me]
             for peer in peers:
                 while (has := self.all.came(peer, self.me, seq)) is None: yield
                 now = join(now, has)
         if name in READS or name == 'add_quarter_to_rows_of_band' or ENDS.fullmatch(name):
-            if name.startswith('norm_projections') and word(a[a.index('ring_state') + 1] if 'ring_state' in a else '0') == 0:
-                return
+            state = a.index('ring_state') + 1 if 'ring_state' in a else None
+            if name.startswith('norm_projections') and (state is None or word(a[state]) == 0): return
             lag = READS.get(name)
             # `project_share` has written down for this one which operation it is.
-            seq = self.bands[slot][0] if band else last if name == 'balance_shares' else the_last(word(a[lag]) if lag else 0)
+            if band: seq = self.bands[slot][0]
+            else: seq = last if name == 'balance_shares' else the_last(word(a[lag]) if lag else 0)
             self.readers[seq].append((place, nth, where, at))
             # These get their own rank's part from elsewhere.
             if not (band or name in ('take_swap', 'add_quarters', 'add_quarter_to_rows')):
@@ -210,8 +214,9 @@ class Rank:
             if last and now[self.ops[last].bell_at[0]] < self.ops[last].bell_at[1]:
                 self.all.unsure(at, f'rank {self.me}: {where} may run before operation {last} has begun')
             for user in self.users:
-                if now[user[0]] < user[1]: self.all.unsure(at, f'rank {self.me}: {where} may run before {user[2]} has the '
-                                                               'number of the last operation')
+                if now[user[0]] < user[1]:
+                    self.all.unsure(at, f'rank {self.me}: {where} may run before {user[2]} has the number of the last '
+                                        'operation')
             self.users = []
             # The slot's credit: this rank's thread is done with what it had before.
             if seq > SLOTS:
@@ -223,7 +228,8 @@ class Rank:
             if name == 'signal_band':
                 for reader in self.bands.get(slot, (0, []))[1]:
                     if now[reader[0]] < reader[1]:
-                        self.all.unsure(at, f'rank {self.me}: {where} may run before {reader[2]} has the number of its band')
+                        self.all.unsure(at, f'rank {self.me}: {where} may run before {reader[2]} has the number of its '
+                                            'band')
                 self.bands[slot] = seq, []
             self.all.serve()
         self.streams[stream] = now
@@ -319,20 +325,24 @@ class All:
 
     def unsure(self, at, what): self.notes.append((at, what))
 
+    def done(self): return sum(len(rank.ops) + sum(rank.count.values()) for rank in self.ranks)
+
     def run(self):
         left = {rank.me: rank.run() for rank in self.ranks}
         while left:
-            before = sum(len(rank.ops) for rank in self.ranks) + sum(sum(rank.count.values()) for rank in self.ranks), len(left)
+            before = self.done(), len(left)
             for me in list(left):
                 if next(left[me], 'done') == 'done': del left[me]
-            if left and before == (sum(len(r.ops) for r in self.ranks) + sum(sum(r.count.values()) for r in self.ranks), len(left)):
-                raise Wrong(f'the ranks {sorted(left)} wait for each other, at operations {[len(r.ops) for r in self.ranks]}')
+            if left and before == (self.done(), len(left)):
+                at = [len(rank.ops) for rank in self.ranks]
+                raise Wrong(f'the ranks {sorted(left)} wait for each other, at operations {at}')
 
     def check(self):
         """Each place where a slot is written to again, and the readers of what was there."""
         ops, bad = [rank.ops for rank in self.ranks], []
-        if len({len(each) for each in ops}) != 1: raise Wrong(f'the ranks have {[len(each) - 1 for each in ops]} operations')
-        checked = collections.Counter()
+        if len({len(each) for each in ops}) != 1:
+            raise Wrong(f'the ranks have {[len(each) - 1 for each in ops]} operations')
+        checked, only = collections.Counter(), {}
         for seq in range(1, len(ops[0])):
             if len({each[seq].what() for each in ops}) != 1:
                 raise Wrong(f'operation {seq} is {[each[seq].what() for each in ops]}')
@@ -346,29 +356,31 @@ class All:
                     if peer == me: continue
                     writes = [(now.first(me), self.first(peer, me, seq))]
                     if now.sums: writes.append((now.second(peer), ops[peer][seq].end))
-                    reads = [(was.second(peer) if was.sums else was.first(me), reader) for reader in self.ranks[me].readers[old]]
+                    part = was.second(peer) if was.sums else was.first(me)
+                    reads = [(part, reader) for reader in self.ranks[me].readers[old]]
                     if was.sums: reads.append((was.first(me), thread))
                     for where, reader in reads:
                         for to, clock in writes:
                             if not meet(where, to): continue
                             checked[phase] += 1
+                            if now.in_phases and ops[peer][seq].start[reader[0]] < reader[1]:
+                                pair = now.name.split()[0], reader[2].split()[0]
+                                only.setdefault(pair, collections.Counter())[now.bytes, phase] += 1
                             if clock[reader[0]] < reader[1]:
-                                bad.append((now.at, f'rank {peer} may write operation {seq} {now.what()} of {ops[peer][seq].name}'
-                                            f' into rank {me} while {reader[2]} reads operation {old} {was.what()}'))
+                                bad.append((now.at, f'rank {peer} may write operation {seq} {now.what()} of '
+                                            f'{ops[peer][seq].name} into rank {me} while {reader[2]} reads operation '
+                                            f'{old} {was.what()}'))
         # What a rank sends stays in its own slot, and some kernels read it there.
         for me, seq, clock, where, at in self.own:
             for reader in self.ranks[me].at_home[seq - SLOTS] if seq > SLOTS else []:
                 checked[at[1]] += 1
                 if clock[reader[0]] < reader[1]:
-                    bad.append((at, f'rank {me}: {where} may fill the slot of operation {seq} while {reader[2]} reads what '
-                                f'this rank sent in {seq - SLOTS}'))
-        return checked, bad
+                    bad.append((at, f'rank {me}: {where} may fill the slot of operation {seq} while {reader[2]} reads '
+                                f'what this rank sent in {seq - SLOTS}'))
+        return checked, only, bad
 
 def main():
     words, show = sys.argv[1:], 20
-    if '--small' in words:
-        words.remove('--small')
-        Op.one_phase = 1 << 60
     if '--show' in words:
         at = words.index('--show')
         show = int(words[at + 1])
@@ -377,13 +389,19 @@ def main():
     all = All(path)
     try:
         all.run()
-        checked, bad = all.check()
+        checked, only, bad = all.check()
     except Wrong as error:
         sys.exit(f'FAIL: {error}')
     kinds = collections.Counter(op.kind for op in all.ranks[0].ops[1:])
-    print(f'{len(all.ranks[0].ops) - 1} operations of each rank, of kind ' + ', '.join(f'{k}: {n}' for k, n in sorted(kinds.items())))
-    print(f'{sum(checked.values())} times something is read before its slot is written to again, in {len(checked)} phases')
-    for title, found in ('a slot may be written to too early', bad), ('the number of an operation is not certain', all.notes):
+    kinds = ', '.join(f'{kind}: {count}' for kind, count in sorted(kinds.items()))
+    print(f'{len(all.ranks[0].ops) - 1} operations of each rank, of kind {kinds}')
+    print(f'{sum(checked.values())} times something is read before its slot is written to again, in {len(checked)} '
+          'phases')
+    for (writer, reader), sizes in sorted(only.items()):
+        (least, phase), count = min(sizes), sum(sizes.values())
+        print(f'only the size keeps {writer} apart from {reader}: {count} times, at least {least} bytes, in {phase}')
+    for title, found in (('a slot may be written to too early', bad),
+                         ('the number of an operation is not certain', all.notes)):
         by_phase = collections.Counter(at[1] for at, _ in found)
         print(f'{title}: {len(found)} times' + ''.join(f'\n  {phase}: {count}' for phase, count in by_phase.items()))
         for at, what in found[:show]: print(f'  {at[1]}: {what}')

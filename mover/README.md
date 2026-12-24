@@ -241,12 +241,15 @@ stand-in for libibverbs. ds41-fast uses the same one.
 - With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
   ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
-  and with which arguments. No kernel runs there.
+  and with which arguments. No kernel runs there. Then `slots.py` looks in both traces whether a slot of the ring could be
+  written to while another rank still reads it: see
+  [Who may write into a slot](../mover-ring/README.md#who-may-write-into-a-slot).
 
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
 did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
-mutants haven't run yet.
+exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. The mutants haven't run
+yet.
 
 ### Sends that no run on a GPU has shown yet
 
