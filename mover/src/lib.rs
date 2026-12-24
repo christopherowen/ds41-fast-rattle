@@ -7,6 +7,7 @@ pub mod cards;
 pub mod cluster;
 pub mod cublaslt;
 pub mod device;
+pub mod digests;
 pub mod drafter;
 mod driver;
 pub mod engram;

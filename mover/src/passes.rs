@@ -71,6 +71,9 @@ pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> R
     if work.from == 0 {
         all.pass.send(on.stream, &work, asked, &all.slots)?;
     }
+    if let Some(digests) = &mut all.layers.rows.digests {
+        digests.begin(&work)?;
+    }
     match work.kind()? {
         Kind::Decode => decode::run(all, &work),
         Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
@@ -93,7 +96,7 @@ fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Res
         &mut *stream.write(&mut layers.attention.candidates, ..count)?,
         VOCABULARY as u32,
     )?;
-    Ok(())
+    layers.rows.show_embedded(on, count)
 }
 
 /// `Order::Experts`. `get_last_tetris_row_eids`, for all rows at once.

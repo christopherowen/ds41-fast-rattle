@@ -57,6 +57,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         }
         states::keep_means(on, *half, tail, rank, &mut layers.rows, pass, slots)?;
         layers.run(on, *half, weights, slots, pass, engram)?;
+        layers.rows.show(on, half, rank)?;
     }
     // If no layer from 20 on has anything to do, the entries for later rows are still made.
     if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
@@ -100,6 +101,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         wanted.push((part.slot as usize, position));
         samples.push((position, asked.sample));
     }
+    layers.rows.show_heads(on, rows - wanted.len()..rows)?;
     pass.send_samples(on.stream, &samples)?;
     head.choose(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false)?;
     on.side.join(on.stream)?;
