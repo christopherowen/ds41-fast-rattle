@@ -67,11 +67,11 @@
 ----
         while left > 0 && self.lines.len() < MOST {
 =>
-        while left > 0 && self.lines.len() <= MOST {
+        while left > 0 && self.asked.len() < MOST {
 ----
         while left > 0 && self.lines.len() < MOST {
 =>
-        while self.lines.len() < MOST {
+        while left <= AT_ONCE && self.lines.len() < MOST {
 ----
 const MOST: usize = 8192;
 =>
