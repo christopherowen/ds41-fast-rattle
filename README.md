@@ -10,17 +10,10 @@ on each of the four ranks, and [what differs](mover/README.md#what-the-compariso
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
 the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
 
-**Known fault, 2026-12-24:** long prompts can get wrong results, and nothing reports it. Four kernels in
-`kernels/prefill/src/cyclic.rs` are launched with at most 96 blocks, as in ds41-fast. Its kernels go round until all rows
-are done, and ours don't:
-
-- `unpack_best`: rows after the 192nd keep what an earlier pass left there.
-- `unpack_word_rows`: only for long texts. Of the blocks that layer 20 chooses, only the first 12 rows arrive.
-- `unpack_rows`: the same with the keys of the window, after 744 rows.
-- `pack_best`: refused with more than 190 rows on a rank, and the mover stops.
-
-Random orders found it. The traces compare launches, and these are the same. The repair is on the branch `mover-arm64`,
-and comes here when its tests are through.
+Until 24 December 2026, four kernels of the prefill left rows out in long prompts, and nothing reported it. They are
+repaired. One of them, `unpack_word_rows`, is only launched for certain long texts. No recording has such a text yet, so
+only its own tests have run it. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could
+go unnoticed.
 
 What there is:
 
