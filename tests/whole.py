@@ -647,23 +647,48 @@ class Whole(unittest.TestCase):
         for rank in range(4): self.assertTrue(runs(self.keeper(rank)), self.logs())
         self.stop()
 
-    def test_stops_while_a_stream_runs(self):
+    def open_ones(self, limit=SOON):
+        """Requests that would run for a long time: streams, one without a stream, and one that waits, since the others
+        have nearly all pages. With each comes the text that it would get, or nothing for the one that waits."""
+        dice, found = random.Random(7), []
+        for kind, streams in ('text', True), ('chat', True), ('text', False), ('chat', True), ('message', True):
+            path, body, tokens, _ = self.request(dice, kind, streams, prompt=words(dice, 30), most=90, sampled=False)
+            body['max_tokens'] = 90000
+            text = None
+            if kind != 'message':
+                body['ignore_eos'] = True
+                text = text_of(self.model.says(tokens, 90000, body['seed'], stop=1 << 31))
+            found.append((kind, streams, Answer(path, body, limit=limit), text))
+            if text and streams: found[-1][2].until(20)
+        return found
+
+    def hear_of_the_end(self, found):
+        """Each client hears that this isn't all. What it got until then is right."""
+        for number, (kind, streams, answer, text) in enumerate(found):
+            with self.subTest(client=number, kind=kind, streams=streams):
+                answer.whole()
+                if answer.status != 200 or not streams:
+                    self.assertEqual(answer.status, 500, answer.bytes[:300])
+                    self.assertIn('error', json.loads(answer.bytes))
+                    self.assertFalse(text and streams, 'a stream that ran got a new status')
+                    continue
+                events = answer.events()
+                self.assertEqual(events[-1][0], 'error', events[-2:])
+                if text is None: continue
+                parts = [data['choices'][0] for name, data in events if name != 'error' and data.get('choices')]
+                said = ''.join(part['text'] if kind == 'text' else part['delta'].get('content') or '' for part in parts)
+                self.assertTrue(said)
+                self.assertTrue((text if kind == 'text' else text.lstrip(BLANKS)).startswith(said))
+                self.assertEqual([part['finish_reason'] for part in parts if part['finish_reason']], [])
+
+    def test_stops_while_requests_are_open(self):
         self.start()
-        dice = random.Random(7)
-        path, body, _, want = self.request(dice, 'text', True, prompt='go on', most=90000, sampled=False)
-        want = Wanted(self.model.says([START, *tokens_of('go on')], 90000, body['seed'], stop=1 << 31), 90000)
-        answer = Answer(path, {**body, 'ignore_eos': True}).until(20)
+        found = self.open_ones()
         self.stop()
-        answer.whole()
-        events = answer.events()
-        said = ''.join(data['choices'][0]['text'] for name, data in events
-                       if name != 'error' and data != '[DONE]' and data.get('choices'))
-        self.assertTrue(said and want.text.startswith(said))
-        # It says in the stream that this isn't all.
-        self.assertTrue(events[-1][1] == '[DONE]' or events[-1][0] == 'error', events[-1])
+        self.hear_of_the_end(found)
 
     def fails_together(self, seconds):
-        """After a rank is gone, all others end soon and don't say that all is well. The clients hear of it."""
+        """After a rank is gone, all others end soon and don't say that all is well."""
         for rank in range(4): self.ends(self.keeper(rank), seconds)
         for rank in range(4): self.assertNotIn('the mover ended with 0, the engine with 0', self.log(rank))
         status, said = self.call('stop.sh')
@@ -674,22 +699,17 @@ class Whole(unittest.TestCase):
         for rank in 0, 2:
             with self.subTest(rank=rank):
                 self.start()
-                dice = random.Random(8)
-                path, body, _, _ = self.request(dice, 'text', True, prompt='go on', most=90000, sampled=False)
-                answer = Answer(path, {**body, 'ignore_eos': True}).until(20)
+                found = self.open_ones()
                 os.kill(self.child(rank, 'mover'), signal.SIGKILL)
-                # It ends, whatever it says.
-                with contextlib.suppress(ConnectionError): answer.whole()
                 self.fails_together(40)
+                self.hear_of_the_end(found)
 
     def test_a_mover_that_hangs(self):
         self.start()
-        dice = random.Random(9)
-        path, body, _, _ = self.request(dice, 'text', True, prompt='go on', most=90000, sampled=False)
-        answer = Answer(path, {**body, 'ignore_eos': True}, limit=200).until(20)
+        found = self.open_ones(limit=200)
         os.kill(self.child(2, 'mover'), signal.SIGSTOP)
-        with contextlib.suppress(ConnectionError): answer.whole()
         self.fails_together(150)
+        self.hear_of_the_end(found)
 
     def test_a_mover_that_never_loads(self):
         (self.home(2) / 'silent').touch()
