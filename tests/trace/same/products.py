@@ -93,13 +93,17 @@ def aligned(at):
 
 def packed(view):
     """The parts of a packed matrix, the exponents that it has most often, and its numbers of rows and columns."""
-    panels, _, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
+    panels, extra, starts, bases, scales, frequent, n, k, *how = view.strip('{}').split()
     name, n, k = panels.removesuffix('.z2b+256'), int(n), int(k)
     at = aligned(256 + n * k // 512 * 96 * 4)
     then = aligned(at + 4 * (n // 2 + 1))
     assert (starts, bases, scales) == (f'{name}.z2b+{at}', f'{name}.z2b+{then}', f'{name}.z2b+{then}')
     assert how[:2] == ['1', '1']
-    return [f'{name}.panels', n * k // 512 * 96, '~', '~', f'{name}.starts', n // 2 + 1], [
+    # Without any other exponents ds41-fast gives a place that holds nothing. It never says how many words there are.
+    some = how[3] != '0'
+    assert not some or extra == f'{name}.z2b+{aligned(then + n * k // 1024)}', extra
+    extra = [f'{name}.extra', '~'] if some else ['~', '~']
+    return [f'{name}.panels', n * k // 512 * 96, *extra, f'{name}.starts', n // 2 + 1], [
         f'{name}.scales', n * k // 1024], int(frequent), (n, k)
 same.packed = packed
 
@@ -158,8 +162,8 @@ def stays_packed(l, view, room):
     assert [*map(int, (n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group))] == [
         made, looked, first, 0, looked, looked, 0, made, 0, 0]
     wide = 8 * int(across)
-    assert (l.grid.replace('x1x1', 'x1'), l.block) == (f'{made // wide}x1', '128' if wide == 32 else '64')
-    l.grid, l.block = f'{made // 32}x1', '128'
+    assert (l.grid, l.block) == (str(made // wide), '128' if wide == 32 else '64')
+    l.grid, l.block = str(made // 32), '128'
     # The index has no kernel of its own for up to eight rows there, and starts late.
     few = 8 if int(m) <= 8 and what == '1' else 16
     if head == '128': l.marks = [*l.marks, *(['overlaps'] if 'overlaps' not in l.marks else [])]
