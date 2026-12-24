@@ -809,6 +809,27 @@ class Whole(unittest.TestCase):
                 self.assertEqual(resumed() - before, 1 if begins else 0)
         self.stop()
 
+    def test_what_the_guide_says(self):
+        """The commands of `docs/running.md` for long prompts that begin alike, as they stand there. `TOKENIZER=FILE` is
+        a real `tokenizer.json`, whose tokens are longer."""
+        guide = (HERE.parent / 'docs' / 'running.md').read_text().split('### Long prompts that begin alike\n')[1]
+        lines = guide.split('```sh\n')[1].split('```')[0]
+        self.assertEqual(lines.count(':8199/'), 2)
+        file = os.environ.get('TOKENIZER')
+        self.start(**({'DS41_TOKENIZER': file} if file else {}))
+        done = subprocess.run(['bash', '-c', lines.replace(':8199/', f':{PORT}/')], capture_output=True, text=True,
+                              timeout=600 * SLOWER)
+        print(done.stdout + done.stderr, file=sys.stderr, flush=True)
+        *answers, exact, checkpoint, resume, miss = done.stdout.splitlines()
+        answers = [json.loads(answer) for answer in answers if answer]
+        for one in answers: self.assertGreaterEqual(one['usage']['prompt_tokens'], 5228)
+        cached = [one['usage']['prompt_tokens_details']['cached_tokens'] for one in answers]
+        self.assertEqual(len(cached), 3)
+        self.assertEqual((cached[0], cached[1] > 0, cached[1] % 128, cached[2]), (0, True, 0, 0), cached)
+        self.assertEqual(answers[1]['choices'][0]['text'], answers[2]['choices'][0]['text'])
+        self.assertEqual(resume, 'ds41_prefix_requests_total{outcome="resume"} 1')
+        self.stop()
+
     def test_stop_texts(self):
         self.start()
         dice = random.Random(4)
