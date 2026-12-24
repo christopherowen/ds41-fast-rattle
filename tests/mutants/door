@@ -104,3 +104,11 @@ const MOST: usize = 8193;
 =>
             if self.lines[at].number == number {
                 let line = self.lines.remove(at + 1);
+----
+events: if waits { READABLE | WRITABLE } else { READABLE }
+=>
+events: if waits { WRITABLE } else { READABLE }
+----
+            all.push(Interest { file: listener, events: READABLE });
+=>
+            all.push(Interest { file: listener, events: READABLE | WRITABLE });

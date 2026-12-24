@@ -17,6 +17,7 @@ ghost { from native.List use length };
 ghost { from Rattle.clerk.specs use are_plain };
 ghost { from Rattle.clerk.specs.Kept use IsKept };
 ghost { from Rattle.desk.specs.State use view_desk };
+ghost { from Rattle.door.specs use interests };
 ghost { from Rattle.http.specs use endless };
 ghost { from std.Bool use true };
 
@@ -208,17 +209,19 @@ impl Door {
         }
     }
 
-    /// The files to wait for. There can be none after `closes`.
+    /// The files to wait for: those of all clients, and that at which new ones come while there is room for one. There
+    /// can be none after `closes`.
     #[total]
     pub fn interests(&self) -> Vec<Interest>
         ensures { length result ≤ 8193 }
+        ensures those { result ≡ interests self.now }
     {
         let mut all = Vec::new();
-        for line in self.lines.as_slice() {
+        for &line in self.lines.as_slice() {
             let waits = self.desk.waiting(line.number).len() > 0;
             all.push(Interest { file: line.socket, events: if waits { READABLE | WRITABLE } else { READABLE } });
         }
-        // With so many connections, others have to wait in Linux.
+        // With so many connections, others have to wait in Linux. The program would never rest if it waited for them.
         if all.len() >= MOST {
             return all;
         }
