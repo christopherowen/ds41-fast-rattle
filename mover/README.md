@@ -200,6 +200,12 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
 
+`failures.py` takes hours, so it isn't run for every state. On 24 December 2026 it ran with the mover of 380a6b9a, as
+all four ranks: 37 kinds of calls, so 105 cases for each rank and 420 in all, and each was handled. In 17 cases of each
+rank the mover ends with status 0, since it only fails to free something, or to ask if it may. `traced` runs alone in
+these cases, with the stand-in for the ring. They haven't been run again with what came later: the repair of four
+kernels in `kernels/prefill/src/cyclic.rs`, and the check of the ring's slots in `mover/src/cluster`.
+
 The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
 to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
 that is listed there, and in the comments of `stage`.

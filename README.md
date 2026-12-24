@@ -51,6 +51,8 @@ What there is:
 | `copies` | Drafts that are copied from a slot's own text: `find` takes what comes after the longest of the last 16 places that end as the text does, within the last 65,536 tokens. The copy stands in the text, and up to 64 tokens before it are the same as at the end | Proved |
 | `shares` | How the rows of a pass are shared among slots: `share` gives each slot some of its up to eight drafts. No other way to share them, with a number of rows that the GPU has a form for, brings more tokens for its time. A pass never has more than 192 rows, or more than it may have | Proved |
 | `chances` | How likely a draft is accepted, from the two numbers that the drafter gives for it, and without floats. The logarithms and powers are the sums that `specs` has, digit by digit. A number that is none, or beyond 0 and 1, does no harm | Proved. How near the sums are to the real functions is measured |
+| `tree` | Which drafts of a single stream are checked when nothing is random, and which second token beside them. `best_tree` and `best_line` try all: no tree with one draft or more, and no line, brings more tokens for its time | Proved. The prices of the passes are measured, and set |
+| `earns` | How much a microsecond is worth to a single stream, from what its last passes brought. It stays between 20 and 180 tokens a second | Proved |
 | `habits` | What a request's drafts did in its last passes, and what that says about the next ones: how many tokens in a row are accepted, and how far copies from the text are right. `choose` takes the length of a copy that brings the most tokens for its time, and no other length up to the limit brings more. Only the request's own passes count | Proved |
 | `drafts` | Where the drafts of each slot come from, and how many of them a pass checks, for up to 64 slots that decode: `plan` before the drafter runs, `cut` after it, and `learn` after the pass. A pass never has more rows than it may, and no draft stands after a request's last token or the model's last position. No other way to share the rows brings more tokens for the time. What a request learns comes only from its own drafts | Proved |
 | `misses` | What the model chose after the last wrong draft, as a second opinion on the next drafts. It changes how likely the drafter's tokens are, but no token comes in or goes, and chances that add up to at most 1 still do | Proved |
@@ -157,7 +159,9 @@ research preview that its authors say isn't maintained or audited.
 | `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 95,971 passes of 25,415 requests, with 1,383,568 slots: the same sources, counts and shares, but for one depth at a bound, where the comparison left out the 173 passes after it |
 | `misses` | `WrongPathReuseState` and `apply_wpr_v2_multi_depth` | 284,877 passes with 1,197,851 guesses, 122,397 of them raised: all within 0.0000000005 |
 | `alone` | `C1AdaptiveDepthState`, `StaticSpecCostTable`, `dual_conf_prefix_limit`, and the tail from the text of `step_locked_tp4` | 1,846,534 questions in 1,000,000 passes, 146,504 of them with a copy and 15,522 with eight drafts, and 61,165 cuts: the same answers |
-| `guesses` | The order in which `step_locked_tp4` uses all of these | 249,694 passes of 42,177 requests that come and go, with 3,247,740 drafts and 8,610 cuts: the same orders for the drafter, and the same drafts for each pass. Both sides are without the trees, and without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
+| `guesses` | The order in which `step_locked_tp4` uses all of these | 438,584 passes of 72,536 requests that come and go, with 5,835,295 drafts, 37,061 cuts and 54,217 greedy trees, 23,526 of them with fewer drafts: the same orders for the drafter, and the same drafts for each pass. One share was so close that the C++'s floats chose otherwise than the same rule in doubles, and the comparison left out the 304 answers after it. Both sides are without branches and sampled trees, and without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
+| `tree` | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8` | 3,400,000 plans, 720,811 of them with a branch and 89,733 with eight drafts: all the same |
+| `earns` | `TreeRenewalState` | 300,000 requests with 3,745,805 answers: at most one part in 9 million apart |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
 | `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
@@ -232,53 +236,59 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. A bug counts as refused if a contract or a proof
+  fails because of it, and not if the proofs only miss the name of a step that the bug took away. With "older rule" such
+  bugs were counted too, so that number can be too high until the package has run again:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
-| `admit` | 95 of 95 | |
-| `resume` | 55 of 55 | |
-| `begin` | 50 of 50 | |
-| `store` | 88 of 88 | |
-| `accept` | 13 of 13 | |
-| `serve` | 59 of 59 | |
-| `turn` | 43 of 43 | |
-| `weave` | 22 of 22 | |
-| `cut` | 73 of 73 | |
-| `step` | 72 of 72 | |
-| `share` | 29 of 29 | |
-| `forwards` | 26 of 26 | |
-| `drive` | 21 of 21 | 18 ran with the drafts in it, and the three of `spare` before those were merged. In one of the three the first error is only that a proof no longer fits the code |
-| `guesses` | 34 of 34 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7 | |
-| `lead` | 10 of 10 | |
-| `stage` | 65 of 65 | |
-| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
-| `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
-| `reads` | 22 of 22 | |
+| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code |
+| `admit` | 95 of 95, older rule | |
+| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
+| `begin` | 50 of 50, older rule | |
+| `store` | 88 of 88, older rule | |
+| `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
+| `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
+| `turn` | 43 of 43, older rule | |
+| `weave` | 22 of 22, older rule | |
+| `cut` | 73 of 73, older rule | |
+| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
+| `share` | 29 of 29, older rule | |
+| `forwards` | 26 of 26, older rule | |
+| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged |
+| `tree` | 33 of 33 | |
+| `earns` | 19 of 19 | |
+| `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
+| `pipes` | 7 of 7, older rule | |
+| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
+| `stage` | 65 of 65, older rule | |
+| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
-| `answers` | 32 of 32 | |
-| `desk` | 66 of 66 | |
+| `answers` | 48 of 48 | |
+| `desk` | 66 of 66, older rule | |
 | `job` | 29 of 29 | |
 | `intake` | 54 of 54 | |
-| `seat` | 41 of 41 | |
-| `talks` | 20 of 20 | |
-| `links` | 61 of 61 | |
-| `rounds` | 42 of 42 | |
-| `pace` | 30 of 30 | |
+| `clerk` | 21 of 21 | |
+| `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
+| `seat` | 41 of 41, older rule | |
+| `talks` | 20 of 20, older rule | |
+| `links` | 61 of 61, older rule | |
+| `rounds` | 42 of 42, older rule | |
+| `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
-| `images` | 54 of 54 | |
-| `gallery` | 64 of 64 | |
-| `gauges` | 26 of 26 | |
-| `digest` | 24 of 24 | |
-| `tokens` | 45 of 45 | |
+| `images` | 54 of 54, older rule | |
+| `gallery` | 64 of 64, older rule | |
+| `gauges` | 26 of 26, older rule | |
+| `digest` | 24 of 24, older rule | |
+| `tokens` | 48 of 48 | |
 | `chat` | 23 of 23 | |
-| `shelf` | 30 of 30 | |
-| `label` | 26 of 26 | |
-| `recall` | 46 of 46 | |
-| `lists` | 26 of 26 | |
+| `shelf` | 30 of 30, older rule | |
+| `label` | 26 of 26, older rule | |
+| `recall` | 46 of 46, older rule | |
+| `lists` | 26 of 26, older rule | |
 | `copies` | 24 of 24 | |
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
@@ -286,16 +296,16 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `alone` | 24 of 24 | |
 | `drafts` | 22 of 22 | |
 | `misses` | 18 of 18 | |
-| `json` | 24 of 24 | |
+| `json` | 24 of 24, older rule | |
 | `decimal` | 86 of 86 | |
-| `http` | 33 of 33 | |
-| `responses` | 34 of 34 | |
-| `respond` | 31 of 31 | |
+| `http` | 33 of 33, older rule | |
+| `responses` | 34 of 34, older rule | |
+| `respond` | 31 of 31, older rule | |
 | `ask` | 53 of 53 | |
-| `wire` | 53 of 53 | |
-| `schema` | 43 of 43 | |
-| `grammar` | 47 of 47 | |
-| `masks` | 35 of 35 | |
+| `wire` | 53 of 53, older rule | |
+| `schema` | 43 of 43, older rule | |
+| `grammar` | 47 of 47, older rule | |
+| `masks` | 35 of 35, older rule | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -331,8 +341,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. On x86-64, with `strace` and the engine 5ec2dc44… from c2bdad5b, 27 of its 28 tests passed. It
+  computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
+  One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -398,12 +409,22 @@ all ranks got the same orders, but for those of a `Map` without memory.
     stood still for 12. Movers that need 5 seconds for it make the same stop fail natively. It has more time now, see below.
   - Natively, the test with hardly any CPU ran 200 times in a row without a failure (x86-64, f3d18334…). There rank 0 was
     starved for 30 seconds, and no answer lay there for 35, since it looks whenever it runs.
+- The ARM64 engine d6003fcb…, from 3c2b1f1a and with all proofs, ran in the same emulated computer, a `neoverse-n2`. There a
+  start, a stream and a stop passed, also with the slots and the memory that `start.sh` chooses, and so did a rank 0 with
+  hardly any CPU. With DeepSeek's `tokenizer.json` it was ready after 2,253 seconds, since that computer is slow. It answered
+  all that `tests/digests/first.py ask` asks, and stopped with 0 on all ranks. Each of these ran once.
+  - An engine before it, eac73b8c…, failed that stop. It freed the vocabulary before the last order, which took more than 13
+    seconds there, and so rank 3 was late. Now it gives the last order first, and leaves the freeing to Linux. No test and no
+    contract would notice if somebody changed that order again.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
   12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
 - The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
   of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
+  The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
+  one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
+  others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.
