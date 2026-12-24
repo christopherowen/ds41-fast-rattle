@@ -759,11 +759,14 @@ class Whole(unittest.TestCase):
         self.assertEqual(count[0], clients * each)
 
     def memory(self):
-        """How many KiB of its own each rank's engine has in memory."""
+        """How many KiB of its own each rank's engine has in memory: those in pages of the usual size, and those in huge
+        ones."""
         found = []
         for rank in range(4):
-            said = Path(f'/proc/{self.child(rank, "engine")}/status').read_text()
-            found.append(int(re.search(r'RssAnon:\s+(\d+) kB', said)[1]))
+            said = Path(f'/proc/{self.child(rank, "engine")}/smaps_rollup').read_text()
+            own, huge = (int(re.search(rf'^{name}:\s+(\d+) kB', said, re.M)[1])
+                         for name in ('Anonymous', 'AnonHugePages'))
+            found.append((own - huge, huge))
         return found
 
     def test_the_memory_stays_the_same(self):
@@ -775,8 +778,11 @@ class Whole(unittest.TestCase):
             seen.append(self.memory())
             print(f'after {(turn + 1) * 8 * count} requests: {seen[-1]} KiB', file=sys.stderr, flush=True)
         for rank in range(4):
-            grown = seen[-1][rank] - seen[2][rank]
-            self.assertLess(grown, 1024 + seen[2][rank] // 50, f'rank {rank}, in KiB: {[one[rank] for one in seen]}')
+            said = f'rank {rank}, in KiB: {[one[rank] for one in seen]}'
+            (before, huge), (after, more) = seen[2][rank], seen[-1][rank]
+            self.assertLess(after - before, 1024 + (before + huge) // 50, said)
+            # The allocator takes 2 MiB at once, and where they lie the kernel may give one page for all of them.
+            self.assertLessEqual(more - huge, 2048, said)
         self.stop()
 
     def test_the_same_start_again(self):
@@ -799,6 +805,46 @@ class Whole(unittest.TestCase):
         self.check(Answer(path, body).whole(), want, tokens, 'text', False)
         usage = self.check(Answer(path, {**body, 'cache_salt': 'other'}).whole(), want, tokens, 'text', False)
         self.assertEqual(usage['cached'], 0)
+        self.stop()
+
+    def test_rows_that_run_again(self):
+        """A long prompt like an earlier one, but with another end. No checkpoint fits, so it takes over rows of the
+        other slot and runs some of them again. `docs/running.md` has the same for a first look at four Sparks."""
+        self.start()
+        def resumed(): return self.numbers()['ds41_prefix_requests_total{outcome="resume"}']
+        dice = random.Random(17)
+        for total, shared, begins in (5228, 5227, 128), (6000, 4000, 896), (9000, 2688, 128), (6000, 2687, 0):
+            with self.subTest(total=total, shared=shared):
+                one = [START, *(dice.randrange(FIRST, FEW) for _ in range(total - 1))]
+                other = one[:shared] + [token + 1 if token < FEW - 1 else FIRST for token in one[shared:]]
+                before = resumed()
+                for prompt, salt in (one, 'one'), (other, 'one'), (other, 'other'):
+                    path, body, tokens, want = self.request(dice, 'text', False, prompt=prompt, most=20, sampled=False)
+                    body['cache_salt'] = f'{salt} {total} {shared}'
+                    usage = self.check(Answer(path, body).whole(), want, tokens, 'text', False)
+                    self.assertEqual(usage['cached'], begins if prompt is other and salt == 'one' else 0)
+                self.assertEqual(resumed() - before, 1 if begins else 0)
+        self.stop()
+
+    def test_what_the_guide_says(self):
+        """The commands of `docs/running.md` for long prompts that begin alike, as they stand there. `TOKENIZER=FILE` is
+        a real `tokenizer.json`, whose tokens are longer."""
+        guide = (HERE.parent / 'docs' / 'running.md').read_text().split('### Long prompts that begin alike\n')[1]
+        lines = guide.split('```sh\n')[1].split('```')[0]
+        self.assertEqual(lines.count(':8199/'), 2)
+        file = os.environ.get('TOKENIZER')
+        self.start(**({'DS41_TOKENIZER': file} if file else {}))
+        done = subprocess.run(['bash', '-c', lines.replace(':8199/', f':{PORT}/')], capture_output=True, text=True,
+                              timeout=600 * SLOWER)
+        print(done.stdout + done.stderr, file=sys.stderr, flush=True)
+        *answers, exact, checkpoint, resume, miss = done.stdout.splitlines()
+        answers = [json.loads(answer) for answer in answers if answer]
+        for one in answers: self.assertGreaterEqual(one['usage']['prompt_tokens'], 5228)
+        cached = [one['usage']['prompt_tokens_details']['cached_tokens'] for one in answers]
+        self.assertEqual(len(cached), 3)
+        self.assertEqual((cached[0], cached[1] > 0, cached[1] % 128, cached[2]), (0, True, 0, 0), cached)
+        self.assertEqual(answers[1]['choices'][0]['text'], answers[2]['choices'][0]['text'])
+        self.assertEqual(resume, 'ds41_prefix_requests_total{outcome="resume"} 1')
         self.stop()
 
     def test_stop_texts(self):

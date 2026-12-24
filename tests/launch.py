@@ -273,7 +273,7 @@ class Launch(unittest.TestCase):
 
     def test_ranks_that_stop_each_other(self):
         # As in the engine, all ranks end when rank 0 does. So a keeper can be gone just before its signal.
-        for i in range(12):
+        for i in range(int(os.environ.get('ROUNDS', 12))):
             with self.subTest(i):
                 self.start()
                 keepers = [self.keeper(rank) for rank in range(4)]

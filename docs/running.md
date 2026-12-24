@@ -272,6 +272,37 @@ threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
    (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only.
 5. **Then** how fast it is. Before 4 there is no point in it.
+6. **Do long prompts that begin alike work?** They bring two orders that no real mover has had from the engine yet.
+   [Below](#long-prompts-that-begin-alike) is how to see them.
+
+### Long prompts that begin alike
+
+A prompt that goes on after an earlier one uses its checkpoint. If it leaves the earlier one before its end, no checkpoint
+fits. Then it takes over the rows that both have, and runs the last of them again: the orders `Replay` and `Ahead`. That
+takes a prompt of 5,228 tokens or more, of which 2,688 or more are the same.
+
+```sh
+ask() { python3 -c 'import json, sys; print(json.dumps({"model": "deepseek-v4.1-flash-1214", "prompt": sys.stdin.read(),
+  "temperature": 0, "max_tokens": 32, "cache_salt": sys.argv[1]}))' "$1" |
+  curl -s http://127.0.0.1:8199/v1/completions -H 'Content-Type: application/json' -d @-; echo; }
+seq 1 3000 | ask one
+(seq 1 2500; seq 5000 5500) | ask one
+(seq 1 2500; seq 5000 5500) | ask other
+curl -s http://127.0.0.1:8199/metrics | grep '^ds41_prefix_requests_total'
+```
+
+- All three have to say 5,228 `prompt_tokens` or more. If not, take longer rows of numbers.
+- The second one has to say `cached_tokens` above 0, a multiple of 128, and the metrics `outcome="resume"` 1.
+- The third one has the same prompt with another salt, so it may use nothing, and has `cached_tokens` 0. **Its text has to
+  be that of the second one.** If it isn't, the rows that were taken over are wrong, or not enough of them ran again.
+- The log says nothing about orders that go well. If the mover refuses one, rank 0 says `rank 2 is gone, or its mover
+  failed`, and the reason is in that rank's log.
+
+With stand-ins for the GPUs this works (`tests/whole.py`). The real mover has had these orders only from scripts, since a
+prompt of that length takes too long where the kernels are interpreted.
+
+No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
+doesn't make any yet.
 
 ## If it ends by itself
 
