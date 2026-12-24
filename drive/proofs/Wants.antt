@@ -1,0 +1,42 @@
+-- The goal about a request that waits, where nobody looks at its text.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Wants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use must
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.types use request-Waiting as Waiting
+from Rattle.pool.types use Backing
+from Rattle.slabs.specs use fewer_in, wanted_in, wants_in
+from Rattle.slabs.types use Slabs
+from native.List use length
+from std.List use List, []
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nothing : {slabs : Slabs} {backing : Backing} {pages lacks free : ℕ} → 0 < lacks → wanted_in slabs backing pages lacks free ≡ []
+    → fewer_in slabs backing pages lacks free ≡ [] → [] ≡ wants_in slabs backing pages lacks lacks free
+nothing some wanted fewer = grind only (some, wanted, fewer)
+
+pub books-impl-Books-wants-returns-then-not-may_get-clause-slabs :
+  goal.books-impl-Books-wants-returns-then-not-may_get-clause-slabs-goal
+books-impl-Books-wants-returns-then-not-may_get-clause-slabs it one rest waits =
+    let (wanted, fewer) = it.may_get.ensures.never it.if-not-may_get.is in
+    let slabs = it.args.self.now.slabs in
+    let pages = it.args.self.now.pages in
+    let free = it.args.self.now.now.free in
+    let first : it.element-value.value ≡ one = grind only (it.element-value.is, it.deref-one.ensures.value, waits) in
+    let memory = it.memory-memory.ensures.value in
+    let lacks : it.must.result ≡ must (length one.request.prompt + one.request.most) it.args.engine.now.memory =
+      it.must.ensures.value
+        ∙ ap (λ end. must end it.memory-memory.result.now)
+          (ap (◌+ it.element-value.value.request.most) (it.len-2.ensures.value ∙ ap length it.as_slice-prompt.ensures.value)
+            ∙ ap (λ (one : Waiting). length one.request.prompt + one.request.most) first)
+        ∙ ap (must (length one.request.prompt + one.request.most)) memory in
+    let backing = it.backing.ensures.is ∙ ap (λ memory. memory.slots.pool.backing) memory in
+    let none = nothing {slabs = slabs} {backing = it.backing.result.now} {pages = pages} {free = free}
+      (it.may_get.ensures.lacks it.if-not-may_get.is) (wanted it.must.result omega) fewer in
+    subst (λ least. (lacks : ℕ) × (least ≤ lacks)
+        × (it.new-then-not-may_get.result ≡ wants_in slabs it.args.engine.now.memory.slots.pool.backing pages lacks least free)) lacks
+      (it.must.result, omega,
+        it.new-then-not-may_get.ensures.value ∙ none
+          ∙ ap (λ backing. wants_in slabs backing pages it.must.result it.must.result free) backing)

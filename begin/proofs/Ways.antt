@@ -281,7 +281,7 @@ impl-Pasts-donors-returns-clause-short it at donor found =
     let sound : promised engine.memory.active ≤ engine.memory.capacity =
       subst (λ (memory : Memory). promised memory.active ≤ memory.capacity) it.memory.ensures.value
         it.memory.range-invariant.sound.fits in
-    subst (λ (donor : Donor). length donor.tokens ≤ engine.memory.capacity) (sym is)
+    subst (λ (donor : Donor). length donor.tokens.now ≤ engine.memory.capacity) (sym is)
       (short-donor pasts engine it.args.salt limits one.slot it.ranges.engine-invariant.sane sound)
 
 pub impl-Pasts-within-choose-choice-requires-clause-donors_fit :

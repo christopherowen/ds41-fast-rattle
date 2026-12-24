@@ -338,11 +338,11 @@ impl Pasts {
 
     /// The slots that run, as `resume` has to know them.
     #[total]
-    fn donors(&self, engine: &Engine, salt: u64, limits: &[u32]) -> Vec<Donor>
+    fn donors<'a>(&self, engine: &'a Engine, salt: u64, limits: &[u32]) -> Vec<Donor<'a>>
         ensures is { result ≡ donors_of self.now engine.now salt limits.now engine.now.memory.active }
         // A prompt is not longer than what the engine has pages for.
         ensures short {
-            (at : ℕ) (donor : _) → get_elem? result at ≡ Some donor → length donor.tokens ≤ engine.now.memory.capacity
+            (at : ℕ) (donor : _) → get_elem? result at ≡ Some donor → length donor.tokens.now ≤ engine.now.memory.capacity
         }
     {
         let active = engine.memory().active();
@@ -355,13 +355,13 @@ impl Pasts {
     }
 
     #[total]
-    fn donor(&self, engine: &Engine, salt: u64, limits: &[u32], slot: u32) -> Donor
+    fn donor<'a>(&self, engine: &'a Engine, salt: u64, limits: &[u32], slot: u32) -> Donor<'a>
         requires { slot < engine.now.memory.count }
         ensures { result ≡ donor_of self.now engine.now salt limits.now slot }
     {
         let Some(job) = engine.job(slot) else {
             return Donor {
-                tokens: Vec::new(), most: 0, done: 0, next: 0, next_as_full: false, entries: Entries::Ready(0),
+                tokens: &[], most: 0, done: 0, next: 0, next_as_full: false, entries: Entries::Ready(0),
                 same_class: 0,
             };
         };
@@ -370,7 +370,7 @@ impl Pasts {
         let lends = !past.waits && past.salt == salt;
         let done = if past.again == 0 { held } else { past.again };
         Donor {
-            tokens: tokens(engine.text(slot), 0, job.prompt),
+            tokens: engine.text(slot).split_at(job.prompt as usize).0,
             most: if lends { number(limits, slot) } else { 0 },
             done,
             next: less(past.until, done),

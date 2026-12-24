@@ -1,0 +1,95 @@
+-- When it is no use to ask for slabs.
+
+from RattleGenerated.Prelude use ThisTarget
+mod In_vain {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from Rattle.pool.specs use pages_in
+from Rattle.pool.types use Backing
+use Rattle.slabs.crate.needs {𝓁} as goal
+from Rattle.slabs.specs use allows, choose, fewer_in, if_allowed, wanted_in
+from Rattle.slabs.types use Refused, Slabs
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Who lacks more pages gets as many slabs at least.
+no-fewer : (size pages : ℕ) (mapped : List Bool) (slab few many more : ℕ) → few ≤ many
+    → length (choose size pages mapped slab few 0) ≤ length (choose size pages mapped slab many more)
+no-fewer _ _ [] _ _ _ _ _ = omega
+no-fewer size pages (true ∷ rest) slab few many more less = no-fewer size pages rest (suc slab) few many more less
+no-fewer _ _ (false ∷ _) _ zero _ _ _ = omega
+no-fewer _ _ (false ∷ _) _ (suc _) zero _ less = absurd (omega only less)
+no-fewer size pages (false ∷ rest) slab (suc few) (suc many) more less =
+    let later = no-fewer size pages rest (suc slab) (suc few - pages_in slab size pages) (suc many - pages_in slab size pages) more
+      (omega only less) in
+    omega only later
+
+-- If none is found for a page, all have memory.
+all-have : (size pages : ℕ) (mapped : List Bool) (slab must : ℕ) → choose size pages mapped slab (suc must) 0 ≡ []
+    → (lacks more : ℕ) → choose size pages mapped slab lacks more ≡ []
+all-have _ _ [] _ _ _ _ _ = refl
+all-have size pages (true ∷ rest) slab must none lacks more = all-have size pages rest (suc slab) must none lacks more
+all-have _ _ (false ∷ _) _ _ none _ _ = absurd (grind only none)
+
+refused-more : (refused : Option Refused) (few many free : ℕ) → few ≤ many → allows refused few free ≡ false
+    → allows refused many free ≡ false
+refused-more None _ _ _ _ refuses = absurd (grind only refuses)
+refused-more (Some last) few many free less refuses = grind only (refuses, less)
+
+empty : (list : List ℕ) → length list ≡ 0 → list ≡ []
+empty [] _ = refl
+empty (_ ∷ _) none = absurd (omega only none)
+
+abbrev pub chosen : Backing → (pages lacks more : ℕ) → List ℕ
+chosen backing pages = choose backing.slab pages backing.mapped 0
+
+mod _ (slabs : Slabs) (backing : Backing) (pages must free : ℕ) where
+
+  -- Either way the list is one that nobody gets, or empty.
+  mod _ (refuses : (lacks more : ℕ) → must ≤ lacks
+      → (chosen backing pages lacks more ≡ []) ⊎ (allows slabs.refused (length (chosen backing pages lacks more)) free ≡ false)) where
+    gone : (lacks more : ℕ) → must ≤ lacks → if_allowed slabs.refused free (chosen backing pages lacks more) [] ≡ []
+    gone lacks more enough = elim (refuses lacks more enough) [ inl none ↦ grind only none | inr refused ↦ grind only refused ]
+
+    pub nothing-wanted : (lacks : ℕ) → must ≤ lacks → wanted_in slabs backing pages lacks free ≡ []
+    nothing-wanted zero _ = refl
+    nothing-wanted (suc lacks) enough =
+        let first = refuses (suc lacks) slabs.config.more enough in
+        let then = gone (suc lacks) 0 enough in
+        elim first [ inl none ↦ grind only (none, then) | inr refused ↦ grind only (refused, then) ]
+
+    pub none-fewer : fewer_in slabs backing pages must free ≡ []
+    none-fewer = gone must _ omega
+
+pub impl-Slabs-may_get-returns-clause-never : goal.impl-Slabs-may_get-returns-clause-never-goal
+impl-Slabs-may_get-returns-clause-never it is_false =
+    let slabs = it.args.self.now in
+    let backing = it.args.backing.now in
+    let few : it.len-least.result ≡ length (chosen backing it.args.pages it.args.must 0) =
+      it.len-least.ensures.value ∙ ap length it.choose.ensures.value in
+    let refuses : (lacks more : ℕ) → it.args.must ≤ lacks
+        → (chosen backing it.args.pages lacks more ≡ [])
+          ⊎ (allows slabs.refused (length (chosen backing it.args.pages lacks more)) it.args.free ≡ false) =
+      λ lacks more enough. elim it.after-if-least.branch [
+        | inl way ↦ absurd (grind only (way.value-is, is_false))
+        | inr way ↦ elim way.not-then-least.branch [
+            | inl none ↦
+                inl (nothing it.args.must (λ zero. it.if-must-eq0.is zero)
+                  (empty (chosen backing it.args.pages it.args.must 0) (omega only (few, none.if-least.is)))
+                  lacks more)
+            | inr refused ↦
+                let more-of-them = no-fewer backing.slab it.args.pages backing.mapped 0 it.args.must lacks more enough in
+                inr (refused-more slabs.refused it.len-least.result (length (chosen backing it.args.pages lacks more))
+                  it.args.free (omega only (few, more-of-them)) (sym refused.allows.ensures.value ∙ refused.if-allows.is))
+          ]
+      ] in
+    (nothing-wanted slabs backing it.args.pages it.args.must it.args.free refuses, none-fewer slabs backing it.args.pages it.args.must it.args.free refuses)
+  where
+  nothing : (must : ℕ) → (must ≡ 0 → ⊥)
+      → choose it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 must 0 ≡ []
+      → (lacks more : ℕ) → choose it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 lacks more ≡ []
+  nothing zero some _ _ _ = absurd (some refl)
+  nothing (suc must) _ none = all-have it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 must none
