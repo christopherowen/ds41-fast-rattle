@@ -334,6 +334,19 @@ def _(rng, band=2, there=1, ago=0, **how):
     return r.sides(b, Call('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', grid, 256, [*cpp, 'state', band]), Call('add_quarter_to_rows_of_band', grid, 256, [*port, band]))
 
 
+@test('add_quarters, in bands', cases=[dict(rank=rank) for rank in range(4)])
+def _(rng, rank, rows=5, width=1280, bands=2):
+    """What ds41-fast adds up at once for 640 to 768 rows has the same bits as the sums of bands of columns, for the same floats of each rank."""
+    n, columns = rows * width, width // bands; r = received(rng, 4 * n, data=floats, rank=rank); sent = floats(rng, (4, rows, width)); a = floats(rng, 4 * n); a[rank * n:(rank + 1) * n] = sent[rank].reshape(-1)
+    part = lambda of, band: sent[of][:, band * columns:(band + 1) * columns].copy()
+    for k in range(3):
+        for seq, its in [(r.seq, sent[rank ^ k + 1])] + [(r.seq - 1 - band, part(rank ^ k + 1, band)) for band in range(bands)]: at = r.place(r.slot(seq), 'receive', k); r.slab[at:at + its.nbytes] = its.view(np.uint8).reshape(-1)
+    for band in range(bands): r.write(r.state, 480 + 8 * band, r.seq - 1 - band); r.write(r.state, 576 + 4 * band, 1, dtype=np.uint32)
+    b = r.buffers(a=a, out=junk(rng, n, np.uint16), more=junk(rng, 4, np.uint16), **{f'own{band}': part(rank, band).reshape(-1) for band in range(bands)})
+    return r.sides(b, Call('ds41_ring_reduce_rs_f32_to_bf16_kernel', blocks(n, 48), 256, ['control', 'a', 'out', n, 0, n, 0, 'state']),
+                   [Call('add_quarter_to_rows_of_band', blocks(n // bands, 48), 256, [STATE, SLAB, Slice(f'own{band}'), Slice('out'), Slice('more', 0), width, columns, band * columns, 0, band]) for band in range(bands)])
+
+
 SUMS = [it for it in RANKS if 'lag' not in it] + [dict(rank=3), dict(n=1023), dict(n=700, extra=4), dict(n=700, off=4), dict(failed=1)]
 
 
