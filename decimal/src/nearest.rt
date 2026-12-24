@@ -176,9 +176,11 @@ pub fn nearest(format: Format, num: &[u32], den: &[u32], guess: u64) -> u64
 {
     let mut low = 0;
     let mut high = format.ones * format.hidden;
+    // Beyond the largest float it is the largest one.
+    let first = guess.min(high.saturating_sub(1));
     let mut turn: u32 = 0;
     while turn < 4 {
-        let at = if turn < 3 { guess.saturating_add(turn as u64) } else { guess.saturating_sub(1) };
+        let at = if turn < 3 { first.saturating_add(turn as u64) } else { first.saturating_sub(1) };
         if low < at && at < high {
             if is_from(format, at, num, den) {
                 low = at;

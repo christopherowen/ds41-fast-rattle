@@ -36,10 +36,9 @@ big-minus = record {
 
 abbrev pub big-at_most {𝓁} : given.big-at_most-given {𝓁, _}
 big-at_most = record {
-  loop-at = λ now. (specs.big (take now.at now.one.now) < specs.weight now.at)
-      × (specs.big (take now.at now.other.now) < specs.weight now.at)
-      × (now.is ≡ leb (specs.big (take now.at now.one.now)) (specs.big (take now.at now.other.now)));
-  loop-at-measure = λ now. (length now.one + length now.other) - now.at;
+  loop-at = λ now. leb (specs.big (take now.at now.one.now)) (specs.big (take now.at now.other.now))
+      ≡ leb (specs.big now.one.now) (specs.big now.other.now);
+  loop-at-measure = λ now. now.at;
 }
 
 abbrev pub big-plus {𝓁} : given.big-plus-given {𝓁, _}

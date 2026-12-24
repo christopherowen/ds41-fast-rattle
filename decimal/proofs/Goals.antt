@@ -3,8 +3,8 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.decimal.crate.needs {𝓁} as goal
 from Rattle.decimal.crate.proofs.Bigs use
-    big-append, doubled, get-is, get-none, leb-common, limb-more, long-end, long-on, minus-end, minus-on, most-end,
-    most-on, plus-end, plus-on, times-end, times-on
+    big-append, doubled, get-is, get-none, halves, leb-common, limb-more, long-end, long-on, minus-end, minus-on,
+    most-end, most-on, plus-end, plus-on, times-end, times-on
 from Rattle.decimal.crate.proofs.Digits use
     ended, enough, low-is, place-less, size-least, size-most, size-some, step-more, step-next, step-some, went-on
 from Rattle.decimal.crate.proofs.Ends use
@@ -64,28 +64,37 @@ big-minus-loop-at-preserved it =
 pub big-minus-returns : goal.big-minus-returns-goal
 big-minus-returns it = grind (minus-end it.loop-at.out it.args.from.now it.args.what.now it.loop-at.borrow)
 
+pub big-at_most-loop-at-init : goal.big-at_most-loop-at-init-goal
+big-at_most-loop-at-init it =
+    most-end it.args.one.now it.args.other.now it.max-at.result (grind) (grind)
+
+pub big-at_most-returns-then-left-right : goal.big-at_most-returns-then-left-right-goal
+big-at_most-returns-then-left-right it =
+    let one = it.args.one.now in let other = it.args.other.now in let at = it.at.result in
+    let a = it.limb_at.result in let b = it.limb_at-2.result in
+    let next : it.loop-at.at ≡ suc at = omega in
+    let step = most-on one other at a b (omega) (omega) (grind) (grind)
+      (big-part-less {𝓁} one at (grind)) (big-part-less {𝓁} other at (grind)) in
+    let all : leb (big (take (suc at) one)) (big (take (suc at) other)) ≡ leb (big one) (big other) =
+        subst (λ n. leb (big (take n one)) (big (take n other)) ≡ leb (big one) (big other)) next
+          it.loop-at.invariant in
+    let order : (a < b) ⊎ (b < a) = omega only (it.if-left-right.is) in
+    elim order [
+      | inl less ↦ grind only (less, step.3 less, all)
+      | inr more ↦ grind only (more, step.4 more, all)
+    ]
+
 pub big-at_most-loop-at-preserved : goal.big-at_most-loop-at-preserved-goal
 big-at_most-loop-at-preserved it =
-    let one = it.args.one.now in let other = it.args.other.now in let at = it.loop-at.at in
-    let a = it.limb_at.result in let b = it.limb_at-then-at-len.result in
-    let next : it.at.result ≡ suc at = omega in
-    let step = most-on one other at a b (omega) (omega) (grind) (grind) (grind) (grind) in
-    let is : it.if-left-right.is ≡ leb (big (take (suc at) one)) (big (take (suc at) other)) =
-          elim it.if-left-right.branch [
-            | inl way ↦
-                let order : (a < b) ⊎ (b < a) = omega only (way.if-left-right.is) in
-                elim order [
-                  | inl less ↦ grind only (way.is-is, way.is.is, less, step.3 less)
-                  | inr more ↦ grind only (way.is-is, way.is.is, more, step.4 more)
-                ]
-            | inr way ↦ way.is-is ∙ (it.loop-at.invariant.2 ∙ sym (step.2 way.if-left-right.is))
-          ] in
-    (subst (λ n. big (take n one) < weight n) (sym next) step.0,
-      subst (λ n. big (take n other) < weight n) (sym next) step.1,
-      is ∙ ap (λ n. leb (big (take n one)) (big (take n other))) (sym next))
-
-pub big-at_most-returns : goal.big-at_most-returns-goal
-big-at_most-returns it = grind (most-end it.args.one.now it.args.other.now it.loop-at.at (grind) (grind))
+    let one = it.args.one.now in let other = it.args.other.now in let at = it.at.result in
+    let a = it.limb_at.result in let b = it.limb_at-2.result in
+    let next : it.loop-at.at ≡ suc at = omega in
+    let step = most-on one other at a b (omega) (omega) (grind) (grind)
+      (big-part-less {𝓁} one at (grind)) (big-part-less {𝓁} other at (grind)) in
+    let all : leb (big (take (suc at) one)) (big (take (suc at) other)) ≡ leb (big one) (big other) =
+        subst (λ n. leb (big (take n one)) (big (take n other)) ≡ leb (big one) (big other)) next
+          it.loop-at.invariant in
+    sym (step.2 it.if-left-right.is) ∙ all
 
 pub big-plus-loop-at-preserved : goal.big-plus-loop-at-preserved-goal
 big-plus-loop-at-preserved it =
@@ -114,8 +123,9 @@ big-shifted-loop-more-preserved it =
 
 pub big-times_long-loop-low-preserved : goal.big-times_long-loop-low-preserved-goal
 big-times_long-loop-low-preserved it =
-    grind (long-on it.loop-low.out it.borrow-next.new it.in-Some.field-0.now it.args.by it.loop-low.carry (omega)
-      (omega) (omega))
+    let low = it.in-Some.field-0.now in
+    grind (long-on it.loop-low.out it.borrow-next.new low it.args.by it.loop-low.carry (omega) (omega) (omega),
+      halves low it.args.by it.loop-low.carry (omega) (omega) (omega))
 
 pub big-times_long-returns : goal.big-times_long-returns-goal
 big-times_long-returns it = grind (long-end it.loop-low.out it.loop-low.carry)

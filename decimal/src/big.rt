@@ -97,31 +97,32 @@ pub fn shifted(number: &[u32], by: usize) -> Vec<u32>
 pub fn times_long(number: &[u32], by: u64) -> Vec<u32>
     ensures { big result ≡ big number.now * by }
 {
+    // In halves, since a division of 128 bits takes far longer than all the rest.
+    let (first, second) = (by % LIMB, by / LIMB);
     let mut out: Vec<u32> = Vec::with_capacity(number.len().saturating_add(2));
     let mut carry: u64 = 0;
     for &low in number {
-        let sum = low as u128 * by as u128 + carry as u128;
-        out.push((sum % LIMB as u128) as u32);
-        carry = (sum / LIMB as u128) as u64;
+        let sum = low as u64 * first + carry % LIMB;
+        out.push((sum % LIMB) as u32);
+        carry = low as u64 * second + carry / LIMB + sum / LIMB;
     }
     out.push((carry % LIMB) as u32);
     out.push((carry / LIMB) as u32);
     out
 }
 
-/// If `one` isn't above `other`.
+/// If `one` isn't above `other`. The first limb that differs says it, from the last one on.
 #[total]
 pub fn at_most(one: &[u32], other: &[u32]) -> bool
     ensures { result ≡ leb (big one.now) (big other.now) }
 {
-    let mut is = true;
-    let mut at = 0;
-    while at < one.len() || at < other.len() {
+    let mut at = one.len().max(other.len());
+    while at > 0 {
+        at -= 1;
         let (left, right) = (limb_at(one, at), limb_at(other, at));
         if left != right {
-            is = left < right;
+            return left < right;
         }
-        at += 1;
     }
-    is
+    true
 }
