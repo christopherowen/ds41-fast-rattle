@@ -67,11 +67,9 @@ numbers = record {
 
 abbrev pub raised {𝓁} : given.raised-given {𝓁, _}
 raised = record {
-  loop-index = λ now.
-      (now.index ≤ length now.seen.now) × (length now.all ≡ now.index)
-        × (now.all ++ specs.raised (drop now.index now.seen.now) (drop now.index now.guesses.now)
-          ≡ specs.raised now.seen.now now.guesses.now);
-  loop-index-measure = λ now. length now.seen - now.index;
+  loop-guess = λ now.
+      (now.all ++ specs.raised now.guess-iterator ≡ specs.raised now.guesses.now)
+        × (length now.all + length now.guess-iterator ≡ length now.guesses.now);
 }
 
 abbrev pub rows_after {𝓁} : given.rows_after-given {𝓁, _}

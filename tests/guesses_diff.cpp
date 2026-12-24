@@ -14,6 +14,7 @@
 #include "ds41_c1_routing_tree.hpp"
 #include "ds41_gumbel_top8_switch.hpp"
 #include "ds41_hybrid_toprace.hpp"
+#include "ds41_oco_sam_hfd.hpp"
 
 namespace {
 constexpr uint32_t kNone = 0xffffffffu;
@@ -37,6 +38,12 @@ struct Want {
     Words order; // empty for `ready`
     std::vector<Words> drafts;
 };
+
+std::string show(const Words& list) {
+    std::string all = " [";
+    for (const uint32_t one : list) all += (all.size() > 2 ? " " : "") + std::to_string(one);
+    return all + "]";
+}
 
 int extra_us(const Request& r) { return int(times.floor_us(r.next_pos) - times.floor_us(0)); }
 
@@ -94,6 +101,12 @@ int stay(const Request& r, More& m, int k, const Heard& heard) {
     (void)ds41::p23b::apply_wpr_v2_multi_depth(m.miss, r.next_pos, k, 7, r.temperature, m.top_p, m.top_k, token, second,
                                                third, one, two, three, true, true, true);
     m.miss.clear();
+    // `DS41_OCO_GUMBEL_CAL` is off, so this only makes 0 of what is no chance.
+    ds41::p25b::OcoGumbelConfig off;
+    off.enabled = off.logit_temp_enabled = false;
+    ds41::p25b::OcoGumbelCalibrator calibrator;
+    calibrator.reset(off);
+    calibrator.calibrate_tree_probs(k, one, two, three, one, two, three);
     ds41::routing::DualConfCutoffConfig cutoff{};
     cutoff.enabled = true;
     cutoff.canonicalize();
@@ -136,7 +149,8 @@ int main(int argc, char** argv) {
             r.temperature = below(2) ? 0.0f : below(3) ? 0.6f : 1.0f;
             const int kinds[] = {2, 5, 50, 5000};
             r.kinds = kinds[below(4)], r.again = below(100), r.right = 30 + below(71);
-            for (int left = 1 + (below(5) ? below(400) : below(4)); left; --left) r.text.push_back(next_token(r));
+            // A slot writes from the token after its prompt on, so there are at least two.
+            for (int left = 2 + (below(5) ? below(400) : below(4)); left; --left) r.text.push_back(next_token(r));
             r.next_pos = int(r.text.size()) - 1;
             r.left = below(4) ? 1 + below(400) : 1 + below(10);
             r.index->append_batch(reinterpret_cast<const int32_t*>(r.text.data()), r.text.size());
@@ -157,7 +171,7 @@ int main(int argc, char** argv) {
                                      uint32_t(r.left), m.can});
             }
         };
-        const auto last = [&](size_t slot) { // the request goes on, and what was learnt about it doesn't
+        const auto forget = [&](size_t slot) { // the request goes on, and what was learnt about it doesn't
             Request& r = all[slot];
             More& m = more[slot];
             r.score = {}, r.copies = {}, r.last_accepted = 0;
@@ -171,15 +185,17 @@ int main(int argc, char** argv) {
                 while (more[slot].there) slot = (slot + 1) % 64;
                 begin(slot), ++active;
             }
-            std::vector<int> who;
+            std::vector<int> who, idle;
             for (int slot = 0; slot < 64; ++slot) {
                 if (!more[size_t(slot)].there) continue;
-                if (below(200) == 0) { last(size_t(slot)); continue; } // not in this pass
+                if (below(200) == 0) { idle.push_back(slot); continue; } // not in this pass
                 more[size_t(slot)].can = below(60) != 0;
                 who.push_back(slot);
             }
             if (below(3) == 0) std::shuffle(who.begin(), who.end(), rng);
             if (int(who.size()) > std::min(64, limits.rows) || who.empty()) continue;
+            // `plan` hears that these don't write. If nobody does, the loop doesn't call it, and nothing is forgotten.
+            for (const int slot : idle) forget(size_t(slot));
             const int held = active + (below(4) ? 0 : below(3));
             const bool alone = held == 1 && who.size() == 1;
             // Now and then nothing runs after the plan, and the next one is about the same texts.
@@ -402,15 +418,20 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < wants.size() && at <= got.size(); ++i) {
         const Want& want = wants[i];
         bool same = true;
+        std::string how; // the first difference: what the C++ says, and what the port does
         if (!want.order.empty()) {
             Words order{word(), word()};
             for (size_t j = 0, all = std::min<size_t>(5 * order[1], 400) + 1; j < all; ++j) order.push_back(word());
             same = order == want.order;
+            if (!same) how = "an order of" + show(want.order) + " and not of" + show(order);
         } else {
-            for (const Words& drafts : want.drafts) {
+            for (size_t slot = 0; slot < want.drafts.size(); ++slot) {
                 Words list(std::min(word(), 9u));
                 for (uint32_t& token : list) token = word();
-                same &= list == drafts;
+                if (same && list != want.drafts[slot])
+                    how = "slot " + std::to_string(slot) + " has the drafts" + show(want.drafts[slot]) + " and not"
+                        + show(list);
+                same &= list == want.drafts[slot];
             }
         }
         if (want.play == lost) { ++skipped; continue; }
@@ -418,7 +439,7 @@ int main(int argc, char** argv) {
         lost = want.play;
         (want.near ? others : wrong)++;
         if (!want.near && wrong < 6)
-            std::printf("play %zu, answer %zu: another %s\n", want.play, i, want.order.empty() ? "draft" : "order");
+            std::printf("play %zu, answer %zu: %s\n", want.play, i, how.c_str());
     }
     wrong += at != got.size();
     std::printf("%zu requests, %zu passes, %zu with one request and %zu with two; %zu copies, %zu drafts, %zu cuts, "

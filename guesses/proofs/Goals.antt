@@ -15,15 +15,14 @@ from Rattle.guesses.crate.proofs.Steps use
     drop-all, drop-few, drop-next, elem-past, eqb-no, eqb-yes, few-drafts, first-is, fits-at, guess-is, guessed-length,
     inside, inside-more, known-few, ltb-no, matching-none, matching-on, most-writers, nothing-ready, one-asked,
     one-inside, one-more, one-ran, or_copy, other-id, pick-one, pick-two, place-first, place-here, place-none, place-on,
-    plan-first, plan-here, plan-none, plan-on, plan_from, plans-on, push-each, push-on, raised-on, ready-is, ready-on,
-    same-next, same-ran, set-each, set-length, short-text, slots-few, slots-length, some-same, split-true, tail-none,
-    tail-some, take-all, take-few, take-length, there, whole-at, whole-in, zero-most
+    plan-first, plan-here, plan-none, plan-on, plan_from, plans-on, push-each, push-on, ready-is, ready-on, same-next,
+    same-ran, set-each, set-length, short-text, slots-few, slots-length, some-same, split-true, tail-none, tail-some,
+    take-all, take-few, take-length, there, whole-at, whole-in, zero-most
 from Rattle.guesses.specs use
     All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right,
     Right_beside, Served_at, all_of, base_of, drafting_of, drafting_one, first_depth, first_most, fits, guessed,
     is_same, is_there, known, lesser, matching, no_plan, not, of_writer, one_ready, place_of, plan_at, plan_of,
-    plan_or_none, plans_from, raised, raised_one, ready_from, same_back, slots_of, tail_from, tail_of, without,
-    writer_at
+    plan_or_none, plans_from, ready_from, same_back, slots_of, tail_from, tail_of, without, writer_at
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Plan, Writer
 from Rattle.misses.types use Guess
 from Rattle.orders.types use Likely
@@ -200,49 +199,20 @@ guessed-loop-token-preserved it =
       ∙ push-on (it.push.ensures.value ∙ ap (λ g. it.loop-token.all ++ (g ∷ [])) one)
         (ap (λ l. guessed l seen others) next) it.loop-token.invariant
 
-pub stay-raised-requires : goal.stay-raised-requires-goal
-stay-raised-requires it =
-    let (drafts, seen) : List ℕ × List ℕ = (it.args.drafts.now, it.args.seen.now) in
-    let guesses : length it.as_slice-4.result.now ≡ length drafts =
-        ap length it.as_slice-4.ensures.value ∙ it.raise-guesses.ensures.count ∙ ap length it.as_slice.ensures.value
-          ∙ ap length it.guessed.ensures.value ∙ guessed-length drafts seen it.args.others.now in
-    let count = it.len-count.result in
-    let enough : count ≤ length seen =
-        omega only (it.if-len-count-else-len-count.is, it.len-else-len-count.ensures.value) in
-    let numbers : length it.as_slice-3.result.now ≡ count =
-        ap length it.as_slice-3.ensures.value ∙ it.numbers-2.ensures.count ∙ ap length it.part-2.ensures.value
-          ∙ take-length seen count enough in
-    guesses ∙ sym it.len-count.ensures.value ∙ sym numbers
-
-some-raised : (chance : Option ℕ) (guess : Guess) → true ≡ elim chance [ Some _ ↦ true | None ↦ false ]
-    → Some guess.one ≡ raised_one chance guess
-some-raised None _ never = absurd (grind only never)
-some-raised (Some _) _ _ = refl
-
-none-raised : (chance : Option ℕ) (guess : Guess) → false ≡ elim chance [ Some _ ↦ true | None ↦ false ]
-    → None ≡ raised_one chance guess
-none-raised None _ _ = refl
-none-raised (Some _) _ never = absurd (grind only never)
-
-pub raised-loop-index-preserved : goal.raised-loop-index-preserved-goal
-raised-loop-index-preserved it =
-    let (seen, guesses) : List (Option ℕ) × List Guess = (it.args.seen.now, it.args.guesses.now) in
-    let (at, chance) : ℕ × Option ℕ = (it.loop-index.index, it.element-seen.value) in
-    let (_, long, same) = it.loop-index.invariant in
-    let less : at < length seen = omega only (it.loop-index-test.is, it.len.ensures.value) in
-    let (guess, found) = there guesses at (omega only (less, it.requires)) in
-    let own : it.if-is_some.value ≡ raised_one chance guess = elim it.if-is_some.branch [
-        | inl way ↦
-            let one : way.element-guesses.value ≡ guess = some-same (sym way.element-guesses.is ∙ found) in
-            way.value-is ∙ ap (λ (g : Guess). Some g.one) one
-              ∙ some-raised chance guess (sym way.if-is_some.is ∙ it.is_some.ensures.value)
-        | inr way ↦ way.value-is ∙ none-raised chance guess (sym way.if-is_some.is ∙ it.is_some.ensures.value)
-      ] in
-    (omega only (it.index.is, less),
-      ap length it.push.ensures.value ∙ one-more it.loop-index.all it.if-is_some.value
-        ∙ omega only (long, it.index.is),
-      push-on (it.push.ensures.value ∙ ap (λ c. it.loop-index.all ++ (c ∷ [])) own)
-        (raised-on seen guesses at it.element-seen.is found it.index.is) same)
+pub stay-keep-requires : goal.stay-keep-requires-goal
+stay-keep-requires it =
+    let (drafts, sure) : List ℕ × List ℕ = (it.args.drafts.now, it.args.sure.now) in
+    let count : ℕ = it.len-count.result in
+    let enough : count ≤ length sure = omega only (it.if-len-count.is, it.len.ensures.value) in
+    let own : length it.as_slice-2.result.now ≡ count =
+        ap length it.as_slice-2.ensures.value ∙ it.numbers-sure.ensures.count ∙ ap length it.part.ensures.value
+          ∙ take-length sure count enough in
+    let first : length it.as_slice-4.result.now ≡ count =
+        ap length it.as_slice-4.ensures.value ∙ it.raised.ensures.count ∙ ap length it.as_slice-3.ensures.value
+          ∙ it.raise-guesses.ensures.count ∙ ap length it.as_slice.ensures.value
+          ∙ ap length it.guessed.ensures.value ∙ guessed-length drafts it.args.seen.now it.args.others.now
+          ∙ sym it.len-count.ensures.value in
+    (omega only (own, it.if-count.is), first ∙ sym own)
 
 -- ## The drafts
 

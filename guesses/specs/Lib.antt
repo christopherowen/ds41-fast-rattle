@@ -271,13 +271,10 @@ abbrev pub numbers : List ℕ → List (Option ℕ)
 numbers [] = []
 numbers (number ∷ rest) = read number ∷ numbers rest
 
-abbrev pub raised_one : Option ℕ → Guess → Option ℕ
-raised_one None _ = None
-raised_one (Some _) guess = Some guess.one
-
-abbrev pub raised : List (Option ℕ) → List Guess → List (Option ℕ)
-raised (chance ∷ seen) (guess ∷ guesses) = raised_one chance guess ∷ raised seen guesses
-raised _ _ = []
+-- A chance that was no number is 0 in a `Guess`, or what the last miss made of that.
+abbrev pub raised : List Guess → List (Option ℕ)
+raised [] = []
+raised (guess ∷ guesses) = Some guess.one ∷ raised guesses
 
 abbrev pub stay : Miss → (at temperature : ℕ) → (drafts sure seen : List ℕ) → (others : List Likely) → ℕ
 stay miss at temperature drafts sure seen others =
@@ -285,7 +282,7 @@ stay miss at temperature drafts sure seen others =
     let guesses = misses-specs.raised_all miss at 0 (ltb 0 temperature && ltb temperature 2147483648)
         (guessed drafts seen others) in
     cond (ltb 8 count || (ltb (length sure) count || ltb (length seen) count)) (lesser count 4294967295)
-      (alone-specs.keep (numbers (take count sure)) (raised (numbers (take count seen)) guesses) temperature)
+      (alone-specs.keep (numbers (take count sure)) (raised guesses) temperature)
 
 abbrev pub first_stay : Option Request → Option Beside → Source → (temperature : ℕ) → List (Option ℕ)
     → (sure seen : List ℕ) → List Likely → ℕ

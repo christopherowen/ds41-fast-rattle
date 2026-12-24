@@ -93,7 +93,7 @@ and `heads` for how many the mover gives chances.
 What happens inside, with several slots:
 
 1. A slot that has another request than before, or whose text isn't the one that `guesses` knows, begins anew from its
-   text. So does one that wasn't among the writers of the last pass.
+   text. So does one that wasn't among the writers of the last `plan`.
 2. `drafts::plan` says where each slot's drafts come from. If the drafter has something to do, that is the order.
 3. `drafts::cut` says from the drafter's numbers how many of them are checked. A slot that writes alone while others
    wait has all of them checked, but for those that `alone::keep` leaves out.

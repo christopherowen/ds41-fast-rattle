@@ -383,8 +383,8 @@ fn stay(miss: &Miss, at: u32, temperature: u32, drafts: &[u32], sure: &[u32], se
     }
     let drawn = 0 < temperature && temperature < 0x8000_0000;
     let guesses = miss.raise(at, guessed(drafts, seen, others).as_slice(), drawn);
-    let (sure, seen) = (numbers(part(sure, 0, count)), numbers(part(seen, 0, count)));
-    keep(sure.as_slice(), raised(seen.as_slice(), guesses.as_slice()).as_slice(), temperature)
+    let sure = numbers(part(sure, 0, count));
+    keep(sure.as_slice(), raised(guesses.as_slice()).as_slice(), temperature)
 }
 
 #[total]
@@ -399,17 +399,16 @@ fn numbers(list: &[u32]) -> Vec<Option<u32>>
     all
 }
 
-/// The raised chances of the drafter's own tokens. One that is missing stays so.
+/// The raised chances of the drafter's own tokens. Where the drafter gave no number, it counts as 0, or as what the last
+/// miss makes of 0. `calibrate_tree_probs` does the same before `dual_conf_prefix_limit` sees them.
 #[total]
-fn raised(seen: &[Option<u32>], guesses: &[Guess]) -> Vec<Option<u32>>
-    requires { length guesses.now ≡ length seen.now }
-    ensures is { result ≡ Rattle.guesses.specs.raised seen.now guesses.now }
-    ensures count { length result ≡ length seen.now }
+fn raised(guesses: &[Guess]) -> Vec<Option<u32>>
+    ensures is { result ≡ Rattle.guesses.specs.raised guesses.now }
+    ensures count { length result ≡ length guesses.now }
 {
-    let (mut all, mut index) = (Vec::new(), 0);
-    while index < seen.len() {
-        all.push(if seen[index].is_some() { Some(guesses[index].one) } else { None });
-        index += 1;
+    let mut all = Vec::new();
+    for guess in guesses {
+        all.push(Some(guess.one));
     }
     all
 }
