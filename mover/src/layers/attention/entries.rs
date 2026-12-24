@@ -416,18 +416,23 @@ impl<'a> Making<'a> {
         (slot * SOURCES.len() + self.source) * TABLE
     }
 
-    /// Gives all ranks some bytes of `Rows::shared`, of which each has a part.
-    fn share(&self, ways: &Ways<'_>, rows: &mut Rows, start: usize, each: usize) -> Result<()> {
+    /// Gives all ranks some bytes of `Rows::shared`, of which each has a part. Each of `all` is where they start, and
+    /// how many a rank has.
+    fn share<const N: usize>(&self, ways: &Ways<'_>, rows: &mut Rows, all: [(usize, usize); N]) -> Result<()> {
         let On { stream, side, ring, .. } = self.on;
-        let all = start..start + RANKS * each;
-        let Some((ready, arrived)) = ways.beside else {
-            return ring.gather(stream, &mut stream.write(&mut rows.shared, all)?);
-        };
-        stream.record(ready)?;
-        side.comm.wait_for(ready)?;
-        ring.gather(&side.comm, &mut side.comm.write(&mut rows.shared, all)?)?;
-        side.comm.record(arrived)?;
-        stream.wait_for(arrived)
+        let on = if ways.beside.is_some() { &side.comm } else { stream };
+        if let Some((ready, _)) = ways.beside {
+            stream.record(ready)?;
+            on.wait_for(ready)?;
+        }
+        for (start, each) in all {
+            ring.gather(on, &mut on.write(&mut rows.shared, start..start + RANKS * each)?)?;
+        }
+        if let Some((_, arrived)) = ways.beside {
+            on.record(arrived)?;
+            stream.wait_for(arrived)?;
+        }
+        Ok(())
     }
 
     /// Each row is an entry: the ranks make those of their own rows, and tell each other.
@@ -439,7 +444,7 @@ impl<'a> Making<'a> {
         self.norm(slots, pass, rows, places.pooled(own.clone()), Some(pass_rows))?;
         let sent = places.keys + ways.rank * each;
         self.pack(rows, places.pooled(own.clone()), sent, text.from + own.start)?;
-        self.share(ways, rows, places.keys, each)?;
+        self.share(ways, rows, [(places.keys, each)])?;
         let m = self.rows.len();
         self.place(text.slot, slots, rows, places.keys..places.keys + m * ENTRY, 0, [m, 0, 0, 0], [text.from, 0, 0, 0])
     }
@@ -507,7 +512,7 @@ impl<'a> Making<'a> {
             let ([from], [to]) = stream.parts(&mut rows.shared, [aside..aside + extra], [to])?;
             stream.copy(to, from)?;
         }
-        self.share(ways, rows, places.keys, pairs.bytes)?;
+        self.share(ways, rows, [(places.keys, pairs.bytes)])?;
         let all = places.keys..places.keys + RANKS * pairs.bytes;
         if extra == 0 {
             // Then the entries of all ranks follow each other.
@@ -539,13 +544,13 @@ impl<'a> Making<'a> {
     fn share_plain(&self, ways: &Ways<'_>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows) -> Result<()> {
         let (places, own) = (Places::of(rows), &ways.own);
         if halves(self.layer) {
-            self.share(ways, rows, places.keys, ways.each * HEAD_WIDTH * 4)?;
-            self.share(ways, rows, places.weights, ways.each * 4)?;
+            let parts = [(places.keys, ways.each * HEAD_WIDTH * 4), (places.weights, ways.each * 4)];
+            self.share(ways, rows, parts)?;
             self.pool(slots, pass, rows)?;
         } else {
             let of_pass = self.rows.start + own.start..self.rows.start + own.end;
             self.norm(slots, pass, rows, places.pooled(own.clone()), Some(of_pass))?;
-            self.share(ways, rows, places.pooled, ways.each * HEAD_WIDTH * 2)?;
+            self.share(ways, rows, [(places.pooled, ways.each * HEAD_WIDTH * 2)])?;
         }
         self.write(slots, pass, rows)
     }

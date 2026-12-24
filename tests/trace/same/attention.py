@@ -289,10 +289,15 @@ def pair_tokens(l):
 
 CARRY, WAITING = 64 * 3 * 512, 64 * 3
 
+# The number of `prefill_sliced` in ds41-fast, which depends on how many passes come before it.
+SLICED = 16
+
 def number_of(number):
-    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there."""
+    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`. That can't blame a wrong
+    slot: each slot has its own word for the last pass that wrote something bad, and one for the last pass that doesn't
+    count any more. Both come from the mover's own count, which only grows (`faults.rs`)."""
     number = int(number)
-    return '~' if number == 16 else number + 2 * (number > 16)
+    return '~' if number == SLICED else number + 2 * (number > SLICED)
 
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):
