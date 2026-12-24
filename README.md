@@ -256,8 +256,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. The 16 tests that were there first pass, and so do those with calls and with other
-  marks, but all of them haven't run together on x86-64.
+  computed one token at a time. On x86-64, with the engine f3d18334… from f5cdd76d, all 24 tests that were there ran
+  together: 21 passed, and three were left out. Two of these need `strace` and passed apart. The third is the one below
+  that needs a slow engine.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -285,10 +286,30 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - The program after it is ea193583… for x86-64 and 39c5199d… for ARM64. With the latter, the tests with a stop while
     requests are open and with a killed mover also passed, 3 times of 3 each. The other tests haven't run with it.
   - The two holds are tests of their own, which need strace and an engine that runs natively. As such they passed once
-    with 684645f8… and failed once with the program before. The third one runs only in QEMU.
+    with 684645f8… and failed once with the program before. The third one needs an engine that is emulated.
   - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
     that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
     before it, so it was no good and is gone.
+- The ARM64 engine for the first start (4a15a543…, from 075bdf06) ran in an emulated computer with the Sparks' kernel,
+  7.0.0-1019-nvidia-64k, and its pages of 64 KiB. The movers were toys. These tests of `tests/whole.py` ran there:
+
+  | Test | Passed |
+  |---|---|
+  | A start, a stream and a stop | 3 of 3 |
+  | Rank 0 is held for 35 seconds in a turn, and for 5 seconds after the last order | 1 of 1 each |
+  | Rank 0 gets hardly any CPU | 1 of 3, and the other two gave no result |
+  | Long prompts that begin alike, with `Replay` and `Ahead` | 1 of 1 |
+  | The commands of `docs/running.md` for these, with DeepSeek's tokenizer | 1 of 1 |
+
+  - There is no `strace` for ARM64 there. A small program of our own held rank 0 instead. With it, the x86-64 engine from
+    before ff84b21 fails both tests, and the present one passes them.
+  - The logs of all four ranks were the same as with 39c5199d…, but for the times.
+  - **One crash isn't explained.** At the beginning of the test with hardly any CPU, the emulated computer's process 1, a
+    `busybox` shell, once died of a memory fault, and the kernel stopped: `Attempted to kill init! exitcode=0x0000000b`.
+    It happened in the first of the three tries, and not in the two after it.
+  - The third try was cut off by our own limit after more than 40 minutes in that test. The one that passed took 7. The
+    test waits until an answer has lain unread for 35 seconds, for up to 40 minutes. So rank 0 may have looked too often,
+    or something stood still. The logs were lost with the computer, so nobody can tell.
 - The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
   its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens

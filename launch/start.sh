@@ -32,7 +32,7 @@
 #   DS41_PREBOOT_COMPACT        gives caches back before (0, 1)  (1, needs sudo without a password, else it is skipped)
 #   DS41_CUDA_LIB_DIR    where CUDA's libraries are              (/usr/local/cuda/lib64)
 #   DS41_RUN_DIR         logs and pid files                      (~/.cache/ds41-rattle)
-#   DS41_HEALTH_TIMEOUT  seconds until it has to answer          (180)
+#   DS41_HEALTH_TIMEOUT  seconds until it has to answer          (900)
 #   DS41_STOP_TIMEOUT    seconds until a rank is killed          (10)
 #   DS41_SSH                                                     (ssh -o BatchMode=yes -o ConnectTimeout=10)
 
@@ -79,7 +79,7 @@ DS41_PREFIX_CHAIN_MAX="${DS41_PREFIX_CHAIN_MAX:-4}"
 DS41_PREFIX_CKPT_HOST_MIB="${DS41_PREFIX_CKPT_HOST_MIB:-256}"
 DS41_PREBOOT_COMPACT="${DS41_PREBOOT_COMPACT:-1}"
 DS41_CUDA_LIB_DIR="${DS41_CUDA_LIB_DIR:-/usr/local/cuda/lib64}"
-DS41_HEALTH_TIMEOUT="${DS41_HEALTH_TIMEOUT:-180}"
+DS41_HEALTH_TIMEOUT="${DS41_HEALTH_TIMEOUT:-900}"
 
 find_nodes
 between DS41_MAX_SLOTS 1 64
