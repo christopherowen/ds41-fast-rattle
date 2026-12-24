@@ -711,7 +711,8 @@ pub mod plain {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 640 * post.len(), attention.len() == 160 * post.len(), first_post.len() == post.len(),
-        first_mix.len() == 4 * post.len(), mix.len() == 4 * post.len(), band >= 1, band <= 640,
+        first_mix.len() == 4 * post.len(), mix.len() == 4 * post.len(), band >= 1, band <= 640, 3 <= grid.x,
+        post.len() <= 4 * grid.y,
     ))]
     pub fn update_twice(
         mut streams: DisjointSlice<u128, Grid>, attention: &[u128], first_post: &[f32], first_mix: &[f32],

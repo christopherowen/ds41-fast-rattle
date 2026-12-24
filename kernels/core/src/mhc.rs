@@ -179,7 +179,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mix.len(), norm.len() == 5120, out.len() == 5120 * mix.len(),
-        codes.len() == 5120 * mix.len(), scales.len() == 160 * mix.len(),
+        codes.len() == 5120 * mix.len(), scales.len() == 160 * mix.len(), mix.len() <= grid.x,
     ))]
     #[verify(
         no_oob_idx(streams, mix, norm, out, codes, scales, MIXED, SUMS, INVERSE),
@@ -258,7 +258,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * post.len(), out.len() == 2560 * post.len(), mix.len() == 4 * post.len(),
-        bands >= 1, bands * band == 640,
+        bands >= 1, bands * band == 640, 3 <= grid.x, post.len() <= grid.y,
     ))]
     #[verify(no_oob_idx(streams, narrow, wide, post, mix, out), disjoint_writes(out))]
     pub fn update_streams(
@@ -313,6 +313,7 @@ pub mod kernels {
     #[launch_bounds(16)]
     #[launch_contract(domain = 1, coordinates = u32, block = (16, 1, 1), requires = (
         factors.len() == 3, offsets.len() == 24, before.len() == after.len(), matrix.len() == 4 * after.len(),
+        after.len() <= 4 * grid.x,
     ))]
     #[verify(
         no_oob_idx(mixes, split, scales, factors, offsets, before, after, matrix),
@@ -386,7 +387,7 @@ macro_rules! mix_and_norm {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-                streams.len() == 2560 * mix.len(), out.len() == 640 * mix.len(),
+                streams.len() == 2560 * mix.len(), out.len() == 640 * mix.len(), mix.len() <= grid.x,
             ))]
             #[verify(
                 no_oob_idx(streams, mix, norm, out, before, MIXED, SUMS, INVERSE),

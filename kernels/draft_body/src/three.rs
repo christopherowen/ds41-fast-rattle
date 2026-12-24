@@ -67,6 +67,7 @@ macro_rules! score_few {
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
                 states.len() == 2560 * rows, scores.len() == rows * experts, weights.len() == 2560 * experts,
+                experts <= 8 * grid.x,
             ))]
             pub fn $name(
                 states: &[u32], weights: &[u32], mut scores: DisjointSlice<f32>, rows: u32, experts: u32,
@@ -113,6 +114,7 @@ pub mod kernels {
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         states.len() == 640 * rows, scores.len() == rows * experts, weights.len() == 640 * experts,
+        experts <= 8 * grid.x, rows <= 32 * grid.y,
     ))]
     pub fn score_many(
         states: &[u128], weights: &[u128], mut scores: DisjointSlice<f32, Grid>, rows: u32, experts: u32,

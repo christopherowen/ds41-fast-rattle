@@ -174,6 +174,7 @@ macro_rules! fast_keys {
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
                 tokens.len() * $rank == step_keys.len(), embeddings.len() == width * embeddings_count,
+                tokens.len() <= grid.x,
             ))]
             pub fn $name(
                 tokens: &[i32], embeddings: &[u16], states: &[u16], mut step_keys: DisjointSlice<f32>,
@@ -314,6 +315,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         verdicts.len() == bounds.len(), sums.len() == bounds.len(), outcomes.len() == bounds.len(),
+        bounds.len() <= grid.x,
     ))]
     pub fn bounds_to_sums(
         bounds: &[Bounds], verdicts: &[Verdict], mut sums: DisjointSlice<Sums>, mut outcomes: DisjointSlice<Outcome>,
@@ -366,7 +368,7 @@ pub mod kernels {
     /// tokens of its slot at first. ds41-fast makes the blocks as small as the batch, and here they have 256 threads.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        looks.len() == 5 * priors.len(), counts.len() == priors.len(),
+        looks.len() == 5 * priors.len(), counts.len() == priors.len(), priors.len() <= 256 * grid.x,
     ))]
     pub fn start_looking_back(priors: &[Prior], mut looks: DisjointSlice<i32>, mut counts: DisjointSlice<i32>) {
         let _ = launch;
@@ -390,7 +392,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         looks.len() == 5 * priors.len(), counts.len() == priors.len(),
-        logits.len() == depths * vocabulary * priors.len(),
+        logits.len() == depths * vocabulary * priors.len(), priors.len() <= 256 * grid.x,
     ))]
     pub fn raise_suggested(
         priors: &[Prior], mut looks: DisjointSlice<i32>, mut counts: DisjointSlice<i32>, tokens: &[i32],
@@ -436,7 +438,7 @@ pub mod kernels {
     /// draft, times one over its slot's temperature. An empty input stands for the scalar, or for one.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        out_base.len() == out_markov.len(),
+        out_base.len() == out_markov.len(), out_base.len() <= 256 * grid.x,
     ))]
     #[verify(
         no_oob_idx(bases, markovs, inverse_temperatures, out_base, out_markov), disjoint_writes(out_base, out_markov),

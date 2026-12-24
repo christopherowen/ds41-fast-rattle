@@ -139,7 +139,7 @@ macro_rules! first_queries {
             #[launch_bounds($threads, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 rows.len() == 2 * row_scales.len(), weights.len() == 64 * weight_scales.len(),
-                queries.len() * 2 == positions.len() * width,
+                queries.len() * 2 == positions.len() * width, width <= 32 * grid.x,
             ))]
             pub fn $name(
                 rows: &[Quad], row_scales: &[u8], weights: &[Quad], weight_scales: &[u8], positions: &[i32],
@@ -218,7 +218,7 @@ pub mod shared {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         rows.len() == 320 * count, row_scales.len() == 160 * count, sums.len() == 2 * codes.len(),
         codes.len() == count * width, codes.len() == 32 * code_scales.len(),
-        gate.len() == 320 * width, up.len() == 320 * width,
+        gate.len() == 320 * width, up.len() == 320 * width, width <= 4 * grid.x, count <= 32 * grid.y,
     ))]
     pub fn shared_expert(
         rows: &[Quad], row_scales: &[u8], gate: &[Quad], gate_scales: &[u8], up: &[Quad], up_scales: &[u8],

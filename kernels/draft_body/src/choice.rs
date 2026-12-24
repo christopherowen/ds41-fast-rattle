@@ -244,7 +244,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32, 4)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        lists.len() == ranks * drafts, ranks >= 1, ranks <= 4, step < 512,
+        lists.len() == ranks * drafts, ranks >= 1, ranks <= 4, step < 512, drafts <= grid.x,
     ))]
     pub fn choose_drafts(
         lists: &[Found], seeds: &[u64], positions: &[u64], temperatures: &[f32], most_likely: &[f32], sure: &[f32],

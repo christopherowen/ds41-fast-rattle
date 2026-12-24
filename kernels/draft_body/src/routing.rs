@@ -57,7 +57,7 @@ pub mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         weights.len() == chosen.len(), chosen.len() == rows * count, scores.len() == rows * experts, count <= 8,
-        experts <= 384,
+        experts <= 384, rows <= grid.x,
     ))]
     pub fn route(
         scores: &[f32], wide: &[f32], narrow: &[u16], mut chosen: DisjointSlice<i32>, mut weights: DisjointSlice<f32>,
@@ -231,7 +231,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        out.len() == 5120 * rows, pair_of.len() == rows * count,
+        out.len() == 5120 * rows, pair_of.len() == rows * count, 20 <= grid.x, rows <= grid.y,
     ))]
     pub fn combine(
         results: &[f32], pair_of: &[i32], shared: &[f32], mut out: DisjointSlice<f32, Grid>, rows: u32, count: u32,

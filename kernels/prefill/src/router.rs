@@ -45,6 +45,7 @@ pub mod router {
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         scores.len() == 384 * rows, ids.len() == 6 * rows, weights.len() == 6 * rows, packed.len() == 1344 * rows,
+        rows <= 4 * grid.x,
     ))]
     pub fn pick_and_pack_experts(
         scores: &[f32], bias: &[f32], bias_bf16: &[u16], mut ids: DisjointSlice<u32>, mut weights: DisjointSlice<f32>,

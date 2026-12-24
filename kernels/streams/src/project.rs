@@ -41,7 +41,8 @@ pub mod small {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 2560 * scales.len(), weights.len() == 61440, mixes.len() == 24 * scales.len(),
+        streams.len() == 2560 * scales.len(), weights.len() == 61440, mixes.len() == 24 * scales.len(), 24 <= grid.x,
+        scales.len() <= 8 * grid.y,
     ))]
     pub fn project_few_rows(streams: &[u128], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>) {
         static mut PARTS: SharedArray<f32, 64> = SharedArray::UNINIT;
@@ -95,7 +96,8 @@ pub mod small {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 4)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 5120 * scales.len(), weights.len() == 122880, mixes.len() == 24 * scales.len(),
+        streams.len() == 5120 * scales.len(), weights.len() == 122880, mixes.len() == 24 * scales.len(), 24 <= grid.x,
+        scales.len() <= 8 * grid.y,
     ))]
     pub fn project_few_wide_rows(
         streams: &[u64], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>,
@@ -150,7 +152,7 @@ pub mod small {
     #[kernel(launch_context = launch)]
     #[launch_bounds(192)]
     #[launch_contract(domain = 2, coordinates = u32, block = (192, 1, 1), requires = (
-        weights.len() == 122880, split.len() == 184320,
+        weights.len() == 122880, split.len() == 184320, 80 <= grid.x, 4 <= grid.y,
     ))]
     pub fn split_mix_weights(weights: &[u128], mut split: DisjointSlice<u128, Grid>) {
         let _ = launch;
@@ -193,6 +195,7 @@ macro_rules! project_in_8 {
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 5120 * rows, weights.len() == 122880, parts.len() == 192 * rows, scales.len() == rows,
+                24 <= $columns * grid.x, 8 * rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 streams: &[u64], weights: &[u128], scales: &[f32], mut parts: DisjointSlice<f32, Grid>, rows: u32,
@@ -345,7 +348,7 @@ macro_rules! in_40 {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                $streams.len() == 2560 * $rows, $rows <= 16 * $tiles, $($requires)*
+                $streams.len() == 2560 * $rows, $rows <= 16 * $tiles, $($requires)*, 3 <= grid.x, $places <= grid.y,
             ))]
             pub fn $name($streams: &[u128], $weights: &[u128], $rows: u32, $($arguments)*) {
                 /// Two buffers of all rows, 64 values each. The eight words of a row are turned by its number.
@@ -588,7 +591,7 @@ pub mod terms {
     #[launch_bounds(128, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         streams.len() == 2560 * rows, weights.len() == 122880, parts.len() == 960 * rows, rows <= 8, arrived.len() == 1,
-        scales.len() == rows,
+        scales.len() == rows, 3 <= grid.x, 40 <= grid.y,
     ))]
     pub fn project_8_in_40_by_terms(
         streams: &[u128], weights: &[u128], mut parts: DisjointSlice<f32, Grid>, rows: u32, arrived: &[DeviceAtomicU32],

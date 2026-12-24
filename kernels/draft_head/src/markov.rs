@@ -197,7 +197,7 @@ macro_rules! best {
             #[launch_bounds($threads, 1)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 previous.len() == drafts, scores.len() == drafts * parts, tokens.len() == drafts * parts,
-                depth < depths, base_depth < stride,
+                depth < depths, base_depth < stride, parts <= grid.x, drafts <= $m * grid.y,
             ))]
             pub fn $name(
                 logits: &[f32], previous: &[i32], embedding: &[Quad], head: &[u128], int8: &[u64], int8_scales: &[f32],
@@ -505,7 +505,7 @@ macro_rules! several {
             #[launch_bounds($threads, 1)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 previous.len() == drafts, out.len() == drafts * parts, depth < depths, base_depth < stride, count >= 1,
-                count <= $most,
+                count <= $most, parts <= grid.x, drafts <= $m * grid.y,
             ))]
             pub fn $name(
                 logits: &[f32], previous: &[i32], embedding: &[Quad], head: &[u128], int8: &[u64], int8_scales: &[f32],

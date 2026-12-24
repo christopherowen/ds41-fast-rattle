@@ -116,7 +116,7 @@ macro_rules! gate {
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-                streams.len() == 20480 * rows,
+                streams.len() == 20480 * rows, 4 <= grid.x, rows <= grid.y,
             ))]
             pub fn $name(
                 mut streams: DisjointSlice<u16, Grid>, engram: &[u16], $($weights)*, rows: u32, epsilon: f32,
@@ -210,7 +210,9 @@ pub mod gather_coded {
     /// `x`, with a scale for 32 columns. Eight threads take 32 columns.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (codes.len() == 8 * scales.len()))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        codes.len() == 8 * scales.len(), scales.len() <= 16 * grid.x,
+    ))]
     pub fn gather_coded(
         x: &[u64], which: &[u32], mut codes: DisjointSlice<u32>, mut scales: DisjointSlice<u8>, groups: u32,
     ) {

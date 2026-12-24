@@ -182,7 +182,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(64)]
     #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1), requires = (
-        found.len() == drafts * parts, parts >= 1, parts <= 64, count >= 1, count <= 12,
+        found.len() == drafts * parts, parts >= 1, parts <= 64, count >= 1, count <= 12, drafts <= grid.x,
     ))]
     pub fn join_parts(
         found: &[Candidates], mut out: DisjointSlice<Candidates>, drafts: u32, parts: u32, first: u32, count: u32,
@@ -224,7 +224,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        count >= 1, count <= 12, clean <= 8,
+        count >= 1, count <= 12, clean <= 8, drafts <= grid.x,
     ))]
     pub fn best_of_rank(
         logits: &[f32], temperatures: &[f32], seeds: &[u64], positions: &[u64],

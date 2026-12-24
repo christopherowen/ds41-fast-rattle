@@ -48,7 +48,7 @@ pub mod pack_int8 {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         weights.len() == scales.len() * width, codes.len() == scales.len() * width, norms.len() == scales.len(),
-        bounds.len() == scales.len(),
+        bounds.len() == scales.len(), scales.len() <= grid.x,
     ))]
     pub fn pack_int8(
         weights: &[u16], mut codes: DisjointSlice<i8>, mut scales: DisjointSlice<f32>, mut norms: DisjointSlice<f32>,
@@ -394,6 +394,7 @@ macro_rules! scan_int8 {
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == 640 * norms.len(), codes.len() == 320 * scales.len(), bounds.len() == scales.len(),
                 most.len() == norms.len() * scales.len(), best.len() == norms.len(), found.len() == norms.len(),
+                scales.len() <= 64 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], codes: &[u128], scales: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64],
@@ -454,7 +455,7 @@ macro_rules! bound_logits {
             #[launch_bounds(256)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 logits.len() == norms.len() * bounds.len(), most.len() == norms.len() * bounds.len(),
-                best.len() == norms.len(), found.len() == norms.len(),
+                best.len() == norms.len(), found.len() == norms.len(), norms.len() <= grid.y,
             ))]
             pub fn $name(
                 logits: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32],
@@ -563,7 +564,7 @@ pub mod raise_bounds {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        x.len() == 2560 * found.len(), best.len() == found.len(),
+        x.len() == 2560 * found.len(), best.len() == found.len(), found.len() <= grid.x,
     ))]
     pub fn raise_bounds(
         x: &[u32], weights: &[u128], found: &[u64], seeds: &[u64], positions: &[u64], temperatures: &[f32],
@@ -672,7 +673,7 @@ macro_rules! best_exact {
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 x.len() == 2560 * rows, masks.len() == $words * ids.len(), part_scores.len() == rows * parts,
-                part_ids.len() == rows * parts,
+                part_ids.len() == rows * parts, parts <= grid.x,
             ))]
             pub fn $name(
                 x: &[u32], weights: &[u128], ids: &[u32], masks: &[$mask], count: &[u32], seeds: &[u64],

@@ -77,7 +77,7 @@ macro_rules! factor {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(64, 8)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (32, 2, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 2, 1), requires = (rank <= 2 * grid.x))]
             pub fn $name(x: &[Quad], vt: &[u128], mut z: DisjointSlice<f32, Grid>, m: u32, rank: u32) {
                 let _ = launch;
                 let (m, rank) = (m as usize, rank as usize);
@@ -137,7 +137,7 @@ macro_rules! screen {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (n <= 16 * grid.x))]
             pub fn $name(
                 z: &[u32], z_scales: &[f32], u: &[u128], scales: &[f32], mut y: DisjointSlice<f32, Grid>, m: u32,
                 n: u32, rank: u32,
@@ -248,7 +248,9 @@ macro_rules! tiles {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
+                n <= $n_tile * grid.x, m <= $m_tile * grid.y,
+            ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[f32], w: &[u128], scales: &[f32], mut y: DisjointSlice<f32, Grid>, m: u32,
                 n: u32, wide: u32,
@@ -394,7 +396,9 @@ macro_rules! best_of_share {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
+                32 <= grid.x, m <= grid.y,
+            ))]
             pub fn $name(logits: &[f32], mut out: DisjointSlice<i32, Grid>, m: u32, n: u32) {
                 static mut VALUES: SharedArray<f32, { 128 * $own }> = SharedArray::UNINIT;
                 static mut TOKENS: SharedArray<i32, { 128 * $own }> = SharedArray::UNINIT;
@@ -540,7 +544,9 @@ macro_rules! rescore {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 8)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
+                each <= 4 * grid.x, m <= grid.y,
+            ))]
             pub fn $by_draft(
                 x: &[Quad], listed: &[i32], w: &[$word], low: &[u64], scales: &[f32], mut y: DisjointSlice<f32, Grid>,
                 m: u32, n: u32, each: u32,
@@ -677,7 +683,7 @@ pub mod kernels {
     /// `dspark_svd_quantize_z_kernel` (:591): a state's values as int8, with a scale for the greatest one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (m <= grid.x))]
     pub fn shorten_state(z: &[f32], mut out: DisjointSlice<i8>, mut scales: DisjointSlice<f32>, m: u32, rank: u32) {
         static mut MOST: SharedArray<f32, 256> = SharedArray::UNINIT;
         let _ = launch;
@@ -736,7 +742,7 @@ pub mod kernels {
     /// `heads` gets the last one of each token, and a place the one before it instead of its token.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (listed.len() <= 256 * grid.x))]
     pub fn join_lists(mut listed: DisjointSlice<i32>, heads: &[DeviceAtomicU32]) {
         let _ = launch;
         let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;

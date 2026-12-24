@@ -56,7 +56,9 @@ pub mod add_engram {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (streams.len() == 2560 * rows))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        streams.len() == 2560 * rows, 4 <= grid.x, rows <= grid.y,
+    ))]
     pub fn add_engram(
         mut streams: DisjointSlice<Quad, Grid>, engram: &[Quad], query: &[Quad], key: &[Quad], rows: u32, epsilon: f32,
         sources: &[u32], images: &[u8],
@@ -182,7 +184,8 @@ pub mod commit_bf16_window {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, layer < layers,
+        values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, layer < layers, 2 <= grid.x,
+        rows <= grid.y,
     ))]
     pub fn commit_bf16_window(
         values: &[u16], slots: &[u32], positions: &[i32], mut ring: DisjointSlice<u16, Grid>, rows: u32, layer: u32,
@@ -239,6 +242,7 @@ pub mod pair_tokens {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         slots.len() == positions.len(), even.len() == positions.len(), carry.len() == positions.len(),
+        positions.len() <= 256 * grid.x,
     ))]
     pub fn pair_tokens(slots: &[u32], positions: &[i32], mut even: DisjointSlice<i32>, mut carry: DisjointSlice<i32>) {
         let _ = launch;
@@ -279,7 +283,7 @@ pub mod move_rows {
     /// before them, and makes those of such rows -1.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (rows.len() <= 256 * grid.x))]
     #[verify(no_oob_idx(rows), disjoint_writes(rows))]
     pub fn move_rows(rows: &mut [i32], by: i32) {
         let _ = launch;
@@ -302,7 +306,7 @@ pub mod pool_with_carry {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, even.len() == rows,
-        pooled.len() == 512 * rows, scores.len() == width * rows,
+        pooled.len() == 512 * rows, scores.len() == width * rows, 2 <= grid.x, rows <= grid.y,
     ))]
     pub fn pool_with_carry(
         values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], even: &[u32], carry: &[f32],
@@ -346,7 +350,7 @@ pub mod keep_even {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, keep.len() == rows,
-        scores.len() == width * rows,
+        scores.len() == width * rows, 2 <= grid.x, rows <= grid.y,
     ))]
     pub fn keep_even(
         values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], keep: &[u32],
@@ -383,7 +387,7 @@ pub mod write_entries {
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         latent.len() == 512 * rows, slots.len() == rows, positions.len() == rows, speeds.len() == 32,
-        source < 4, ratio >= 1,
+        source < 4, ratio >= 1, rows <= grid.x,
     ))]
     pub fn write_entries(
         latent: &[u16], matrix_wide: &[f32], matrix: &[Quad], wide: &[f32], narrow: &[u16], slots: &[u32],
@@ -538,6 +542,7 @@ pub mod repack_keys {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
+    // No grid in the contract: a block packs one entry of the page, and only the launch says how many it has.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (page.len() >= 1))]
     pub fn repack_keys(page: &[i32], mut keys: DisjointSlice<u8>) {
         let _ = launch;

@@ -80,7 +80,7 @@ pub mod weigh_interval {
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         by.len() == drafts, draft_by.len() == drafts, positions.len() == seeds.len(), depths.len() == seeds.len(),
-        starts.len() == seeds.len(), items.len() == seeds.len(), out.len() == 94 * seeds.len(),
+        starts.len() == seeds.len(), items.len() == seeds.len(), out.len() == 94 * seeds.len(), seeds.len() <= grid.x,
     ))]
     pub fn weigh_interval(
         sums: &[ShareBounds], draft_sums: &[Share], by: &[f64], draft_by: &[f64], seeds: &[u64], positions: &[u64],
@@ -274,6 +274,7 @@ pub mod certify {
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         items.len() == slots.len(), out.len() == slots.len(), rows.len() == total, any.len() == 1,
+        slots.len() <= grid.x,
     ))]
     pub fn certify(
         slots: &[Weighed], found: &[DrawBounds], items: &[i32], rows: &[i32], mut out: DisjointSlice<Verdict>,

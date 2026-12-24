@@ -69,6 +69,7 @@ pub mod sum_interval {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         weights.len() == missed.len(), norms.len() == rest_norms.len(), logits.len() == norms.len() * missed.len(),
         drafted.len() == rows.len(), by.len() == rows.len(), out.len() == rows.len() * parts, parts > 0,
+        parts <= grid.x, rows.len() <= grid.y,
     ))]
     pub fn sum_interval(
         logits: &[f32], known: &[u32], missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32],
@@ -197,7 +198,7 @@ pub mod join_sums {
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
-        shares.len() == out.len() * parts, parts > 0, parts <= 16,
+        shares.len() == out.len() * parts, parts > 0, parts <= 16, out.len() <= grid.x,
     ))]
     pub fn join_sums(shares: &[ShareBounds], mut out: DisjointSlice<ShareBounds>, parts: u32) {
         let _ = launch;
@@ -321,7 +322,8 @@ pub mod draw_interval {
         draft_rows.len() == rows.len(), by.len() == rows.len(), draft_by.len() == rows.len(),
         log_weights.len() == rows.len(), high_log_weights.len() == rows.len(), log_z.len() == rows.len(),
         high_log_z.len() == rows.len(), draft_log_z.len() == rows.len(), seeds.len() == rows.len(),
-        positions.len() == rows.len(), out.len() == rows.len() * parts, parts > 0,
+        positions.len() == rows.len(), out.len() == rows.len() * parts, parts > 0, parts <= grid.x,
+        rows.len() <= grid.y,
     ))]
     pub fn draw_interval(
         logits: &[f32], known: &[u32], missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32],
@@ -569,7 +571,7 @@ pub mod join_draws {
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
-        found.len() == out.len() * parts, parts > 0, parts <= 16,
+        found.len() == out.len() * parts, parts > 0, parts <= 16, out.len() <= grid.x,
     ))]
     pub fn join_draws(found: &[DrawBounds], mut out: DisjointSlice<DrawBounds>, parts: u32) {
         let _ = launch;

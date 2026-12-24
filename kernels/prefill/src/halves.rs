@@ -551,7 +551,7 @@ pub mod split {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        weights.len() == 122880, split.len() == 368640,
+        weights.len() == 122880, split.len() == 368640, 80 <= grid.x,
     ))]
     pub fn split_weights(weights: &[[f32; 4]], mut split: DisjointSlice<[f32; 2]>) {
         let _ = launch;

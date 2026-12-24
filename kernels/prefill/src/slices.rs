@@ -468,7 +468,9 @@ pub mod sum_of_ranks {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (group >= 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        group >= 1, n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn sum_of_ranks(
         sent: &[Quad], w: &[Quad], w_scales: &[u32], mut y: DisjointSlice<Quad, Grid>, m: u32, share: u32, n: u32,
         group: u32,

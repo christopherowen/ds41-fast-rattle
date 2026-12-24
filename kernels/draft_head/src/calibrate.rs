@@ -258,7 +258,9 @@ pub mod kernels {
     /// `depths` rows a draft. `kept` gets the logits in bf16, if it isn't empty.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (depths >= 1,))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        depths >= 1, drafts * depths <= grid.x,
+    ))]
     pub fn measure_spread(
         logits: &[f32], temperatures: &[f32], mut spreads: DisjointSlice<Spread>, mut kept: DisjointSlice<u16>,
         noise: f64, drafts: u32, depths: u32, vocabulary: u32,
@@ -312,7 +314,9 @@ pub mod kernels {
     /// up the scales for it. The results have the drafts of a depth side by side.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (depths >= 1,))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
+        depths >= 1, drafts * depths <= grid.x,
+    ))]
     pub fn choose_scales(
         spreads: &[Spread], tables: &[Scales], temperatures: &[f32], mut ranges: DisjointSlice<u8>,
         mut base: DisjointSlice<f32>, mut markov: DisjointSlice<f32>, drafts: u32, depths: u32, ranks: u32,
@@ -366,7 +370,7 @@ pub mod kernels {
     /// draft's scale.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= grid.y))]
     pub fn scale_rows(
         mut logits: DisjointSlice<f32, Grid>, scales: &[f32], drafts: u32, depths: u32, depth: u32, vocabulary: u32,
     ) {
@@ -389,7 +393,7 @@ pub mod kernels {
     /// are. The C++ has one block with a thread for each draft. Here a block has 32 of them.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (drafts <= 32 * grid.x))]
     pub fn start_suffix(
         tables: &[Suffixes], mut last: DisjointSlice<i32>, mut known: DisjointSlice<i32>, drafts: u32,
     ) {
@@ -411,7 +415,7 @@ pub mod kernels {
     /// `dspark_p19c_lookup_suffix_kernel` (:5830): looks up which token followed the last tokens of each draft.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (drafts <= 32 * grid.x))]
     pub fn look_up_suffix(
         tables: &[Suffixes], last: &[i32], known: &[i32], mut tokens: DisjointSlice<i32>,
         mut sure: DisjointSlice<f32>, mut orders: DisjointSlice<i32>, drafts: u32, depth: u32,
@@ -432,7 +436,7 @@ pub mod kernels {
     /// logits.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (parts <= 64,))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (parts <= 64, drafts <= grid.x))]
     pub fn pack_parts(
         scores: &[f64], ids: &[i32], sure: &[f32], logits: &[f32], temperatures: &[f32], suffixes: &[i32],
         suffix_sure: &[f32], orders: &[i32], mut out: DisjointSlice<Part>, noise: f64, drafts: u32, depths: u32,
@@ -514,7 +518,7 @@ pub mod kernels {
     /// step and to the draft's last tokens, and a single draft's to the host's mailbox too.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (drafts <= grid.x))]
     pub fn mix_suffix(
         gathered: &[Part], tables: &[Suffixes], seeds: &[u64], positions: &[u64], temperatures: &[f32], ranges: &[u8],
         mut out: DisjointSlice<u128>, mut mixed: DisjointSlice<Mixed>, mut previous: DisjointSlice<i32>,

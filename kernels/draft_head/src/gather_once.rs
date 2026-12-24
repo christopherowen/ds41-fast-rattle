@@ -85,7 +85,9 @@ pub mod kernels {
     /// `select_tiles` (:12): the keys of the 64 best logits of a tile of the vocabulary, sorted.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        vocabulary <= 2048 * grid.x, logits.len() <= vocabulary * grid.y,
+    ))]
     pub fn best_of_tile(logits: &[f32], mut out: DisjointSlice<u64, Grid>, vocabulary: u32) {
         static mut KEYS: SharedArray<u64, TILE> = SharedArray::UNINIT;
         let _ = launch;
@@ -112,7 +114,7 @@ pub mod kernels {
     /// row's scale. What it writes is a `Listed`, as sixteen bytes and the row.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (out.len() <= 64 * grid.x))]
     pub fn best_of_tiles(
         keys: &[u64], head: &[u128], scales: &[f32], mut out: DisjointSlice<[u128; 17]>, first_token: u32,
     ) {
@@ -154,7 +156,7 @@ pub mod kernels {
     /// logits after the last token. A warp takes a token.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (out.len() <= 8 * grid.x))]
     pub fn score_listed(
         listed: &[[u64; 34]], previous: &[i32], embedding: &[u16], mut out: DisjointSlice<u64>, depths: u32, depth: u32,
         base_scale: f32, scale: f32,

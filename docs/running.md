@@ -160,8 +160,19 @@ The map is one file, the same on all four, with a whole path that is the same to
 - `sparknet topology discover HOST1 HOST2 HOST3 HOST4 --out DIR` reads how the Sparks are cabled, writes the map and the files
   for the network, and changes nothing on them. `python3 -m pip install` of a checkout of SparkNet brings that command.
 
-Each Spark also needs unlimited locked memory in a session of SSH that runs a command (`ssh HOST 'ulimit -l'` says
-`unlimited`), and with kernel 7.0 `kho=off` in `/proc/cmdline`. Without these the cards may refuse the memory.
+With kernel 7.0 each Spark also needs `kho=off` in `/proc/cmdline`, or the cards may refuse the memory.
+
+### Locked memory
+
+The cards need memory that stays where it is, and Linux lets a session lock only so much. `ssh HOST 'ulimit -l'` has to say
+`unlimited` on each node. If it says a number, there are two ways that change no file on a Spark:
+
+- **For `launch/start.sh`:** `DS41_RAISE_MEMLOCK=1`. Each rank then raises the limit of its own session with
+  `sudo -n prlimit`, and nothing else gets it. For that, `ssh HOST 'sudo -n true'` must say nothing, so `sudo` may not ask for a password.
+  Without the setting, or if that fails, the start ends before it loads anything, and names the node.
+- **For a program that you start yourself:** `sudo prlimit --memlock=unlimited:unlimited --pid $$` in the same shell. It holds for
+  this shell and what it starts, until the shell ends. It doesn't hold for what `ssh` starts from there, not even on the same
+  node: each session of SSH begins with the limit of the system.
 
 ### Is each cable right?
 
@@ -232,6 +243,9 @@ for rank in 0 1 2 3; do
     DS41_PEERS=$DS41_PEERS DS41_SPARKNET_MAP=$DS41_SPARKNET_MAP ./ring_rank $rank 29700 1 try_ring.txt" &
 done; wait
 ```
+
+Where a session may lock too little memory, put `sudo -n prlimit --memlock=unlimited:unlimited --pid \$\$ &&` in front of
+`cd`, in the same quotes.
 
 Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
 ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in

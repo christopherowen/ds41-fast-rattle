@@ -546,7 +546,7 @@ pub mod pack_head {
     #[launch_bounds(160)]
     #[launch_contract(domain = 1, coordinates = u32, block = (160, 1, 1), requires = (
         weights.len() == 5120 * bounds.len(), coarse.len() == 1440 * bounds.len(), rest.len() == 1440 * bounds.len(),
-        finer.len() == bounds.len(),
+        finer.len() == bounds.len(), bounds.len() <= grid.x,
     ))]
     pub fn pack_head(
         weights: &[u16], mut coarse: DisjointSlice<u16>, mut rest: DisjointSlice<u16>, mut bounds: DisjointSlice<f32>,

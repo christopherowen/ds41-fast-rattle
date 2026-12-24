@@ -651,7 +651,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        state.len() == 1, numbers.len() >= 1,
+        state.len() == 1, numbers.len() >= 1, 3 <= grid.x,
     ))]
     pub fn take_more(
         state: &[State], slab: &[Word<u8>], mut extra0: DisjointSlice<u16>, mut extra1: DisjointSlice<u16>,

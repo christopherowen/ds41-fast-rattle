@@ -151,7 +151,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(),
+        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(), 3 <= grid.y,
     ))]
     pub fn copy_three(
         from0: &[f32], from1: &[f32], from2: &[f32],
@@ -171,7 +171,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(),
+        to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(), 3 <= grid.y,
     ))]
     pub fn widen_three(
         from0: &[u16], from1: &[u16], from2: &[u16],
@@ -266,7 +266,9 @@ pub mod kernels {
     /// block for each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (rows.len() == 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        rows.len() == 1, out.len() <= width * grid.x,
+    ))]
     pub fn clear_unused_rows(rows: &[i32], mut out: DisjointSlice<f32>, width: u32) {
         let _ = launch;
         let (row, width) = (thread::blockIdx_x() as usize, width as usize);

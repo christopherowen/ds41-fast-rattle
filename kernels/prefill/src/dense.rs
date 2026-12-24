@@ -443,7 +443,7 @@ macro_rules! narrow {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-                x.len() == 8 * m * k, w.len() == 16 * n * k, y.len() == m * n,
+                x.len() == 8 * m * k, w.len() == 16 * n * k, y.len() == m * n, n <= 64 * grid.x, m <= 64 * grid.y,
             ))]
             pub fn $name(x: &[Quad], w: &[Quad], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, k: u32, scale: f32) {
                 static mut P: SharedArray<u32, 8192, 16> = SharedArray::UNINIT;

@@ -89,7 +89,7 @@ macro_rules! multiply_q_and_kv {
             #[launch_bounds($threads, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 16 * x.len() == 5120 * rows, 32 * x_scales.len() == 5120 * rows,
-                2 * out.len() == rows * (q_width + kv_width), rows <= $rows,
+                2 * out.len() == rows * (q_width + kv_width), rows <= $rows, q_width + kv_width <= $columns * grid.x,
             ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[u8], q: &[Quad], q_scales: &[u8], kv: &[Quad], kv_scales: &[u8],

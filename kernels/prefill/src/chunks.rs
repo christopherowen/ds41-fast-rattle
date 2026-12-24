@@ -41,7 +41,7 @@ pub mod parts {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 69632, requires = (
-        rows.len() == slots.len(), w.len() == w_scales.len(),
+        rows.len() == slots.len(), w.len() == w_scales.len(), 2 <= grid.x,
     ))]
     pub fn two_chunks_to_parts(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], middles: &[u32], active: &[u32],
@@ -209,7 +209,7 @@ pub mod parts {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        reserved.len() == 3, columns > 3,
+        reserved.len() == 3, columns > 3, rows * columns <= 1024 * grid.x,
     ))]
     pub fn sum_chunk_parts(
         parts: &[Quad], shared: &[Quad], rows: u32, columns: u32, column: u32, shared_column: u32, first_row: u32,

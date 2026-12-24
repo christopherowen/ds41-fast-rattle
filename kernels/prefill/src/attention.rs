@@ -820,7 +820,7 @@ macro_rules! full_rows {
             #[launch_bounds(256, 1)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 101184, requires = (
                 slots.len() == positions.len(), queries.len() == 4096 * positions.len(), layer < layers,
-                source < 4, rows_each >= 1,
+                source < 4, rows_each >= 1, positions.len() <= rows_each * grid.x,
             ))]
             pub fn $name(
                 queries: &[Quad], coded: &[Coded], wide: &[Quad], ring: &[Quad], before: &[i32], entries: &[Entry],
@@ -1081,6 +1081,7 @@ pub mod attend_sixteen {
     #[launch_bounds(128, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared = 50176, requires = (
         slots.len() == positions.len(), queries.len() == 64 * heads * positions.len(), layer < layers, source < 4,
+        heads <= 16 * grid.x, positions.len() <= grid.y,
     ))]
     pub fn attend_sixteen(
         queries: &[Quad], wide: &[Quad], ring: &[Quad], before: &[i32], entries: &[Entry], pages: &[i32], tops: &[i32],

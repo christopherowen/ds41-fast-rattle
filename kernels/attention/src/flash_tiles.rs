@@ -55,7 +55,8 @@ pub mod attend_in_tiles {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         splits >= 1, source <= 4, layer < layers, top_counts.len() == positions.len(),
-        slots.len() == positions.len(), queries.len() == 64 * heads * positions.len(),
+        slots.len() == positions.len(), queries.len() == 64 * heads * positions.len(), heads * splits <= 16 * grid.x,
+        positions.len() <= grid.y,
     ))]
     pub fn attend_in_tiles(
         queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry], pages: &[i32],
@@ -274,7 +275,7 @@ pub mod join_tiles {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         splits >= 1, splits <= 16, shares.len() == 2 * splits * heads * positions.len(), frequencies.len() == 32,
         parts.len() == 128 * shares.len(), codes.len() == 256 * heads * positions.len(),
-        scales.len() == 16 * heads * positions.len(),
+        scales.len() == 16 * heads * positions.len(), heads <= grid.x, positions.len() <= grid.y,
     ))]
     pub fn join_tiles(
         parts: &[[f32; 2]], shares: &[f32], positions: &[i32], frequencies: &[f32], mut codes: DisjointSlice<u16, Grid>,
@@ -347,7 +348,8 @@ pub mod attend_alone {
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
         source <= 4, layer < layers, top_counts.len() == positions.len(), slots.len() == positions.len(),
-        queries.len() == 512 * heads * positions.len(), out.len() == queries.len(),
+        queries.len() == 512 * heads * positions.len(), out.len() == queries.len(), heads <= 4 * grid.x,
+        positions.len() <= grid.y,
     ))]
     pub fn attend_alone(
         queries: &[u16], current: &[u16], ring: &[u16], before: &[i32], first: i32, wide_entries: &[u16],

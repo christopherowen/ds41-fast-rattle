@@ -62,7 +62,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        rank < 4, slots.len() == positions.len(), my_slots.len() == my_positions.len(),
+        rank < 4, slots.len() == positions.len(), my_slots.len() == my_positions.len(), my_slots.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(my_slots, my_positions), disjoint_writes(my_slots, my_positions))]
     pub fn share_meta(
@@ -82,7 +82,8 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        rank < 4, blocks.len() == 2048 * counts.len(), my_blocks.len() == 2048 * my_counts.len(),
+        rank < 4, blocks.len() == 2048 * counts.len(), my_blocks.len() == 2048 * my_counts.len(), 8 <= grid.x,
+        my_counts.len() <= grid.y,
     ))]
     #[verify(no_oob_idx(my_blocks, my_counts), disjoint_writes(my_blocks, my_counts))]
     pub fn share_candidates(

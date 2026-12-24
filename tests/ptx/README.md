@@ -19,6 +19,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `pairs.py` | Says for each kernel of a crate whether `ptxas` fuses the same ones in the C++ and in the Rust |
 | `one_block.py` | Runs the tests with a single block: a kernel that goes round has to do all its work with it too |
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
+| `contracts.py` | Reads in the sources what each contract says of the number of blocks |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
 
 ```sh

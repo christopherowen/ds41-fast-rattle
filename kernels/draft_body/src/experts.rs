@@ -747,7 +747,7 @@ macro_rules! all_last_layers {
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
                 shared_codes.len() == 36 * count, shared_scales.len() == 18 * count,
-                shared_w.len() == 64 * shared_w_scales.len(), sums.len() * 4 == count * width,
+                shared_w.len() == 64 * shared_w_scales.len(), sums.len() * 4 == count * width, width <= 32 * grid.x,
             ))]
             pub fn $name(
                 codes: &[Quad], scales: &[u8], starts: &[u32], active: &[u32], active_count: &[u32], w: &[&[Quad]],

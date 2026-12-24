@@ -53,6 +53,7 @@ macro_rules! bound_tokens {
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 x.len() == 640 * norms.len(), codes.len() == 640 * scales.len(), bounds.len() == scales.len(),
                 most.len() == norms.len() * scales.len(), best.len() == norms.len(), found.len() == norms.len(),
+                scales.len() <= 8 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], codes: &[u64], scales: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64],
@@ -146,7 +147,7 @@ pub mod list_tokens {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        most.len() == best.len() * ids.len(), masks.len() == ids.len(),
+        most.len() == best.len() * ids.len(), masks.len() == ids.len(), ids.len() <= 256 * grid.x,
     ))]
     pub fn list_tokens(
         most: &[f64], best: &[u64], mut ids: DisjointSlice<u32>, mut masks: DisjointSlice<u32>,
@@ -191,7 +192,7 @@ pub mod bound_drafted {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         logits.len() == norms.len() * bounds.len(), most.len() == norms.len() * bounds.len(),
-        best.len() == norms.len(), found.len() == norms.len(),
+        best.len() == norms.len(), found.len() == norms.len(), norms.len() <= grid.y,
     ))]
     pub fn bound_drafted(
         logits: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32],

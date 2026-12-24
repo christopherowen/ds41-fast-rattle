@@ -67,7 +67,9 @@ pub mod kernels {
     /// the rows that a rank has, if the rows are dealt to `ranks` in turn. Either may be empty.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        my_positions.len() <= 256 * grid.x, my_slots.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(my_positions, my_slots), disjoint_writes(my_positions, my_slots))]
     pub fn take_positions(
         positions: &[u32], slots: &[u32], my_positions: &mut [u32], my_slots: &mut [u32], rank: u32, ranks: u32,

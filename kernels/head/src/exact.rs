@@ -226,7 +226,7 @@ pub mod seed_rows {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 61696, requires = (
         x.len() == 640 * norms.len(), found.len() == norms.len() * count, seeds.len() == norms.len(),
         positions.len() == norms.len(), temperatures.len() == norms.len(), best.len() == norms.len(),
-        sent.len() == norms.len(),
+        sent.len() == norms.len(), norms.len() <= grid.x,
     ))]
     pub fn seed_rows(
         x: &[u128], head: &[u128], norms: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32], found: &[u64],
@@ -422,7 +422,7 @@ pub mod best_of_list {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        out_ids.len() == out_scores.len(), top <= stride,
+        out_ids.len() == out_scores.len(), top <= stride, norms.len() <= grid.x,
     ))]
     pub fn best_of_list(
         scores: &[f64], ids: &[u32], count: &[u32], norms: &[f32], mut out_scores: DisjointSlice<f64>,
