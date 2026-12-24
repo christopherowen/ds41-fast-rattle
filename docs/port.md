@@ -375,6 +375,19 @@ five times each, and the least counts:
 - **Many calls with their answers** took time with the square of their number until `5946711`. Reading and ordering
   32,768 of them now takes 0.12 s.
 - **An answer** costs 1.4 to 3.4 µs for each token, with 1,000 tokens as with 100,000.
+- **A few words that go on from a stored response** cost as much as the whole conversation, since its prompt is made
+  again. On the same machine, with DeepSeek's tokenizer, the middle one of 30 times (`tests/stall_diff.rs`, `LONG`):
+
+  | Tokens of the prompt | Reading the stored items | Building the text | The tokens | Together | The original |
+  |---|---|---|---|---|---|
+  | 1,190 | 0.1 ms | under 0.1 ms | 0.6 ms | 0.7 ms | 1.3 ms |
+  | 35,708 | 0.7 ms | 0.6 ms | 20.1 ms | 21.4 ms | 23.9 ms |
+  | 138,595 | 2.4 ms | 2.0 ms | 72.3 ms | 76.7 ms | 87.0 ms |
+
+  The original does that in a thread for each connection, so its other streams go on. Sending the conversation whole
+  costs a tenth more. In the whole engine (`tests/gaps.py`), rank 0 ran for 2.5, 21 and 79 ms for such a request with
+  1,183, 31,671 and 126,684 tokens. That is how long another stream stands still if rank 0 has a processor for itself.
+  The computer was busy, so there it stood still for 3.4, 37 and 193 ms in the middle, and 1.2 s once.
 
 ## What a first start needs
 

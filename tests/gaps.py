@@ -9,7 +9,8 @@ another one sends requests of a few words that go on from it, one after the othe
 of the stream counts, from when such a request is sent until its answer is there, and before that for as long without
 one.
 
-The stand-ins compute almost nothing, so what is left is the engine's own time, and that of a busy computer.
+The stand-ins compute almost nothing, so what is left is the engine's own time, and that of a busy computer. The times
+of rank 0 alone say which it is: how long it had a processor in that time, and how long it waited for one.
 """
 import json
 import statistics
@@ -65,6 +66,12 @@ def items(text, letters):
     return out
 
 
+def used(pid):
+    """How long a process with one thread has run, and has waited for a processor, in milliseconds."""
+    ran, waited, _ = Path(f'/proc/{pid}/schedstat').read_text().split()
+    return int(ran) / 1e6, int(waited) / 1e6
+
+
 def ask(**body):
     return whole.Answer('/v1/responses', {'max_output_tokens': 2, **body}, limit=600).json()
 
@@ -73,6 +80,8 @@ class Gaps(whole.Whole):
     def test_gaps(self):
         text = Path(TEXT).read_text()
         self.start(**{'DS41_TOKENIZER': TOKENIZER, 'DS41_MAX_MODEL_LEN': '200000', 'DS41_KV_TOKENS': '900000'})
+        rank = self.child(0, 'engine')
+        self.assertEqual(len(list(Path(f'/proc/{rank}/task').iterdir())), 1)
         print('Milliseconds: the middle one and the largest of', TIMES)
         for tokens in SIZES:
             # Of this text a token has about three and a half letters.
@@ -80,11 +89,13 @@ class Gaps(whole.Whole):
             stream = Stream()
             stream.start()
             time.sleep(2)
-            quiet, gaps, takes, cached, sizes = [], [], [], [], []
+            quiet, gaps, takes, cached, sizes, ran, waited = [], [], [], [], [], [], []
             for _ in range(TIMES):
-                began = time.monotonic()
+                before, began = used(rank), time.monotonic()
                 next_one = ask(input='Please go on with that.', previous_response_id=first['id'])
-                done = time.monotonic()
+                done, after = time.monotonic(), used(rank)
+                ran.append(after[0] - before[0])
+                waited.append(after[1] - before[1])
                 time.sleep(0.2)
                 gaps.append(stream.gap(began, done))
                 takes.append((done - began) * 1e3)
@@ -97,7 +108,8 @@ class Gaps(whole.Whole):
             stream.join(20)
             of = lambda all_of: f'{statistics.median(all_of):.1f} ({max(all_of):.1f})'
             print(f'{sizes[0]} tokens, {cached[-1]} of them there already: the stream stands still for {of(gaps)}, '
-                  f'without such a request {of(quiet)}. The request takes {of(takes)}. The stream had {count} pieces',
+                  f'without such a request {of(quiet)}. The request takes {of(takes)}. Rank 0 runs for {of(ran)} '
+                  f'of that, and waits for a processor for {of(waited)}. The stream had {count} pieces',
                   flush=True)
         self.stop()
 
@@ -105,5 +117,5 @@ class Gaps(whole.Whole):
 if __name__ == '__main__':
     whole.ENGINE, TOKENIZER, TEXT = Path(sys.argv[1]).resolve(), str(Path(sys.argv[2]).resolve()), sys.argv[3]
     SIZES = [int(one) for one in sys.argv[4:]] or [1000, 30000, 128000]
-    result = whole.unittest.TextTestRunner().run(Gaps('test_gaps'))
+    result = whole.unittest.TextTestRunner().run(whole.unittest.TestSuite([Gaps('test_gaps')]))
     sys.exit(not result.wasSuccessful())
