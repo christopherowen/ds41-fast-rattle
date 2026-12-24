@@ -8,7 +8,7 @@ from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.intake.specs.Draft use IsOpen, room
 from Rattle.intake.specs.Refuse use Or, and_then, by_open, wrong_said
 from Rattle.intake.specs.Turns use messages_of
-from Rattle.intake.types use Draft, Fresh, Go, Goal, Reply, Say, Talk, Task, Wanted
+from Rattle.intake.types use Draft, Fresh, Go, Goal, Reply, Say, Talk-Type as Talk, Task, Wanted
 from Rattle.json.specs use ascii
 from Rattle.json.types use Json
 from Rattle.respond.specs use json_all, wish_of

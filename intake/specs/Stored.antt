@@ -8,9 +8,9 @@ from Rattle.intake.types use stored-Order as Order
 from Rattle.json.specs use ascii
 from Rattle.responses.specs use no_query, nowhere
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond
-from native.Bool use eqb
-from native.List use drop
-from std.Bool use Bool, false, true, ◌&&◌
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, ◌&&◌
 from std.List use List, [], ◌∷◌
 
 abbrev pub after_route : (rest : List ℕ) → Option (List ℕ)
@@ -23,7 +23,7 @@ under path = cond (starts (ascii "/v1/responses") path) (after_route (drop 13 pa
 
 -- Whether anything stands after the `?`.
 abbrev pub has_query : (target : List ℕ) → Bool
-has_query target = elim (behind (isnt 63) target) [ [] ↦ false | _ ∷ [] ↦ false | _ ∷ _ ∷ _ ↦ true ]
+has_query target = ltb 1 (length (behind (isnt 63) target))
 
 abbrev pub order_for : (method name more : List ℕ) → Option Order
 order_for method name [] =

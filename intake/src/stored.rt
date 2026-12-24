@@ -39,7 +39,7 @@ pub fn under(path: &[u8]) -> Option<&[u8]>
 fn has_query(target: &[u8]) -> bool
     ensures { result ≡ specs.has_query target.now }
 {
-    target.len() - path_end(target) > 1
+    target.len() - mark_end(target, 0, b'?') > 1
 }
 
 /// `more` is what the path has after the name.

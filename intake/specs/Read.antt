@@ -11,7 +11,7 @@ from Rattle.intake.specs.Refuse use Or, open_wrong, other_wrong
 from Rattle.intake.specs.Reply use IsTalk
 from Rattle.intake.specs.Stored use order_of, under
 from Rattle.intake.types use
-    Draft, Health, Look, Metrics, Probe, Say, Talk, Task, route-Route as Route, stored-Order as Order
+    Draft, Health, Look, Metrics, Probe, Say, Talk-Type as Talk, Task, route-Route as Route, stored-Order as Order
 from Rattle.job.specs use plain_failure
 from Rattle.json.specs use ascii, document, message, written
 from Rattle.json.types use Json, Wrong
@@ -62,11 +62,14 @@ models_said most = answer Fine JsonText
   (ascii "{\"object\":\"list\",\"data\":[{\"id\":\"deepseek-v4.1-flash-1214\","
     ++ (ascii "\"object\":\"model\",\"owned_by\":\"ds41\",\"max_model_len\":" ++ (of_natural most ++ ascii "}]}")))
 
+abbrev pub not_json : (text : List ℕ) → Wrong → List ℕ
+not_json text wrong = ascii "invalid JSON: " ++ message text wrong
+
 abbrev pub no_json : Route → (text : List ℕ) → Wrong → List ℕ
-no_json Route.Message text wrong = other_wrong (ascii "invalid JSON: " ++ message text wrong)
-no_json Route.Count text wrong = other_wrong (ascii "invalid JSON: " ++ message text wrong)
+no_json Route.Message text wrong = other_wrong (not_json text wrong)
+no_json Route.Count text wrong = other_wrong (not_json text wrong)
 no_json Route.Response text wrong = no_json_in text wrong
-no_json _ text wrong = open_wrong (ascii "invalid JSON: " ++ message text wrong)
+no_json _ text wrong = open_wrong (not_json text wrong)
 
 abbrev pub looked : Or Draft → Task
 looked (Ok draft) = Look draft
@@ -76,9 +79,9 @@ abbrev pub talked : Or Talk → Task
 talked (Ok talk) = Task.Talk talk
 talked (Err said) = Say said
 
-abbrev pub order_task : Or Order → Task
-order_task (Ok order) = Task.Order order
-order_task (Err said) = Say said
+abbrev pub ordered : Or Order → Task
+ordered (Ok order) = Task.Order order
+ordered (Err said) = Say said
 
 -- What a request with this JSON wants.
 abbrev pub Wants : Vocabulary → (most : ℕ) (sees keeps : Bool) → Route → Json → Task → Type 0
@@ -105,7 +108,7 @@ IsAt _ _ _ _ Route.Health _ task = task ≡ Health
 IsAt _ _ _ _ Route.Probe _ task = task ≡ Probe
 IsAt _ _ _ _ Route.Metrics _ task = task ≡ Metrics
 IsAt _ most _ _ Route.Models _ task = task ≡ Say (models_said most)
-IsAt _ _ _ _ Route.Stored request task = task ≡ order_task (order_of request.head)
+IsAt _ _ _ _ Route.Stored request task = task ≡ ordered (order_of request.head)
 IsAt _ _ _ _ Route.Nowhere _ task = task ≡ Say (answer NotFound Bare (ascii "Not Found"))
 IsAt vocabulary most sees keeps route request task =
     WantsText vocabulary most sees keeps route request.body task
