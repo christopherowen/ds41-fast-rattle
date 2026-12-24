@@ -296,6 +296,14 @@ impl ExpertFile {
         Ok(Self { file, header, entries: by_name(entries)?, room: Vec::new(), inner: whole / ranks })
     }
 
+    /// The tiled down product takes exactly 18 scales per row. The other one reads
+    /// its width from the launch. Check both the header and the per-rank shape.
+    pub(crate) fn short_shape(&self) -> Result<(usize, bool)> {
+        let tiled = mover_disk::rules::short_tiles(self.header.ranks as u32, self.inner as u32)
+            .ok_or_else(|| Error(format!("unsupported expert partition for {} ranks", self.header.ranks)))?;
+        Ok((self.inner, tiled))
+    }
+
     /// Read one main layer's expert in the order of `bind_experts`. Return nothing on a short read
     /// or a wrong checksum, even if the earlier matrices were good.
     pub fn read(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
@@ -356,18 +364,32 @@ impl ExpertFile {
     // allocating the resident pack, including experts that the first pass might never select.
     pub(crate) fn whole(&self) -> Result<()> {
         use crate::model::{EXPERTS, LAYERS};
-        let mut kinds = Vec::with_capacity(3 * EXPERTS);
         for layer in 0..LAYERS {
-            kinds.clear();
-            for expert in 0..EXPERTS {
-                self.check_expert(layer, expert, &mut kinds)?;
-            }
-            check!(
-                mover_disk::rules::expert_scales(&kinds, EXPERTS as u32).is_some(),
-                "mixed expert scale encodings in layer {layer}"
-            );
+            self.check_layer(layer, EXPERTS)?;
         }
         Ok(())
+    }
+
+    fn check_layer(&self, layer: usize, count: usize) -> Result<()> {
+        let mut kinds = Vec::with_capacity(3 * count);
+        for expert in 0..count {
+            self.check_expert(layer, expert, &mut kinds)?;
+        }
+        check!(
+            mover_disk::rules::expert_scales(&kinds, count as u32).is_some(),
+            "mixed expert scale encodings in layer {layer}"
+        );
+        Ok(())
+    }
+
+    /// Keep one layer's feed-forward sublayer, including the file offsets of its routed weights.
+    pub(crate) fn for_layer(mut self, layer: usize) -> Result<Self> {
+        use crate::model::{EXPERTS, LAYERS};
+        check!(layer < LAYERS, "no layer {layer}");
+        self.check_layer(layer, EXPERTS)?;
+        let prefix = format!("layers.{layer}.ffn.");
+        self.entries.retain(|name, _| name.starts_with(&prefix));
+        Ok(self)
     }
 
     fn check_expert(&self, layer: usize, expert: usize, kinds: &mut Vec<u32>) -> Result<()> {
@@ -630,11 +652,31 @@ mod tests {
         let name = "layers.0.ffn.experts.1.w2.scale";
         file.entries.get_mut(name).unwrap().kind = Kind::Coded;
         assert!(file.whole().is_err());
+        assert!(file.check_layer(0, EXPERTS).is_err());
         file.entries.get_mut(name).unwrap().kind = Kind::Scale;
         for w in [1, 3, 2] {
             file.entries.remove(&format!("layers.39.ffn.experts.383.w{w}.weight")).unwrap();
         }
         assert!(file.whole().is_err());
+        assert!(file.check_layer(39, EXPERTS).is_err());
+        let layer = file.for_layer(7).unwrap();
+        assert_eq!(layer.short_shape().unwrap(), (576, true));
+        assert_eq!(layer.entries.len(), 6 * EXPERTS);
+        assert!(layer.entries.keys().all(|name| name.starts_with("layers.7.ffn.")));
+        assert!(layer.for_layer(LAYERS).is_err());
+    }
+
+    #[test]
+    fn only_supported_partitions_choose_a_down_product() {
+        for ranks in [0, 1, 2, 3, 4, 8, u32::MAX] {
+            for inner in [0, 288, 575, 576, 577, 768, 1151, 1152, 1153, 2304, u32::MAX] {
+                let tiles = mover_disk::rules::short_tiles(ranks, inner);
+                assert_eq!(tiles.is_some(), [2, 4].contains(&ranks) && ranks as u64 * inner as u64 == 2304);
+                if let Some(tiled) = tiles {
+                    assert_eq!(tiled, inner == 576);
+                }
+            }
+        }
     }
 
     #[test]
@@ -671,6 +713,7 @@ mod tests {
         let opened = ExpertFile::open(&path, 1, 2);
         std::fs::remove_file(path).unwrap();
         let mut reader = opened.unwrap();
+        assert_eq!(reader.short_shape().unwrap(), (1152, false));
         assert!(reader.read(0, 2).is_err());
         let weights = reader.read(0, 1).unwrap();
         for (matrix, which) in weights.iter().zip([1, 3, 2]) {

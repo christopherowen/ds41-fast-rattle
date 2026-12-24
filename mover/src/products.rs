@@ -385,7 +385,15 @@ fn scales_of<'a>(
 impl Large {
     /// For passes of up to `most` rows.
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
-        let (stream, matrices) = (on.stream, matrices(weights));
+        Self::plan(device, on, matrices(weights), most)
+    }
+
+    pub(crate) fn for_experts(device: &Device, on: On<'_>) -> Result<Self> {
+        Self::plan(device, on, Vec::new(), 0)
+    }
+
+    fn plan(device: &Device, on: On<'_>, matrices: Vec<(Shape, Matrix<'_>)>, most: usize) -> Result<Self> {
+        let stream = on.stream;
         let coded = matrices.iter().map(|(shape, _)| shape).filter(|shape| shape.coded);
         let tiles = coded.map(|shape| shape.tiles(most_at_once(shape, most))).max();
         let mut all = Self {

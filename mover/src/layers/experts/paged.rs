@@ -1,14 +1,15 @@
 //! Synchronous routed experts for short prompts. The list is made on the GPU, so the host
 //! has to wait for it before reading weights. This path cannot be recorded in a graph.
 
-use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, Parts, Rows, SCALED};
+use super::{CHOSEN, Experts, Form, HIDDEN, Halves, LEAST, On, Parts, Rows, SCALED};
 use crate::check;
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::experts::ExpertPool;
 use crate::memory::{Buffer, MatrixSlots};
 use crate::model::{EXPERTS, LAYERS};
-use crate::weights::{PagedExperts, Weights};
+use crate::pack::{ExpertFile, Pack};
+use crate::weights::{FeedForward, PagedExperts, Weights, paged_forward};
 use mover_disk::rules::outside;
 use std::path::Path;
 
@@ -19,8 +20,40 @@ pub struct PagedShort {
 }
 
 pub(super) struct Paged {
+    tiled: bool,
     pool: ExpertPool,
     matrices: [MatrixSlots; 3],
+}
+
+/// One rank's part of one layer. The selected experts, shared weights and scales come from
+/// the same pack. Unlike a whole model this can also read a two-rank pack.
+pub struct PagedLayer {
+    layer: usize,
+    weights: FeedForward<PagedExperts>,
+    experts: Experts<Paged>,
+}
+
+impl PagedLayer {
+    /// Bind only this layer's feed-forward weights. Keep the layer for repeated passes.
+    pub fn load(device: &Device, path: &Path, rank: usize, ranks: usize, layer: usize) -> Result<Self> {
+        let file = ExpertFile::open(path, rank, ranks)?;
+        let (inner, _) = file.short_shape()?;
+        let (pack, file) = Pack::resident_from(device, file.for_layer(layer)?)?;
+        let weights = paged_forward(&pack, layer, inner)?;
+        let pool = ExpertPool::new(file, (LEAST - 1) * CHOSEN)?;
+        let experts = Experts::new_paged(device, pool, LEAST - 1)?;
+        device.settle()?;
+        Ok(Self { layer, weights, experts })
+    }
+
+    /// For one to three text rows. Reads normalized input in bf16 and scaled fp8.
+    /// The caller must exclude image rows and use the same checkpoint on every rank.
+    /// Wait for the stream before reading this rank's partial sum in rows.output.
+    /// The caller owns the collective and the mixes for the next half.
+    pub fn run_local(&mut self, on: On<'_>, half: Halves, rows: &mut Rows) -> Result<()> {
+        check!(half.layer == self.layer, "wrong layer for the bound experts");
+        self.experts.local(on, half, &self.weights, None, rows)
+    }
 }
 
 impl PagedShort {
@@ -41,16 +74,8 @@ impl PagedShort {
 
     /// Like `Experts::run` for one to three prompt rows, including the shared product and the rank sum.
     pub fn run(&mut self, on: On<'_>, half: Halves, images: Option<&Buffer<u8>>, rows: &mut Rows) -> Result<()> {
-        check!(!on.stream.device().recording(), "cannot page experts in a graph");
-        check!(
-            half.form == Form::Many && half.from <= half.first && half.first < half.end && half.kept() < LEAST,
-            "paged experts need one to three prompt rows"
-        );
         let layer = self.weights.layers.get(half.layer).ok_or_else(|| Error(format!("no layer {}", half.layer)))?;
-        let weights = &layer.forward;
-        let images = images.filter(|_| weights.image_bias.is_some());
-        self.experts.begin_short(on, weights, half, images, rows)?;
-        self.experts.paged(on, &weights.experts, half.layer, half.kept(), rows)?;
+        self.experts.local(on, half, &layer.forward, images, rows)?;
         rows.sum_and_share(on, half.is_parted().then_some(&layer.forward_mix), half.kept(), None)
     }
 }
@@ -75,12 +100,25 @@ fn check_list(ids: &[u32], active: &[u32]) -> Result<()> {
 impl Experts<Paged> {
     pub(super) fn new_paged(device: &Device, pool: ExpertPool, most: usize) -> Result<Self> {
         check!((1..LEAST).contains(&most), "invalid paged row capacity {most}");
-        // down_tiles_16 is specialized to 576. Wider shards need down_steps_16.
-        check!(INNER == 576, "paged short prompts need 576 inner columns");
-        let slots = |name| MatrixSlots::new(device, name, most * CHOSEN, HIDDEN * INNER / 2, EXPERTS);
-        Self::allocate(device, most, || {
-            Ok(Paged { pool, matrices: [slots("paged.w1")?, slots("paged.w3")?, slots("paged.w2")?] })
+        let (inner, tiled) = pool.short_shape()?;
+        let slots = |name| MatrixSlots::new(device, name, most * CHOSEN, HIDDEN * inner / 2, EXPERTS);
+        Self::at_width(device, most, inner, || {
+            Ok(Paged { tiled, pool, matrices: [slots("paged.w1")?, slots("paged.w3")?, slots("paged.w2")?] })
         })
+    }
+
+    fn local(
+        &mut self, on: On<'_>, half: Halves, weights: &FeedForward<PagedExperts>, images: Option<&Buffer<u8>>,
+        rows: &mut Rows,
+    ) -> Result<()> {
+        check!(!on.stream.device().recording(), "cannot page experts in a graph");
+        check!(
+            half.form == Form::Many && half.from <= half.first && half.first < half.end && half.kept() < LEAST,
+            "paged experts need one to three prompt rows"
+        );
+        let images = images.filter(|_| weights.image_bias.is_some());
+        self.begin_short(on, weights, half, images, rows)?;
+        self.paged(on, &weights.experts, half.layer, half.kept(), rows)
     }
 
     /// The list kernel has cleared next[0..2]. Use the original expert numbers in all nine tables,
@@ -106,7 +144,7 @@ impl Experts<Paged> {
 
         let [w1, w3, w2] = &self.few.matrices;
         let program = &kernels.moe.up_tiles_16;
-        let blocks = (pairs * (INNER / 32)).min(192);
+        let blocks = (pairs * (self.inner / 32)).min(192);
         program.up_tiles_16(
             stream,
             &*kernels.one(blocks, 128, |shape| program.prepare_up_tiles_16(shape))?,
@@ -122,31 +160,51 @@ impl Experts<Paged> {
             &*w3.read(stream)?,
             &*stream.places(&experts.w3.scales)?,
             &*stream.places(&experts.w3.rows)?,
-            &mut *stream.write(&mut p.codes, ..pairs * INNER)?,
-            &mut *stream.write(&mut p.scales, ..pairs * INNER / SCALED)?,
-            INNER as u32,
+            &mut *stream.write(&mut p.codes, ..pairs * self.inner)?,
+            &mut *stream.write(&mut p.scales, ..pairs * self.inner / SCALED)?,
+            self.inner as u32,
             &*stream.read(&p.actives, ..)?,
             &*stream.write(&mut p.next, ..1)?.shared()?,
         )?;
 
         let parts = Parts::of(rows, count);
-        let program = &kernels.moe.down_tiles_16;
-        let blocks = (pairs * (HIDDEN / 128)).min(192);
-        program.down_tiles_16(
-            stream,
-            &*kernels.one(blocks, 128, |shape| program.prepare_down_tiles_16(shape))?,
-            &*stream.read(&p.codes, ..pairs * INNER)?.of()?,
-            &*stream.read(&p.scales, ..pairs * INNER / SCALED)?,
-            &*stream.read(&p.starts, ..)?,
-            &*stream.read(&p.active, ..)?,
-            &*stream.read(&p.actives, ..)?,
-            &*w2.read(stream)?,
-            &*stream.places(&experts.w2.scales)?,
-            &*stream.places(&experts.w2.rows)?,
-            &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
-            HIDDEN as u32,
-            &*stream.write(&mut p.next, 1..2)?.shared()?,
-        )?;
+        if self.few.tiled {
+            let program = &kernels.moe.down_tiles_16;
+            let blocks = (pairs * (HIDDEN / 128)).min(192);
+            program.down_tiles_16(
+                stream,
+                &*kernels.one(blocks, 128, |shape| program.prepare_down_tiles_16(shape))?,
+                &*stream.read(&p.codes, ..pairs * self.inner)?.of()?,
+                &*stream.read(&p.scales, ..pairs * self.inner / SCALED)?,
+                &*stream.read(&p.starts, ..)?,
+                &*stream.read(&p.active, ..)?,
+                &*stream.read(&p.actives, ..)?,
+                &*w2.read(stream)?,
+                &*stream.places(&experts.w2.scales)?,
+                &*stream.places(&experts.w2.rows)?,
+                &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
+                HIDDEN as u32,
+                &*stream.write(&mut p.next, 1..2)?.shared()?,
+            )?;
+        } else {
+            // The 1152-column shard has 36 scales per row. Read them in groups of four
+            // from the original table. Each grid row handles exactly one active expert.
+            let program = &kernels.moe.down_steps_16;
+            program.down_steps_16(
+                stream,
+                &*kernels.two([HIDDEN / 256, n], [128, 1], |shape| program.prepare_down_steps_16(shape))?,
+                &*stream.read(&p.codes, ..pairs * self.inner)?.of()?,
+                &*stream.read(&p.scales, ..pairs * self.inner / SCALED)?,
+                &*stream.read(&p.starts, ..)?,
+                &*stream.read(&p.active, ..)?,
+                &*w2.read(stream)?,
+                &*stream.places(&experts.w2.scales)?,
+                &*stream.places(&experts.w2.rows)?,
+                &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
+                self.inner as u32,
+                HIDDEN as u32,
+            )?;
+        }
 
         stream.wait_for(&self.shared_made)?;
         let program = &kernels.moe.shared;

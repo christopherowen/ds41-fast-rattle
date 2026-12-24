@@ -22,6 +22,10 @@ impl ExpertPool {
         Ok(Self { file, cache: Cache::new(capacity)? })
     }
 
+    pub(crate) fn short_shape(&self) -> Result<(usize, bool)> {
+        self.file.short_shape()
+    }
+
     pub fn len(&self) -> usize {
         self.cache.resident.len()
     }

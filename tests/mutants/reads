@@ -221,3 +221,31 @@ all_scales(kinds, 5)
 all_scales(kinds, 5)
 =>
 all_scales(kinds, 4)
+----
+inner == 576 && ranks == 4
+=>
+inner == 576
+----
+inner == 1152 && ranks == 2
+=>
+ranks == 2
+----
+inner == 576 && ranks == 4
+=>
+inner == 1152 && ranks == 4
+----
+inner == 1152 && ranks == 2
+=>
+inner == 1152 && ranks == 4
+----
+ranks == 4 {
+        Some(true)
+=>
+ranks == 4 {
+        Some(false)
+----
+ranks == 2 {
+        Some(false)
+=>
+ranks == 2 {
+        Some(true)

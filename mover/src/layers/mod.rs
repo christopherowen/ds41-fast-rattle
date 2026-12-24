@@ -127,7 +127,15 @@ impl Rows {
     /// For passes of up to `most` rows. The original adds up to three rows to some passes, so that each rank has as
     /// many, and has eight more in `d_h4_b`.
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
-        let large = Large::new(device, on, weights, most)?;
+        Self::allocate(device, Large::new(device, on, weights, most)?, most)
+    }
+
+    /// For a paged feed-forward layer alone. No large attention products are planned.
+    pub fn for_experts(device: &Device, on: On<'_>) -> Result<Self> {
+        Self::allocate(device, Large::for_experts(device, on)?, 3)
+    }
+
+    fn allocate(device: &Device, large: Large, most: usize) -> Result<Self> {
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {
             large,

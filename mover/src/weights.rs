@@ -235,6 +235,18 @@ fn attention(pack: &Pack, layer: &str) -> Result<Attention> {
 }
 
 fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, bind: Bind<E>) -> Result<FeedForward<E>> {
+    feed_forward_at(pack, layer, experts, INNER, bind)
+}
+
+pub(crate) fn paged_forward(pack: &Pack, layer: usize, inner: usize) -> Result<FeedForward<PagedExperts>> {
+    feed_forward_at(pack, &format!("layers.{layer}."), EXPERTS, inner, |pack, prefix, count| {
+        bind_scales(pack, prefix, count, inner)
+    })
+}
+
+fn feed_forward_at<E>(
+    pack: &Pack, layer: &str, experts: usize, inner: usize, bind: impl FnOnce(&Pack, &str, usize) -> Result<E>,
+) -> Result<FeedForward<E>> {
     let at = |name: &str| format!("{layer}ffn.{name}");
     let image = at("gate.bias_vl");
     Ok(FeedForward {
@@ -242,9 +254,9 @@ fn feed_forward<E>(pack: &Pack, layer: &str, experts: usize, bind: Bind<E>) -> R
         bias: pack.tensor(&at("gate.bias"), Kind::F32, &[experts])?,
         image_bias: pack.has(&image).then(|| pack.tensor(&image, Kind::F32, &[experts])).transpose()?,
         shared: Shared {
-            w1: fp8(pack, &at("shared_experts.w1"), INNER, HIDDEN)?,
-            w3: fp8(pack, &at("shared_experts.w3"), INNER, HIDDEN)?,
-            w2: fp8(pack, &at("shared_experts.w2"), HIDDEN, INNER)?,
+            w1: fp8(pack, &at("shared_experts.w1"), inner, HIDDEN)?,
+            w3: fp8(pack, &at("shared_experts.w3"), inner, HIDDEN)?,
+            w2: fp8(pack, &at("shared_experts.w2"), HIDDEN, inner)?,
         },
         experts: bind(pack, &at("experts."), experts)?,
     })

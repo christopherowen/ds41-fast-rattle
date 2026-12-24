@@ -326,3 +326,18 @@ pub fn expert_scales(kinds: &[u32], experts: u32) -> Option<bool>
         None
     }
 }
+
+/// Which W2 kernel can read this partition of the routed expert. Refuse an unsupported shape.
+#[total]
+pub fn short_tiles(ranks: u32, inner: u32) -> Option<bool>
+    ensures { result ≡ specs.short_tiles ranks inner }
+    ensures covers { (tiled : _) → result ≡ Some tiled → (ranks * inner ≡ 2304) × (inner % 32 ≡ 0) }
+{
+    if inner == 576 && ranks == 4 {
+        Some(true)
+    } else if inner == 1152 && ranks == 2 {
+        Some(false)
+    } else {
+        None
+    }
+}

@@ -78,9 +78,13 @@ pub struct Pairs {
 
 impl Pairs {
     pub fn new(device: &Device, most: usize) -> Result<Self> {
+        Self::at_width(device, most, INNER)
+    }
+
+    pub(crate) fn at_width(device: &Device, most: usize, inner: usize) -> Result<Self> {
         let most = (most + 3).next_multiple_of(4);
         let pairs = most * PICKED;
-        // The shared matrices have a rank's quarter here, and there is room for all of it.
+        // The shared buffers have room for the whole product across all ranks.
         let shared = 4 * INNER;
         Ok(Self {
             scores: device.zeros("d_router_raw", most * EXPERTS)?,
@@ -100,8 +104,8 @@ impl Pairs {
             turns: device.zeros("d_moe_ticket", (most * HIDDEN / 256).max(most.min(TURNING) * HIDDEN / 64))?,
             tasks: device.zeros("d_p16a_work_items", 2 * TASKS)?,
             count: device.zeros("d_p16a_num_work", 1)?,
-            codes: device.zeros("d_moe_act_fp8", pairs * INNER)?,
-            scales: device.zeros("d_moe_act_sc", pairs * INNER / SCALED)?,
+            codes: device.zeros("d_moe_act_fp8", pairs * inner)?,
+            scales: device.zeros("d_moe_act_sc", pairs * inner / SCALED)?,
             shared_codes: device.zeros("d_shared_act_fp8", most * shared)?,
             shared_scales: device.zeros("d_shared_act_sc", most * shared / SCALED)?,
         })

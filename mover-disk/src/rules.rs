@@ -181,6 +181,15 @@ impl Batch {
     }
 }
 
+/// Whether a paged layer uses the tiled W2 kernel. See `reads::short_tiles`.
+pub fn short_tiles(ranks: u32, inner: u32) -> Option<bool> {
+    match (ranks, inner) {
+        (4, 576) => Some(true),
+        (2, 1152) => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

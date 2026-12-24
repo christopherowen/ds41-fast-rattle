@@ -7,7 +7,7 @@
 
 mod few;
 mod paged;
-pub use paged::PagedShort;
+pub use paged::{PagedLayer, PagedShort};
 pub mod shared;
 
 use super::{Form, Halves, PARTED, Rows};
@@ -48,6 +48,8 @@ const COUNTS: usize = 48 * EXPERTS;
 
 /// What the experts have on the GPU for themselves.
 pub struct Experts<F = Few> {
+    /// Columns of this rank's share of the intermediate product.
+    inner: usize,
     /// The rows with their experts, sorted by the expert, and what the first step makes of them.
     pub pairs: Pairs,
     /// Where the pairs of each row are. `d_tok_to_pairs`.
@@ -97,15 +99,20 @@ impl Experts {
 
 impl<F> Experts<F> {
     fn allocate(device: &Device, most: usize, few: impl FnOnce() -> Result<F>) -> Result<Self> {
+        Self::at_width(device, most, INNER, few)
+    }
+
+    fn at_width(device: &Device, most: usize, inner: usize, few: impl FnOnce() -> Result<F>) -> Result<Self> {
         Ok(Self {
-            pairs: Pairs::new(device, most)?,
+            inner,
+            pairs: Pairs::at_width(device, most, inner)?,
             places: device.zeros("d_tok_to_pairs", (most + 3).next_multiple_of(4) * CHOSEN)?,
             sparse: device.zeros("d_moe_sparse_ei", EXPERTS)?,
             sparses: device.zeros("d_moe_num_sparse", 1)?,
             dense_expert: device.zeros("d_moe_dense_tile_ei", TILES)?,
             dense_first: device.zeros("d_moe_dense_tile_moff", TILES)?,
             denses: device.zeros("d_moe_num_dense_tiles", 1)?,
-            halves: device.zeros("d_sh_pair_buf", 2 * PARTED * INNER)?,
+            halves: device.zeros("d_sh_pair_buf", 2 * PARTED * inner)?,
             arrived: device.zeros("d_sh_pair_ctr", RANKS * INNER / SCALED)?,
             begins: device.event("ev_moe_in_ready")?,
             shared_made: device.event("ev_shared_done")?,
@@ -589,19 +596,19 @@ impl<F> Experts<F> {
         let steps = HIDDEN as u32 / 64;
         program.project_shared_narrow(
             stream,
-            &*kernels.one(INNER / 16, 256, |shape| program.prepare_project_shared_narrow(shape))?,
+            &*kernels.one(self.inner / 16, 256, |shape| program.prepare_project_shared_narrow(shape))?,
             &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
             &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
             &*stream.read(&weights.w1.weight, ..)?.of()?,
             &*stream.read(&weights.w1.scale, ..)?.of()?,
             &*stream.read(&weights.w3.weight, ..)?.of()?,
             &*stream.read(&weights.w3.scale, ..)?.of()?,
-            &mut *stream.write(&mut self.pairs.shared_codes, ..count * INNER)?.of()?,
-            &mut *stream.write(&mut self.pairs.shared_scales, ..count * INNER / SCALED)?,
-            &mut *stream.write(&mut self.halves, ..PARTED * INNER / 2)?,
-            &*stream.write(&mut self.arrived, ..INNER / SCALED)?.shared()?,
+            &mut *stream.write(&mut self.pairs.shared_codes, ..count * self.inner)?.of()?,
+            &mut *stream.write(&mut self.pairs.shared_scales, ..count * self.inner / SCALED)?,
+            &mut *stream.write(&mut self.halves, ..PARTED * self.inner / 2)?,
+            &*stream.write(&mut self.arrived, ..self.inner / SCALED)?.shared()?,
             count as u32,
-            INNER as u32,
+            self.inner as u32,
             steps,
             steps,
             steps,
@@ -646,18 +653,18 @@ impl<F> Experts<F> {
                 program.$name(
                     stream,
                     &*kernels.two(blocks, [256, 1], |shape| program.$prepare(shape))?,
-                    &*stream.read(&self.pairs.shared_codes, ..count * INNER)?.of()?,
-                    &*stream.read(&self.pairs.shared_scales, ..count * INNER / SCALED)?,
+                    &*stream.read(&self.pairs.shared_codes, ..count * self.inner)?.of()?,
+                    &*stream.read(&self.pairs.shared_scales, ..count * self.inner / SCALED)?,
                     &*stream.read(&weights.w2.weight, ..)?.of()?,
                     &*stream.read(&weights.w2.scale, ..)?,
                     &mut *stream.write(&mut rows.shared, to)?.of()?,
                     count as u32,
                     HIDDEN as u32,
-                    (INNER / SCALED) as u32,
+                    (self.inner / SCALED) as u32,
                     0,
                     0,
-                    (INNER / SCALED) as u32,
-                    (INNER / SCALED) as u32,
+                    (self.inner / SCALED) as u32,
+                    (self.inner / SCALED) as u32,
                     0,
                     HIDDEN as u32,
                     0,

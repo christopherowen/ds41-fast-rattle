@@ -147,3 +147,9 @@ abbrev pub expert_scales : List ℕ → ℕ → Option Bool
 expert_scales kinds experts =
     cond (ltb 0 experts && eqb (length kinds) (3 * experts))
       (cond (all_scales kinds 3) (some false) (cond (all_scales kinds 5) (some true) none)) none
+
+-- The two layouts the short path reads. Only the four-rank shard fits the tiled down product.
+abbrev pub short_tiles : (ranks inner : ℕ) → Option Bool
+short_tiles ranks inner =
+    cond (eqb ranks 4 && eqb inner 576) (some true)
+        (cond (eqb ranks 2 && eqb inner 1152) (some false) none)
