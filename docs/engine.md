@@ -298,19 +298,27 @@ and pipes within 5 ms.
   them into numbers.
 - **A request that goes on from a stored response** takes two rounds. The first gives the name of the response. Then rank 0
   sends the stored items along with the body, since only it has them.
-- **Each reader calls rank 0** at a port of `127.0.0.1` that is only for them, and says which of the two it is. So the end
-  of a reader is the end of a connection. The script starts it again.
+- **They talk through named pipes** that only our user may open. A listener on `127.0.0.1` would be open to every user of
+  that computer. The script puts fresh pipes in place before each life of a reader. So its end is the end of a pipe, and
+  no part of an old request is left in a new one. Rank 0 opens the writing end without waiting, which works only if a
+  reader holds the other end.
 - **Memory.** The two share the 1,024 MiB between `DS41_KV_FLOOR_MIB` and `DS41_MIN_FREE_MIB`: 352 MiB for the small one and
   640 MiB for the large one, with `ulimit -d`. Of these a reader needs 330 to start: 256 are the reserve of Rattle's
   heap, and 68 in all are in use then. A reader that gets no more memory ends with a trap, and nothing else does. This was
   tried with `tests/stall_run`. 32 MB of English need 365 MB, which fits. One word fits up to about 7 MB.
-- **What the client sees** when its request ends a reader: status 413, and a message that the request needs too much memory
-  to be read. Not 500, since the usual clients send a request again after that, and it would end the reader again.
+- **What the client sees** when its request ends a reader for want of memory: status 413, and a message that the request
+  needs too much memory to be read. Not 500, since the usual clients send a request again after that, and it would end the
+  reader again. The script sees how a reader ended, and says so in the pipe. For any other end the client gets a 500.
 - **What rank 0 does then.** The end of a reader is an error of the one request that it was reading. The others stay in the
-  queue for the next reader. That one needs 39 billion instructions to read the tokenizer, 3 to 15 s on a Spark. If a
-  reader ends without a request, or can't start, those in its queue wait until their time is over.
-- **What the proof says then.** One lemma: what rank 0 reads back is `settled` of the request's text, if the connection
-  gives what the reader wrote. `engine/claim` says openly that it assumes this of the connection, as it does for the mover.
+  queue for the next reader. That one needs 39 billion instructions to read the tokenizer, 3 to 15 s on a Spark.
+- **Time.** A request at a reader has a deadline, and so does one that waits for a reader. Then its client gets an error.
+  The reader can't be stopped: it goes on until it wants to write its answer, and ends there.
+- **What a request keeps in its place** until the answer is back: its body for the second round, and the time, the date and
+  the random number that it was handed out with. The time to the first token counts from there.
+- **What rank 0 reads itself:** requests without a body. So `/health` never waits for a reader.
+- **What the proof says then.** One lemma: what rank 0 reads back is `settled` of the request's text, if the pipe gives what
+  the reader wrote. `engine/claim` says openly that it assumes this of the pipe, as it does for the mover. Without that,
+  rank 0 only knows what it checks itself: that the prompt and the answer fit, and that no line of an answer is cut.
 - **What stays with rank 0:** copying the tokens of a prompt into its order.
 
 ## Programs
