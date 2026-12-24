@@ -207,6 +207,7 @@ fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) 
         let count = files.len();
         files.push(Interest { file: stop, events: READABLE });
         if files.len() > 65536 {
+            say(&[b"there are too many files to wait for"]);
             return None;
         }
         let there = ready(files.as_slice(), guide.due());
@@ -227,9 +228,12 @@ fn does(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) -> bo
     always io { ⊤ }
 {
     match answer_to(guide, order, most, grace, stop) {
-        Some(Answer::Done) => true,
-        _ => false,
+        Some(Answer::Done) => return true,
+        Some(Answer::Full) => say(&[b"a rank has no memory for this order"]),
+        Some(_) => say(&[b"a mover's answer doesn't fit its order"]),
+        None => (),
     }
+    false
 }
 
 /// The orders that come before the first client: some slabs get memory, and the kernels run once.
@@ -238,7 +242,7 @@ fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
 {
     let (mut guide, mut drive) = (guide, drive);
     loop {
-        let began = clock::now()?;
+        let began = time()?;
         let times = Times { now: began / 1_000, slack: u32::MAX, paced: true };
         match drive.next(&times, free(&guide)) {
             Next::Order(after, order) => {
@@ -275,7 +279,7 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
     // Whether an order is on its way, since when, whether there is nothing to do, and when the engine ends.
     let (mut out, mut began, mut rests, mut end) = (false, 0, false, None);
     loop {
-        let now = clock::now()?;
+        let now = time()?;
         for asked in door.asked() {
             match asked {
                 Asked::Request { key, request } => {
@@ -319,6 +323,7 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
         files.push(Interest { file: if let Some(_) = end { NOBODY } else { STOP }, events: READABLE });
         files.append(&mut door.interests());
         if files.len() > 65536 {
+            say(&[b"there are too many files to wait for"]);
             return None;
         }
         let there = ready(files.as_slice(), until(&guide, &*door, end, out, rests, now));
@@ -331,7 +336,7 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
             }
             Heard::Over => return None,
         }
-        let now = clock::now()?;
+        let now = time()?;
         if is_at(there.as_slice(), count) {
             say(&[b"was told to stop"]);
             end = Some(now.saturating_add(DRAIN));
@@ -398,6 +403,17 @@ fn free(guide: &Guide) -> u64
         return 0;
     };
     lesser(others as u64, own)
+}
+
+/// What the clock says. Each end of the engine says why, so this does too.
+fn time() -> Option<u64>
+    always io { ⊤ }
+{
+    let now = clock::now();
+    if now.is_none() {
+        say(&[b"this computer's clock doesn't work"]);
+    }
+    now
 }
 
 /// How many microseconds it is since then.
