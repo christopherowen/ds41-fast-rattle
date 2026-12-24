@@ -1,11 +1,11 @@
 //! Runs whole plays of `guesses`, in which requests come and go, for a comparison with the C++.
 //!
 //! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
-//! 0 begins again, and has the limits. 1 gives a slot a text, 2 lets its text go on. 3 is `plan` with how many
-//! requests there are and the writers, and the answer to its order: the lists `tokens`, `sure`, `seen` and `others`. The
-//! output has the order, and whether the answer fits. 4 is `ready` with the writers, and the output has the drafts of
-//! each slot. 5 is `ran`. A writer is its slot, its number, the temperature, `top_p`, `top_k`, how many tokens may
-//! come, and whether it may draft.
+//! 0 begins again, and has the limits. 1 gives a slot a text, 2 lets its text go on. 3 is `plan` with how many requests
+//! there are and the writers, and the answer to its order: the lists `tokens`, `sure`, `seen` and `others`. The output
+//! has the order, and whether the answer fits. 4 is `ready` with the writers, and the output has the drafts of each
+//! slot. 5 is `ran`. A writer is its slot, its number, the temperature, `top_p`, `top_k`, how many tokens may come, and
+//! whether it may draft.
 
 #![targets("x86_64-linux")]
 
@@ -55,7 +55,7 @@ fn main() -> u8 {
         } else if command == 4 {
             let ready = guesses.ready(writers(&input, &mut at, &texts).as_slice());
             for drafts in ready.as_slice() {
-                put(&mut output, drafts.len() as u32);
+                put(&mut output, (drafts.len() % 4_294_967_296) as u32);
                 for &draft in drafts.as_slice() {
                     put(&mut output, draft);
                 }
@@ -73,7 +73,8 @@ fn main() -> u8 {
 fn no_texts() -> Vec<Vec<u32>>
     ensures { length result ≡ 64 }
 {
-    let (mut texts, mut slot) = (Vec::new(), 0);
+    let mut texts = Vec::new();
+    let mut slot: usize = 0;
     while slot < 64 {
         texts.push(Vec::new());
         slot += 1;
@@ -98,7 +99,7 @@ fn writers<'a>(input: &Vec<u8>, at: &mut usize, texts: &'a Vec<Vec<u32>>) -> Vec
 fn put_order(output: &mut Vec<u8>, order: &Option<Order>) {
     if let Some(Order::Draft { count, slots }) = order {
         put(output, *count);
-        put(output, slots.len() as u32);
+        put(output, (slots.len() % 4_294_967_296) as u32);
         for one in slots.as_slice() {
             put(output, one.slot);
             put(output, one.token);
