@@ -1,0 +1,100 @@
+//! Goes through the tokens and finds those that may come next.
+//!
+//! Tokens that begin alike are next to each other. So what the last token's bytes led to is kept, and the next one goes
+//! on from what they share. The original has a trie for that.
+
+ghost { from Rattle.masks.specs use Going, GoodOrder, can_read, common, followers, found, trail, word_of };
+
+use super::vocabulary::Entry;
+use grammar::node::Grammar;
+use grammar::state::State;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub(crate) struct Walk {
+    /// How many tokens are done.
+    pub at: usize,
+    /// The states before the bytes of the last one, and after the last byte, as far as it could be read.
+    pub states: Vec<State>,
+}
+
+impl Walk {
+    #[total]
+    pub fn new(state: &State) -> Walk
+        ensures { result ≡ record { at = 0; states = [ state.now ]; } }
+    {
+        let mut states = Vec::new();
+        states.push(state.copy());
+        Walk { at: 0, states }
+    }
+
+    /// The next token that may come.
+    #[total]
+    pub fn next(&mut self, grammar: &Grammar, words: &[Vec<u8>], order: &[Entry]) -> Option<usize>
+        ensures {
+            (state : _) (end : _) → GoodOrder words.now end order.now
+            → Going grammar.now state words.now order.now self.old
+            → Going grammar.now state words.now order.now self.new
+              × (followers grammar.now state words.now (drop self.old.at order.now)
+                ≡ found result (followers grammar.now state words.now (drop self.new.at order.now)))
+        }
+        ensures further {
+            (token : ℕ) → result ≡ Some token → (self.old.at < self.new.at) × (self.new.at ≤ length order.now)
+        }
+    {
+        while self.at < order.len() {
+            let entry = order[self.at];
+            self.at += 1;
+            // Else the last token stopped in the bytes that they share.
+            if entry.keep < self.states.len() {
+                self.states.truncate(entry.keep + 1);
+                if read_on(&mut self.states, grammar, word(words, entry.token), entry.keep) {
+                    return Some(entry.token);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The token's bytes. A token without any never comes.
+#[total]
+pub(crate) fn word(words: &[Vec<u8>], token: usize) -> &[u8]
+    ensures { result.now ≡ word_of words.now token }
+{
+    if token < words.len() { words[token].as_slice() } else { &[] }
+}
+
+/// Reads the rest of a word, after its first `from` bytes. It says if all could be read.
+#[total]
+fn read_on(states: &mut Vec<State>, grammar: &Grammar, word: &[u8], from: usize) -> bool
+    ensures {
+        (before : _) (state : _) → states.old ≡ before ++ [ state ]
+        → (states.new ≡ before ++ trail grammar.now state (drop from word.now))
+          × (result ≡ can_read grammar.now state (drop from word.now))
+    }
+{
+    let mut i = from;
+    while i < word.len() {
+        let count = states.len();
+        if count == 0 {
+            return false;
+        }
+        let Some(next) = grammar.step(states[count - 1].copy(), word[i]) else { return false };
+        states.push(next);
+        i += 1;
+    }
+    true
+}
+
+/// How many bytes two words share at their start.
+#[total]
+pub(crate) fn common(one: &[u8], other: &[u8]) -> usize
+    ensures { result ≡ common one.now other.now }
+{
+    let mut i = 0;
+    while i < one.len() && i < other.len() && one[i] == other[i] {
+        i += 1;
+    }
+    i
+}

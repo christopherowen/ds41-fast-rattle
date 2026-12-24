@@ -1,0 +1,383 @@
+-- What comes after a part of a text doesn't matter for the part.
+--
+-- `Through F` says: if a text belongs to `F K`, there is a place in it from which on `K` holds, and it would also belong
+-- to `F L` for any other `L` that holds from there on. All parts of `Meaning` are like that.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs use
+    AfterNumber, Begins, Byte, Character, Digits, Digits1, Escape, Gap, Hex, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower, Meant,
+    Member, Members, Named, NumberOf, ObjectOf, OneOf, Pair, Plain, Power, Raw, RawFrom, SecondHalf, Signed, TextOf, Unit16, Value, Values, Whole,
+    Word, add_all, below, escaped, first_byte, hex_digit, is_high, is_low, joined, look, skip, unused, utf8, with
+from Rattle.grammar.types use
+    node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
+    state-Used as Used
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, sym, ◌≡◌
+
+abbrev pub Through : (Lang → Lang) → Type 1
+Through F = (K : Lang) (text : List ℕ) → F K text → (rest : List ℕ) × K rest × ((L : Lang) → L rest → F L text)
+
+abbrev pub ThroughOf : {A : Type 0} → ((A → Lang) → Lang) → Type 1
+ThroughOf {A} F =
+    (K : A → Lang) (text : List ℕ) → F K text
+    → (a : A) × (rest : List ℕ) × K a rest × ((L : A → Lang) → L a rest → F L text)
+
+-- ## What follows from it
+
+pub mapped : (F : Lang → Lang) → Through F → {K L : Lang} → ((rest : List ℕ) → K rest → L rest)
+    → (text : List ℕ) → F K text → F L text
+mapped F through {K} {L} more text it = let (rest, k, f) = through K text it in f L (more rest k)
+
+pub mapped-of : {A : Type 0} (F : (A → Lang) → Lang) → ThroughOf F → {K L : A → Lang}
+    → ((a : A) (rest : List ℕ) → K a rest → L a rest) → (text : List ℕ) → F K text → F L text
+mapped-of F through {K} {L} more text it = let (a, rest, k, f) = through K text it in f L (more a rest k)
+
+pub swapped : (F : Lang → Lang) → Through F → {K L : Lang} → ((rest : List ℕ) → K rest ↔ L rest)
+    → (text : List ℕ) → F K text ↔ F L text
+swapped F through same text = (mapped F through (λ rest. (same rest).0) text, mapped F through (λ rest. (same rest).1) text)
+
+pub swapped-of : {A : Type 0} (F : (A → Lang) → Lang) → ThroughOf F → {K L : A → Lang}
+    → ((a : A) (rest : List ℕ) → K a rest ↔ L a rest) → (text : List ℕ) → F K text ↔ F L text
+swapped-of F through same text =
+    (mapped-of F through (λ a rest. (same a rest).0) text, mapped-of F through (λ a rest. (same a rest).1) text)
+
+-- If something is said to exist, it may as well be said later.
+pub later : (F : Lang → Lang) → Through F → (K : ℕ → Lang) (text : List ℕ)
+    → F (λ rest. (n : ℕ) × K n rest) text ↔ ((n : ℕ) × F (K n) text)
+later F through K text = (
+  λ it. let (rest, (n, k), f) = through (λ rest. (n : ℕ) × K n rest) text it in (n, f (K n) k),
+  λ (n, it). mapped F through (λ _ k. (n, k)) text it
+)
+
+pub later-of : {A : Type 0} (F : (A → Lang) → Lang) → ThroughOf F → (K : ℕ → A → Lang) (text : List ℕ)
+    → F (λ a rest. (n : ℕ) × K n a rest) text ↔ ((n : ℕ) × F (K n) text)
+later-of F through K text = (
+  λ it. let (a, rest, (n, k), f) = through (λ a rest. (n : ℕ) × K n a rest) text it in (n, f (K n) k),
+  λ (n, it). mapped-of F through (λ _ _ k. (n, k)) text it
+)
+
+-- ## One after the other
+
+pub both : (F G : Lang → Lang) → Through F → Through G → Through (λ K. F (G K))
+both F G one two K text it =
+    let (rest, k, f) = one (G K) text it in
+    let (rest', k', g) = two K rest k in
+    (rest', k', λ L l. f (G L) (g L l))
+
+pub then-of : {A : Type 0} (F : Lang → Lang) (G : (A → Lang) → Lang) → Through F → ThroughOf G → ThroughOf (λ K. F (G K))
+then-of F G one two K text it =
+    let (rest, k, f) = one (G K) text it in
+    let (a, rest', k', g) = two K rest k in
+    (a, rest', k', λ L l. f (G L) (g L l))
+
+pub of-then : {A : Type 0} (F : (A → Lang) → Lang) (G : A → Lang → Lang) → ThroughOf F → ((a : A) → Through (G a))
+    → Through (λ K. F (λ a. G a K))
+of-then F G one two K text it =
+    let (a, rest, k, f) = one (λ a. G a K) text it in
+    let (rest', k', g) = two a K rest k in
+    (rest', k', λ L l. f (λ a. G a L) (g L l))
+
+pub of-both : {A B : Type 0} (F : (A → Lang) → Lang) (G : A → (B → Lang) → Lang) → ThroughOf F
+    → ((a : A) → ThroughOf (G a)) → ThroughOf (λ K. F (λ a. G a K))
+of-both F G one two K text it =
+    let (a, rest, k, f) = one (λ a. G a K) text it in
+    let (b, rest', k', g) = two a K rest k in
+    (b, rest', k', λ L l. f (λ a. G a L) (g L l))
+
+pub at-value : {A : Type 0} (a : A) → ThroughOf (λ K. K a)
+at-value a K text it = (a, text, it, λ L l. l)
+
+-- ## Bytes
+
+pub byte : (b : ℕ) → Through (Byte b)
+byte b K [] never = absurd never
+byte b K (c ∷ rest) (is, k) = (rest, k, λ L l. (is, l))
+
+pub begins : (word : List ℕ) → Through (Begins word)
+begins [] K text it = (text, it, λ L l. l)
+begins (b ∷ word) K text it = both (Byte b) (Begins word) (byte b) (begins word) K text it
+
+pub gap : (most : ℕ) → Through (Gap most)
+gap zero K [] it = ([], it, λ L l. l)
+gap (suc _) K [] it = ([], it, λ L l. l)
+gap zero K (c ∷ rest) it = (c ∷ rest, it, λ L l. l)
+gap (suc most) K (c ∷ rest) (inl it) = (c ∷ rest, it, λ L l. inl l)
+gap (suc most) K (c ∷ rest) (inr (space, it)) =
+    let (rest', k, f) = gap most K rest it in (rest', k, λ L l. inr (space, f L l))
+
+-- ## Characters
+
+pub hex : (left value : ℕ) → ThroughOf (Hex left value)
+hex zero value K text it = (value, text, it, λ L l. l)
+hex (suc _) _ K [] never = absurd never
+hex (suc left) value K (c ∷ rest) (digit, is, it) =
+    let (a, rest', k, f) = hex left (16 * value + digit) K rest it in (a, rest', k, λ L l. (digit, is, f L l))
+
+mod _ {A : Type 0} (add : A → ℕ → A) where
+  pub raw : (left low high : ℕ) (so_far : A) → ThroughOf (Raw add left low high so_far)
+  raw zero _ _ so_far K text it = (so_far, text, it, λ L l. l)
+  raw (suc _) _ _ _ K [] never = absurd never
+  raw (suc left) low high so_far K (c ∷ rest) (fits, it) =
+      let (a, rest', k, f) = raw left 128 191 (add so_far c) K rest it in (a, rest', k, λ L l. (fits, f L l))
+
+  second : (so_far : A) (high low : ℕ) → ThroughOf (λ K. SecondHalf add so_far K high low)
+  second so_far high low K text (is, it) = (add_all add so_far (utf8 (joined high low)), text, it, λ L l. (is, l))
+
+  pair : (so_far : A) (high : ℕ) → ThroughOf (λ K. Hex 4 0 (SecondHalf add so_far K high))
+  pair so_far high = of-both (Hex 4 0) (λ low K. SecondHalf add so_far K high low) (hex 4 0) (second so_far high)
+
+  pub whole-pair : (so_far : A) (high : ℕ) → ThroughOf (λ K. Byte 92 (Byte 117 (Hex 4 0 (SecondHalf add so_far K high))))
+  whole-pair so_far high =
+      then-of (λ K. Byte 92 (Byte 117 K)) (λ K. Hex 4 0 (SecondHalf add so_far K high)) (both (Byte 92) (Byte 117) (byte 92) (byte 117))
+        (pair so_far high)
+
+  unit16 : (so_far : A) (unit : ℕ) → ThroughOf (λ K. Unit16 add so_far K unit)
+  unit16 so_far unit K text it = go (is_high unit) it
+    where
+      Way : Bool → (A → Lang) → Lang
+      Way high K text = cond high (Byte 92 (Byte 117 (Hex 4 0 (SecondHalf add so_far K unit))) text)
+          ((is_low unit ≡ false) × K (add_all add so_far (utf8 unit)) text)
+
+      go : (high : Bool) → Way high K text
+          → (a : A) × (rest : List ℕ) × K a rest × ((L : A → Lang) → L a rest → Way high L text)
+      go true it = whole-pair so_far unit K text it
+      go false (is, k) = (add_all add so_far (utf8 unit), text, k, λ L l. (is, l))
+
+  pub units : (so_far : A) (left value : ℕ) → ThroughOf (λ K. Hex left value (Unit16 add so_far K))
+  units so_far left value = of-both (Hex left value) (λ unit K. Unit16 add so_far K unit) (hex left value) (unit16 so_far)
+
+  meant : (so_far : A) (c : Option ℕ) → ThroughOf (Meant add c so_far)
+  meant so_far none K text never = absurd never
+  meant so_far (some c) K text it = (add so_far c, text, it, λ L l. l)
+
+  pub escape : (so_far : A) → ThroughOf (Escape add so_far)
+  escape so_far K [] never = absurd never
+  escape so_far K (c ∷ rest) it = go (eqb c 117) it
+    where
+      Way : Bool → (A → Lang) → Type 0
+      Way unit K = cond unit (Hex 4 0 (Unit16 add so_far K) rest) (Meant add (escaped c) so_far K rest)
+
+      go : (unit : Bool) → Way unit K → (a : A) × (rest : List ℕ) × K a rest × ((L : A → Lang) → L a rest → Way unit L)
+      go true it = units so_far 4 0 K rest it
+      go false it = meant so_far (escaped c) K rest it
+
+  raw-from : (so_far : A) (lead : Option (ℕ × ℕ × ℕ)) → ThroughOf (RawFrom add lead so_far)
+  raw-from so_far none K text never = absurd never
+  raw-from so_far (some (left, low, high)) K text it = raw left low high so_far K text it
+
+  pub character : (so_far : A) → ThroughOf (Character add so_far)
+  character so_far K [] never = absurd never
+  character so_far K (c ∷ rest) it = go (eqb c 92) it
+    where
+      Way : Bool → (A → Lang) → Type 0
+      Way back K = cond back (Escape add so_far K rest) (RawFrom add (first_byte c) (add so_far c) K rest)
+
+      go : (back : Bool) → Way back K → (a : A) × (rest : List ℕ) × K a rest × ((L : A → Lang) → L a rest → Way back L)
+      go true it = escape so_far K rest it
+      go false it = raw-from (add so_far c) (first_byte c) K rest it
+
+  pub letters : (count : ℕ) (so_far : A) → ThroughOf (Letters add count so_far)
+  letters zero so_far K text it = then-of (Byte 34) (λ K. K so_far) (byte 34) (at-value so_far) K text it
+  letters (suc count) so_far K text it =
+      of-both (Character add so_far) (λ it. Letters add count it) (character so_far) (letters count) K text it
+
+pub one-of : (words : List (List ℕ)) → Through (OneOf words)
+one-of words K text (i, word, is, it) =
+    let (rest, k, f) = begins word K text it in (rest, k, λ L l. (i, word, is, f L l))
+
+pub text-of : (texts : Texts) → Through (TextOf texts)
+text-of Texts.Never K text never = absurd never
+text-of (Texts.Any least most) K text (count, fits, it) =
+    let (_, rest, k, f) = letters skip count tt (λ _. K) text it in (rest, k, λ L l. (count, fits, f (λ _. L) l))
+text-of (Texts.These words) K text it = one-of words K text it
+
+-- ## Numbers
+
+digits : Through Digits
+digits K [] it = ([], it, λ L l. l)
+digits K (c ∷ rest) (inl it) = (c ∷ rest, it, λ L l. inl l)
+digits K (c ∷ rest) (inr (is, it)) = let (rest', k, f) = digits K rest it in (rest', k, λ L l. inr (is, f L l))
+
+digits1 : Through Digits1
+digits1 K [] never = absurd never
+digits1 K (c ∷ rest) (is, it) = let (rest', k, f) = digits K rest it in (rest', k, λ L l. (is, f L l))
+
+power : Through Power
+power K [] never = absurd never
+power K (c ∷ rest) (inl it) = let (rest', k, f) = digits1 K (c ∷ rest) it in (rest', k, λ L l. inl (f L l))
+power K (c ∷ rest) (inr (is, it)) = let (rest', k, f) = digits1 K rest it in (rest', k, λ L l. inr (is, f L l))
+
+may-power : Through MayPower
+may-power K [] it = ([], it, λ L l. l)
+may-power K (c ∷ rest) (inl it) = (c ∷ rest, it, λ L l. inl l)
+may-power K (c ∷ rest) (inr (is, it)) = let (rest', k, f) = power K rest it in (rest', k, λ L l. inr (is, f L l))
+
+may-fraction : (fractions : Bool) → Through (MayFraction fractions)
+may-fraction false K text it = (text, it, λ L l. l)
+may-fraction true K [] it = ([], it, λ L l. l)
+may-fraction true K (c ∷ rest) (inl it) = let (rest', k, f) = may-power K (c ∷ rest) it in (rest', k, λ L l. inl (f L l))
+may-fraction true K (c ∷ rest) (inr (is, it)) =
+    let (rest', k, f) = both Digits1 MayPower digits1 may-power K rest it in (rest', k, λ L l. inr (is, f L l))
+
+whole : (fractions : Bool) → Through (Whole fractions)
+whole _ K [] never = absurd never
+whole fractions K (c ∷ rest) (inl (is, it)) =
+    let (rest', k, f) = may-fraction fractions K rest it in (rest', k, λ L l. inl (is, f L l))
+whole fractions K (c ∷ rest) (inr (is, not_zero, it)) =
+    let (rest', k, f) = both Digits (MayFraction fractions) digits (may-fraction fractions) K rest it in
+    (rest', k, λ L l. inr (is, not_zero, f L l))
+
+signed : (fractions : Bool) → Through (Signed fractions)
+signed _ K [] never = absurd never
+signed fractions K (c ∷ rest) (inl it) = let (rest', k, f) = whole fractions K (c ∷ rest) it in (rest', k, λ L l. inl (f L l))
+signed fractions K (c ∷ rest) (inr (is, it)) =
+    let (rest', k, f) = whole fractions K rest it in (rest', k, λ L l. inr (is, f L l))
+
+pub after-number : Through AfterNumber
+after-number K [] it = ([], it, λ L l. l)
+after-number K (c ∷ rest) (inl it) = (c ∷ rest, it, λ L l. inl l)
+after-number K (c ∷ rest) (inr (space, last, it)) = ([], it, λ L l. inr (space, last, l))
+
+number-of : (numbers : Numbers) → Through (NumberOf numbers)
+number-of Numbers.Never K text never = absurd never
+number-of (Numbers.Any fractions) K text it = signed fractions K text it
+number-of (Numbers.Within fractions range) K text (word, is, it) =
+    let (rest, k, f) = begins word K text it in (rest, k, λ L l. (word, is, f L l))
+number-of (Numbers.These words) K text it = one-of words K text it
+
+-- ## Objects and lists
+
+mod _ (V : ℕ → Lang → Lang) (value : (which : ℕ) → Through (V which)) where
+  spaced-value : (which : ℕ) → Through (λ K. Gap 8 (V which (Gap 8 K)))
+  spaced-value which =
+      both (Gap 8) (λ K. V which (Gap 8 K)) (gap 8) (both (V which) (Gap 8) (value which) (gap 8))
+
+  pub pair-of : (which : ℕ) → Through (Pair V which)
+  pair-of which =
+      both (Gap 8) (λ K. Byte 58 (Gap 8 (V which (Gap 8 K)))) (gap 8)
+        (both (Byte 58) (λ K. Gap 8 (V which (Gap 8 K))) (byte 58) (spaced-value which))
+
+  pub named : (names : List Name) (other : ℕ) (used : Used) (typed : List ℕ) → ThroughOf (λ K. Named V names other used K typed)
+  named names other used typed K text (inl (i, name, is, same, free, it)) =
+      let (rest, k, f) = pair-of name.value (K (with used i)) text it in
+      (with used i, rest, k, λ L l. inl (i, name, is, same, free, f (L (with used i)) l))
+  named names other used typed K text (inr (unknown, it)) =
+      let (rest, k, f) = pair-of other (K used) text it in (used, rest, k, λ L l. inr (unknown, f (L used) l))
+
+  pub member : (names : List Name) (others : Option ℕ) (used : Used) → ThroughOf (Member V names others used)
+  member names none used K [] never = absurd never
+  member names (some _) used K [] never = absurd never
+  member names none used K (c ∷ text) (quote, (i, name, is, free, it)) =
+      let (rest, k, f) =
+          both (Begins name.written) (Pair V name.value) (begins name.written) (pair-of name.value) (K (with used i)) text it in
+      (with used i, rest, k, λ L l. (quote, (i, name, is, free, f (L (with used i)) l)))
+  member names (some other) used K (c ∷ text) (quote, (count, it)) =
+      let add = λ (typed : List ℕ) (c : ℕ). typed ++ [ c ] in
+      let (a, rest, k, f) =
+          of-both (Letters add count []) (λ typed K. Named V names other used K typed) (letters add count []) (named names other used)
+            K text it in
+      (a, rest, k, λ L l. (quote, (count, f L l)))
+
+  pub members : (count : ℕ) (object : Object) (used : Used) → Through (Members V count object used)
+  members zero object used K text (all, it) = let (rest, k, f) = byte 125 K text it in (rest, k, λ L l. (all, f L l))
+  members (suc count) object used K text it =
+      both (λ K. Byte 44 (Gap 8 K)) (λ K. Member V object.names object.others used λ used. Members V count object used K)
+        (both (Byte 44) (Gap 8) (byte 44) (gap 8))
+        (of-then (Member V object.names object.others used) (λ used. Members V count object used)
+          (member object.names object.others used) (members count object))
+        K text it
+
+  pub object-of : (object : Object) → Through (ObjectOf V object)
+  object-of object K text it = go (gap 8 (Start K) text it)
+    where
+      Start : Lang → Lang
+      Start K text =
+          Members V zero object unused K text
+            ⊎ ((count : ℕ) × Member V object.names object.others unused (λ used. Members V count object used K) text)
+
+      go : (rest : List ℕ) × Start K rest × ((L : Lang) → L rest → Gap 8 L text)
+          → (rest : List ℕ) × K rest × ((L : Lang) → L rest → Gap 8 (Start L) text)
+      go (rest, inl it, f) =
+          let (rest', k, g) = members zero object unused K rest it in (rest', k, λ L l. f (Start L) (inl (g L l)))
+      go (rest, inr (count, it), f) =
+          let (rest', k, g) =
+              of-then (Member V object.names object.others unused) (λ used. Members V count object used)
+                (member object.names object.others unused) (members count object) K rest it in
+          (rest', k, λ L l. f (Start L) (inr (count, g L l)))
+
+  pub values : (count : ℕ) (list : Items) (there : ℕ) → Through (Values V count list there)
+  values zero list there K text (all, it) = let (rest, k, f) = byte 93 K text it in (rest, k, λ L l. (all, f L l))
+  values (suc count) list there K text (may, it) =
+      let (rest, k, f) =
+          both (Byte 44) (λ K. Gap 8 (V list.items (Gap 8 (Values V count list (suc there) K)))) (byte 44)
+            (both (λ K. Gap 8 (V list.items (Gap 8 K))) (Values V count list (suc there)) (spaced-value list.items)
+              (values count list (suc there)))
+            K text it in
+      (rest, k, λ L l. (may, f L l))
+
+  pub list-of : (list : Items) → Through (ListOf V list)
+  list-of list K text it = go (gap 8 (Start K) text it)
+    where
+      Start : Lang → Lang
+      Start K text =
+          Values V zero list 0 K text
+            ⊎ ((count : ℕ) × (below list.most 0 ≡ true) × V list.items (Gap 8 (Values V count list 1 K)) text)
+
+      go : (rest : List ℕ) × Start K rest × ((L : Lang) → L rest → Gap 8 L text)
+          → (rest : List ℕ) × K rest × ((L : Lang) → L rest → Gap 8 (Start L) text)
+      go (rest, inl it, f) =
+          let (rest', k, g) = values zero list 0 K rest it in (rest', k, λ L l. f (Start L) (inl (g L l)))
+      go (rest, inr (count, may, it), f) =
+          let (rest', k, g) =
+              both (V list.items) (λ K. Gap 8 (Values V count list 1 K)) (value list.items)
+                (both (Gap 8) (Values V count list 1) (gap 8) (values count list 1)) K rest it in
+          (rest', k, λ L l. f (Start L) (inr (count, may, g L l)))
+
+-- ## Values
+
+word-of : (may : Bool) (word : List ℕ) → Through (Word may word)
+word-of may word K text (is, it) = let (rest, k, f) = begins word K text it in (rest, k, λ L l. (is, f L l))
+
+pub plain : (node : Node) → Through (Plain node)
+plain node K text (inl it) = let (rest, k, f) = word-of node.yes [ 116, 114, 117, 101 ] K text it in (rest, k, λ L l. inl (f L l))
+plain node K text (inr (inl it)) =
+    let (rest, k, f) = word-of node.no [ 102, 97, 108, 115, 101 ] K text it in (rest, k, λ L l. inr (inl (f L l)))
+plain node K text (inr (inr (inl it))) =
+    let (rest, k, f) = word-of node.null [ 110, 117, 108, 108 ] K text it in (rest, k, λ L l. inr (inr (inl (f L l))))
+plain node K text (inr (inr (inr (inl it)))) =
+    let (rest, k, f) = both (Byte 34) (TextOf node.text) (byte 34) (text-of node.text) K text it in
+    (rest, k, λ L l. inr (inr (inr (inl (f L l)))))
+plain node K text (inr (inr (inr (inr it)))) =
+    let (rest, k, f) = both (NumberOf node.number) AfterNumber (number-of node.number) after-number K text it in
+    (rest, k, λ L l. inr (inr (inr (inr (f L l)))))
+
+in-object : (object : Option Object) (F : Object → Lang → Lang) → ((it : Object) → Through (F it))
+    → Through (λ K. InObject object λ it. F it K)
+in-object none F through K text never = absurd never
+in-object (some it) F through K text k = through it K text k
+
+in-list : (list : Option Items) (F : Items → Lang → Lang) → ((it : Items) → Through (F it)) → Through (λ K. InList list λ it. F it K)
+in-list none F through K text never = absurd never
+in-list (some it) F through K text k = through it K text k
+
+pub value : (nodes : List Node) (room which : ℕ) → Through (Value nodes room which)
+value nodes zero which K text it = plain (look nodes which) K text it
+value nodes (suc room) which K text (inl it) =
+    let (rest, k, f) = plain (look nodes which) K text it in (rest, k, λ L l. inl (f L l))
+value nodes (suc room) which K text (inr (inl it)) =
+    let V = Value nodes room in
+    let (rest, k, f) =
+        both (Byte 123) (λ K. InObject (look nodes which).object λ object. ObjectOf V object K) (byte 123)
+          (in-object (look nodes which).object (ObjectOf V) (object-of V (value nodes room))) K text it in
+    (rest, k, λ L l. inr (inl (f L l)))
+value nodes (suc room) which K text (inr (inr it)) =
+    let V = Value nodes room in
+    let (rest, k, f) =
+        both (Byte 91) (λ K. InList (look nodes which).list λ list. ListOf V list K) (byte 91)
+          (in-list (look nodes which).list (ListOf V) (list-of V (value nodes room))) K text it in
+    (rest, k, λ L l. inr (inr (f L l)))

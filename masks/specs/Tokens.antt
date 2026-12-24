@@ -1,0 +1,40 @@
+-- Which tokens may come next.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.grammar.specs use complete, is_state, run_from
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub word_of : (words : List (List ℕ)) → (token : ℕ) → List ℕ
+word_of words token = get_or words token []
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- How many tokens there are.
+abbrev pub size_of : (words : List (List ℕ)) → (end : ℕ) → ℕ
+size_of words end = cond (ltb end (length words)) (length words) (end + 1)
+
+abbrev pub can_read : Grammar → State → List ℕ → Bool
+can_read g state word = is_state (run_from g (some state) word)
+
+-- In a text that has begun, a token may come if some right text goes on with all of its bytes. The end may come if the text
+-- is right as it is.
+abbrev pub may_follow : Grammar → (words : List (List ℕ)) → (end : ℕ) → State → (token : ℕ) → Bool
+may_follow g words end state token =
+    cond (eqb token end) (complete g state) (not (is_empty (word_of words token)) && can_read g state (word_of words token))
+
+-- Before that, any token but the end may come.
+abbrev pub is_free : (words : List (List ℕ)) → (end token : ℕ) → Bool
+is_free words end token = ltb token (size_of words end) && not (eqb token end)
+
+-- The state of a text that has begun, or nothing.
+abbrev pub may_come : Grammar → (words : List (List ℕ)) → (end : ℕ) → Option State → (token : ℕ) → Bool
+may_come _ words end none = is_free words end
+may_come g words end (some state) = may_follow g words end state

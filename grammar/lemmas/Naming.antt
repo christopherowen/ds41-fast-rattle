@@ -1,0 +1,353 @@
+-- A byte of a name is read as `At` says.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Characters use FineChar, FromHere, Inside, reads
+from Rattle.grammar.specs.Lemmas.Empty use empty
+from Rattle.grammar.specs.Lemmas.Reading use room-is
+from Rattle.grammar.specs.Lemmas.Related use Unknown, unknown-inside
+from Rattle.grammar.specs.Lemmas.Scalars use also, turned, without
+from Rattle.grammar.specs.Lemmas.Search use found, nowhere
+from Rattle.grammar.specs.Lemmas.States use
+    AnyLetters, AnyNameRests, Goes, Held, Means, MeansOf, More, NameRests, NameRestsLike, WithOthers, typed_like
+from Rattle.grammar.specs.Lemmas.Through use begins, both, byte, character, gap, later-of, letters, swapped-of
+from Rattle.grammar.specs.Lemmas.Words use goes-on-is, is-goes-on, is-same-bytes, same-bytes-is, take-all, take-length, take-more
+from Rattle.grammar.specs use
+    Begins, Byte, Character, Gap, GoodNames, GoodNodes, InObject, Lang, Letters, Named, Pair, Value, add_all, at, bytes_of, end_name, find_left,
+    find_name, find_whole, first_of, found_name, from_of, goes_on, grow, grow_all, grown, has, in_any_name, in_name, is_left, known_name, look,
+    room_in, same_bytes, skip, step_any_name, step_char, step_name, whole_name, with
+from Rattle.grammar.types use
+    chars-Char as Char, chars-Read as Read, node-Name as Name, node-Node as Node, node-Object as Object, state-Like as Like,
+    state-Open as Open, state-Place as Place, state-State as State, state-Used as Used
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-append, length-reverse, length-take, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `like` is right for what is typed.
+abbrev pub FineLike : List Name → List ℕ → Option Like → Type 0
+FineLike names typed none = Unknown names typed
+FineLike names typed (some like) =
+    (name : Name) × (get_elem? names like.name ≡ some name) × (like.at ≤ length name.name) × (take like.at name.name ≡ typed)
+
+mod _ (nodes : List Node) (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object)
+    (is : (look nodes which).object ≡ some object) (used : Used) where
+  abbrev pub room : ℕ
+  room = 11 - length (reverse stack)
+
+  abbrev pub names : List Name
+  names = object.names
+
+  abbrev pub K : Used → Lang
+  K = More nodes room object (Held nodes (reverse stack))
+
+  -- After a name that is over.
+  colon : (used : Used) (value : ℕ) (rest : List ℕ)
+      → Goes nodes (some (at stack (Place.Colon which used value))) rest ↔ Pair (Value nodes room) value (K used) rest
+  colon used value rest = rw (is) (λ it. it, λ it. it)
+
+  -- A value that can't be there.
+  no-value : (value : ℕ) → ¬ (from_of nodes value ≤ room) → (K : Lang) (rest : List ℕ) → Pair (Value nodes room) value K rest → ⊥
+  no-value value over K rest it =
+      let (one, k, _) = gap 8 (Byte 58 (Gap 8 (Value nodes room value (Gap 8 K)))) rest it in
+      let (two, k, _) = byte 58 (Gap 8 (Value nodes room value (Gap 8 K))) one k in
+      let (three, k, _) = gap 8 (Value nodes room value (Gap 8 K)) two k in
+      empty nodes good room value over (Gap 8 K) three k
+
+  left-is : (i : ℕ) (name : Name) → is_left nodes used (room_in stack) i name ≡ true → has used i ≡ false × from_of nodes name.value ≤ room
+  left-is i name fits = grind_qf only (fits, room-is nodes stack)
+
+  -- ## If only the names of the list may come
+
+  mod _ (fine : GoodNames none names) where
+    -- The names that go on with this byte.
+    names-byte : (like : ℕ) (name : Name) (i c : ℕ) (rest : List ℕ) → get_elem? names like ≡ some name → i < length name.written
+        → NameRests nodes room names used (take i name.written) K (c ∷ rest)
+          ↔ NameRests nodes room names used (take i name.written ++ [ c ]) K rest
+    names-byte like name i c rest there short = (onward, back)
+      where
+        typed : List ℕ
+        typed = take i name.written
+
+        rest-of : (i : ℕ) (word : List ℕ) → (more : List ℕ) × (word ≡ take i word ++ more)
+        rest-of zero word = (word, refl)
+        rest-of (suc i) [] = ([], refl)
+        rest-of (suc i) (a ∷ word) = let (more, same) = rest-of i word in (more, ap (λ rest. a ∷ rest) same)
+
+        onward : NameRests nodes room names used typed K (c ∷ rest) → NameRests nodes room names used (typed ++ [ c ]) K rest
+        onward (j, other, [], there', written, _, _) =
+            let (more, same) = rest-of i name.written in
+            let whole : other.written ≡ typed = written ∙ append-nil typed in
+            let one = fine.0 j like other name more there' there (same ∙ ap (λ word. word ++ more) (sym whole)) in
+            let alike : other ≡ name = grind_qf only (one, there, there') in
+            absurd (omega only (ap length whole, ap (λ it. length it.written) alike, length-take i name.written, short))
+        onward (j, other, b ∷ more, there', written, free, (byte_is, it)) =
+            (j, other, more, there', written ∙ ap (λ b. typed ++ (b ∷ more)) (sym byte_is) ∙ sym (append_assoc typed [ c ] more), free, it)
+
+        back : NameRests nodes room names used (typed ++ [ c ]) K rest → NameRests nodes room names used typed K (c ∷ rest)
+        back (j, other, more, there', written, free, it) =
+            (j, other, c ∷ more, there', written ∙ append_assoc typed [ c ] more, free, (refl, it))
+
+    -- The whole of a name.
+    whole-name-means : (i : ℕ) (name : Name) (rest : List ℕ) → get_elem? names i ≡ some name → has used i ≡ false
+        → NameRests nodes room names used name.written K rest ↔ Pair (Value nodes room) name.value (K (with used i)) rest
+    whole-name-means i name rest there free = (onward, λ it. (i, name, [], there, sym (append-nil name.written), free, it))
+      where
+        onward : NameRests nodes room names used name.written K rest → Pair (Value nodes room) name.value (K (with used i)) rest
+        onward (j, other, more, there', written, _, it) =
+            let one = fine.0 i j name other more there there' written in
+            let alike : other ≡ name = grind_qf only (one, there, there') in
+            let over = no-more more (omega only (ap length written, ap (λ it. length it.written) alike, length-append name.written more)) in
+            subst (λ i. Pair (Value nodes room) name.value (K (with used i)) rest) (sym one)
+              (subst (λ it. Pair (Value nodes room) it.value (K (with used j)) rest) alike
+                (subst (λ more. Begins more (Pair (Value nodes room) other.value (K (with used j))) rest) over it))
+          where
+            no-more : (more : List ℕ) → length more ≡ 0 → more ≡ []
+            no-more [] _ = refl
+            no-more (_ ∷ _) never = absurd (omega only never)
+
+    pub name-means : (like : ℕ) (name : Name) (i c : ℕ) (rest : List ℕ) → get_elem? names like ≡ some name → i < length name.written
+        → Goes nodes (step_name nodes stack which names used like i c) rest
+          ↔ NameRests nodes room names used (take i name.written) K (c ∷ rest)
+    name-means like name i c rest there short =
+        rw (there) (also (go (find_left nodes names used (room_in stack) name.written i c) refl) (turned (names-byte like name i c rest there short)))
+      where
+        typed : List ℕ
+        typed = take i name.written
+
+        fits : ℕ → Name → Bool
+        fits j other = goes_on typed c other.written && is_left nodes used (room_in stack) j other
+
+        search : find_left nodes names used (room_in stack) name.written i c ≡ first_of fits 0 names
+        search = grind_qf only short
+
+        go : (next : Option ℕ) → find_left nodes names used (room_in stack) name.written i c ≡ next
+            → Goes nodes (found_name names stack which used i next) rest ↔ NameRests nodes room names used (typed ++ [ c ]) K rest
+        go none none_found = (λ never. absurd never, nobody)
+          where
+            nobody : NameRests nodes room names used (typed ++ [ c ]) K rest → ⊥
+            nobody (j, other, more, there', written, free, it) =
+                let never = nowhere fits names (sym search ∙ none_found) j other there' in
+                let split : other.written ≡ typed ++ (c ∷ more) = written ∙ append_assoc typed [ c ] more in
+                let always = subst (λ word. goes_on typed c word ≡ true) (sym split) (is-goes-on typed c more) in
+                let deep : ¬ (from_of nodes other.value ≤ room) = grind_qf only (never, always, free, room-is nodes stack) in
+                let (last, k, _) = begins more (Pair (Value nodes room) other.value (K (with used j))) rest it in
+                no-value other.value deep (K (with used j)) last k
+        go (some next) one_found =
+            let (other, there', both_fit) = found fits names (sym search ∙ one_found) in
+            let (more, split) = goes-on-is typed c other.written (grind_qf only both_fit) in
+            let (free, _) = left-is next other (grind_qf only both_fit) in
+            let size = take-length i name.written (omega only short) in
+            let same : take (i + 1) other.written ≡ typed ++ [ c ] = take-more typed i c more other.written size split in
+            let long : i + 1 ≤ length other.written = omega only (ap length split, length-append typed (c ∷ more), size) in
+            rw (there') (over next other there' free same long (leb (length other.written) (i + 1)) refl)
+          where
+            over : (next : ℕ) (other : Name) → get_elem? names next ≡ some other → has used next ≡ false
+                → take (i + 1) other.written ≡ typed ++ [ c ] → i + 1 ≤ length other.written
+                → (whole : Bool) → whole ≡ leb (length other.written) (i + 1)
+                → Goes nodes (some (at stack (cond whole (Place.Colon which (with used next) other.value) (Place.Name which used next (i + 1))))) rest
+                  ↔ NameRests nodes room names used (typed ++ [ c ]) K rest
+            over next other there' free same long true whole =
+                let short_enough : length other.written ≤ i + 1 = grind_qf only whole in
+                let last : i + 1 ≡ length other.written = omega only (short_enough, long) in
+                let all : other.written ≡ typed ++ [ c ] = sym (take-all other.written) ∙ ap (λ n. take n other.written) (sym last) ∙ same in
+                also (colon (with used next) other.value rest)
+                  (turned (subst (λ typed. NameRests nodes room names used typed K rest ↔ Pair (Value nodes room) other.value (K (with used next)) rest)
+                    all (whole-name-means next other rest there' free)))
+            over next other there' free same long false _ = rw (is, there', same) (λ it. it, λ it. it)
+
+  -- ## If other names may come too
+
+  abbrev pub add : List ℕ → ℕ → List ℕ
+  add typed c = typed ++ [ c ]
+
+  mod _ (other : ℕ) (others : object.others ≡ some other) (fine : GoodNames (some other) names) where
+    abbrev pub Right : List ℕ → Option Like → Type 0
+    Right = FineLike names
+
+    grow-is : (typed : List ℕ) (like : Option Like) (c : ℕ) → Right typed like → Right (typed ++ [ c ]) (grow names like c)
+    grow-is typed none c nobody = λ i name more there same. nobody i name (c ∷ more) there (same ∙ append_assoc typed [ c ] more)
+    grow-is typed (some like) c (name, there, fits, same) = rw (there) (go (find_name names name.name like.at c) refl)
+      where
+        search : find_name names name.name like.at c ≡ first_of (λ _ name'. goes_on (take like.at name.name) c name'.name) 0 names
+        search = grind_qf only fits
+
+        go : (next : Option ℕ) → find_name names name.name like.at c ≡ next → Right (typed ++ [ c ]) (grown like.at next)
+        go none none_found = λ i name' more there' split.
+            let never = nowhere (λ _ name'. goes_on (take like.at name.name) c name'.name) names (sym search ∙ none_found) i name' there' in
+            let after : name'.name ≡ typed ++ (c ∷ more) = split ∙ append_assoc typed [ c ] more in
+            let always = subst (λ word. goes_on typed c word ≡ true) (sym after) (is-goes-on typed c more) in
+            grind_qf only (never, always, same)
+        go (some next) one_found =
+            let (name', there', goes) = found (λ _ name'. goes_on (take like.at name.name) c name'.name) names (sym search ∙ one_found) in
+            let (more, split) = goes-on-is (take like.at name.name) c name'.name goes in
+            let size = take-length like.at name.name fits in (
+              name', there', omega only (ap length split, length-append (take like.at name.name) (c ∷ more), size),
+              take-more (take like.at name.name) like.at c more name'.name size split ∙ ap (λ typed. typed ++ [ c ]) same
+            )
+
+    pub grow-all : (typed : List ℕ) (like : Option Like) (bytes : List ℕ) → Right typed like
+        → Right (add_all add typed bytes) (grow_all names like bytes)
+    grow-all typed like [] right = right
+    grow-all typed like (c ∷ bytes) right = grow-all (typed ++ [ c ]) (grow names like c) bytes (grow-is typed like c right)
+
+    -- Any rest of a name after `typed`.
+    abbrev pub Rest : Char → List ℕ → Lang
+    Rest char typed = Inside add char typed λ typed. AnyLetters add typed (Named (Value nodes room) names other used K)
+
+    like-means : (char : Char) (typed : List ℕ) (like : Option Like) (rest : List ℕ) → Right typed like
+        → AnyNameRests nodes room names other used char like K rest ↔ Rest char typed rest
+    like-means char typed none rest nobody = turned (unknown-inside (Value nodes room) names other used K char typed nobody rest)
+    like-means char typed (some like) rest (name, there, _, same) = rw (there, same) (λ it. it, λ it. it)
+
+    in-name-means : (char : Char) (typed : List ℕ) (like : Option Like) (read : Option Read) (rest : List ℕ) → Right typed like
+        → Goes nodes (in_any_name stack which names used like read) rest
+          ↔ Rattle.grammar.specs.Lemmas.Characters.Goes add read typed
+              (λ typed. AnyLetters add typed (Named (Value nodes room) names other used K)) rest
+    in-name-means char typed like none rest _ = (λ never. absurd never, λ never. absurd never)
+    in-name-means char typed like (some read) rest right =
+        let like' = grow_all names like (bytes_of read.means) in
+        let typed' = add_all add typed (bytes_of read.means) in
+        rw (is) (subst (λ it. WithOthers it (λ other. AnyNameRests nodes room names other used read.next like' K) rest ↔ Rest read.next typed' rest)
+          (sym others) (like-means read.next typed' like' rest (grow-all typed like (bytes_of read.means) right)))
+
+    -- ## The end of a name
+
+    nobody-named : (typed : List ℕ) (rest : List ℕ) → ((i : ℕ) (name : Name) → get_elem? names i ≡ some name → ¬ (name.name ≡ typed))
+        → Pair (Value nodes room) other (K used) rest ↔ Named (Value nodes room) names other used K typed rest
+    nobody-named typed rest nobody = (
+      λ it. inr (nobody, it),
+      λ it. elim it [ inl (i, name, there, same, _, _) ↦ absurd (nobody i name there same) | inr (_, it) ↦ it ]
+    )
+
+    end-other : (rest : List ℕ) → Goes nodes (end_name nodes stack which object used none) rest ↔ Pair (Value nodes room) other (K used) rest
+    end-other rest = go object.others others
+      where
+        go : (it : Option ℕ) → it ≡ some other
+            → Goes nodes (elim it [ none ↦ none | some value ↦ some (at stack (Place.Colon which used value)) ]) rest
+              ↔ Pair (Value nodes room) other (K used) rest
+        go none never = absurd (grind_qf only never)
+        go (some value) same =
+            let one : other ≡ value = grind_qf only same in
+            subst (λ value. Goes nodes (some (at stack (Place.Colon which used value))) rest ↔ Pair (Value nodes room) other (K used) rest)
+              one (colon used other rest)
+
+    end-means : (typed : List ℕ) (like : Option Like) (rest : List ℕ) → Right typed like
+        → Goes nodes (end_name nodes stack which object used (whole_name names like)) rest
+          ↔ Named (Value nodes room) names other used K typed rest
+    end-means typed none rest nobody =
+        also (end-other rest) (nobody-named typed rest (λ i name there same. nobody i name [] there (same ∙ sym (append-nil typed))))
+    end-means typed (some like) rest (name, there, fits, same) = rw (there) (go (find_whole names name.name like.at) refl)
+      where
+        search : find_whole names name.name like.at ≡ first_of (λ _ name'. same_bytes (take like.at name.name) name'.name) 0 names
+        search = grind_qf only fits
+
+        go : (it : Option ℕ) → find_whole names name.name like.at ≡ it
+            → Goes nodes (end_name nodes stack which object used it) rest ↔ Named (Value nodes room) names other used K typed rest
+        go none none_found = also (end-other rest) (nobody-named typed rest nobody)
+          where
+            nobody : (i : ℕ) (name' : Name) → get_elem? names i ≡ some name' → ¬ (name'.name ≡ typed)
+            nobody i name' there' named =
+                let never = nowhere (λ _ name'. same_bytes (take like.at name.name) name'.name) names (sym search ∙ none_found) i name' there' in
+                let always = subst (λ word. same_bytes typed word ≡ true) (sym named) (is-same-bytes typed) in
+                grind_qf only (never, always, same)
+        go (some i) one_found =
+            let (name', there', alike) = found (λ _ name'. same_bytes (take like.at name.name) name'.name) names (sym search ∙ one_found) in
+            let named : name'.name ≡ typed = same-bytes-is (take like.at name.name) name'.name alike ∙ same in
+            rw (there') (known i name' there' named (has used i || not (leb (from_of nodes name'.value) (room_in stack))) refl)
+          where
+            known : (i : ℕ) (name' : Name) → get_elem? names i ≡ some name' → name'.name ≡ typed
+                → (blocked : Bool) → blocked ≡ (has used i || not (leb (from_of nodes name'.value) (room_in stack)))
+                → Goes nodes (cond blocked none (some (at stack (Place.Colon which (with used i) name'.value)))) rest
+                  ↔ Named (Value nodes room) names other used K typed rest
+            known i name' there' named true blocked = (λ never. absurd never, λ it. absurd (nothing it))
+              where
+                nothing : Named (Value nodes room) names other used K typed rest → ⊥
+                nothing (inl (j, name'', there'', named', free, it)) =
+                    let one = fine.0 i j name' name'' there' there'' (named ∙ sym named') in
+                    let alike : name'' ≡ name' = grind_qf only (one, there', there'') in
+                    let deep : ¬ (from_of nodes name''.value ≤ room) =
+                        grind_qf only (blocked, free, one, alike, room-is nodes stack) in
+                    no-value name''.value deep (K (with used j)) rest it
+                nothing (inr (nobody, _)) = nobody i name' there' named
+            known i name' there' named false open_is = (
+              λ it. inl (i, name', there', named, grind_qf only open_is, (colon (with used i) name'.value rest).0 it),
+              λ it. elim it [
+                | inl (j, name'', there'', named', free, it) ↦
+                    let one = fine.0 i j name' name'' there' there'' (named ∙ sym named') in
+                    let alike : name'' ≡ name' = grind_qf only (one, there', there'') in
+                    (colon (with used i) name'.value rest).1 (subst (λ i. Pair (Value nodes room) name'.value (K (with used i)) rest) (sym one)
+                      (subst (λ it. Pair (Value nodes room) it.value (K (with used j)) rest) alike it))
+                | inr (nobody, _) ↦ absurd (nobody i name' there' named)
+              ]
+            )
+
+    -- A name before its next character.
+    between : (typed : List ℕ) (like : Option Like) (c : ℕ) (rest : List ℕ) → Right typed like
+        → Goes nodes (step_any_name nodes stack which object used Char.Between like c) rest ↔ Rest Char.Between typed (c ∷ rest)
+    between typed like c rest right = go (eqb c 34) refl
+      where
+        N : List ℕ → Lang
+        N = Named (Value nodes room) names other used K
+
+        F : List ℕ → Lang
+        F typed = AnyLetters add typed N
+
+        no-quote : (G : List ℕ → Lang) → c ≡ 34 → Character add typed G (c ∷ rest) → ⊥
+        no-quote G quote it = subst (λ c. Character add typed G (c ∷ rest)) quote it
+
+        go : (quoted : Bool) → quoted ≡ eqb c 34
+            → Goes nodes (cond quoted (end_name nodes stack which object used (whole_name names like))
+                (in_any_name stack which names used like (step_char Char.Between c))) rest ↔ F typed (c ∷ rest)
+        go true quoted =
+            let quote : c ≡ 34 = grind_qf only quoted in
+            let one = end-means typed like rest right in
+            (λ it. (0, (quote, one.0 it)), λ (count, it). one.1 (over quote count it))
+          where
+            over : c ≡ 34 → (count : ℕ) → Letters add count typed N (c ∷ rest) → N typed rest
+            over _ zero (_, it) = it
+            over quote (suc count) it = absurd (no-quote (λ typed. Letters add count typed N) quote it)
+        go false quoted =
+            let one = in-name-means Char.Between typed like (step_char Char.Between c) rest right in
+            let two = reads add Char.Between c typed F rest tt in
+            let three = later-of (Character add typed) (character add typed) (λ count typed. Letters add count typed N) (c ∷ rest) in
+            also (also (also one two) three) (λ (count, it). (suc count, it), λ (count, it). one-less count it)
+          where
+            one-less : (count : ℕ) → Letters add count typed N (c ∷ rest)
+                → (count : ℕ) × Character add typed (λ typed. Letters add count typed N) (c ∷ rest)
+            one-less zero (quote, _) = absurd (grind_qf only (quote, quoted))
+            one-less (suc count) it = (count, it)
+
+    pub any-name-means : (char : Char) (typed : List ℕ) (like : Option Like) (c : ℕ) (rest : List ℕ) → FineChar char → Right typed like
+        → Goes nodes (step_any_name nodes stack which object used char like c) rest
+          ↔ AnyNameRests nodes room names other used char like K (c ∷ rest)
+    any-name-means char typed like c rest fine_char right =
+        also (go char fine_char) (turned (like-means char typed like (c ∷ rest) right))
+      where
+        F : List ℕ → Lang
+        F typed = AnyLetters add typed (Named (Value nodes room) names other used K)
+
+        go : (char : Char) → FineChar char
+            → Goes nodes (step_any_name nodes stack which object used char like c) rest ↔ Rest char typed (c ∷ rest)
+        go Char.Between _ = between typed like c rest right
+        go (Char.Raw left low high) fine =
+            let char = Char.Raw left low high in
+            also (in-name-means char typed like (step_char char c) rest right) (reads add char c typed F rest fine)
+        go Char.Escape fine =
+            let char = Char.Escape in
+            also (in-name-means char typed like (step_char char c) rest right) (reads add char c typed F rest fine)
+        go (Char.Hex left value) fine =
+            let char = Char.Hex left value in
+            also (in-name-means char typed like (step_char char c) rest right) (reads add char c typed F rest fine)
+        go (Char.Pair high) fine =
+            let char = Char.Pair high in
+            also (in-name-means char typed like (step_char char c) rest right) (reads add char c typed F rest fine)
+        go (Char.PairEscape high) fine =
+            let char = Char.PairEscape high in
+            also (in-name-means char typed like (step_char char c) rest right) (reads add char c typed F rest fine)
+        go (Char.PairHex high left value) fine =
+            let char = Char.PairHex high left value in
+            also (in-name-means char typed like (step_char char c) rest right) (reads add char c typed F rest fine)

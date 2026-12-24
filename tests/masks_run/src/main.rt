@@ -1,0 +1,149 @@
+//! Makes and reads messages with masks, for a comparison with the C++.
+//!
+//! Input and output are numbers of four bytes, the lowest first. A list is its count and what is in it, and a byte is a
+//! number too. The input is one question after another:
+//! - 0, the words of a row, a count of rows, and for each row 0, or 1 and its words. The answer is how many rows are known,
+//!   the flags, all rows one after another, and 0, or 1 and the message.
+//! - 1 and a message. The answer is 0, or 1 and the bytes after the header, and then 0, or 1 and what the message says: the
+//!   words of a row, the flags, and all rows one after another.
+//!
+//! A message is the header's count of rows, words of a row and known rows, and then its bytes.
+
+#![targets("x86_64-linux")]
+
+use masks::staged::{read, Head, Message, Staged};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        if next(&input, &mut at) == 0 {
+            make(&input, &mut at, &mut output);
+        } else {
+            understand(&input, &mut at, &mut output);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn make(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let width = next(input, at) as usize;
+    let (mut rows, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() {
+        rows.push(if next(input, at) == 0 { None } else { Some(list(input, at)) });
+        left -= 1;
+    }
+    let staged = Staged { width, rows };
+    put_count(output, staged.known());
+    say(&staged, output);
+    match staged.message() {
+        None => put(output, 0),
+        Some(message) => {
+            put(output, 1);
+            put(output, message.head.rows);
+            put(output, message.head.width);
+            put(output, message.head.known);
+            put_bytes(output, message.payload.as_slice());
+        }
+    }
+}
+
+fn understand(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let head = Head { rows: next(input, at), width: next(input, at), known: next(input, at) };
+    let (mut payload, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() {
+        payload.push((next(input, at) % 256) as u8);
+        left -= 1;
+    }
+    match head.payload_size() {
+        None => put(output, 0),
+        Some(size) => {
+            put(output, 1);
+            put_count(output, size);
+        }
+    }
+    match read(&Message { head, payload }) {
+        None => put(output, 0),
+        Some(staged) => {
+            put(output, 1);
+            put_count(output, staged.width);
+            say(&staged, output);
+        }
+    }
+}
+
+fn say(staged: &Staged, output: &mut Vec<u8>) {
+    put_bytes(output, staged.flags().as_slice());
+    let words = staged.flat();
+    put_count(output, words.len());
+    for word in &words {
+        put(output, *word);
+    }
+}
+
+fn list(input: &Vec<u8>, at: &mut usize) -> Vec<u32> {
+    let (mut words, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() {
+        words.push(next(input, at));
+        left -= 1;
+    }
+    words
+}
+
+// The next number, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    let start = *at;
+    if input.len() < 4 || input.len() - 4 < start {
+        *at = input.len();
+        return 0;
+    }
+    *at += 4;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+fn put_count(output: &mut Vec<u8>, count: usize) {
+    put(output, if count < 4_294_967_296 { count as u32 } else { 4_294_967_295 });
+}
+
+fn put_bytes(output: &mut Vec<u8>, bytes: &[u8]) {
+    put_count(output, bytes.len());
+    for byte in bytes {
+        put(output, *byte as u32);
+    }
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

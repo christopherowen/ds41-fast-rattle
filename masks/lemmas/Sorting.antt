@@ -1,0 +1,170 @@
+-- The tokens in the order of their bytes. Whatever that order is, each token is there.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, drop_at, same_or_not
+from Rattle.masks.specs.Lemmas.Trails use common-fits, common-same
+from Rattle.masks.specs use Collected, GoodEntry, GoodOrder, common, entries, is_empty, word_before, word_of
+from Rattle.masks.types use vocabulary-Entry as Entry
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or-eq_default, length, length-append, take
+from std.Bool use Bool, false, true
+from std.List use List, Permᴰ, [], append_assoc, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Another order
+
+mod _ {A : Type 0} where
+  -- Where an element of the one list is in the other.
+  pub moved : {old new : List A} → Permᴰ old new → (i : ℕ) (x : A) → get_elem? old i ≡ some x → (j : ℕ) × (get_elem? new j ≡ some x)
+  moved Permᴰ.nil _ _ never = absurd (grind_qf only never)
+  moved (Permᴰ.cons same _) zero _ is = (0, ap some (sym same) ∙ is)
+  moved (Permᴰ.cons _ rest) (suc i) x is = let (j, there) = moved rest i x is in (suc j, there)
+  moved (Permᴰ.swap one _) zero _ is = (1, ap some (sym one) ∙ is)
+  moved (Permᴰ.swap _ other) (suc zero) _ is = (0, ap some (sym other) ∙ is)
+  moved (Permᴰ.swap _ _) (suc (suc i)) _ is = (suc (suc i), is)
+  moved (Permᴰ.trans one other) i x is = let (j, there) = moved one i x is in moved other j x there
+
+pub reordered : (words : List (List ℕ)) (end count : ℕ) {old new : List (RefValue (List ℕ) × ℕ)} → Permᴰ old new
+    → Collected words end count old → Collected words end count new
+reordered words end count moves (right, all) =
+    (λ i one is. let (j, there) = moved (Permᴰ.symm moves) i one is in right j one there, λ token below full other.
+      let (i, one, there, same) = all token below full other in
+      let (j, now) = moved moves i one there in (j, one, now, same))
+
+-- ## Collecting
+
+pub has-some : (word : List ℕ) → 0 < length word → is_empty word ≡ false
+has-some [] never = absurd (omega only never)
+has-some (_ ∷ _) _ = refl
+
+pub has-none : (word : List ℕ) → length word ≤ 0 → is_empty word ≡ true
+has-none [] _ = refl
+has-none (_ ∷ _) never = absurd (omega only never)
+
+pub nothing-collected : (words : List (List ℕ)) (end : ℕ) → Collected words end 0 []
+nothing-collected _ _ = (λ _ _ never. absurd (grind_qf only never), λ _ never. absurd (omega only never))
+
+pub one-collected : (words : List (List ℕ)) (end token : ℕ) (all : List (RefValue (List ℕ) × ℕ)) (word : RefValue (List ℕ))
+    → Collected words end token all → word.now ≡ word_of words token → is_empty word.now ≡ false → ¬ (token ≡ end)
+    → Collected words end (suc token) (all ++ [ (word, token) ])
+one-collected words end token all word (right, whole) is full differs = (each, found)
+  where
+    each : (i : ℕ) (one : RefValue (List ℕ) × ℕ) → get_elem? (all ++ [ (word, token) ]) i ≡ some one
+        → (one.0.now ≡ word_of words one.1) × (is_empty one.0.now ≡ false) × (eqb one.1 end ≡ false)
+    each i one there = go (less_or i (length all))
+      where
+        less_or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+        less_or a b = grind_qf
+        go : (i < length all) ⊎ (length all ≤ i) → (one.0.now ≡ word_of words one.1) × (is_empty one.0.now ≡ false) × (eqb one.1 end ≡ false)
+        go (inl below) = right i one (sym (at_front all [ (word, token) ] i below) ∙ there)
+        go (inr over) = last (at_bound (all ++ [ (word, token) ]) i there)
+          where
+            last : i < length (all ++ [ (word, token) ])
+                → (one.0.now ≡ word_of words one.1) × (is_empty one.0.now ≡ false) × (eqb one.1 end ≡ false)
+            last below =
+                let long : length (all ++ [ (word, token) ]) ≡ length all + 1 = length-append all [ (word, token) ] in
+                let at : i ≡ length all = omega only (below, over, long) in
+                let same : some (word, token) ≡ some one = sym (at_end all (word, token)) ∙ ap (get_elem? (all ++ [ (word, token) ])) (sym at) ∙ there in
+                let one-is : (word, token) ≡ one = grind_qf only same in
+                subst (λ one. (one.0.now ≡ word_of words one.1) × (is_empty one.0.now ≡ false) × (eqb one.1 end ≡ false)) one-is
+                  (is, full, grind_qf only differs)
+    found : (other : ℕ) → other < suc token → is_empty (word_of words other) ≡ false → eqb other end ≡ false
+        → (i : ℕ) × (one : RefValue (List ℕ) × ℕ) × (get_elem? (all ++ [ (word, token) ]) i ≡ some one) × (one.1 ≡ other)
+    found other below has not_end = go (same_or_not other token)
+      where
+        go : (other ≡ token) ⊎ ¬ (other ≡ token)
+            → (i : ℕ) × (one : RefValue (List ℕ) × ℕ) × (get_elem? (all ++ [ (word, token) ]) i ≡ some one) × (one.1 ≡ other)
+        go (inl same) = (length all, (word, token), at_end all (word, token), sym same)
+        go (inr not_it) =
+            let (i, one, there, same) = whole other (omega only (below, not_it)) has not_end in
+            (i, one, at_front all [ (word, token) ] i (at_bound all i there) ∙ there, same)
+
+pub none-collected : (words : List (List ℕ)) (end token : ℕ) (all : List (RefValue (List ℕ) × ℕ)) → Collected words end token all
+    → (is_empty (word_of words token) ≡ true) ⊎ (token ≡ end) → Collected words end (suc token) all
+none-collected words end token all (right, whole) why =
+    (right, λ other below has not_end. go other below has not_end (same_or_not other token))
+  where
+    go : (other : ℕ) → other < suc token → is_empty (word_of words other) ≡ false → eqb other end ≡ false
+        → (other ≡ token) ⊎ ¬ (other ≡ token)
+        → (i : ℕ) × (one : RefValue (List ℕ) × ℕ) × (get_elem? all i ≡ some one) × (one.1 ≡ other)
+    go other below has not_end (inr differs) = whole other (omega only (below, differs)) has not_end
+    go other _ has not_end (inl same) = absurd (never why)
+      where
+        never : (is_empty (word_of words token) ≡ true) ⊎ (token ≡ end) → ⊥
+        never (inl empty) = grind_qf only (subst (λ it. is_empty (word_of words it) ≡ false) same has, empty)
+        never (inr last) = grind_qf only (not_end, same, last)
+
+-- ## The entries
+
+mod _ (words : List (List ℕ)) (end : ℕ) where
+  -- The bytes of the one before.
+  before-at : (before : List ℕ) → List (RefValue (List ℕ) × ℕ) → ℕ → List ℕ
+  before-at before _ zero = before
+  before-at _ [] (suc _) = []
+  before-at _ (one ∷ rest) (suc i) = before-at one.0.now rest i
+
+  -- What an entry was made of.
+  made : (before : List ℕ) (all : List (RefValue (List ℕ) × ℕ)) (i : ℕ) (entry : Entry) → get_elem? (entries before all) i ≡ some entry
+      → (one : RefValue (List ℕ) × ℕ) × (get_elem? all i ≡ some one) × (entry.token ≡ one.1)
+        × (entry.keep ≡ common (before-at before all i) one.0.now)
+  unfolding before-at
+  made _ [] _ _ never = absurd (grind_qf only never)
+  made _ (one ∷ _) zero _ is = (one, refl, grind_qf only is, grind_qf only is)
+  made _ (one ∷ rest) (suc i) entry is = made one.0.now rest i entry is
+
+  makes : (before : List ℕ) (all : List (RefValue (List ℕ) × ℕ)) (i : ℕ) (one : RefValue (List ℕ) × ℕ) → get_elem? all i ≡ some one
+      → (entry : Entry) × (get_elem? (entries before all) i ≡ some entry) × (entry.token ≡ one.1)
+  makes _ [] _ _ never = absurd (grind_qf only never)
+  makes before (one ∷ _) zero _ is = (record { token = one.1; keep = common before one.0.now; }, refl, grind_qf only is)
+  makes _ (one ∷ rest) (suc i) other is = makes one.0.now rest i other is
+
+  Right : List (RefValue (List ℕ) × ℕ) → Type 0
+  Right all = (i : ℕ) (one : RefValue (List ℕ) × ℕ) → get_elem? all i ≡ some one → one.0.now ≡ word_of words one.1
+
+  -- That is the word of the entry before.
+  before-is : (before : List ℕ) (all : List (RefValue (List ℕ) × ℕ)) → Right all → (i : ℕ) → suc i ≤ length all
+      → before-at before all (suc i) ≡ word_before words (entries before all) (suc i)
+  unfolding before-at Right
+  before-is _ [] _ _ never = absurd (omega only never)
+  before-is _ (one ∷ _) right zero _ = right 0 one refl
+  before-is _ (one ∷ rest) right (suc i) fits = before-is one.0.now rest (λ i. right (suc i)) i (omega only fits)
+
+  pub good-order : (all : List (RefValue (List ℕ) × ℕ)) → Collected words end (length words) all → GoodOrder words end (entries [] all)
+  unfolding before-at Right
+  good-order all (right, whole) = (each, found)
+    where
+      before-same : (i : ℕ) → i < length all → before-at [] all i ≡ word_before words (entries [] all) i
+      before-same zero _ = refl
+      before-same (suc i) below = before-is [] all (λ i one is. (right i one is).0) i (omega only below)
+      each : (i : ℕ) (entry : Entry) → get_elem? (entries [] all) i ≡ some entry
+          → GoodEntry words end (word_before words (entries [] all) i) entry
+      each i entry is =
+          let (one, there, token-is, keep-is) = made [] all i entry is in
+          let (word-is, full, other) = right i one there in
+          let before = before-at [] all i in
+          let word : one.0.now ≡ word_of words entry.token = word-is ∙ ap (word_of words) (sym token-is) in
+          let same : take (common before one.0.now) before ≡ take (common before one.0.now) one.0.now = common-same before one.0.now in
+          let fits : common before one.0.now ≤ length one.0.now = (common-fits before one.0.now).1 in
+          subst (λ before. GoodEntry words end before entry) (before-same i (at_bound all i there))
+            (subst (λ word. take entry.keep word ≡ take entry.keep before) word
+                (subst (λ keep. take keep one.0.now ≡ take keep before) (sym keep-is) (sym same)),
+              subst (λ word. entry.keep ≤ length word) word (subst (λ keep. keep ≤ length one.0.now) (sym keep-is) fits),
+              subst (λ word. is_empty word ≡ false) word full, subst (λ token. eqb token end ≡ false) (sym token-is) other)
+      found : (token : ℕ) → is_empty (word_of words token) ≡ false → eqb token end ≡ false
+          → (i : ℕ) × (entry : Entry) × (get_elem? (entries [] all) i ≡ some entry) × (entry.token ≡ token)
+      found token full other = go (less_or token (length words))
+        where
+          less_or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+          less_or a b = grind_qf
+          go : (token < length words) ⊎ (length words ≤ token)
+              → (i : ℕ) × (entry : Entry) × (get_elem? (entries [] all) i ≡ some entry) × (entry.token ≡ token)
+          go (inl below) =
+              let (i, one, there, same) = whole token below full other in
+              let (entry, now, is) = makes [] all i one there in (i, entry, now, is ∙ same)
+          go (inr over) =
+              let empty : word_of words token ≡ [] = get_or-eq_default words [] over in
+              absurd (grind_qf only (full, ap is_empty empty))
