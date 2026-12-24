@@ -415,8 +415,8 @@ gone.
 and the name of its log. If that log only has the lines about the network cards from above, there is nothing to do.
 
 While clients still get answers, a stop may not get through to rank 0's engine. That happens if the movers' next answer is
-always there before rank 0 has written the last tokens to its clients. New clients then wait as well. After
-`DS41_STOP_TIMEOUT` seconds, which are 10 without a setting, the keepers kill all processes, and `stop.sh` says `with an
+always there before rank 0 has written the last tokens to its clients. New clients then wait as well. After twice
+`DS41_STOP_TIMEOUT`, which is 20 seconds without a setting, the keepers kill all processes, and `stop.sh` says `with an
 error`. Nothing runs after that, but the clients' streams just break off. We don't expect this on a Spark, where a pass
 should take much longer than that work. The next version of the engine won't have this fault.
 
