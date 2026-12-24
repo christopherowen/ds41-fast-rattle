@@ -1,3 +1,49 @@
+prior.sampled(true, injected, classify(bits))
+=>
+Fault::Clear.sampled(true, injected, classify(bits))
+----
+prior.sampled(true, injected, classify(bits))
+=>
+prior.sampled(false, injected, classify(bits))
+----
+prior.sampled(true, injected, classify(bits))
+=>
+prior.sampled(true, false, classify(bits))
+----
+return Decision::MaskFailed
+=>
+return Decision::BadScore
+----
+Decision::Stuck => Fault::Grammar
+=>
+Decision::Stuck => Fault::NonFinite
+----
+Decision::Take { accepted, .. } => *accepted
+=>
+Decision::Take { accepted, .. } => true
+----
+Advance::DeadEnd => Decision::Stuck,
+=>
+Advance::DeadEnd => Decision::End { token, accepted },
+----
+Advance::Complete => Decision::End { token, accepted },
+=>
+Advance::Complete => Decision::Length { token, accepted },
+----
+let accepted = is_it(draft, token);
+=>
+let accepted = true;
+----
+if left == 1 {
+                    Decision::Length
+=>
+if left == 2 {
+                    Decision::Length
+----
+Decision::Take { token, accepted, next }
+=>
+Decision::Take { token, accepted: false, next }
+----
 bits < 9223372036854775808
 =>
 bits <= 9223372036854775808

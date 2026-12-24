@@ -30,7 +30,7 @@ LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
 ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'responses': 5000}
 # These only measure times, and need DeepSeek's tokenizer.json: the first lines of the file say how. They are never run here.
 MEASURES = {'stall'}
-OTHERS = {'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
+OTHERS = {'follow': 240, 'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
 # The items of main.rs that `stops` is compared with.
 STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct ReasoningTokens', 'impl ReasoningTokens',
          'fn decode_step_with_stop_filter', 'fn run_stream_to_completion_with_stops_and_pending')
@@ -42,6 +42,8 @@ def build_and_run(name, ds41, programs, more, seed, made):
     program = str(programs / f'tests/{name}_run/{name}_run')
     count = lambda n: str(n * more)
     rustc = lambda *a, year='2021': ['rustc', '--edition', year, '-O', '-A', 'warnings', *map(str, a)]
+    if name == 'follow':
+        return program, [['bash', f'{tests}/committed/diff', str(ds41), program]]
     if name in CPP:
         year, folders, asked, other = CPP[name]
         program = str(programs / other) if other else program

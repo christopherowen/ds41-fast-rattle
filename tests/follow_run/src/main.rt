@@ -1,0 +1,219 @@
+//! Reads a vocabulary, then each schema, its trigger, budget, and draft and target pairs.
+#![targets("x86_64-linux")]
+
+use masks::fault::Fault;
+use masks::session::{Decision, Session};
+use masks::vocabulary::Vocabulary;
+use schema::compile::compile;
+use schema::json::{Entry, Json};
+use std::io;
+use std::vec::Vec;
+
+const NO_TOKEN: u32 = 4294967295;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    let vocabulary = vocabulary(&input, &mut at);
+    while at < input.len() {
+        answer(&vocabulary, &input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn vocabulary(input: &Vec<u8>, at: &mut usize) -> Vocabulary {
+    let (mut words, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() {
+        words.push(text(input, at));
+        left -= 1;
+    }
+    Vocabulary::new(words, next(input, at))
+}
+
+fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let value = json(input, at);
+    let until = optional(next(input, at));
+    let mut budget = next(input, at);
+    let mut rows = next(input, at);
+    let mut session = match compile(&value) {
+        Some(grammar) => Some(Session::new(grammar, until)),
+        None => None,
+    };
+    let mut more = false;
+    while rows > 0 && *at < input.len() {
+        // 0 continues a pass. 1 starts one. 2 also asks for the first mask of that pass.
+        let begins = next(input, at);
+        let draft = optional(next(input, at));
+        let token = next(input, at);
+        let low = next(input, at) as u64;
+        let high = next(input, at) as u64;
+        let bits = low + 4_294_967_296 * high;
+        let prior = match next(input, at) {
+            0 => Fault::Clear,
+            1 => Fault::NonFinite,
+            2 => Fault::Uncertified,
+            _ => Fault::Grammar,
+        };
+        let injected = next(input, at) != 0;
+        if begins != 0 && more { put(output, 8); }
+        if begins != 0 || more {
+            let result = match session {
+                Some(live) => {
+                    if begins == 2 {
+                        mask(&live, vocabulary, output);
+                    }
+                    one(live, vocabulary, draft, token, prior, injected, bits, budget, output)
+                }
+                None => (None, false),
+            };
+            let (next_session, again) = result;
+            session = next_session;
+            more = again;
+            if budget > 0 {
+                budget -= 1;
+            }
+        }
+        rows -= 1;
+    }
+    if more { put(output, 8); }
+    put(output, 9);
+}
+
+fn optional(word: u32) -> Option<u32> {
+    if word == NO_TOKEN { None } else { Some(word) }
+}
+
+fn emitted(output: &mut Vec<u8>, why: u32, token: u32, accepted: bool) {
+    put(output, why);
+    put(output, token);
+    put(output, if accepted { 1 } else { 0 });
+}
+
+fn one(session: Session, vocabulary: &Vocabulary, draft: Option<u32>, token: u32,
+       prior: Fault, injected: bool, bits: u64, budget: u32,
+       output: &mut Vec<u8>) -> (Option<Session>, bool) {
+    if budget == 0 {
+        put(output, 8);
+        return (None, false);
+    }
+    let decision = session.commit(vocabulary, draft, prior, injected, bits, token, budget as usize);
+    let more = decision.follows();
+    let cause = decision.fault();
+    let code = match cause {
+        Fault::Clear => 0,
+        Fault::NonFinite => 1,
+        Fault::Uncertified => 2,
+        Fault::Grammar => 3,
+    };
+    put(output, code);
+    put(output, if cause.blames() { 1 } else { 0 });
+    match decision {
+        Decision::BadScore => put(output, 4),
+        Decision::Uncertified => put(output, 4),
+        Decision::MaskFailed => put(output, 4),
+        Decision::Stuck => put(output, 5),
+        Decision::Length { token, accepted } => emitted(output, 2, token, accepted),
+        Decision::End { token, accepted } => emitted(output, 1, token, accepted),
+        Decision::Take { token, accepted, next } => {
+            emitted(output, 0, token, accepted);
+            return (Some(next), more);
+        }
+    }
+    (None, false)
+}
+
+
+fn mask(session: &Session, vocabulary: &Vocabulary, output: &mut Vec<u8>) {
+    match vocabulary.row(&session.grammar, &session.state, 4) {
+        None => put(output, 0),
+        Some(row) => {
+            put(output, 1);
+            for word in &row {
+                put(output, *word);
+            }
+        }
+    }
+}
+
+fn json(input: &Vec<u8>, at: &mut usize) -> Json {
+    let kind = next(input, at);
+    if kind == 1 {
+        Json::Bool(next(input, at) != 0)
+    } else if kind == 2 {
+        Json::Num(text(input, at))
+    } else if kind == 3 {
+        Json::Str(text(input, at))
+    } else if kind == 4 {
+        let (mut items, mut left) = (Vec::new(), next(input, at));
+        while 0 < left && *at < input.len() {
+            items.push(json(input, at));
+            left -= 1;
+        }
+        Json::Arr(items)
+    } else if kind == 5 {
+        let (mut entries, mut left) = (Vec::new(), next(input, at));
+        while 0 < left && *at < input.len() {
+            let key = text(input, at);
+            entries.push(Entry { key, value: json(input, at) });
+            left -= 1;
+        }
+        Json::Obj(entries)
+    } else {
+        Json::Null
+    }
+}
+
+fn text(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
+    let count = next(input, at) as usize;
+    let start = if *at < input.len() { *at } else { input.len() };
+    let end = if count < input.len() - start { start + count } else { input.len() };
+    *at = end;
+    let mut bytes = Vec::new();
+    bytes.extend_from_copies(input.as_slice().split_at(end).0.split_at(start).1);
+    bytes
+}
+
+// The next number, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    let start = *at;
+    if input.len() < 4 || input.len() - 4 < start {
+        *at = input.len();
+        return 0;
+    }
+    *at += 4;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
