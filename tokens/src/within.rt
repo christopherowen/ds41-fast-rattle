@@ -1,0 +1,150 @@
+//! The tokens of a prompt, as long as they are fewer than the model has room for.
+//!
+//! The original makes all tokens of a prompt, and then refuses it if there are too many. Here the rest isn't looked at
+//! once that is certain. The result is the same.
+
+ghost {
+    from Rattle.tokens.specs.Prompt use is_image, misfit_of, part_tokens, places, prompt_tokens, with_images, within
+};
+ghost { from Rattle.tokens.specs.Split use split };
+ghost { from Rattle.tokens.specs.Utf8 use read };
+ghost { from Rattle.tokens.specs.Words use filled, text_tokens };
+ghost { from RattleGenerated.Prelude use leb };
+ghost { from native.List use length };
+ghost { from std.Bool use false, not, true };
+ghost { from std.List use ◌++◌ };
+
+use crate::prompt::{is_image, push_image, Misfit, Part, WithImages};
+use crate::split::piece;
+use crate::utf8::characters;
+use crate::vocabulary::Vocabulary;
+use crate::words::kinds_of;
+use std::vec::Vec;
+
+/// What is wrong if there are so many images.
+#[total]
+fn misfit_of(parts: &[Part], images: usize) -> Option<Misfit>
+    ensures { result ≡ misfit_of (places parts.now) images }
+{
+    let mut count = 0;
+    let mut at = 0;
+    while at < parts.len() {
+        if is_image(&parts[at]) {
+            count += 1;
+        }
+        at += 1;
+    }
+    if count > images {
+        return Some(Misfit::More);
+    }
+    if count < images { Some(Misfit::Only(count)) } else { None }
+}
+
+impl Vocabulary {
+    /// Adds the tokens of a text, and says if there are fewer than `most` then. If there aren't, those after the word
+    /// that filled it are missing.
+    ///
+    /// So a text of one long word is read to its end.
+    #[total]
+    pub fn push_text_within(&self, text: &[u8], most: usize, tokens: &mut Vec<u32>) -> bool
+        ensures { result ≡ not (leb most (length (tokens.old ++ text_tokens self.now text.now))) }
+        ensures all { result ≡ true → tokens.new ≡ tokens.old ++ text_tokens self.now text.now }
+        ensures soon { tokens.new ≡ filled self.now most tokens.old (split (read text.now)) }
+    {
+        let codes = characters(text);
+        let kinds = kinds_of(&codes);
+        let mut at = 0;
+        while at < codes.len() {
+            if tokens.len() >= most {
+                return false;
+            }
+            let len = piece(&kinds[at..]);
+            self.push_word(&codes[at..at + len], tokens);
+            at += len;
+        }
+        tokens.len() < most
+    }
+
+    #[total]
+    fn push_part_within(&self, part: &Part, most: usize, tokens: &mut Vec<u32>) -> bool
+        ensures { result ≡ not (leb most (length (tokens.old ++ part_tokens self.now part.now))) }
+        ensures all { result ≡ true → tokens.new ≡ tokens.old ++ part_tokens self.now part.now }
+    {
+        if part.special {
+            if let Some(id) = self.special(&characters(&part.text)) {
+                tokens.push(id);
+                return tokens.len() < most;
+            }
+        }
+        self.push_text_within(&part.text, most, tokens)
+    }
+
+    /// The tokens of a prompt, if there are fewer than `most`.
+    #[total]
+    fn encode_within(&self, parts: &[Part], most: usize) -> Option<Vec<u32>>
+        ensures {
+            elim result [
+              Some tokens ↦ (tokens ≡ prompt_tokens self.now parts.now) × (length tokens < most)
+            | None ↦ most ≤ length (prompt_tokens self.now parts.now)
+            ]
+        }
+    {
+        let mut tokens = Vec::new();
+        let mut at = 0;
+        while at < parts.len() {
+            if !self.push_part_within(&parts[at], most, &mut tokens) {
+                return None;
+            }
+            at += 1;
+        }
+        if tokens.len() < most { Some(tokens) } else { None }
+    }
+
+    /// `encode_with_images`, if there are fewer than `most` tokens. It is wrong for the same images.
+    #[total]
+    pub fn encode_with_images_within(
+        &self,
+        parts: &[Part],
+        sizes: &[u32],
+        most: usize,
+    ) -> Result<Option<WithImages>, Misfit>
+        ensures { result ≡ within most (with_images self.now parts.now sizes.now) }
+    {
+        if sizes.len() == 0 {
+            return Ok(match self.encode_within(parts, most) {
+                Some(tokens) => Some(WithImages { tokens, starts: Vec::new() }),
+                None => None,
+            });
+        }
+        if let Some(misfit) = misfit_of(parts, sizes.len()) {
+            return Err(misfit);
+        }
+        Ok(self.placed_within(parts, sizes, most))
+    }
+
+    #[total]
+    fn placed_within(&self, parts: &[Part], sizes: &[u32], most: usize) -> Option<WithImages>
+        requires some { 0 < length sizes.now }
+        requires fits { places parts.now ≡ length sizes.now }
+        ensures { Ok result ≡ within most (with_images self.now parts.now sizes.now) }
+    {
+        let mut tokens = Vec::new();
+        let mut starts = Vec::new();
+        let mut at = 0;
+        while at < parts.len() {
+            if tokens.len() >= most {
+                return None;
+            }
+            let part = &parts[at];
+            if is_image(part) {
+                let size = sizes[starts.len()];
+                starts.push(tokens.len());
+                push_image(size, &mut tokens);
+            } else if !self.push_part_within(part, most, &mut tokens) {
+                return None;
+            }
+            at += 1;
+        }
+        if tokens.len() < most { Some(WithImages { tokens, starts }) } else { None }
+    }
+}

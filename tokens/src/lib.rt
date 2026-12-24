@@ -16,4 +16,5 @@ mod tree;
 pub mod trip;
 pub mod utf8;
 pub mod vocabulary;
+mod within;
 mod words;
