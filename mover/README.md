@@ -287,7 +287,27 @@ mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 
 What there is without a GPU:
 
 - `bells` with `tests/trace/live.cpp`, where the interpreter carries out the PTX of all kernels (`TRACE_LIVE='*'`).
-RESULTS
+  A pass of 64 rows through one layer takes minutes there, so not all 63 cases ran like this. On 24 December:
+
+  | Cases | Kernels | Result |
+  | :--- | :--- | :--- |
+  | `decode` of 1 to 128 rows, `prompt` of 1 to 128 and of 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | `whole-decode:1`, `whole-prompt:4`, `draft:1` | the same | right, with the right numbers in 200 of 220 sends. The others were checked for their bells |
+  | `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
+  | `decode:1`, `prompt:1` | all, with `bells` for ARM64 under QEMU | right, 20 sends |
+
+- Mistakes in the PTX, one for each run (`TRACE_CHANGE`):
+
+  | Mistake | Runs | What `bells` said |
+  | :--- | ---: | :--- |
+  | A bell is missing: in each kernel of the table in [one-spark.md](../docs/one-spark.md#what-it-covers) that rings in `decode` and `prompt`, but `project_share` | 22 | the kernel, its rows, and which waves |
+  | A wave's bell comes after its first part: `many_32`, `last_16_waves`, `last_32_waves` | 3 | the kernel, and that it rang too early |
+  | A sum with a wrong sign: `down_early_8` | 1 | the kernel, and that its numbers are wrong |
+  | A bell is missing in a way through a kernel that these passes don't take: `down_early_8`, `up_early_8`, `project_queries_8_wide_early`, `sent_64` | 4 | all is right |
+  | The bell of `project_share` is missing | 1 | all is right |
+
+  The last one is a gap of the interpreter: `project_share` and `project_queries_8_wide_early` run at the same time, and
+  the last one rings for both. The interpreter runs them one after the other. On a GPU either can be the last.
 - `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernels leave there.
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.

@@ -93,7 +93,9 @@ a decode pass of nine rows, and `prompt:33` a prompt of 33. These run layer 0 fo
 `draft` the drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it ends by
 itself in any case.
 
-A case that isn't right says so in its line, and the others still run:
+A case that isn't right says so in its line, and the others still run. All cases but the biggest ones of `whole-...` have
+run without a GPU, but some of these only for their bells. So if `decode` and `prompt` are right, and only a `whole-...`
+says that numbers are wrong, then the mistake may as well be in `bells`.
 
 | It prints | What it means |
 | :--- | :--- |
@@ -118,16 +120,21 @@ kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-
 | `project_share`, `project_queries_8_wide_early` to `project_queries_64_wide_early`, `project_queries_32` | the queries and keys of decode passes | all of `decode` |
 | `send_floats_512`, `send_floats_1024`, and `stage_floats` with `signal` | all other sums of prompts | all of `prompt` |
 | `all_last_layers_8_to_ring_early`, `all_last_layers_16_to_ring_early`, `last_layers_16_to_ring`, `last_layers_32_to_ring` | the drafter's experts | `draft:1`, `draft:2`, `draft:4`, `draft:16`: only their bells, and not their numbers |
-| `send_bf16_512`, `send_bytes_32`, `send_bytes_256` | what comes in between and at the end of a pass | `whole-...` and `draft`: only that all of them come |
+| `send_bf16_512`, `send_bytes_32`, `send_bytes_256`, `send_bytes_512` | what comes in between and at the end of a pass | `whole-...` and `draft`: only that all of them come |
 
 "All is well" says nothing about these:
 
-- Prompts of more than 1000 rows, and rows that come in bands: `signal_band` and `send_bytes_512`.
+- Prompts of more than 1000 rows. From 7168 rows on, a layer works on two batches at a time, and only then `signal_band`
+  rings.
+- The numbers in prompts from 640 rows on, where each rank has its own rows: `reserve` with `signal` is only checked for
+  its bells.
 - What the other Sparks send. The thread answers with zeros and with this Spark's own numbers, through no network card.
-- Two ways through the kernels that the mover never takes. `down_early_8` could also send in two waves, but the mover sends
-  up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the last one, and
-  then rings from another place in the code. The mover launches exactly as many blocks as have work. So no pass gets there,
-  and no case can.
+- Ways through the kernels that the mover never takes. `up_early_8` and `down_early_8` could also send in two waves, but the
+  mover sends up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the last
+  one, and then rings from another place in the code. The mover launches exactly as many blocks as have work. So no pass
+  gets there, and no case can.
+- `project_share` alone. It runs at the same time as `project_queries_8_wide_early`, and the last of the two rings for both.
+  Which one that is, is up to the GPU. The cases with up to eight rows run dozens of times, but nothing says who rang.
 - Whether the numbers are those of the real weights, and how fast anything is.
 
 ## 4. Does a mover start?
