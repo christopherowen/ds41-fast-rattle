@@ -442,8 +442,8 @@ With 32 MB, the tokens aren't all of it. These are seconds, for the kinds that t
 | Empty messages | 1.6 | 0.9 | 6.4 | 12.5 | 2.3 |
 | Lists in lists, in a field that nobody reads | 4.1 | 0 | 0.4 | 7.7 | 3.8 |
 
-The steps were measured in another run than the whole. One word of 32 MB takes 2.6 GB of memory for a while, and lists in
-lists 2.1 GB.
+The steps were measured in another run than the whole. One word of 32 MB takes 2.6 GB of memory for a while. For lists in
+lists, small numbers and names in an object, the most was 2.1 GB.
 
 ## What a first start needs
 
