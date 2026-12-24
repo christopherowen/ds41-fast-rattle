@@ -80,8 +80,11 @@ cublasStatus_t cublasLtMatmulAlgoGetHeuristic(cublasLtHandle_t, cublasLtMatmulDe
 cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(const cublasLtMatmulAlgo_t*,
                                                     cublasLtMatmulAlgoConfigAttributes_t what,
                                                     void* value, size_t size, size_t* written) {
+    // As the library does: these two are `uint16_t`, the others have four bytes, and it takes no other size.
+    const bool small = what == CUBLASLT_ALGO_CONFIG_INNER_SHAPE_ID || what == CUBLASLT_ALGO_CONFIG_CLUSTER_SHAPE_ID;
+    if (size != (small ? 2 : 4)) return CUBLAS_STATUS_INVALID_VALUE;
     std::memset(value, 0, size);
-    if (what == CUBLASLT_ALGO_CONFIG_SPLITK_NUM && size == 4) {
+    if (what == CUBLASLT_ALGO_CONFIG_SPLITK_NUM) {
         const uint32_t one = 1;
         std::memcpy(value, &one, 4);
     }
