@@ -251,6 +251,7 @@ fn checked_frame(input: &Vec<u8>, at: &mut usize) -> Option<Vec<u32>> {
 
 /// The all-ones row count selects whole passes. The session carries across them.
 /// With outer budget 1, route the last pass through a two-request decode flight.
+/// A first pass without drafts then runs as the end of a prompt.
 fn passes(
     mut_session: Option<Session>, vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>,
     routed: bool,
@@ -280,6 +281,11 @@ fn passes(
             let Some(token) = first else { put(output, 6); break };
             if budget != 2 || drafts.len() != 1 { put(output, 6); break }
             let Some(answer) = batch(session, vocabulary, token, drafts, words.as_slice(), prior, injected)
+                else { put(output, 6); break };
+            answer
+        } else if routed && left == 2 && drafts.len() == 0 {
+            if budget != 3 { put(output, 6); break }
+            let Some(answer) = opening(session, vocabulary, words.as_slice(), prior, injected)
                 else { put(output, 6); break };
             answer
         } else {
@@ -326,6 +332,23 @@ fn passes(
         left -= 1;
     }
     put(output, 9);
+}
+
+// Two prompt rows produce only one winner. The session returned here must
+// allow the same continuation as the original scored pass.
+fn opening(
+    session: Session, vocabulary: &Vocabulary, words: &[u32], prior: Fault, injected: Option<usize>,
+) -> Option<Result<Taken, Session>> {
+    let mut engine = Engine::new(1, 16);
+    let mut prompt = Vec::new();
+    prompt.extend_from_copies(&[7, 8]);
+    let slot = engine.submit(9, prompt, 3, None, &[])?.slot;
+    if slot >= engine.memory().count() { return None; }
+    let mut parts = Vec::new();
+    parts.push(engine.begin(slot, &Want { rows: 2, drafts: Vec::new() })?);
+    let shapes = [Shape { rows: 2, writes: false, ends: true, alone: true }];
+    let flight = Flight::new(parts, &shapes);
+    Some(current(session, vocabulary, &engine, &flight, 0, 9, words, prior, injected))
 }
 
 fn winner(token: u32) -> Vec<Option<u32>> {

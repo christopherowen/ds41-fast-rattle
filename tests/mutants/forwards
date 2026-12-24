@@ -46,6 +46,30 @@ job.end as usize - known, prior
 =>
 job.end as usize, prior
 ----
+if kind == PROMPT_END && part.drafts.len() != 0
+=>
+if false
+----
+size_of(kind, part)
+=>
+size_of(DECODE, part)
+----
+if forward.as_many && forward.parts.len() != 1
+=>
+if forward.as_many
+----
+if forward.as_many && forward.parts.len() != 1
+=>
+if false
+----
+if part.from >= job.prompt || known < job.prompt as usize
+=>
+if part.from > job.prompt || known < job.prompt as usize
+----
+known < job.prompt as usize
+=>
+known != job.prompt as usize
+----
         if shape.writes {
             writers.push(at);
         } else {

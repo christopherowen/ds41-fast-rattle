@@ -9,7 +9,7 @@ from Rattle.serve.types use Engine, Job, Part
 from Rattle.serve.specs use job_of, text_of
 from native.Bool use eqb, ltb, leb
 from native.List use take, drop, length, get_or, get_elem?
-from std.Bool use Bool, cond, true, false, not, ◌&&◌
+from std.Bool use Bool, cond, true, false, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
@@ -18,14 +18,18 @@ apart _ [] _ = true
 apart ps (i ∷ later) slot =
     ltb i (length ps) && not (eqb (get_or ps i nobody).slot slot) && apart ps later slot
 
-abbrev pub located : List Part → List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ) → Option (ℕ × ℕ)
-located _ [] _ start rows found = cond (eqb start rows) found none
-located ps (i ∷ later) at start rows found =
+abbrev pub locate_kind : ℕ → List Part → List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ) → Option (ℕ × ℕ)
+locate_kind _ _ [] _ start rows found = cond (eqb start rows) found none
+locate_kind kind ps (i ∷ later) at start rows found =
     let p = get_or ps i nobody in
-    let n = rows_for 2 p in
-    let old = old_for 2 p in
-    cond (ltb i (length ps) && ltb 0 n && leb n 9 && leb n (rows - start) && apart ps later p.slot)
-        (located ps later at (start + n) rows (cond (eqb i at) (some (start + old , n - old)) found)) none
+    let n = rows_for kind p in
+    let old = old_for kind p in
+    cond (ltb i (length ps) && (not (eqb kind 1) || eqb (length p.drafts) 0) &&
+          ltb 0 n && leb n 9 && leb n (rows - start) && apart ps later p.slot)
+        (locate_kind kind ps later at (start + n) rows (cond (eqb i at) (some (start + old , n - old)) found)) none
+
+abbrev pub located : List Part → List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ) → Option (ℕ × ℕ)
+located = locate_kind 2
 
 abbrev pub sound : List ℕ → ℕ → ℕ → Bool
 sound ws zero _ = eqb (length ws) 0
@@ -42,15 +46,17 @@ chosen v end s p ws left prior i (some (start , count)) =
 abbrev pub consume : List (List ℕ) → ℕ → Session → Forward → List Part → ℕ → List ℕ → ℕ → Fault → Option ℕ → Option Taken
 consume v end s f ps at ws left prior i =
     let n = length ws / 3 in
-    cond (eqb f.kind 2 && not f.as_many && ltb at (length ps) && leb (length f.parts) 192 &&
+    let allowed = cond (eqb f.kind 1) (not f.as_many || eqb (length f.parts) 1) (eqb f.kind 2 && not f.as_many) in
+    cond (allowed && ltb at (length ps) && leb (length f.parts) 192 &&
           leb n 192 && sound ws n (size_of v end))
-        (chosen v end s (get_or ps at nobody) ws left prior i (located ps f.parts at 0 n none)) none
+        (chosen v end s (get_or ps at nobody) ws left prior i (locate_kind f.kind ps f.parts at 0 n none)) none
 
 abbrev pub live : List (List ℕ) → ℕ → Session → Flight → ℕ → ℕ → List ℕ → Fault → Option ℕ → ℕ →
     Option Forward → Option Job → Option Taken
 live v end s flight at id ws prior i known (some f) (some j) =
     let p = get_or flight.parts at nobody in
-    cond (eqb j.id id && leb j.prompt p.from && leb p.from known &&
+    let starts = cond (eqb f.kind 1) (ltb p.from j.prompt && leb j.prompt known) (leb j.prompt p.from) in
+    cond (starts && eqb j.id id && leb p.from known &&
           eqb (length p.tokens) (known - p.from) && ltb known j.end)
         (consume v end s f flight.parts at ws (j.end - known) prior i) none
 live _ _ _ _ _ _ _ _ _ _ _ _ = none
