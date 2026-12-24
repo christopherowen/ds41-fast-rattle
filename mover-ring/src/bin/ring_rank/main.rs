@@ -280,6 +280,10 @@ impl Gpu<'_> {
                 }
             }
         }
+        if self.silent {
+            // A stream would stand still here too, until the ring stops.
+            self.until("nobody missed its own numbers", || false);
+        }
         if self.slab.fault() != 0 {
             known.stop("fault", STOPPED);
         }

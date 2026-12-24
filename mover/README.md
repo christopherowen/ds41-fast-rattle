@@ -184,16 +184,28 @@ tests/trace/four.py FOUR exam                           # they use the ring in e
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
 tests/trace/four.py FOUR broken 60 1                    # a call of one fails, or it dies: all have to stop
+tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES TAG    # for cables too
+tests/trace/four.py FOUR exam cables                    # each check above also goes in a ring of cables
+tests/trace/four.py FOUR cabling cables                 # a cable is missing or two are swapped: a rank names its card
 RING=1 tests/trace/build.sh ORIG OBJ2 OUT2              # the traced original with its own `ClusterMesh`
 tests/trace/real.sh OUT2 OBJ2 FOUR/pack mover/target/release/traced OUT2    # all launches of both rings, in all phases
+RING=1 SPARKNET=TAG tests/trace/build.sh ORIG OBJ3 OUT3 # the same with the cables of ds41-fast
+CABLES=1 tests/trace/real.sh OUT3 OBJ3 FOUR/pack mover/target/release/traced OUT3
 REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # with bugs: a check has to fail
 ```
+
+TAG is the tree of dgx-spark-networking at v0.8.0. Its library is built from there and runs unchanged, on the
+stand-in for libibverbs. ds41-fast uses the same one.
 
 - `four.py` starts four movers. The network cards are the stand-ins of `tests/trace/verbs`, and `tests/cards_run`, which is
   the package `cards` of the engine, decides on each rank what comes next. Its only own part is to carry the words.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
+- In `prompt` only the kernels run that wait for the ring or signal to it. `live.cpp` signals for those of other
+  modules. So the numbers mean nothing there, but every operation goes around the ring with its true size.
+- With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
+  ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
   and with which arguments. No kernel runs there.
 

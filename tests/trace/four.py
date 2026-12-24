@@ -11,8 +11,9 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
 - `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then TOKENS more, one after the other, or one.
-  Only the ring's kernels run, and `bells` in `live.cpp` rings for the others. So the numbers mean nothing, but every
-  order has to be answered, by all ranks alike. COUNT has to be more than 32.
+  Only those of the ring's kernels run that wait or signal, and `bells` in `live.cpp` rings for the other modules. So
+  the numbers mean nothing, but every order has to be answered, by all ranks alike. COUNT has to be more than 32. With
+  COPIES=1 the ring's other kernels run too, which takes long.
 - `engram`: the mover itself runs prompts of all lengths and passes of slots that write. No kernel runs but a stand-in
   for the one that makes numbers of the Engram's rows. All rows that it gets are compared with those of ds41-fast, as
   each of the four ranks, and where they go. The tables need the rows of 7,400 tokens: `engram/tables.sh`.
@@ -287,7 +288,10 @@ elif kind == 'prompt':
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
     orders = [message(MAP, 2, 0, 1), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
-    result = four('mover', LIVE, orders=orders)
+    # The cards take their delays from the slow clock too.
+    much = os.environ.get('COPIES')
+    clock = {'RING_DELAY': '0'} if much else {'TRACE_NO_COPIES': '1', 'RING_SLOW': '10', 'RING_DELAY': '3'}
+    result = four('mover', LIVE | clock, orders=orders)
     judge(f'a prompt of {rows} tokens, and {more} more', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'tables':
     # What is wrong with the tables of one rank, with which order it stops, and what it says.
