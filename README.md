@@ -57,7 +57,7 @@ What there is:
 | `alone` | The drafts while the engine has one request: how deep the drafter goes, whether a copy from the text is worth more, how many of the drafter's tokens are checked, and what of the text follows them. All of it comes from the request's own last passes and from fixed prices | Proved |
 | `guesses` | The drafts of all requests that write, from one pass to the next: what the drafter is asked, what the pass checks, and what each request learns from it. No draft stands after a request's last token or the model's last position, a pass never has more rows than it may, and a plan goes only with its own request and only while its text is the same | Proved |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
-| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
+| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come. If there is only room for so many tokens, it stops at the word that fills it, and says so exactly if all of them are too many | Proved |
 | `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. It has a place for each image, and no others. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
 | `shelf` | Where parked conversations lie on the disk, and each step that changes it. It may crash after any step, and each write that wasn't synced may be there, or not, or torn. Still every record that is found afterwards has all of its own data, every stored one is found unless it was dropped, and no block with data is forgotten. That holds whatever is asked for in between and whichever step fails | Proved, if no torn entry has the right SHA-256 |
 | `label` | The bytes of that file: what is written is read again as it was, and an entry that is accepted has only blocks that exist, none of them twice | Proved |
@@ -262,7 +262,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `answers` | 32 of 32 | |
 | `desk` | 66 of 66 | |
 | `job` | 29 of 29 | |
-| `intake` | 44 of 44 | |
+| `intake` | 54 of 54 | |
 | `seat` | 41 of 41 | |
 | `talks` | 20 of 20 | |
 | `links` | 61 of 61 | |
@@ -273,7 +273,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gallery` | 64 of 64 | |
 | `gauges` | 26 of 26 | |
 | `digest` | 24 of 24 | |
-| `tokens` | 27 of 27 | |
+| `tokens` | 45 of 45 | |
 | `chat` | 23 of 23 | |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
