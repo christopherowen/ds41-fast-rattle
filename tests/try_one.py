@@ -16,6 +16,7 @@ import os
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 LOAD, MAP, UNMAP, KEEP, RESTORE, FORGET, REPLAY, AHEAD, STOP, OPEN = 1, 2, 3, 10, 11, 12, 14, 16, 17, 33
@@ -51,6 +52,7 @@ def main():
     parser.add_argument('rank', type=int, nargs='?', default=0)
     parser.add_argument('--cards', default='rocep1s0f0,roceP2p1s0f0')
     parser.add_argument('--gid', type=int, default=3)
+    parser.add_argument('--most', type=float, default=900, metavar='SECONDS', help='then the mover is stopped (900)')
     given = parser.parse_args()
     paths = [os.path.abspath(path) for path in [given.hash, given.tables, given.pack]]
     one, two = given.cards.split(',')
@@ -70,6 +72,9 @@ def main():
     print(f'kernel {os.uname().release}, pages of {os.sysconf("SC_PAGESIZE")} bytes, {free():.1f} GiB free', flush=True)
     mover = subprocess.Popen([given.mover, *paths[:2]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              env={'CUDA_LOG_FILE': 'stderr', **os.environ})
+    limit = threading.Timer(given.most, mover.kill)
+    limit.daemon = True
+    limit.start()
     fine = True
     for name, order in orders:
         before = read_by(mover) if name == ROWS_READ else 0
