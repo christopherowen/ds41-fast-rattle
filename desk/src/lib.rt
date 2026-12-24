@@ -21,22 +21,26 @@ ghost { from Rattle.ask.specs use IsFine };
 ghost { from Rattle.desk.specs.Apart use IsNew };
 ghost {
     from Rattle.desk.specs use
-        IsKnown, IsSound, IsWanted, all_seated, become, share_all, share_tally, tick_all, tick_tally, view_desk,
-        view_places
+        IsKnown, IsSound, IsWanted, all_seated, become, keep_after, share_all, share_stored, share_tally, tick_all,
+        tick_tally, view_desk, view_places
 };
 ghost { from Rattle.http.specs use endless };
 ghost { from Rattle.intake.types use Task as TaskOf };
-ghost { from Rattle.seat.specs use moment, view, view_after };
+ghost { from Rattle.seat.specs use is_news, moment, view, view_after };
+ghost { from RattleGenerated.Prelude use None };
+ghost { from std.Bool use false };
 
 use ask::salts::Salts;
 use drive::request::{End, News, Request};
 use gauges::{Front, Outcome};
-use intake::{read, Draft, Task};
+use intake::stored::Order;
+use intake::{read, Draft, Talk, Task};
 use job::fault::Fault;
 use pace::rule::Rule;
 use pace::stream::Sent;
 use pace::{News as Paced, Pace};
 use plan::{no_room, plan, Facts, Plan};
+use respond::Stored;
 use seat::{sooner, After, Done, Event, Limits, Seat, Work};
 use std::vec::Vec;
 use tally::Tally;
@@ -54,6 +58,8 @@ pub struct Hall {
     pub sees: bool,
     /// The server is open to other machines.
     pub remote: bool,
+    /// How many responses are stored.
+    pub replies: replies::Limits,
 }
 
 impl Hall {
@@ -79,6 +85,7 @@ impl Hall {
             room,
             sees: false,
             remote: false,
+            replies: replies::Limits::new(512, 256, 3600),
         }
     }
 }
@@ -96,6 +103,13 @@ pub enum Act {
     Look(u64),
     /// This connection wants the text of `/metrics` (`say`).
     Page(u64),
+    /// This connection wants a response, and its earlier conversation has to be found (`go_on`).
+    Talk(u64, Talk),
+    /// This connection wants something of a stored response (`say`).
+    Order(u64, Order),
+    /// The response of this connection is over. It has to be stored before the client gets more bytes: they tell it of
+    /// the end, and then it may ask for the response.
+    Keep(u64, Stored),
 }
 
 /// A connection. The seat is there but for a moment inside `at`.
@@ -204,6 +218,7 @@ fn asked_of(work: Option<&Work>, ready: bool) -> Option<Asked>
     let (streams, prompt) = match work {
         Work::Fresh(job) => (job.streams(), job.prompt()),
         Work::Answer(job) => (job.streams(), job.prompt()),
+        Work::Response(run) => (run.streams(), run.prompt()),
         Work::Probe => (false, 2),
     };
     Some(Asked { streams, prompt, refusal: no_room(work, ready) })
@@ -322,16 +337,21 @@ fn works_after(after: &After) -> bool
     }
 }
 
-/// What has become of a connection: it goes on or is over.
+/// What has become of a connection: it goes on or is over. If there is a response to store, that comes first.
 #[total]
 fn settle(number: u64, after: After, places: &mut Vec<Place>, acts: &mut Vec<Act>)
     ensures places {
         view_places places.new ≡ view_places places.old ++ (specs.after_one number (view_after after)).0
     }
-    ensures acts { acts.new ≡ acts.old ++ (specs.after_one number (view_after after)).1 }
+    ensures acts {
+        acts.new ≡ acts.old ++ (keep_after number after.stored ++ (specs.after_one number (view_after after)).1)
+    }
     ensures seated { all_seated places.old ≡ true → all_seated places.new ≡ true }
 {
-    let After { seat, cancel } = after;
+    let After { seat, cancel, stored } = after;
+    if let Some(stored) = stored {
+        acts.push(Act::Keep(number, stored));
+    }
     match seat {
         Some(seat) => places.push(Place { number, seat: Some(seat) }),
         None => acts.push(Act::Close(number)),
@@ -361,6 +381,7 @@ fn last_ones(places: &[Place]) -> Vec<Paced>
 #[total]
 fn broken(vocabulary: &Vocabulary, limits: &Limits, ready: bool, seat: Seat, now: u64) -> After
     ensures { view_after result ≡ specs.break_one vocabulary.now limits.now ready now (view seat) }
+    ensures stored { result.stored ≡ None }
 {
     let refusal = match seat.asks() {
         Some(work) => Some(no_room(work, ready)),
@@ -370,7 +391,7 @@ fn broken(vocabulary: &Vocabulary, limits: &Limits, ready: bool, seat: Seat, now
         return seat.step(vocabulary, Event::Say(refusal), now, limits);
     }
     if seat.number().is_none() {
-        return After { seat: Some(seat), cancel: None };
+        return After { seat: Some(seat), cancel: None, stored: None };
     }
     seat.step(vocabulary, Event::News(&[], Some(Done::Fails(Fault::Gone)), 0), now, limits)
 }
@@ -379,16 +400,17 @@ fn broken(vocabulary: &Vocabulary, limits: &Limits, ready: bool, seat: Seat, now
 #[total]
 fn share(vocabulary: &Vocabulary, limits: &Limits, seat: Seat, sent: &[Sent], news: &[News], now: u64) -> After
     ensures { view_after result ≡ specs.share_one vocabulary.now limits.now now sent.now news.now (view seat) }
+    ensures stored { result.stored ≡ share_stored vocabulary.now limits.now now sent.now news.now (view seat) }
 {
     let Some(id) = seat.number() else {
-        return After { seat: Some(seat), cancel: None };
+        return After { seat: Some(seat), cancel: None, stored: None };
     };
     let tokens = tokens_of(id, sent);
     let cached = match cached_of(id, news) {
         Some(cached) => cached,
         None => {
             if tokens.is_empty() {
-                return After { seat: Some(seat), cancel: None };
+                return After { seat: Some(seat), cancel: None, stored: None };
             }
             0
         }
@@ -453,6 +475,7 @@ impl Desk {
     #[total]
     fn tell(&mut self, number: u64, event: Event<'_>, now: u64)
         requires new { IsNew (moment event now) (view_places self.old.places) }
+        requires plain { is_news (moment event now) ≡ false }
         ensures { view_desk self.new ≡ specs.tell number (moment event now) now (view_desk self.old) }
     {
         let Some(at) = place_of(self.places.as_slice(), number) else {
@@ -464,7 +487,8 @@ impl Desk {
         let asks = is_ask(&event);
         let after = seat.step(&self.vocabulary, event, now, &self.hall.limits);
         self.tally.goes(number, asks, false, works_after(&after), Outcome::Failed, now);
-        let After { seat, cancel } = after;
+        // Only the engine's news end a response.
+        let After { seat, cancel, .. } = after;
         match seat {
             Some(seat) => self.places[at].seat = Some(seat),
             None => {
@@ -736,7 +760,8 @@ impl Desk {
         let Some(request) = request else {
             return false;
         };
-        let task = read(&request, &self.vocabulary, self.hall.room, self.hall.sees, self.hall.remote);
+        let Hall { room, sees, remote, replies, .. } = self.hall;
+        let task = read(&request, &self.vocabulary, room, sees, replies.is_on(), remote);
         let task = self.without_pictures(task);
         self.begin(number, task, now, created, seed);
         true
@@ -774,6 +799,35 @@ impl Desk {
                 self.tell(number, Event::Ask(work), now);
             }
             Plan::Page => self.acts.push(Act::Page(number)),
+            Plan::Talk(talk) => self.acts.push(Act::Talk(number, talk)),
+            Plan::Order(order) => self.acts.push(Act::Order(number, order)),
+        }
+    }
+
+    /// What a request for a response wants, now that its earlier conversation is known. If the connection doesn't wait
+    /// for that any more, nothing happens.
+    #[total]
+    pub fn go_on(&mut self, number: u64, task: Task, now: u64, created: u64, seed: u64)
+        ensures { view_desk self.new ≡ specs.go_on number task now created seed (view_desk self.old) }
+    {
+        if !self.opens(number) {
+            return;
+        }
+        let task = self.without_pictures(task);
+        self.begin(number, task, now, created, seed);
+    }
+
+    /// Whether somebody reads the request of this connection now.
+    #[total]
+    fn opens(&self, number: u64) -> bool
+        ensures { result ≡ specs.is_open_in number self.now.places }
+    {
+        match place_of(self.places.as_slice(), number) {
+            Some(at) => match &self.places[at].seat {
+                Some(seat) => seat.is_open(),
+                None => false,
+            },
+            None => false,
         }
     }
 

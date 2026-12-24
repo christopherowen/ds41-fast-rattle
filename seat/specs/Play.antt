@@ -175,6 +175,10 @@ abbrev pub is_entry : Moment → Bool
 is_entry (Enter _ _) = true
 is_entry _ = false
 
+abbrev pub is_news : Moment → Bool
+is_news (News _ _ _ _) = true
+is_news _ = false
+
 -- ## All of it
 
 abbrev pub and_then : List Piece → List Piece × Option Place → List Piece × Option Place

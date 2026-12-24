@@ -538,6 +538,14 @@ impl Seat {
         matches!(self.stage, Stage::Whole(_))
     }
 
+    /// Whether somebody reads its request now.
+    #[total]
+    pub fn is_open(&self) -> bool
+        ensures { result ≡ specs.is_open self.now.stage }
+    {
+        matches!(self.stage, Stage::Open)
+    }
+
     /// Whether its request isn't there yet.
     #[total]
     pub fn is_reading(&self) -> bool

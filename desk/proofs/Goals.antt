@@ -4,8 +4,8 @@ use Rattle.desk.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, ◌+◌
 from Rattle.desk.specs use
     IsApart, IsKnown, Spot, after_one, asked_of, asks_in, break_all, break_tally, cancel_after, find, first_whole,
-    gone_tally, has_seat, place_of, read_ones, share_all, share_tally, tick_all, tick_tally, told, told_tally,
-    view_desk, view_places, whole_one, without
+    gone_tally, has_seat, keep_after, place_of, read_ones, share_all, share_tally, tick_all, tick_tally, told,
+    told_tally, view_desk, view_places, whole_one, without
 from Rattle.desk.specs.Apart use
     add-apart, add-rises, break-fewer, fewer-fine, reading-fewer, share-fewer, tick-fewer, without-fewer
 from Rattle.desk.specs.Views use none-is, seated-more, view-more, whole-none
@@ -18,6 +18,7 @@ from Rattle.desk.crate.proofs.Places use
     place-in, requested-same, requested-some, stays-there, tells-last, tells-nobody, tells-one, tells-sound,
     view-length, wanted-none, wanted-some, whole-both, whole-in, whole-is, whole-seated, writes
 from Rattle.desk.types use Act, Place
+from Rattle.intake.specs use IsTask
 from Rattle.intake.types use Task
 from Rattle.seat.specs use Place as Seated, drafted, looks, moment, number_in, requested, view, view_after, works
 from RattleGenerated.Prelude use None, Some
@@ -294,6 +295,34 @@ impl-Desk-waiting-in_bounds-value it =
 
 pub impl-Desk-waiting-returns : goal.impl-Desk-waiting-returns-goal
 impl-Desk-waiting-returns it =
+    let number = it.args.number in
+    let places = it.args.self.now.places in
+    elim it.match-place_of.branch [
+      | inl way ↦
+          let at = way.in-Some.field-0 in
+          let one = way.element-value.value in
+          let found : place_of number places ≡ Some at =
+                grind only (it.as_slice.ensures.value, it.place_of.ensures.value, way.in-Some.is)
+          in
+          let there : get_elem? places at ≡ Some one = grind only (way.deref.ensures.value, way.element-value.is) in
+          elim way.match-seat.branch [
+            | inl seat ↦ grind
+                (finds-one number places one at seat.in-Some-seat.field-0 found there seat.in-Some-seat.is)
+            | inr none ↦
+                let empty = never-empty number places one at found there it.ranges.self-invariant.sound.0 in
+                absurd (grind only (empty, none.in-None.is))
+          ]
+      | inr way ↦ grind (finds-nobody number places)
+    ]
+
+pub impl-Desk-opens-in_bounds-value : goal.impl-Desk-opens-in_bounds-value-goal
+impl-Desk-opens-in_bounds-value it =
+    let there = place-in it.args.number it.args.self.now.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-opens-returns : goal.impl-Desk-opens-returns-goal
+impl-Desk-opens-returns it =
     let number = it.args.number in
     let places = it.args.self.now.places in
     elim it.match-place_of.branch [
@@ -793,7 +822,12 @@ impl-Desk-prepare-returns it =
     let same : it.element-value.value.number ≡ one.number =
           grind only (there, it.deref-number.ensures.value, it.element-value.is)
     in
-    ( task, wanted-some state task spot it.in-Some-request.field-0 first.is wants it.read-task.ensures.value,
+    let request = it.in-Some-request.field-0 in
+    let hall = old.hall in
+    let is = subst (λ keeps. IsTask old.vocabulary hall.room hall.sees keeps hall.remote request task)
+          it.is_on.ensures.value it.read-task.ensures.value
+    in
+    ( task, wanted-some state task spot request first.is wants is,
       grind only
         ( first.is, moves.is, same, it.begin.ensures.value, it.without_pictures-task.ensures.value,
           pictures-same state (view_places after) task ) )
@@ -1042,7 +1076,8 @@ pub settle-returns-clause-places : goal.settle-returns-clause-places-goal
 settle-returns-clause-places it =
     elim it.match-seat.branch [
       | inl way ↦
-          grind (view-more it.args.places.old [ record { number = it.args.number; seat = Some way.in-Some.field-0; } ])
+          grind
+            (view-more it.args.places.old [ record { number = it.args.number; seat = Some way.in-Some-seat.field-0; } ])
       | inr way ↦ grind (append-nil (view_places it.args.places.old))
     ]
 
@@ -1051,7 +1086,8 @@ settle-returns-clause-seated it =
     elim it.match-seat.branch [
       | inl way ↦
           grind
-            (seated-more it.args.places.old [ record { number = it.args.number; seat = Some way.in-Some.field-0; } ])
+            (seated-more it.args.places.old
+              [ record { number = it.args.number; seat = Some way.in-Some-seat.field-0; } ])
       | inr way ↦ grind
     ]
 
@@ -1061,9 +1097,10 @@ impl-Desk-shares-loop-place-preserved-2 it =
     let one = after_one it.in-Some.field-0.number (view_after it.share-after.result) in
     let more = share_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now it.args.sent.now
           it.args.news.now (view_places it.borrow-next.new) in
+    let acts-now = keep_after it.in-Some.field-0.number it.share-after.result.stored ++ one.1 in
     grind
       (seated, same, places, acts, tally, append_assoc (view_places it.loop-place.self-places) one.0 more.0,
-        append_assoc it.loop-place.self-acts one.1 more.1)
+        append_assoc it.loop-place.self-acts acts-now more.1)
 
 pub impl-Desk-ticks-loop-place-preserved-2 : goal.impl-Desk-ticks-loop-place-preserved-2-goal
 impl-Desk-ticks-loop-place-preserved-2 it =
