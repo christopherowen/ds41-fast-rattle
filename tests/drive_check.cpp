@@ -892,10 +892,13 @@ int main(int count, char **words) {
             Schedule again(at, requests, path, &breaker, others);
             again.play();
             const bool whole = again.hurt_whole();
-            if (whole && !breaker.gone) printf("nobody noticed the one in schedule %" PRIu64 "\n", at);
+            if (whole && !breaker.gone) {
+                printf("nobody noticed the one in schedule %" PRIu64 ": slot %u, page %d, request %u\n", at,
+                    breaker.slot, (int)breaker.page, breaker.who);
+            }
             // A draft that all ranks take back leaves nothing, whatever it was.
-            ++reasons[!whole ? "it was cancelled or had no numbers" : breaker.gone ? "a draft that was taken back anyway"
-                : "nobody noticed"];
+            ++reasons[!whole ? "nothing was left to compare"
+                : breaker.gone ? "a draft that was taken back anyway" : "nobody noticed"];
         } catch (const Failure &failure) {
             ++reasons[failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"

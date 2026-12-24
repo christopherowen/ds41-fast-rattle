@@ -506,6 +506,8 @@ private:
         PLAY_NEED(length > 0 && found->second.length == length, "checkpoint %u is after %u tokens, and not after %u",
             name, found->second.length, length);
         const Kept *kept = &found->second;
+        // A window that is wrong is gone with this, before anything ran on it.
+        if (breaker_ && breaker_->kind == "cut") breaker_->runs(number, ~0u);
         // Another one's rows, if there is another one.
         for (const auto &[other, all] : kept_) {
             if (breaker_ && all.state.text != found->second.state.text && breaker_->now("checkpoint", number)) {
