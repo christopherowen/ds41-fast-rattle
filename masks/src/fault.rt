@@ -1,0 +1,72 @@
+//! A request's first fault when checking a sampled row, after reduction over all ranks.
+//! A grammar may rule out every token without spoiling the numbers of a cached prefix.
+
+ghost { from Rattle.masks.specs use after_sample, blame_donor, reduced_score };
+
+#[derive(Clone, Copy, Drop)]
+pub enum Fault {
+    Clear,
+    NonFinite,
+    Uncertified,
+    Grammar,
+}
+
+/// The third case includes both infinities and every NaN.
+#[derive(Clone, Copy, Drop)]
+pub enum Score {
+    Valid,
+    FiniteLow,
+    Invalid,
+}
+
+/// Classify the bits of a reduced binary64 score. Negative encodings have decreasing value.
+#[total]
+pub fn classify(bits: u64) -> Score
+    ensures { result ≡ reduced_score bits }
+{
+    if bits < 9223372036854775808 {
+        // The positive cut is 1e300.
+        if bits < 9094988921128908188 { Score::Valid } else { Score::Invalid }
+    } else if bits < 18303505184482523056 {
+        // Above -1e299, including negative zero.
+        Score::Valid
+    } else if bits < 18442240474082181120 {
+        Score::FiniteLow
+    } else {
+        Score::Invalid
+    }
+}
+
+impl Fault {
+    /// The test hook can force a numerical failure even if the grammar has no token.
+    #[total]
+    pub fn sampled(self, active: bool, injected: bool, score: Score) -> Fault
+        ensures { result ≡ after_sample self active injected score }
+    {
+        match self {
+            Fault::Clear => {
+                if injected {
+                    return Fault::NonFinite;
+                }
+                match score {
+                    Score::Valid => Fault::Clear,
+                    Score::FiniteLow => if active { Fault::Grammar } else { Fault::NonFinite },
+                    Score::Invalid => Fault::NonFinite,
+                }
+            }
+            _ => self,
+        }
+    }
+
+    /// Whether to investigate a donor. Its slot and serial must still match before eviction.
+    #[total]
+    pub fn blames(self) -> bool
+        ensures { result ≡ blame_donor self }
+    {
+        match self {
+            Fault::Clear => false,
+            Fault::Grammar => false,
+            _ => true,
+        }
+    }
+}

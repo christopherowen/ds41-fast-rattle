@@ -1,0 +1,22 @@
+-- Thresholds of score_faulted, applied to the reduced binary64 representation.
+from Prim.Native.Nat use ℕ
+from Rattle.masks.types use fault-Fault as Fault, fault-Score as Score
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
+
+abbrev pub reduced_score : ℕ → Score
+reduced_score b =
+    cond (ltb b 9094988921128908188 || (not (ltb b 9223372036854775808) && ltb b 18303505184482523056))
+        Score.Valid
+        (cond (not (ltb b 18303505184482523056) && ltb b 18442240474082181120) Score.FiniteLow Score.Invalid)
+
+abbrev pub after_sample : Fault → Bool → Bool → Score → Fault
+after_sample Fault.Clear _ false Score.Valid = Fault.Clear
+after_sample Fault.Clear true false Score.FiniteLow = Fault.Grammar
+after_sample Fault.Clear _ _ _ = Fault.NonFinite
+after_sample old _ _ _ = old
+
+abbrev pub blame_donor : Fault → Bool
+blame_donor Fault.NonFinite = true
+blame_donor Fault.Uncertified = true
+blame_donor _ = false

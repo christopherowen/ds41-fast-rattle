@@ -1,6 +1,8 @@
 -- `Tokens` says which tokens may come, and `Meaning` what that means for the text. What the code computes on its way is in
 -- `Rows` and `Walking`. `Sessions` has what a request does with its tokens, `Staging` the
 -- rows of a batch, and `Seeing` the rows that were made already.
+pub mod Faults
+pub from Faults use *
 pub mod Rows
 pub mod Tokens
 pub mod Walking

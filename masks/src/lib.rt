@@ -8,6 +8,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod fault;
 pub mod row;
 pub mod seen;
 pub mod session;

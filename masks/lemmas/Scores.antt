@@ -1,0 +1,87 @@
+-- Classify a reduced score by its sign and the magnitude of its binary64 encoding.
+-- The cuts below use the biased exponent and fraction of +1e300 and +1e299.
+-- An exponent of 2047 excludes infinities and both kinds of NaN.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.masks.specs.Faults use reduced_score
+from Rattle.masks.types use fault-Score as Score
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev sign_bit : ℕ
+sign_bit = 2048 * 4503599627370496
+abbrev upper : ℕ
+upper = 2019 * 4503599627370496 + 2221273467876764
+abbrev lower_magnitude : ℕ
+lower_magnitude = 2016 * 4503599627370496 + 876298848827312
+abbrev infinity : ℕ
+infinity = 2047 * 4503599627370496
+
+abbrev pub by_magnitude : ℕ → Score
+by_magnitude b =
+    cond (ltb b sign_bit)
+        (cond (ltb b upper) Score.Valid Score.Invalid)
+        (cond (ltb (b - sign_bit) lower_magnitude) Score.Valid
+            (cond (ltb (b - sign_bit) infinity) Score.FiniteLow Score.Invalid))
+
+-- Clear the sign bit before comparing the magnitude of a negative encoding.
+shifted : (b s limit : ℕ) → s ≤ b → ltb b (s + limit) ≡ ltb (b - s) limit
+shifted b s limit neg = compare_cut (ltb b (s + limit)) refl
+  where
+    compare_cut : (t : Bool) → ltb b (s + limit) ≡ t → t ≡ ltb (b - s) limit
+    compare_cut true p =
+        let low : b < s + limit = (ltb-eq-true_iff b (s + limit)).0 p in
+        sym ((ltb-eq-true_iff (b - s) limit).1 (omega only (neg, low)))
+    compare_cut false p =
+        let high : s + limit ≤ b = (ltb-eq-false_iff b (s + limit)).0 p in
+        sym ((ltb-eq-false_iff (b - s) limit).1 (omega only (neg, high)))
+
+earlier : (b s k : ℕ) → ltb b s ≡ true → ltb s k ≡ true → ltb b k ≡ true
+earlier b s k p q =
+    let a : b < s = (ltb-eq-true_iff b s).0 p in
+    let c : s < k = (ltb-eq-true_iff s k).0 q in
+    (ltb-eq-true_iff b k).1 (omega only (a, c))
+
+later : (b s k : ℕ) → ltb b s ≡ false → ltb k s ≡ true → ltb b k ≡ false
+later b s k p q =
+    let a : s ≤ b = (ltb-eq-false_iff b s).0 p in
+    let c : k < s = (ltb-eq-true_iff k s).0 q in
+    (ltb-eq-false_iff b k).1 (omega only (a, c))
+
+-- The three ranges are exhaustive, including the two zero encodings.
+-- This holds for any natural number, hence for every possible u64 input.
+pub exact_ranges : (b : ℕ) → reduced_score b ≡ by_magnitude b
+exact_ranges b = split (ltb b sign_bit) refl
+  where
+    positive : (below low finite : Bool) → low ≡ true →
+        cond (below || (not true && low)) Score.Valid
+            (cond (not low && finite) Score.FiniteLow Score.Invalid)
+        ≡ cond below Score.Valid Score.Invalid
+    positive true _ _ _ = refl
+    positive false low finite p = ap (λ t. cond (not t && finite) Score.FiniteLow Score.Invalid) p
+
+    negative : (below low finite : Bool) → below ≡ false →
+        cond (below || (not false && low)) Score.Valid
+            (cond (not low && finite) Score.FiniteLow Score.Invalid)
+        ≡ cond low Score.Valid (cond finite Score.FiniteLow Score.Invalid)
+    negative below true _ p = rw (p) refl
+    negative below false _ p = rw (p) refl
+
+    split : (pos : Bool) → ltb b sign_bit ≡ pos →
+        cond (ltb b upper || (not pos && ltb b (sign_bit + lower_magnitude))) Score.Valid
+            (cond (not (ltb b (sign_bit + lower_magnitude)) && ltb b (sign_bit + infinity))
+                Score.FiniteLow Score.Invalid)
+        ≡ cond pos (cond (ltb b upper) Score.Valid Score.Invalid)
+            (cond (ltb (b - sign_bit) lower_magnitude) Score.Valid
+                (cond (ltb (b - sign_bit) infinity) Score.FiniteLow Score.Invalid))
+    split true p =
+        positive (ltb b upper) (ltb b (sign_bit + lower_magnitude)) (ltb b (sign_bit + infinity))
+            (earlier b sign_bit (sign_bit + lower_magnitude) p refl)
+    split false p =
+        let neg : sign_bit ≤ b = (ltb-eq-false_iff b sign_bit).0 p in
+        negative (ltb b upper) (ltb b (sign_bit + lower_magnitude)) (ltb b (sign_bit + infinity))
+            (later b sign_bit upper p refl)
+        ∙ ap (λ t. cond t Score.Valid (cond (ltb b (sign_bit + infinity)) Score.FiniteLow Score.Invalid))
+            (shifted b sign_bit lower_magnitude neg)
+        ∙ ap (λ t. cond (ltb (b - sign_bit) lower_magnitude) Score.Valid (cond t Score.FiniteLow Score.Invalid))
+            (shifted b sign_bit infinity neg)

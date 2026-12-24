@@ -1,3 +1,44 @@
+bits < 9223372036854775808
+=>
+bits <= 9223372036854775808
+----
+bits < 18442240474082181120
+=>
+bits != 18442240474082181120 && bits <= 18444492273895866368
+----
+bits < 18303505184482523056
+=>
+bits <= 18303505184482523056
+----
+bits < 9094988921128908188
+=>
+bits <= 9094988921128908188
+----
+bits < 18442240474082181120
+=>
+bits <= 18442240474082181120
+----
+if injected {
+=>
+if injected && !active {
+----
+Score::FiniteLow => if active
+=>
+Score::FiniteLow => if !active
+----
+_ => self,
+=>
+_ => Fault::NonFinite,
+----
+Fault::Grammar => false,
+=>
+Fault::Grammar => true,
+----
+Fault::Grammar => false,
+=>
+Fault::Grammar => false,
+            Fault::Uncertified => false,
+----
     if tokens % 32 == 0 { tokens / 32 } else { tokens / 32 + 1 }
 =>
     tokens / 32
