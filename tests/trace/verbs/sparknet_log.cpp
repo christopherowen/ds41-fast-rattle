@@ -79,6 +79,21 @@ uint64_t checksum(uint64_t hash, const void* bytes, uint64_t count) {
     for (uint64_t i = 0; i < count; ++i) hash = (hash ^ at[i]) * 0x100000001B3ull;
     return hash;
 }
+// What a kernel asked for with an operation: `GpuDirectRingSlot` in the slab, whose layout both have. The slots follow
+// 128 bytes, each has 76 flags of 128 bytes, and the third of these is the request.
+const uint8_t* g_slab = nullptr;
+void ask(uint64_t seq) {
+    static uint64_t last = 0;  // Only one thread writes.
+    if (!g_log || seq == last || seq == 0) return;
+    last = seq;
+    const uint8_t* at = g_slab + 128 + (seq - 1) % 3 * 76 * 128 + 256;
+    uint32_t op, flags, width, extra;
+    uint64_t items;
+    memcpy(&op, at, 4); memcpy(&flags, at + 4, 4); memcpy(&items, at + 8, 8);
+    memcpy(&width, at + 16, 4); memcpy(&extra, at + 20, 4);
+    note("asked %lx: %u %lu %u %u %u", seq, op, items, width, extra, flags);
+}
+
 constexpr uint64_t kStart = 0xCBF29CE484222325ull;
 
 std::string devices(int count, const char* const* names, const uint32_t* networks, const int* prefixes, int stripes,
@@ -107,7 +122,7 @@ void roce_set_host_wake(int enabled) { note("wake %d", enabled); REAL(roce_set_h
 roce_mesh_t* roce_mesh_create(int rank, int world, int ring4, void* slab, size_t slab_bytes, int count,
     const char* const* names, const uint32_t* networks, const int* prefixes, int stripes, const int* routes,
     int traffic_class, void* blob, char* err, size_t err_cap) {
-    g_rank = rank;
+    g_rank = rank; g_slab = static_cast<const uint8_t*>(slab);
     note("mesh create rank=%d of %d ring=%d slab=%zu %s class=%d", rank, world, ring4, slab_bytes,
         devices(count, names, networks, prefixes, stripes, routes).c_str(), traffic_class);
     if (fails("mesh_create")) { snprintf(err, err_cap, "as asked"); return nullptr; }
@@ -124,6 +139,7 @@ int roce_mesh_start(roce_mesh_t* m) {
 void roce_mesh_destroy(roce_mesh_t* m) { note("mesh destroy"); REAL(roce_mesh_destroy)(m); }
 int roce_mesh_post_direct_write(roce_mesh_t* m, int to, uint32_t rail, size_t from, size_t at, size_t bytes,
     size_t flag, uint64_t value, uint64_t name) {
+    ask(value);
     note("%d.%u write from=%zu at=%zu bytes=%zu flag=%zu value=%lx name=%lx", to, rail, from, at, bytes, flag, value,
         name);
     return fails("write") ? -1 : REAL(roce_mesh_post_direct_write)(m, to, rail, from, at, bytes, flag, value, name);
@@ -187,6 +203,8 @@ int roce_host_op(roce_ctx_t* c, uint32_t seq, uint32_t raw, uint64_t timeout_us)
 }
 int roce_failed(roce_ctx_t* c) { return REAL(roce_failed)(c); }
 const char* roce_error(roce_ctx_t* c) { return REAL(roce_error)(c); }
+// Only ds41-fast calls this, and `roce_host_op` does it too.
+void roce_wake_all(void) { REAL(roce_wake_all)(); }
 void roce_destroy(roce_ctx_t* c) { note("host destroy"); REAL(roce_destroy)(c); }
 
 }

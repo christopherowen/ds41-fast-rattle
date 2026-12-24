@@ -69,14 +69,41 @@ refuses what the C++ refuses. `cables::Opened` stands for `mesh::Opened`, and ha
 `start` on, a `Mesh` is a `Mesh`.
 
 **The library** has to be v0.8.0. Our build neither fetches nor builds it. To make it from the tag, on a Spark with the
-headers of libibverbs:
+headers of libibverbs (`libibverbs-dev`):
 
     mkdir sparknet && git -C dgx-spark-networking archive v0.8.0 | tar -x -C sparknet && make -C sparknet lib
+
+That compiles two C files with `-O2 -std=gnu11 -Wall -Wextra -Werror -fPIC`, and links them with `-libverbs -lpthread`.
+ds41-fast compiles the same `_roce_proxy.c` with the same flags into its own library.
 
 `sparknet/build/libsparknet_roce.so` has to be where the loader looks, for example in a folder of `LD_LIBRARY_PATH`. It
 is under the Apache License 2.0, and nothing of it is in this repository. A rank asks the library for its version, the
 versions of its layouts and the sizes of its two cards (272 and 472 bytes), and refuses anything but v0.8.0. In v0.9.0
 the thread that passes things on sleeps in another way, which nobody has tried with this.
+
+Before `roce_mesh_create`, ds41-fast sets one thing in v0.8.0: `roce_set_host_wake(1)`. So does this.
+
+**If something is wrong at the start**, each rank that notices it says so, and all stop. The message names the rank, the
+card, and the cable that the map has it at:
+
+| | What the ranks at that place say |
+| :--- | :--- |
+| No cable, or its other end is loose | "RDMA device rocep1s0f1 port 1 not active. The map has rocep1s0f1, at the cable to rank 2. Is that cable plugged in at both ends?" |
+| Two cables of a rank are in each other's port | "rocep1s0f0 (10.100.0.11) doesn't reach rank 1 at 10.100.0.12", for each such card. The rank whose cables they are says that it reaches neither neighbour |
+| The map has a card that isn't there | "RDMA device mlx5_9 not found. The map has mlx5_9, at the cable to rank 3. This node has …" |
+| The interface has no address in the network of the map | "RDMA device roceP2p1s0f1 has no IPv4 RoCE v2 GID in 10.9.9.0/24. The map has roceP2p1s0f1, at the cable to rank 1 …" |
+| The map can't be read, or has no such rank | "rank 2 can't use the map /etc/ds41/ring.json: …" |
+
+If two cables are swapped, the library only says that it can't connect. Then `Opened::connect` tries each card by
+itself. Linux asks who has an address, and gives up after a second. While the ring runs, a message about a failed write
+also has the ports that are down, from `/sys/class/infiniband`.
+
+**Only the stand-in has shown this**, and no real card: that the port of a missing cable isn't active, and that a wrong
+address ends in a timeout after about a second. The names of the cards, their ports and their addresses are the
+stand-in's as well.
+
+`ring_rank` can try the cables without a GPU and before the engine starts: see
+[running.md](../docs/running.md#trying-the-network-before-the-engine).
 
 **If a cable is pulled** while the ring runs, the cards try again for a while (`SPARKNET_ROCE_QP_TIMEOUT`), and then
 the library says that it has failed. Nobody connects again, neither here nor in ds41-fast.
@@ -108,6 +135,7 @@ In a ring of cables also:
 
 - **Only a ring of four** is taken from a map, and `DS41_SPARKNET_TOPOLOGY` isn't read. SparkNet's own way through a
   switch and its mesh of six cables aren't here.
+- **`SPARKNET_ROCE_HOST_WAKE` isn't read.** Threads without work always sleep, as they do by default in ds41-fast.
 - **The four offers say more.** The checksum has the count of lanes, the bound for one lane, the size of an exchange and
   the version of the library. The C++ compares the first three and the slab.
 - **Both parts of the library are opened, then both are connected, then both started.** In the C++ the part for the CPUs
@@ -136,7 +164,9 @@ With `cables` as the last word, `run.py` does the first three of these for a rin
 devices for each rank, and a queue pair works only between two ends of one cable. The library is the real one, built
 from the tag's own sources against the stand-in, so what it passes on goes through its code. Between it and the ranks
 sits `sparknet_log.cpp`, which writes down each call: `same` compares those of this ring and of ds41-fast, with a
-checksum of the bytes that the CPUs exchange. `maps.py` compares `map.rs` with the C++ over random and broken maps.
+checksum of the bytes that the CPUs exchange. `like` does that for the writes of four whole movers, which
+`tests/trace/four.py` runs. It also plugs cables in wrongly, and looks at what the ranks say. `maps.py` compares
+`map.rs` with the C++ over random and broken maps.
 
 The unit tests also passed as an ARM64 program, in an emulator.
 

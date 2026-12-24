@@ -16,8 +16,7 @@ use mover_ring::link::{Card, Cards, Gid};
 use mover_ring::mesh::{Offer, Sizes, Way};
 use std::path::PathBuf;
 
-/// How many words an offer has, for a switch and for cables.
-const OFFER: usize = 105;
+/// How many words an offer for cables has.
 const CABLES: usize = 207;
 /// The most bytes that a path may have, without the zero at its end.
 const PATH: usize = 4095;
@@ -223,6 +222,8 @@ mod both_sides;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    const OFFER: usize = 105;
 
     /// Words that are all different, as an offer.
     pub(crate) fn some_offer(rank: u32) -> (Offer, Vec<u32>) {

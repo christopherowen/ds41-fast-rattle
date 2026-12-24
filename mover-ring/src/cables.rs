@@ -19,11 +19,15 @@ use crate::rounds::BOTH_CABLES;
 use crate::serve::Cpus;
 use crate::slab::Slab;
 use crate::sparknet::{self, Host, HostCard, MeshCard, ONE_LANE, SLOT};
+use crate::verbs::{self, Device, Domain, End, Pair, Queue};
+use std::net::Ipv4Addr;
 use std::ops::Range;
 use std::sync::Arc;
 
 /// Where the library's card has the addresses of the network cards: `roce_mesh_blob_t::gid`.
 const GIDS: usize = 92;
+/// Where it has the device for each neighbour, the next rank first, and each lane: `roce_mesh_blob_t::dir_hca`.
+const ENDS: usize = 172;
 
 impl Sizes {
     /// For a ring of cables. The checksum also has what the library needs to be the same: `SparknetWireAgreement`.
@@ -60,8 +64,30 @@ impl Offer {
     }
 }
 
+/// The address of a network card in the library's card of a rank.
+fn gid_of(card: &MeshCard, device: usize) -> Gid {
+    std::array::from_fn(|i| card.get(GIDS + 16 * device + i).copied().unwrap_or(0))
+}
+
+fn address(gid: &Gid) -> String {
+    Ipv4Addr::from([gid[12], gid[13], gid[14], gid[15]]).to_string()
+}
+
+/// Whether a card at `to` answers one of this node, as far as its driver has to know that to connect with it.
+fn reach(name: &str, from: &Gid, to: &Gid) -> Result<()> {
+    let device = Device::open(name)?;
+    // An address is there once for each version of the protocol. The one for the later version comes last.
+    let index = (0..32).rev().find(|index| device.gid(*index).is_ok_and(|gid| gid == *from));
+    let index = index.ok_or_else(|| Error("the card has lost its address".into()))?;
+    let pair = Pair::with_inline(&Domain::new(&device)?, &Queue::new(&device, None)?, 0)?;
+    pair.init()?;
+    // Nobody is there with this number, and nothing is sent to it.
+    pair.connect(&End { pair: 1, psn: 0, gid: *to }, index, 0)
+}
+
 /// One rank that has opened its cards, and doesn't know the others yet, or not all of them.
 pub struct Opened {
+    map: Map,
     mesh: sparknet::Mesh,
     host: Host,
     slab: Arc<Slab>,
@@ -72,23 +98,23 @@ pub struct Opened {
 impl Opened {
     /// Opens the cards of the map, makes the queue pairs, and shows the cards the slab. No kernel has used that yet.
     pub fn new(map: &Map, slab: Arc<Slab>) -> Result<Self> {
-        let (mesh, mesh_card) = sparknet::Mesh::open(map, &slab)?;
-        let (host, host_card) = Host::open(map)?;
-        slab.use_cables();
-        let gid = |rank: usize| {
-            let device = usize::try_from(map.routes[rank % RANKS * map.lanes]).unwrap_or(0);
-            std::array::from_fn(|i| mesh_card[GIDS + 16 * device + i])
+        let explain = |error: Error| {
+            let cards = verbs::cards().unwrap_or_default();
+            Error(map.explain(&error.0, &cards.iter().map(|name| name.to_string_lossy().into()).collect::<Vec<_>>()))
         };
-        let me = map.rank as usize;
+        let (mesh, mesh_card) = sparknet::Mesh::open(map, &slab).map_err(explain)?;
+        let (host, host_card) = Host::open(map).map_err(explain)?;
+        slab.use_cables();
+        let gid = |to| gid_of(&mesh_card, map.cable(to).next().unwrap_or(0));
         let offer = Offer {
             rank: map.rank,
             sizes: Sizes::with_cables(map.lanes),
             slab: slab.start() as u64,
-            gids: [gid(me + 1), gid(me + 3)],
+            gids: map.neighbours().map(gid),
             mesh: mesh_card,
             host: host_card,
         };
-        Ok(Self { mesh, host, slab, offer, connected: false })
+        Ok(Self { map: map.clone(), mesh, host, slab, offer, connected: false })
     }
 
     pub fn offer(&self) -> &Offer {
@@ -108,10 +134,39 @@ impl Opened {
         for (offer, rank) in offers.iter().zip(0..) {
             offer.suits(&self.offer.sizes, rank).during(format!("the offer of rank {rank}"))?;
         }
-        self.mesh.connect(&offers.each_ref().map(|offer| offer.mesh))?;
-        self.host.connect(&offers.each_ref().map(|offer| offer.host))?;
+        let connected = self.mesh.connect(&offers.each_ref().map(|offer| offer.mesh));
+        let connected = connected.and_then(|()| self.host.connect(&offers.each_ref().map(|offer| offer.host)));
+        connected.map_err(|error| self.look_at_cables(offers, &error))?;
         self.connected = true;
         Ok(std::array::from_fn(|rank| rank != me as usize))
+    }
+
+    /// The library says that it can't connect, but not with whom. So this tries each lane of both cables, which takes
+    /// a second for each that is dark, and says which cards get no answer.
+    fn look_at_cables(&self, offers: &[Offer; RANKS], error: &Error) -> Error {
+        let mut said = format!("rank {}: {error}", self.map.rank);
+        let mut dark = [false; 2];
+        for (end, to) in self.map.neighbours().into_iter().enumerate() {
+            let theirs = &offers[to as usize].mesh;
+            for (lane, device) in self.map.cable(to).enumerate() {
+                // This rank is behind the next one, and before the one before.
+                let there = gid_of(theirs, usize::from(theirs[ENDS + 2 * (1 - end) + lane]));
+                let (name, here) = (self.map.devices[device].name(), gid_of(&self.offer.mesh, device));
+                if let Err(error) = reach(&name, &here, &there) {
+                    dark[end] = true;
+                    said += &format!(
+                        ". {name} ({}) doesn't reach rank {to} at {}: {error}. Is the cable to rank {to} missing, or \
+                         does it lead elsewhere?",
+                        address(&here),
+                        address(&there)
+                    );
+                }
+            }
+        }
+        if dark == [true; 2] {
+            said += " This rank reaches neither neighbour. Are its two cables in each other's port?";
+        }
+        Error(said)
     }
 
     /// Starts the threads that pass things on, and the one that serves the kernels. All ranks have to be connected.

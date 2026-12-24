@@ -440,6 +440,10 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `front/src/main.rs:7721`, `:7730` | Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
 | `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
 | `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
+| `include/ds41_sparknet_transport.cuh:197` | Only with cables in a ring. `DS41_SPARKNET_SINGLE_LANE_MAX_BYTES` takes `24576x` for 24576, and a value above 1 MiB leaves the default in place without a word. If the ranks differ then, they do refuse to start |
+| `include/ds41_sparknet_transport.cuh:203`, `include/ds41_sparknet_config.hpp:78` | **Confirmed** by a comparison of 100,000 maps. If a name or an address in the map has a byte 0 in it, what follows is cut off without a word |
+| `include/ds41_sparknet_config.hpp:296` | The reader stops at the end of `nodes`, and takes the first of two fields with the same name. So a map that is broken behind that, or has a second `nodes`, is accepted. JSON readers in general take the last one |
+| `include/ds41_sparknet_transport.cuh:772` | The ranks don't compare their maps, and what doesn't fit in one of them is only a warning in the log. If two maps differ, the start fails later, with `ibv_modify_qp(RTR,mesh): Connection timed out`, which names neither a rank nor a card. The port tries each cable then, and says which one |
 
 ## Kernels that nothing launches
 

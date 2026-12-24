@@ -19,6 +19,8 @@
 //                      number that comes with a message is another one)
 //   RING_APART=1       it is wrong if two ranks send long messages to the same one at once
 //   RING_CABLES=1      there is no switch: each process has four devices, two for each cable to a neighbour
+//   RING_CABLING=W:N   how somebody plugged them in: `missing` (there is no cable from rank N to the next one), or
+//                      `swapped` (the two at rank N are in each other's port)
 //   RING_TRACE=FILE    gets a line for each call
 #include <infiniband/verbs.h>
 
@@ -113,6 +115,8 @@ Sea* g_sea = nullptr;
 unsigned g_rank = 0;
 uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull, g_pull_after = ~0ull;
 bool g_mute = false, g_apart = false, g_cables = false;
+std::string g_cabling;
+unsigned g_cabling_at = ~0u;
 std::atomic<bool> g_run{false};
 std::thread* g_card = nullptr;
 FILE* g_trace = nullptr;
@@ -438,6 +442,11 @@ void begin() {
         if (const char* delay = setting("RING_DELAY")) g_delay_us = strtoull(delay, nullptr, 10);
         g_apart = setting("RING_APART") != nullptr;
         g_cables = setting("RING_CABLES") != nullptr;
+        if (const char* cabling = setting("RING_CABLING")) {
+            const char* colon = strchr(cabling, ':');
+            if (!colon) { fprintf(stderr, "standin: RING_CABLING=%s\n", cabling); exit(9); }
+            g_cabling.assign(cabling, size_t(colon - cabling)); g_cabling_at = unsigned(atoi(colon + 1));
+        }
         if (const char* slow = setting("RING_SLOW")) sscanf(slow, "%u,%lu", &g_slow_pair, &g_slow_us);
         if (const char* fail = setting("RING_FAIL")) {
             const char* colon = strchr(fail, ':');
@@ -586,6 +595,12 @@ unsigned devices() { return g_cables ? kMostDevices : 2; }
 unsigned cable_of(unsigned rank, unsigned device) {
     return !g_cables ? 0 : (device / 2 == rank % 2) ? rank : (rank + 3) % kRanks;
 }
+// The cable that is really in the port of a device, or none.
+int wire_of(unsigned rank, unsigned device) {
+    const bool swapped = g_cabling == "swapped" && rank == g_cabling_at;
+    const unsigned cable = cable_of(rank, swapped ? device ^ 2 : device);
+    return g_cabling == "missing" && cable == g_cabling_at ? -1 : int(cable);
+}
 void gid_of(unsigned rank, unsigned device, ibv_gid* gid) {
     memset(gid->raw, 0, 16);
     gid->raw[10] = gid->raw[11] = 0xFF;
@@ -637,6 +652,12 @@ int ibv_close_device(ibv_context* pub) {
 int ibv_query_gid(ibv_context* pub, uint8_t port, int index, ibv_gid* gid) {
     trace("query_gid port=%u index=%d", port, index);
     if (fails("query_gid")) return -1;
+    if (g_cables && port == 1 && index >= 0) {
+        ibv_gid_entry entry;
+        const int none = ibv_query_gid_ex(pub, port, unsigned(index), &entry, 0);
+        if (none == 0) *gid = entry.gid;
+        return none == 0 ? 0 : -1;
+    }
     if (port != 1 || index != 3) { wrong("address %d of port %u", index, port); return -1; }
     gid_of(g_rank, reinterpret_cast<Context*>(pub)->device, gid);
     return 0;
@@ -657,12 +678,14 @@ int ibv_query_gid_ex(ibv_context* pub, uint32_t port, uint32_t index, ibv_gid_en
     entry->gid_type = index == 1 || int(index) == own ? IBV_GID_TYPE_ROCE_V2 : IBV_GID_TYPE_ROCE_V1;
     return 0;
 }
-int ibv_query_port(ibv_context*, uint8_t port, ibv_port_attr* attr) {
+int ibv_query_port(ibv_context* context, uint8_t port, ibv_port_attr* attr) {
     trace("query_port port=%u", port);
     if (fails("query_port")) return EIO;
     if (port != 1) return wrong("port %u", port);
     memset(attr, 0, sizeof *attr);
-    attr->state = IBV_PORT_ACTIVE; attr->max_mtu = attr->active_mtu = IBV_MTU_4096; attr->gid_tbl_len = 255;
+    const bool dark = g_cables && wire_of(g_rank, reinterpret_cast<Context*>(context)->device) < 0;
+    attr->state = dark ? IBV_PORT_DOWN : IBV_PORT_ACTIVE;
+    attr->max_mtu = attr->active_mtu = IBV_MTU_4096; attr->gid_tbl_len = 255;
         attr->max_msg_sz = 1u << 30;
     return 0;
 }
@@ -817,6 +840,21 @@ int ibv_modify_qp(ibv_qp* pub, ibv_qp_attr* to, int mask) {
         if (to->port_num != 1 || to->pkey_index != 0) return wrong("port %u", to->port_num);
     } else if (to->qp_state == IBV_QPS_RTR && pub->state == IBV_QPS_INIT && mask == rtr) {
         const uint32_t dest = to->dest_qp_num;
+        if (g_cables) {
+            // The driver asks who has the address, and waits for an answer that comes only through the right cable.
+            const uint8_t* there = to->ah_attr.grh.dgid.raw;
+            const unsigned rank = there[15] - 11u, lane = there[13] - 100u;
+            const int here = wire_of(g_rank, mine.device);
+            unsigned device = 0;
+            while (device < kMostDevices && (device % 2 != lane || cable_of(rank, device) != there[14])) ++device;
+            if (rank >= kRanks || device == kMostDevices || here < 0 || here != wire_of(rank, device)
+                || mine.device % 2 != lane) {
+                trace("no answer from %u.%u.%u.%u", there[12], there[13], there[14], there[15]);
+                return ETIMEDOUT;
+            }
+            // `reach` in `mover-ring/src/cables.rs` only wants to know that.
+            if (dest == 1) { pub->state = to->qp_state; mine.state = uint32_t(to->qp_state); return 0; }
+        }
         if (dest < kFirst || dest >= kFirst + kRanks * kPairs || rank_of(dest) == g_rank)
             return wrong("no pair %u", dest);
         ibv_gid expected;

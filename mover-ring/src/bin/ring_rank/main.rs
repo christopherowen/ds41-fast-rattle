@@ -1,9 +1,13 @@
-//! One rank of the ring on the CPU, against the stand-in for libibverbs: `ring_rank RANK PORT SEED SCRIPT`.
+//! One rank of the ring on the CPU: `ring_rank RANK PORT SEED SCRIPT`.
+//!
+//! All four run on this computer, against the stand-in for libibverbs. With their addresses in `DS41_PEERS` they run on
+//! four, with real cards. That tries the network before the engine starts, without a GPU: see `tests/try_ring.txt`.
 //!
 //! It does what `tests/trace/verbs/original.cpp` does with ds41-fast's ring, so ranks of both kinds can form one ring.
 //! Only what a GPU does is written here: fill a slot, raise the flag, wait for the others' flags, and read. Each result
 //! is compared with plain arithmetic on what all ranks sent, which anybody can compute.
 
+mod cables;
 mod net;
 mod sockets;
 
@@ -395,6 +399,12 @@ fn main() {
     exit(why.downcast_ref::<Stopped>().map_or(101, |stopped| stopped.0))
 }
 
+/// The four addresses, separated by commas. As the engine uses the port of each, only PORT and those behind it are used.
+fn addresses(peers: &str) -> Option<[Ipv4Addr; 4]> {
+    let ranks = peers.split(',').map(|peer| peer.split(':').next().unwrap_or("").trim().parse().ok());
+    ranks.collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
 fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [me, port, seed, script] = &arguments[..] else { exit(BAD_CALL) };
@@ -404,11 +414,13 @@ fn run() {
         exit(BAD_CALL)
     };
     let known = Known { me: u64::from(me), seed };
-    let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port };
+    let ranks = std::env::var("DS41_PEERS").map_or(Some([Ipv4Addr::LOCALHOST; 4]), |peers| addresses(&peers));
+    let Some(ranks) = ranks else { known.stop("DS41_PEERS has to be four addresses like 10.0.0.1:29610", BAD_CALL) };
+    let addresses = Addresses { ranks, port };
     let slab = known.need(Slab::ordinary(me));
     // As in the original, a map says that there is no switch.
     let connected = match std::env::var_os("DS41_SPARKNET_MAP") {
-        Some(map) => sockets::connect_cables(me, &addresses, 43, slab, Path::new(&map)),
+        Some(map) => cables::connect(me, &addresses, 43, slab, Path::new(&map)),
         None => sockets::connect(me, &addresses, 43, slab),
     };
     let (mut mesh, sockets) = known.need(connected);

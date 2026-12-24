@@ -339,8 +339,9 @@ impl Map {
 
     /// The same from a file, whose text it returns too.
     pub fn load(path: &Path, rank: u32) -> Result<(Self, Vec<u8>)> {
-        let text = std::fs::read(path).during(format!("cannot open the map {}", path.display()))?;
-        Ok((Self::parse(&text, rank)?, text))
+        let read = std::fs::read(path).map_err(|error| Error(error.to_string()));
+        let parsed = read.and_then(|text| Ok((Self::parse(&text, rank)?, text)));
+        parsed.during(format!("rank {rank} can't use the map {}", path.display()))
     }
 
     pub fn names(&self) -> impl Iterator<Item = &CStr> {
@@ -348,11 +349,66 @@ impl Map {
     }
 
     /// The devices of the cable to a neighbour, or none.
-    fn cable(&self, to: u32) -> impl Iterator<Item = usize> {
+    pub fn cable(&self, to: u32) -> impl Iterator<Item = usize> {
         let start = to as usize * self.lanes;
         self.routes[start..start + self.lanes].iter().filter_map(|device| usize::try_from(*device).ok())
     }
+
+    /// The ranks that this one has cables to.
+    pub fn neighbours(&self) -> [u32; 2] {
+        [(self.rank + 1) % 4, (self.rank + 3) % 4]
+    }
+
+    /// A device with its cable, for a message.
+    fn at_cable(&self, device: usize) -> String {
+        let to = self.neighbours().into_iter().find(|to| self.cable(*to).any(|one| one == device));
+        let name = self.devices[device].name();
+        to.map_or_else(|| name.clone(), |to| format!("{name}, at the cable to rank {to}"))
+    }
+
+    /// Says what a device in `error` is for. `cards` has the names of the devices that this node has.
+    pub fn explain(&self, error: &str, cards: &[String]) -> String {
+        let mut said = format!("rank {}: {error}", self.rank);
+        let word = |byte: char| !(byte.is_alphanumeric() || b"_-.".contains(&(byte as u8)));
+        for (i, device) in self.devices.iter().enumerate() {
+            let name = device.name();
+            if !error.split(word).any(|word| word == name) {
+                continue;
+            }
+            said += &format!(". The map has {}", self.at_cable(i));
+            if !cards.is_empty() && !cards.contains(&name) {
+                said += &format!(". This node has {}", cards.join(", "));
+            } else if error.contains("not active") {
+                said += ". Is that cable plugged in at both ends?";
+            } else if error.contains("GID") {
+                said += ". Has the interface its address, or are two cables swapped in the map?";
+            }
+        }
+        said
+    }
+
+    /// Which way a write to `to` leaves this rank, for a message. The opposite rank is reached both ways.
+    pub fn way_to(&self, to: u32, rail: usize) -> String {
+        let far = to == self.rank ^ 2;
+        let next = if far { self.neighbours()[rail % 2] } else { to };
+        let device = self.cable(next).nth(if far { 0 } else { rail % self.lanes });
+        device.map_or_else(String::new, |device| format!(" through {}", self.at_cable(device)))
+    }
+
+    /// The ports without a cable, in the system's folder for such devices, as the end of a message.
+    pub fn dark_ports(&self, root: &Path) -> String {
+        let is_dark = |name: &str| {
+            // "1: DOWN" or "4: ACTIVE"
+            let state = std::fs::read_to_string(root.join(name).join("ports/1/state")).unwrap_or_default();
+            !state.is_empty() && !state.trim().ends_with("ACTIVE")
+        };
+        let dark = (0..self.devices.len()).filter(|i| is_dark(&self.devices[*i].name()));
+        dark.map(|i| format!(". The port of {}, is down", self.at_cable(i))).collect()
+    }
 }
+
+/// Where Linux tells about such devices.
+pub const SYSTEM: &str = "/sys/class/infiniband";
 
 /// The bits that all addresses of a network share.
 fn shared(network: u32, prefix: u32) -> u32 {
@@ -518,6 +574,40 @@ pub(crate) mod tests {
         let crossed = example().replacen("\"rocep1s0f1\", \"roceP2p1s0f1\"", "\"roceP2p1s0f1\", \"rocep1s0f1\"", 1);
         let found = warnings(crossed.as_bytes());
         assert!(found.len() == 2 && found[0].contains("different subnets"), "{found:?}");
+    }
+
+    #[test]
+    fn a_message_names_the_card_and_its_cable() {
+        let map = Map::parse(example().as_bytes(), 1).unwrap();
+        let cards = ["rocep1s0f0", "roceP2p1s0f0"].map(String::from);
+        let said = map.explain("RDMA device rocep1s0f1 not found", &cards);
+        assert_eq!(
+            said,
+            "rank 1: RDMA device rocep1s0f1 not found. The map has rocep1s0f1, at the cable to rank 0. This node has \
+             rocep1s0f0, roceP2p1s0f0"
+        );
+        let said = map.explain("RDMA device rocep1s0f0 port 1 not active", &cards);
+        assert!(said.ends_with("has rocep1s0f0, at the cable to rank 2. Is that cable plugged in at both ends?"));
+        assert_eq!(map.explain("no memory for rocep1s0f", &cards), "rank 1: no memory for rocep1s0f");
+
+        // The opposite rank is reached both ways, and always through the first device of a cable.
+        assert_eq!(map.way_to(0, 1), " through roceP2p1s0f1, at the cable to rank 0");
+        assert_eq!(map.way_to(3, 0), " through rocep1s0f0, at the cable to rank 2");
+        assert_eq!(map.way_to(3, 1), " through rocep1s0f1, at the cable to rank 0");
+    }
+
+    #[test]
+    fn a_port_without_a_cable_is_dark() {
+        let map = Map::parse(example().as_bytes(), 1).unwrap();
+        let root = std::env::temp_dir().join(format!("ports-{}", std::process::id()));
+        assert_eq!(map.dark_ports(&root), "");
+        for (name, state) in [("rocep1s0f0", "4: ACTIVE\n"), ("rocep1s0f1", "1: DOWN\n")] {
+            let folder = root.join(name).join("ports/1");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("state"), state).unwrap();
+        }
+        assert_eq!(map.dark_ports(&root), ". The port of rocep1s0f1, at the cable to rank 0, is down");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

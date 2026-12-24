@@ -12,12 +12,13 @@ use crate::check;
 use crate::error::{Error, Result};
 use crate::layout::RANKS;
 use crate::link::WINDOW;
-use crate::map::{DEVICES, Map};
+use crate::map::{DEVICES, Map, SYSTEM};
 use crate::memory::{Memory, Pages, bytes, bytes_mut};
 use crate::rounds::Piece;
 use crate::slab::Slab;
 use libc::{c_char, c_int, c_void};
 use std::ffi::CStr;
+use std::path::Path;
 use std::ptr::{NonNull, null};
 use std::sync::{Arc, OnceLock};
 
@@ -157,6 +158,8 @@ impl Lists {
 struct Handle {
     mesh: NonNull<c_void>,
     library: &'static Library,
+    /// For messages.
+    map: Map,
     /// The cards write here as long as the mesh lives.
     _slab: Arc<Slab>,
 }
@@ -170,20 +173,18 @@ unsafe impl Sync for Handle {}
 
 impl Handle {
     fn trouble(&self) -> Option<String> {
-        // SAFETY: the mesh lives. Its text is part of it and there is a 0 behind it at all times, as the buffer began
-        // empty and its last byte is never written with anything else. It was written before the mesh failed. Should
-        // another thread fail right now too, then the text may be a mix of both.
-        unsafe {
-            let failed = (self.library.mesh_failed)(self.mesh.as_ptr()) != 0;
-            failed.then(|| CStr::from_ptr((self.library.mesh_error)(self.mesh.as_ptr())).to_string_lossy().into_owned())
-        }
+        // SAFETY: the mesh lives.
+        let failed = unsafe { (self.library.mesh_failed)(self.mesh.as_ptr()) } != 0;
+        failed.then(|| self.error("a thread that passes things on for other ranks failed").0)
     }
 
     /// An error after a call that failed.
     fn error(&self, what: &str) -> Error {
-        // SAFETY: as in `trouble`. If the call didn't say why, then this is an older text or none.
+        // SAFETY: the mesh lives. Its text is part of it and there is a 0 behind it at all times, as the buffer began
+        // empty and its last byte is never written with anything else. If the call didn't say why, then this is an
+        // older text or none. Should another thread fail right now too, then the text may be a mix of both.
         let why = unsafe { CStr::from_ptr((self.library.mesh_error)(self.mesh.as_ptr())) };
-        Error(format!("{what}: {}", why.to_string_lossy()))
+        Error(format!("{what}: {}{}", why.to_string_lossy(), self.map.dark_ports(Path::new(SYSTEM))))
     }
 }
 
@@ -229,7 +230,7 @@ impl Mesh {
             )
         };
         let mesh = NonNull::new(mesh).ok_or_else(|| Error(format!("roce_mesh_create failed: {}", said(&why))))?;
-        Ok((Self { handle: Handle { mesh, library, _slab: slab.clone() }, me: map.rank }, card.0))
+        Ok((Self { handle: Handle { mesh, library, map: map.clone(), _slab: slab.clone() }, me: map.rank }, card.0))
     }
 
     /// Connects with all others. The cards are in the order of the ranks.
@@ -269,7 +270,7 @@ impl Writer {
     pub fn write(&mut self, to: u32, rail: usize, piece: Option<Piece>, flag: u64, seq: u64, name: u64) -> Result<()> {
         check!(to != self.me && (to as usize) < RANKS && rail < 2, "there is no way {rail} to rank {to}");
         let piece = piece.unwrap_or(Piece { from: 0, at: 0, len: 0 });
-        let Handle { mesh, library, .. } = &*self.mesh;
+        let Handle { mesh, library, map, .. } = &*self.mesh;
         // SAFETY: the mesh lives, and only this thread writes. The library checks that everything lies inside of the
         // slabs. Who may write to the piece while the cards read it is up to the slab's flags.
         let failed = unsafe {
@@ -285,17 +286,23 @@ impl Writer {
                 name,
             )
         };
-        if failed != 0 { Err(self.mesh.error(&format!("a write to rank {to} failed"))) } else { Ok(()) }
+        if failed != 0 {
+            return Err(self.mesh.error(&format!("a write to rank {to} failed{}", map.way_to(to, rail))));
+        }
+        Ok(())
     }
 
     /// Takes the names of writes that have gone out, and fails if one of them didn't, or anything else of the mesh.
     pub fn written(&mut self, to: u32, rail: usize, names: &mut [u64; 16]) -> Result<usize> {
-        let Handle { mesh, library, .. } = &*self.mesh;
+        let Handle { mesh, library, map, .. } = &*self.mesh;
         // SAFETY: the mesh lives, only this thread asks, and there are 16 places.
         let count = unsafe {
             (library.written)(mesh.as_ptr(), to as c_int, rail as u32, names.as_mut_ptr(), names.len() as c_int)
         };
-        usize::try_from(count).map_err(|_| self.mesh.error(&format!("a write into the slab of rank {to} failed")))
+        usize::try_from(count).map_err(|_| {
+            let way = map.way_to(to, rail);
+            self.mesh.error(&format!("a write into the slab of rank {to} failed{way}"))
+        })
     }
 }
 
@@ -365,6 +372,8 @@ impl Messages {
 pub struct Host {
     host: NonNull<c_void>,
     library: &'static Library,
+    /// For messages.
+    map: Map,
     /// What the ranks exchange, in two slots that take turns.
     region: Pages,
     /// Where what comes in and what goes out start there.
@@ -436,7 +445,8 @@ impl Host {
             )
         };
         let host = NonNull::new(host).ok_or_else(|| Error(format!("roce_create failed: {}", said(&why))))?;
-        let host = Self { host, library, region, incoming, outgoing, me: map.rank, seq: 0, works: false };
+        let (map, me) = (map.clone(), map.rank);
+        let host = Self { host, library, map, region, incoming, outgoing, me, seq: 0, works: false };
         let mut card = Aligned([0; HOST_CARD]);
         // SAFETY: the object lives, and the card has the size that the library asks for.
         let failed = unsafe { (library.own_card)(host.host.as_ptr(), card.0.as_mut_ptr().cast(), HOST_CARD as u64) };
@@ -514,7 +524,7 @@ impl Host {
     fn error(&self, what: &str) -> Error {
         // SAFETY: the object lives. For its text the same holds as for that of the mesh.
         let why = unsafe { CStr::from_ptr((self.library.host_error)(self.host.as_ptr())) };
-        Error(format!("{what}: {}", why.to_string_lossy()))
+        Error(format!("{what}: {}{}", why.to_string_lossy(), self.map.dark_ports(Path::new(SYSTEM))))
     }
 
     /// Why this has failed, if it has.

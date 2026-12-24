@@ -137,8 +137,7 @@ impl Cluster {
         for wrong in map::warnings(&text) {
             eprintln!("[ds41_sparknet] rank={} WARNING: ring map: {wrong}", self.rank);
         }
-        let speeds: Vec<_> =
-            map.devices.iter().map(|it| Speed::of(Path::new("/sys/class/infiniband"), &it.name())).collect();
+        let speeds: Vec<_> = map.devices.iter().map(|it| Speed::of(Path::new(map::SYSTEM), &it.name())).collect();
         let (lines, slow) = map::describe(&map, &speeds);
         lines.iter().for_each(|line| eprintln!("[ds41_sparknet] rank={} {line}", self.rank));
         slow.iter().for_each(|line| eprintln!("[ds41_sparknet] rank={} WARNING: {line}", self.rank));
@@ -365,6 +364,10 @@ impl Ring for Cluster {
 
     /// Before the ranks are connected, nothing has come over the ring that could be wrong.
     fn check(&self) -> Result<()> {
-        Ok(self.slab.is_well()?)
+        match &*self.stage.borrow() {
+            // This also asks the threads that pass things on for other ranks.
+            Stage::Running(mesh) => Ok(mesh.is_well()?),
+            _ => Ok(self.slab.is_well()?),
+        }
     }
 }

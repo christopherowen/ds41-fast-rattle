@@ -6,31 +6,24 @@
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
 rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
 `broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
-ever send something long to the same one at once. COUNT rings have scripts, orders and delays of
-their own, from SEED on.
+ever send something long to the same one at once. COUNT rings have scripts, orders and delays of their own, from SEED on.
+
+`like` has a folder in the place of COUNT, where `four.py` left what its four movers asked SparkNet for. ds41-fast does
+the same operations then, and has to make the same writes.
 
 With `cables` there is no switch, and each rank has cables to its neighbours only. Then both programs call SparkNet's
 library, and `same` compares these calls. FOLDER needs what `build.sh` makes with a third argument."""
 import collections, itertools, json, os, random, re, signal, subprocess, sys, tempfile, time
+from ring_map import ring_map
 
 cables = "cables" in sys.argv
 if cables: sys.argv.remove("cables")
 ROWS = 5120
 folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
+left = sys.argv.pop(3) if kind == "like" else None
 rounds, seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 4, int(sys.argv[4]) if len(sys.argv) > 4 else 1
 
 def gpu(op, count, width=0, extra=0, flags=1, overlap=0): return f"gpu {op} {count} {width} {extra} {flags} {overlap}"
-
-def ring_map():
-    """The map of the ring that the stand-in plays: `cable_of` and `gid_of` in `standin.cpp`."""
-    ports = [["rocep1s0f0", "roceP2p1s0f0"], ["rocep1s0f1", "roceP2p1s0f1"]]
-    def node(rank):
-        near = {port: rank if port == rank % 2 else (rank + 3) % 4 for port in range(2)}
-        return {"name": f"spark-0{rank + 1}", "rank": rank,
-            "roce_peer_hcas": {str((rank + (1 if near[port] == rank else 3)) % 4): ports[port] for port in near},
-            "roce_subnets": {ports[port][lane]: f"10.{100 + lane}.{near[port]}.0/24" for port in near
-                for lane in range(2)}}
-    return json.dumps({"schema_version": 1, "nodes": [node(rank) for rank in range(4)]})
 
 def random_line(r, small):
     """An operation as the engine asks for it: sizes of its drivers, flags that it sets."""
@@ -90,7 +83,7 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
     place = tempfile.mkdtemp(prefix="ring-", dir=os.environ.get("RING_TMP", "/tmp"))
     with open(f"{place}/script", "w") as f: f.write("\n".join(lines) + "\n")
     if cables:
-        with open(f"{place}/map.json", "w") as f: f.write(ring_map())
+        with open(f"{place}/map.json", "w") as f: json.dump(ring_map(), f)
         settings = dict(settings, RING_CABLES="1", DS41_SPARKNET_MAP=f"{place}/map.json",
             SPARKNET_REAL=f"{folder}/sparknet_real.so")
     # Linux gives ports from 32768 on to whoever connects.
@@ -218,6 +211,26 @@ elif kind == "same":
                 failed(seed, [], [str(rest[at:at + 3]), str(other[at:at + 3])], [],
                     f"rank {rank} makes other calls from {at} of {len(rest)} and {len(other)} on")
     print(f"{rounds} scripts, {lines} calls of the original compared, {bad} differences")
+elif kind == "like":
+    movers = [open(f"{left}/calls{rank}").read().splitlines() for rank in range(4)]
+    asked = [[line.split(": ")[1] for line in trace if line.startswith("asked")] for trace in movers]
+    if not asked[0] or any(one != asked[0] for one in asked): sys.exit("the movers asked for different operations")
+    said, codes, traces = ring(["original_cables"] * 4, [f"gpu {line} 0" for line in asked[0]], 1, trace=True)
+    if codes != [0] * 4: failed(1, [], said, codes, "it should end well")
+    count = 0
+    for rank in range(4):
+        one, two = ({about: lines for about, lines in by_object(trace)[0].items() if "." in about} for trace
+            in (traces[rank], movers[rank]))
+        count += sum(map(len, one.values()))
+        for way in sorted(set(one) | set(two)):
+            both = one.get(way, []), two.get(way, [])
+            if both[0] == both[1]: continue
+            at = next((i for i, (a, b) in enumerate(zip(*both)) if a != b), min(map(len, both)))
+            failed(1, [], [str(each[at:at + 2]) for each in both], [],
+                f"rank {rank} differs on way {way} at write {at} of {len(both[0])} and {len(both[1])}")
+    kinds = collections.Counter(line.split()[0] for line in asked[0])
+    print(f"{len(asked[0])} operations (of each kind: {dict(kinds)}), {count} writes of ds41-fast compared, "
+        f"{bad} differences")
 elif kind == "broken":
     # Each call that can fail, at some of the times it is made, in one rank of a ring that is otherwise well.
     calls = {"get_device_list": 8, "open_device": 8, "query_port": 8, "query_gid_ex": 20, "alloc_pd": 8,

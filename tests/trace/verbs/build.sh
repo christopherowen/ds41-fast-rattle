@@ -13,14 +13,7 @@ libraries="-L$out -l:libibverbs.so.1 -Wl,-rpath,$out -ldl -lpthread"
 g++ $flags -I"$out" -I"$orig/include" $ring $libraries -o "$out/original"
 g++ $flags -I"$orig/include" "$here/maps.cpp" -o "$out/maps"
 [ -n "$sparknet" ] || exit 0
-# As its own Makefile does it, but with the header of the stand-in.
-for file in _roce_proxy _roce_config; do
-    gcc -O2 -g -std=gnu11 -Wall -Wextra -fPIC -I"$sparknet/include" -I"$here" -c "$sparknet/sparknet/oneshot/$file.c" \
-        -o "$out/$file.o"
-done
-gcc -shared "$out/_roce_proxy.o" "$out/_roce_config.o" -L"$out" -l:libibverbs.so.1 -lpthread -o "$out/sparknet_real.so"
-g++ $flags -shared -fPIC -I"$sparknet/include" "$here/sparknet_log.cpp" -ldl -Wl,-soname,libsparknet_roce.so \
-    -o "$out/libsparknet_roce.so"
+"$here/sparknet.sh" "$sparknet" "$out"
 # The transport asks for a header with all of the engine. Next to a copy of it lies a smaller one with that name.
 mkdir -p "$out/transport"
 cp "$orig/include/ds41_sparknet_transport.cuh" "$out/transport/"

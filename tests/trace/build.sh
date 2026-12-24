@@ -3,7 +3,9 @@
 # ds41-fast. OBJ keeps `runtime.o`, which takes five minutes and is made once. OUT gets the libraries and the
 # program. With ONLY_STAND_INS=1 it makes just the libraries, which is all that the mover needs. With LIVE=1 kernels can
 # really run in them, see `live.cpp`. With RING=1 the original has its own ring, see `mesh.cu`, and OBJ keeps `mesh.o`
-# too. With MORE=--coverage and folders of its own, the program notes which lines of ds41-fast run, for `lines.py`.
+# too. With SPARKNET as well, the tree of dgx-spark-networking at v0.8.0, that is a ring of cables, and OBJ has to be
+# another folder than for a switch. With MORE=--coverage and folders of its own, the program notes which lines of
+# ds41-fast run, for `lines.py`.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); orig=$1; obj=$(realpath -m "$2"); out=$(realpath -m "$3"); root=/usr/local/cuda
 inc="-I$root/include -I$root/include/cccl"
@@ -27,13 +29,16 @@ for f in src/pack_vmm_loader.cpp src/ds41_glp.cpp; do g++ -std=c++17 -O1 -g $def
 INC="-I$out -I$here" "$here/host_only.sh" "$here/original.cu" "$out/original.o"
 if [ -n "$RING" ]; then
     sed '/06_cluster_mesh.cuh/q' src/ds41_engine.cu > "$out/mesh.inc"
-    [ -f "$obj/mesh.o" ] || INC="-I$out -I$here -I$here/verbs -Isrc" "$here/host_only.sh" "$here/mesh.cu" "$obj/mesh.o"
+    [ -z "$SPARKNET" ] || cables="-DDS41_HAS_SPARKNET=1 -I$SPARKNET/include"
+    [ -f "$obj/mesh.o" ] || INC="-I$out -I$here -I$here/verbs -Isrc $cables" "$here/host_only.sh" "$here/mesh.cu" \
+        "$obj/mesh.o"
     for f in gpu_direct_ring rdma_direct4; do
         g++ -std=c++17 -O1 -g $defs $inc -I"$here/verbs" -I. -Iinclude -c src/$f.cpp -o "$out/$f.o"
     done
     g++ -std=c++17 -O1 -g -I"$here/verbs" -shared -fPIC -Wl,-soname,libibverbs.so.1 "$here/verbs/standin.cpp" -o \
         "$out/libibverbs.so.1" -lpthread
-    ring="$obj/mesh.o $out/gpu_direct_ring.o $out/rdma_direct4.o -l:libibverbs.so.1"
+    [ -z "$SPARKNET" ] || { "$here/verbs/sparknet.sh" "$SPARKNET" "$out"; library=-l:libsparknet_roce.so; }
+    ring="$obj/mesh.o $out/gpu_direct_ring.o $out/rdma_direct4.o $library -l:libibverbs.so.1"
 fi
 g++ $MORE -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp}.o "$obj/runtime.o" -L"$out" $ring -l:libcuda.so.1 \
     -Wl,-rpath,"$out" -ldl -lpthread -o "$out/original"
