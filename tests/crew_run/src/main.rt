@@ -178,6 +178,7 @@ fn kind_of(answer: &Answer) -> u32 {
         Answer::Tokens { .. } => 3,
         Answer::Drafts { .. } => 4,
         Answer::Failed { .. } => 5,
+        Answer::Experts { .. } => 6,
     }
 }
 
