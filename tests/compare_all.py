@@ -76,10 +76,12 @@ def build_and_run(name, ds41, programs, more, seed, made):
         return program, [rustc('--crate-type', 'lib', '--crate-name', 'original', root), rustc('--extern', 'original=liboriginal.rlib',
                          tests / f'{name}_diff.rs', '-o', 'diff'), ['./diff', count(LINKED[name]), seed, program]]
     if name in ENDS:
+        # One of its own tests reads ../testdata.
+        (made / 'src').mkdir(); os.symlink(front.parent / 'testdata', made / 'testdata')
         for file in front.iterdir():
-            if file.is_file(): shutil.copy(file, made)
-        (made / 'diff.rs').write_text(''.join(p.read_text() for p in (front / 'main.rs', tests / 'requests.rs', tests / f'{name}_diff.rs')))
-        return program, [rustc('--test', 'diff.rs', '-o', 'diff'),
+            if file.is_file(): shutil.copy(file, made / 'src')
+        (made / 'src/diff.rs').write_text(''.join(p.read_text() for p in (front / 'main.rs', tests / 'requests.rs', tests / f'{name}_diff.rs')))
+        return program, [rustc('--test', 'src/diff.rs', '-o', 'diff'),
                          ['env', f'COUNT={count(ENDS[name])}', f'SEED={seed}', f'PROGRAM={program}', './diff', 'compares', '--nocapture']]
     if name == 'schema':
         for file in (front / 'json_schema.rs', tests / 'schema_diff.rs'): shutil.copy(file, made)
