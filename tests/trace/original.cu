@@ -444,6 +444,10 @@ int main(int argc, char** argv) {
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
     // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
     run("prefill_13001", [] { prefill(51, 13001, 16384); });
+    // Two chunks with an odd number of rows: the second one starts with the second row of a pair. The longest ones go in
+    // two batches, and those of 5001 leave out rows between two layers.
+    for (int count : {301, 1001, 5001, 9001})
+        run("prefill_2x" + std::to_string(count), [&] { prefill(51, 2 * count, count); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });

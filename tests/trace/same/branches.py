@@ -66,8 +66,9 @@ def copy_entry(l):
 
 STATE = r'd_(carry_(ckv|cscore|pos)|snap_carry_(ckv|cscore|pos)|slot_snap_base|spec_even_pos|slot_swa_src)\b'
 same.covers('prefill_.*|resume|image', rf'^fill-async {STATE}')
-same.covers('prefill_(2000|3000|5000|24x64)|decode_.*|verify_.*|fork.*|resume|image', '^(copy|copy-async) h2d d_page_tables')
-same.covers('prefill_(2000|3000|5000|9000|13001|16384|40000)', '^finish stream$')
+same.covers('prefill_(2000|3000|5000|2x5001|24x64)|decode_.*|verify_.*|fork.*|resume|image',
+            '^(copy|copy-async) h2d d_page_tables')
+same.covers('prefill_(2000|3000|5000|9000|13001|16384|40000|2x[59]001)', '^finish stream$')
 same.covers(r'decode_(\d+_(rows|slots)|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
 same.covers('verify_.*', '^(record|finish) ev_fwd_out')
 same.covers('verify_.*|fork.*', rf'^(copy-async|fill-async) (h2d |d2d )?(d_slot_(taps|last_hidden)|{STATE})|'
@@ -112,7 +113,7 @@ same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these
 same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "
           "pages that it had there, and the GPU still has these in its table", 'image')
 same.only('rust', '^copy-async h2d d_page_tables', "ds41-fast sends these in two halves",
-          'prefill_(9000|13001|16384|40000|sliced)')
+          'prefill_(9000|13001|16384|40000|sliced|2x9001)')
 # The branches after the first ones: slots 40 and 41 start over, and get nearly the pages that they had.
 branch = f'({"|".join(str(4 * (slot * 4 + source) * 16384) for slot in (40, 41) for source in range(4))})'
 same.only('cpp', rf'^copy-async h2d d_page_tables\+{branch} <- h_page_tables\+\1 (284|568) ',

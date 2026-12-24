@@ -395,9 +395,14 @@ impl Engine {
 
     /// A whole prompt, in chunks.
     fn prompt(&mut self, slot: u32, length: usize) -> Result<()> {
+        self.chunks(slot, length, ROWS)
+    }
+
+    /// A prompt in chunks of so many rows.
+    fn chunks(&mut self, slot: u32, length: usize, most: usize) -> Result<()> {
         self.reset(&[slot])?;
-        for from in (0..length).step_by(ROWS) {
-            let count = (length - from).min(ROWS);
+        for from in (0..length).step_by(most) {
+            let count = (length - from).min(most);
             let kind = if from + count == length { Kind::PromptEnd } else { Kind::Prompt };
             let work = self.work(kind, &[(slot, from, count)]);
             self.run(&work, length, SAMPLE)?;
@@ -778,6 +783,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    for count in [301, 1001, 5001, 9001] {
+        all.phase(&format!("prefill_2x{count}"));
+        all.chunks(51, 2 * count, count)?;
+    }
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;
