@@ -7,8 +7,8 @@ function states what it does, and the build fails unless a proof shows that it d
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-haven't run together. What isn't there: a ring of cables in the `mover`, the engine's drafts, its pictures, answers by a
-grammar, and the requests of `/v1/responses`. What there is:
+haven't run together. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the requests of
+`/v1/responses`. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |

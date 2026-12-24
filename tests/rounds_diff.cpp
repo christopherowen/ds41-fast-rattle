@@ -4,7 +4,8 @@
 //   ./rounds_run
 //
 // The other side of the comparison is `GpuDirectRingProxy` itself: four of them run here, one for each rank, and a
-// stand-in for the network notes what they post. First come all sizes that the engine asks for, then COUNT others.
+// stand-in for the network notes what they post. First come all sizes that the engine asks for, then COUNT others, for
+// ranks behind a switch, and then the same for a ring of cables.
 #include "src/gpu_direct_ring.cpp"
 
 #include <chrono>
@@ -25,6 +26,8 @@ struct Post { int to; uint32_t rail; size_t from, at, bytes, flag; };
 GpuDirectRingAllocator slabs[4];
 GpuDirectRingControl& control(int rank) { return *slabs[rank].control_host(); }
 
+bool cables = false;
+
 // Notes each write, and sets its flag at the other rank. The bytes themselves don't matter here.
 struct Net final : IRingTransport {
     int me = 0;
@@ -35,6 +38,7 @@ struct Net final : IRingTransport {
     size_t max_msg_bytes() const noexcept override { return 16u << 20; }
     bool exchange_round(const RingPeerTransfer*, size_t) override { return false; }
     bool supports_direct_mr() const noexcept override { return true; }
+    bool is_ring4() const noexcept override { return cables; }
     bool post_direct_write_with_flag(int to, uint32_t rail, size_t from, size_t at, size_t bytes, size_t flag,
         uint64_t value, uint64_t name) override {
         posts.push_back({to, rail, from, at, bytes, flag});
@@ -61,6 +65,8 @@ void start() {
         for (auto& list : nets[r].ended) list[0].clear(), list[1].clear();
         GpuDirectRingProxyConfig config;
         config.rank = r; config.sched_fifo_prio = 0; config.initial_seq = seq; config.idle_spin_ns = 50'000'000;
+        // What `ClusterMesh` sets if no switch joins the ranks.
+        if (cables) config.rsbal_min_bytes = 4096;
         if (!proxies[r].start(&control(r), &nets[r], config)) stop("no proxy");
     }
 }
@@ -73,9 +79,10 @@ std::vector<Asked> all_asked;
 
 // What the four proxies do with a slot, in the form of the program's answer.
 void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uint32_t extra, uint32_t flags) {
-    in.insert(in.end(), {0, op}); put(in, items); in.insert(in.end(), {width, extra, flags});
+    in.insert(in.end(), {0, op}); put(in, items); in.insert(in.end(), {width, extra, flags, uint32_t(cables)});
     all_asked.push_back({out.size(), "operation " + std::to_string(op) + " of " + std::to_string(items) + " times "
-        + std::to_string(width) + " bytes, extra " + std::to_string(extra) + ", flags " + std::to_string(flags)});
+        + std::to_string(width) + " bytes, extra " + std::to_string(extra) + ", flags " + std::to_string(flags)
+        + (cables ? ", over cables" : ", through a switch")});
     const uint32_t columns = extra >> 16;
     // Left out on purpose: operations and shapes that no default path uses, and sums of so few numbers that a rank has
     // none.
@@ -145,7 +152,41 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
     };
     bool in_phases = false;
     for (const Post& post : nets[0].posts) in_phases = in_phases || post.bytes == 0;
-    out.insert(out.end(), {1, waves, in_phases, has_sum});
+    // Bytes that go around raise the flags of waves, which this operation doesn't have.
+    bool circles = false;
+    for (const Post& post : nets[0].posts) circles = circles
+        || (waves == 1 && roles[index].count(post.flag) && roles[index].at(post.flag).wave != 0);
+    out.insert(out.end(), {1, waves, in_phases, has_sum, circles});
+    if (circles) {
+        for (int me = 0; me < 4; ++me) for (int back = 0; back < 2; ++back) {
+            int steps = 0;
+            for (const Post& post : nets[me].posts) {
+                if (post.bytes == 0) continue;
+                const Role role = roles[index].at(post.flag);
+                if (role.wave != 4 + back) continue;
+                const uint32_t at = uint32_t(post.at - offset(slot.rx_buf[role.area]));
+                ++pieces;
+                if (role.rail == 1) {
+                    // The other half of the last one.
+                    if (out[out.size() - 6] != uint32_t(post.to) || out[out.size() - 5] != uint32_t(role.area)
+                        || at != out[out.size() - 2] + out.back()) stop("the rails go apart");
+                    out.back() += uint32_t(post.bytes);
+                    continue;
+                }
+                uint32_t here = 0;
+                size_t start = offset(slot.tx_buf);
+                for (uint32_t area = 0; area < 3; ++area) if (post.from >= offset(slot.rx_buf[area])
+                    && post.from < offset(slot.rx_buf[area]) + kRingSlotRxBytes) {
+                    here = area + 1; start = offset(slot.rx_buf[area]);
+                }
+                ++steps;
+                out.insert(out.end(), {uint32_t(post.to), uint32_t(role.area), here, uint32_t(post.from - start), at,
+                    uint32_t(post.bytes)});
+            }
+            if (steps != 3) stop("rank " + std::to_string(me) + " passes on " + std::to_string(steps) + " times");
+        }
+        return;
+    }
     for (int me = 0; me < 4; ++me) for (uint32_t wave = 0; wave < waves; ++wave)
         for (int round = has_sum ? 1 : 2; round <= 2; ++round) {
         std::vector<uint32_t> words;
@@ -220,50 +261,55 @@ int main(int argc, char** argv) {
         config.rank = r; config.prefer_cu_mem_host_numa = false; config.allow_cuda_mapped_fallback = false;
         if (!slabs[r].allocate_ring_slab(config)) stop("no memory");
     }
-    start();
     Words in, expected;
-    // All sizes of the engine: the hidden state and its waves, queries and keys, the experts' inputs and the prompt's
-    // exchanges.
-    for (uint32_t flags : {1u, 5u, 9u, 0u}) for (uint32_t rows = 1; rows <= 192; ++rows) {
-        ask(in, expected, 1, 5120 * rows, 4, 0, flags); ask(in, expected, 3, 5120 * rows, 4, 0, flags);
-            ask(in, expected, 7, 448 * rows, 2, 0, flags);
-        ask(in, expected, 10, 5120 * rows, 4, rows, flags); ask(in, expected, 11, 5120 * rows, 4, rows, flags);
-        ask(in, expected, 12, 5120 * rows, 4, rows, flags);
-            ask(in, expected, 12, 5120 * rows, 4, rows + (2560 << 16), flags);
-        ask(in, expected, 8, 5280 * rows, 1, 0, flags); ask(in, expected, 4, 2112 * rows, 1, 0, flags);
-            ask(in, expected, 6, 5120 * rows, 4, 0, flags);
-        ask(in, expected, 4, 2304 * rows, 1, 0, flags); ask(in, expected, 4, 2064 * rows, 1, 0, flags);
-    }
-    for (uint64_t rows = 193; 2064 * rows <= (10u << 20); ++rows) {
-        ask(in, expected, 4, 2064 * rows, 1, 0, 1); ask(in, expected, 4, 2112 * rows, 1, 0, 1);
-            ask(in, expected, 4, 2304 * rows, 1, 0, 1);
-        if (rows <= 2400) ask(in, expected, 8, 5280 * rows, 1, 0, 1);
-        if (rows <= 620) ask(in, expected, 6, 5120 * rows, 4, 0, 1);
-    }
-    const size_t fixed = refused + planned;
-    for (size_t i = 0; i < count; ++i) {
-        if (below(2)) { choices(in, expected); continue; }
-        static const uint32_t widths[] = {4, 4, 0, 2, 1, 1, 3};
-        const uint32_t op = uint32_t(below(15)), flags = uint32_t(below(4) ? 1 : 0) | uint32_t(below(4) << 2);
-        uint32_t width = widths[below(7)], extra = 0;
-        uint64_t items = 0;
-        switch (below(6)) {
-            case 0: items = below(40); break;
-            case 1: items = 6130 + below(20); break;
-            case 2: items = 131'060 + below(30); break;
-            case 3: items = 3'145'700 + below(60); break;
-            case 4: items = below(uint64_t(1) << (8 + below(18))); break;
-            default: items = below(30) ? below(12'600'000) : rng() >> below(40); break;
+    size_t fixed = 0;
+    for (const bool ring : {false, true}) {
+        cables = ring;
+        start();
+        const size_t before = refused + planned;
+        // All sizes of the engine: the hidden state and its waves, queries and keys, the experts' inputs and the
+        // prompt's exchanges.
+        for (uint32_t flags : {1u, 5u, 9u, 0u}) for (uint32_t rows = 1; rows <= 192; ++rows) {
+            ask(in, expected, 1, 5120 * rows, 4, 0, flags); ask(in, expected, 3, 5120 * rows, 4, 0, flags);
+                ask(in, expected, 7, 448 * rows, 2, 0, flags);
+            ask(in, expected, 10, 5120 * rows, 4, rows, flags); ask(in, expected, 11, 5120 * rows, 4, rows, flags);
+            ask(in, expected, 12, 5120 * rows, 4, rows, flags);
+                ask(in, expected, 12, 5120 * rows, 4, rows + (2560 << 16), flags);
+            ask(in, expected, 8, 5280 * rows, 1, 0, flags); ask(in, expected, 4, 2112 * rows, 1, 0, flags);
+                ask(in, expected, 6, 5120 * rows, 4, 0, flags);
+            ask(in, expected, 4, 2304 * rows, 1, 0, flags); ask(in, expected, 4, 2064 * rows, 1, 0, flags);
         }
-        if (op >= 10 && op <= 12) {
-            const uint32_t rows = uint32_t(below(below(10) ? 200 : 65536));
-            extra = rows + (op == 12 ? uint32_t(below(4) ? 2560 : below(2) ? 0 : 4096) << 16 : 0);
-            items = 5120ull * rows + (below(10) ? 0 : 1);
-            if (below(8)) width = 4;
+        for (uint64_t rows = 193; 2064 * rows <= (10u << 20); ++rows) {
+            ask(in, expected, 4, 2064 * rows, 1, 0, 1); ask(in, expected, 4, 2112 * rows, 1, 0, 1);
+                ask(in, expected, 4, 2304 * rows, 1, 0, 1);
+            if (rows <= 2400) ask(in, expected, 8, 5280 * rows, 1, 0, 1);
+            if (rows <= 620) ask(in, expected, 6, 5120 * rows, 4, 0, 1);
         }
-        ask(in, expected, op, items, width, extra, flags);
+        fixed += refused + planned - before;
+        for (size_t i = 0; i < count; ++i) {
+            if (below(2)) { choices(in, expected); continue; }
+            static const uint32_t widths[] = {4, 4, 0, 2, 1, 1, 3};
+            const uint32_t op = uint32_t(below(15)), flags = uint32_t(below(4) ? 1 : 0) | uint32_t(below(4) << 2);
+            uint32_t width = widths[below(7)], extra = 0;
+            uint64_t items = 0;
+            switch (below(6)) {
+                case 0: items = below(40); break;
+                case 1: items = 6130 + below(20); break;
+                case 2: items = 131'060 + below(30); break;
+                case 3: items = 3'145'700 + below(60); break;
+                case 4: items = below(uint64_t(1) << (8 + below(18))); break;
+                default: items = below(30) ? below(12'600'000) : rng() >> below(40); break;
+            }
+            if (op >= 10 && op <= 12) {
+                const uint32_t rows = uint32_t(below(below(10) ? 200 : 65536));
+                extra = rows + (op == 12 ? uint32_t(below(4) ? 2560 : below(2) ? 0 : 4096) << 16 : 0);
+                items = 5120ull * rows + (below(10) ? 0 : 1);
+                if (below(8)) width = 4;
+            }
+            ask(in, expected, op, items, width, extra, flags);
+        }
+        for (auto& proxy : proxies) proxy.stop();
     }
-    for (auto& proxy : proxies) proxy.stop();
 
     const std::string base = "/tmp/rounds_diff." + std::to_string(getpid()),
         command = std::string(argv[3]) + " < " + base + ".in > " + base + ".out";
@@ -289,5 +335,5 @@ int main(int argc, char** argv) {
             + word(expected));
     }
     printf("the same: %zu sizes of the engine and %zu other questions, %zu planned with %zu pieces, %zu refused; "
-        "the original gave up %zu times because the computer was busy\n", fixed, count, planned, pieces, refused, late);
+        "the original gave up %zu times because the computer was busy\n", fixed, 2 * count, planned, pieces, refused, late);
 }

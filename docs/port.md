@@ -62,10 +62,9 @@ Not in it yet:
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
-- Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
-  and gets `DS41_SPARKNET_MAP`, which is off by default. The engine and the launcher have it: `cards`, `settings`,
-  `launch/start.sh`. The mover's part is being written: `mover-ring` calls the verbs itself, and expects that each rank
-  reaches every other one. A first start needs it, since the four Sparks that are there for that are cabled so.
+- Four Sparks in a ring of cables, without a switch, on real cards. The engine, the launcher and the `mover` have it, and
+  the mover calls SparkNet's library as ds41-fast does. Four movers have run a prompt that way, with that library, and
+  with stand-ins for the GPUs and the cards. Three Sparks in a triangle and SparkNet's other ways aren't there.
 
 ## Where it differs from the C++ on purpose
 
