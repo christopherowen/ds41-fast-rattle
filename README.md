@@ -367,9 +367,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - **One crash isn't explained.** At the beginning of the test with hardly any CPU, the emulated computer's process 1, a
     `busybox` shell, once died of a memory fault, and the kernel stopped: `Attempted to kill init! exitcode=0x0000000b`.
     It happened in the first of the three tries, and not in the two after it.
-  - The third try was cut off by our own limit after more than 40 minutes in that test. The one that passed took 7. The
-    test waits until an answer has lain unread for 35 seconds, for up to 40 minutes. So rank 0 may have looked too often,
-    or something stood still. The logs were lost with the computer, so nobody can tell.
+  - **One stand-still isn't explained yet.** The third try was cut off by our own limit after more than 50 minutes in that
+    test. The starving ends after 40 minutes at most, and then the test would have failed. So something else waited: a
+    script, the engine, the test, or the emulated computer. The logs were lost with it.
 - The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
   its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
