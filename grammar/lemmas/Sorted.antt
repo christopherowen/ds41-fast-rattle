@@ -1,0 +1,402 @@
+-- Sorting words, and finding one of them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.core.specs.Traits.Cmp use Greater, IsSorted, and_then, list_cmp, nat_cmp
+from Rattle.grammar.specs use AtLeast, Below, From, Rises, Splits, find_word, first_of, goes_on, has_word, is_before, is_some, put, same_bytes, sorted
+from Rattle.grammar.specs.Lemmas.Words use goes-on-is, is-goes-on, is-same-bytes, same-bytes-is
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-none, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, Perm, Permᴰ, [], append-nil, append_assoc, perm-cons, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The order
+
+abbrev Less : ℕ → ℕ → Type 0
+Less x y = (eqb x y ≡ false) × (eqb y x ≡ false) × (ltb x y ≡ true) × (ltb y x ≡ false)
+
+three : (x y : ℕ) → (x ≡ y) ⊎ (Less x y ⊎ Less y x)
+three x y = go (ltb x y) refl (ltb y x) refl
+  where
+    go : (a : Bool) → ltb x y ≡ a → (b : Bool) → ltb y x ≡ b → (x ≡ y) ⊎ (Less x y ⊎ Less y x)
+    go true one _ _ =
+        let less : x < y = grind_qf only one in
+        let a : ¬ (x ≡ y) = omega only less in
+        let b : ¬ (y ≡ x) = omega only less in
+        let c : ¬ (y < x) = omega only less in
+        inr (inl (grind_qf only a, grind_qf only b, one, grind_qf only c))
+    go false one true two =
+        let less : y < x = grind_qf only two in
+        let a : ¬ (x ≡ y) = omega only less in
+        let b : ¬ (y ≡ x) = omega only less in
+        inr (inr (grind_qf only b, grind_qf only a, two, one))
+    go false one false two =
+        let a : ¬ (x < y) = grind_qf only one in
+        let b : ¬ (y < x) = grind_qf only two in
+        inl (omega only (a, b))
+
+same-byte : (x : ℕ) → eqb x x ≡ true
+same-byte x = grind_qf
+
+pub not-itself : (a : List ℕ) → is_before a a ≡ false
+not-itself [] = refl
+not-itself (x ∷ a) = rw (same-byte x) (not-itself a)
+
+pub one-way : (a b : List ℕ) → is_before a b ≡ true → is_before b a ≡ false
+one-way [] [] never = absurd (grind_qf only never)
+one-way [] (_ ∷ _) _ = refl
+one-way (_ ∷ _) [] never = absurd (grind_qf only never)
+one-way (x ∷ a) (y ∷ b) is = go (one-way a b) (three x y) is
+  where
+    go : (is_before a b ≡ true → is_before b a ≡ false) → (x ≡ y) ⊎ (Less x y ⊎ Less y x)
+        → cond (eqb x y) (is_before a b) (ltb x y) ≡ true → cond (eqb y x) (is_before b a) (ltb y x) ≡ false
+    go rest (inl same) is =
+        let one : eqb x y ≡ true = grind_qf only same in
+        let two : eqb y x ≡ true = grind_qf only same in
+        let tail : is_before a b ≡ true = grind_qf only (is, one) in
+        rw (two) (rest tail)
+    go _ (inr (inl (_, other, _, no))) _ = rw (other, no) refl
+    go _ (inr (inr (_, other, _, no))) is = absurd (grind_qf only (is, other, no))
+
+pub both-ways : (a b : List ℕ) → is_before a b ≡ false → is_before b a ≡ false → a ≡ b
+both-ways [] [] _ _ = refl
+both-ways [] (_ ∷ _) never _ = absurd (grind_qf only never)
+both-ways (_ ∷ _) [] _ never = absurd (grind_qf only never)
+both-ways (x ∷ a) (y ∷ b) is is' = go (both-ways a b) (three x y)
+  where
+    go : (is_before a b ≡ false → is_before b a ≡ false → a ≡ b) → (x ≡ y) ⊎ (Less x y ⊎ Less y x) → x ∷ a ≡ y ∷ b
+    go rest (inl same) =
+        let one : eqb x y ≡ true = grind_qf only same in
+        let two : eqb y x ≡ true = grind_qf only same in
+        let tail : is_before a b ≡ false = grind_qf only (is, one) in
+        let tail' : is_before b a ≡ false = grind_qf only (is', two) in
+        ap (λ x. x ∷ a) same ∙ ap (λ a. y ∷ a) (rest tail tail')
+    go _ (inr (inl (other, _, less, _))) = absurd (grind_qf only (is, other, less))
+    go _ (inr (inr (other, _, less, _))) = absurd (grind_qf only (is', other, less))
+
+at-most : (x y : ℕ) (rest : Bool) → cond (eqb y x) rest (ltb y x) ≡ false → x ≤ y
+at-most x y rest is = go (three x y)
+  where
+    go : (x ≡ y) ⊎ (Less x y ⊎ Less y x) → x ≤ y
+    go (inl same) = omega only same
+    go (inr (inl (_, _, less, _))) = let it : x < y = grind_qf only less in omega only it
+    go (inr (inr (other, _, less, _))) = absurd (grind_qf only (is, other, less))
+
+then-rest : (x y : ℕ) (rest : Bool) → x ≡ y → cond (eqb y x) rest (ltb y x) ≡ false → rest ≡ false
+then-rest x y rest same is = let one : eqb y x ≡ true = grind_qf only same in grind_qf only (is, one)
+
+none-below : (a : List ℕ) → is_before a [] ≡ false
+none-below [] = refl
+none-below (_ ∷ _) = refl
+
+-- If `b` doesn't come before `a`, and `c` doesn't come before `b`, then `c` doesn't come before `a`.
+pub upward : (a b c : List ℕ) → is_before b a ≡ false → is_before c b ≡ false → is_before c a ≡ false
+upward [] _ c _ _ = none-below c
+upward (_ ∷ _) [] _ never _ = absurd (grind_qf only never)
+upward (_ ∷ _) (_ ∷ _) [] _ never = absurd (grind_qf only never)
+upward (x ∷ a) (y ∷ b) (z ∷ c) is is' = go (upward a b c) (three x z)
+  where
+    low : x ≤ y
+    low = at-most x y (is_before b a) is
+
+    high : y ≤ z
+    high = at-most y z (is_before c b) is'
+
+    go : (is_before b a ≡ false → is_before c b ≡ false → is_before c a ≡ false) → (x ≡ z) ⊎ (Less x z ⊎ Less z x)
+        → cond (eqb z x) (is_before c a) (ltb z x) ≡ false
+    go rest (inl same) =
+        let one : x ≡ y = omega only (low, high, same) in
+        let two : y ≡ z = omega only (low, high, same) in
+        let equal : eqb z x ≡ true = grind_qf only same in
+        rw (equal) (rest (then-rest x y (is_before b a) one is) (then-rest y z (is_before c b) two is'))
+    go _ (inr (inl (_, other, _, no))) = rw (other, no) refl
+    go _ (inr (inr (_, _, less, _))) = let it : z < x = grind_qf only less in absurd (omega only (it, low, high))
+
+-- ## A word that begins with the key
+
+pub front-stays : (front more : List ℕ) → is_before (front ++ more) front ≡ false
+front-stays [] more = none-below more
+front-stays (x ∷ front) more = rw (same-byte x) (front-stays front more)
+
+pub between : (front one more : List ℕ) → is_before one front ≡ false → is_before (front ++ more) one ≡ false
+    → (rest : List ℕ) × (one ≡ front ++ rest)
+between [] one _ _ _ = (one, refl)
+between (_ ∷ _) [] _ never _ = absurd (grind_qf only never)
+between (x ∷ front) (y ∷ one) more is is' =
+    let low = at-most x y (is_before one front) is in
+    let high = at-most y x (is_before (front ++ more) one) is' in
+    let same : x ≡ y = omega only (low, high) in
+    let back : y ≡ x = sym same in
+    let (rest, it) = between front one more (then-rest x y (is_before one front) same is) (then-rest y x (is_before (front ++ more) one) back is') in
+    (rest, ap (λ y. y ∷ one) back ∙ ap (λ one. x ∷ one) it)
+
+-- ## Sorting
+
+pub put-moves : (word : List ℕ) (words : List (List ℕ)) → Permᴰ (word ∷ words) (put word words)
+put-moves word [] = Permᴰ.refl [ word ]
+put-moves word (first ∷ rest) = go (put-moves word rest) (is_before first word)
+  where
+    go : Permᴰ (word ∷ rest) (put word rest) → (it : Bool)
+        → Permᴰ (word ∷ (first ∷ rest)) (cond it (first ∷ put word rest) (word ∷ (first ∷ rest)))
+    go _ false = Permᴰ.refl (word ∷ (first ∷ rest))
+    go moves true = Permᴰ.trans (Permᴰ.swap refl refl) (Permᴰ.cons refl moves)
+
+pub sorted-moves : (words : List (List ℕ)) → Permᴰ words (sorted words)
+sorted-moves [] = Permᴰ.nil
+sorted-moves (word ∷ rest) = Permᴰ.trans (Permᴰ.cons refl (sorted-moves rest)) (put-moves word (sorted rest))
+
+put-rises : (word : List ℕ) (words : List (List ℕ)) → Rises words → Rises (put word words)
+put-rises word [] _ = ((λ _ _ never. absurd (grind_qf only never)), tt)
+put-rises word (first ∷ rest) (least, up) = go (put-rises word rest up) (is_before first word) refl
+  where
+    among : (i : ℕ) (other : List ℕ) → get_elem? (word ∷ rest) i ≡ some other → is_before first word ≡ true → is_before other first ≡ false
+    among zero other there less = subst (λ it. is_before it first ≡ false) (let same : word ≡ other = grind_qf only there in same) (one-way first word less)
+    among (suc i) other there _ = least i other there
+
+    after : (i : ℕ) (other : List ℕ) → get_elem? (first ∷ rest) i ≡ some other → is_before first word ≡ false → is_before other word ≡ false
+    after zero other there no = subst (λ it. is_before it word ≡ false) (let same : first ≡ other = grind_qf only there in same) no
+    after (suc i) other there no = upward word first other no (least i other there)
+
+    go : Rises (put word rest) → (it : Bool) → is_before first word ≡ it → Rises (cond it (first ∷ put word rest) (word ∷ (first ∷ rest)))
+    go more true less = ((λ i other there.
+        let (j, at) = moves_to (Permᴰ.symm (put-moves word rest)) i other there in among j other at less), more)
+    go _ false no = ((λ i other there. after i other there no), (least, up))
+
+pub sorted-rises : (words : List (List ℕ)) → Rises (sorted words)
+sorted-rises [] = tt
+sorted-rises (word ∷ rest) = put-rises word (sorted rest) (sorted-rises rest)
+
+put-long : (word : List ℕ) (words : List (List ℕ)) → length (put word words) ≡ suc (length words)
+put-long _ [] = refl
+put-long word (first ∷ rest) = go (put-long word rest) (is_before first word)
+  where
+    go : length (put word rest) ≡ suc (length rest) → (it : Bool)
+        → length (cond it (first ∷ put word rest) (word ∷ (first ∷ rest))) ≡ suc (suc (length rest))
+    go _ false = refl
+    go more true = ap suc more
+
+pub sorted-long : (words : List (List ℕ)) → length (sorted words) ≡ length words
+sorted-long [] = refl
+sorted-long (word ∷ rest) = put-long word (sorted rest) ∙ ap suc (sorted-long rest)
+
+abbrev Among : List (List ℕ) → List ℕ → Type 0
+Among words word = (i : ℕ) × (get_elem? words i ≡ some word)
+
+pub same-words : (words : List (List ℕ)) (word : List ℕ) → Among words word ↔ Among (sorted words) word
+same-words words word =
+    (λ (i, there). moves_to (sorted-moves words) i word there, λ (i, there). moves_to (Permᴰ.symm (sorted-moves words)) i word there)
+
+-- There is only one order.
+first-is-least : {old : List (List ℕ)} (first : List ℕ) (rest : List (List ℕ)) → Perm old (first ∷ rest) → AtLeast first rest
+    → (word : List ℕ) → get_elem? old 0 ≡ some word → is_before word first ≡ false
+first-is-least {old} first rest moves least word there =
+    ∥∥₁_rec hlevel (λ moves. let (j, at) = moves_to moves 0 word there in all j at) moves
+  where
+    all : (j : ℕ) → get_elem? (first ∷ rest) j ≡ some word → is_before word first ≡ false
+    all zero at = subst (λ it. is_before it first ≡ false) (let same : first ≡ word = grind_qf only at in same) (not-itself first)
+    all (suc j) at = least j word at
+
+backward : {A : Type 0} {old new : List A} → Perm old new → Perm new old
+backward = ∥∥₁_map Permᴰ.symm
+
+one-order : (one other : List (List ℕ)) → Perm one other → Rises one → Rises other → one ≡ other
+one-order [] [] _ _ _ = refl
+one-order [] (word ∷ _) moves _ _ =
+    absurd (∥∥₁_rec hlevel (λ moves. let (j, at) = moves_to (Permᴰ.symm moves) 0 word refl in nobody j at) moves)
+  where
+    nobody : (j : ℕ) → get_elem? {A = List ℕ} [] j ≡ some word → ⊥
+    nobody _ never = grind_qf only never
+one-order (word ∷ _) [] moves _ _ =
+    absurd (∥∥₁_rec hlevel (λ moves. let (j, at) = moves_to moves 0 word refl in nobody j at) moves)
+  where
+    nobody : (j : ℕ) → get_elem? {A = List ℕ} [] j ≡ some word → ⊥
+    nobody _ never = grind_qf only never
+one-order (x ∷ one) (y ∷ other) moves (least, up) (least', up') =
+    let low = first-is-least y other moves least' x refl in
+    let high = first-is-least x one (backward moves) least y refl in
+    let same : x ≡ y = both-ways x y low high in
+    let rest : Perm (x ∷ one) (x ∷ other) = subst (λ y. Perm (x ∷ one) (y ∷ other)) (sym same) moves in
+    ap (λ x. x ∷ one) same ∙ ap (λ one. y ∷ one) (one-order one other ((perm-cons x).0 rest) up up')
+
+-- The order of the library is this one.
+same-order : (a b : List ℕ) → list_cmp nat_cmp a b ≢ Greater → is_before b a ≡ false
+same-order [] b _ = none-below b
+same-order (_ ∷ _) [] never = absurd (never refl)
+same-order (x ∷ a) (y ∷ b) is = go (same-order a b) (three x y) is
+  where
+    go : (list_cmp nat_cmp a b ≢ Greater → is_before b a ≡ false) → (x ≡ y) ⊎ (Less x y ⊎ Less y x)
+        → and_then (nat_cmp x y) (list_cmp nat_cmp a b) ≢ Greater → cond (eqb y x) (is_before b a) (ltb y x) ≡ false
+    go rest (inl same) is =
+        let equal : eqb y x ≡ true = grind_qf only same in
+        let one : ltb x y ≡ false = let it : ¬ (x < y) = omega only same in grind_qf only it in
+        let two : ltb y x ≡ false = let it : ¬ (y < x) = omega only same in grind_qf only it in
+        rw (equal) (rest λ greater. is (rw (one, two) greater))
+    go _ (inr (inl (_, other, _, no))) _ = rw (other, no) refl
+    go _ (inr (inr (_, _, less, no))) is = absurd (is (rw (no, less) refl))
+
+rises-too : (words : List (List ℕ)) → IsSorted (list_cmp nat_cmp) words → Rises words
+rises-too [] _ = tt
+rises-too (word ∷ rest) is =
+    ((λ i other there. same-order word other (is 0 (suc i) word other omega refl there)),
+      rises-too rest λ i j one other less at-i at-j. is (suc i) (suc j) one other (omega only less) at-i at-j)
+
+pub is-sorted : (old new : List (List ℕ)) → Perm old new → IsSorted (list_cmp nat_cmp) new → (new ≡ sorted old) × Rises new
+is-sorted old new moves is =
+    let up = rises-too new is in
+    let there : Perm new (sorted old) = ∥∥₁_map (λ moves. Permᴰ.trans (Permᴰ.symm moves) (sorted-moves old)) moves in
+    (one-order new (sorted old) there up (sorted-rises old), up)
+
+-- ## Looking for the key
+
+pub rises-at : (words : List (List ℕ)) → Rises words → (i j : ℕ) (one other : List ℕ) → i ≤ j
+    → get_elem? words i ≡ some one → get_elem? words j ≡ some other → is_before other one ≡ false
+rises-at [] _ _ _ _ _ _ never _ = absurd (grind_qf only never)
+rises-at (_ ∷ _) _ zero zero one other _ at-i at-j =
+    subst (λ it. is_before it one ≡ false) (let same : one ≡ other = grind_qf only (at-i, at-j) in same) (not-itself one)
+rises-at (first ∷ rest) (least, _) zero (suc j) one other _ at-i at-j =
+    subst (λ it. is_before other it ≡ false) (let same : first ≡ one = grind_qf only at-i in same) (least j other at-j)
+rises-at (_ ∷ _) _ (suc _) zero _ _ never _ _ = absurd (omega only never)
+rises-at (_ ∷ rest) (_, up) (suc i) (suc j) one other below at-i at-j = rises-at rest up i j one other (omega only below) at-i at-j
+
+mod _ (key : List ℕ) (words : List (List ℕ)) (up : Rises words) (i : ℕ) (word : List ℕ) (there : get_elem? words i ≡ some word) where
+  pub below-more : is_before word key ≡ true → Below key words (i + 1)
+  below-more less j other at below = go (is_before other key) refl
+    where
+      go : (it : Bool) → is_before other key ≡ it → it ≡ true
+      go true _ = refl
+      go false no =
+          let on = rises-at words up j i other word (omega only below) at there in
+          let never = upward key other word no on in
+          absurd (grind_qf only (never, less))
+
+  pub from-less : is_before word key ≡ false → From key words i
+  from-less no j other at above = upward key word other no (rises-at words up i j word other above there at)
+
+-- ## What the search finds
+
+mod _ (fits : List ℕ → Bool) where
+  first-is : (from : ℕ) (words : List (List ℕ)) (n : ℕ) (word : List ℕ) → get_elem? words n ≡ some word → fits word ≡ true
+      → ((i : ℕ) (other : List ℕ) → get_elem? words i ≡ some other → i < n → fits other ≡ false)
+      → first_of (λ _. fits) from words ≡ some (from + n)
+  first-is _ [] _ _ never _ _ = absurd (grind_qf only never)
+  first-is from (first ∷ rest) zero word there good _ =
+      let same : word ≡ first = grind_qf only there in
+      let it : fits first ≡ true = subst (λ word. fits word ≡ true) same good in
+      let at : from ≡ from + 0 = omega in
+      rw (it) (ap some at)
+  first-is from (first ∷ rest) (suc n) word there good before =
+      let not_it : fits first ≡ false = before 0 first refl omega in
+      let at : suc from + n ≡ from + suc n = omega in
+      rw (not_it) (first-is (suc from) rest n word there good (λ i other at less. before (suc i) other at (omega only less)) ∙ ap some at)
+
+  none-is : (from : ℕ) (words : List (List ℕ)) → ((i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → fits word ≡ false)
+      → first_of (λ _. fits) from words ≡ none
+  none-is _ [] _ = refl
+  none-is from (first ∷ rest) all =
+      let not_it : fits first ≡ false = all 0 first refl in rw (not_it) (none-is (suc from) rest λ i. all (suc i))
+
+  mod _ (key : List ℕ) (words : List (List ℕ)) (n : ℕ) (up : Rises words) (splits : Splits key words n)
+      (after : (word : List ℕ) → fits word ≡ true → is_before word key ≡ false)
+      (on-the-way : (one word : List ℕ) → fits word ≡ true → is_before one key ≡ false → is_before word one ≡ false → fits one ≡ true)
+      where
+    before-it : (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → i < n → fits word ≡ false
+    before-it i word at below = go (fits word) refl
+      where
+        go : (it : Bool) → fits word ≡ it → it ≡ false
+        go false _ = refl
+        go true good =
+            let less = splits.1.0 i word at below in
+            let no = after word good in
+            absurd (grind_qf only (less, no))
+
+    pub here : (word : List ℕ) → get_elem? words n ≡ some word → fits word ≡ true → first_of (λ _. fits) 0 words ≡ some n
+    here word there good =
+        let at : 0 + n ≡ n = omega in first-is 0 words n word there good before-it ∙ ap some at
+
+    pub not-here : ((word : List ℕ) → get_elem? words n ≡ some word → fits word ≡ false) → first_of (λ _. fits) 0 words ≡ none
+    not-here not_it = none-is 0 words all
+      where
+        some-one : (found : Option (List ℕ)) → get_elem? words n ≡ found → (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → n ≤ i
+            → fits word ≡ true → ⊥
+        some-one none nobody i word at above good =
+            let nobody' : get_elem? words i ≡ none = past words n i nobody above in grind_qf only (at, nobody')
+          where
+            past : (words : List (List ℕ)) (n i : ℕ) → get_elem? words n ≡ none → n ≤ i → get_elem? words i ≡ none
+            past [] _ i _ _ = get_elem?-eq-none {A = List ℕ} [] omega
+            past (_ ∷ _) zero _ never _ = absurd (grind_qf only never)
+            past (_ ∷ _) (suc _) zero _ never = absurd (omega only never)
+            past (_ ∷ rest) (suc n) (suc i) nobody above = past rest n i nobody (omega only above)
+        some-one (some one) there i word at above good =
+            let on = rises-at words up n i one word above there at in
+            let from = splits.1.1 n one there (omega) in
+            let yes = on-the-way one word good from on in
+            let no = not_it one there in
+            grind_qf only (yes, no)
+
+        all : (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → fits word ≡ false
+        all i word at = go (ltb i n) refl (fits word) refl
+          where
+            go : (below : Bool) → ltb i n ≡ below → (it : Bool) → fits word ≡ it → it ≡ false
+            go _ _ false _ = refl
+            go true below true good =
+                let less : i < n = grind_qf only below in
+                let no = before-it i word at less in
+                absurd (grind_qf only (no, good))
+            go false above true good =
+                let over : n ≤ i = let it : ¬ (i < n) = grind_qf only above in omega only it in
+                absurd (some-one (get_elem? words n) refl i word at over good)
+
+mod _ (like : List ℕ) (at : ℕ) (fits : at ≤ length like) (words : List (List ℕ)) (n : ℕ) (up : Rises words) where
+  long : ltb (length like) at ≡ false
+  long = let it : ¬ (length like < at) = omega only fits in grind_qf only it
+
+  mod _ (byte : ℕ) (splits : Splits (take at like ++ [ byte ]) words n) where
+    after : (word : List ℕ) → goes_on (take at like) byte word ≡ true → is_before word (take at like ++ [ byte ]) ≡ false
+    after word good =
+        let (more, same) = goes-on-is (take at like) byte word good in
+        subst (λ word. is_before word (take at like ++ [ byte ]) ≡ false) (append_assoc (take at like) [ byte ] more ∙ sym same)
+          (front-stays (take at like ++ [ byte ]) more)
+
+    on-the-way : (one word : List ℕ) → goes_on (take at like) byte word ≡ true → is_before one (take at like ++ [ byte ]) ≡ false
+        → is_before word one ≡ false → goes_on (take at like) byte one ≡ true
+    on-the-way one word good low high =
+        let (more, same) = goes-on-is (take at like) byte word good in
+        let split : word ≡ (take at like ++ [ byte ]) ++ more = same ∙ sym (append_assoc (take at like) [ byte ] more) in
+        let (rest, it) = between (take at like ++ [ byte ]) one more low (subst (λ word. is_before word one ≡ false) split high) in
+        subst (λ one. goes_on (take at like) byte one ≡ true) (sym (it ∙ append_assoc (take at like) [ byte ] rest))
+          (is-goes-on (take at like) byte rest)
+
+    pub finds : (word : List ℕ) → get_elem? words n ≡ some word → goes_on (take at like) byte word ≡ true
+        → find_word like at byte words ≡ some n
+    finds word there good =
+        rw (long) (here (goes_on (take at like) byte) (take at like ++ [ byte ]) words n up splits after on-the-way word there good)
+
+    pub finds-none : ((word : List ℕ) → get_elem? words n ≡ some word → goes_on (take at like) byte word ≡ false)
+        → find_word like at byte words ≡ none
+    finds-none not_it =
+        rw (long) (not-here (goes_on (take at like) byte) (take at like ++ [ byte ]) words n up splits after on-the-way not_it)
+
+  mod _ (splits : Splits (take at like) words n) where
+    after-whole : (word : List ℕ) → same_bytes (take at like) word ≡ true → is_before word (take at like) ≡ false
+    after-whole word good =
+        subst (λ word. is_before word (take at like) ≡ false) (sym (same-bytes-is (take at like) word good)) (not-itself (take at like))
+
+    only-whole : (one word : List ℕ) → same_bytes (take at like) word ≡ true → is_before one (take at like) ≡ false
+        → is_before word one ≡ false → same_bytes (take at like) one ≡ true
+    only-whole one word good low high =
+        let same = same-bytes-is (take at like) word good in
+        let it : one ≡ take at like = both-ways one (take at like) low (subst (λ word. is_before word one ≡ false) same high) in
+        subst (λ one. same_bytes (take at like) one ≡ true) (sym it) (is-same-bytes (take at like))
+
+    pub has : (word : List ℕ) → get_elem? words n ≡ some word → same_bytes (take at like) word ≡ true → has_word like at words ≡ true
+    has word there good =
+        rw (long, here (same_bytes (take at like)) (take at like) words n up splits after-whole only-whole word there good) refl
+
+    pub has-not : ((word : List ℕ) → get_elem? words n ≡ some word → same_bytes (take at like) word ≡ false) → has_word like at words ≡ false
+    has-not not_it =
+        rw (long, not-here (same_bytes (take at like)) (take at like) words n up splits after-whole only-whole not_it) refl

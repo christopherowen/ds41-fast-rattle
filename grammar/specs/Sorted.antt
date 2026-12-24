@@ -1,0 +1,49 @@
+-- Words in the order of their bytes.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The shorter one comes first if the longer one begins with it.
+abbrev pub is_before : List ℕ → List ℕ → Bool
+is_before [] [] = false
+is_before [] (_ ∷ _) = true
+is_before (_ ∷ _) [] = false
+is_before (a ∷ one) (b ∷ other) = cond (eqb a b) (is_before one other) (ltb a b)
+
+-- Puts one more word where it belongs.
+abbrev pub put : List ℕ → List (List ℕ) → List (List ℕ)
+put word [] = [ word ]
+put word (first ∷ rest) = cond (is_before first word) (first ∷ put word rest) (word ∷ (first ∷ rest))
+
+-- The same words, each as often, in their order. `same-words` in `Lemmas.Sorted` says so.
+abbrev pub sorted : List (List ℕ) → List (List ℕ)
+sorted [] = []
+sorted (word ∷ rest) = put word (sorted rest)
+
+-- None of the words comes before this one.
+abbrev pub AtLeast : List ℕ → List (List ℕ) → Type 0
+AtLeast least words = (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → is_before word least ≡ false
+
+abbrev pub Rises : List (List ℕ) → Type 0
+Rises [] = Unit {0}
+Rises (word ∷ rest) = AtLeast word rest × Rises rest
+
+-- The bytes that are looked for.
+abbrev pub key : (like : List ℕ) → (at : ℕ) → Option ℕ → List ℕ
+key like at none = take at like
+key like at (some byte) = take at like ++ [ byte ]
+
+-- The first `low` words come before the key, and those from `high` on don't.
+abbrev pub Below : (key : List ℕ) → List (List ℕ) → (low : ℕ) → Type 0
+Below key words low = (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → i < low → is_before word key ≡ true
+
+abbrev pub From : (key : List ℕ) → List (List ℕ) → (high : ℕ) → Type 0
+From key words high = (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → high ≤ i → is_before word key ≡ false
+
+abbrev pub Splits : (key : List ℕ) → List (List ℕ) → (count : ℕ) → Type 0
+Splits key words count = (count ≤ length words) × Below key words count × From key words count

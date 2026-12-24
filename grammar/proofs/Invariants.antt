@@ -28,22 +28,6 @@ find-same = record {
 }
 
 -- Each search is as good as one of the rest.
-abbrev pub find-find_word {𝓁} : given.find-find_word-given {𝓁, _}
-find-find_word = record {
-  loop-i = λ now.
-      specs.first_of (λ _. specs.goes_on (take now.at now.like.now) now.byte) 0 now.words.now
-      ≡ specs.first_of (λ _. specs.goes_on (take now.at now.like.now) now.byte) now.i (drop now.i now.words.now);
-  loop-i-measure = λ now. length now.words - now.i;
-}
-
-abbrev pub find-has_word {𝓁} : given.find-has_word-given {𝓁, _}
-find-has_word = record {
-  loop-i = λ now.
-      specs.first_of (λ _. specs.same_bytes (take now.at now.like.now)) 0 now.words.now
-      ≡ specs.first_of (λ _. specs.same_bytes (take now.at now.like.now)) now.i (drop now.i now.words.now);
-  loop-i-measure = λ now. length now.words - now.i;
-}
-
 abbrev pub find-all_there {𝓁} : given.find-all_there-given {𝓁, _}
 find-all_there = record {
   loop-i = λ now.
@@ -138,4 +122,23 @@ state-same_stack = record {
       (now.i ≤ length now.one.now) × (length now.one.now ≡ length now.other.now)
       × (drop now.i now.one.now ≡ drop now.i now.other.now → now.one.now ≡ now.other.now);
   loop-i-measure = λ now. length now.one - now.i;
+}
+
+-- What is left to compare says the same.
+abbrev pub words-is_less {𝓁} : given.words-is_less-given {𝓁, _}
+words-is_less = record {
+  loop-i = λ now.
+      (now.i ≤ now.at)
+      × (specs.is_before now.word.now (specs.key now.like.now now.at now.byte)
+        ≡ specs.is_before (drop now.i now.word.now) (drop now.i (specs.key now.like.now now.at now.byte)));
+  loop-i-measure = λ now. now.at - now.i;
+}
+
+abbrev pub words-count_before {𝓁} : given.words-count_before-given {𝓁, _}
+words-count_before = record {
+  loop-low = λ now.
+      (now.low ≤ now.high) × (now.high ≤ length now.words.now)
+      × specs.Below (specs.key now.like.now now.at now.byte) now.words.now now.low
+      × specs.From (specs.key now.like.now now.at now.byte) now.words.now now.high;
+  loop-low-measure = λ now. now.high - now.low;
 }

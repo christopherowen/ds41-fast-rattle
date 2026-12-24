@@ -66,30 +66,6 @@ pub find-same-returns : goal.find-same-returns-goal
 find-same-returns known =
     grind_qf (all-same known.args.like.now known.args.at known.args.word.now known.requires (sym known.len.ensures.value ∙ known.if-len-at.is))
 
-pub find-find_word-returns-then-goes_on : goal.find-find_word-returns-then-goes_on-goal
-find-find_word-returns-then-goes_on known =
-    let fits = λ (_ : ℕ) (word : List ℕ). goes_on (take known.args.at known.args.like.now) known.args.byte word in
-    let is : fits known.loop-i.i known.element-words.value ≡ true = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is) in
-    grind_qf (first-here fits known.args.words.now known.loop-i.i known.element-words.is is)
-
-pub find-find_word-loop-i-preserved : goal.find-find_word-loop-i-preserved-goal
-find-find_word-loop-i-preserved known =
-    let fits = λ (_ : ℕ) (word : List ℕ). goes_on (take known.args.at known.args.like.now) known.args.byte word in
-    let is : fits known.loop-i.i known.element-words.value ≡ false = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is) in
-    grind_qf (first-later fits known.args.words.now known.loop-i.i known.element-words.is is known.i.is)
-
-pub find-has_word-returns-then-same : goal.find-has_word-returns-then-same-goal
-find-has_word-returns-then-same known =
-    let fits = λ (_ : ℕ) (word : List ℕ). same_bytes (take known.args.at known.args.like.now) word in
-    let is : fits known.loop-i.i known.element-words.value ≡ true = grind_qf only (known.deref.ensures, known.same.ensures, known.if-same.is) in
-    grind_qf (first-here fits known.args.words.now known.loop-i.i known.element-words.is is)
-
-pub find-has_word-loop-i-preserved : goal.find-has_word-loop-i-preserved-goal
-find-has_word-loop-i-preserved known =
-    let fits = λ (_ : ℕ) (word : List ℕ). same_bytes (take known.args.at known.args.like.now) word in
-    let is : fits known.loop-i.i known.element-words.value ≡ false = grind_qf only (known.deref.ensures, known.same.ensures, known.if-same.is) in
-    grind_qf (first-later fits known.args.words.now known.loop-i.i known.element-words.is is known.i.is)
-
 pub find-find_name-returns-then-goes_on : goal.find-find_name-returns-then-goes_on-goal
 find-find_name-returns-then-goes_on known =
     let fits = λ (_ : ℕ) (name : Name). goes_on (take known.args.at known.args.like.now) known.args.byte name.name in

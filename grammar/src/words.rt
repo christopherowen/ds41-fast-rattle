@@ -1,0 +1,128 @@
+//! The words of an `enum`, in the order of their bytes, so that one is found fast.
+
+ghost {
+    from Rattle.grammar.specs use Rises, Splits, find_word, has_word, is_before, key, sorted
+};
+ghost { from std.List use List };
+
+use super::find::{goes_on, same};
+use std::marker::Model;
+use std::vec::Vec;
+
+/// The original has a trie of them.
+#[derive(Drop)]
+pub struct WordList {
+    list: Vec<Vec<u8>>,
+    ghost rises: { Rises list },
+}
+
+impl Model for WordList {
+    ghost Value = { List (List ℕ) };
+    ghost WordList = { λ list. list };
+}
+
+impl WordList {
+    /// The same words in their order.
+    #[total]
+    pub fn new(words: Vec<Vec<u8>>) -> WordList
+        ensures { result ≡ sorted words }
+    {
+        let mut list = words;
+        list.as_mut_slice().sort_unstable();
+        WordList { list }
+    }
+
+    #[total]
+    #[inline]
+    pub fn as_slice(&self) -> &[Vec<u8>]
+        ensures { result.now ≡ self.now }
+    {
+        self.list.as_slice()
+    }
+
+    /// The first of them that begins with the first `at` bytes of `like`, and then `byte`. `near` only says where to
+    /// look first.
+    #[total]
+    pub fn find(&self, near: usize, like: &[u8], at: usize, byte: u8) -> Option<usize>
+        ensures { result ≡ find_word like.now at byte self.now }
+    {
+        if at > like.len() {
+            return None;
+        }
+        let words = self.list.as_slice();
+        let i = count_before(words, near, like, at, Some(byte));
+        if i >= words.len() {
+            return None;
+        }
+        if goes_on(&words[i], like, at, byte) { Some(i) } else { None }
+    }
+
+    /// Whether one of them is the first `at` bytes of `like`.
+    #[total]
+    pub fn has(&self, near: usize, like: &[u8], at: usize) -> bool
+        ensures { result ≡ has_word like.now at self.now }
+    {
+        if at > like.len() {
+            return false;
+        }
+        let words = self.list.as_slice();
+        let i = count_before(words, near, like, at, None);
+        if i >= words.len() {
+            return false;
+        }
+        same(&words[i], like, at)
+    }
+}
+
+/// Whether `word` comes before the first `at` bytes of `like` with `byte` after them, if there is one.
+#[total]
+fn is_less(word: &[u8], like: &[u8], at: usize, byte: Option<u8>) -> bool
+    requires { at ≤ length like.now }
+    ensures { result ≡ is_before word.now (key like.now at byte) }
+{
+    let mut i = 0;
+    while i < at {
+        if i >= word.len() {
+            return true;
+        }
+        if word[i] != like[i] {
+            return word[i] < like[i];
+        }
+        i += 1;
+    }
+    match byte {
+        None => false,
+        Some(byte) => {
+            if at >= word.len() {
+                return true;
+            }
+            word[at] < byte
+        }
+    }
+}
+
+/// How many of the `words` come before that. It looks at `near` first, then at the one before it or at some after it,
+/// further away each time, and then in the middle of the rest.
+#[total]
+fn count_before(words: &[Vec<u8>], near: usize, like: &[u8], at: usize, byte: Option<u8>) -> usize
+    requires { (at ≤ length like.now) × Rises words.now }
+    ensures { Splits (key like.now at byte) words.now result }
+{
+    let mut low = 0;
+    let mut high = words.len();
+    let mut next = near;
+    let mut stride: usize = 1;
+    while low < high {
+        let i = if low <= next && next < high { next } else { low + (high - low) / 2 };
+        if is_less(&words[i], like, at, byte) {
+            low = i + 1;
+            next = i.wrapping_add(stride);
+            stride = stride.wrapping_mul(2);
+        } else {
+            high = i;
+            next = if stride == 1 { i.wrapping_sub(1) } else { high };
+            stride = 0;
+        }
+    }
+    low
+}

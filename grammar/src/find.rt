@@ -4,7 +4,7 @@
 
 ghost {
     from Rattle.grammar.specs use
-        all_there, any_left, find_left, find_name, find_whole, find_word, from_of, goes_on, grow, has_word, same_bytes,
+        all_there, any_left, find_left, find_name, find_whole, from_of, goes_on, grow, same_bytes,
         whole_name
 };
 
@@ -14,7 +14,7 @@ use std::vec::Vec;
 
 /// Whether `word` begins with what is there, and then `byte`.
 #[total]
-fn goes_on(word: &[u8], like: &[u8], at: usize, byte: u8) -> bool
+pub(crate) fn goes_on(word: &[u8], like: &[u8], at: usize, byte: u8) -> bool
     requires { at ≤ length like.now }
     ensures { result ≡ goes_on (take at like.now) byte word.now }
 {
@@ -36,7 +36,7 @@ fn goes_on(word: &[u8], like: &[u8], at: usize, byte: u8) -> bool
 
 /// Whether `word` is what is there.
 #[total]
-fn same(word: &[u8], like: &[u8], at: usize) -> bool
+pub(crate) fn same(word: &[u8], like: &[u8], at: usize) -> bool
     requires { at ≤ length like.now }
     ensures { result ≡ same_bytes (take at like.now) word.now }
 {
@@ -51,42 +51,6 @@ fn same(word: &[u8], like: &[u8], at: usize) -> bool
         i += 1;
     }
     true
-}
-
-/// The first of the `words` that goes on like this.
-#[total]
-pub fn find_word(words: &[Vec<u8>], like: &[u8], at: usize, byte: u8) -> Option<usize>
-    ensures { result ≡ find_word like.now at byte words.now }
-{
-    if at > like.len() {
-        return None;
-    }
-    let mut i = 0;
-    while i < words.len() {
-        if goes_on(&words[i], like, at, byte) {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Whether one of the `words` is there.
-#[total]
-pub fn has_word(words: &[Vec<u8>], like: &[u8], at: usize) -> bool
-    ensures { result ≡ has_word like.now at words.now }
-{
-    if at > like.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < words.len() {
-        if same(&words[i], like, at) {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 /// Whether there is room for a value with this node.

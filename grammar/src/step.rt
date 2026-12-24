@@ -13,10 +13,11 @@ ghost {
 };
 
 use super::chars::{step_char, Char, Means};
-use super::find::{all_there, any_left, find_left, find_word, fits, grow, has_word, whole_name};
+use super::find::{all_there, any_left, find_left, fits, grow, whole_name};
 use super::node::{Grammar, List, Name, Node, Numbers, Object, Texts, DEEPEST};
 use super::range::{no_number, Range, SoFar};
 use super::state::{Like, Open, Place, Stage, State, Used, Word};
+use super::words::WordList;
 use std::vec::Vec;
 
 #[total]
@@ -209,10 +210,11 @@ fn opens(node: &Node, which: usize, room: usize, byte: u8) -> Option<Place>
             Some(so_far) => Some(Place::NumberIn { which, so_far }),
         },
         Numbers::These(words) => {
-            if words.is_empty() {
+            let list = words.as_slice();
+            if list.is_empty() {
                 return None;
             }
-            match find_word(words, &words[0], 0, byte) {
+            match words.find(0, &list[0], 0, byte) {
                 None => None,
                 Some(like) => Some(Place::NumberOf { which, like, at: 1 }),
             }
@@ -396,16 +398,17 @@ fn step_number_in(
 
 /// In one of the texts of a node.
 #[total]
-fn step_text_of(stack: Vec<Open>, which: usize, words: &[Vec<u8>], like: usize, at: usize, byte: u8) -> Option<State>
+fn step_text_of(stack: Vec<Open>, which: usize, words: &WordList, like: usize, at: usize, byte: u8) -> Option<State>
     ensures { result ≡ step_text_of stack which words.now like at byte }
 {
-    if like >= words.len() {
+    let list = words.as_slice();
+    if like >= list.len() {
         return None;
     }
-    match find_word(words, &words[like], at, byte) {
+    match words.find(like, &list[like], at, byte) {
         None => None,
         Some(like) => {
-            if words[like].len() <= at + 1 {
+            if list[like].len() <= at + 1 {
                 return Some(ended(stack));
             }
             Some(State { stack, place: Place::TextOf { which, like, at: at + 1 }, gap: 8 })
@@ -415,27 +418,29 @@ fn step_text_of(stack: Vec<Open>, which: usize, words: &[Vec<u8>], like: usize, 
 
 /// Whether one of the `words` is there.
 #[total]
-fn is_whole(words: &[Vec<u8>], like: usize, at: usize) -> bool
+fn is_whole(words: &WordList, like: usize, at: usize) -> bool
     ensures { result ≡ is_whole words.now at (get_elem? words.now like) }
 {
-    if like >= words.len() {
+    let list = words.as_slice();
+    if like >= list.len() {
         return false;
     }
-    has_word(words, &words[like], at)
+    words.has(like, &list[like], at)
 }
 
 /// In one of the numbers of a node.
 #[total]
-fn step_number_of(nodes: &[Node], stack: Vec<Open>, which: usize, words: &[Vec<u8>], like: usize, at: usize, byte: u8)
+fn step_number_of(nodes: &[Node], stack: Vec<Open>, which: usize, words: &WordList, like: usize, at: usize, byte: u8)
     -> Option<State>
     ensures { result ≡ step_number_of nodes.now stack which words.now like at byte }
 {
-    if like >= words.len() {
+    let list = words.as_slice();
+    if like >= list.len() {
         return None;
     }
-    match find_word(words, &words[like], at, byte) {
+    match words.find(like, &list[like], at, byte) {
         Some(like) => Some(State { stack, place: Place::NumberOf { which, like, at: at + 1 }, gap: 8 }),
-        None => if has_word(words, &words[like], at) { after_number(nodes, stack, byte) } else { None },
+        None => if words.has(like, &list[like], at) { after_number(nodes, stack, byte) } else { None },
     }
 }
 

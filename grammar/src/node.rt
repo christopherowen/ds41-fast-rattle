@@ -1,6 +1,7 @@
 //! What a value may be.
 
 use super::range::Range;
+use super::words::WordList;
 use std::vec::Vec;
 
 /// How many objects and lists may be inside of each other. It is `MAX_DEPTH`.
@@ -38,7 +39,7 @@ pub enum Texts {
     /// With at least and at most so many characters.
     Any { least: u64, most: Option<u64> },
     /// One of these. They are written as in JSON, without the first quote but with the last one.
-    These(Vec<Vec<u8>>),
+    These(WordList),
 }
 
 #[derive(Drop)]
@@ -48,7 +49,7 @@ pub enum Numbers {
     /// Without a power, with at most 48 bytes, and in the range.
     Within { fractions: bool, range: Range },
     /// One of these, as it is written here.
-    These(Vec<Vec<u8>>),
+    These(WordList),
 }
 
 #[derive(Drop)]
