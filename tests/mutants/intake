@@ -101,9 +101,9 @@ Ok(Written { parts, pictures: talk.pictures, shown: Vec::new() })
 =>
 
 ----
-        let thinks = opens_thinking(&parts);
+Reads { thinks: opens_thinking(parts), usage: false,
 =>
-        let thinks = true;
+Reads { thinks: true, usage: false,
 ----
             Asked::Image(at) => out.push(Piece::Image(*at)),
 =>
@@ -122,9 +122,9 @@ is_text: true,
 =>
         goes_on: false,
 ----
-        Goal::Count => other_wrong(&message),
+reply.ask(tokens, starts, opens_thinking(&parts), most),
 =>
-        Goal::Count => open_wrong(&message),
+reply.ask(tokens, starts, true, most),
 ----
         Route::Count => looked(draft::count(&root, sees)),
 =>
@@ -198,3 +198,48 @@ items, room: 0, most: count,
     let want = match read(root, keeps) {
 =>
     let want = match read(root, true) {
+----
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
+=>
+    if made.is_none() {
+        return Task::Say(full(kind));
+    }
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
+----
+encode_with_images_within(parts, sizes, most as usize)
+=>
+encode_with_images_within(parts, sizes, most as usize / 2)
+----
+    let Some(WithImages { tokens, starts }) = made else {
+        return Task::Say(full(kind));
+=>
+    let Some(WithImages { tokens, starts }) = made else {
+        return Task::Say(full(Kind::Text));
+----
+                Ok(made) => Task::Say(count_said(made.tokens.len())),
+=>
+                Ok(made) => Task::Say(count_said(made.starts.len())),
+----
+                Err(misfit) => Task::Say(other_wrong(&misfit_said(misfit, sizes.len()))),
+=>
+                Err(misfit) => Task::Say(open_wrong(&misfit_said(misfit, sizes.len()))),
+----
+push_text_within(text, if most == 0 { 1 } else { most }, &mut tokens)
+=>
+push_text_within(text, most, &mut tokens)
+----
+push_text_within(text, if most == 0 { 1 } else { most }, &mut tokens)
+=>
+push_text_within(text, if most == 0 { 1 } else { most - 1 }, &mut tokens)
+----
+    if prompt.tokens.len() >= most { None } else { Some(prompt) }
+=>
+    if prompt.tokens.len() > most { None } else { Some(prompt) }
+----
+        return Ok(Task::Say(full(Kind::Text)));
+=>
+        return Ok(Task::Say(full(Kind::Chat)));
+----
+    let prompt = prompt_of(vocabulary, root, most as usize)?;
+=>
+    let prompt = prompt_of(vocabulary, root, most as usize / 2)?;
