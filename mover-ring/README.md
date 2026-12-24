@@ -4,6 +4,9 @@ The mover's part for the network between the four ranks. A kernel fills a slot o
 here writes the pieces into the other ranks' slabs over RDMA, adds up what has to be added up, and tells the kernel when
 its slot is free again. It decides nothing: which piece goes where is a table of the Rattle package `rounds`.
 
+The four ranks are joined by a switch, or by [cables between neighbours](#a-ring-of-cables). The kernels, the slab, the
+thread and the results are the same for both.
+
 | File | From ds41-fast |
 | :--- | :--- |
 | `verbs.rs` | `rdma_direct4.cpp`, `ds41_wormhole_roce.hpp`: devices, and the calls to libibverbs, which is loaded when it runs |
@@ -14,6 +17,9 @@ its slot is free again. It decides nothing: which piece goes where is a table of
 | `sum.rs`, `cpu.rs` | The sums of the reduce-scatter, with three helpers for long ones, and what the CPUs are told |
 | `hosts.rs`, `drive.rs` | The exchanges of `06_cluster_mesh.cuh` that the CPU does itself, and how long ones are cut up |
 | `mesh.rs` | `06_cluster_mesh.cuh`: what a rank tells the others, how it connects with them, and how it ends |
+| `map.rs` | `ds41_sparknet_config.hpp`: the file that says which device is at which cable |
+| `sparknet.rs`, `library.rs` | `ds41_sparknet_transport.cuh`: the calls to `libsparknet_roce.so`, which is loaded when it runs |
+| `cables.rs` | `ds41_sparknet_transport.cuh`: how the ranks of a ring of cables connect, and what their CPUs exchange |
 | `bin/ring_rank/` | A rank for the tests. It has the sockets of `rdma_direct4.cpp`, so that ranks of ds41-fast can be in its ring |
 
 `mover-common` has what this and `mover-disk` share. Each `unsafe` block says why it holds.
@@ -24,8 +30,12 @@ These environment variables are gone, and their defaults are the code: `DS41_ROC
 `DS41_RDMA_TRAFFIC_CLASS` (0), `DS41_RING_RSAG_THREADS` (4), `DS41_RING_RSAG_PAR_MIN_ELEMS` (16384), `DS41_HOST_WFET`,
 `DS41_PROFILE_SKEW` and `DS41_P38A_PROF` (all off). So are an MTU of 1024, two rails, control messages over RDMA, and
 the ring for the all-gathers of a prefill. The bounds between the ways to do a collective (24,576 and 524,288 items, and
-pieces of 12 MiB) belong to the caller, as they decide which operation it asks for. SparkNet, the neighbour ring, and
-rings of two or three aren't here.
+pieces of 12 MiB) belong to the caller, as they decide which operation it asks for. Rings of two or three aren't here.
+
+For a ring of cables these are constants too: `DS41_SPARKNET_SINGLE_LANE_MAX_BYTES` (24,576),
+`SPARKNET_ROCE_TRAFFIC_CLASS` (0), the wake-up of sleeping threads (on), and `DS41_RING_RSBAL_MIN_BYTES` (4,096, as in
+ds41-fast without a switch). `libsparknet_roce.so` still reads variables of its own, among them
+`SPARKNET_ROCE_PROXY_CPU` and `SPARKNET_ROCE_QP_TIMEOUT`.
 
 ## How a ring starts
 
@@ -40,6 +50,43 @@ The names of the two cards and their GID index are settings (`Cards`), as `DS41_
 
 A rank goes on if it can't set up a queue pair for messages, as in the C++, and `connect` says which it has. Before any
 rank uses `messages`, all have to know that each has its own.
+
+## A ring of cables
+
+Each Spark has a cable to the one before it and to the one after it, and there is no switch. What is for the opposite
+rank goes through a neighbour. As in ds41-fast, SparkNet does that
+([dgx-spark-networking](https://github.com/christopherowen/dgx-spark-networking)), a C library with threads of its own.
+The thread here gives it the same writes that it would give to the cards, with two differences that `rounds` has:
+
+- An operation in phases has two of them. A rank first writes to both neighbours at once, as each has its own cable.
+  Then comes the opposite rank, half of its piece each way around.
+- If all get the same long piece, then it goes around the ring, one half each way, and each rank passes on what comes.
+
+Nothing in the sums changes, so the results are the same to the last bit.
+
+`Map::load` reads the file that ds41-fast takes in `DS41_SPARKNET_MAP` (its `docs/switchless-ring.md` describes it), and
+refuses what the C++ refuses. `cables::Opened` stands for `mesh::Opened`, and has other cards in its `Offer`. From
+`start` on, a `Mesh` is a `Mesh`.
+
+**The library** has to be v0.8.0. Our build neither fetches nor builds it. To make it from the tag, on a Spark with the
+headers of libibverbs:
+
+    mkdir sparknet && git -C dgx-spark-networking archive v0.8.0 | tar -x -C sparknet && make -C sparknet lib
+
+`sparknet/build/libsparknet_roce.so` has to be where the loader looks, for example in a folder of `LD_LIBRARY_PATH`. It
+is under the Apache License 2.0, and nothing of it is in this repository. A rank asks the library for its version, the
+versions of its layouts and the sizes of its two cards (272 and 472 bytes), and refuses anything but v0.8.0. In v0.9.0
+the thread that passes things on sleeps in another way, which nobody has tried with this.
+
+**If a cable is pulled** while the ring runs, the cards try again for a while (`SPARKNET_ROCE_QP_TIMEOUT`), and then
+the library says that it has failed. Nobody connects again, neither here nor in ds41-fast.
+
+| | ds41-fast | Here |
+| :--- | :--- | :--- |
+| A rank at the cable, with a write of its own on it | The thread stops the ring, and the next look at it fails | The same. The engine gets the library's words as the reason |
+| A rank at the cable that only passes things on | `check_ring_fault` asks the library too | `Mesh::is_well` asks it too, before each launch |
+| The two others | Notice it when nothing comes for 5 s, or for 10 s between CPUs | The same, or before, because the engine stops all ranks when one fails |
+| Afterwards | The mesh is poisoned until the engine starts again | The mover answers `Failed` and ends |
 
 ## Where it differs from the C++ on purpose
 
@@ -57,6 +104,20 @@ rank uses `messages`, all have to know that each has its own.
 - **A half of a sum** is added up as soon as its rail has it, also in the operations with waves.
 - **Statistics** other than counts of operations and writes aren't kept.
 
+In a ring of cables also:
+
+- **Only a ring of four** is taken from a map, and `DS41_SPARKNET_TOPOLOGY` isn't read. SparkNet's own way through a
+  switch and its mesh of six cables aren't here.
+- **The four offers say more.** The checksum has the count of lanes, the bound for one lane, the size of an exchange and
+  the version of the library. The C++ compares the first three and the slab.
+- **Both parts of the library are opened, then both are connected, then both started.** In the C++ the part for the CPUs
+  is opened after the other one runs. So nothing here waits for another rank before all are connected.
+- **A name with a zero byte** in the map is refused. The C++ cuts it off there.
+- **The CPUs exchange 16 bytes more before a rank leaves.** The end of an exchange at one rank doesn't say that all
+  others have it, as its thread may still have to pass something on. The C++ can stop that thread too early. It does no
+  harm there, because nothing is exchanged before the end that anybody needs.
+- **No row number from another rank is taken unseen**, as in a ring with a switch.
+
 ## How it was checked
 
 `tests/trace/verbs` has a stand-in for libibverbs. Four processes on one computer share memory, and the stand-in
@@ -71,6 +132,12 @@ delivers writes in any order that RDMA allows, late, or not at all. `run.py` the
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 
+With `cables` as the last word, `run.py` does the first three of these for a ring of cables. Then the stand-in has four
+devices for each rank, and a queue pair works only between two ends of one cable. The library is the real one, built
+from the tag's own sources against the stand-in, so what it passes on goes through its code. Between it and the ranks
+sits `sparknet_log.cpp`, which writes down each call: `same` compares those of this ring and of ds41-fast, with a
+checksum of the bytes that the CPUs exchange. `maps.py` compares `map.rs` with the C++ over random and broken maps.
+
 The unit tests also passed as an ARM64 program, in an emulator.
 
-Not checked: a real card, a whole ring on ARM64, and any speed.
+Not checked: a real card, a real cable, a whole ring on ARM64, and any speed.

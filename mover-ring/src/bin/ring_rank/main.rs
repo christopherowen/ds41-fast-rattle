@@ -16,6 +16,7 @@ use sockets::Addresses;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::process::exit;
 use std::sync::atomic::Ordering::{Relaxed, Release};
 use std::time::{Duration, Instant};
@@ -405,7 +406,12 @@ fn run() {
     let known = Known { me: u64::from(me), seed };
     let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port };
     let slab = known.need(Slab::ordinary(me));
-    let (mut mesh, sockets) = known.need(sockets::connect(me, &addresses, 43, slab));
+    // As in the original, a map says that there is no switch.
+    let connected = match std::env::var_os("DS41_SPARKNET_MAP") {
+        Some(map) => sockets::connect_cables(me, &addresses, 43, slab, Path::new(&map)),
+        None => sockets::connect(me, &addresses, 43, slab),
+    };
+    let (mut mesh, sockets) = known.need(connected);
     let slab = mesh.slab().clone();
     let mut gpu = Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed };
     let mut number = 0;

@@ -15,8 +15,10 @@
 //   RING_SLOW=N,US     queue pair N of each process is late by US more
 //   RING_FAIL=CALL:N   the Nth call of CALL fails: a function without `ibv_`, or `wc` (a completion with an error),
 //                      `cut` (the cable is pulled after N messages: they end with an error), `mute` (they don't end),
-//                      or `note` (the number that comes with a message is another one)
+//                      `pull` (the same for one cable of a ring, and its other end sees it too), or `note` (the
+//                      number that comes with a message is another one)
 //   RING_APART=1       it is wrong if two ranks send long messages to the same one at once
+//   RING_CABLES=1      there is no switch: each process has four devices, two for each cable to a neighbour
 //   RING_TRACE=FILE    gets a line for each call
 #include <infiniband/verbs.h>
 
@@ -42,7 +44,7 @@
 
 namespace {
 
-constexpr unsigned kRanks = 4, kPairs = 64, kRails = 2;
+constexpr unsigned kRanks = 4, kPairs = 64, kMostDevices = 4;
 constexpr uint64_t kPipe = 1u << 20, kPart = 48u << 10;
 constexpr uint32_t kFirst = 0x100;  // Numbers of queue pairs begin here: `kFirst + rank * kPairs + index`.
 
@@ -50,7 +52,7 @@ struct Pair {
     std::atomic<uint64_t> written, read;  // Bytes in the pipe.
     std::atomic<uint64_t> done;           // Messages that the other side has finished.
     std::atomic<uint32_t> refused;        // What status the other side ends them with.
-    std::atomic<uint32_t> state, dest, rq_psn, sq_psn, rail;
+    std::atomic<uint32_t> state, dest, rq_psn, sq_psn, device;
     alignas(64) char pipe[kPipe];
 };
 struct Sea {
@@ -96,10 +98,10 @@ struct Qp {
     uint64_t slow_us = 0;
     std::vector<std::pair<Part, std::string>> parts;  // Arrived, not yet in memory.
 };
-struct Context { ibv_context pub{}; unsigned rail = 0; };
+struct Context { ibv_context pub{}; unsigned device = 0; };
 
 struct Device { const char* name; };
-const Device kDevices[kRails] = {{"rocep1s0f0"}, {"roceP2p1s0f0"}};
+const Device kDevices[kMostDevices] = {{"rocep1s0f0"}, {"roceP2p1s0f0"}, {"rocep1s0f1"}, {"roceP2p1s0f1"}};
 
 // None of these is ever destroyed, as a program may stop at any time, with all its threads running.
 std::recursive_mutex g_lock;  // Guards the lists below. The card holds it while it works on a queue pair.
@@ -109,8 +111,8 @@ int g_contexts = 0, g_domains = 0, g_cqs = 0, g_channels = 0;
 uint32_t g_next_key = 0x1100;
 Sea* g_sea = nullptr;
 unsigned g_rank = 0;
-uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull;
-bool g_mute = false, g_apart = false;
+uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull, g_pull_after = ~0ull;
+bool g_mute = false, g_apart = false, g_cables = false;
 std::atomic<bool> g_run{false};
 std::thread* g_card = nullptr;
 FILE* g_trace = nullptr;
@@ -196,6 +198,22 @@ void break_pair(Qp* qp, uint32_t status) {
     }
 }
 
+// Pulls the cable at the first port. The cards at both ends give up.
+void pull(uint64_t now) {
+    static uint64_t since = 0;
+    if (g_messages < g_pull_after) return;
+    if (since == 0) { since = now; trace("cut the first cable"); }
+    if (now < since + 20000) return;
+    for (Qp* qp : g_pairs) {
+        Pair& mine = pair_of(qp->pub.qp_num);
+        if (mine.device / 2 != 0 || mine.dest == 0) continue;
+        if (qp->pub.state != IBV_QPS_ERR) break_pair(qp, IBV_WC_RETRY_EXC_ERR);
+        mine.refused.store(IBV_WC_RETRY_EXC_ERR, std::memory_order_release);
+        pair_of(mine.dest).refused.store(IBV_WC_RETRY_EXC_ERR, std::memory_order_release);
+    }
+}
+bool is_pulled(const Qp* qp) { return g_messages >= g_pull_after && pair_of(qp->pub.qp_num).device / 2 == 0; }
+
 Region* region_with(uint32_t key, uint64_t from, uint64_t bytes, int access) {
     auto it = g_regions.find(key);
     if (it == g_regions.end()) return nullptr;
@@ -214,6 +232,7 @@ bool send_some(Qp* qp, Random& random, uint64_t now) {
         }
         return false;
     }
+    if (is_pulled(qp)) return false;
     Pair& mine = pair_of(qp->pub.qp_num);
     Waiting& next = qp->queue.front();
     Part part{};
@@ -280,6 +299,17 @@ void land(const Part& part, const std::string& bytes, Random& random) {
         __atomic_store_n(reinterpret_cast<uint64_t*>(to), word, __ATOMIC_RELEASE);
         return;
     }
+    // A card writes a line of the cache at once. Whoever looks at its last word has the others too.
+    if (part.bytes >= 8 && part.to / 64 == (part.to + part.bytes - 1) / 64) {
+        const size_t before = part.bytes - 8;
+        memcpy(to, bytes.data(), before);
+        uint64_t word;
+        memcpy(&word, bytes.data() + before, 8);
+        if ((part.to + before) % 8 == 0)
+            __atomic_store_n(reinterpret_cast<uint64_t*>(to + before), word, __ATOMIC_RELEASE);
+        else memcpy(to + before, &word, 8);
+        return;
+    }
     // The end first, now and then.
     const size_t half = random.below(2) ? bytes.size() / 2 : 0;
     memcpy(to + half, bytes.data() + half, bytes.size() - half);
@@ -290,7 +320,7 @@ void land(const Part& part, const std::string& bytes, Random& random) {
 // message.
 bool receive_some(Qp* qp, Random& random, uint64_t now) {
     if ((qp->pub.state != IBV_QPS_RTR && qp->pub.state != IBV_QPS_RTS) || now < qp->late_until) return false;
-    if (g_messages >= g_cut_after) return false;
+    if (g_messages >= g_cut_after || is_pulled(qp)) return false;
     Pair& mine = pair_of(qp->pub.qp_num);
     const uint32_t dest = mine.dest.load(std::memory_order_relaxed);
     Pair& theirs = pair_of(dest);
@@ -366,6 +396,7 @@ void play_card() {
         {
             std::lock_guard<std::recursive_mutex> hold(g_lock);
             const uint64_t now = now_us();
+            pull(now);
             const size_t count = g_pairs.size(), start = random.below(count);
             for (size_t i = 0; i < count; ++i) {
                 Qp* qp = g_pairs[(start + i) % count];
@@ -406,6 +437,7 @@ void begin() {
         g_poll_random.state = g_random.state ^ 0x5555555555ull;
         if (const char* delay = setting("RING_DELAY")) g_delay_us = strtoull(delay, nullptr, 10);
         g_apart = setting("RING_APART") != nullptr;
+        g_cables = setting("RING_CABLES") != nullptr;
         if (const char* slow = setting("RING_SLOW")) sscanf(slow, "%u,%lu", &g_slow_pair, &g_slow_us);
         if (const char* fail = setting("RING_FAIL")) {
             const char* colon = strchr(fail, ':');
@@ -414,6 +446,7 @@ void begin() {
             if (g_fail.call == "cut" || g_fail.call == "mute") {
                 g_cut_after = g_fail.nth; g_mute = g_fail.call == "mute";
             }
+            if (g_fail.call == "pull") g_pull_after = g_fail.nth;
         }
         if (const char* path = setting("RING_TRACE")) g_trace = fopen(path, "w");
         const int fd = open(file, O_RDWR | O_CREAT, 0600);
@@ -546,11 +579,21 @@ int post_recv(ibv_qp* pub, ibv_recv_wr* first, ibv_recv_wr** bad) {
     return 0;
 }
 
-void gid_of(unsigned rank, unsigned rail, ibv_gid* gid) {
+unsigned devices() { return g_cables ? kMostDevices : 2; }
+// The network that a device is in. Behind a switch it is one for each rail. Of a ring's cables, number `i` goes from
+// rank `i` to the next one, and it has a network for each of the two devices at a port. The first port leads on from
+// the even ranks and back from the odd ones, so nothing may take for granted which one it is.
+unsigned cable_of(unsigned rank, unsigned device) {
+    return !g_cables ? 0 : (device / 2 == rank % 2) ? rank : (rank + 3) % kRanks;
+}
+void gid_of(unsigned rank, unsigned device, ibv_gid* gid) {
     memset(gid->raw, 0, 16);
     gid->raw[10] = gid->raw[11] = 0xFF;
-    gid->raw[12] = 10; gid->raw[13] = uint8_t(100 + rail); gid->raw[14] = 0; gid->raw[15] = uint8_t(11 + rank);
+    gid->raw[12] = 10; gid->raw[13] = uint8_t(100 + device % 2); gid->raw[14] = uint8_t(cable_of(rank, device));
+        gid->raw[15] = uint8_t(11 + rank);
 }
+// Where a device has its address. In a ring of cables one of them had it taken away and given back.
+int gid_index(unsigned rank, unsigned device) { return g_cables && rank == 2 && device == 1 ? 4 : 3; }
 
 }  // namespace
 
@@ -560,9 +603,9 @@ ibv_device** ibv_get_device_list(int* count) {
     begin();
     trace("get_device_list");
     if (fails("get_device_list")) return nullptr;
-    auto** list = static_cast<ibv_device**>(calloc(kRails + 1, sizeof(ibv_device*)));
-    for (unsigned i = 0; i < kRails; ++i) list[i] = reinterpret_cast<ibv_device*>(const_cast<Device*>(&kDevices[i]));
-    if (count) *count = int(kRails);
+    auto** list = static_cast<ibv_device**>(calloc(kMostDevices + 1, sizeof(ibv_device*)));
+    for (unsigned i = 0; i < devices(); ++i) list[i] = reinterpret_cast<ibv_device*>(const_cast<Device*>(&kDevices[i]));
+    if (count) *count = int(devices());
     return list;
 }
 void ibv_free_device_list(ibv_device** list) { free(list); }
@@ -572,7 +615,7 @@ ibv_context* ibv_open_device(ibv_device* device) {
     trace("open_device %s", ibv_get_device_name(device));
     if (fails("open_device")) return nullptr;
     auto* context = new Context;
-    context->rail = unsigned(reinterpret_cast<const Device*>(device) - kDevices);
+    context->device = unsigned(reinterpret_cast<const Device*>(device) - kDevices);
     context->pub.device = device;
     context->pub.ops.poll_cq = poll_cq;
     context->pub.ops.req_notify_cq = req_notify_cq;
@@ -595,8 +638,42 @@ int ibv_query_gid(ibv_context* pub, uint8_t port, int index, ibv_gid* gid) {
     trace("query_gid port=%u index=%d", port, index);
     if (fails("query_gid")) return -1;
     if (port != 1 || index != 3) { wrong("address %d of port %u", index, port); return -1; }
-    gid_of(g_rank, reinterpret_cast<Context*>(pub)->rail, gid);
+    gid_of(g_rank, reinterpret_cast<Context*>(pub)->device, gid);
     return 0;
+}
+int ibv_query_gid_ex(ibv_context* pub, uint32_t port, uint32_t index, ibv_gid_entry* entry, uint32_t flags) {
+    trace("query_gid_ex port=%u index=%u", port, index);
+    if (fails("query_gid_ex")) return EIO;
+    if (port != 1 || flags != 0) return wrong("address %u of port %u", index, port);
+    const unsigned device = reinterpret_cast<Context*>(pub)->device;
+    memset(entry, 0, sizeof *entry);
+    entry->gid_index = index; entry->port_num = port; entry->ndev_ifindex = 2 + device;
+    // First come two addresses of the link itself, and then the real one for each version of the protocol.
+    const int own = gid_index(g_rank, device);
+    if (index < 2) {
+        entry->gid.raw[0] = 0xFE; entry->gid.raw[1] = 0x80; entry->gid.raw[15] = uint8_t(1 + g_rank);
+    } else if (int(index) == own - 1 || int(index) == own) gid_of(g_rank, device, &entry->gid);
+    else return ENODATA;
+    entry->gid_type = index == 1 || int(index) == own ? IBV_GID_TYPE_ROCE_V2 : IBV_GID_TYPE_ROCE_V1;
+    return 0;
+}
+int ibv_query_port(ibv_context*, uint8_t port, ibv_port_attr* attr) {
+    trace("query_port port=%u", port);
+    if (fails("query_port")) return EIO;
+    if (port != 1) return wrong("port %u", port);
+    memset(attr, 0, sizeof *attr);
+    attr->state = IBV_PORT_ACTIVE; attr->max_mtu = attr->active_mtu = IBV_MTU_4096; attr->gid_tbl_len = 255;
+        attr->max_msg_sz = 1u << 30;
+    return 0;
+}
+const char* ibv_wc_status_str(ibv_wc_status status) {
+    switch (status) {
+        case IBV_WC_SUCCESS: return "success";
+        case IBV_WC_WR_FLUSH_ERR: return "Work Request Flushed Error";
+        case IBV_WC_REM_ACCESS_ERR: return "remote access error";
+        case IBV_WC_RETRY_EXC_ERR: return "transport retry counter exceeded";
+    }
+    return "unknown";
 }
 
 struct Domain { ibv_pd pub; int users; };
@@ -709,7 +786,7 @@ ibv_qp* ibv_create_qp(ibv_pd* pd, ibv_qp_init_attr* wanted) {
         qp->pub.recv_cq = wanted->recv_cq;
     qp->pub.qp_num = kFirst + g_rank * kPairs + qp->index;
     qp->pub.qp_type = wanted->qp_type;
-    pair_of(qp->pub.qp_num).rail = reinterpret_cast<Context*>(pd->context)->rail;
+    pair_of(qp->pub.qp_num).device = reinterpret_cast<Context*>(pd->context)->device;
     reinterpret_cast<Domain*>(pd)->users++;
     g_pairs.push_back(qp);
     start_card();
@@ -743,10 +820,12 @@ int ibv_modify_qp(ibv_qp* pub, ibv_qp_attr* to, int mask) {
         if (dest < kFirst || dest >= kFirst + kRanks * kPairs || rank_of(dest) == g_rank)
             return wrong("no pair %u", dest);
         ibv_gid expected;
-        gid_of(rank_of(dest), pair_of(dest).rail, &expected);
+        gid_of(rank_of(dest), pair_of(dest).device, &expected);
         if (memcmp(expected.raw, to->ah_attr.grh.dgid.raw, 16) != 0) return wrong("pair %u has another address", dest);
-        if (mine.rail != pair_of(dest).rail) return wrong("pair %u is on another rail", dest);
-        if (!to->ah_attr.is_global || to->ah_attr.port_num != 1 || to->ah_attr.grh.sgid_index != 3
+        const unsigned own = mine.device, other = pair_of(dest).device;
+        if (own % 2 != other % 2 || cable_of(g_rank, own) != cable_of(rank_of(dest), other))
+            return wrong("nothing joins pair %u with this one", dest);
+        if (!to->ah_attr.is_global || to->ah_attr.port_num != 1 || to->ah_attr.grh.sgid_index != gid_index(g_rank, own)
             || to->path_mtu < IBV_MTU_256 || to->path_mtu > IBV_MTU_4096)
             return wrong("a bad path");
         mine.dest = dest; mine.rq_psn = to->rq_psn;

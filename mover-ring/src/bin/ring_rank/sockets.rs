@@ -3,24 +3,32 @@
 //!
 //! The mover gets the others' cards from the engine, and has no sockets. Only here are they needed, so that ranks of
 //! both kinds can form one ring. So everything goes over the wire as the C++ has it, and in its order: sockets, links,
-//! a meeting of all, the slabs, and the sizes that all have to agree about.
+//! a meeting of all, the slabs, and the sizes that all have to agree about. For a ring of cables it is what `init` of
+//! `ds41_sparknet_transport.cuh` sends.
 
 use crate::net::{self, Hope};
+use mover_ring::cables::{Offer as CableOffer, Opened};
 use mover_ring::check;
 use mover_ring::error::{During, Error, Result};
 use mover_ring::layout::{PEERS, RANKS, SLAB, checksum};
 use mover_ring::link::{BUFFER, Card, Cards, Gid, Link};
+use mover_ring::map::Map;
 use mover_ring::memory::Memory;
 use mover_ring::mesh::Mesh;
-use mover_ring::rounds::{BOTH_RAILS, ONE_PHASE, partner};
+use mover_ring::rounds::{BOTH_CABLES, BOTH_RAILS, ONE_PHASE, partner};
 use mover_ring::slab::Slab;
+use mover_ring::sparknet::ONE_LANE;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a rank waits for the others while they start.
 const START: Duration = Duration::from_secs(180);
 const HANDSHAKE: u32 = 0x4453_5357;
+/// The same if there is no switch.
+const CABLES: u32 = 0x4453_534E;
+const AGREEMENT: u32 = 0x534E_5731;
 const MEETING: u32 = 0x524F_4345;
 const SLABS: u32 = 0x534C_4142;
 const TOKEN: u32 = 0x5244_5932;
@@ -50,10 +58,10 @@ pub struct Sockets {
 
 impl Sockets {
     /// Connects, and makes sure that all ranks run the same model: `connect_control_sockets`.
-    fn connect(me: u32, addresses: &Addresses, layers: u32, end: Instant) -> Result<Self> {
+    fn connect(me: u32, addresses: &Addresses, kind: u32, layers: u32, end: Instant) -> Result<Self> {
         let hello = |rank: u32| {
             let mut bytes = [0; 16];
-            for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([HANDSHAKE, rank, RANKS as u32, layers]) {
+            for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([kind, rank, RANKS as u32, layers]) {
                 to.copy_from_slice(&word.to_le_bytes());
             }
             bytes
@@ -112,6 +120,25 @@ impl Sockets {
         Ok(own)
     }
 
+    /// Everybody gets what everybody says.
+    fn share<const N: usize>(&self, mine: [u8; N], end: Instant) -> Result<[[u8; N]; RANKS]> {
+        let mut all = [mine; RANKS];
+        if self.me != 0 {
+            net::send(&self.streams[0], &mine, end)?;
+            for one in &mut all {
+                *one = net::receive(&self.streams[0], end)?;
+            }
+            return Ok(all);
+        }
+        for (to, stream) in all[1..].iter_mut().zip(&self.streams) {
+            *to = net::receive(stream, end)?;
+        }
+        for stream in &self.streams {
+            net::send(stream, all.as_flattened(), end)?;
+        }
+        Ok(all)
+    }
+
     /// Fails if another rank has ended. Rank 0 sees that of all, and the others see it of rank 0, which then ends too.
     fn are_open(&self) -> Result<()> {
         self.streams.iter().try_for_each(net::is_open)
@@ -135,7 +162,7 @@ impl Sockets {
 /// Connects with all others, and starts the thread that serves the kernels. All ranks have to call this within `START`.
 pub fn connect(me: u32, addresses: &Addresses, layers: u32, slab: Slab) -> Result<(Mesh, Sockets)> {
     let (slab, end) = (Arc::new(slab), Instant::now() + START);
-    let sockets = Sockets::connect(me, addresses, layers, end).during("the sockets")?;
+    let sockets = Sockets::connect(me, addresses, HANDSHAKE, layers, end).during("the sockets")?;
     // In the order of the pairs, as all ranks have to take them.
     let mut found: [Option<Link>; PEERS] = [None, None, None];
     for low in 0..RANKS as u32 {
@@ -152,6 +179,34 @@ pub fn connect(me: u32, addresses: &Addresses, layers: u32, slab: Slab) -> Resul
     sockets.meet(end)?;
     connect_slabs(me, &sockets, &mut links, &slab, Instant::now() + START)?;
     Ok((Mesh::start(me, links, slab, None)?, sockets))
+}
+
+/// The same for a ring of cables, as `map` has it: `SparknetTransport::init`, and what `connect` does around it.
+pub fn connect_cables(me: u32, addresses: &Addresses, layers: u32, slab: Slab, map: &Path) -> Result<(Mesh, Sockets)> {
+    let end = Instant::now() + START;
+    let sockets = Sockets::connect(me, addresses, CABLES, layers, end).during("the sockets")?;
+    let map = Map::load(map, me)?.0;
+    let mut agreement = [0; 32];
+    let sizes = [u64::from(AGREEMENT) | 1 << 32, (map.lanes | ONE_LANE << 32) as u64, SLAB as u64, checksum()];
+    for (to, size) in agreement.as_chunks_mut::<8>().0.iter_mut().zip(sizes) {
+        to.copy_from_slice(&size.to_le_bytes());
+    }
+    check!(sockets.share(agreement, end)? == [agreement; RANKS], "the ranks were built with other sizes, or lanes");
+    let mut opened = Opened::new(&map, Arc::new(slab))?;
+    let own = *opened.offer();
+    let (meshes, hosts) = (sockets.share(own.mesh, end)?, sockets.share(own.host, end)?);
+    let offers = std::array::from_fn(|rank| CableOffer {
+        rank: rank as u32,
+        slab: if rank == me as usize { own.slab } else { 4096 },
+        mesh: meshes[rank],
+        host: hosts[rank],
+        ..own
+    });
+    opened.connect(&offers)?;
+    let mesh = opened.start(None)?;
+    sockets.meet(end)?;
+    agree_sizes(&sockets, BOTH_CABLES, end)?;
+    Ok((mesh, sockets))
 }
 
 /// One link. The lower rank listens at `at`: `DualRailRoceLink::connect`.
@@ -172,7 +227,7 @@ fn link(at: (Ipv4Addr, u16), listens: bool, end: Instant, hope: Hope) -> Result<
     Ok(link)
 }
 
-/// `exchange_and_bind_direct_slabs` and `exchange_and_agree_wire_thresholds`
+/// `exchange_and_bind_direct_slabs`, and then the sizes.
 fn connect_slabs(me: u32, sockets: &Sockets, links: &mut [Link; PEERS], slab: &Arc<Slab>, end: Instant) -> Result<()> {
     // Whatever goes wrong here, the others hear of it.
     let mut offer = Offer { ready: true, ..Offer::default() };
@@ -196,8 +251,13 @@ fn connect_slabs(me: u32, sockets: &Sockets, links: &mut [Link; PEERS], slab: &A
     if !sockets.all(theirs.is_some(), end)? {
         return Err(trouble.unwrap_or_else(|| Error("the slabs of the ranks don't fit together".into())));
     }
+    agree_sizes(sockets, BOTH_RAILS, end)
+}
+
+/// `exchange_and_agree_wire_thresholds`
+fn agree_sizes(sockets: &Sockets, both_rails: u64, end: Instant) -> Result<()> {
     let mut mine = [0; 40];
-    let sizes = [BOTH_RAILS, OTHER_SIZES[0], ONE_PHASE, OTHER_SIZES[1], OTHER_SIZES[2]];
+    let sizes = [both_rails, OTHER_SIZES[0], ONE_PHASE, OTHER_SIZES[1], OTHER_SIZES[2]];
     for (to, size) in mine.as_chunks_mut::<8>().0.iter_mut().zip(sizes) {
         to.copy_from_slice(&size.to_le_bytes());
     }

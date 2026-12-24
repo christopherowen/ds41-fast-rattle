@@ -1,20 +1,36 @@
 #!/usr/bin/env python3
 """Runs rings of four processes on the stand-in for libibverbs.
 
-    run.py FOLDER KIND [COUNT] [SEED]
+    run.py FOLDER KIND [COUNT] [SEED] [cables]
 
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
 rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
 `broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
 ever send something long to the same one at once. COUNT rings have scripts, orders and delays of
-their own, from SEED on."""
-import collections, itertools, os, random, re, signal, subprocess, sys, tempfile, time
+their own, from SEED on.
 
+With `cables` there is no switch, and each rank has cables to its neighbours only. Then both programs call SparkNet's
+library, and `same` compares these calls. FOLDER needs what `build.sh` makes with a third argument."""
+import collections, itertools, json, os, random, re, signal, subprocess, sys, tempfile, time
+
+cables = "cables" in sys.argv
+if cables: sys.argv.remove("cables")
 ROWS = 5120
 folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
 rounds, seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 4, int(sys.argv[4]) if len(sys.argv) > 4 else 1
 
 def gpu(op, count, width=0, extra=0, flags=1, overlap=0): return f"gpu {op} {count} {width} {extra} {flags} {overlap}"
+
+def ring_map():
+    """The map of the ring that the stand-in plays: `cable_of` and `gid_of` in `standin.cpp`."""
+    ports = [["rocep1s0f0", "roceP2p1s0f0"], ["rocep1s0f1", "roceP2p1s0f1"]]
+    def node(rank):
+        near = {port: rank if port == rank % 2 else (rank + 3) % 4 for port in range(2)}
+        return {"name": f"spark-0{rank + 1}", "rank": rank,
+            "roce_peer_hcas": {str((rank + (1 if near[port] == rank else 3)) % 4): ports[port] for port in near},
+            "roce_subnets": {ports[port][lane]: f"10.{100 + lane}.{near[port]}.0/24" for port in near
+                for lane in range(2)}}
+    return json.dumps({"schema_version": 1, "nodes": [node(rank) for rank in range(4)]})
 
 def random_line(r, small):
     """An operation as the engine asks for it: sizes of its drivers, flags that it sets."""
@@ -61,7 +77,8 @@ def script(seed, small=False, lines=14):
     r, out, message = random.Random(seed), [], 0
     while len(out) < lines:
         if r.random() < 0.15:
-            out.append(f"message {r.choice([1, 200, 256, 257, 5000, 300_000])} {message}"); message += 1
+            size = r.choice([1, 200, 256, 257, 4000, 4080] if cables else [1, 200, 256, 257, 5000, 300_000])
+            out.append(f"message {size} {message}"); message += 1
         out += random_line(r, small)
     # Exchanges that have to be cut into several pieces of 12 MiB.
     if not small: out += [f"sparse {r.randrange(60_000, 70_000)}", f"gather {4 * r.randrange(1_600_000, 3_000_000)}"]
@@ -72,12 +89,16 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
     its trace."""
     place = tempfile.mkdtemp(prefix="ring-", dir=os.environ.get("RING_TMP", "/tmp"))
     with open(f"{place}/script", "w") as f: f.write("\n".join(lines) + "\n")
+    if cables:
+        with open(f"{place}/map.json", "w") as f: f.write(ring_map())
+        settings = dict(settings, RING_CABLES="1", DS41_SPARKNET_MAP=f"{place}/map.json",
+            SPARKNET_REAL=f"{folder}/sparknet_real.so")
     # Linux gives ports from 32768 on to whoever connects.
     port, running = 12000 + (os.getpid() * 131 + seed * 257) % 20000, []
     for rank, program in enumerate(programs):
         env = dict(os.environ, RING_SEA=f"{place}/sea", RING_RANK=str(rank), RING_SEED=str(seed),
             LD_LIBRARY_PATH=folder, **settings, **each.get(rank, {}))
-        if trace: env["RING_TRACE"] = f"{place}/trace{rank}"
+        if trace: env["SPARKNET_LOG" if cables and trace != "verbs" else "RING_TRACE"] = f"{place}/trace{rank}"
         out = open(f"{place}/out{rank}", "w")
         running.append(subprocess.Popen([f"{folder}/{program}", str(rank), str(port), str(seed), f"{place}/script"],
             stdout=out, stderr=subprocess.STDOUT, env=env))
@@ -96,9 +117,10 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
     return said, codes, traces
 
 def names(kind, seed):
-    if kind != "mixed": return [{"original": "original", "ported": "ring_rank"}[kind]] * 4
+    original = "original_cables" if cables else "original"
+    if kind != "mixed": return [{"original": original, "ported": "ring_rank"}[kind]] * 4
     mask = seed % 14 + 1
-    return ["ring_rank" if mask >> rank & 1 else "original" for rank in range(4)]
+    return ["ring_rank" if mask >> rank & 1 else original for rank in range(4)]
 
 def by_pair(trace):
     """What was posted on each queue pair, and all other calls. Which completion comes first is chance, so only each
@@ -121,6 +143,20 @@ def by_pair(trace):
         posts[pair] = [line for operation in operations for unit in sorted(operation) for line in unit]
     end = next((i for i, line in enumerate(rest) if line.startswith("destroy_qp")), len(rest))
     return posts, rest[:end] + sorted(rest[end:])
+
+def by_object(trace):
+    """The calls to SparkNet: the writes for each rank and rail, and all others for each of the library's two parts.
+    Each has an order of its own. Within an operation the writes are sorted, as in `by_pair`."""
+    writes, rest = collections.defaultdict(list), []
+    for line in trace:
+        about, what = line.split(" ", 1)
+        if "." in about: writes[about].append(what)
+        else: rest.append(line)
+    for about, lines in writes.items():
+        operations = itertools.groupby(lines, lambda line: re.search(r"value=(\w+)", line)[1])
+        writes[about] = [line for _, group in operations for line in sorted(group)]
+    for part in ("mesh", "host", "wake"): writes[part] = [line for line in rest if line.startswith(part)]
+    return writes, []
 
 bad = 0
 def failed(seed, programs, said, codes, why):
@@ -163,7 +199,13 @@ elif kind == "same":
         for said, codes, _ in runs:
             if codes != [0] * 4: failed(seed, [], said, codes, "it should end well")
         for rank in range(4):
-            (one, rest), (two, other) = by_pair(runs[0][2][rank]), by_pair(runs[1][2][rank])
+            (one, rest), (two, other) = (by_object if cables else by_pair)(runs[0][2][rank]), (by_object if cables
+                else by_pair)(runs[1][2][rank])
+            # The port lets the CPUs of all ranks meet once more before one goes away.
+            if cables:
+                last = [i for i, line in enumerate(two["host"]) if "patience=1000000 " in line and " op " in line]
+                if last != [len(two["host"]) - 2]: failed(seed, [], two["host"][-3:], [], f"rank {rank} parts oddly")
+                for i in last: del two["host"][i]
             lines += sum(map(len, one.values())) + len(rest)
             for pair in sorted(set(one) | set(two)):
                 if one[pair] != two[pair]:
@@ -177,10 +219,18 @@ elif kind == "same":
                     f"rank {rank} makes other calls from {at} of {len(rest)} and {len(other)} on")
     print(f"{rounds} scripts, {lines} calls of the original compared, {bad} differences")
 elif kind == "broken":
-    # Each call that can fail, at some of the times it is made, in rank 1 of a ring that is otherwise well.
-    calls = {"get_device_list": 6, "open_device": 6, "alloc_pd": 6, "create_cq": 13, "reg_mr": 24, "create_qp": 15,
+    # Each call that can fail, at some of the times it is made, in one rank of a ring that is otherwise well.
+    calls = {"get_device_list": 8, "open_device": 8, "query_port": 8, "query_gid_ex": 20, "alloc_pd": 8,
+        "create_cq": 14, "reg_mr": 12, "create_qp": 18, "modify_qp": 54, "post_send": 300, "poll_cq": 3000, "wc": 100,
+        "cut": 100, "mute": 100, "pull": 100, "mesh_create": 1, "mesh_connect": 1, "mesh_start": 1, "host_create": 1,
+        "host_blob": 1, "host_connect": 1, "host_start": 1, "write": 40, "written": 300, "host_op": 8, "send": 2,
+        "sent": 2} if cables \
+        else {"get_device_list": 6, "open_device": 6, "alloc_pd": 6, "create_cq": 13, "reg_mr": 24, "create_qp": 15,
         "query_gid": 6, "modify_qp": 45,
              "post_recv": 385, "post_send": 60, "poll_cq": 3000, "wc": 40, "cut": 30, "mute": 30, "note": 8}
+    # These fail in SparkNet's library, or seem to.
+    library = {"mesh_create", "mesh_connect", "mesh_start", "host_create", "host_blob", "host_connect", "host_start",
+        "write", "written", "host_op", "send", "sent"}
     program, ends = os.environ.get("RING_BROKEN", "ported"), collections.Counter()
     came = stopped = around = 0
     for seed in range(seed0, seed0 + rounds):
@@ -188,9 +238,11 @@ elif kind == "broken":
         call = list(calls)[seed % len(calls)]
         nth = 1 if seed < len(calls) else r.randrange(1, calls[call] + 1)
         start = time.time()
+        where = 0 if call in ("send", "sent") else 1  # Only rank 0 sends messages.
+        fail = {("SPARKNET" if call in library else "RING") + "_FAIL": f"{call}:{nth}"}
         said, codes, traces = ring(names(program, seed), script(seed, small=True, lines=10), seed, {"RING_DELAY": "5"},
-            trace=True, wait=90, each={1: {"RING_FAIL": f"{call}:{nth}"}})
-        hit = any(line.startswith(("FAIL", "cut")) for line in traces[1]) or call == "mute"
+            trace=True if call in library else "verbs", wait=90, each={where: fail})
+        hit = any(line.startswith(("FAIL", "cut")) for line in traces[where]) or call == "mute"
         # A rank may end well (0) or say that it stops (3). It never says that a result is right when it isn't (5),
         # waits for ever or dies of a signal.
         for code in codes: ends[code] += 1
@@ -201,12 +253,14 @@ elif kind == "broken":
         if any(code not in (0, 3) for code in codes) or any("WRONG" in text for text in said):
             failed(seed, [f"{call}:{nth}"], said, codes, "bad end")
         elif program == "ported" and left: failed(seed, [f"{call}:{nth}"], said, codes, f"something is left: {left}")
-        elif program == "ported" and hit and call in ("post_send", "poll_cq", "wc") and "nothing came" in said[1]:
+        elif program == "ported" and hit and not cables and call in ("post_send", "poll_cq", "wc") \
+                and "nothing came" in said[1]:
             failed(seed, [f"{call}:{nth}"], said, codes, "the kernels of that rank weren't told")
-        elif program == "ported" and hit and call == "wc" and not re.search(r"a (write|message).*(fail|n't)", said[1]):
+        elif program == "ported" and hit and not cables and call == "wc" \
+                and not re.search(r"a (write|message).*(fail|n't)", said[1]):
             failed(seed, [f"{call}:{nth}"], said, codes, "the ring didn't look at how a write ended")
         # ds41-fast tries some calls again. The port goes on in two cases only.
-        elif hit and codes[1] == 0 and (not went_around(traces[1]) if program == "ported"
+        elif hit and codes[where] == 0 and (cables or not went_around(traces[1]) if program == "ported"
                 else call not in ("create_qp", "post_recv", "modify_qp", "create_cq", "reg_mr")):
             failed(seed, [f"{call}:{nth}"], said, codes, "the failure went unseen")
         around += hit and codes == [0, 0, 0, 0]
