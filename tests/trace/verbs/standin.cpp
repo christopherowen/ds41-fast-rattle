@@ -21,6 +21,7 @@
 //   RING_CABLES=1      there is no switch: each process has four devices, two for each cable to a neighbour
 //   RING_CABLING=W:N   how somebody plugged them in: `missing` (there is no cable from rank N to the next one), or
 //                      `swapped` (the two at rank N are in each other's port)
+//   RING_LOCKED=1      memory is refused if this process may not lock so much (`ulimit -l`), as Linux does for a card
 //   RING_TRACE=FILE    gets a line for each call
 #include <infiniband/verbs.h>
 
@@ -38,6 +39,7 @@
 #include <mutex>
 #include <string>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <thread>
 #include <time.h>
@@ -717,9 +719,42 @@ int ibv_dealloc_pd(ibv_pd* pub) {
     return 0;
 }
 
+}  // extern "C"
+
+namespace {
+std::atomic<uint64_t> g_locked{0};  // Bytes in all regions, in whole pages. A page in two regions counts twice.
+
+uint64_t in_pages(const void* address, size_t bytes) {
+    const uint64_t page = uint64_t(sysconf(_SC_PAGESIZE)), start = uint64_t(address) / page * page;
+    return (uint64_t(address) + bytes - start + page - 1) / page * page;
+}
+
+/// `ib_umem_get` in Linux: more than RLIMIT_MEMLOCK is for processes with CAP_IPC_LOCK, number 14.
+bool may_lock(uint64_t bytes) {
+    static const bool asked = setting("RING_LOCKED") != nullptr;
+    if (!asked) return true;
+    unsigned long long capabilities = 0;
+    if (std::FILE* status = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        while (std::fgets(line, sizeof line, status)) std::sscanf(line, "CapEff: %llx", &capabilities);
+        std::fclose(status);
+    }
+    rlimit limit{};
+    getrlimit(RLIMIT_MEMLOCK, &limit);
+    return capabilities >> 14 & 1 || limit.rlim_cur == RLIM_INFINITY || g_locked + bytes <= limit.rlim_cur;
+}
+}  // namespace
+
+extern "C" {
 ibv_mr* ibv_reg_mr(ibv_pd* pd, void* address, size_t bytes, int access) {
     trace("reg_mr bytes=%zu access=%d", bytes, access);
     if (fails("reg_mr")) return nullptr;
+    if (!may_lock(in_pages(address, bytes))) {
+        trace("FAIL reg_mr: only %llu bytes are locked", (unsigned long long)g_locked);
+        errno = ENOMEM;
+        return nullptr;
+    }
+    g_locked += in_pages(address, bytes);
     std::lock_guard<std::recursive_mutex> hold(g_lock);
     auto* region = new Region;
     region->pub = {pd->context, pd, address, bytes, 0, g_next_key, g_next_key};
@@ -734,6 +769,7 @@ int ibv_dereg_mr(ibv_mr* mr) {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
     reinterpret_cast<Domain*>(mr->pd)->users--;
     g_regions.erase(mr->rkey);
+    g_locked -= in_pages(mr->addr, mr->length);
     delete reinterpret_cast<Region*>(mr);
     return 0;
 }
