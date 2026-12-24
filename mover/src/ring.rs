@@ -318,6 +318,11 @@ pub trait Ring {
         missing("swap")
     }
 
+    /// Each rank gets the sums of its quarter of `values`, rounded to bf16. `reducescatter_f32_to_bf16`.
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        missing("add up what goes to its owners")
+    }
+
     // The experts' output of long prompts, in bands, which kernels write into the ring's own memory.
 
     /// `w2_direct_mr_reserve_tx` and `w2_direct_mr_reserve_tx_ahead`.

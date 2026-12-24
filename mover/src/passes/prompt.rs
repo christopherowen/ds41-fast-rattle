@@ -76,7 +76,8 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     let chooses = last.is_some() && work.kind()? == Kind::PromptEnd;
     // The drafter reads what has gone into the last layers.
     if tail > 0 {
-        drafter::seed_prompts(all, work, tail, chooses)?;
+        // After a pass of one row it does so at once, since ds41-fast has no `last_only_head` for that.
+        drafter::seed_prompts(all, work, tail, chooses && work.rows() > 1)?;
     }
     let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
     let on = gpu.on();
