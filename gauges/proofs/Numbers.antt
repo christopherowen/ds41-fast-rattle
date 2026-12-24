@@ -1,0 +1,46 @@
+-- Numbers in decimal, and that a reader gets them back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from Rattle.decimal.specs use last_digits, six_places
+from Rattle.gauges.specs use fraction, number, value
+from RattleGenerated.Prelude use cond
+from native.Bool use ltb
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- So many numbers have that many digits.
+abbrev pub power : (count : ℕ) → ℕ
+power zero = 1
+power (suc count) = 10 * power count
+
+-- ## Reading
+
+within-read : (fuel n : ℕ) (rest : List ℕ) → n ≤ fuel → number 0 (digits_within fuel n ++ rest) ≡ number n rest
+within-read zero zero _ _ = grind
+within-read zero (suc n) _ never = absurd (omega only never)
+within-read (suc fuel) n rest fits =
+    let last = digit (n % 10) in
+    let before = within-read fuel (n / 10) (last ∷ rest) (omega only fits) in
+    let front = cond (ltb n 10) [] (digits_within fuel (n / 10)) in
+    grind (before, append_assoc front [ last ] rest)
+
+pub natural-read : (n : ℕ) (rest : List ℕ) → number 0 (of_natural n ++ rest) ≡ number n rest
+natural-read n rest = within-read n n rest (omega only)
+
+pub digits-read : (count n : ℕ) (rest : List ℕ) → n < power count → number 0 (last_digits count n ++ rest) ≡ number n rest
+digits-read zero n rest small = grind (small)
+digits-read (suc count) n rest small =
+    ap (number 0) (append_assoc (last_digits count (n / 10)) [ 48 + n % 10 ] rest)
+      ∙ digits-read count (n / 10) ((48 + n % 10) ∷ rest) (omega only small)
+      ∙ grind
+
+pub count-read : (n : ℕ) → value (of_natural n) ≡ n * 1000000
+count-read n = grind (natural-read n [], append-nil (of_natural n))
+
+pub places-read : (n : ℕ) → value (six_places n) ≡ n
+places-read n =
+    let whole = natural-read (n / 1000000) (b'.' ∷ last_digits 6 (n % 1000000)) in
+    let rest : number 0 (last_digits 6 (n % 1000000)) ≡ (n % 1000000, []) =
+          grind (digits-read 6 (n % 1000000) [] (omega only), append-nil (last_digits 6 (n % 1000000))) in
+    grind (whole, rest)

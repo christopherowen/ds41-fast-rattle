@@ -7,7 +7,8 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Rattle.accept.specs use lacks, walked, why
 from Rattle.accept.specs.Along use drafts_on
 from Rattle.accept.types use Branch, End, Fault, Length, Reason, Stop
-from Rattle.admit.specs.Memory use Fits, Granted, Reaches, Short, Usable, active_of, is_parked, promised, start_at, tokens_in
+from Rattle.admit.specs.Memory use
+    Fits, Granted, Reaches, Short, Usable, active_of, is_parked, promised, start_at, tokens_in
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start
 from Rattle.pool.specs.Slots use Carries, IsEmpty, Only, Others
 from Rattle.pool.types use Backing

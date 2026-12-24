@@ -1,5 +1,7 @@
 -- Which text comes before the first stop sequence. Start at `sent` and `stop_of`.
 
+pub mod Meaning
+
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.calls.types use Letter
 from Rattle.stops.types use End, Filter, Run, Token

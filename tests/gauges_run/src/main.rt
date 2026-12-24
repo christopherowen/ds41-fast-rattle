@@ -1,0 +1,131 @@
+//! Writes answers to `GET /metrics` for a comparison with the server's Rust.
+//!
+//! The input is words of four bytes, the lowest first. A number has two, the lower one first. A page in the input is the
+//! engine's 14 numbers, the 13 for the prompts, and a word that says whether there are images. If so, their 7 numbers
+//! come next. At the end is a count with that many events, each a word and a number. In the output each answer has its
+//! length before it.
+
+#![targets("x86_64-linux")]
+
+use gauges::{page, Engine, Front, Outcome, Prefix, Vision};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let text = answer(&input, &mut at);
+        output.extend_from_copies(&((text.len() as u64 % 4294967296) as u32).to_le_bytes());
+        output.extend_from_copies(text.as_slice());
+    }
+    write_output(output.as_slice())
+}
+
+fn answer(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
+    let engine = Engine {
+        steps: long(input, at),
+        drafts: long(input, at),
+        accepted: long(input, at),
+        emitted: long(input, at),
+        slot_steps: long(input, at),
+        copied: long(input, at),
+        hits: long(input, at),
+        misses: long(input, at),
+        active_slots: (long(input, at) % 4294967296) as u32,
+        slots: (long(input, at) % 4294967296) as u32,
+        queued: long(input, at),
+        kv_used: (long(input, at) % 4294967296) as u32,
+        kv_pool: (long(input, at) % 4294967296) as u32,
+        faults: long(input, at),
+        prefixes: Prefix {
+            exact: long(input, at),
+            checkpoint: long(input, at),
+            resume: long(input, at),
+            miss: long(input, at),
+            reused: long(input, at),
+            prefilled: long(input, at),
+            parks: long(input, at),
+            resume_parks: long(input, at),
+            shared: long(input, at),
+            not_prompt_end: long(input, at),
+            provenance: long(input, at),
+            small: long(input, at),
+            cold: long(input, at),
+        },
+        images: images(input, at),
+    };
+    let (mut front, mut left) = (Front::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        left -= 1;
+        let (what, number) = (next(input, at), long(input, at));
+        match what {
+            0 => front.admitted(number),
+            1 => front.first(number),
+            2 => front.done(Outcome::Whole, number),
+            3 => front.done(Outcome::Cancelled, number),
+            _ => front.done(Outcome::Failed, number),
+        }
+    }
+    page(&engine, &front)
+}
+
+fn images(input: &Vec<u8>, at: &mut usize) -> Option<Vision> {
+    if next(input, at) != 1 {
+        return None;
+    }
+    Some(Vision {
+        skipped: long(input, at),
+        cached: long(input, at),
+        encoded: long(input, at),
+        late: long(input, at),
+        evicted: long(input, at),
+        bytes: long(input, at),
+        images: long(input, at),
+    })
+}
+
+fn long(input: &Vec<u8>, at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + next(input, at) as u64 * 4294967296
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

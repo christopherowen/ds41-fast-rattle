@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Follow
+pub mod Guide
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.ranks.crate.needs {𝓁} as goal
+from Rattle.links.specs.Silent use looks_is_silent, timely_is_silent
+from RattleStatements.Proofs.OwnCalls use own_steps
+
+pub ruleset default_tactic = (auto)
+
+pub after-now-always : goal.after-now-always-goal
+after-now-always it = own_steps λ _ calls. timely_is_silent calls
+
+pub after-returns : goal.after-returns-goal
+after-returns it = record { plain = tt; io = looks_is_silent _ it.now.ensures.io }

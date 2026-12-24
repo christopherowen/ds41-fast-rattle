@@ -4,20 +4,23 @@ ghost {
     from Rattle.chat.specs.Prompt use
         answer_said, any_tools, asks, body_said, bounded, effort_said, encoded, end_said, ends_thinking, first_wrong,
         goes_on_after, head_said, if_calls_said, is_next, keeps, later_said, message_said, over, reminder_said,
-        system_said, tail_said, thought_said, turn_said, wrong_body, wrong_task
+        system_said, tail_said, thought_said, turn_said, unless_images, wrong_body, wrong_task
 };
 ghost { from Rattle.chat.specs.Marks use bare, marked };
-ghost { from Rattle.chat.specs.Parts use add, add_all, plain };
+ghost { from Rattle.chat.specs.Images use images_of, order_of_images, piece_images };
+ghost { from Rattle.chat.specs.Parts use add, add_all, is_empty, plain };
 ghost { from Rattle.chat.types use message-Message as Talk };
 ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost { from Rattle.tokens.specs.Prompt use places };
 ghost { from Rattle.tokens.specs.Vocabulary use same };
 ghost { from Rattle.chat.specs.Turns use last_turn };
 ghost { from RattleGenerated.Prelude use None };
+ghost { from std.Bool use not };
 ghost { from native.List use drop, length };
 
 use crate::blocks::{push_blocks, push_extras, push_texts};
 use crate::content::push_content;
-use crate::message::{Block, Call, Message, Role, Task};
+use crate::message::{Block, Call, Message, Piece, Role, Task};
 use crate::parts::{mark, say, ASSISTANT, END, REMINDER, START, SYSTEM, THINK, THINK_END, USER};
 use crate::tools::push_calls;
 use crate::turns::last_turn;
@@ -33,6 +36,8 @@ pub enum Wrong {
     Blocks(usize),
     /// The format has no such task.
     Task(usize),
+    /// An image in a message that has no place for one: only what a user says has, with the answers of tools in it.
+    Image(usize),
 }
 
 /// What holds for all messages of a conversation.
@@ -53,6 +58,8 @@ pub(crate) struct Setting {
 /// that differ only in such texts have the same special tokens in the same order, if their last turn begins at the same
 /// message. `bare` is what is left without these texts. What the model said before keeps its tokens for places in
 /// images, and no others: see `push_content`.
+///
+/// `places` says that the prompt has a place for each image of `image_order`, and no others.
 #[total]
 pub fn encode(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, Wrong>
     ensures { result ≡ encoded messages.now thinking effort }
@@ -61,6 +68,7 @@ pub fn encode(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<P
           → last_turn 0 None messages.now ≡ last_turn 0 None others
           → marked result ≡ marked (encoded others thinking effort)
     }
+    ensures places { elim result [ Ok parts ↦ places parts ≡ length (order_of_images messages.now) | Err _ ↦ ⊤ ] }
 {
     made(messages, thinking, effort)
 }
@@ -289,7 +297,7 @@ fn push_body(parts: &mut Vec<Part>, setting: &Setting, at: usize, asked: bool, m
     match &message.role {
         Role::System => {
             push_system(parts, at, &message.blocks);
-            None
+            no_images(at, &message.blocks)
         }
         Role::User => {
             mark(parts, USER);
@@ -297,14 +305,44 @@ fn push_body(parts: &mut Vec<Part>, setting: &Setting, at: usize, asked: bool, m
         }
         Role::Reminder => {
             push_reminder(parts, &message.blocks);
-            None
+            no_images(at, &message.blocks)
         }
         Role::Assistant => {
             push_answer(parts, keeps(setting, at) & !asked, message);
-            None
+            no_images(at, &message.blocks)
         }
         _ => Some(Wrong::Role(at)),
     }
+}
+
+/// Refuses the images of a message whose prompt would leave them out.
+#[total]
+fn no_images(at: usize, blocks: &[Block]) -> Option<Wrong>
+    ensures { result ≡ unless_images at blocks.now }
+{
+    for block in blocks {
+        let has = match block {
+            Block::Image(_) => true,
+            Block::Answer { pieces, .. } => any_image(pieces),
+            _ => false,
+        };
+        if has {
+            return Some(Wrong::Image(at));
+        }
+    }
+    None
+}
+
+#[total]
+fn any_image(pieces: &[Piece]) -> bool
+    ensures { not result ≡ is_empty (piece_images pieces.now) }
+{
+    for piece in pieces {
+        if matches!(piece, Piece::Image(_)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[total]

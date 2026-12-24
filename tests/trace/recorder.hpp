@@ -12,6 +12,7 @@ namespace trace {
 // How big each argument of a kernel is, in order.
 struct Kernel {
     std::string name;          // without namespace and parameters, with template arguments
+    std::string symbol;
     std::vector<size_t> sizes;
     bool known = false;        // whether `sizes` was found
 };
@@ -73,6 +74,13 @@ void result_of(const std::string& kernel, Result result);
 // The sizes of every kernel's arguments in a module's PTX, by the kernel's symbol.
 void read_ptx(const char* text, size_t length);
 const Kernel* kernel(const std::string& symbol);
+
+// Where the buffers are that are there now, and their sizes.
+std::vector<std::pair<uint64_t, size_t>> buffers();
+// `live.cpp` has these, for a stand-in whose kernels do something. `ran` gives what a launch does, or nothing if
+// this kernel stays one that does nothing.
+__attribute__((weak)) void read_code(const char* text, size_t length);
+__attribute__((weak)) std::function<void()> ran(const Launch& launch);
 
 // Whether this call is the one that shall fail: TRACE_FAIL=NAME:N lets the Nth call of NAME fail.
 bool fails(const char* call);

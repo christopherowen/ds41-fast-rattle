@@ -237,6 +237,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds41-attention"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
 name = "ds41-common"
 version = "0.1.0"
 dependencies = [
@@ -265,6 +275,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds41-draft-head"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
+name = "ds41-head"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
 name = "ds41-moe"
 version = "0.1.0"
 dependencies = [
@@ -281,18 +311,53 @@ dependencies = [
  "cuda-core",
  "cuda-device",
  "cuda-host",
+ "ds41-attention",
  "ds41-common",
  "ds41-core",
  "ds41-draft-body",
+ "ds41-draft-head",
+ "ds41-head",
  "ds41-moe",
- "ds41-pending",
+ "ds41-mover-common",
+ "ds41-mover-engram",
+ "ds41-mover-ring",
+ "ds41-prefill",
  "ds41-ring",
  "ds41-streams",
  "libc",
 ]
 
 [[package]]
-name = "ds41-pending"
+name = "ds41-mover-common"
+version = "0.1.0"
+
+[[package]]
+name = "ds41-mover-disk"
+version = "0.1.0"
+dependencies = [
+ "ds41-mover-common",
+ "libc",
+]
+
+[[package]]
+name = "ds41-mover-engram"
+version = "0.1.0"
+dependencies = [
+ "ds41-mover-common",
+ "ds41-mover-disk",
+ "ds41-mover-ring",
+]
+
+[[package]]
+name = "ds41-mover-ring"
+version = "0.1.0"
+dependencies = [
+ "ds41-mover-common",
+ "libc",
+]
+
+[[package]]
+name = "ds41-prefill"
 version = "0.1.0"
 dependencies = [
  "cuda-core",

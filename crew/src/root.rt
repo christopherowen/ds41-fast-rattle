@@ -2,8 +2,8 @@
 
 ghost {
     from Rattle.crew.specs.Root use
-        all_in, any_full, closes, counts, did_of, gives_in, goes_on, hears_in, is_full, least_of, misses, missing_from,
-        missing_in, nobody, only_others, own_in, settles, undoes, waits
+        all_in, any_full, closes, counts, did_of, gives_in, goes_on, hears_in, is_full, least_of, may_leave, misses,
+        missing_from, missing_in, nobody, only_others, own_in, settles, undoes, waits
 };
 ghost { from Rattle.crew.types use reply-Did as Did, root-News as News, root-Phase as Phase, root-Sent as Sent };
 ghost { from native.List use length };
@@ -200,6 +200,26 @@ impl Root {
             Phase::Waiting(round) => round.own.is_some(),
             _ => false,
         }
+    }
+
+    /// Whether this rank has done `Stop`, so that it may be gone before the others have. 0 is rank 0's own mover.
+    #[total]
+    pub fn may_leave(&self, rank: usize) -> bool
+        ensures { result ≡ may_leave self.now.phase self.now.replies rank }
+    {
+        let Phase::Waiting(round) = &self.phase else {
+            return false;
+        };
+        let Order::Stop = &round.order else {
+            return false;
+        };
+        if rank == 0 {
+            return round.own.is_some();
+        }
+        if self.replies.len() <= rank - 1 {
+            return false;
+        }
+        self.replies[rank - 1].is_some()
     }
 
     /// Whether a new order can come, once `Load` is done.

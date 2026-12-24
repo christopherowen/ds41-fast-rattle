@@ -36,6 +36,7 @@ ghost { from std.Bool use not, ◌&&◌ };
 ghost { from std.List use [] };
 ghost { from std.Logic use ◌≢◌, ◌⊎◌ };
 
+mod peek;
 mod slabs;
 
 use admit::{Admitted, Start};

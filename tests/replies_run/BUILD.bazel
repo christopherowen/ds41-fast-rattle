@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Keeps replies for tests/replies_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "replies_run",
+    deps = [
+        "//replies",
+        "@rattle//library/std",
+    ],
+)

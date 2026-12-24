@@ -1,0 +1,32 @@
+-- Values that the model writes as JSON.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.json.specs use document, written
+from Rattle.json.types use Json, Str
+from RattleGenerated.Prelude use Err, Ok, cond
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub front_trimmed : List ℕ → List ℕ
+front_trimmed [] = []
+front_trimmed (code ∷ rest) = cond (is_whitespace code) (front_trimmed rest) (code ∷ rest)
+
+abbrev pub are_blank : List ℕ → Bool
+are_blank [] = true
+are_blank (code ∷ rest) = is_whitespace code && are_blank rest
+
+abbrev pub end_trimmed : List ℕ → List ℕ
+end_trimmed [] = []
+end_trimmed (code ∷ rest) = cond (are_blank (code ∷ rest)) [] (code ∷ end_trimmed rest)
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed text = end_trimmed (front_trimmed text)
+
+-- What the model means: the value of the JSON that it wrote, or else its text.
+abbrev pub meant : (text : List ℕ) → Json
+meant text = elim (document (encode_all (trimmed text))) [ Ok value ↦ value | Err _ ↦ Str (encode_all text) ]
+
+abbrev pub tidy : (text : List ℕ) → List ℕ
+tidy text = written false (meant text)

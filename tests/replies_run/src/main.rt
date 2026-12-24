@@ -1,0 +1,199 @@
+//! Keeps the replies of a play, for a comparison with the server's Rust.
+//!
+//! The input and the output are words of four bytes, the lowest first. A time has its lower word first. A text in the
+//! input is its length and a seed, and in the output its length and a digest.
+//!
+//! A play in the input is the three limits, a count, and that many events: what happens, to which of four requests,
+//! when, and the name of a reply. A new reply also has its body, a count, and that many items. The output has for each
+//! event what the store says, and then how many replies it has and their bytes.
+
+#![targets("x86_64-linux")]
+
+use replies::{Limits, Open, Replies};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        play(&input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+/// A request that may go on with a conversation.
+enum Request {
+    None,
+    Some(Open),
+}
+
+struct Requests {
+    first: Request,
+    second: Request,
+    third: Request,
+    fourth: Request,
+}
+
+fn play(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let limits = Limits::new(next(input, at), next(input, at), next(input, at));
+    let mut replies = Replies::new(limits);
+    let mut requests =
+        Requests { first: Request::None, second: Request::None, third: Request::None, fourth: Request::None };
+    put(output, replies.is_on() as u32);
+    let mut left = next(input, at);
+    while 0 < left && *at < input.len() / 4 {
+        left -= 1;
+        let (what, which) = (next(input, at), next(input, at));
+        let place = match which % 4 {
+            0 => &mut requests.first,
+            1 => &mut requests.second,
+            2 => &mut requests.third,
+            _ => &mut requests.fourth,
+        };
+        event(input, at, output, &mut replies, place, what);
+        put_count(output, replies.count());
+        put_long(output, replies.bytes());
+    }
+    let Requests { first, second, third, fourth } = requests;
+    end(&mut replies, first);
+    end(&mut replies, second);
+    end(&mut replies, third);
+    end(&mut replies, fourth);
+}
+
+fn end(replies: &mut Replies, request: Request) {
+    match request {
+        Request::None => {}
+        Request::Some(talk) => replies.close(talk),
+    }
+}
+
+fn event(
+    input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>, replies: &mut Replies, place: &mut Request, what: u32,
+) {
+    let now = next(input, at) as u64 + next(input, at) as u64 * 4294967296;
+    let id = text(input, at);
+    match what {
+        0 => {
+            let talk = replies.start();
+            end(replies, std::mem::replace(place, Request::Some(talk)));
+        }
+        1 => match replies.open(id.as_slice(), now) {
+            None => put(output, 0),
+            Some(talk) => {
+                put(output, 1);
+                end(replies, std::mem::replace(place, Request::Some(talk)));
+            }
+        },
+        2 => end(replies, std::mem::replace(place, Request::None)),
+        3 => {
+            let (body, items) = (text(input, at), texts(input, at));
+            match std::mem::replace(place, Request::None) {
+                Request::None => put(output, 2),
+                Request::Some(talk) => {
+                    put(output, replies.fits(&talk, items.as_slice(), body.len() as u64) as u32);
+                    put(output, replies.insert(talk, id, body, items, now) as u32);
+                }
+            }
+        }
+        4 => {
+            let mut body = Vec::new();
+            put(output, replies.get(id.as_slice(), now, &mut body) as u32);
+            put_text(output, body.as_slice());
+        }
+        5 => put(output, replies.delete(id.as_slice(), now) as u32),
+        6 => replies.sweep(now),
+        _ => match place {
+            Request::None => put(output, 0),
+            Request::Some(talk) => {
+                let items = replies.items(talk);
+                put_count(output, items.len());
+                for item in items.as_slice() {
+                    put_text(output, *item);
+                }
+            }
+        },
+    }
+}
+
+fn texts(input: &Vec<u8>, at: &mut usize) -> Vec<Vec<u8>> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        found.push(text(input, at));
+        left -= 1;
+    }
+    found
+}
+
+fn text(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
+    let (mut left, seed) = (next(input, at), next(input, at));
+    let mut found = Vec::new();
+    while 0 < left {
+        left -= 1;
+        found.push((seed.wrapping_add(left) % 127) as u8);
+    }
+    found
+}
+
+fn put_text(output: &mut Vec<u8>, text: &[u8]) {
+    put_count(output, text.len());
+    let mut digest: u32 = 7;
+    for byte in text {
+        digest = digest.wrapping_mul(31).wrapping_add(*byte as u32);
+    }
+    put(output, digest);
+}
+
+fn put_long(output: &mut Vec<u8>, value: u64) {
+    put(output, (value % 4294967296) as u32);
+    put(output, (value / 4294967296) as u32);
+}
+
+fn put_count(output: &mut Vec<u8>, count: usize) {
+    put(output, (count as u64 % 4294967296) as u32);
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

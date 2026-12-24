@@ -48,7 +48,7 @@ include/ds41_sharded_reads.cuh rt_unpack_rowshard_bf16 ported shards::join_rows
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_begin_kernel ported marks::begin_image off DS41_VISION_ROCE_BCAST
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_commit_kernel ported marks::end_image off DS41_VISION_ROCE_BCAST
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_unpack_kernel ported waves::take_two_waves <false, false>, waves::take_two_waves_early <true, false>, waves::take_two_waves_and_add <false, true> with DS41_C1_RDMA_STRIPE
-include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel ported wait::wait_for_two_waves, and with _early for <true>, with _and_fetch for 256 threads
+include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel ported wait::wait_for_two_waves, and with _early or _then_early for <true>, with _and_fetch for 256 threads
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_begin_op_kernel ported send::begin_waves <false>, send::begin_waves_early <true>
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_unpack_reduce_kernel ported waves::take_four_waves <false>, waves::take_four_waves_early <true>
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_wait_waves_1warp_kernel ported wait::wait_for_four_waves, and with _early for <true>, with _and_fetch for 256 threads

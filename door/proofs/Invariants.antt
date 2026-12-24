@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.door.crate.given as given
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub impl-Door-interests {𝓁} : given.impl-Door-interests-given {𝓁, _}
+impl-Door-interests = record {
+  loop-line = λ here. length here.all + length here.line-iterator ≡ length here.self.now.lines;
+}
+
+-- No connection comes here.
+abbrev pub impl-Door-acts {𝓁} : given.impl-Door-acts-given {𝓁, _}
+impl-Door-acts = record {
+  loop-act = λ here. length here.self.old.lines ≤ 8192;
+}
+
+abbrev pub impl-Door-opens {𝓁} : given.impl-Door-opens-given {𝓁, _}
+impl-Door-opens = record {
+  loop-left = λ here. length here.self.old.lines ≤ 8192;
+}

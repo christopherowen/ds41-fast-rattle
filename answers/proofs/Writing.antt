@@ -1,6 +1,7 @@
 -- What is known of numbers and texts in JSON.
 
 mod Writing where
+pub from Rattle.answers.specs.Hearing use escapes-append, laters-append
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.answers.specs use
     InHex, Plain, after_slash, before, escape, escapes, hex_digit, hex_value, in_hex, is_pair_half, laters, meaning,
@@ -27,12 +28,6 @@ natural-more (suc n) large = grind only (large, digits-enough n (suc n / 10) (su
 pub natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
 natural-one zero _ = refl
 natural-one (suc n) small = grind only (small)
-
-pub escapes-append : (one other : List ℕ) → escapes (one ++ other) ≡ escapes one ++ escapes other
-escapes-append [] _ = refl
-escapes-append (c ∷ one) other =
-    ap (λ rest. escape c ++ rest) (escapes-append one other)
-        ∙ sym (append_assoc (escape c) (escapes one) (escapes other))
 
 hex-back : (value : ℕ) → value < 16 → hex_value (hex_digit value) ≡ Some value
 hex-back value small = grind only small
@@ -69,9 +64,3 @@ two-plain start n at plain =
     ∙ ap (λ rest. start ++ rest) (escapes-append (of_natural n) (b'_' ∷ of_natural at)
         ∙ ap (λ front. front ++ escapes (b'_' ∷ of_natural at)) (number-plain n)
         ∙ ap (λ rest. of_natural n ++ b'_' ∷ rest) (number-plain at))
-
-pub laters-append : (one other : List (List ℕ)) → laters (one ++ other) ≡ laters one ++ laters other
-laters-append [] _ = refl
-laters-append (value ∷ one) other =
-    ap (λ rest. b',' ∷ (value ++ rest)) (laters-append one other)
-    ∙ ap (λ rest. b',' ∷ rest) (sym (append_assoc value (laters one) (laters other)))

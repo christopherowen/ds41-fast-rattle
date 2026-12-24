@@ -1,0 +1,329 @@
+
+// Compares `desk` with the server that it replaces, by way of the program `desk_run`. This file goes to the end of the
+// original's main.rs, after requests.rs. DS41 is a checkout of ds41-fast at the commit in upstreams.json. In an empty
+// folder:
+//   cp $DS41/front/src/* .
+//   cat main.rs $RATTLE/tests/requests.rs $RATTLE/tests/desk_diff.rs > diff.rs
+//   rustc --edition 2021 --test -O diff.rs
+//   COUNT=20000 SEED=1 PROGRAM=./desk_run ./diff compares --nocapture
+//
+// A few clients come at once. Their requests arrive in pieces, the engine makes their tokens in steps, and their
+// sockets take some bytes at a time, all of it in any order. Each has to get the bytes that the original gives it when
+// it is alone. The time when an answer was made is the only difference, and it is taken out. Some clients leave early:
+// they have the start of that, and their request is cancelled. In some games the engine is gone before all answers are
+// whole.
+#[cfg(test)]
+mod compares {
+    use super::*;
+    use requests::{request, Random};
+    use scripts::{answer, timeless, Script};
+    use std::process::{Command, Stdio};
+
+    type Asked = (ffi::Ds41ReqParams, Vec<i32>, ffi::Ds41SubmitOpts);
+
+    // A client, and what still happens to it, the next one last.
+    struct Client {
+        request: String,
+        expected: Vec<u8>,
+        asked: Option<Asked>,
+        has_seed: bool,
+        later: Vec<Vec<u32>>,
+        leaves: bool,
+        said: String,
+        // The engine is gone before the answer is whole.
+        breaks: bool,
+    }
+
+    fn put(out: &mut Vec<u8>, number: u32) {
+        out.extend(number.to_le_bytes());
+    }
+
+    // As `serve_owned_http_request` does it, with another engine.
+    fn serve(engine: &Script, tokenizer: &tokenizer1214::BpeTokenizer1214, req: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let gone = || false;
+        let target = request_target(req, false);
+        let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        match (target, parse_json(body)) {
+            (Ok(("POST", "/v1/chat/completions")), Ok(root)) => {
+                serve_parsed_openai_chat_live(engine, tokenizer, root, None, &mut out, &gone)
+            }
+            (Ok(("POST", "/v1/messages")), Ok(root)) => {
+                serve_parsed_anthropic_messages_live(engine, tokenizer, root, None, &mut out, &gone)
+            }
+            (Ok(("POST", "/v1/completions")), Ok(root)) => {
+                serve_parsed_openai_completions_live(engine, tokenizer, root, &mut out, &gone)
+            }
+            _ => out = handle_http_with_backend(engine, tokenizer, false, req, &gone).into_bytes(),
+        }
+        out
+    }
+
+    // The steps in which the engine makes an answer, each with the code of its end or 0.
+    fn steps_of(random: &mut Random) -> Vec<(Vec<i32>, u8)> {
+        let thinks = random.is();
+        let tokens = answer(random, thinks);
+        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4]);
+        let mut steps: Vec<(Vec<i32>, u8)> = Vec::new();
+        let mut rest = &tokens[..];
+        let most = random.pick(&[1, 3, 8, 40]);
+        while !rest.is_empty() {
+            let size = (1 + random.below(most) as usize).min(rest.len());
+            steps.push((rest[..size].to_vec(), 0));
+            rest = &rest[size..];
+        }
+        match steps.last_mut() {
+            Some((step, code)) => {
+                if last == 1 {
+                    step.push(1);
+                }
+                *code = last;
+            }
+            None => steps.push((vec![1], last)),
+        }
+        steps
+    }
+
+    fn results(steps: &[(Vec<i32>, u8)]) -> Vec<StepResult> {
+        let batch = |(step, code): &(Vec<i32>, u8)| {
+            let records = step.iter().enumerate().map(|(place, token)| {
+                let ends = *code != 0 && place + 1 == step.len();
+                ffi::Ds41StepToken {
+                    request_id: 1,
+                    token_id: *token,
+                    is_finished: ends as u8,
+                    finish_reason: if ends { *code } else { 0 },
+                    from_sam: 0,
+                    reserved: 0,
+                }
+            });
+            Ok(StepBatch::from_slice(&records.collect::<Vec<_>>()))
+        };
+        steps.iter().map(batch).collect()
+    }
+
+    fn client(
+        random: &mut Random,
+        tokenizer: &tokenizer1214::BpeTokenizer1214,
+        key: u32,
+        room: usize,
+        breaks: bool,
+    ) -> Client {
+        let mut req = request(random);
+        while req.starts_with("GET /metrics ") {
+            req = request(random);
+        }
+        let mut steps = steps_of(random);
+        if breaks {
+            steps.truncate(random.below(steps.len() as u64) as usize);
+        }
+        let mut made = results(&steps);
+        if breaks {
+            made.push(Err(ffi::DS41_ERR_INTERNAL));
+        }
+        let mut engine = Script::new(made, random.below(9) as u32);
+        engine.most = room;
+        let refused = random.rarely(9);
+        if refused {
+            engine.refuses = Some(ffi::DS41_ERR_ADMISSION);
+        }
+        NEXT_REQ_ID.store(key as u64, Ordering::Relaxed);
+        let expected = serve(&engine, tokenizer, &req);
+        let asked = engine.asked.lock().unwrap().take();
+
+        // What happens, the last thing first.
+        let mut later = Vec::new();
+        if asked.is_some() && !refused {
+            for (at, (step, code)) in steps.iter().enumerate().rev() {
+                let end = match code {
+                    3 => 5,
+                    4 => 3,
+                    code => *code as u32,
+                };
+                // The number counts in the first news only.
+                let cached = if at == 0 { engine.cached } else { random.below(9) as u32 };
+                let mut news = vec![5, 0, 1, key, end, cached, step.len() as u32];
+                news.extend(step.iter().map(|token| *token as u32));
+                later.push(news);
+            }
+        }
+        let bytes = req.as_bytes();
+        let mut end = bytes.len();
+        while end > 0 {
+            let start = end - (1 + random.below(random.pick(&[3, 90, 5000])) as usize).min(end);
+            let mut came = vec![1, 0, key, (end - start) as u32];
+            came.extend(bytes[start..end].iter().map(|byte| *byte as u32));
+            later.push(came);
+            end = start;
+        }
+        if refused {
+            later.push(vec![7, 0, key]);
+        }
+        let has_seed = parse_json(req.split_once("\r\n\r\n").unwrap().1)
+            .is_ok_and(|root| root.get("seed").is_some_and(|value| !matches!(value, JsonVal::Null)));
+        let said = format!("steps {steps:?}\nrefused {refused}, breaks {breaks}, cached {}", engine.cached);
+        Client { request: req, expected, asked, has_seed, later, leaves: random.rarely(12), said, breaks }
+    }
+
+    fn play(step: &[u32], input: &mut Vec<u8>) {
+        if step[0] == 1 {
+            step[..4].iter().for_each(|number| put(input, *number));
+            input.extend(step[4..].iter().map(|byte| *byte as u8));
+        } else {
+            step.iter().for_each(|number| put(input, *number));
+        }
+    }
+
+    // Several clients at once.
+    fn game(random: &mut Random, tokenizer: &tokenizer1214::BpeTokenizer1214, input: &mut Vec<u8>) -> Vec<Client> {
+        let room = random.pick(&[20usize, 300, 9000, 1 << 20]);
+        let count = 1 + random.below(6) as u32;
+        let gone = random.rarely(4);
+        let mut clients: Vec<Client> = Vec::new();
+        for key in 1..=count {
+            let breaks = gone && random.is();
+            clients.push(client(random, tokenizer, key, room, breaks));
+        }
+        let mut steps: Vec<Vec<u32>> = Vec::new();
+        let mut open = 0;
+        // Each one has its own order. A request has to be whole and read before its first news.
+        loop {
+            let there: Vec<usize> = (0..open).filter(|at| !clients[*at].later.is_empty()).collect();
+            if there.is_empty() && open == clients.len() {
+                break;
+            }
+            if open < clients.len() && (there.is_empty() || random.rarely(4)) {
+                steps.push(vec![0, random.below(300) as u32]);
+                open += 1;
+                continue;
+            }
+            let later = &mut clients[random.pick(&there)].later;
+            let step = later.pop().unwrap();
+            let is_whole = step[0] == 1 && later.last().map_or(true, |next| next[0] == 5);
+            steps.push(step);
+            if is_whole {
+                // Another request can be read first.
+                (0..count).for_each(|_| steps.push(vec![4, 0]));
+            }
+            match random.below(6) {
+                0 => steps.push(vec![3, random.below(2000) as u32]),
+                1 | 2 => {
+                    let size = random.pick(&[1, 40, 100_000]);
+                    steps.push(vec![2, 0, 1 + random.below(count as u64) as u32, size]);
+                }
+                _ => {}
+            }
+        }
+        if gone {
+            steps.push(vec![9, 0]);
+        }
+        // Those that leave do so somewhere after they came.
+        for key in 1..=count {
+            if clients[key as usize - 1].leaves {
+                let mut comes = (0..steps.len()).filter(|at| steps[*at][0] == 0);
+                let came = comes.nth(key as usize - 1).unwrap();
+                let at = came + 1 + random.below((steps.len() - came) as u64) as usize;
+                steps.insert(at, vec![6, 0, key]);
+            }
+        }
+        for key in 1..=count {
+            (0..2).for_each(|_| steps.push(vec![2, 0, key, 1 << 30]));
+        }
+        put(input, room as u32);
+        put(input, 256);
+        put(input, 0);
+        put(input, steps.len() as u32);
+        steps.iter().for_each(|step| play(step, input));
+        clients
+    }
+
+    fn next(rest: &mut &[u8]) -> u32 {
+        let (word, more) = rest.split_at(4);
+        *rest = more;
+        u32::from_le_bytes(word.try_into().unwrap())
+    }
+
+    // What is wrong with what a client got, or nothing.
+    fn wrong(client: &Client, rest: &mut &[u8]) -> Option<String> {
+        let (closed, cancelled) = (next(rest), next(rest));
+        let size = next(rest) as usize;
+        let (got, more) = rest.split_at(size);
+        *rest = more;
+        let mut asked = None;
+        if next(rest) == 1 {
+            let count = next(rest);
+            let prompt: Vec<i32> = (0..count).map(|_| next(rest) as i32).collect();
+            asked = Some((prompt, [next(rest), next(rest), next(rest), next(rest), next(rest), next(rest)]));
+        }
+        if closed != 1 {
+            return Some(format!("closed {closed} times, got {}", String::from_utf8_lossy(got)));
+        }
+        if client.leaves {
+            let (ours, theirs) = (timeless(got), timeless(&client.expected));
+            // A time may be cut in the middle.
+            let ours = &ours[..ours.len() - ours.iter().rev().take_while(|byte| byte.is_ascii_digit()).count()];
+            return (!theirs.starts_with(ours) || cancelled > 1)
+                .then(|| format!("left, cancelled {cancelled}, got {}", String::from_utf8_lossy(got)));
+        }
+        if timeless(got) != timeless(&client.expected) || cancelled > 0 {
+            return Some(format!("cancelled {cancelled}, got {}", String::from_utf8_lossy(got)));
+        }
+        let Some((params, prompt, opts)) = &client.asked else {
+            return asked.map(|asked| format!("asked for {asked:?}"));
+        };
+        let is_probe = client.request.starts_with("GET /health_generate");
+        let expected = [
+            params.max_tokens as u32,
+            (opts.ignore_eos == 0) as u32,
+            if client.has_seed || is_probe { params.seed as u32 } else { 5 },
+            params.temperature.to_bits(),
+            params.top_p.to_bits(),
+            params.top_k as u32,
+        ];
+        (asked != Some((prompt.clone(), expected))).then(|| format!("{asked:?} is not {prompt:?}, {expected:?}"))
+    }
+
+    #[test]
+    fn compares() {
+        let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
+        let (count, mut random) = (number("COUNT"), Random(number("SEED")));
+        let program = std::env::var("PROGRAM").unwrap();
+        let tokenizer = tokenizer1214::BpeTokenizer1214::builtin_fallback();
+        let (mut done, mut bytes, mut differ, mut streams, mut engine, mut left) = (0, 0, 0, 0, 0, 0);
+        let mut broken = 0;
+        while done < count {
+            let mut input = Vec::new();
+            let games: Vec<Vec<Client>> = (0..100).map(|_| game(&mut random, &tokenizer, &mut input)).collect();
+            let mut child = Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let writer = std::thread::spawn(move || stdin.write_all(&input).unwrap());
+            let output = child.wait_with_output().unwrap();
+            writer.join().unwrap();
+            assert!(output.status.success(), "the program ended with {}", output.status);
+            let mut rest = &output.stdout[..];
+            for clients in &games {
+                assert_eq!(next(&mut rest) as usize, clients.len());
+                for client in clients {
+                    done += 1;
+                    bytes += client.expected.len();
+                    let text = String::from_utf8_lossy(&client.expected);
+                    streams += text.contains("text/event-stream") as u64;
+                    engine += client.asked.is_some() as u64;
+                    left += client.leaves as u64;
+                    broken += (client.breaks && client.asked.is_some()) as u64;
+                    if let Some(why) = wrong(client, &mut rest) {
+                        differ += 1;
+                        if differ <= 3 {
+                            println!("{}\n{}\nours: {why}\ntheirs:\n{text}\n", client.request, client.said);
+                        }
+                    }
+                }
+            }
+            assert!(rest.is_empty());
+        }
+        println!("{done} clients, {engine} with a request for the engine, {streams} streams, {left} left early");
+        println!("{broken} were waiting when the engine was gone");
+        println!("{bytes} bytes: {differ} differ");
+        assert_eq!(differ, 0);
+    }
+}

@@ -1,0 +1,122 @@
+//! Which slots nobody may use after a fault. If a request needs a number that isn't any, something that it computed is
+//! bad, or something that it had from another slot. So all slots go that have entries in common with it. They may have
+//! got them from it or it from them, directly or through others.
+//!
+//! In place of `suspect_donor`, `suspect_live_donor` and `resume_no_park` in `finish_request_tp4_locked` in
+//! `src/engine/12_step_tp4.cuh`. These drop only the slot that the request itself had its pages from.
+
+ghost {
+    from Rattle.begin.specs.Faults use
+        Sources, Traced, allowed, began, gets, marked, no_origin, origin_at
+};
+ghost { from native.List use length };
+ghost { from std.Bool use Bool, false };
+ghost { from std.List use List };
+ghost { from std.Logic use ◌≢◌ };
+
+use std::vec::Vec;
+
+#[derive(Clone, Copy)]
+pub struct Origin {
+    /// Slots with entries in common have the same number here. A request that begins with an empty slot gets a new one,
+    /// and all others get that of the slot whose pages they have.
+    pub family: u64,
+    /// Whether a request of its family had a fault since it began.
+    pub bad: bool,
+}
+
+#[derive(Drop)]
+pub struct Origins {
+    /// One for each slot.
+    pub slots: Vec<Origin>,
+    /// The newest family.
+    pub last: u64,
+}
+
+#[total]
+fn unknown() -> Origin
+    ensures { result ≡ no_origin }
+{
+    Origin { family: 0, bad: false }
+}
+
+impl Origins {
+    #[total]
+    pub fn new(count: u32) -> Origins
+        ensures size { length result.slots ≡ count }
+        ensures new { (slot : ℕ) → origin_at slot result.slots ≡ no_origin }
+    {
+        let (mut slots, mut left) = (Vec::new(), count);
+        while left > 0 {
+            slots.push(unknown());
+            left -= 1;
+        }
+        Origins { slots, last: 0 }
+    }
+
+    #[total]
+    pub fn of(&self, slot: u32) -> Origin
+        ensures { result ≡ origin_at slot self.now.slots }
+    {
+        if (slot as usize) < self.slots.len() { self.slots[slot as usize] } else { unknown() }
+    }
+
+    /// A new request has this slot, with pages of `donor`, if there is one.
+    #[total]
+    pub fn begins(&mut self, slot: u32, donor: Option<u32>)
+        ensures slots { self.new.slots ≡ began self.old.slots self.old.last slot donor }
+        ensures traced {
+            (has : Sources) (faulty : ℕ → Bool) (request : ℕ) → Traced self.old.slots has faulty
+            → slot < length self.old.slots → ((other : ℕ) → other ≢ slot → has other request ≡ false)
+            → (faulty request ≡ false)
+            → Traced self.new.slots (gets has slot donor request) faulty
+        }
+    {
+        let own = match donor {
+            Some(one) => self.of(one),
+            None => {
+                if self.last < 18446744073709551615 {
+                    self.last += 1;
+                }
+                Origin { family: self.last, bad: false }
+            }
+        };
+        if (slot as usize) < self.slots.len() {
+            self.slots[slot as usize] = own;
+        }
+    }
+
+    /// A request of this family had a fault.
+    #[total]
+    pub fn spoil(&mut self, family: u64)
+        ensures slots { self.new.slots ≡ marked family self.old.slots }
+        ensures traced {
+            (has : Sources) (faulty : ℕ → Bool) (slot : ℕ) → Traced self.old.slots has faulty
+            → (origin_at slot self.old.slots).family ≡ family
+            → Traced self.new.slots has (λ source. faulty source || has slot source)
+        }
+    {
+        let mut all = Vec::new();
+        let mut at = 0;
+        while at < self.slots.len() {
+            let one = self.slots[at];
+            all.push(Origin { family: one.family, bad: one.bad || one.family == family });
+            at += 1;
+        }
+        self.slots = all;
+    }
+
+    /// How many tokens of each slot may be used, if these are the limits without any fault.
+    #[total]
+    pub fn allowed(&self, limits: &[u32]) -> Vec<u32>
+        ensures { result ≡ allowed self.now.slots limits.now }
+    {
+        let (mut all, mut at) = (Vec::new(), 0);
+        while at < limits.len() {
+            let bad = at < self.slots.len() && self.slots[at].bad;
+            all.push(if bad { 0 } else { limits[at] });
+            at += 1;
+        }
+        all
+    }
+}

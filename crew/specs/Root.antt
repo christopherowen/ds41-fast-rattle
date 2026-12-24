@@ -161,3 +161,13 @@ missing_in _ _ = []
 abbrev pub only_others : Phase → Bool
 only_others (Phase.Waiting (record { order = _; own = some _; back = _; })) = true
 only_others _ = false
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some none = false
+is_some (some _) = true
+
+-- Whether this rank has done `Stop`, so that it may be gone before the others have. 0 is rank 0's own mover.
+abbrev pub may_leave : Phase → List (Option Reply) → (rank : ℕ) → Bool
+may_leave (Phase.Waiting (record { order = Order.Stop; own = own; back = _; })) replies rank =
+    cond (eqb rank 0) (is_some own) (is_some (get_or replies (rank - 1) none))
+may_leave _ _ _ = false

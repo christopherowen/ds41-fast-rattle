@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌
+use Rattle.settings.crate.given as given
+use Rattle.settings.specs as specs
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub same {𝓁} : given.same-given {𝓁, _}
+same = record {
+  loop-one = λ now. specs.same now.one.now now.other.now ≡ specs.same now.args.one.now now.args.other.now;
+  loop-one-measure = λ now. length now.one;
+}
+
+abbrev pub value_of {𝓁} : given.value_of-given {𝓁, _}
+value_of = record {
+  loop-rest = λ now. specs.value_of now.name.now now.rest.now ≡ specs.value_of now.name.now now.args.args.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub check {𝓁} : given.check-given {𝓁, _}
+check = record {
+  loop-rest = λ now. specs.all_fine now.rest.now ≡ specs.all_fine now.args.args.now;
+  loop-rest-measure = λ now. length now.rest;
+}

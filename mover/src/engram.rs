@@ -6,6 +6,7 @@
 //! graph can't have what the host does. So it calls `begin`, and `bring` before each graph, and `run` only does what
 //! goes into the graph.
 
+pub mod disk;
 pub mod early;
 pub mod fours;
 pub mod store;
@@ -19,8 +20,8 @@ use crate::layers::{EPSILON, Rows};
 use crate::memory::{Buffer, Pinned, Plain, Read, Write};
 use crate::model::{ENGRAM_LAYERS, HIDDEN, RANKS};
 use crate::mover::Loaded;
-use crate::not_ported;
 use crate::orders::Answer;
+use crate::products::{self, Coded, Large, Part};
 use crate::weights::{self, Fp8, Weights};
 use early::{EARLY, Early};
 use ds41_common::Quad;
@@ -75,14 +76,16 @@ struct Block {
 
 /// Launches the product of `rows` rows with some columns of a table. A block makes a tile of so many rows and columns.
 macro_rules! product {
-    ($on:ident, $program:ident.$launch:ident, $prepare:ident, $threads:literal, [$high:literal, $wide:literal],
+    ($on:ident, $launch:ident, $prepare:ident, $threads:literal, [$high:literal, $wide:literal],
      $table:ident, $columns:ident, $rows:ident, $codes:ident, $scales:ident, $to:ident) => {{
         let On { kernels, stream, .. } = $on;
-        let (made, looked) = ($columns.len(), LOOKED as u32);
+        let program = &kernels.moe.$launch;
+        // The kernels count what they look at in groups with a scale.
+        let (made, looked) = ($columns.len(), (LOOKED / 32) as u32);
         let blocks = [made.div_ceil($wide), $rows.div_ceil($high)];
-        $program.$launch(
+        program.$launch(
             stream,
-            &*kernels.two(blocks, [$threads, 1], |shape| $program.$prepare(shape))?,
+            &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
             &*stream.read($codes, ..$rows * LOOKED)?.of()?,
             &*stream.read($scales, ..$rows * LOOKED / 32)?,
             &*stream.read(&$table.weight, ..)?.of()?,
@@ -184,7 +187,7 @@ impl Engram {
         let (stream, rows, early) = (on.stream, self.few.len(), &mut self.early);
         if first == ENGRAM_LAYERS[0] {
             early.read_table(on, weights, self.rank)?;
-            self.store.fetch(stream, first, &self.few, &mut stream.write(&mut self.looked, ..rows * LOOKED)?)?;
+            self.store.fetch(on, first, &self.few, &mut stream.write(&mut self.looked, ..rows * LOOKED)?)?;
             early.stop();
             // The store may bring the rows of both layers by way of the same memory, so layer 14's have to wait.
             return if rows <= EARLY { early.after(stream) } else { Ok(()) };
@@ -195,7 +198,8 @@ impl Engram {
             return Ok(());
         }
         let to = if rows <= EARLY { early.stream() } else { stream };
-        self.store.fetch(to, first, &self.few, &mut to.write(&mut self.looked_14, ..rows * LOOKED)?)?;
+        let looked = &mut to.write(&mut self.looked_14, ..rows * LOOKED)?;
+        self.store.fetch(On { stream: to, ..on }, first, &self.few, looked)?;
         if rows <= EARLY { early.make(on, weights, &self.looked_14, rows, self.rank) } else { Ok(()) }
     }
 
@@ -230,7 +234,7 @@ impl Engram {
         check!(is_first, "no block begins with row {}", of.start);
         for Block { rows: block, own, alike } in blocks {
             let mut to = stream.write(&mut self.looked, ..block.len() * LOOKED)?;
-            self.store.fetch(stream, layer, &many.fours[block.clone()], &mut to)?;
+            self.store.fetch(on, layer, &many.fours[block.clone()], &mut to)?;
             drop(to);
             if own.is_empty() {
                 continue;
@@ -249,13 +253,13 @@ impl Engram {
             if many.shares && unlike <= SHARED {
                 let own = self.rank * MADE / RANKS..(self.rank + 1) * MADE / RANKS;
                 let to = stream.write(&mut rows.quarter, ..unlike * MADE / RANKS)?;
-                multiply(on, &engram.table, own, unlike, &rows.codes, &rows.scales, to)?;
+                multiply(on, &mut rows.large, &engram.table, own, unlike, &rows.codes, &rows.scales, to)?;
                 gather(on, unlike, rows)?;
             } else {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
-                multiply(on, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
+                multiply(on, &mut rows.large, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
-            let program = &kernels.pending.engram;
+            let program = &kernels.attention.add_engram;
             program.add_engram(
                 stream,
                 &*kernels.two([4, own.len()], [256, 1], |shape| program.prepare_add_engram(shape))?,
@@ -310,7 +314,7 @@ impl Engram {
 fn quantize(on: On<'_>, looked: Read<'_, u16>, codes: &mut Buffer<u8>, scales: &mut Buffer<u8>) -> Result<usize> {
     let On { kernels, stream, .. } = on;
     let numbers = looked.len();
-    let program = &kernels.pending.engram;
+    let program = &kernels.head.taps;
     program.quantize_rows(
         stream,
         // A thread takes four numbers.
@@ -343,38 +347,31 @@ fn quantize_some(
 
 /// `rows` rows in fp8 times some columns of a table, for prompts. `launch_linear_fp8_prequant` with
 /// `force_prefill_kernels`.
+#[allow(clippy::too_many_arguments)]
 fn multiply<T: Plain>(
-    on: On<'_>, table: &Fp8, columns: Range<usize>, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>,
-    to: Write<'_, T>,
+    on: On<'_>, large: &mut Large, table: &Fp8, makes: Range<usize>, rows: usize, codes: &Buffer<u8>,
+    scales: &Buffer<u8>, to: Write<'_, T>,
 ) -> Result<()> {
-    let program = &on.kernels.pending.coded_tiles;
-    match rows {
-        ..=128 => product!(on, program.coded_64x64_bf16, prepare_coded_64x64_bf16, 256, [64, 64],
-                           table, columns, rows, codes, scales, to),
-        ..=1024 => product!(on, program.coded_128x128_bf16, prepare_coded_128x128_bf16, 256, [128, 128],
-                            table, columns, rows, codes, scales, to),
-        // Here cuBLASLt multiplies. If it has no plan for that, the original goes on with a kernel of its own on this
-        // rank alone, and has other bits.
-        _ => not_ported!("a product of more than 1024 rows"),
-    }
+    let (codes, scales) = (on.stream.read(codes, ..rows * LOOKED)?, on.stream.read(scales, ..rows * LOOKED / 32)?);
+    let table = Part { of: table, makes, reads: 0..LOOKED, columns: LOOKED };
+    products::rounded(on, large, &Coded::new(codes, scales, LOOKED)?, &table, to)
 }
 
 /// The quarter of the columns that a rank makes for a decode pass. `launch_linear_fp8`.
 fn multiply_few<T: Plain>(
     on: On<'_>, table: &Fp8, rank: usize, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>, to: Write<'_, T>,
 ) -> Result<()> {
-    let (few, tiles) = (&on.kernels.pending.coded_few, &on.kernels.pending.coded_tiles);
     let columns = rank * MADE / RANKS..(rank + 1) * MADE / RANKS;
     match rows {
-        ..=16 => product!(on, few.decode_16x32_bf16, prepare_decode_16x32_bf16, 128, [16, 32],
+        ..=16 => product!(on, decode_16x32_bf16, prepare_decode_16x32_bf16, 128, [16, 32],
                           table, columns, rows, codes, scales, to),
-        17..=32 => product!(on, few.decode_32x32_bf16, prepare_decode_32x32_bf16, 256, [32, 32],
+        17..=32 => product!(on, decode_32x32_bf16, prepare_decode_32x32_bf16, 256, [32, 32],
                             table, columns, rows, codes, scales, to),
-        65..=96 => product!(on, few.decode_96x32_bf16, prepare_decode_96x32_bf16, 384, [96, 32],
+        65..=96 => product!(on, decode_96x32_bf16, prepare_decode_96x32_bf16, 384, [96, 32],
                             table, columns, rows, codes, scales, to),
-        33..=128 => product!(on, few.decode_64x32_bf16, prepare_decode_64x32_bf16, 512, [64, 32],
+        33..=128 => product!(on, decode_64x32_bf16, prepare_decode_64x32_bf16, 512, [64, 32],
                              table, columns, rows, codes, scales, to),
-        _ => product!(on, tiles.coded_128x128_bf16, prepare_coded_128x128_bf16, 256, [128, 128],
+        _ => product!(on, coded_128x128_bf16, prepare_coded_128x128_bf16, 256, [128, 128],
                       table, columns, rows, codes, scales, to),
     }
 }

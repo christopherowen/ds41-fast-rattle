@@ -1,6 +1,7 @@
 -- Lists that change at one place.
 
 mod Lists where
+pub from Rattle.answers.specs.Hearing use true_or_not
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.answers.specs use change, join, join_two
 from Rattle.answers.types use stream-Delta as Delta, stream-HeardCall as HeardCall
@@ -10,10 +11,6 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌
-
-pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
-true_or_not true = inl refl
-true_or_not false = inr refl
 
 split-last : {A : Type 0} (list : List A) (at : ℕ) {last : A} → length list ≡ suc at → get_elem? list at ≡ Some last
     → list ≡ take at list ++ [ last ]

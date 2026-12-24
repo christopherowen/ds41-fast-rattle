@@ -6,9 +6,9 @@
 
 ghost {
     from Rattle.admit.specs.Memory use
-        Advanced, Allowed, Finished, Fits, Granted, HasAll, HasRoomFor, IsNext, Reaches, Same, Short, Sound, Usable, active_of,
-        adopt, child, cold, is_parked, keep_of, later, number_of, others, promised, start_at, takes, touched, wanted,
-        without, without_active
+        Advanced, Allowed, Finished, Fits, Granted, HasAll, HasRoomFor, IsNext, Reaches, Same, Short, Sound, Usable,
+        active_of, adopt, child, cold, is_parked, keep_of, later, number_of, others, promised, start_at, takes,
+        touched, wanted, without, without_active
 };
 ghost { from Rattle.pool.specs use all_away, held, slabs_of };
 ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Kept, Only, fork_takes, pages };
@@ -165,8 +165,8 @@ impl Memory {
     /// empty slot is what is left after them. Parked slots go if that makes a choice possible, but never the next one
     /// that a choice still needs.
     ///
-    /// The request is refused only if all slots run, if those that run may need too many tokens for it to fit, or if too
-    /// few pages have memory. The last can't be if all have.
+    /// The request is refused only if all slots run, if those that run may need too many tokens for it to fit, or if
+    /// too few pages have memory. The last can't be if all have.
     #[total]
     pub fn admit(&mut self, choices: &[Start], end: u32) -> Option<Admitted>
         ensures refused {
@@ -339,7 +339,8 @@ impl Memory {
         ensures no { result ≡ false → Fits start end self.now → ⊥ }
         ensures others_held {
             length self.now.slots.pool.holders
-            ≤ length self.now.slots.pool.free + length self.now.slots.pool.backing.away + held self.now.slots.pool.tables
+            ≤ length self.now.slots.pool.free + length self.now.slots.pool.backing.away
+              + held self.now.slots.pool.tables
         }
     {
         let free = self.slots.free_pages();
@@ -555,7 +556,7 @@ fn active_of(all: &[Active], slot: u32) -> Option<Active>
 }
 
 #[total]
-fn without(all: &[Parked], slot: u32) -> Vec<Parked>
+pub fn without(all: &[Parked], slot: u32) -> Vec<Parked>
     ensures { result ≡ without slot all.now }
 {
     let (mut left, mut at) = (Vec::new(), 0);

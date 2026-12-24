@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Replies {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.crew.crate.needs {𝓁} as goal
 from Rattle.crew.specs.Root use available_of, is_none, least_of, lesser, missing_from, nobody
 from Rattle.crew.types use reply-Reply as Reply
@@ -104,3 +104,19 @@ root-least-loop-index-preserved it =
     let split = one_more it.args.replies.now it.index.result it.element-replies.value it.element-replies.is in
     (omega only (small, next),
       grind only (split, next, least, has, it.if-mib-least.branch, least_of, lesser))
+
+beyond : (replies : List (Option Reply)) (index : ℕ) → length replies ≤ index → get_or replies index none ≡ none
+beyond [] zero _ = refl
+beyond [] (suc _) _ = refl
+beyond (_ ∷ _) zero far = absurd (omega only far)
+beyond (_ ∷ replies) (suc index) far = beyond replies index (omega only far)
+
+pub root-impl-Root-may_leave-returns : goal.root-impl-Root-may_leave-returns-goal
+root-impl-Root-may_leave-returns it =
+    let (_, same) = or_none it.deref.result.now (it.args.rank - 1) it.element-value.value it.element-value.is in
+    grind (it.is_some-2.ensures.value, same, it.deref.ensures.value, it.if-rank-eq0.is, it.in-Waiting.is, it.in-Stop.is)
+
+pub root-impl-Root-may_leave-returns-then-len-rank : goal.root-impl-Root-may_leave-returns-then-len-rank-goal
+root-impl-Root-may_leave-returns-then-len-rank it =
+    let none_there = beyond it.args.self.now.replies (it.args.rank - 1) (omega only (it.if-len-rank.is, it.len.ensures.value)) in
+    grind (none_there, it.if-rank-eq0.is, it.in-Waiting.is, it.in-Stop.is)

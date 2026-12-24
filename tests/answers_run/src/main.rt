@@ -13,7 +13,7 @@ use answers::response_stream::{Item, Output};
 use answers::responses::{push_error, push_response, status, Chosen, Envelope, Status};
 use answers::seen::Seen;
 use answers::stream::{Delta, Teller};
-use answers::tools::Tidy;
+use answers::tidy::Tidied;
 use answers::usage::Counts;
 use answers::{chat, frames, messages, push_http, text, text_stream, Head};
 use calls::{gather, Answer, Event, Letter, Reader};
@@ -22,22 +22,10 @@ use std::vec::Vec;
 use stops::End;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌^◌ };
-ghost { from Rattle.answers.specs use quoted };
-ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
 
 const CONTROL: u32 = 2147483648;
 // No answer here has as many events or calls. The contracts ask that their numbers don't overflow.
 const MANY: u64 = 4294967296;
-
-/// Stands in for the reader of JSON: every value that isn't text is written as a text.
-struct Quoting;
-impl Tidy for Quoting {
-    ghost tidied = { λ value. quoted (encode_all value) };
-
-    fn push(out: &mut Vec<u8>, value: &[char]) {
-        answers::write::push_quoted_text(out, value);
-    }
-}
 
 #[unconfined]
 fn main() -> u8 {
@@ -125,10 +113,10 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
 
     // Whole answers.
     let mut body = Vec::new();
-    chat::push_answer::<Quoting>(&mut body, head, &answer, &end, &counts);
+    chat::push_answer::<Tidied>(&mut body, head, &answer, &end, &counts);
     put_http(output, &body);
     body.clear();
-    messages::push_answer::<Quoting>(&mut body, head.id, &answer, &end, &counts);
+    messages::push_answer::<Tidied>(&mut body, head.id, &answer, &end, &counts);
     put_http(output, &body);
     body.clear();
     let mut whole = echo.clone();
@@ -142,7 +130,7 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     for events in steps.as_slice() {
         let mut told = Vec::new();
         if teller.started < MANY && (events.len() as u64) < MANY {
-            teller.tell::<Quoting>(events.as_slice(), &mut told);
+            teller.tell::<Tidied>(events.as_slice(), &mut told);
         }
         let mut step = Vec::new();
         for delta in told {

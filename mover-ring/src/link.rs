@@ -1,17 +1,15 @@
 //! The connection between two ranks, over both rails of their network cards: `DualRailRoceLink` of `rdma_direct4.cpp`.
 //!
 //! Each rail has a queue pair for exchanges between the two CPUs, and one that writes from slab to slab. The first rail
-//! has a third one, for messages. How they are set up, in which order, and what goes over the wire is the C++'s, so
-//! that both can form one ring.
+//! has a third one, for messages. How they are set up and what goes over the wire is the C++'s, so that both can form
+//! one ring. How a rank's cards get to the other one is up to the caller.
 
 use crate::check;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::memory::{Pages, bytes, bytes_mut};
-use crate::net::{self, Hope};
 use crate::rounds::{BOTH_RAILS, Piece, halves};
 use crate::slab::Slab;
 use crate::verbs::{Channel, Completion, Device, Domain, End, Kind, NOTHING, Pair, Queue, Region, Source, Write};
-use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,9 +17,6 @@ use std::time::{Duration, Instant};
 pub const BUFFER: usize = 16 << 20;
 /// How long an exchange or a message may take.
 pub const PATIENCE: Duration = Duration::from_secs(5);
-/// The cards' names, one for each rail, and the index of their address for RoCE v2.
-pub const CARDS: [&str; 2] = ["rocep1s0f0", "roceP2p1s0f0"];
-pub const GID_INDEX: u8 = 3;
 /// Bytes of a message at most: `kRdmaCtrlMaxPayloadBytes`.
 pub const MESSAGE: usize = MESSAGE_SLOT - 16;
 const MESSAGE_SLOT: usize = 320 << 10;
@@ -29,71 +24,36 @@ const MESSAGE_SLOTS: usize = 64;
 /// Messages that may be on their way without an answer: `kRdmaCtrlCreditWindow`.
 pub const WINDOW: u32 = 48;
 const RECEIVES: usize = 64;
-const TOKEN: u32 = 0x5244_5932;
 const NUMBERS: u32 = 0x1FFF_FFFF;
 
-/// Where the two ranks of a link meet to connect. The one with the lower number listens.
-#[derive(Clone, Copy, Debug)]
-pub struct Meeting {
-    pub address: Ipv4Addr,
-    pub port: u16,
-    pub listens: bool,
+/// The address of a card for RoCE v2.
+pub type Gid = [u8; 16];
+
+/// The names of the cards, one for each rail, and which of its addresses each uses. `DS41_VERBS`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cards {
+    pub names: [String; 2],
+    pub gid: u8,
 }
 
-/// What the other end needs of one rail: `QpInfo`.
+impl Default for Cards {
+    fn default() -> Self {
+        Self { names: ["rocep1s0f0", "roceP2p1s0f0"].map(String::from), gid: 3 }
+    }
+}
+
+/// What the other end needs of one rail, beside the card's address: `QpInfo`. A queue pair is its number and the first
+/// of the numbers that it gives its packets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Card {
-    exchange: (u32, u32),
-    key: u32,
-    direct: (u32, u32),
-    address: u64,
-    slot: u64,
-    messages: (u32, u32),
-    messages_key: u32,
-    messages_address: u64,
-    gid: [u8; 16],
-}
-
-impl Card {
-    const BYTES: usize = 72;
-
-    fn encode(&self) -> [u8; Self::BYTES] {
-        let mut bytes = [0; Self::BYTES];
-        let mut at = 0;
-        let mut put = |field: &[u8]| {
-            bytes[at..at + field.len()].copy_from_slice(field);
-            at += field.len();
-        };
-        for word in [self.exchange.0, self.exchange.1, self.key, self.direct.0] {
-            put(&word.to_le_bytes());
-        }
-        put(&self.address.to_le_bytes());
-        put(&self.slot.to_le_bytes());
-        for word in [self.direct.1, self.messages.0, self.messages.1, self.messages_key] {
-            put(&word.to_le_bytes());
-        }
-        put(&self.messages_address.to_le_bytes());
-        put(&self.gid);
-        bytes
-    }
-
-    fn decode(bytes: &[u8; Self::BYTES]) -> Self {
-        let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-        let long = |at: usize| u64::from(word(at)) | u64::from(word(at + 4)) << 32;
-        let mut gid = [0; 16];
-        gid.copy_from_slice(&bytes[56..72]);
-        Self {
-            exchange: (word(0), word(4)),
-            key: word(8),
-            direct: (word(12), word(32)),
-            address: long(16),
-            slot: long(24),
-            messages: (word(36), word(40)),
-            messages_key: word(44),
-            messages_address: long(48),
-            gid,
-        }
-    }
+pub struct Card {
+    pub exchange: (u32, u32),
+    pub key: u32,
+    pub address: u64,
+    pub direct: (u32, u32),
+    /// All 0 if this end takes no messages. Only the first rail does.
+    pub messages: (u32, u32),
+    pub messages_key: u32,
+    pub messages_address: u64,
 }
 
 /// Writes from this rank's slab into the peer's, over one rail. The ring's thread owns them while it runs.
@@ -138,7 +98,7 @@ impl Direct {
     /// have gone out, and that the piece may be written again.
     pub fn write(&self, piece: Option<Piece>, flag: u64, seq: u64, name: u64) -> Result<()> {
         let (Some(slab), Some((there, key))) = (&self.slab, self.there) else {
-            return Err(crate::error::Error("the slabs aren't connected".into()));
+            return Err(Error("the slabs aren't connected".into()));
         };
         let room = slab.len() as u64;
         let inside = |at: u64, len: u64| at <= room && len <= room - at;
@@ -204,13 +164,13 @@ impl Messages {
         })
     }
 
-    fn connect(&mut self, to: &Card, psn: u32) -> Result<()> {
+    fn connect(&mut self, to: &Card, gids: (u8, Gid), psn: u32) -> Result<()> {
         check!(to.messages.0 != 0 && to.messages_address != 0, "the peer takes no messages");
         self.pair.init()?;
         for _ in 0..RECEIVES {
             self.pair.receive()?;
         }
-        self.pair.connect(&End { pair: to.messages.0, psn: to.messages.1, gid: to.gid }, GID_INDEX, psn)?;
+        self.pair.connect(&End { pair: to.messages.0, psn: to.messages.1, gid: gids.1 }, gids.0, psn)?;
         self.there = (to.messages_address, to.messages_key);
         Ok(())
     }
@@ -301,13 +261,15 @@ struct Rail {
     direct: Option<Direct>,
     exchange: Exchange,
     card: Card,
+    /// Which address of the card this uses, and the address.
+    gid: (u8, Gid),
     // What everything above belongs to goes last.
     _domain: Arc<Domain>,
 }
 
 impl Rail {
     /// `init` of `RailState`
-    fn new(index: usize, name: &str, buffers: &[Arc<Pages>; 2], psn: u32) -> Result<Self> {
+    fn new(index: usize, name: &str, gid: u8, buffers: &[Arc<Pages>; 2], psn: u32) -> Result<Self> {
         let device = Device::open(name)?;
         let domain = Domain::new(&device)?;
         let queue = Queue::new(&device, None)?;
@@ -315,14 +277,12 @@ impl Rail {
         let incoming = Region::new(&domain, buffers[1].clone(), true)?;
         let pair = Pair::new(&domain, &queue, 128, 64)?;
         let direct = Direct::new(&domain, &device)?;
-        let gid = device.gid(GID_INDEX)?;
+        let gid = (gid, device.gid(gid)?);
         let mut card = Card {
             exchange: (pair.number(), psn),
             key: incoming.remote_key(),
             direct: (direct.pair.number(), psn + 0x100),
             address: incoming.address(),
-            slot: BUFFER as u64,
-            gid,
             ..Card::default()
         };
         // Without them the messages go over the sockets.
@@ -333,32 +293,25 @@ impl Rail {
                 (messages.incoming_region.remote_key(), messages.incoming_region.address());
         }
         let exchange = Exchange { pair, outgoing, _incoming: incoming, queue, there: (0, 0), early: None };
-        Ok(Self { messages, direct: Some(direct), exchange, card, _domain: domain })
+        Ok(Self { messages, direct: Some(direct), exchange, card, gid, _domain: domain })
     }
 
     /// `bring_up` of `RailState`
-    fn connect(&mut self, to: &Card) -> Result<()> {
+    fn connect(&mut self, to: &Card, gid: Gid) -> Result<()> {
         self.exchange.pair.init()?;
         for _ in 0..RECEIVES {
             self.exchange.pair.receive()?;
         }
-        self.exchange.pair.connect(
-            &End { pair: to.exchange.0, psn: to.exchange.1, gid: to.gid },
-            GID_INDEX,
-            self.card.exchange.1,
-        )?;
+        let (own, end) = (self.gid.0, |(pair, psn)| End { pair, psn, gid });
+        self.exchange.pair.connect(&end(to.exchange), own, self.card.exchange.1)?;
         self.exchange.there = (to.address, to.key);
         if let Some(direct) = &self.direct {
             direct.pair.init()?;
-            direct.pair.connect(
-                &End { pair: to.direct.0, psn: to.direct.1, gid: to.gid },
-                GID_INDEX,
-                self.card.direct.1,
-            )?;
+            direct.pair.connect(&end(to.direct), own, self.card.direct.1)?;
         }
         let psn = self.card.messages.1;
-        self.messages =
-            self.messages.take().and_then(|mut messages| messages.connect(to, psn).is_ok().then_some(messages));
+        let connected = |messages: &mut Messages| messages.connect(to, (own, gid), psn).is_ok();
+        self.messages = self.messages.take().and_then(|mut messages| connected(&mut messages).then_some(messages));
         Ok(())
     }
 }
@@ -453,7 +406,8 @@ pub struct Link {
     /// What goes out, and what comes in, in two halves that take turns.
     buffers: [Arc<Pages>; 2],
     number: u32,
-    broken: bool,
+    /// Both ends know each other, and no exchange has failed.
+    works: bool,
 }
 
 /// What an exchange brought. Both have the same length.
@@ -463,33 +417,57 @@ pub struct Exchanged<'a> {
 }
 
 impl Link {
-    /// Connects with the peer, or fails at `end`, or once there is no `hope`.
-    pub fn connect(meeting: Meeting, end: Instant, hope: Hope) -> Result<Self> {
-        let (fill, psn) = if meeting.listens { (0x33, 0x1000) } else { (0x55, 0x2000) };
+    /// Opens both cards, and makes all queue pairs of this end. `lower` says whether this rank is the lower one of the
+    /// two.
+    pub fn open(cards: &Cards, lower: bool) -> Result<Self> {
+        let (fill, psn) = if lower { (0x33, 0x1000) } else { (0x55, 0x2000) };
         let buffers = [Arc::new(Pages::new(BUFFER, fill)?), Arc::new(Pages::new(2 * BUFFER, 0)?)];
-        let mut rails = [Rail::new(0, CARDS[0], &buffers, psn + 1)?, Rail::new(1, CARDS[1], &buffers, psn + 2)?];
+        let rail = |i: usize| Rail::new(i, &cards.names[i], cards.gid, &buffers, psn + 1 + i as u32);
+        let rails = [rail(0)?, rail(1)?];
+        Ok(Self { rails, buffers, number: 0, works: false })
+    }
 
-        let socket = if meeting.listens {
-            net::accept(&net::listen(meeting.address, meeting.port)?, end, hope)?
-        } else {
-            net::connect(SocketAddrV4::new(meeting.address, meeting.port), end, hope)?
-        };
-        for rail in &rails {
-            net::send(&socket, &rail.card.encode(), end)?;
+    /// What the other end needs.
+    pub fn cards(&self) -> [Card; 2] {
+        self.rails.each_ref().map(|rail| rail.card)
+    }
+
+    /// The addresses of the cards of this end.
+    pub fn gids(&self) -> [Gid; 2] {
+        self.rails.each_ref().map(|rail| rail.gid.1)
+    }
+
+    /// Connects this end with the other one. Nothing may go out before that end has done the same.
+    pub fn connect(&mut self, theirs: &[Card; 2], gids: &[Gid; 2]) -> Result<()> {
+        for ((rail, card), gid) in self.rails.iter_mut().zip(theirs).zip(gids) {
+            rail.connect(card, *gid)?;
         }
-        let theirs = [Card::decode(&net::receive(&socket, end)?), Card::decode(&net::receive(&socket, end)?)];
-        for (rail, card) in rails.iter_mut().zip(&theirs) {
-            check!(card.slot == BUFFER as u64, "the peer has buffers of {} bytes", card.slot);
-            rail.connect(card)?;
+        self.works = true;
+        Ok(())
+    }
+
+    /// Shows both cards the slab, and returns the keys that the other end needs to write to it.
+    pub fn register(&mut self, slab: &Arc<Slab>) -> Result<[u32; 2]> {
+        let mut keys = [0; 2];
+        for (key, rail) in keys.iter_mut().zip(&mut self.rails) {
+            let direct = rail.direct.as_mut().ok_or_else(|| Error("the ring's thread has this link".into()))?;
+            *key = direct.register(slab)?;
         }
-        net::send(&socket, &TOKEN.to_le_bytes(), end)?;
-        check!(net::receive(&socket, end)? == TOKEN.to_le_bytes(), "the peer isn't ready");
-        Ok(Self { rails, buffers, number: 0, broken: false })
+        Ok(keys)
+    }
+
+    /// Says where the other rank's slab is.
+    pub fn bind(&mut self, address: u64, keys: [u32; 2]) {
+        for (rail, key) in self.rails.iter_mut().zip(keys) {
+            if let Some(direct) = &mut rail.direct {
+                direct.bind(address, key);
+            }
+        }
     }
 
     /// The buffer for what goes out next.
     pub fn outgoing(&mut self) -> Result<&mut [u8]> {
-        check!(!self.broken, "the link has failed before");
+        check!(self.works, "the link isn't connected, or has failed before");
         // SAFETY: `exchange` returns only once the cards have read everything, or breaks the link. No other rank may
         // write here.
         Ok(unsafe { bytes_mut(&*self.buffers[0], 0..BUFFER) })
@@ -498,10 +476,10 @@ impl Link {
     /// Sends the first `len` bytes of `outgoing` and gets as many from the peer, which has to ask for the same:
     /// `exchange_full_duplex`. `both` asks for both rails even if there is little to send.
     pub fn exchange(&mut self, len: usize, both: bool) -> Result<Exchanged<'_>> {
-        check!(!self.broken, "the link has failed before");
+        check!(self.works, "the link isn't connected, or has failed before");
         check!((1..=BUFFER).contains(&len), "an exchange of {len} bytes");
         // Whatever goes wrong now, the cards may still read and write.
-        self.broken = true;
+        self.works = false;
         let both = (both || len as u64 > BOTH_RAILS) && len >= 2;
         let number = self.number;
         let (first, second) = halves(Piece { from: 0, at: 0, len: len as u64 }, both);
@@ -517,7 +495,7 @@ impl Link {
                 self.rails[i].exchange.wait(part.len as u32, number, note(i), &mut Patience::new(PATIENCE))?;
             }
         }
-        self.broken = false;
+        self.works = true;
         self.number = number.wrapping_add(1) & NUMBERS;
         let start = (number & 1) as usize * BUFFER;
         // SAFETY: both borrows end before the next exchange. Until this rank sends that one, the peer can't begin the
@@ -528,8 +506,8 @@ impl Link {
         }
     }
 
-    /// The queue pair for messages, if this end could set it up. The peer's end may lack its own, so the ranks have to
-    /// agree over the sockets before they use it: `exchange_and_agree_capabilities`, which isn't in this crate.
+    /// The queue pair for messages, if this end could set it up. The other end may lack its own, so the ranks have to
+    /// agree before they use it: `exchange_and_agree_capabilities`, which is the caller's.
     pub fn messages(&mut self) -> Option<&mut Messages> {
         self.rails[0].messages.as_mut()
     }
@@ -551,23 +529,6 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_card_comes_back() {
-        let card = Card {
-            exchange: (1, 2),
-            key: 3,
-            direct: (4, 5),
-            address: 6 << 40,
-            slot: 7,
-            messages: (8, 9),
-            messages_key: 10,
-            messages_address: 11 << 40,
-            gid: [12; 16],
-        };
-        assert_eq!(Card::decode(&card.encode()), card);
-        assert_eq!(&card.encode()[..20], &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
-    }
 
     #[test]
     fn a_note_has_all_fields() {

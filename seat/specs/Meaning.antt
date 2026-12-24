@@ -1,0 +1,645 @@
+-- A client gets at most one answer, and it is the one that `Answer` says, however the events come.
+
+from Prim.Native.Nat use suc, ℕ
+from Rattle.http.specs use finished, is_over, run, waits
+from Rattle.http.types use Reader, Request as Asked, Why
+from Rattle.intake.types use Draft
+from Rattle.job.specs use begun, client, taken
+from Rattle.job.types use Job, Then as Next
+from Rattle.seat.specs.Line use Flow, is_empty, is_stuck, later, took
+from Rattle.seat.specs.Play use
+    Answer, Ask, Aside, Batch, Came, Enter, Look, Moment, News, Piece, Pictures, Real, Request, Say, Tick, Took,
+    and_then, answer_for, has_same, hurries, in_steps, is_calm, is_entry, late_for, news_in, number_after, play, real,
+    refuses, saying, says, silent, speaks, step, then_on
+from Rattle.seat.specs.Said use go_on, late, refused
+from Rattle.seat.specs.Step use
+    Place, add, answered, comment_for, end, entered, first_out, fresh, made, number_in, time_for, too_late
+from Rattle.seat.types use
+    Answer as Answer-of, Asks, Done, Ends, Fails, Fresh, Limits, Looks, Open, Reads, Runs, Stage, Stop,
+    Whole, Work
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+abbrev at : Stage → Flow → (until : ℕ) → Place
+at stage line until = record { stage = stage; line = line; until = until; }
+
+-- What the client is told from here on.
+abbrev out : Vocabulary → Limits → Place → List Moment → List ℕ
+out vocabulary limits place events = real (play vocabulary limits place events).0
+
+pub real-more : (one more : List Piece) → real (one ++ more) ≡ real one ++ real more
+real-more [] _ = refl
+real-more (Aside _ ∷ one) more = real-more one more
+real-more (Real bytes ∷ one) more =
+    ap (bytes ++◌) (real-more one more) ∙ sym (append_assoc bytes (real one) (real more))
+
+-- ## After the end
+
+quiet-end : (vocabulary : Vocabulary) (limits : Limits) (line : Flow) (until : ℕ) (events : List Moment)
+    → out vocabulary limits (at Ends line until) events ≡ []
+quiet-end _ _ _ _ [] = refl
+quiet-end vocabulary limits line until (Came _ _ ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (Took count now ∷ rest) =
+    grind only (quiet-end vocabulary limits (took count (later now limits.write) line) until rest)
+quiet-end vocabulary limits line until (Tick now ∷ rest) =
+    grind only (quiet-end vocabulary limits line until rest)
+quiet-end vocabulary limits line until (Request ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (Pictures ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (Look _ ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (Say _ _ ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (Ask _ ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (Enter _ _ ∷ rest) = quiet-end vocabulary limits line until rest
+quiet-end vocabulary limits line until (News _ _ _ _ ∷ rest) = quiet-end vocabulary limits line until rest
+
+abbrev goes_on : Vocabulary → Limits → List Piece → Option Place → List Moment → List Piece × Option Place
+goes_on _ _ told None _ = (told, None)
+goes_on vocabulary limits told (Some next) rest = and_then told (play vocabulary limits next rest)
+
+-- The last bytes are the last ones.
+last-word : (vocabulary : Vocabulary) (limits : Limits) (line : Flow) (last : List ℕ) (cancel : Option ℕ) (now : ℕ)
+    → (rest : List Moment)
+    → real (goes_on vocabulary limits [ Real last ] (end line last cancel now limits).0 rest).0 ≡ last
+last-word vocabulary limits line last cancel now rest =
+    grind only (append-nil last, quiet-end vocabulary limits (add now limits last line) 0 rest)
+
+-- ## While the engine works
+
+record Heard (vocabulary : Vocabulary) (work : Work) (events : List Moment) (told : List ℕ) : Type 0 where
+  heard : ℕ
+  is_late : Bool
+  bytes : told ≡ answer_for vocabulary work (take heard (news_in events)) is_late
+
+abbrev RunsRight : Vocabulary → Limits → (id : ℕ) → List Moment → Type 0
+RunsRight vocabulary limits id events = (work : Work) (line : Flow) (until : ℕ)
+    → Heard vocabulary work events (out vocabulary limits (at (Runs id work) line until) events)
+
+runs-news : (vocabulary : Vocabulary) (limits : Limits) (id : ℕ) (rest : List Moment)
+    → RunsRight vocabulary limits id rest
+    → (tokens : List ℕ) (done : Option Done) (cached now : ℕ) → (work : Work) (line : Flow) (until : ℕ)
+    → Heard vocabulary work (News tokens done cached now ∷ rest)
+        (out vocabulary limits (at (Runs id work) line until) (News tokens done cached now ∷ rest))
+runs-news vocabulary limits id rest more tokens done cached now work line until =
+    elim (true_or_not (ltb limits.waits (length line.left))) [
+      | inl crowded ↦ record { heard = 0; is_late = false; bytes = grind only crowded }
+      | inr fits ↦ by fits (made vocabulary work tokens done cached).work refl
+    ]
+  where
+    by : ltb limits.waits (length line.left) ≡ false
+        → (next : Option Work) → (made vocabulary work tokens done cached).work ≡ next
+        → Heard vocabulary work (News tokens done cached now ∷ rest)
+            (out vocabulary limits (at (Runs id work) line until) (News tokens done cached now ∷ rest))
+    by fits None is = record {
+      heard = 1;
+      is_late = false;
+      bytes = grind only
+        ( fits, is, append-nil (made vocabulary work tokens done cached).out,
+          quiet-end vocabulary limits (add now limits (made vocabulary work tokens done cached).out line) 0 rest );
+    }
+    by fits (Some next) is =
+        let all = more next (add now limits (made vocabulary work tokens done cached).out line) until in
+        record {
+          heard = suc all.heard;
+          is_late = all.is_late;
+          bytes = grind only
+            ( fits, is, all.bytes,
+              append_assoc (made vocabulary work tokens done cached).out
+                (saying vocabulary next (take all.heard (news_in rest))).0
+                (late_for all.is_late (saying vocabulary next (take all.heard (news_in rest))).1) );
+        }
+
+runs-tick : (vocabulary : Vocabulary) (limits : Limits) (id : ℕ) (rest : List Moment)
+    → RunsRight vocabulary limits id rest
+    → (now : ℕ) → (work : Work) (line : Flow) (until : ℕ)
+    → Heard vocabulary work (Tick now ∷ rest)
+        (out vocabulary limits (at (Runs id work) line until) (Tick now ∷ rest))
+runs-tick vocabulary limits id rest more now work line until = elim (true_or_not (is_stuck now line)) [
+  | inl stuck ↦ record { heard = 0; is_late = false; bytes = grind only stuck }
+  | inr goes ↦ elim (true_or_not (leb until now)) [
+    | inl over ↦ record {
+        heard = 0;
+        is_late = true;
+        bytes = grind only (goes, over, last-word vocabulary limits line (too_late work) (Some id) now rest);
+      }
+    | inr early ↦ elim (true_or_not (is_empty line.left && leb line.alive now)) [
+      | inl quiet ↦
+          let all = more work (add now limits (comment_for (Runs id work)) line) until in
+          record { heard = all.heard; is_late = all.is_late; bytes = grind only (goes, early, quiet, all.bytes) }
+      | inr busy ↦
+          let all = more work line until in
+          record { heard = all.heard; is_late = all.is_late; bytes = grind only (goes, early, busy, all.bytes) }
+    ]
+  ]
+]
+
+runs-right : (vocabulary : Vocabulary) (limits : Limits) (id : ℕ) (events : List Moment)
+    → RunsRight vocabulary limits id events
+runs-right _ _ _ [] _ _ _ = record { heard = 0; is_late = false; bytes = refl }
+runs-right vocabulary limits id (News tokens done cached now ∷ rest) work line until =
+    runs-news vocabulary limits id rest (runs-right vocabulary limits id rest) tokens done cached now work line until
+runs-right vocabulary limits id (Tick now ∷ rest) work line until =
+    runs-tick vocabulary limits id rest (runs-right vocabulary limits id rest) now work line until
+runs-right vocabulary limits id (Took count now ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work (took count (later now limits.write) line) until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Came _ _ ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Request ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Pictures ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Look _ ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Say _ _ ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Ask _ ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+runs-right vocabulary limits id (Enter _ _ ∷ rest) work line until =
+    let all = runs-right vocabulary limits id rest work line until in
+    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
+
+-- ## Before it
+
+abbrev More : Vocabulary → Moment → List Moment → (told : List ℕ) → Type 0
+More vocabulary event rest told = Answer vocabulary rest told → Answer vocabulary (event ∷ rest) told
+
+more : (vocabulary : Vocabulary) (event : Moment) (rest : List Moment) (told : List ℕ) → More vocabulary event rest told
+more _ _ _ _ silent = silent
+more _ _ _ _ (refuses why) = refuses why
+more _ _ _ _ hurries = hurries
+more _ event _ _ (says before after answer now is) = says (event ∷ before) after answer now (ap (event ∷◌) is)
+more _ event _ _ (speaks before between after work id now heard is_late is) =
+    speaks (event ∷ before) between after work id now heard is_late (ap (event ∷◌) is)
+
+-- What a client can get when the engine is asked already.
+data Answered (vocabulary : Vocabulary) (work : Work) (events : List Moment) : (told : List ℕ) → Type 0 where
+  nothing : Answered vocabulary work events []
+  answers : (before after : List Moment) (answer : List ℕ) (now : ℕ) → events ≡ before ++ Say answer now ∷ after
+      → Answered vocabulary work events answer
+  spoke : (between after : List Moment) (id now heard : ℕ) (is_late : Bool)
+      → events ≡ between ++ Enter id now ∷ after
+      → Answered vocabulary work events
+          (first_out work ++ answer_for vocabulary work (take heard (news_in after)) is_late)
+
+next-one : (vocabulary : Vocabulary) (work : Work) (event : Moment) (rest : List Moment) (out : List ℕ)
+    → Answered vocabulary work rest out → Answered vocabulary work (event ∷ rest) out
+next-one _ _ _ _ _ nothing = nothing
+next-one _ _ event _ _ (answers before after answer now is) =
+    answers (event ∷ before) after answer now (ap (event ∷◌) is)
+next-one _ _ event _ _ (spoke between after id now heard is_late is) =
+    spoke (event ∷ between) after id now heard is_late (ap (event ∷◌) is)
+
+asks-right : (vocabulary : Vocabulary) (limits : Limits) (work : Work) (events : List Moment)
+    → (line : Flow) (until : ℕ)
+    → Answered vocabulary work events (out vocabulary limits (at (Asks work) line until) events)
+asks-right _ _ _ [] _ _ = nothing
+asks-right vocabulary limits work (Enter id now ∷ rest) line until =
+    let line = add now limits (first_out work) line in
+    let all = runs-right vocabulary limits id rest work line (later now (time_for work limits)) in
+    subst (λ out. Answered vocabulary work (Enter id now ∷ rest) (first_out work ++ out)) (sym all.bytes)
+      (spoke [] rest id now all.heard all.is_late refl)
+asks-right vocabulary limits work (Say answer now ∷ rest) line until =
+    subst (λ out. Answered vocabulary work (Say answer now ∷ rest) out)
+      (grind only (last-word vocabulary limits line answer None now rest)) (answers [] rest answer now refl)
+asks-right vocabulary limits work (Tick now ∷ rest) line until = elim (true_or_not (is_stuck now line)) [
+  | inl stuck ↦ subst (λ out. Answered vocabulary work (Tick now ∷ rest) out) (sym (grind only stuck)) nothing
+  | inr goes ↦ elim (true_or_not (leb until now)) [
+    | inl over ↦ next-one vocabulary work (Tick now) rest _
+        (subst (λ out. Answered vocabulary work rest out) (grind only (goes, over))
+          (asks-right vocabulary limits work rest line until))
+    | inr early ↦ elim (true_or_not (is_empty line.left && leb line.alive now)) [
+      | inl quiet ↦ next-one vocabulary work (Tick now) rest _
+          (subst (λ out. Answered vocabulary work rest out) (grind only (goes, early, quiet))
+            (asks-right vocabulary limits work rest line until))
+      | inr busy ↦ next-one vocabulary work (Tick now) rest _
+          (subst (λ out. Answered vocabulary work rest out) (grind only (goes, early, busy))
+            (asks-right vocabulary limits work rest line until))
+    ]
+  ]
+]
+asks-right vocabulary limits work (Took count now ∷ rest) line until =
+    next-one vocabulary work (Took count now) rest _
+      (asks-right vocabulary limits work rest (took count (later now limits.write) line) until)
+asks-right vocabulary limits work (Came bytes now ∷ rest) line until =
+    next-one vocabulary work (Came bytes now) rest _ (asks-right vocabulary limits work rest line until)
+asks-right vocabulary limits work (Request ∷ rest) line until =
+    next-one vocabulary work Request rest _ (asks-right vocabulary limits work rest line until)
+asks-right vocabulary limits work (Pictures ∷ rest) line until =
+    next-one vocabulary work Pictures rest _ (asks-right vocabulary limits work rest line until)
+asks-right vocabulary limits work (Look draft ∷ rest) line until =
+    next-one vocabulary work (Look draft) rest _ (asks-right vocabulary limits work rest line until)
+asks-right vocabulary limits work (Ask other ∷ rest) line until =
+    next-one vocabulary work (Ask other) rest _ (asks-right vocabulary limits work rest line until)
+asks-right vocabulary limits work (News tokens done cached now ∷ rest) line until =
+    next-one vocabulary work (News tokens done cached now) rest _ (asks-right vocabulary limits work rest line until)
+
+abbrev IsEarly : Stage → Type 0
+IsEarly (Reads _ _) = ⊤
+IsEarly (Whole _) = ⊤
+IsEarly Open = ⊤
+IsEarly (Looks _) = ⊤
+IsEarly _ = ⊥
+
+asked-first : (vocabulary : Vocabulary) (work : Work) (rest : List Moment) (out : List ℕ)
+    → Answered vocabulary work rest out → Answer vocabulary (Ask work ∷ rest) out
+asked-first _ _ _ _ nothing = silent
+asked-first _ work _ _ (answers before after answer now is) =
+    says (Ask work ∷ before) after answer now (ap (Ask work ∷◌) is)
+asked-first _ work _ _ (spoke between after id now heard is_late is) =
+    speaks [] between after work id now heard is_late (ap (Ask work ∷◌) is)
+
+abbrev EarlyRight : Vocabulary → Limits → List Moment → Type 0
+EarlyRight vocabulary limits events = (stage : Stage) (line : Flow) (until : ℕ) → IsEarly stage
+    → Answer vocabulary events (out vocabulary limits (at stage line until) events)
+
+read-word : (vocabulary : Vocabulary) (limits : Limits) (rest : List Moment) → EarlyRight vocabulary limits rest
+    → (reader : Reader) (told : Bool) (bytes : List ℕ) (now : ℕ) (line : Flow) (until : ℕ)
+    → Answer vocabulary (Came bytes now ∷ rest)
+        (out vocabulary limits (at (Reads reader told) line until) (Came bytes now ∷ rest))
+read-word vocabulary limits rest early reader told bytes now line until =
+    elim (true_or_not (is_over next.stage)) [
+      | inl over ↦ whole over (finished next) refl
+      | inr goes ↦ elim (true_or_not (not told && waits next)) [
+        | inl tells ↦ more vocabulary (Came bytes now) rest _
+            (subst (λ out. Answer vocabulary rest out) (grind only (goes, tells))
+              (early (Reads next (told || true)) (add now limits go_on line) until tt))
+        | inr still ↦ more vocabulary (Came bytes now) rest _
+            (subst (λ out. Answer vocabulary rest out) (grind only (goes, still))
+              (early (Reads next (told || false)) line until tt))
+      ]
+    ]
+  where
+    next : Reader
+    next = run reader bytes
+    whole : is_over (run reader bytes).stage ≡ true → (all : Result Asked Why) → finished (run reader bytes) ≡ all
+        → Answer vocabulary (Came bytes now ∷ rest)
+            (out vocabulary limits (at (Reads reader told) line until) (Came bytes now ∷ rest))
+    whole over (Ok request) is = more vocabulary (Came bytes now) rest _
+        (subst (λ out. Answer vocabulary rest out) (grind only (over, is)) (early (Whole request) line until tt))
+    whole over (Err why) is = subst (λ out. Answer vocabulary (Came bytes now ∷ rest) out)
+        (grind only (over, is, last-word vocabulary limits line (refused why) None now rest)) (refuses why)
+
+early-tick : (vocabulary : Vocabulary) (limits : Limits) (rest : List Moment) → EarlyRight vocabulary limits rest
+    → (now : ℕ) (stage : Stage) (line : Flow) (until : ℕ) → IsEarly stage
+    → Answer vocabulary (Tick now ∷ rest) (out vocabulary limits (at stage line until) (Tick now ∷ rest))
+early-tick vocabulary limits rest early now stage line until is = elim (true_or_not (is_stuck now line)) [
+  | inl stuck ↦ subst (λ out. Answer vocabulary (Tick now ∷ rest) out) (sym (grind only stuck)) silent
+  | inr goes ↦ elim (true_or_not (leb until now)) [
+    | inl over ↦ by goes over stage is
+    | inr soon ↦ more vocabulary (Tick now) rest _
+        (subst (λ out. Answer vocabulary rest out) (quiet goes soon stage is) (early stage line until is))
+  ]
+]
+  where
+    quiet : is_stuck now line ≡ false → leb until now ≡ false → (stage : Stage) → IsEarly stage
+        → out vocabulary limits (at stage line until) rest
+          ≡ out vocabulary limits (at stage line until) (Tick now ∷ rest)
+    quiet goes soon (Reads _ _) _ = grind only (goes, soon)
+    quiet goes soon (Whole _) _ = grind only (goes, soon)
+    quiet goes soon Open _ = grind only (goes, soon)
+    quiet goes soon (Looks _) _ = grind only (goes, soon)
+    quiet _ _ (Asks _) is = elim is [ ]
+    quiet _ _ (Runs _ _) is = elim is [ ]
+    quiet _ _ Ends is = elim is [ ]
+    by : is_stuck now line ≡ false → leb until now ≡ true → (stage : Stage) → IsEarly stage
+        → Answer vocabulary (Tick now ∷ rest) (out vocabulary limits (at stage line until) (Tick now ∷ rest))
+    by goes over (Reads reader told) _ = subst (λ out. Answer vocabulary (Tick now ∷ rest) out)
+        (grind only (goes, over, last-word vocabulary limits line late None now rest)) hurries
+    by goes over (Whole request) _ = more vocabulary (Tick now) rest _
+        (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early (Whole request) line until tt))
+    by goes over Open _ = more vocabulary (Tick now) rest _
+        (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early Open line until tt))
+    by goes over (Looks draft) _ = more vocabulary (Tick now) rest _
+        (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early (Looks draft) line until tt))
+    by _ _ (Asks _) is = elim is [ ]
+    by _ _ (Runs _ _) is = elim is [ ]
+    by _ _ Ends is = elim is [ ]
+
+early-right : (vocabulary : Vocabulary) (limits : Limits) (events : List Moment) → EarlyRight vocabulary limits events
+early-right _ _ [] _ _ _ _ = silent
+early-right vocabulary limits (Tick now ∷ rest) stage line until is =
+    early-tick vocabulary limits rest (early-right vocabulary limits rest) now stage line until is
+early-right vocabulary limits (Came bytes now ∷ rest) (Reads reader told) line until _ =
+    read-word vocabulary limits rest (early-right vocabulary limits rest) reader told bytes now line until
+early-right vocabulary limits (Request ∷ rest) (Whole _) line until _ =
+    more vocabulary Request rest _ (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (Pictures ∷ rest) (Looks _) line until _ =
+    more vocabulary Pictures rest _ (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (Look draft ∷ rest) Open line until _ =
+    more vocabulary (Look draft) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right vocabulary limits (Say answer now ∷ rest) Open line until _ =
+    subst (λ out. Answer vocabulary (Say answer now ∷ rest) out)
+      (grind only (last-word vocabulary limits line answer None now rest)) (says [] rest answer now refl)
+early-right vocabulary limits (Ask work ∷ rest) Open line until _ =
+    asked-first vocabulary work rest _ (asks-right vocabulary limits work rest line until)
+early-right vocabulary limits (Took count now ∷ rest) (Reads reader told) line until _ =
+    more vocabulary (Took count now) rest _
+      (early-right vocabulary limits rest (Reads reader told) (took count (later now limits.write) line) until tt)
+early-right vocabulary limits (Took count now ∷ rest) (Whole request) line until _ =
+    more vocabulary (Took count now) rest _
+      (early-right vocabulary limits rest (Whole request) (took count (later now limits.write) line) until tt)
+early-right vocabulary limits (Took count now ∷ rest) Open line until _ =
+    more vocabulary (Took count now) rest _
+      (early-right vocabulary limits rest Open (took count (later now limits.write) line) until tt)
+early-right vocabulary limits (Took count now ∷ rest) (Looks draft) line until _ =
+    more vocabulary (Took count now) rest _
+      (early-right vocabulary limits rest (Looks draft) (took count (later now limits.write) line) until tt)
+early-right vocabulary limits (Came bytes now ∷ rest) (Whole request) line until _ =
+    more vocabulary (Came bytes now) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (Came bytes now ∷ rest) Open line until _ =
+    more vocabulary (Came bytes now) rest _ (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (Came bytes now ∷ rest) (Looks draft) line until _ =
+    more vocabulary (Came bytes now) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right vocabulary limits (Request ∷ rest) (Reads reader told) line until _ =
+    more vocabulary Request rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (Request ∷ rest) Open line until _ =
+    more vocabulary Request rest _ (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (Request ∷ rest) (Looks draft) line until _ =
+    more vocabulary Request rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right vocabulary limits (Pictures ∷ rest) (Reads reader told) line until _ =
+    more vocabulary Pictures rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (Pictures ∷ rest) (Whole request) line until _ =
+    more vocabulary Pictures rest _ (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (Pictures ∷ rest) Open line until _ =
+    more vocabulary Pictures rest _ (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (Look other ∷ rest) (Reads reader told) line until _ =
+    more vocabulary (Look other) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (Look other ∷ rest) (Whole request) line until _ =
+    more vocabulary (Look other) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (Look other ∷ rest) (Looks draft) line until _ =
+    more vocabulary (Look other) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right vocabulary limits (Say answer now ∷ rest) (Reads reader told) line until _ =
+    more vocabulary (Say answer now) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (Say answer now ∷ rest) (Whole request) line until _ =
+    more vocabulary (Say answer now) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (Say answer now ∷ rest) (Looks _) line until _ =
+    subst (λ out. Answer vocabulary (Say answer now ∷ rest) out)
+      (grind only (last-word vocabulary limits line answer None now rest)) (says [] rest answer now refl)
+early-right vocabulary limits (Ask work ∷ rest) (Reads reader told) line until _ =
+    more vocabulary (Ask work) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (Ask work ∷ rest) (Whole request) line until _ =
+    more vocabulary (Ask work) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (Ask work ∷ rest) (Looks draft) line until _ =
+    more vocabulary (Ask work) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right vocabulary limits (Enter id now ∷ rest) (Reads reader told) line until _ =
+    more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (Enter id now ∷ rest) (Whole request) line until _ =
+    more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (Enter id now ∷ rest) Open line until _ =
+    more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (Enter id now ∷ rest) (Looks draft) line until _ =
+    more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right vocabulary limits (News tokens done cached now ∷ rest) (Reads reader told) line until _ =
+    more vocabulary (News tokens done cached now) rest _
+      (early-right vocabulary limits rest (Reads reader told) line until tt)
+early-right vocabulary limits (News tokens done cached now ∷ rest) (Whole request) line until _ =
+    more vocabulary (News tokens done cached now) rest _
+      (early-right vocabulary limits rest (Whole request) line until tt)
+early-right vocabulary limits (News tokens done cached now ∷ rest) Open line until _ =
+    more vocabulary (News tokens done cached now) rest _
+      (early-right vocabulary limits rest Open line until tt)
+early-right vocabulary limits (News tokens done cached now ∷ rest) (Looks draft) line until _ =
+    more vocabulary (News tokens done cached now) rest _
+      (early-right vocabulary limits rest (Looks draft) line until tt)
+early-right _ _ (_ ∷ _) (Asks _) _ _ is = elim is [ ]
+early-right _ _ (_ ∷ _) (Runs _ _) _ _ is = elim is [ ]
+early-right _ _ (_ ∷ _) Ends _ _ is = elim is [ ]
+
+-- Whatever happens, in whatever order, a new client gets one answer at most. If the engine makes it, it is the answer
+-- for the tokens of its own request.
+pub one-answer : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (events : List Moment)
+    → Answer vocabulary events (real (play vocabulary limits (fresh now limits) events).0)
+one-answer vocabulary limits now events =
+    early-right vocabulary limits events _ _ _ tt
+
+-- ## If all goes well
+
+abbrev calm_after : Vocabulary → Limits → Option Place → List Moment → Bool
+calm_after _ _ None _ = true
+calm_after vocabulary limits (Some next) rest = is_calm vocabulary limits next rest
+
+-- As long as neither the client nor the engine is too slow, the client is told all of the news, and nothing else.
+pub all-told : (vocabulary : Vocabulary) (limits : Limits) (id : ℕ) (events : List Moment)
+    → (work : Work) (line : Flow) (until : ℕ)
+    → is_calm vocabulary limits (at (Runs id work) line until) events ≡ true
+    → real (play vocabulary limits (at (Runs id work) line until) events).0
+      ≡ (saying vocabulary work (news_in events)).0
+all-told _ _ _ [] _ _ _ _ = refl
+all-told vocabulary limits id (News tokens done cached now ∷ rest) work line until calm =
+    by (all-told vocabulary limits id rest) (made vocabulary work tokens done cached).work refl
+  where
+    said : List ℕ
+    said = (made vocabulary work tokens done cached).out
+    Told : Type 0
+    Told = (work : Work) (line : Flow) (until : ℕ)
+        → is_calm vocabulary limits (at (Runs id work) line until) rest ≡ true
+        → real (play vocabulary limits (at (Runs id work) line until) rest).0
+          ≡ (saying vocabulary work (news_in rest)).0
+    by : Told → (next : Option Work) → (made vocabulary work tokens done cached).work ≡ next
+        → real (play vocabulary limits (at (Runs id work) line until) (News tokens done cached now ∷ rest)).0
+          ≡ (saying vocabulary work (news_in (News tokens done cached now ∷ rest))).0
+    by _ None is = grind only (calm, is, append-nil said, quiet-end vocabulary limits (add now limits said line) 0 rest)
+    by more (Some next) is = grind only (calm, is, more next (add now limits said line) until)
+all-told vocabulary limits id (Tick now ∷ rest) work line until calm =
+    elim (true_or_not (is_empty line.left && leb line.alive now)) [
+      | inl quiet ↦ grind only
+          ( calm, quiet,
+            all-told vocabulary limits id rest work (add now limits (comment_for (Runs id work)) line) until )
+      | inr busy ↦ grind only (calm, busy, all-told vocabulary limits id rest work line until)
+    ]
+all-told vocabulary limits id (Took count now ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work (took count (later now limits.write) line) until calm
+all-told vocabulary limits id (Came _ _ ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+all-told vocabulary limits id (Request ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+all-told vocabulary limits id (Pictures ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+all-told vocabulary limits id (Look _ ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+all-told vocabulary limits id (Say _ _ ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+all-told vocabulary limits id (Ask _ ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+all-told vocabulary limits id (Enter _ _ ∷ rest) work line until calm =
+    all-told vocabulary limits id rest work line until calm
+
+abbrev pub code_for : Done → ℕ
+code_for Stop = 1
+code_for _ = 2
+
+abbrev pub is_whole_end : Done → Bool
+is_whole_end (Fails _) = false
+is_whole_end _ = true
+
+-- And that is what `job` says of these tokens. `whole` and `streamed` there say what it means.
+pub saying-is-client : (vocabulary : Vocabulary) (done : Done) → is_whole_end done ≡ true
+    → (cached : ℕ) (steps : List (List ℕ)) (last out : List ℕ) (job : Job)
+    → client vocabulary job steps last (code_for done) ≡ Some out
+    → (saying vocabulary (Answer-of job) (in_steps steps last done cached)).0 ≡ out
+saying-is-client vocabulary done whole cached [] last out job is =
+    by (taken vocabulary job last (Some (code_for done))).1 refl
+  where
+    by : (then : Next) → (taken vocabulary job last (Some (code_for done))).1 ≡ then
+        → (saying vocabulary (Answer-of job) (in_steps [] last done cached)).0 ≡ out
+    by (Next.Goes next) goes =
+        grind only (whole, is, goes, append-nil (taken vocabulary job last (Some (code_for done))).0)
+    by (Next.Over runs) over = grind only (whole, is, over)
+    by (Next.Fails runs) fails = absurd (grind only (whole, is, fails))
+saying-is-client vocabulary done whole cached (step ∷ steps) last out job is =
+    by (saying-is-client vocabulary done whole cached steps last) (taken vocabulary job step None).1 refl
+  where
+    Said : Type 0
+    Said = (out : List ℕ) (job : Job) → client vocabulary job steps last (code_for done) ≡ Some out
+        → (saying vocabulary (Answer-of job) (in_steps steps last done cached)).0 ≡ out
+    by : Said → (then : Next) → (taken vocabulary job step None).1 ≡ then
+        → (saying vocabulary (Answer-of job) (in_steps (step ∷ steps) last done cached)).0 ≡ out
+    by later (Next.Goes next) goes = more (client vocabulary next steps last (code_for done)) refl
+      where
+        more : (all : Option (List ℕ)) → client vocabulary next steps last (code_for done) ≡ all
+            → (saying vocabulary (Answer-of job) (in_steps (step ∷ steps) last done cached)).0 ≡ out
+        more None never = absurd (grind only (is, goes, never))
+        more (Some all) some = grind only (is, goes, some, later all next some)
+    by _ (Next.Over runs) over = grind only (is, over)
+    by _ (Next.Fails runs) fails = absurd (grind only (is, fails))
+
+then-more : (told out : List ℕ) (work : Option Work) (more : Work → List ℕ × Option Work)
+    → (then_on (told ++ out) work more).0 ≡ told ++ (then_on out work more).0
+then-more _ _ None _ = refl
+then-more told out (Some next) more = append_assoc told out (more next).0
+
+-- The client is first told how the answer begins.
+pub begins-first : (vocabulary : Vocabulary) (done : Done) (cached : ℕ) (steps : List (List ℕ)) (last : List ℕ)
+    → (job : Job)
+    → (saying vocabulary (Fresh job) (in_steps steps last done cached)).0
+      ≡ (begun job cached).0
+        ++ (saying vocabulary (Answer-of (begun job cached).1) (in_steps steps last done cached)).0
+begins-first vocabulary done cached steps last job = by steps
+  where
+    next : Job
+    next = (begun job cached).1
+    told : List ℕ
+    told = (begun job cached).0
+    first : (tokens : List ℕ) (ends : Option Done) (rest : List Batch)
+        → (saying vocabulary (Fresh job) (record { tokens = tokens; done = ends; cached = cached; } ∷ rest)).0
+          ≡ told ++ (saying vocabulary (Answer-of next)
+              (record { tokens = tokens; done = ends; cached = cached; } ∷ rest)).0
+    first tokens ends rest =
+        let made = answered vocabulary next tokens ends in
+        then-more told made.out made.work (λ next. saying vocabulary next rest)
+    by : (steps : List (List ℕ))
+        → (saying vocabulary (Fresh job) (in_steps steps last done cached)).0
+          ≡ told ++ (saying vocabulary (Answer-of next) (in_steps steps last done cached)).0
+    by [] = first last (Some done) []
+    by (step ∷ steps) = first step None (in_steps steps last done cached)
+
+-- ## Whose request it is
+
+pub eqb-same : (n : ℕ) → eqb n n ≡ true
+eqb-same n = grind
+
+abbrev Same : Vocabulary → Limits → Place → Moment → Type 0
+Same vocabulary limits place event =
+    has_same (number_after (step vocabulary limits place event).0) (number_in place.stage) ≡ true
+
+same-news : (vocabulary : Vocabulary) (limits : Limits) (stage : Stage) (line : Flow) (until : ℕ)
+    → (tokens : List ℕ) (done : Option Done) (cached now : ℕ)
+    → Same vocabulary limits (at stage line until) (News tokens done cached now)
+same-news vocabulary limits (Runs id work) line until tokens done cached now =
+    by (made vocabulary work tokens done cached).work refl
+  where
+    by : (next : Option Work) → (made vocabulary work tokens done cached).work ≡ next
+        → Same vocabulary limits (at (Runs id work) line until) (News tokens done cached now)
+    by None is = grind only (is, eqb-same id)
+    by (Some next) is = grind only (is, eqb-same id)
+same-news _ _ (Reads _ _) _ _ _ _ _ _ = refl
+same-news _ _ (Whole _) _ _ _ _ _ _ = refl
+same-news _ _ Open _ _ _ _ _ _ = refl
+same-news _ _ (Looks _) _ _ _ _ _ _ = refl
+same-news _ _ (Asks _) _ _ _ _ _ _ = refl
+same-news _ _ Ends _ _ _ _ _ _ = refl
+
+-- Nothing but `Enter` gives a connection the number of a request.
+pub number-kept : (vocabulary : Vocabulary) (limits : Limits) (stage : Stage) (line : Flow) (until : ℕ) (event : Moment)
+    → is_entry event ≡ false
+    → has_same (number_after (step vocabulary limits (at stage line until) event).0) (number_in stage) ≡ true
+number-kept vocabulary limits stage line until (News tokens done cached now) _ =
+    same-news vocabulary limits stage line until tokens done cached now
+number-kept vocabulary limits (Reads reader told) line until (Came bytes now) _ =
+    by (finished (run reader bytes)) refl
+  where
+    by : (all : Result Asked Why) → finished (run reader bytes) ≡ all
+        → Same vocabulary limits (at (Reads reader told) line until) (Came bytes now)
+    by (Ok request) is = grind only is
+    by (Err why) is = grind only is
+number-kept vocabulary limits (Whole request) line until (Came bytes now) _ = grind
+number-kept vocabulary limits Open line until (Came bytes now) _ = grind
+number-kept vocabulary limits (Looks draft) line until (Came bytes now) _ = grind
+number-kept vocabulary limits (Asks work) line until (Came bytes now) _ = grind
+number-kept vocabulary limits (Runs id work) line until (Came bytes now) _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until (Came bytes now) _ = grind
+number-kept vocabulary limits (Reads reader told) line until (Took count now) _ = grind
+number-kept vocabulary limits (Whole request) line until (Took count now) _ = grind
+number-kept vocabulary limits Open line until (Took count now) _ = grind
+number-kept vocabulary limits (Looks draft) line until (Took count now) _ = grind
+number-kept vocabulary limits (Asks work) line until (Took count now) _ = grind
+number-kept vocabulary limits (Runs id work) line until (Took count now) _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until (Took count now) _ = grind
+number-kept vocabulary limits (Reads reader told) line until (Tick now) _ = grind
+number-kept vocabulary limits (Whole request) line until (Tick now) _ = grind
+number-kept vocabulary limits Open line until (Tick now) _ = grind
+number-kept vocabulary limits (Looks draft) line until (Tick now) _ = grind
+number-kept vocabulary limits (Asks work) line until (Tick now) _ = grind
+number-kept vocabulary limits (Runs id work) line until (Tick now) _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until (Tick now) _ = grind
+number-kept vocabulary limits (Reads reader told) line until Request _ = grind
+number-kept vocabulary limits (Whole request) line until Request _ = grind
+number-kept vocabulary limits Open line until Request _ = grind
+number-kept vocabulary limits (Looks draft) line until Request _ = grind
+number-kept vocabulary limits (Asks work) line until Request _ = grind
+number-kept vocabulary limits (Runs id work) line until Request _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until Request _ = grind
+number-kept vocabulary limits (Reads reader told) line until Pictures _ = grind
+number-kept vocabulary limits (Whole request) line until Pictures _ = grind
+number-kept vocabulary limits Open line until Pictures _ = grind
+number-kept vocabulary limits (Looks draft) line until Pictures _ = grind
+number-kept vocabulary limits (Asks work) line until Pictures _ = grind
+number-kept vocabulary limits (Runs id work) line until Pictures _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until Pictures _ = grind
+number-kept vocabulary limits (Reads reader told) line until (Look draft) _ = grind
+number-kept vocabulary limits (Whole request) line until (Look draft) _ = grind
+number-kept vocabulary limits Open line until (Look draft) _ = grind
+number-kept vocabulary limits (Looks other) line until (Look draft) _ = grind
+number-kept vocabulary limits (Asks work) line until (Look draft) _ = grind
+number-kept vocabulary limits (Runs id work) line until (Look draft) _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until (Look draft) _ = grind
+number-kept vocabulary limits (Reads reader told) line until (Say answer now) _ = grind
+number-kept vocabulary limits (Whole request) line until (Say answer now) _ = grind
+number-kept vocabulary limits Open line until (Say answer now) _ = grind
+number-kept vocabulary limits (Looks draft) line until (Say answer now) _ = grind
+number-kept vocabulary limits (Asks work) line until (Say answer now) _ = grind
+number-kept vocabulary limits (Runs id work) line until (Say answer now) _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until (Say answer now) _ = grind
+number-kept vocabulary limits (Reads reader told) line until (Ask work) _ = grind
+number-kept vocabulary limits (Whole request) line until (Ask work) _ = grind
+number-kept vocabulary limits Open line until (Ask work) _ = grind
+number-kept vocabulary limits (Looks draft) line until (Ask work) _ = grind
+number-kept vocabulary limits (Asks other) line until (Ask work) _ = grind
+number-kept vocabulary limits (Runs id other) line until (Ask work) _ = grind (eqb-same id)
+number-kept vocabulary limits Ends line until (Ask work) _ = grind
+number-kept _ _ _ _ _ (Enter _ _) never = absurd (grind only never)

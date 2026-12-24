@@ -63,6 +63,17 @@ memory-impl-Memory-refuses-overflow_add-wanted it =
     omega only (it.wanted.ensures.value, it.fork_pages.ensures.value, few-for-one it.args.end it.ranges.end,
       few-pages {now = it.args.self.now} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
 
+pub memory-slabs-impl-Memory-must-overflow_add-wanted : goal.memory-slabs-impl-Memory-must-overflow_add-wanted-goal
+memory-slabs-impl-Memory-must-overflow_add-wanted it =
+    omega only (it.wanted.ensures.value, it.fork_pages.ensures.value, few-for-one it.args.end it.ranges.end,
+      few-pages {now = it.args.self.now} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
+
+pub memory-slabs-impl-Memory-must-returns : goal.memory-slabs-impl-Memory-must-returns-goal
+memory-slabs-impl-Memory-must-returns it = elim it.if-wanted-there.branch [
+      | inl way ↦ omega only (way.value-is, way.if-wanted-there.is, it.wanted.ensures.value, it.fork_pages.ensures.value, it.pages.ensures.value)
+      | inr way ↦ omega only (way.value-is, way.if-wanted-there.is, it.wanted.ensures.value, it.fork_pages.ensures.value, it.pages.ensures.value)
+    ]
+
 pub memory-slabs-impl-Memory-lacks-overflow_add-wanted : goal.memory-slabs-impl-Memory-lacks-overflow_add-wanted-goal
 memory-slabs-impl-Memory-lacks-overflow_add-wanted it =
     omega only (it.wanted.ensures.value, it.fork_pages.ensures.value, few-for-one it.args.end it.ranges.end,

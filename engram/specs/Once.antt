@@ -1,0 +1,37 @@
+-- Equal rows are looked up once.
+
+from Prim.Native.Nat use suc, ℕ
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The first place of a row, or the length if it isn't there.
+abbrev pub place : (rows : List ℕ) → (row : ℕ) → ℕ
+place [] _ = 0
+place (one ∷ rest) row = cond (eqb one row) 0 (suc (place rest row))
+
+-- `found`, and after it the others in the order in which they first come.
+abbrev pub with_new : (found : List ℕ) → (row : ℕ) → List ℕ
+with_new found row = cond (eqb (place found row) (length found)) (found ++ (row ∷ [])) found
+
+abbrev pub gather : (found asked : List ℕ) → List ℕ
+gather found [] = found
+gather found (row ∷ rest) = gather (with_new found row) rest
+
+abbrev pub once : (asked : List ℕ) → List ℕ
+once = gather []
+
+abbrev pub which : (rows asked : List ℕ) → List ℕ
+which _ [] = []
+which rows (row ∷ rest) = place rows row ∷ which rows rest
+
+-- Each asker finds its own row at its place.
+abbrev pub Finds : (asked rows places : List ℕ) → Type 0
+Finds asked rows places = (index row : ℕ) → get_elem? asked index ≡ Some row
+    → (at : ℕ) × (get_elem? places index ≡ Some at) × (get_elem? rows at ≡ Some row)
+
+-- No row is there twice.
+abbrev pub Differ : (rows : List ℕ) → Type 0
+Differ rows = (one other row : ℕ) → get_elem? rows one ≡ Some row → get_elem? rows other ≡ Some row → one ≡ other

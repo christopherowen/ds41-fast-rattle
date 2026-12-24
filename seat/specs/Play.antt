@@ -1,0 +1,243 @@
+-- What a client is told from the first byte to the last, however the events come. `Meaning` has the theorems.
+
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs use finished, is_over, run, waits
+from Rattle.http.types use Reader, Why
+from Rattle.intake.types use Draft
+from Rattle.seat.specs.Line use Flow, is_empty, is_stuck
+from Rattle.seat.specs.Said use go_on, late, refused
+from Rattle.seat.specs.Step use
+    Place, asked, came, comment_for, drafted, entered, first_out, looked, made, news, requested, say, ticked, too_late,
+    number_in, took_some
+from Rattle.seat.types use Asks, Done, Event, Limits, Looks, Open, Reads, Runs, Stage, Whole, Work
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## Events
+
+pub data Moment : Type 0 where
+  Came : (bytes : List ℕ) (now : ℕ) → Moment
+  Took : (count now : ℕ) → Moment
+  Tick : (now : ℕ) → Moment
+  -- Somebody reads the request, or the conversation whose pictures are there.
+  Request : Moment
+  Pictures : Moment
+  Look : Draft → Moment
+  Say : (answer : List ℕ) (now : ℕ) → Moment
+  Ask : Work → Moment
+  Enter : (id now : ℕ) → Moment
+  News : (tokens : List ℕ) (done : Option Done) (cached now : ℕ) → Moment
+
+abbrev pub moment : Event → (now : ℕ) → Moment
+moment (Event.Came bytes) now = Came bytes.now now
+moment (Event.Took count) now = Took count now
+moment Event.Tick now = Tick now
+moment (Event.Look draft) _ = Look draft
+moment (Event.Say answer) now = Say answer now
+moment (Event.Ask work) _ = Ask work
+moment (Event.Enter id) now = Enter id now
+moment (Event.News tokens done cached) now = News tokens.now done cached now
+
+abbrev pub on : Place → Option Place × Option ℕ
+on place = (Some place, None)
+
+abbrev pub step : Vocabulary → Limits → Place → Moment → Option Place × Option ℕ
+step _ limits place (Came bytes now) = came place bytes now limits
+step _ limits place (Took count now) = took_some place count now limits
+step _ limits place (Tick now) = ticked place now limits
+step _ _ place Request = on (requested place).0
+step _ _ place Pictures = on (drafted place).0
+step _ _ place (Look draft) = on (looked place draft)
+step _ limits place (Say answer now) = say place answer now limits
+step _ _ place (Ask work) = on (asked place work)
+step _ limits place (Enter id now) = on (entered place id now limits)
+step vocabulary limits place (News tokens done cached now) = news vocabulary place tokens done cached now limits
+
+-- ## What each of them tells the client
+
+pub data Piece : Type 0 where
+  -- A word that keeps the connection going. It is no part of an answer.
+  Aside : (bytes : List ℕ) → Piece
+  Real : (bytes : List ℕ) → Piece
+
+abbrev pub all_bytes : List Piece → List ℕ
+all_bytes [] = []
+all_bytes (Aside bytes ∷ rest) = bytes ++ all_bytes rest
+all_bytes (Real bytes ∷ rest) = bytes ++ all_bytes rest
+
+abbrev pub real : List Piece → List ℕ
+real [] = []
+real (Aside _ ∷ rest) = real rest
+real (Real bytes ∷ rest) = bytes ++ real rest
+
+abbrev pub told_reader : Reader → (told : Bool) → List Piece
+told_reader reader told = cond (is_over reader.stage)
+  (elim (finished reader) [ Ok _ ↦ [] | Err why ↦ [ Real (refused why) ] ])
+  (cond (not told && waits reader) [ Aside go_on ] [])
+
+abbrev pub told_overdue : Stage → List Piece
+told_overdue (Reads _ _) = [ Real late ]
+told_overdue (Runs _ work) = [ Real (too_late work) ]
+told_overdue _ = []
+
+abbrev pub told_tick : Limits → Place → (now : ℕ) → List Piece
+told_tick limits place now = cond (is_stuck now place.line) []
+  (cond (leb place.until now) (told_overdue place.stage)
+    (cond (is_empty place.line.left && leb place.line.alive now) [ Aside (comment_for place.stage) ] []))
+
+abbrev pub is_crowded : Limits → Place → Bool
+is_crowded limits place = ltb limits.waits (length place.line.left)
+
+abbrev pub tells : Vocabulary → Limits → Place → Moment → List Piece
+tells _ _ place (Came bytes _) = elim place.stage [ Reads reader told ↦ told_reader (run reader bytes) told | _ ↦ [] ]
+tells _ limits place (Tick now) = told_tick limits place now
+tells _ _ place (Say answer _) = elim place.stage [
+  | Open ↦ [ Real answer ]
+  | Looks _ ↦ [ Real answer ]
+  | Asks _ ↦ [ Real answer ]
+  | _ ↦ []
+]
+tells _ _ place (Enter _ _) = elim place.stage [ Asks work ↦ [ Real (first_out work) ] | _ ↦ [] ]
+tells vocabulary limits place (News tokens done cached _) = elim place.stage [
+  | Runs _ work ↦ cond (is_crowded limits place) [] [ Real (made vocabulary work tokens done cached).out ]
+  | _ ↦ []
+]
+tells _ _ _ (Took _ _) = []
+tells _ _ _ Request = []
+tells _ _ _ Pictures = []
+tells _ _ _ (Look _) = []
+tells _ _ _ (Ask _) = []
+
+-- ## What a client has
+
+-- So many of the bytes that wait are taken.
+abbrev pub gone : Moment → ℕ
+gone (Took count _) = count
+gone _ = 0
+
+-- What waits after an event, if the connection doesn't close.
+abbrev pub left_after : Vocabulary → Limits → Place → Moment → List ℕ
+left_after vocabulary limits place event =
+    drop (gone event) (place.line.left ++ all_bytes (tells vocabulary limits place event))
+
+abbrev pub is_running : Stage → Bool
+is_running (Runs _ _) = true
+is_running _ = false
+
+-- The client is too slow for what it gets.
+abbrev pub is_lost : Limits → Place → Moment → Bool
+is_lost limits place (Tick now) = is_stuck now place.line
+is_lost limits place (News _ _ _ _) = is_running place.stage && is_crowded limits place
+is_lost _ _ _ = false
+
+-- No byte is lost or changes its place. A connection closes when the client has all, or when it is too slow.
+abbrev pub Kept : Vocabulary → Limits → Place → Moment → Option Place → Type 0
+Kept vocabulary limits place event (Some next) = next.line.left ≡ left_after vocabulary limits place event
+Kept vocabulary limits place event None =
+    (is_lost limits place event ≡ true) ⊎ (left_after vocabulary limits place event ≡ [])
+
+abbrev pub number_after : Option Place → Option ℕ
+number_after None = None
+number_after (Some place) = number_in place.stage
+
+abbrev pub is_last : Moment → Bool
+is_last (News _ (Some _) _ _) = true
+is_last _ = false
+
+-- The request that nobody wants any more: the engine still works on it, and the connection doesn't wait for it.
+abbrev pub given_up : (before after : Option ℕ) → Moment → Option ℕ
+given_up None _ _ = None
+given_up (Some _) (Some _) _ = None
+given_up (Some id) None event = cond (is_last event) None (Some id)
+
+-- A connection gets the number of a request only by `Enter`.
+abbrev pub has_same : (after before : Option ℕ) → Bool
+has_same None _ = true
+has_same (Some _) None = false
+has_same (Some id) (Some before) = eqb id before
+
+abbrev pub is_entry : Moment → Bool
+is_entry (Enter _ _) = true
+is_entry _ = false
+
+-- ## All of it
+
+abbrev pub and_then : List Piece → List Piece × Option Place → List Piece × Option Place
+and_then told all = (told ++ all.0, all.1)
+
+abbrev pub play : Vocabulary → Limits → Place → List Moment → List Piece × Option Place
+play _ _ place [] = ([], Some place)
+play vocabulary limits place (event ∷ rest) =
+    elim (step vocabulary limits place event).0 [
+      | None ↦ (tells vocabulary limits place event, None)
+      | Some next ↦ and_then (tells vocabulary limits place event) (play vocabulary limits next rest)
+    ]
+
+-- The client is too slow, or the engine is.
+abbrev pub is_trouble : Limits → Place → Moment → Bool
+is_trouble limits place (Tick now) = is_stuck now place.line || leb place.until now
+is_trouble limits place (News _ _ _ _) = is_crowded limits place
+is_trouble _ _ _ = false
+
+abbrev pub is_calm : Vocabulary → Limits → Place → List Moment → Bool
+is_calm _ _ _ [] = true
+is_calm vocabulary limits place (event ∷ rest) = not (is_trouble limits place event)
+    && elim (step vocabulary limits place event).0 [ None ↦ true | Some next ↦ is_calm vocabulary limits next rest ]
+
+-- ## What an answer is
+
+-- What the engine makes for a request.
+pub record Batch : Type 0 where
+  pub tokens : List ℕ
+  pub done : Option Done
+  pub cached : ℕ
+
+abbrev pub news_in : List Moment → List Batch
+news_in [] = []
+news_in (News tokens done cached _ ∷ rest) =
+    record { tokens = tokens; done = done; cached = cached; } ∷ news_in rest
+news_in (_ ∷ rest) = news_in rest
+
+abbrev pub then_on : (out : List ℕ) → Option Work → (more : Work → List ℕ × Option Work) → List ℕ × Option Work
+then_on out None _ = (out, None)
+then_on out (Some next) more = (out ++ (more next).0, (more next).1)
+
+-- The answer that this makes, and what is left if it isn't over. News after the end count for nothing.
+abbrev pub saying : Vocabulary → Work → List Batch → List ℕ × Option Work
+saying _ work [] = ([], Some work)
+saying vocabulary work (one ∷ rest) =
+    let now = made vocabulary work one.tokens one.done one.cached in
+    then_on now.out now.work (λ next. saying vocabulary next rest)
+
+abbrev pub late_for : (is_late : Bool) → Option Work → List ℕ
+late_for true (Some work) = too_late work
+late_for _ _ = []
+
+-- The answer to the news that came in time. If the last of them was too late, the client is told.
+abbrev pub answer_for : Vocabulary → Work → (news : List Batch) → (is_late : Bool) → List ℕ
+answer_for vocabulary work news is_late =
+    let said = saying vocabulary work news in said.0 ++ late_for is_late said.1
+
+-- The news of an answer that comes in these steps, with its last tokens in the end.
+abbrev pub in_steps : (steps : List (List ℕ)) (last : List ℕ) → Done → (cached : ℕ) → List Batch
+in_steps [] last done cached = [ record { tokens = last; done = Some done; cached = cached; } ]
+in_steps (step ∷ steps) last done cached =
+    record { tokens = step; done = None; cached = cached; } ∷ in_steps steps last done cached
+
+-- All that a client can get. The engine's answer is the one to the request that was asked, and nothing is left out.
+pub data Answer (vocabulary : Vocabulary) (events : List Moment) : (out : List ℕ) → Type 0 where
+  silent : Answer vocabulary events []
+  refuses : (why : Why) → Answer vocabulary events (refused why)
+  hurries : Answer vocabulary events late
+  says : (before after : List Moment) (answer : List ℕ) (now : ℕ) → events ≡ before ++ Say answer now ∷ after
+      → Answer vocabulary events answer
+  speaks : (before between after : List Moment) (work : Work) (id now heard : ℕ) (is_late : Bool)
+      → events ≡ before ++ Ask work ∷ (between ++ Enter id now ∷ after)
+      → Answer vocabulary events
+          (first_out work ++ answer_for vocabulary work (take heard (news_in after)) is_late)

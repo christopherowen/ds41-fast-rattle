@@ -376,6 +376,18 @@ fn other_effort(budget: Float, root: &Json) -> u32
     effort_said(effort_by(budget), in_field(b"effort", field(root, b"output_config")))
 }
 
+/// How much a request of `/v1/messages` has the model think. The count of its tokens needs that alone.
+#[total]
+pub fn effort_in(root: &Json) -> u32
+    ensures {
+        (budget : Float) × IsFloat (in_field "budget_tokens" (field_of "thinking" root.now)) budget
+          × (result ≡ other_effort budget root.now)
+    }
+{
+    let budget = float_of(in_field(b"budget_tokens", field(root, b"thinking")));
+    other_effort(budget, root)
+}
+
 /// The parameters of `/v1/messages`, or the first thing that is wrong with them. The original is
 /// `parse_anthropic_req_params`.
 #[total]

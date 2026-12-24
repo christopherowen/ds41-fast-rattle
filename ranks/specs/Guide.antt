@@ -1,0 +1,149 @@
+-- What rank 0's own mover is given, in the bytes of its pipe.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.crew.specs.History use RootMet, root_history, root_meets, sends, sent_words, undoes_in
+from Rattle.crew.specs.Root use gives_in, hears_in, may_leave, nobody, own_in
+from Rattle.crew.types use reply-Reply as Reply, root-News as News, root-Root as Root, root-Sent as Sent
+from Rattle.links.specs.Silent use Silent
+from Rattle.links.types use wait-Interest as Interest
+from Rattle.orders.types use Answer, Order
+from Rattle.ranks.specs.Then use bytes_joined, list_assoc, wrote
+from Rattle.ranks.types use guide-Gave as Gave, guide-Guide as Guide, guide-Now as Now
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing
+from Rattle.std.specs.System.Io use Exchange, WritesOn, bytes_out, joined
+from Rattle.wire.specs use bytes
+from RattleGenerated.Prelude use cond
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- These words went into the pipe, one list after another, but for what is left.
+abbrev pub Writes : (file : ℕ) (those : List (List ℕ)) (before now : List Exchange) (left : List ℕ) → Type 0
+Writes file those before now left = bytes_out file now ++ left ≡ bytes_out file before ++ joined (map bytes those)
+
+abbrev pub Writing : (file : ℕ) (those : List (List ℕ)) (before now : List Exchange) → Type 0
+Writing file those before now = (left : List ℕ) × Writes file those before now left
+
+-- Rank 0 met these, one after another, and went from the old state to the new one. What its own mover was given by that
+-- has gone into the pipe, but for the end of the last order.
+pub record Leads (file : ℕ) (old new : Root) (before now : List Exchange) (left : List ℕ) : Type 0 where
+  pub mets : List RootMet
+  pub written : Writes file (root_history old mets).1 before now left
+  pub stands : new ≡ (root_history old mets).2
+
+-- At each moment, the mover has a front of exactly those orders that `crew` gives it for something that can happen.
+abbrev pub Led : (file : ℕ) (me : Root) (before now : List Exchange) → Type 0
+Led file me before now = (then : Root) × (left : List ℕ) × Leads file me then before now left
+
+-- Whether the ranks go on after an order was given.
+abbrev pub went_well : Gave → Bool
+went_well Gave.Broken = false
+went_well _ = true
+
+-- Whether the engine has to end.
+abbrev pub breaks : Now → Bool
+breaks (Now.Failed _) = true
+breaks Now.Broken = true
+breaks _ = false
+
+-- What the mover gets because of this.
+abbrev pub given_of : News → List (List ℕ)
+given_of (News.Undo words own) = cond own [ words ] []
+given_of _ = []
+
+-- The pipe is the same, and so is how many ranks there are.
+abbrev pub Stays : (old new : Guide) → Type 0
+Stays old new = (new.pipes ≡ old.pipes) × (new.links.ranks ≡ old.links.ranks)
+
+-- What rank 0 listens to: these files, of which the first is that of `rank`. Linux passes over the file 4294967295, which is
+-- -1. It stands for a rank that has done `Stop`, since that one closes its file, and nothing is wrong then.
+abbrev pub heeds : (me : Root) (rank : ℕ) (files : List ℕ) → List Interest
+heeds me rank [] = []
+heeds me rank (file ∷ files) =
+    record { file = cond (may_leave me.phase me.replies rank) 4294967295 file; events = 1; } ∷ heeds me (rank + 1) files
+
+-- ## One after another
+
+abbrev Steps : Type 0
+Steps = List Order × List (List ℕ) × Root
+
+abbrev and_rest : Steps → Steps → Steps
+and_rest step rest = (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
+
+history_joins : (me : Root) (first later : List RootMet)
+    → root_history me (first ++ later) ≡ and_rest (root_history me first) (root_history (root_history me first).2 later)
+history_joins _ [] _ = refl
+history_joins me (met ∷ first) later =
+    let step = root_meets me met in
+    let front = root_history step.2 first in
+    let back = root_history front.2 later in
+    ap (and_rest step) (history_joins step.2 first later)
+      ∙ (λ i. (sym (list_assoc step.0 front.0 back.0) i, sym (list_assoc step.1 front.1 back.1) i, back.2))
+
+mod _ {file : ℕ} where
+  pub leads_then : {one two three : Root} {before middle now : List Exchange} {left : List ℕ}
+      → Leads file one two before middle [] → Leads file two three middle now left → Leads file one three before now left
+  leads_then {one} {three = three} {before} {middle} {now} {left} first second =
+      let front = root_history one first.mets in
+      let from_there = subst (λ two. Leads file two three middle now left) first.stands second in
+      let back = root_history front.2 from_there.mets in
+      let whole : root_history one (first.mets ++ from_there.mets) ≡ and_rest front back = history_joins one first.mets from_there.mets in
+      record {
+        mets = first.mets ++ from_there.mets;
+        written = from_there.written
+          ∙ ap (◌++ joined (map bytes back.1)) (sym (append_nothing _) ∙ first.written)
+          ∙ append_assoc (bytes_out file before) _ _
+          ∙ ap (bytes_out file before ++◌) (sym (bytes_joined front.1 back.1))
+          ∙ ap (λ (steps : Steps). bytes_out file before ++ joined (map bytes steps.1)) (sym whole);
+        stands = from_there.stands ∙ sym (ap (λ (steps : Steps). steps.2) whole);
+      }
+
+  pub led_then : {one two : Root} {before middle now : List Exchange}
+      → Leads file one two before middle [] → Led file two middle now → Led file one before now
+  led_then first (later, left, it) = (later, left, leads_then first it)
+
+  pub nothing_led : (me : Root) {before now : List Exchange} → Silent before now → Leads file me me before now []
+  nothing_led me quiet = record {
+    mets = [];
+    written = append_nothing _ ∙ quiet.same file ∙ sym (append_nothing _);
+    stands = refl;
+  }
+
+  pub still_led : (me : Root) {before now : List Exchange} → Silent before now → Led file me before now
+  still_led me quiet = (me, [], nothing_led me quiet)
+
+  pub nothing_written : {before now : List Exchange} → Silent before now → Writes file [] before now []
+  nothing_written quiet = append_nothing _ ∙ quiet.same file ∙ sym (append_nothing _)
+
+  pub then_written : {those : List (List ℕ)} {before middle now : List Exchange} {left : List ℕ}
+      → Silent before middle → Writes file those middle now left → Writes file those before now left
+  then_written {those} quiet out = out ∙ ap (◌++ joined (map bytes those)) (quiet.same file)
+
+  -- All of these words, or a front of them.
+  pub one_written : {words : List ℕ} {before now : List Exchange} {left : List ℕ}
+      → WritesOn file (bytes words) before now left → Writes file [ words ] before now left
+  one_written {words} {before = before} it = wrote it ∙ ap (bytes_out file before ++◌) (sym (append_nothing (bytes words)))
+
+  -- One thing that rank 0 met, and what the mover got by it.
+  pub led_by : {old new : Root} {before : List Exchange} (met : RootMet) {those : List (List ℕ)} {now : List Exchange} {left : List ℕ}
+      → (root_meets old met).1 ≡ those → new ≡ (root_meets old met).2 → Writes file those before now left
+      → Leads file old new before now left
+  led_by {before = before} met gives stands out = record {
+    mets = [ met ];
+    written = out ∙ ap (λ words. bytes_out file before ++ joined (map bytes words)) (sym gives ∙ sym (append-nil _));
+    stands = stands;
+  }
+
+-- ## What its mover gets by each
+
+pub undo_gives : (news : News) (next : Root) → ((undoes_in (news, next)).1 ≡ given_of news) × ((undoes_in (news, next)).2 ≡ next)
+undo_gives (News.Undo _ _) _ = (refl, refl)
+undo_gives News.Wait _ = (refl, refl)
+undo_gives (News.Done _) _ = (refl, refl)
+undo_gives News.Full _ = (refl, refl)
+undo_gives (News.Failed _) _ = (refl, refl)
+
+pub sent_gives : (order : Order) (sent : Sent) (next : Root) → ((sends order (sent, next)).1 ≡ sent_words sent) × ((sends order (sent, next)).2 ≡ next)
+sent_gives _ (Sent.Words _) _ = (refl, refl)
+sent_gives _ Sent.Full _ = (refl, refl)
+sent_gives _ Sent.Wrong _ = (refl, refl)

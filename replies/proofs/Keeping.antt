@@ -1,0 +1,413 @@
+-- What a call keeps from the old responses, turns and conversations.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.replies.crate.proofs.Entries use
+    add-distinct, count-append, ends-append, evicted-distinct, fresh-distinct, has-append, length-more, same-self,
+    touched-distinct, touched-length, without-distinct
+from Rattle.replies.crate.proofs.Turns use
+    kept-below, kept-history, kept-kept, kept-length, reached-one, reaches-count, same-below, same-history, same-length,
+    same-reached
+from Rattle.replies.specs use
+    are_below, are_distinct, are_fresh, bare, bodies, bytes_of, chain, chain_size, count, end_below, end_of, ends,
+    ends_below, evicted, find, fresh, has, history, inserted, is_at, is_counted, is_end, is_fresh, is_one_of, is_same,
+    kept, last_of, moved, reaches, room_for, sizes, touched, turn_size, turns_with, with_turn, without, without_one
+from Rattle.replies.types use Limits, Replies, shelf-Entry as Entry, shelf-Shelf as Shelf, turns-Turn as Turn
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Keys
+
+pub below-append : (next : ℕ) (one other : List (Option ℕ))
+    → ends_below next (one ++ other) ≡ (ends_below next one && ends_below next other)
+below-append _ [] _ = refl
+below-append next (_ ∷ rest) other = grind (below-append next rest other)
+
+without-below : (next : ℕ) (id : List ℕ) (all : List Entry) → ends_below next (ends all) ≡ true
+    → ends_below next (ends (without id all)) ≡ true
+without-below _ _ [] _ = refl
+without-below next id (_ ∷ rest) below = grind (below, without-below next id rest)
+
+fresh-below : (next : ℕ) (idle : Option ℕ) (now : ℕ) (all : List Entry) → ends_below next (ends all) ≡ true
+    → ends_below next (ends (fresh idle now all)) ≡ true
+fresh-below _ _ _ [] _ = refl
+fresh-below next idle now (_ ∷ rest) below = grind (below, fresh-below next idle now rest)
+
+evicted-below : (next most room : ℕ) (turns : List Turn) (all : List Entry) → ends_below next (ends all) ≡ true
+    → ends_below next (ends (evicted most room turns all)) ≡ true
+evicted-below _ _ _ _ [] _ = refl
+evicted-below next most room turns (_ ∷ rest) below = grind (below, evicted-below next most room turns rest)
+
+pub without-one-below : (next : ℕ) (end : Option ℕ) (held : List (Option ℕ)) → ends_below next held ≡ true
+    → ends_below next (without_one end held) ≡ true
+without-one-below _ _ [] _ = refl
+without-one-below next end (_ ∷ rest) below = grind (below, without-one-below next end rest)
+
+pub found-below : (next : ℕ) (id : List ℕ) (all : List Entry) (end : Option ℕ) → ends_below next (ends all) ≡ true
+    → end_of (find id all) ≡ Some end → end_below next end ≡ true
+found-below _ _ [] _ _ never = absurd (grind only never)
+found-below next id (entry ∷ rest) end below is = by (is_same entry.id id) refl (found-below next id rest end)
+  where
+    by : (same : Bool) → is_same entry.id id ≡ same
+        → (ends_below next (ends rest) ≡ true → end_of (find id rest) ≡ Some end → end_below next end ≡ true)
+        → end_below next end ≡ true
+    by true same _ = grind (below, is, same)
+    by false other found = found (grind only below) (grind (is, other))
+
+touched-below : (next : ℕ) (id : List ℕ) (now : ℕ) (all : List Entry) → ends_below next (ends all) ≡ true
+    → ends_below next (ends (touched id now all)) ≡ true
+touched-below next id now all below = by (find id all) refl
+  where
+    by : (found : Option Entry) → find id all ≡ found → ends_below next (ends (touched id now all)) ≡ true
+    by None none = grind (none, without-below next id all below, append-nil (without id all))
+    by (Some entry) some =
+        let last = record entry { used = now } in
+        grind (some, without-below next id all below, found-below next id all entry.end below (ap end_of some),
+            ends-append (without id all) [ last ], below-append next (ends (without id all)) [ entry.end ])
+
+end-more : (next : ℕ) (end : Option ℕ) → end_below next end ≡ true → end_below (next + 1) end ≡ true
+end-more _ None _ = refl
+end-more next (Some end) below = grind (below)
+
+pub ends-more : (next : ℕ) (ends : List (Option ℕ)) → ends_below next ends ≡ true → ends_below (next + 1) ends ≡ true
+ends-more _ [] _ = refl
+ends-more next (end ∷ rest) below = grind (below, end-more next end, ends-more next rest)
+
+turns-more : (next : ℕ) (turns : List Turn) → are_below next turns ≡ true → are_below (next + 1) turns ≡ true
+turns-more _ [] _ = refl
+turns-more next (_ ∷ rest) below = grind (below, turns-more next rest)
+
+pub none-new : (next : ℕ) (ends : List (Option ℕ)) → ends_below next ends ≡ true → count next ends ≡ 0
+none-new _ [] _ = refl
+none-new next (None ∷ rest) below = grind (below, none-new next rest)
+none-new next (Some _ ∷ rest) below = grind (below, none-new next rest)
+
+-- ## Lengths
+
+without-length : (id : List ℕ) (all : List Entry) → length (without id all) ≤ length all
+without-length _ [] = grind
+without-length id (_ ∷ rest) = grind (without-length id rest)
+
+fresh-length : (idle : Option ℕ) (now : ℕ) (all : List Entry) → length (fresh idle now all) ≤ length all
+fresh-length _ _ [] = grind
+fresh-length idle now (_ ∷ rest) = grind (fresh-length idle now rest)
+
+-- ## Nothing stays that is too old
+
+pub fresh-young : (idle : Option ℕ) (now : ℕ) (all : List Entry) → are_fresh idle now (fresh idle now all) ≡ true
+fresh-young _ _ [] = refl
+fresh-young idle now (_ ∷ rest) = grind (fresh-young idle now rest)
+
+pub without-young : (idle : Option ℕ) (now : ℕ) (id : List ℕ) (all : List Entry) → are_fresh idle now all ≡ true
+    → are_fresh idle now (without id all) ≡ true
+without-young _ _ _ [] _ = refl
+without-young idle now id (_ ∷ rest) young = grind (young, without-young idle now id rest)
+
+pub add-young : (idle : Option ℕ) (now : ℕ) (all : List Entry) (entry : Entry) → are_fresh idle now all ≡ true
+    → is_fresh idle 0 0 ≡ true → entry.used ≡ now → are_fresh idle now (all ++ [ entry ]) ≡ true
+add-young None _ [] _ _ _ _ = refl
+add-young (Some _) _ [] _ _ lasting used = grind (lasting, used)
+add-young idle now (_ ∷ rest) entry young lasting used = grind (young, add-young idle now rest entry, lasting, used)
+
+pub touched-young : (idle : Option ℕ) (now : ℕ) (id : List ℕ) (all : List Entry) → are_fresh idle now all ≡ true
+    → is_fresh idle 0 0 ≡ true → are_fresh idle now (touched id now all) ≡ true
+touched-young idle now id all young lasting = by (find id all) refl
+  where
+    by : (found : Option Entry) → find id all ≡ found → are_fresh idle now (touched id now all) ≡ true
+    by None none = grind (none, without-young idle now id all young, append-nil (without id all))
+    by (Some entry) some =
+        let last = record entry { used = now } in
+        grind (some, add-young idle now (without id all) last (without-young idle now id all young) lasting refl)
+
+pub evicted-young : (idle : Option ℕ) (now most room : ℕ) (turns : List Turn) (all : List Entry)
+    → are_fresh idle now all ≡ true → are_fresh idle now (evicted most room turns all) ≡ true
+evicted-young _ _ _ _ _ [] _ = refl
+evicted-young idle now most room turns (_ ∷ rest) young = grind (young, evicted-young idle now most room turns rest)
+
+-- ## What is right before the turns that nobody needs go
+
+abbrev pub Sound : (limits : Limits) (next : ℕ) → Shelf → Type 0
+Sound limits next shelf =
+    (length shelf.entries ≤ limits.most) × (shelf.bytes ≤ limits.bytes) × (are_distinct shelf.entries ≡ true)
+      × (are_below next shelf.turns ≡ true) × (ends_below next (ends shelf.entries) ≡ true)
+      × (length shelf.turns ≤ 4294967296)
+
+pub fresh-sound : (limits : Limits) (next : ℕ) (old new : Shelf) (idle : Option ℕ) (now : ℕ) → Sound limits next old
+    → new.entries ≡ fresh idle now old.entries → bare new.turns ≡ bare old.turns → new.bytes ≤ old.bytes
+    → Sound limits next new
+fresh-sound limits next old new idle now (most, room, apart, turns, below, few) entries same less =
+    (grind only (entries, fresh-length idle now old.entries, most),
+      omega only (room, less),
+      ap are_distinct entries ∙ fresh-distinct idle now old.entries apart,
+      same-below next new.turns old.turns same ∙ turns,
+      ap (λ it. ends_below next (ends it)) entries ∙ fresh-below next idle now old.entries below,
+      grind only (same-length new.turns old.turns same, few))
+
+pub without-sound : (limits : Limits) (next : ℕ) (old new : Shelf) (id : List ℕ) → Sound limits next old
+    → new.entries ≡ without id old.entries → bare new.turns ≡ bare old.turns → new.bytes ≤ old.bytes
+    → Sound limits next new
+without-sound limits next old new id (most, room, apart, turns, below, few) entries same less =
+    (grind only (entries, without-length id old.entries, most),
+      omega only (room, less),
+      ap are_distinct entries ∙ without-distinct id old.entries apart,
+      same-below next new.turns old.turns same ∙ turns,
+      ap (λ it. ends_below next (ends it)) entries ∙ without-below next id old.entries below,
+      grind only (same-length new.turns old.turns same, few))
+
+pub touched-sound : (limits : Limits) (next : ℕ) (old new : Shelf) (id : List ℕ) (now : ℕ) → Sound limits next old
+    → new.entries ≡ touched id now old.entries → new.turns ≡ old.turns → new.bytes ≡ old.bytes
+    → Sound limits next new
+touched-sound limits next old new id now (most, room, apart, turns, below, few) entries same bytes =
+    (grind only (entries, touched-length id now old.entries, most),
+      grind only (room, bytes),
+      ap are_distinct entries ∙ touched-distinct id now old.entries apart,
+      ap (are_below next) same ∙ turns,
+      ap (λ it. ends_below next (ends it)) entries ∙ touched-below next id now old.entries below,
+      grind only (same, few))
+
+-- What the invariant of `Replies` says.
+abbrev pub Whole : (limits : Limits) (next : ℕ) (held : List (Option ℕ)) → Shelf → Type 0
+Whole limits next held shelf =
+    ((length shelf.entries ≤ limits.most) × (shelf.bytes ≤ limits.bytes)) × (kept held shelf.turns ≡ shelf.turns)
+      × (are_distinct shelf.entries ≡ true)
+      × ((are_below next shelf.turns ≡ true)
+          × ((ends_below next (ends shelf.entries) ≡ true) × (ends_below next held ≡ true)))
+      × (length shelf.turns ≤ 4294967296)
+
+pub kept-whole : (limits : Limits) (next : ℕ) (held : List (Option ℕ)) (old new : Shelf) → Sound limits next old
+    → ends_below next held ≡ true → new ≡ record old { turns = kept held old.turns } → Whole limits next held new
+kept-whole limits next held old new (most, room, apart, turns, below, few) helds is =
+    subst (Whole limits next held) (sym is)
+      ((most, room), kept-kept old.turns held, apart, (kept-below next old.turns held turns, (below, helds)),
+        omega only (kept-length old.turns held, few))
+
+-- ## A new response
+
+grown-below : (next : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) (turns : List Turn)
+    → are_below next turns ≡ true → are_below (next + 1) (with_turn next before items size turns) ≡ true
+grown-below next _ [] _ turns below = turns-more next turns below
+grown-below next _ (_ ∷ _) _ turns below = grind (turns-more next turns below)
+
+last-below : (next : ℕ) (before : Option ℕ) (items : List (List ℕ)) → end_below next before ≡ true
+    → end_below (next + 1) (last_of next before items) ≡ true
+last-below next before [] below = end-more next before below
+last-below _ _ (_ ∷ _) _ = grind
+
+pub bare-grown : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) (one other : List Turn)
+    → bare one ≡ bare other → bare (with_turn key before items size one) ≡ bare (with_turn key before items size other)
+bare-grown _ _ [] _ _ _ same = same
+bare-grown _ _ (_ ∷ _) _ _ _ same = grind (same)
+
+grown-length : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) (turns : List Turn)
+    → length (with_turn key before items size turns) ≤ length turns + 1
+grown-length _ _ [] _ _ = omega only
+grown-length _ _ (_ ∷ _) _ _ = grind
+
+pub same-chain : (one other : List Turn) (end : Option ℕ) → bare one ≡ bare other
+    → chain_size one end ≡ chain_size other end
+same-chain one other end same =
+    ap sizes (sym (reached-one one end)) ∙ same-reached one other [ end ] same ∙ ap sizes (reached-one other end)
+
+pub grown-chain : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) (turns : List Turn)
+    → chain_size (with_turn key before items size turns) (last_of key before items) ≤ size + chain_size turns before
+grown-chain _ _ [] _ _ = omega only
+grown-chain _ _ (_ ∷ _) _ _ = grind
+
+pub grown-history : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) (turns : List Turn)
+    → history (with_turn key before items size turns) (last_of key before items) ≡ history turns before ++ items
+grown-history _ before [] _ turns = sym (append-nil (history turns before))
+grown-history _ _ (_ ∷ _) _ _ = grind
+
+pub grown-others : (key : ℕ) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ) (turns : List Turn)
+    (end : Option ℕ) → is_end end (Some key) ≡ false
+    → history (with_turn key before items size turns) end ≡ history turns end
+grown-others _ _ [] _ _ _ _ = refl
+grown-others _ _ (_ ∷ _) _ _ None _ = grind
+grown-others _ _ (_ ∷ _) _ _ (Some _) other = grind (other)
+
+pub same-evicted : (most room : ℕ) (one other : List Turn) (all : List Entry) → bare one ≡ bare other
+    → evicted most room one all ≡ evicted most room other all
+same-evicted _ _ _ _ [] _ = refl
+same-evicted most room one other (entry ∷ rest) same =
+    grind (same-reached one other (ends (entry ∷ rest)) same, same-evicted most room one other rest same)
+
+end-self : (end : Option ℕ) → is_end end end ≡ true
+end-self None = refl
+end-self (Some _) = grind
+
+pub end-is : (one other : Option ℕ) → is_end one other ≡ true → one ≡ other
+end-is None None _ = refl
+end-is None (Some _) never = absurd (grind only never)
+end-is (Some _) None never = absurd (grind only never)
+end-is (Some _) (Some _) is = grind (is)
+
+one-append : (end : Option ℕ) (one other : List (Option ℕ))
+    → is_one_of end (one ++ other) ≡ (is_one_of end one || is_one_of end other)
+one-append _ [] _ = refl
+one-append end (_ ∷ rest) other = grind (one-append end rest other)
+
+-- The last response stays if it is within the limits alone.
+pub last-stays : (most room : ℕ) (turns : List Turn) (all : List Entry) (last : Entry) → 0 < most
+    → chain_size turns last.end + length last.body ≤ room
+    → (has last.id (evicted most room turns (all ++ [ last ])) ≡ true)
+      × (is_one_of last.end (ends (evicted most room turns (all ++ [ last ]))) ≡ true)
+last-stays most room turns [] last some fits =
+    grind (some, fits, ap sizes (reached-one turns last.end), same-self last.id, end-self last.end)
+last-stays most room turns (entry ∷ rest) last some fits =
+    grind (last-stays most room turns rest last some fits, has-append last.id rest [ last ], same-self last.id,
+        ends-append rest [ last ], one-append last.end (ends rest) [ last.end ], end-self last.end)
+
+pub insert-sound : (limits : Limits) (next : ℕ) (old new : Shelf) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ)
+    (last : Entry) → Sound limits next old → length old.turns < 4294967296 → end_below next before ≡ true
+    → has last.id old.entries ≡ false → last.end ≡ last_of next before items
+    → new.entries
+        ≡ evicted limits.most limits.bytes (with_turn next before items size old.turns) (old.entries ++ [ last ])
+    → bare new.turns ≡ bare (with_turn next before items size old.turns)
+    → (length new.entries ≤ limits.most) × (new.bytes ≤ limits.bytes) → Sound limits (next + 1) new
+insert-sound limits next old new before items size last (_, _, apart, turns, below, few) room known absent end entries
+    same (most, bytes) =
+    let grown = with_turn next before items size old.turns in
+    let all = old.entries ++ [ last ] in
+    let under : ends_below (next + 1) (ends all) ≡ true =
+          grind (ends-append old.entries [ last ], below-append (next + 1) (ends old.entries) [ last.end ],
+              ends-more next (ends old.entries) below, end, last-below next before items known) in
+    (most, bytes,
+      ap are_distinct entries
+        ∙ evicted-distinct limits.most limits.bytes grown all (add-distinct old.entries last apart absent),
+      same-below (next + 1) new.turns grown same ∙ grown-below next before items size old.turns turns,
+      ap (λ it. ends_below (next + 1) (ends it)) entries
+        ∙ evicted-below (next + 1) limits.most limits.bytes grown all under,
+      omega only (same-length new.turns grown same, grown-length next before items size old.turns, room))
+
+pub one-below : (next : ℕ) (end : Option ℕ) (held : List (Option ℕ)) → ends_below next held ≡ true
+    → is_one_of end held ≡ true → end_below next end ≡ true
+one-below _ _ [] _ never = absurd (grind only never)
+one-below next end (one ∷ rest) below is = by (is_end end one) refl (one-below next end rest)
+  where
+    by : (same : Bool) → is_end end one ≡ same
+        → (ends_below next rest ≡ true → is_one_of end rest ≡ true → end_below next end ≡ true)
+        → end_below next end ≡ true
+    by true same _ = grind (below, end-is end one same)
+    by false other found = found (grind only below) (grind (is, other))
+
+pub room-means : (old : Replies) (end : Option ℕ) (items : List (List ℕ)) (body size : ℕ)
+    → room_for old end items body ≡ Some size
+    → (size ≡ turn_size items) × (chain_size old.shelf.turns end + (size + body) ≤ old.limits.bytes)
+      × (0 < old.limits.most) × (length old.shelf.turns < 4294967296) × (is_one_of end old.held ≡ true)
+room-means old end items body size is = grind (is)
+
+-- The new response with its turn, before others go.
+pub with-fits : (old : Replies) (end last : Option ℕ) (items : List (List ℕ)) (body size : ℕ) (two three : Shelf)
+    → Sound old.limits old.next two → bare two.turns ≡ bare old.shelf.turns
+    → room_for old end items body ≡ Some size
+    → three ≡ record two { turns = with_turn old.next end items size two.turns }
+    → last ≡ last_of old.next end items
+    → (chain_size three.turns last + body ≤ old.limits.bytes) × (three.bytes ≤ old.limits.bytes)
+      × (length three.entries ≤ old.limits.most)
+with-fits old end last items body size two three (most, room, _, _, _, _) same is grown at =
+    let (_, fits, _, _, _) = room-means old end items body size is in
+    let long : chain_size three.turns last ≤ size + chain_size two.turns end =
+          subst (λ it. it ≤ size + chain_size two.turns end)
+            (sym (ap (λ it. chain_size it.turns last) grown
+              ∙ ap (chain_size (with_turn old.next end items size two.turns)) at))
+            (grown-chain old.next end items size two.turns) in
+    (omega only (long, fits, same-chain two.turns old.shelf.turns end same),
+      grind only (ap (λ it. it.bytes) grown, room),
+      grind only (ap (λ it. it.entries) grown, most))
+
+-- All that `insert` does before the turns go that nobody needs.
+pub insert-all : (old : Replies) (end last : Option ℕ) (id body : List ℕ) (items : List (List ℕ)) (now size : ℕ)
+    (two three four five : Shelf) → Sound old.limits old.next two → ends_below old.next old.held ≡ true
+    → bare two.turns ≡ bare old.shelf.turns → two.entries ≡ without id (fresh old.limits.idle now old.shelf.entries)
+    → has id two.entries ≡ false → room_for old end items (length body) ≡ Some size
+    → three ≡ record two { turns = with_turn old.next end items size two.turns }
+    → last ≡ last_of old.next end items
+    → four.entries ≡ three.entries ++ [ record { id = id; body = body; end = last; used = now } ]
+    → bare four.turns ≡ bare three.turns
+    → five.entries ≡ evicted old.limits.most old.limits.bytes four.turns four.entries
+    → bare five.turns ≡ bare four.turns
+    → (length five.entries ≤ old.limits.most) × (five.bytes ≤ old.limits.bytes)
+    → Sound old.limits (old.next + 1) five × (five.entries ≡ inserted old end id body items now)
+      × (has id five.entries ≡ true) × (is_one_of last (ends five.entries) ≡ true)
+      × (bare five.turns ≡ bare (turns_with old end items))
+insert-all old end last id body items now size two three four five sound helds same entries absent is grown at
+    more same-four fewer same-five within =
+    let (size-is, _, some, few, held) = room-means old end items (length body) size is in
+    let (fits, _, _) = with-fits old end last items (length body) size two three sound same is grown at in
+    let entry : Entry = record { id = id; body = body; end = last; used = now } in
+    let turns = with_turn old.next end items size two.turns in
+    let most = old.limits.most in
+    let room = old.limits.bytes in
+    let bare-four : bare four.turns ≡ bare turns = same-four ∙ ap (λ it. bare it.turns) grown in
+    let all : four.entries ≡ two.entries ++ [ entry ] = more ∙ ap (λ it. it.entries ++ [ entry ]) grown in
+    let is-five : five.entries ≡ evicted most room turns (two.entries ++ [ entry ]) =
+          fewer ∙ ap (evicted most room four.turns) all
+            ∙ same-evicted most room four.turns turns (two.entries ++ [ entry ]) bare-four in
+    let known = one-below old.next end old.held helds held in
+    let two-few : length two.turns < 4294967296 = grind only (same-length two.turns old.shelf.turns same, few) in
+    let stays = last-stays most room turns two.entries entry some
+          (subst (λ it. chain_size it last + length body ≤ room) (ap (λ it. it.turns) grown) fits) in
+    let turns-are : bare turns ≡ bare (turns_with old end items) =
+          bare-grown old.next end items size two.turns old.shelf.turns same
+            ∙ ap (λ it. bare (with_turn old.next end items it old.shelf.turns)) size-is in
+    (insert-sound old.limits old.next two five end items size entry sound two-few known absent at is-five
+        (same-five ∙ bare-four) within,
+      is-five
+        ∙ same-evicted most room turns (turns_with old end items) (two.entries ++ [ entry ]) turns-are
+        ∙ ap (evicted most room (turns_with old end items)) (ap (◌++ [ entry ]) entries
+          ∙ ap (λ it. without id (fresh old.limits.idle now old.shelf.entries)
+              ++ [ record { id = id; body = body; end = it; used = now } ]) at),
+      ap (has id) is-five ∙ stays.0,
+      ap (λ it. is_one_of last (ends it)) is-five ∙ stays.1,
+      same-five ∙ bare-four ∙ turns-are)
+
+-- ## Conversations
+
+reaches-more : (key : ℕ) (held : List (Option ℕ)) → reaches key (held ++ [ None ]) ≡ reaches key held
+reaches-more _ [] = refl
+reaches-more key (_ ∷ rest) = grind (reaches-more key rest)
+
+moved-more : (key : ℕ) (before : Option ℕ) (held : List (Option ℕ))
+    → moved key before (held ++ [ None ]) ≡ moved key before held ++ [ None ]
+moved-more _ _ [] = refl
+moved-more key before (_ ∷ rest) = grind (moved-more key before rest)
+
+-- A new conversation needs no turn.
+pub kept-more : (held : List (Option ℕ)) (turns : List Turn) → kept (held ++ [ None ]) turns ≡ kept held turns
+kept-more _ [] = refl
+kept-more held (turn ∷ rest) =
+    grind (reaches-more turn.key held, moved-more turn.key turn.before held, kept-more held rest,
+        kept-more (moved turn.key turn.before held) rest)
+
+counts-one : (end : Option ℕ) (ends : List (Option ℕ)) (key : ℕ) → is_one_of end ends ≡ true → is_at end key ≡ true
+    → ltb 0 (count key ends) ≡ true
+counts-one _ [] _ never _ = absurd (grind only never)
+counts-one end (one ∷ rest) key is at = by (is_end end one) refl (counts-one end rest key)
+  where
+    by : (same : Bool) → is_end end one ≡ same
+        → (is_one_of end rest ≡ true → is_at end key ≡ true → ltb 0 (count key rest) ≡ true)
+        → ltb 0 (count key (one ∷ rest)) ≡ true
+    by true same _ = grind (at, end-is end one same)
+    by false other found = grind (found (grind (is, other)) at)
+
+-- What a stored response or a running request has stays as it was.
+pub known-stays : (before : List Turn) (shelf : Shelf) (held : List (Option ℕ)) (end : Option ℕ)
+    → bare shelf.turns ≡ bare before → is_counted (ends shelf.entries) shelf.turns ≡ true
+    → (is_one_of end (ends shelf.entries) || is_one_of end held) ≡ true
+    → history (kept held shelf.turns) end ≡ history before end
+known-stays before shelf held end same counted known =
+    kept-history shelf.turns held (ends shelf.entries) end counted wanted
+      ∙ same-history shelf.turns before end same
+  where
+    wanted : (key : ℕ) → is_at end key ≡ true
+        → (ltb 0 (count key (ends shelf.entries)) || reaches key held) ≡ true
+    wanted key at = by (is_one_of end (ends shelf.entries)) refl
+      where
+        by : (stored : Bool) → is_one_of end (ends shelf.entries) ≡ stored
+            → (ltb 0 (count key (ends shelf.entries)) || reaches key held) ≡ true
+        by true stored = grind (counts-one end (ends shelf.entries) key stored at)
+        by false other =
+            grind (counts-one end held key (grind (known, other)) at, reaches-count key held)

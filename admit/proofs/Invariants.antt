@@ -1,18 +1,24 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.admit.crate.given use
+    crowd-cleared-given, crowd-crowd-given, crowd-line-given, crowd-place_of-given, crowd-placed-given,
+    crowd-too_many-given, crowd-trues-given, crowd-without_all-given,
     memory-active_of-given, memory-impl-Memory-admit-given, memory-impl-Memory-keep-given,
     memory-impl-Memory-next_slot-given, memory-impl-Memory-promised-given, memory-impl-Memory-wanted-given,
     memory-slabs-impl-Memory-lacks-given, memory-is_parked-given,
     memory-number_of-given, memory-touched-given, memory-without-given, memory-without_active-given,
     parked-donor_of-given, parked-groups-given, parked-total-given, parked-victim-given
+from Rattle.admit.crate.proofs.Crowd use Leads, Line_to
 from Rattle.admit.crate.proofs.Groups use Grouped, IsBest
 from Rattle.admit.specs use donor_of, find, is, last_use, parked_at, total_of
+from Rattle.admit.specs.Crowd use cleared, others, place_of, placed, trues, without_all
 from Rattle.admit.specs.Memory use
     Reaches, Same, Usable, active_of, is_parked, keep_of, number_of, promised, start_at, touched, users, wanted, without,
     without_active
 from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.List use drop, length, take
+from std.Bool use cond
+from std.List use ◌++◌
 
 abbrev pub parked-total {𝓁} : parked-total-given {𝓁, _}
 parked-total = record {
@@ -121,4 +127,60 @@ memory-impl-Memory-admit = record {
       × (now.choice ≤ length now.choices.now)
       × (now.self.old.active ≡ now.args.self.old.active) × Same now.args.self.old now.self.old;
   loop-self-measure = λ now. (length now.choices - now.choice) + length now.self.parked;
+}
+
+abbrev pub crowd-crowd {𝓁} : crowd-crowd-given {𝓁, _}
+crowd-crowd = record {
+  loop-has = λ now.
+      Leads now.kept now.limits.checkpoints now.left-initial now.has-initial now.gone-initial now.left now.has now.gone;
+  loop-has-measure = λ now. length now.left;
+}
+
+abbrev pub crowd-place_of {𝓁} : crowd-place_of-given {𝓁, _}
+crowd-place_of = record {
+  loop-before = λ now.
+      (now.before ≤ length now.all.now)
+      × (place_of now.all.now now.slot now.before ≡ place_of now.all.now now.slot (length now.all.now));
+  loop-before-measure = λ now. now.before;
+}
+
+abbrev pub crowd-too_many {𝓁} : crowd-too_many-given {𝓁, _}
+crowd-too_many = record {
+  loop-at = λ now.
+      (length now.gone ≤ now.many)
+      × (now.gone ++ take (now.many - length now.gone) (others now.all.now now.one (drop now.at now.members))
+          ≡ take now.many (others now.all.now now.one now.members));
+  loop-at-measure = λ now. length now.members - now.at;
+}
+
+abbrev pub crowd-line {𝓁} : crowd-line-given {𝓁, _}
+crowd-line = record {
+  loop-at = λ now. (now.at ≤ length now.all.now) × Line_to now.all.now now.roots now.one now.at now.members;
+  loop-at-measure = λ now. length now.all - now.at;
+}
+
+abbrev pub crowd-placed {𝓁} : crowd-placed-given {𝓁, _}
+crowd-placed = record {
+  loop-at = λ now.
+      let rest = drop now.at now.line.now in
+      now.longer ++ cond now.is_in rest (placed now.all.now now.one rest) ≡ placed now.all.now now.one now.line.now;
+  loop-at-measure = λ now. length now.line - now.at;
+}
+
+abbrev pub crowd-trues {𝓁} : crowd-trues-given {𝓁, _}
+crowd-trues = record {
+  loop-at = λ now. (now.sum ≤ now.at) × (now.sum + trues (drop now.at now.has.now) ≡ trues now.has.now);
+  loop-at-measure = λ now. length now.has - now.at;
+}
+
+abbrev pub crowd-without_all {𝓁} : crowd-without_all-given {𝓁, _}
+crowd-without_all = record {
+  loop-at = λ now. without_all (drop now.at now.gone.now) now.left ≡ without_all now.gone.now now.all.now;
+  loop-at-measure = λ now. length now.gone - now.at;
+}
+
+abbrev pub crowd-cleared {𝓁} : crowd-cleared-given {𝓁, _}
+crowd-cleared = record {
+  loop-at = λ now. cleared (drop now.at now.gone.now) now.left ≡ cleared now.gone.now now.has.now;
+  loop-at-measure = λ now. length now.gone - now.at;
 }

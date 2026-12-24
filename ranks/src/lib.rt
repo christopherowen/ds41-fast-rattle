@@ -1,0 +1,34 @@
+//! The ranks of one engine work on the same orders. Rank 0 gives each to its own mover and to the other ranks, and
+//! gathers what they all say. Each other rank gives it to its mover, and says what came of it.
+//!
+//! `crew` decides on each order, `links` has the sockets between the ranks, and `pipes` those of a rank's mover. These
+//! are the loops between them.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod follow;
+pub mod guide;
+pub mod ring;
+pub mod start;
+
+ghost { from Rattle.links.specs.Silent use Silent };
+ghost { from Rattle.std.specs.System.Io use Own };
+
+use links::clock;
+
+const NEVER: u64 = 18446744073709551615;
+
+/// The moment after so many nanoseconds. Without a clock, everything is too late.
+#[partial]
+#[never_panics]
+fn after(limit: u64) -> u64
+    always io { Own (Silent io.old) io.log }
+    ensures io { Silent io.old io.new }
+{
+    match clock::now() {
+        Some(now) if now <= NEVER - limit => now + limit,
+        Some(_) => NEVER,
+        None => 0,
+    }
+}
