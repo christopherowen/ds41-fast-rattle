@@ -7,8 +7,8 @@ function states what it does, and the build fails unless a proof shows that it d
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-haven't run together. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the requests of
-`/v1/responses`. What there is:
+have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
+the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -302,11 +302,16 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | A prompt of 604 tokens, the same with more after it, and the same again: `Keep` and `Restore` | passed | passed |
   | A killed mover, `start.sh` right after it, and once more when all have ended | passed | passed |
   | Rank 1 has the pack of rank 2 | refused, as it should be | refused, as it should be |
+  | Three long answers, which take memory and give it back, and more checkpoints than there is room for: `Unmap`, `Forget` | passed | not yet run |
 
-  - Each ran once like that, with the engine 684645f8…, which orders no drafts. No mover refused an order but the one with
-    the wrong pack, and no answer was one that the engine didn't expect.
-  - These orders weren't among them: `Draft`, `Cut`, `Unmap`, `Forget`, `Replay` and `Ahead`. The engine never gives
-    `Branch`, `Join`, `Follow` or `Experts` so far.
+  - Each ran once like that. The first four rows had the engine 684645f8…, and the last one had 285dfa08…, an engine from
+    the branch with the drafts. No mover refused an order but the one with the wrong pack, and no answer was one that the
+    engine didn't expect.
+  - Since 4c6f55b6 the test also fails if a rank gets another order than rank 0, or gives another answer. Only the last row
+    of the table ran with that. The others ran before, and then the test printed where the kind of an order or of an answer
+    differed. It printed none but the refused pack.
+  - The real mover hasn't had `Replay` and `Ahead` from the engine, see below. The engine never gives `Branch`, `Join`,
+    `Follow` or `Experts` so far.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
     the Engram's tables have the right form and made-up numbers.
@@ -328,7 +333,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
     ring gives up when nothing has come for 5 seconds of its own clock. How long that takes on a Spark wasn't measured.
   - A pass with 604 rows took 23 seconds at the switch and 43 in the ring. The engine waits 60 for an order, so
     much longer prompts don't fit into this test. It never has `Replay` and `Ahead` for that reason: like ds41-fast, the
-    engine runs rows of another slot again only for prompts of 5,100 tokens or more. `whole.py` has these, with its toys.
+    engine runs rows of another slot again only for prompts of 5,228 tokens or more, with 2,688 that are the same.
+    `tests/whole.py` has these two with its toys, with the least prompt, the least that is the same, and one token less of
+    that. `docs/running.md` says how to see them on four Sparks.
+  - On a computer that is too busy the test fails, and that says nothing: a pass takes more than the 60 seconds then, or
+    the 10 that the engine has for `/health_generate`.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
