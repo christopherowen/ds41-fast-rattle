@@ -318,6 +318,8 @@ Not in it yet:
 - **`desk`, what `pace` calls a long prompt.** The whole prompt counts, with the part that is there already.
 - **`desk`, when the engine is gone.** A request that the engine hasn't taken yet is told that the server is busy (503, or 529
   for `/v1/messages`). In the original it fails like those that run.
+- **`desk`, cached tokens when the engine is gone.** If the engine told nothing about a request, a stream says 0 cached
+  tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
 ## What Rattle and its ARM64 backend still lack for this
