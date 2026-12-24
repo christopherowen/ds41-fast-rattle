@@ -1117,11 +1117,12 @@ class Whole(unittest.TestCase):
     def test_held_in_a_turn(self):
         """Rank 0 is held for 35 seconds while it prepares a request and the others work on an order. They have 30 for
         that. Their answers are there when it goes on, so it has to look before it calls anyone late."""
-        # `prepare` asks for a random number, and the third is the second request's. This request is a stream, so rank
-        # 0 sends the start of it before it looks at its sockets, and each `sendto` takes 1 ms here. That is too long
-        # for a wait that ends 20 microseconds after the turn began. The others answer late, so that rank 0 waits for
-        # them when it is held.
-        self.hold('getrandom:delay_enter=35000000:when=3', 'sendto:delay_exit=1000',
+        # `prepare` asks for a random number, and `door` for five each time that a request goes to the engine or a
+        # connection closes. So the question of `start.sh` needs 11, the first request here 6, and the 18th is the
+        # second request's. This request is a stream, so rank 0 sends the start of it before it looks at its sockets,
+        # and each `sendto` takes 1 ms here. That is too long for a wait that ends 20 microseconds after the turn
+        # began. The others answer late, so that rank 0 waits for them when it is held.
+        self.hold('getrandom:delay_enter=35000000:when=18', 'sendto:delay_exit=1000',
                   others=['sendto:delay_enter=50000'])
         self.start()
         dice = random.Random(9)
