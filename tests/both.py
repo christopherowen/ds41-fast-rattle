@@ -149,13 +149,19 @@ class Switch(whole.Whole):
         sys.stderr.flush()
 
     def fine(self):
-        """No mover refused anything or said something that nobody had asked for."""
+        """No mover refused anything or said something that nobody had asked for, and all did the same."""
         if not whole.STRACE: return
+        first = None
         for rank in range(4):
             orders = self.said(rank)
             self.assertTrue(orders, f'rank {rank} has no orders')
             for _, order, _, answer in orders:
                 self.assertTrue(order and answer and answer[0] != FAILED, (rank, order, self.answer_of(answer)))
+            # `Load` and the orders about the network cards name the rank.
+            same = [(order, answer) for _, order, _, answer in orders if 1 < order[0] < 32]
+            if first is None: first = same
+            for mine, other in zip(first, same): self.assertEqual(mine, other, f'rank {rank}')
+            self.assertEqual(len(first), len(same), f'rank {rank}')
 
     def went(self, *names):
         """The engine has given these orders."""
