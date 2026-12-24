@@ -1,0 +1,61 @@
+            Some(last) => slabs < last.slabs as usize || last.free < free,
+=>
+            Some(last) => slabs <= last.slabs as usize || last.free < free,
+----
+            Some(grown) => now < grown || now - grown < self.config.pause,
+=>
+            Some(grown) => now < grown || now - grown <= self.config.pause,
+----
+        let all = choose(backing, pages, lacks, self.config.more);
+=>
+        let all = choose(backing, pages, lacks, 0);
+----
+        if self.allows(few.len(), free) {
+=>
+        if self.allows(all.len(), free) {
+----
+            Some(last) => last.slabs / 2,
+=>
+            Some(last) => last.slabs,
+----
+        let keep = if short || idle { 0 } else { self.config.more as usize };
+=>
+        let keep = if idle { 0 } else { self.config.more as usize };
+----
+        let least = if short { 1 } else { self.config.least as usize };
+=>
+        let least = if short { 0 } else { self.config.least as usize };
+----
+        spare(backing.mapped.as_slice(), used, empty - lose)
+=>
+        spare(backing.mapped.as_slice(), used, lose)
+----
+                left = if left < has { 0 } else { left - has };
+=>
+                left = if left < has { 0 } else { left - 1 };
+----
+            if at >= used.len() || !used[at] {
+                empty += 1;
+=>
+            if at < used.len() && !used[at] {
+                empty += 1;
+----
+        if must == 0 {
+            return true;
+=>
+        if must == 0 {
+            return false;
+----
+        let least = choose(backing, pages, must, 0).len();
+        0 < least
+=>
+        let least = choose(backing, pages, must, 0).len();
+        1 < least
+----
+        0 < least && self.allows(least, free)
+=>
+        0 < least && self.allows(least + 1, free)
+----
+        0 < least && self.allows(least, free)
+=>
+        self.allows(least, free) && self.config.more > 0 && 0 < least
