@@ -147,10 +147,15 @@ def first_step_at_once(l):
     return name, [*before, *tables(*at), *middle(*made, CHOSEN * m), INNER, count, 1, counts, 784, *mode, *end]
 
 # ---------------------------------------------------------------- the second step
+def last(l):
+    """How many rows of an expert the kernel takes at once: 16 or twice as many, or only half as many."""
+    assert l.template[0] == str(INNER) and l.template[3] == 'true'
+    return 'last_' + {('1', 'true'): '8', ('1', 'false'): '16', ('2', 'false'): '32'}[l.template[1], l.template[5]]
+
 @same.launch('rt_moe_decode_w2_fast_p13c_kernel')
 def second_step(l):
     codes, scales, starts, active, count, w, s, o, out, stride, work, of, slots, shared, turns, *ends = l.arguments
-    name = {'1': 'last_8', '2': 'last_16'}[l.template[1]] + '_early' * (l.template[-1] == 'true')
+    name = last(l) + '_early' * (l.template[4] == 'true')
     return name, [codes, '~', scales, '~', starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, o), out, '~',
                   stride, work, 1, of, '~', slots, '~', shared, '~', turns, '~', '~', *same.nothing * 4, 0, 0]
 
@@ -159,10 +164,10 @@ def second_step_in_waves(l):
     (codes, scales, starts, active, count, w, s, o, out, m, stride, work, of, slots, shared, turns, control, state,
      waves, *ends) = l.arguments
     m, halves = int(m), {'2': 1, '1': 0}[l.template[6][-1]]
-    return 'last_16_waves', [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
-                             *tables(w, s, o), out, m * ROW // 4, stride, work, 1, *pairs(m, of, slots),
-                             shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1, state, 1, waves, 1,
-                             'ring_control', '~', halves, 'false']
+    return last(l) + '_waves' + '_early' * (l.template[4] == 'true'), [
+        *middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, o), out,
+        m * ROW // 4, stride, work, 1, *pairs(m, of, slots), shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1,
+        state, 1, waves, 1, 'ring_control', '~', halves, l.template[7]]
 
 @same.launch('rt_moe_decode_w2_lpt_redasync_kernel')
 def second_step_at_once(l):
