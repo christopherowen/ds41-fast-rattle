@@ -9,6 +9,6 @@ same.only('rust', r'^allocate pinned checkpoint_', "its memory is used again whe
 same.only('cpp', r'^fill-async d_(comp_kv_fp4_pool 0 4718592|idx_k_packed_pool 0 1114112|win_ring 0 5242880) on ',
           "ds41-fast clears what its trials wrote when it started, and those aren't here yet")
 # What a pass needs of its slots before it runs: `Slots::send`. Only the copies of page tables are here.
-same.covers('prefill_(12|100|600|1000|1500|3x300)', '^copy-async h2d d_page_tables')
+same.covers(r'prefill_(\d{1,3}|1000|1500|3x300)', '^copy-async h2d d_page_tables')
 same.anywhere('^copy-async h2d d_page_tables', "the engine has chosen all pages before the pass starts, and ds41-fast "
               "takes them in the layer that writes them")

@@ -800,6 +800,13 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         let work = all.work(Kind::Decode, &rows);
         all.run(&work, 0, SAMPLE)?;
     }
+    for length in [
+        1, 2, 3, 4, 8, 9, 16, 17, 32, 33, 48, 49, 64, 65, 96, 97, 128, 129, 159, 160, 192, 193, 256, 257, 512, 513, 639,
+        640, 641,
+    ] {
+        all.phase(&format!("prefill_{length}"));
+        all.prompt(52, length)?;
+    }
     all.phase("map");
     all.order(Order::Map { slabs: vec![4] })?;
     all.phase("unmap");
