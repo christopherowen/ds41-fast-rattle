@@ -859,7 +859,7 @@ fn without(points: &[Point], number: u32) -> Vec<Point>
 
 /// Rows of images are refused: no order says yet what is in them.
 #[total]
-fn tokens_fit(tokens: &[u32]) -> bool
+pub fn tokens_fit(tokens: &[u32]) -> bool
     ensures { result ≡ tokens_fit tokens.now }
 {
     for &token in tokens {

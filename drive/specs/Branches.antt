@@ -9,6 +9,7 @@ from Rattle.orders.types use Asked, Branch, Order
 from Rattle.serve.specs use Took, job_of, on_branch, text_of
 from Rattle.serve.specs.Forks use branches_of, chosen, idle_before, won_of
 from Rattle.serve.types use Answer, Engine, Fork, Part, Won
+from Rattle.stage.specs use tokens_fit
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use is_begun
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -58,6 +59,11 @@ Emptied (Some slot) before after = Evicted slot before.inner.engine.memory after
 -- How many rows it has in the pass.
 abbrev pub fork_rows : Fork → ℕ
 fork_rows fork = length fork.part.tokens + length fork.part.drafts
+
+-- The mover takes no rows of images yet, and they are known by their token. The model could want to write it too.
+abbrev pub are_text : List Fork → Bool
+are_text [] = true
+are_text (fork ∷ rest) = (tokens_fit fork.part.tokens && tokens_fit fork.part.drafts) && are_text rest
 
 abbrev pub branch_list : List Fork → List Branch
 branch_list [] = []

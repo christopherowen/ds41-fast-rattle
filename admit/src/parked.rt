@@ -85,6 +85,8 @@ fn is(slot: Option<u32>, other: u32) -> bool
 ///
 /// Slots that share pages belong together, since one of them alone frees only what is its own. The group whose last
 /// use is the longest ago goes first, and in it the slot that wasn't used for the longest time.
+///
+/// For `n` parked slots all loops together take at most `2 * n + n * (n - 1) / 2` rounds: 2144 for 64.
 #[total]
 pub fn victim(all: &[Parked], keep: Option<u32>) -> Option<usize>
     ensures { IsVictim result keep all.now }

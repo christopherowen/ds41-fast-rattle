@@ -5,7 +5,7 @@
 
 ghost {
     from Rattle.drive.specs.Branches use
-        Goes, asks_too, branch_list, fork_order, has_room, join_order, rows_in, split_off
+        Goes, are_text, asks_too, branch_list, fork_order, has_room, join_order, rows_in, split_off
 };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.stage.specs use may_fork };
@@ -18,7 +18,7 @@ use forwards::flight::Flight;
 use guesses::Branch as Other;
 use orders::{Asked, Branch, Order};
 use serve::{Engine, Fork, Part, Try, Won};
-use stage::Stage;
+use stage::{tokens_fit, Stage};
 use std::vec::Vec;
 use step::Running;
 
@@ -38,6 +38,8 @@ pub fn has_room(engine: &Engine, held: u32) -> bool
 
 /// The parked slot that has to go so that a branch can have one. A request that waits could have gone on from it. The same
 /// happens in ds41-fast. `select_lru_evict_slot`.
+///
+/// With 64 slots all loops together take at most 6368 rounds, each with one comparison or two. With 16 it's 440.
 #[total]
 pub fn goes(engine: &Engine, held: u32) -> Option<u32>
     ensures { Goes engine.now held result }
@@ -55,6 +57,8 @@ pub fn goes(engine: &Engine, held: u32) -> Option<u32>
 
 /// The branches that this pass can have. `other` is what `guesses` wants to try. They have a slot and pages, and `stage`
 /// lets them through.
+///
+/// There is one try, so the loops go once over the slots, as in `idle_before`, and over at most four branches.
 #[total]
 pub fn forks_for(run: &Running, flight: &Flight, other: Option<Other>, stage: &Stage) -> Vec<Fork>
     ensures fit { result ≢ [] → Forked run.now.step.pass.engine run.now.step.pass.parts result }
@@ -62,6 +66,7 @@ pub fn forks_for(run: &Running, flight: &Flight, other: Option<Other>, stage: &S
         (part : _) → run.now.step.pass.parts ≡ [ part ] → result ≢ []
         → may_fork part.slot part.from (branch_list result) stage.now ≡ true
     }
+    ensures text { are_text result ≡ true }
 {
     let Some(other) = other else {
         return Vec::new();
@@ -79,10 +84,23 @@ pub fn forks_for(run: &Running, flight: &Flight, other: Option<Other>, stage: &S
     let mut tries = Vec::new();
     tries.push(Try { depth: other.depth, token: other.token, drafts: Vec::new() });
     let forks = run.branch(tries.as_slice());
-    if !stage.may_fork(part.slot, part.from, branch_list(forks.as_slice()).as_slice()) {
+    if !are_text(forks.as_slice()) || !stage.may_fork(part.slot, part.from, branch_list(forks.as_slice()).as_slice()) {
         return Vec::new();
     }
     forks
+}
+
+/// Whether none of their tokens is an image's.
+#[total]
+fn are_text(forks: &[Fork]) -> bool
+    ensures { result ≡ are_text forks.now }
+{
+    for fork in forks {
+        if !tokens_fit(fork.part.tokens.as_slice()) || !tokens_fit(fork.part.drafts.as_slice()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// What the mover has to know of these branches.

@@ -443,6 +443,9 @@ impl Engine {
     }
 
     /// The last slot before this one that nobody runs in, and where nothing is parked.
+    ///
+    /// Only a slot where nobody runs is looked for among the `p` parked ones. So that takes at most `slot + p * (p + 1)`
+    /// rounds.
     #[total]
     pub fn idle_before(&self, slot: u32) -> Option<u32>
         requires { slot ≤ self.now.memory.count }
