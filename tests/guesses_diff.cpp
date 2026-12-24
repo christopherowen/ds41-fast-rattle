@@ -291,6 +291,11 @@ int main(int argc, char** argv) {
             }
             want.near = near;
             wants.push_back(want);
+            const auto fewer = [&](size_t i, int most) {
+                if (int(checked[i].size()) <= most) return;
+                checked[i].resize(size_t(most));
+                slots[i].k = std::min(slots[i].k, most), after[i] = most - slots[i].k;
+            };
             // Now and then a request goes, or another one begins, before the pass runs. One that begins in a free slot
             // runs without drafts.
             std::vector<int> now = who;
@@ -306,6 +311,12 @@ int main(int argc, char** argv) {
                 if (below(2)) now.erase(now.begin() + long(at)), more[size_t(who[at])].there = false;
                 else begin(size_t(who[at]));
                 checked[at].clear(), slots[at] = Slot{}, after[at] = -1;
+            }
+            // A request more has a row more, and then the last slots may have fewer drafts.
+            int spare = std::min(192, limits.rows) - int(now.size());
+            for (int slot = 0; slot < 64; ++slot) {
+                const size_t i = size_t(std::find(who.begin(), who.end(), slot) - who.begin());
+                if (i < who.size() && after[i] >= 0) fewer(i, spare), spare -= int(checked[i].size());
             }
             in.push_back(4);
             put_writers(now);
@@ -330,11 +341,8 @@ int main(int argc, char** argv) {
                 More& m = more[size_t(who[i])];
                 if (after[i] < 0) continue; // what began meanwhile runs in the next pass
                 Slot& slot = slots[i];
-                if (below(50) == 0 && !checked[i].empty()) { // there were no pages for all of them
-                    checked[i].resize(size_t(below(int(checked[i].size()))));
-                    const int count = int(checked[i].size()), own = std::min(slot.k, count);
-                    slot.k = own, after[i] = count - own;
-                }
+                if (below(50) == 0 && !checked[i].empty()) // there were no pages for all of them
+                    fewer(i, below(int(checked[i].size())));
                 slot.k = std::min(slot.k, int(checked[i].size()) - after[i]);
                 const int count = int(checked[i].size()), base_pos = r.next_pos;
                 int accepted = 0;
