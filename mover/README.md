@@ -289,20 +289,23 @@ mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 
 What there is without a GPU:
 
 - `bells` with `tests/trace/live.cpp`, where the interpreter carries out the PTX of all kernels (`TRACE_LIVE='*'`).
-  A pass of 64 rows through one layer takes minutes there, so not all 63 cases ran like this. On 24 December:
+  A pass of 64 rows through one layer takes minutes there, so not all 63 cases ran like this. From 512 rows on it can't,
+  since kernels read through tensor maps then, and the stand-in's aren't ones that the interpreter reads. On 24 December:
 
   | Cases | Kernels | Result |
   | :--- | :--- | :--- |
-  | `decode` of 1 to 128 rows, `prompt` of 1 to 128 and of 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | `decode` of 1 to 192 rows, `prompt` of 1 to 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | With `--layer 2` or `--layer 20`: `decode` of 4 to 33 rows, `prompt` of 4 to 100 | the same | all right |
   | `whole-decode:1`, `whole-prompt:4`, `draft:1` | the same | right, with the right numbers in 200 of 220 sends. The others were checked for their bells |
-  | `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
-  | `decode:1`, `prompt:1` | all, with `bells` for ARM64 under QEMU | right, 20 sends |
+  | `prompt:600`, `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
+  | `decode:1`, `decode:9`, `prompt:1`, `prompt:33` | all, with `bells` for ARM64 under QEMU | right, 28 sends. It also names a bell that is missing |
 
 - Mistakes in the PTX, one for each run (`TRACE_CHANGE`):
 
   | Mistake | Runs | What `bells` said |
   | :--- | ---: | :--- |
   | A bell is missing: in each kernel of the table in [one-spark.md](../docs/one-spark.md#what-it-covers) that rings in `decode` and `prompt`, but `project_share` | 22 | the kernel, its rows, and which waves |
+  | The same for `send_bf16_512` and `send_bytes_32` in `whole-decode:1` | 2 | that no bell came after the last kernel that it knows |
   | A wave's bell comes after its first part: `many_32`, `last_16_waves`, `last_32_waves` | 3 | the kernel, and that it rang too early |
   | A sum with a wrong sign: `down_early_8` | 1 | the kernel, and that its numbers are wrong |
   | A bell is missing in a way through a kernel that these passes don't take: `down_early_8`, `up_early_8`, `project_queries_8_wide_early`, `sent_64` | 4 | all is right |
@@ -310,6 +313,8 @@ What there is without a GPU:
 
   The last one is a gap of the interpreter: `project_share` and `project_queries_8_wide_early` run at the same time, and
   the last one rings for both. The interpreter runs them one after the other. On a GPU either can be the last.
+  Another one is the time, which stands still there. So `go_on_fetching` never ends there, and was left out. It fetches
+  weights ahead for some nanoseconds in decode passes of 17 to 32 rows, and doesn't ring.
 - `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernels leave there.
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
