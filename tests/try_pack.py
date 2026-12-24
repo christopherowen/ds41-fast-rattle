@@ -157,7 +157,7 @@ def gates_of_a_real_pack(over=0):
     """The gates of ds41-fast's converter: 512 rows, of which the mover wants one. The rest is judged all the same."""
     pack = made(); gates = [name for name in pack.table if name.endswith('.wgate.weight')]
     for name in gates:
-        pack.field(name, 144, '<Q', 512); pack.field(name, 184, '<2Q', 512 * 10240, 512 * 10240)
+        for at, value in (144, 512), (184, 512 * 10240), (192, 512 * 10240): pack.field(name, at, '<Q', value)
     pack.matrix('layers.2.attn.indexer.wq_b', {7: (640, over)}); pack.file.close()
     said, lines = tried('--no-sums', FOLDER)
     why = [line for line in lines if "is Bf16 of [512, 5120], and the mover wants [1, 5120]" in line]
