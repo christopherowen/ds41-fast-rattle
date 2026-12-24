@@ -184,10 +184,6 @@ shortest-shortest = record {
     × (now.tens ≡ 10 ^ (now.place - now.ends.place)) × specs.Going now.bits now.place now.best;
   place-measure = λ now. 711 - now.place;
 }
-shortest-shortest = record {
-  place = λ now. specs.AreScales now.bits now.scales × specs.Going now.bits now.low now.scales.place now.best;
-  place-measure = λ now. 711 - now.scales.place;
-}
 
 abbrev pub fixed-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
 fixed-push_number-size _ n = n

@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.decimal.crate.needs {𝓁} as goal
 from Rattle.decimal.crate.proofs.Bigs use
     big-append, doubled, get-is, get-none, leb-common, limb-more, long-end, long-on, minus-end, minus-on, most-end,
@@ -8,6 +8,7 @@ from Rattle.decimal.crate.proofs.Bigs use
 from Rattle.decimal.crate.proofs.Digits use
     ended, enough, low-is, place-less, size-least, size-most, size-some, step-more, step-next, step-some, went-on
 from Rattle.decimal.crate.proofs.Ends use
+    before-fits, ends-are, saturated, top-fits, whole-few,
     common-some, counted, few-tens, first-fits, last-fits, less-after, less-before, low-here, nearer-here, next-ten,
     one-is, over-large, over-small, reaches-is, reads-here, twos-near, unit-is
 from Rattle.decimal.crate.proofs.Fixed use
@@ -30,13 +31,13 @@ from Rattle.core.specs.Numbers.Decimal use AreDigits, of_natural, value_after
 from Rattle.decimal.specs.Shortest use short_from
 from Rattle.decimal.specs use
     IsPlain, IsShortest, Parts, Sees, SizeOf, found, low_at, significant, size_in, picked, reads, short_of, size, step,
-    behind,
+    behind, common, twos, units,
     drop_one, front, high_first, is_e, millionths, six_places, unit, is_minus, is_sign, number, with_exponent, big,
     limb, weight
-from RattleGenerated.Prelude use Err, None, Ok, cond, false, leb, not, true, Some, inl, inr, ◌⊎◌
+from RattleGenerated.Prelude use Err, None, Ok, cond, false, leb, not, true, Some, inl, inr, ◌&&◌, ◌||◌, ◌⊎◌
 from native.Bool use ltb
 from native.List use drop, drop-take, drop_of_length-le, length, length-append, length-drop, take
-from native.Nat use div-mul-le_self, mul_assoc, mul_comm
+from native.Nat use mul-le-mul_right, mul_assoc, mul_comm, pow-le-pow_right
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
@@ -111,13 +112,55 @@ pub big-shifted-loop-more-preserved : goal.big-shifted-loop-more-preserved-goal
 big-shifted-loop-more-preserved it =
     grind (doubled it.loop-more.scale it.loop-more.more it.loop-left.left (omega) (grind) (grind))
 
+pub big-times_long-loop-low-preserved : goal.big-times_long-loop-low-preserved-goal
+big-times_long-loop-low-preserved it =
+    grind (long-on it.loop-low.out it.borrow-next.new it.in-Some.field-0.now it.args.by it.loop-low.carry (omega)
+      (omega) (omega))
+
+pub big-times_long-returns : goal.big-times_long-returns-goal
+big-times_long-returns it = grind (long-end it.loop-low.out it.loop-low.carry)
+
 -- ---- The nearest float
+
+pub nearest-is_from-returns : goal.nearest-is_from-returns-goal
+nearest-is_from-returns it =
+    let f = it.args.format in let bits = it.args.bits in
+    let pair = pair-large f.hidden f.low f.ones (omega) bits it.if-bits-hidden.is in
+    let same = from-short f.hidden f.low f.ones (omega) bits (f.hidden + bits % f.hidden) (bits / f.hidden - 1)
+      it.min-by.result (big it.args.num.now) (big it.args.den.now) pair (grind) (grind) in
+    let left : big it.shifted-2.result
+      ≡ big it.args.den.now * (f.hidden + bits % f.hidden) * 2 ^ (bits / f.hidden - 1 - it.min-by.result) = grind in
+    let right : big it.shifted-3.result ≡ big it.args.num.now * 2 ^ (f.low - it.min-by.result) = grind in
+    grind (same, left, right)
+
+pub nearest-is_nearer_next-returns : goal.nearest-is_nearer_next-returns-goal
+nearest-is_nearer_next-returns it =
+    let f = it.args.format in let bits = it.args.bits in
+    let digits = it.if-bits-hidden.value-field-0 in let twos = it.if-bits-hidden.value-field-1 in
+    let num = big it.args.num.now in let den = big it.args.den.now in
+    let pair : (units f.hidden f.low f.ones bits ≡ digits * 2 ^ twos)
+        × (units f.hidden f.low f.ones (bits + 1) ≡ (digits + 1) * 2 ^ twos) =
+          elim it.if-bits-hidden.branch [
+            | inl way ↦ grind (pair-small f.hidden f.low f.ones (omega) bits way.if-bits-hidden.is, way)
+            | inr way ↦ grind (pair-large f.hidden f.low f.ones (omega) bits way.if-bits-hidden.is, way)
+          ] in
+    let by = it.min-by.result in let both = big it.shifted-both.result in let twice = big it.shifted-twice.result in
+    let both-is : both ≡ den * (2 * digits + 1) * 2 ^ (twos - by) = grind in
+    let twice-is : twice ≡ num * 2 * 2 ^ (f.low - by) = grind in
+    let under = both-under f.hidden f.low f.ones (omega) bits digits twos by num den both twice pair (grind) (grind)
+      both-is twice-is in
+    let over = both-over f.hidden f.low f.ones (omega) bits digits twos by num den both twice pair (grind) (grind)
+      both-is twice-is in
+    elim it.if-bits-eq1.branch [
+      | inl way ↦ grind (under, way)
+      | inr way ↦ grind (over, way)
+    ]
 
 pub nearest-nearest-returns : goal.nearest-nearest-returns-goal
 nearest-nearest-returns it =
     grind (settled it.args.format.hidden it.args.format.low it.args.format.ones (omega) (big it.args.num.now)
       (big it.args.den.now)
-      it.loop-high.low it.loop-high.high it.if-low-eq1.up)
+      it.loop-high.low it.loop-high.high it.is_nearer_next.result)
 
 -- ---- Texts
 
@@ -181,6 +224,12 @@ pub number-read-returns-clause-digits : goal.number-read-returns-clause-digits-g
 number-read-returns-clause-digits it = grind (front-digits, both-digits, drop-take)
 
 -- ---- Floats
+
+pub float-tens-loop-rest-init : goal.float-tens-loop-rest-init-goal
+float-tens-loop-rest-init it =
+    let few : 10 ^ it.loop-left.left ≤ 10 ^ 18 =
+        pow-le-pow_right {n = 10} (omega) {i = it.loop-left.left} {j = 18} (omega) in
+    grind (few)
 
 pub float-tens-loop-left-preserved : goal.float-tens-loop-left-preserved-goal
 float-tens-loop-left-preserved it =
@@ -311,7 +360,209 @@ integer-integer_in-returns-else-from_utf8 it = λ n. grind (integer-utf8 9223372
 
 -- ---- The fewest digits
 
--- SEARCH
+pub shortest-scales_at-returns : goal.shortest-scales_at-returns-goal
+shortest-scales_at-returns it =
+    let bits = it.args.bits in let place = it.args.place in
+    let unit-part : big it.shifted.result ≡ 10 ^ (place - min place 400) * 2 ^ (1074 - min (twos bits) 1074) = grind in
+    let one-part : big it.shifted-2.result ≡ 10 ^ (400 - min place 400) * 2 ^ (twos bits - min (twos bits) 1074) =
+        grind in
+    (ap (λ n. n * common bits place) unit-part ∙ unit-is bits place,
+      ap (λ n. n * common bits place) one-part ∙ one-is bits place)
+
+pub shortest-reaches-returns : goal.shortest-reaches-returns-goal
+shortest-reaches-returns it =
+    let scales = it.args.scales.now in
+    let same = reaches-is it.args.bits scales.place (big scales.unit) (big scales.one) it.args.digits it.args.many
+      it.requires.0.0 it.requires.0.1 it.requires.1 in
+    grind (same)
+
+pub shortest-first_scales-up-preserved : goal.shortest-first_scales-up-preserved-goal
+shortest-first_scales-up-preserved it =
+    let bits = it.args.bits in let place = it.up.scales.place in
+    let first : 10 ^ 18 * step place ≤ size bits = grind in
+    let last : step (place + 18) ≤ size bits = omega only (first, step-more place 18) in
+    let small : place + 18 < 709 = place-less (place + 18) 709 (size bits) last (size-most bits (grind)) in
+    (it.scales_at-scales-2.ensures.value, grind (small))
+
+pub shortest-ends_of-quotient-twice-requires : goal.shortest-ends_of-quotient-twice-requires-goal
+shortest-ends_of-quotient-twice-requires it =
+    let bits = it.args.bits in let scales = it.first_scales-scales.result in
+    let near = twos-near bits (grind) in let twos-is = it.twos_of-twos.ensures.value in
+    let d1 : it.digits_over-digits.result * 2 ^ twos bits ≡ unit bits = grind in
+    let place = it.first_scales-scales.ensures.place in
+    let double : 2 * it.digits_over-digits.result * 2 ^ twos bits ≡ 2 * unit bits = omega only (d1) in
+    let top = counted bits scales.place (big scales.one) (2 * it.digits_over-digits.result) (2 * unit bits)
+      it.first_scales-scales.ensures.scaled.1 double in
+    let less = top-fits bits scales.place (big scales.unit) (big scales.one * (2 * it.digits_over-digits.result))
+      (2 * size bits) it.first_scales-scales.ensures.scaled.0 (omega only (top)) (omega only (place.1)) in
+    grind (less)
+
+pub shortest-ends_of-quotient-before-requires : goal.shortest-ends_of-quotient-before-requires-goal
+shortest-ends_of-quotient-before-requires it =
+    let bits = it.args.bits in let scales = it.first_scales-scales.result in
+    let d0 = it.digits_over.result in let d1 = it.digits_over-digits.result in
+    let less = before-fits bits scales.place (big scales.unit) (big scales.one) d0 d1 (grind)
+      it.first_scales-scales.ensures.scaled.0 it.first_scales-scales.ensures.scaled.1 (grind) (grind)
+      it.first_scales-scales.ensures.place.1 in
+    grind (less)
+
+pub shortest-ends_of-quotient-after-requires : goal.shortest-ends_of-quotient-after-requires-goal
+shortest-ends_of-quotient-after-requires it =
+    let bits = it.args.bits in let scales = it.first_scales-scales.result in
+    let place = it.first_scales-scales.ensures.place in
+    let d1 = it.digits_over-digits.result in let d2 = it.digits_over-2.result in
+    let d1-is : d1 * 2 ^ twos bits ≡ unit bits = grind in
+    let d2-is : d2 * 2 ^ twos bits ≡ unit (bits + 1) = grind in
+    let top = counted bits scales.place (big scales.one) (d1 + d2) (unit bits + unit (bits + 1))
+      it.first_scales-scales.ensures.scaled.1 (omega only (d1-is, d2-is)) in
+    let few : unit (bits + 1) * 10 ^ 400 ≤ 2 * unit bits * 10 ^ 400 = mul-le-mul_right (10 ^ 400)
+      (less-after bits (grind)) in
+    let less = top-fits bits scales.place (big scales.unit) (big scales.one * (d1 + d2))
+      (size bits + size (bits + 1)) it.first_scales-scales.ensures.scaled.0 (omega only (top))
+      (omega only (place.1, few)) in
+    grind (less)
+
+pub shortest-ends_of-overflow_add-first : goal.shortest-ends_of-overflow_add-first-goal
+shortest-ends_of-overflow_add-first it =
+    let bits = it.args.bits in let scales = it.first_scales-scales.result in
+    let d0 = it.digits_over.result in let d1 = it.digits_over-digits.result in
+    let less = before-fits bits scales.place (big scales.unit) (big scales.one) d0 d1 (grind)
+      it.first_scales-scales.ensures.scaled.0 it.first_scales-scales.ensures.scaled.1 (grind) (grind)
+      it.first_scales-scales.ensures.place.1 in
+    let few = whole-few it.quotient-before.result.whole (big scales.one * (d0 + d1)) (big scales.unit) (grind) less in
+    omega only (few)
+
+pub shortest-ends_of-returns : goal.shortest-ends_of-returns-goal
+shortest-ends_of-returns it =
+    let bits = it.args.bits in let scales = it.first_scales-scales.result in
+    let place = it.first_scales-scales.ensures.place in
+    let d0 = it.digits_over.result in let d1 = it.digits_over-digits.result in let d2 = it.digits_over-2.result in
+    let d0-is : d0 * 2 ^ twos bits ≡ unit (bits - 1) = grind in
+    let d1-is : d1 * 2 ^ twos bits ≡ unit bits = grind in
+    let d2-is : d2 * 2 ^ twos bits ≡ unit (bits + 1) = grind in
+    let u = big scales.unit in let o = big scales.one in
+    let t = it.quotient-twice.result in let b = it.quotient-before.result in let a = it.quotient-after.result in
+    let t-is : (t.whole * u ≤ o * (2 * d1)) × (o * (2 * d1) < (t.whole + 1) * u)
+      × (t.is_all ≡ leb (o * (2 * d1)) (t.whole * u)) = grind in
+    let b-is : (b.whole * u ≤ o * (d0 + d1)) × (o * (d0 + d1) < (b.whole + 1) * u)
+      × (b.is_all ≡ leb (o * (d0 + d1)) (b.whole * u)) = grind in
+    let a-is : (a.whole * u ≤ o * (d1 + d2)) × (o * (d1 + d2) < (a.whole + 1) * u)
+      × (a.is_all ≡ leb (o * (d1 + d2)) (a.whole * u)) = grind in
+    let first = it.after-if-is_odd.first in let last = it.after-if-is_odd-3.last in
+    let first-is : ((first ≡ b.whole + 1) × ((bits % 2 ≡ 1) ⊎ (b.is_all ≡ false)))
+        ⊎ ((first ≡ b.whole) × (bits % 2 ≡ 0) × (b.is_all ≡ true)) =
+          elim it.after-if-is_odd.branch [
+            | inl way ↦ inl (grind (way), elim way.after-if-is_odd-2.branch [
+                | inl odd ↦ inl (grind (odd))
+                | inr even ↦ inr even.if-not-is_all.is
+              ])
+            | inr way ↦ inr (way.first-is, grind (way), way.if-not-is_all.is)
+          ] in
+    let last-is : ((last ≡ a.whole - 1) × (bits % 2 ≡ 1) × (a.is_all ≡ true))
+        ⊎ ((last ≡ a.whole) × ((bits % 2 ≡ 0) ⊎ (a.is_all ≡ false))) =
+          elim it.after-if-is_odd-3.branch [
+            | inl way ↦ inl (grind (way), grind (way), way.if-is_all.is)
+            | inr way ↦ inr (way.last-is, elim way.not-then-is_odd-2.branch [
+                | inl even ↦ inl (grind (even))
+                | inr odd ↦ inr odd.if-is_all.is
+              ])
+          ] in
+    ends-are bits (grind) u o scales.place d0 d1 d2 it.first_scales-scales.ensures.scaled.0
+      it.first_scales-scales.ensures.scaled.1 d0-is d1-is d2-is place.0 place.1 t.whole b.whole a.whole first last
+      b.is_all a.is_all t.is_all place.2 t-is b-is a-is first-is last-is
+
+pub shortest-digits_at-returns-clause-found : goal.shortest-digits_at-returns-clause-found-goal
+shortest-digits_at-returns-clause-found it = λ bits more are tens-is.
+    let ends = it.args.ends.now in let tens = it.args.tens in let place = ends.place + more in
+    let low = it.low.result in let below = it.below.result in let many = 2 * (low + 1) * tens in
+    let low-same : low ≡ low_at bits place = it.low.is ∙ low-here bits ends are more tens tens-is in
+    let one = reads-here bits ends are more tens tens-is low below it.below.is in
+    let other = reads-here bits ends are more tens tens-is (low + 1) many refl in
+    let is-one : it.after-if-first-below.is_below ≡ reads bits low place =
+        elim it.after-if-first-below.branch [ inl way ↦ grind (one, way) | inr way ↦ grind (one, way) ] in
+    let cut = saturated ends.first ends.last below tens it.saturating_add.result it.saturating_add-above.result many
+      (grind) (grind) (omega only (it.below.is)) it.requires.few.2 in
+    let is-other : it.after-if-first-above.is_above ≡ reads bits (low + 1) place =
+        elim it.after-if-first-above.branch [ inl way ↦ grind (other, cut, way) | inr way ↦ grind (other, cut, way) ] in
+    let nearer = nearer-here bits ends are more tens tens-is (below + tens)
+      (omega only (it.below.is, ap (λ n. n * tens) it.low.is)) in
+    let nearer-low : ltb ends.twice (below + tens) ≡ ltb (2 * size bits) ((2 * low + 1) * step place) =
+        subst (λ n. ltb ends.twice (below + tens) ≡ ltb (2 * size bits) ((2 * n + 1) * step place)) (sym it.low.is)
+          nearer in
+    let all : it.chosen.result ≡ cond (reads bits low place || reads bits (low + 1) place)
+        (Some (cond (reads bits low place && (not (reads bits (low + 1) place)
+          || ltb (2 * size bits) ((2 * low + 1) * step place))) low (low + 1))) None =
+        grind only (it.chosen.ensures.value, is-one, is-other, nearer-low) in
+    subst (λ n. it.chosen.result ≡ cond (reads bits n place || reads bits (n + 1) place)
+        (Some (cond (reads bits n place && (not (reads bits (n + 1) place)
+          || ltb (2 * size bits) ((2 * n + 1) * step place))) n (n + 1))) None) low-same all
+
+pub shortest-shortest-place-init : goal.shortest-shortest-place-init-goal
+shortest-shortest-place-init it =
+    let ends = it.ends_of-ends.result in let are = it.ends_of-ends.ensures.value in
+    let first : step (ends.place + 16) ≤ size it.args.bits = omega only (are.0, step-more ends.place 16) in
+    let none-yet : ends.place - ends.place ≡ 0 = omega only in
+    (omega only, omega only, sym (ap (λ n. 10 ^ n) none-yet),
+      (omega only (are.1), inl (enough it.args.bits (grind) (grind) ends.place first)))
+
+-- The place, as so many places after the first one.
+place-as : (first place : ℕ) → first ≤ place → first + (place - first) ≡ place
+place-as first place less = omega only (less)
+
+pub shortest-shortest-digits_at-digits-requires-clause-unnamed-1 :
+  goal.shortest-shortest-digits_at-digits-requires-clause-unnamed-1-goal
+shortest-shortest-digits_at-digits-requires-clause-unnamed-1 it =
+    let (_, near, tens-is, _) = it.place.invariant in
+    let few = pow-le-pow_right {n = 10} (omega only) {i = it.place.place - it.ends_of-ends.result.place} {j = 19}
+      (omega only (near)) in
+    let some-tens : 0 < 10 ^ (it.place.place - it.ends_of-ends.result.place) = omega only in
+    (omega only (tens-is, some-tens), omega only (tens-is, few))
+
+pub shortest-shortest-returns-else-digits_at : goal.shortest-shortest-returns-else-digits_at-goal
+shortest-shortest-returns-else-digits_at it =
+    let bits = it.args.bits in let ends = it.ends_of-ends.result in let place = it.place.place in
+    let (later, _, tens-is, going) = it.place.invariant in
+    let is = it.digits_at-digits.ensures.found bits (place - ends.place) it.ends_of-ends.ensures.value tens-is in
+    let there : found bits (ends.place + (place - ends.place)) ≡ false = grind only (is, it.in-None.is) in
+    (ended bits (grind) (grind) place it.place.best going
+      (subst (λ n. found bits n ≡ false) (place-as ends.place place later) there)).0
+
+pub shortest-shortest-returns-else-digits_at-clause-fewest :
+  goal.shortest-shortest-returns-else-digits_at-clause-fewest-goal
+shortest-shortest-returns-else-digits_at-clause-fewest it =
+    let bits = it.args.bits in let ends = it.ends_of-ends.result in let place = it.place.place in
+    let (later, _, tens-is, going) = it.place.invariant in
+    let is = it.digits_at-digits.ensures.found bits (place - ends.place) it.ends_of-ends.ensures.value tens-is in
+    let there : found bits (ends.place + (place - ends.place)) ≡ false = grind only (is, it.in-None.is) in
+    (ended bits (grind) (grind) place it.place.best going
+      (subst (λ n. found bits n ≡ false) (place-as ends.place place later) there)).1
+
+pub shortest-shortest-overflow_mul-tens : goal.shortest-shortest-overflow_mul-tens-goal
+shortest-shortest-overflow_mul-tens it =
+    let (_, near, tens-is, _) = it.place.invariant in
+    let small = it.digits_at-digits.ensures.few it.in-Some.field-0 it.in-Some.is in
+    omega only ((next-ten (it.place.place - it.ends_of-ends.result.place) it.place.tens tens-is (omega only (near))
+      small).1)
+
+pub shortest-shortest-place-preserved : goal.shortest-shortest-place-preserved-goal
+shortest-shortest-place-preserved it =
+    let bits = it.args.bits in let ends = it.ends_of-ends.result in let place = it.place.place in
+    let more = place - ends.place in
+    let (later, near, tens-is, going) = it.place.invariant in
+    let small = it.digits_at-digits.ensures.few it.in-Some.field-0 it.in-Some.is in
+    let (less, _, next) = next-ten more it.place.tens tens-is (omega only (near)) small in
+    let is : it.digits_at-digits.result
+        ≡ cond (found bits place) (Some (picked bits place)) None =
+        subst (λ n. it.digits_at-digits.result ≡ cond (found bits n) (Some (picked bits n)) None)
+          (place-as ends.place place later)
+          (it.digits_at-digits.ensures.found bits more it.ends_of-ends.ensures.value tens-is) in
+    let here : found bits place ≡ true = grind only (is, it.in-Some.is) in
+    let digits : it.in-Some.field-0 ≡ picked bits place = grind only (is, it.in-Some.is, here) in
+    let on = went-on bits (grind) (grind) place here in
+    let after : it.place-2.result ≡ place + 1 = it.place-2.is in
+    let further : it.place-2.result - ends.place ≡ more + 1 = omega only (after, later) in
+    (omega only (after, later), omega only (after, less, later),
+      it.tens.is ∙ (next ∙ sym (ap (λ n. 10 ^ n) further)), grind (on, digits, after))
 
 -- ---- Few digits
 
@@ -337,7 +588,7 @@ plain-plain-loop-at-preserved it =
 pub plain-plain-returns : goal.plain-plain-returns-goal
 plain-plain-returns it = λ short is.
     let seen = it.args.number.now in let value = it.loop-at.value in let zeros = it.loop-at.zeros in
-    let place = it.if-falls.value-field-0 - it.if-falls.value-field-1 in
+    let place = it.place.result in
     let mine : Short = record { digits = value; place = place; } in
     let same : mine ≡ short = grind only (is) in
     let whole : value * 10 ^ zeros ≡ value_after 0 seen.digits = grind (drop_of_length-le seen.digits) in
@@ -346,8 +597,12 @@ plain-plain-returns it = λ short is.
       | inl way ↦ grind (way)
       | inr way ↦ grind (way)
     ] in
+    let high : value * 10 ^ (place - 692) < 17976931348623157 = elim it.if-place-gt692.branch [
+      | inl way ↦ grind (way)
+      | inr way ↦ grind (way)
+    ] in
     subst (IsPlain seen) same (is-plain seen value zeros place (grind) whole (omega) (grind) (grind) (omega) (omega)
-      (grind) (grind) there (grind))
+      high (grind) (grind) there (grind))
 
 pub plain-written-returns-in-Some : goal.plain-written-returns-in-Some-goal
 plain-written-returns-in-Some it =

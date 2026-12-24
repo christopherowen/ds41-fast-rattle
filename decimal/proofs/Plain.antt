@@ -235,9 +235,9 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
           most : here ≤ 17976931348623156 * 10 ^ 692 * 2 ^ 1074
           most =
               let below : digits * 10 ^ (place - 692) * 10 ^ 692 ≤ 17976931348623156 * 10 ^ 692 =
-                  mul-le-mul_right (10 ^ 692) (omega only (high)) in
+                  mul-le-mul_right {n = 17976931348623156} (10 ^ 692) (omega only (high)) in
               let all : digits * 10 ^ place * 2 ^ 1074 ≤ 17976931348623156 * 10 ^ 692 * 2 ^ 1074 =
-                  mul-le-mul_right (2 ^ 1074) (omega only (moved, below)) in
+                  mul-le-mul_right {n = 17976931348623156 * 10 ^ 692} (2 ^ 1074) (omega only (moved, below)) in
               omega only (all)
           known : 2 * (17976931348623156 * 10 ^ 692 * 2 ^ 1074) < (unit (infinite - 1) + unit infinite) * 10 ^ 400
           known = grind only
@@ -245,8 +245,9 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
           never zero is _ = omega only (is)
           never (suc before) same above =
               let last-unit : unit (suc before) * ten ≡ unit infinite * ten = ap (λ n. unit n * ten) same in
+              let before-is : before ≡ infinite - 1 = omega only (same) in
               let other-unit : unit before * ten ≡ unit (infinite - 1) * ten =
-                  ap (λ n. unit n * ten) (omega only (same)) in
+                  ap (λ n. unit n * ten) before-is in
               omega only (above, last-unit, other-unit, known, most)
 
   before-is : suc (bits - 1) ≡ bits
@@ -320,8 +321,8 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
       same = omega only (ap (λ n. digit * (n * 2 ^ 1074)) powers)
       low : size (bits - 1) + size bits + bits % 2 ≤ 2 * (digit * step more)
       low = grind only (reads-it)
-      high : 2 * (digit * step more) + bits % 2 ≤ size bits + size (bits + 1)
-      high = grind only (reads-it)
+      upper : 2 * (digit * step more) + bits % 2 ≤ size bits + size (bits + 1)
+      upper = grind only (reads-it)
       go : (10 * by < digits) ⊎ ((10 * by ≡ digits) ⊎ (digits < 10 * by)) → ⊥
       go (inl less) =
           let product : (10 * by + 1) * s ≤ here = mul-le-mul_right s (omega only (less)) in
@@ -329,7 +330,7 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
       go (inr (inl equal)) = omega only (equal, last)
       go (inr (inr greater)) =
           let product : (digits + 1) * s ≤ (10 * by) * s = mul-le-mul_right s (omega only (greater)) in
-          omega only (product, same, high, reading.0, up, down)
+          omega only (product, same, upper, reading.0, up, down)
 
   nothing-above : (more : ℕ) → place < more → found bits more ≡ false
   nothing-above more far =

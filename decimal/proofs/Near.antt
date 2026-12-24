@@ -142,10 +142,14 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
     where
       rest : bits % hidden < hidden
       rest = native.Nat.mod-lt bits some
-      quotient : 0 < bits / hidden
-      quotient = native.Nat.div-pos large some
       parts : hidden * (bits / hidden) + bits % hidden ≡ bits
       parts = native.Nat.div-add-mod bits hidden
+      quotient : 0 < bits / hidden
+      quotient = go (omega only)
+        where
+          go : (bits / hidden ≡ 0) ⊎ (0 < bits / hidden) → 0 < bits / hidden
+          go (inl never) = absurd (omega only (parts, ap (λ n. hidden * n) never, rest, large))
+          go (inr there) = there
       exponent : suc (bits / hidden - 1) ≡ bits / hidden
       exponent = omega only (quotient)
       is : bits ≡ bits % hidden + hidden * suc (bits / hidden - 1)
