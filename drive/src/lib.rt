@@ -15,6 +15,7 @@ pub mod books;
 pub mod counts;
 pub mod flying;
 pub mod request;
+pub mod writing;
 
 use crate::books::{load_of, number, Books, Now, Settings};
 use crate::counts::Counts;
@@ -71,6 +72,8 @@ pub enum Sent {
     Run,
     /// The first token of the first request that waits.
     First,
+    /// The answer has drafts.
+    Drafts,
 }
 
 #[derive(Drop)]
@@ -205,6 +208,11 @@ impl Drive {
                 books.first(tokens[0]);
                 Ok(Drive { books, doing, stage, sent: Sent::Nothing })
             }
+            (Sent::Drafts, Answer::Drafts { .. }) => {
+                // If it doesn't fit, nobody has drafts in the next pass.
+                books.guesses.heard(answer);
+                Ok(Drive { books, doing, stage, sent: Sent::Nothing })
+            }
             (Sent::Run, Answer::Tokens { tokens }) => match doing {
                 Doing::Rests(_) => Err(Fault::Answer),
                 Doing::Layers(stepper, piece) => {
@@ -250,8 +258,12 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
     if !runs_any(&stepper) {
         return Next::Rest(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing });
     }
+    if let Some(order) = books.guess(stepper.engine(), &stage) {
+        return say(books, Doing::Rests(stepper), stage, order);
+    }
+    let drafts = books.drafts(stepper.engine(), &stage);
     let firsts = books.pasts.firsts(stepper.engine());
-    match stepper.next(&books.settings.rule, &books.settings.turn, &[], firsts.as_slice(), times) {
+    match stepper.next(&books.settings.rule, &books.settings.turn, drafts.as_slice(), firsts.as_slice(), times) {
         Then::Layers(stepper, piece) => slice(books, stepper, piece, stage),
         Then::Pass(run) => {
             let rows = books.pasts.rows(run.engine(), run.parts());
@@ -270,6 +282,7 @@ fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
     let sent = match &order {
         Order::Choose { .. } => Sent::First,
         Order::Map { .. } => Sent::Map,
+        Order::Draft { .. } => Sent::Drafts,
         _ => Sent::Plain,
     };
     match stage.give(&order) {

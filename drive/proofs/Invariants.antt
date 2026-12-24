@@ -123,3 +123,12 @@ flying-line_of = record { loop-line = λ now. line_of now.id now.lines.now ≡ l
 
 abbrev pub flying-copy_parts {𝓁} : given.flying-copy_parts-given {𝓁, _}
 flying-copy_parts = record { loop-part = λ now. now.all ++ now.part-iterator ≡ now.parts.now; }
+
+abbrev pub writing-writers {𝓁} : given.writing-writers-given {𝓁, _}
+writing-writers = record {
+  loop-slot = λ now. (now.count ≡ now.engine.now.memory.count) × (now.slot ≤ now.count) × (length now.all ≤ now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub writing-that_write {𝓁} : given.writing-that_write-given {𝓁, _}
+writing-that_write = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.parts.now; }
