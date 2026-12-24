@@ -20,6 +20,17 @@ pub struct Read {
     pub len: u32,
 }
 
+/// Start and length of the smallest run of 64 KiB blocks covering a nonempty tensor of a rank pack.
+/// The file ends at a block boundary. The tensor need not start at one.
+pub fn covering(start: u64, bytes: u32, end: u64) -> Option<(u64, u64)> {
+    if bytes == 0 || !end.is_multiple_of(65536) || start > end || bytes as u64 > end - start {
+        return None;
+    }
+    let skip = start % 65536;
+    let len = (skip + u64::from(bytes)).div_ceil(65536) * 65536;
+    Some((start - skip, len))
+}
+
 /// `split_requests_for_mdts`: the reads in pieces of at most `most` bytes. Nothing if one isn't aligned or leaves the
 /// buffer, which has `room` bytes. An empty read has no piece, wherever it is.
 pub fn split(reads: &[Read], most: u32, room: u64) -> Option<Vec<Read>> {

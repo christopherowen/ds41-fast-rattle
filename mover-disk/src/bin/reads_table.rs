@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use mover_disk::rules::{Answer, Batch, Heard, Read, fillers_for, split};
+use mover_disk::rules::{Answer, Batch, Heard, Read, covering, fillers_for, split};
 use std::io::{Read as _, Write as _};
 
 struct Words(std::vec::IntoIter<u32>);
@@ -45,6 +45,12 @@ fn main() -> std::io::Result<()> {
                 }
             }
             1 => output.push(fillers_for(words.next(), words.next())),
+            3 => match covering(words.long(), words.next(), words.long()) {
+                None => output.push(0),
+                Some((first, len)) => {
+                    output.extend([1, first as u32, (first >> 32) as u32, len as u32, (len >> 32) as u32]);
+                }
+            },
             _ => {
                 let (first, fillers) = (words.long(), words.next());
                 let pieces = words.many(|words| Read { from: 0, to: 0, len: words.next() });

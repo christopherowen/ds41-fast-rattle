@@ -111,6 +111,27 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // Rank packs have 64 KiB blocks. Include the blocks of the first and last byte touched.
+    const auto cover = [&](uint64_t start, uint32_t bytes, uint64_t end, uint64_t first, uint64_t len) {
+        in.push_back(3); put(in, start); in.push_back(bytes); put(in, end);
+        wanted.push_back(len != 0);
+        if (len) { put(wanted, first); put(wanted, len); }
+        ends.push_back(wanted.size());
+    };
+    const uint64_t block = 65536, high = ~uint64_t(0) - (block - 1);
+    cover(0, 0, block, 0, 0);
+    cover(0, 1, block - 1, 0, 0);
+    cover(block, 1, block, 0, 0);
+    cover(block - 1, 1, block, 0, block);
+    cover(block - 1, 2, block, 0, 0);
+    cover(block - 1, 2, 2 * block, 0, 2 * block);
+    cover(block, block, 2 * block, block, block);
+    cover(67072, 2949120, 8978432, block, 46 * block);
+    cover(67072, 1474560, 4521984, block, 23 * block);
+    cover(65535, ~uint32_t(0), 1ull << 33, 0, (1ull << 32) + block);
+    cover(high - 1, 1, high, high - block, block);
+    cover(high - 1, ~uint32_t(0), high, 0, 0);
+    cover(~uint64_t(0), 1, high, 0, 0);
     for (size_t i = 0; i < count; ++i) {
         switch (below(3)) {
             case 0: split(in, wanted); break;
@@ -134,7 +155,7 @@ int main(int argc, char** argv) {
     const int status = pclose(program);
     std::remove(name.c_str());
     size_t wrong = 0, start = 0;
-    for (size_t i = 0; i < count; start = ends[i++])
+    for (size_t i = 0; i < ends.size(); start = ends[i++])
         for (size_t at = start; at < ends[i]; ++at)
             if (at >= got.size() || got[at] != wanted[at]) {
                 if (wrong++ < 5) std::printf("question %zu: word %zu is %u, and not %u\n", i, at - start, at < got.size() ? got[at] : 0, wanted[at]);
@@ -142,6 +163,6 @@ int main(int argc, char** argv) {
             }
     if (got.size() != wanted.size() || status) ++wrong;
     std::printf("%zu questions: %zu cuts with %zu pieces, %zu of them refused, and %zu batches, %zu of them good, with %zu bad answers; exit %d: %zu wrong\n",
-                count, cuts, pieces_seen, refused, batches, good, bad_answers, status, wrong);
+                ends.size(), cuts, pieces_seen, refused, batches, good, bad_answers, status, wrong);
     return wrong != 0;
 }
