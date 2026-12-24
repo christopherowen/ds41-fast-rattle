@@ -2,41 +2,41 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Forks {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.orders.types use Branch
 use Rattle.stage.crate.needs {𝓁} as goal
 from Rattle.stage.specs use
-    begin_fork, fork, fresh, is_forked, is_half, known_of, lesser, may_fork, may_split, may_split_all, not, put, split, split_one
+    begin_fork, fork, fresh, has_all, is_forked, is_half, is_whole, known_of, lesser, may_fork, may_split, may_split_all, put, split,
+    split_one, unless
 from Rattle.stage.types use Forked, Half, Known, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use length, set
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
-from std.Path use absurd, ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-private
-  pick : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
-  pick {x} {y} is-so = ap (λ b. cond b x y) is-so
+pick : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
+pick {x} {y} is-so = ap (λ b. cond b x y) is-so
 
-  other : {A : Type 0} {b : Bool} {x y : A} → b ≡ false → cond b x y ≡ y
-  other {x} {y} is-so = ap (λ b. cond b x y) is-so
+other : {A : Type 0} {b : Bool} {x y : A} → b ≡ false → cond b x y ≡ y
+other {x} {y} is-so = ap (λ b. cond b x y) is-so
 
-  both : (a : Bool) {b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
-  both true is = (refl, is)
-  both false never = absurd (grind only never)
+both : (a : Bool) {b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true is = (refl, is)
+both false never = absurd (grind only never)
 
-  join-them : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
-  join-them {b} one two = ap (λ a. a && b) one ∙ two
+join-them : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+join-them {b} one two = ap (λ a. a && b) one ∙ two
 
-  off : (b : Bool) → not b ≡ true → b ≡ false
-  off false _ = refl
-  off true never = absurd (grind only never)
+off : (b : Bool) → not b ≡ true → b ≡ false
+off false _ = refl
+off true never = absurd (grind only never)
 
-  as-long : {A : Type 0} (list : List A) (at : ℕ) (one : A) → length (set list at one) ≡ length list
-  as-long [] _ _ = refl
-  as-long (_ ∷ _) zero _ = refl
-  as-long (_ ∷ rest) (suc at) one = ap suc (as-long rest at one)
+as-long : {A : Type 0} (list : List A) (at : ℕ) (one : A) → length (set list at one) ≡ length list
+as-long [] _ _ = refl
+as-long (_ ∷ _) zero _ = refl
+as-long (_ ∷ rest) (suc at) one = ap suc (as-long rest at one)
 
 -- What decides about the later branches is the same after each one: how many slots there are, and which chunk waits.
 pub all-split : (branches : List Branch) (slot base last most : ℕ) (first now : Stage)
@@ -60,5 +60,27 @@ all-split (one ∷ rest) slot base last most first now long half may =
         (other (off (is_half now.half one.slot) whole) ∙ half) later in
     (after, ap (split slot base last 1 rest) step ∙ is)
 
+none-yet : (now : Option Forked) → is_forked now ≡ false → now ≡ None
+none-yet None _ = refl
+none-yet (Some _) never = absurd (grind only never)
+
+-- If `may_fork` says yes, `fork` does it.
+pub fork-goes : (slot base : ℕ) (branches : List Branch) (stage : Stage) → may_fork slot base branches stage ≡ true
+    → (after : Stage) × (fork slot base branches stage ≡ Some after)
+fork-goes slot base branches stage may =
+    let known = known_of stage slot in
+    let last = lesser 16 known.last in
+    let forked : Forked = record { slot = slot; base = base; branches = branches; ran = false; } in
+    let is-there = (is_whole stage slot && (has_all known && eqb base known.length))
+        && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4)) in
+    let (free, right) = both (not (is_forked stage.forked)) may in
+    let (first, later) = both is-there right in
+    let (after, all) = all-split branches slot base last 3 stage stage refl refl later in
+    (record after { forked = Some forked },
+      ap (λ now. unless now (cond is-there (begin_fork forked (split slot base last 3 branches (Some stage))) None))
+          (none-yet stage.forked (off (is_forked stage.forked) free))
+        ∙ pick first ∙ ap (begin_fork forked) all)
+
 pub impl-Stage-may_fork-returns-clause-takes : goal.impl-Stage-may_fork-returns-clause-takes-goal
-impl-Stage-may_fork-returns-clause-takes it = ?
+impl-Stage-may_fork-returns-clause-takes it _ =
+    fork-goes it.args.slot it.args.base it.args.branches.now it.args.self.now grind
