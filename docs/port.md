@@ -458,6 +458,19 @@ Such a prompt is far too long for the model, and gets refused, but only after al
 the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of that is for the tokens,
 since each brings a long text of its own into the prompt.
 
+With 32 MB, the tokens aren't all of it. These are seconds, for the kinds that take the longest in each step:
+
+| Body of 32 MB | JSON | Prompt's text | Tokens | Whole | Original |
+|---|---|---|---|---|---|
+| A tool in each message of the system | 0.9 | 3.1 | 44.5 | 53.1 | 43.0 |
+| An argument with a list of `5e-324` | 0.1 | 21.6 | 3.5 | 26.0 | 5.1 |
+| One word without an end | 0.1 | 0.1 | 22.7 | 30.1 | 25.8 |
+| Empty messages | 1.6 | 0.9 | 6.4 | 12.5 | 2.3 |
+| Lists in lists, in a field that nobody reads | 4.1 | 0 | 0.4 | 7.7 | 3.8 |
+
+The steps were measured in another run than the whole. One word of 32 MB takes 2.6 GB of memory for a while. For lists in
+lists, small numbers and names in an object, the most was 2.1 GB.
+
 ## What a first start needs
 
 [running.md](running.md) has the steps.

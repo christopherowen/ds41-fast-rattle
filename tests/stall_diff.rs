@@ -811,6 +811,10 @@ mod compares {
                     continue;
                 }
                 let request = make(size);
+                if request.len() > 32 << 20 {
+                    // Both servers refuse it by its length alone, which `original` doesn't look at.
+                    continue;
+                }
                 let (answer, time) = program.ask(4, PIECE, &request);
                 let theirs = original(tokenizer, &request);
                 assert!(answer == theirs.0, "{name}");
