@@ -343,9 +343,9 @@ Not in it yet:
 ## What a request costs to read
 
 Rank 0 reads requests with the thread that also leads the engine, so a long one holds up all others. The time grows with
-the length of the request, for all kinds that were tried. These are nanoseconds of CPU for each byte of a body of 4 MB, from the
-first byte to the prompt in tokens, on a core of an x86-64 machine. They were measured with `tests/desk_run`, five times
-each, and the least counts:
+the length of the request, for all kinds that were tried. These are nanoseconds of CPU for each byte of a body of 4 MB,
+from the first byte to the prompt in tokens, on a core of an x86-64 machine. They were measured with `tests/desk_run`,
+five times each, and the least counts:
 
 | Body | ns per byte |
 |---|---|

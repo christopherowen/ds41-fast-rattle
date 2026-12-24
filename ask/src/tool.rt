@@ -286,7 +286,7 @@ fn entry_at<'a>(name: &[u8], entries: &'a [Entry]) -> Option<&'a Json>
 
 /// The first value of a name, and the entries without those of the name.
 #[total]
-fn picked_out(name: &[u8], entries: Vec<Entry>) -> (Option<Json>, Vec<Entry>)
+pub fn picked_out(name: &[u8], entries: Vec<Entry>) -> (Option<Json>, Vec<Entry>)
     ensures { result ≡ (entry_in name.now entries, without name.now entries) }
 {
     let mut own = None;
