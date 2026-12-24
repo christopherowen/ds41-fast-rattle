@@ -12,6 +12,9 @@
 // With LARGE=1 it measures requests of 400 KB, of 100,000 tokens and of 32 MB. ONLY=one_word+digits takes the kinds
 // with one of these texts in their names. DESK=./desk_run also gives each request of 1 MB to a whole desk, which has a
 // small vocabulary of its own.
+//
+// With LONG=TEXT it stores conversations of about 1,000, 30,000 and 128,000 tokens and measures a small request that
+// goes on from them. TEXT is a file from which their messages, calls and answers of tools are cut.
 #[cfg(test)]
 mod compares {
     use super::*;
@@ -651,6 +654,9 @@ mod compares {
         let kinds: Vec<Kind> = kinds().into_iter().filter(wanted).collect();
         let desk_run = std::env::var("DESK").ok();
         let desk_starts = desk_run.as_ref().map_or(0.0, |it| (0..3).map(|_| desk(it, None)).fold(f64::MAX, f64::min));
+        if let Ok(text) = std::env::var("LONG") {
+            return long(&mut program, &tokenizer, &std::fs::read_to_string(text).unwrap());
+        }
         if std::env::var("LARGE").is_ok() {
             return large(&mut program, &tokenizer, &kinds);
         }
@@ -691,6 +697,89 @@ mod compares {
         }
         println!("{} kinds with the same answers, {slow} of them too slow", kinds.len());
         assert_eq!(slow, 0);
+    }
+
+    // The items of a conversation with this many tokens, as one with a coding agent has them: a question, then five
+    // times a call with its answer, and a message of the model.
+    fn items(tokenizer: &tokenizer1214::BpeTokenizer1214, text: &str, tokens: usize) -> Vec<JsonVal> {
+        let chars: Vec<char> = text.chars().collect();
+        let (mut out, mut at, mut made) = (Vec::new(), 0, 0);
+        let field = |name: &str, value: &str| (name.to_string(), JsonVal::Str(value.to_string()));
+        while made < tokens {
+            let mut cut = |most: usize| {
+                let part: String = chars.iter().cycle().skip(at % chars.len()).take(most).collect();
+                at += most;
+                made += tokenizer.encode_literal_bpe_serial(&part).len();
+                part
+            };
+            let turn = out.len();
+            out.push(JsonVal::Obj(vec![field("role", "user"), field("content", &cut(400))]));
+            for nth in 0..5 {
+                let id = format!("call_{turn}_{nth}");
+                let arguments = JsonVal::Obj(vec![field("path", &cut(60))]).to_json_string();
+                let call = [("type", "function_call"), ("call_id", &id), ("name", "read"), ("arguments", &arguments)];
+                out.push(JsonVal::Obj(call.map(|(name, value)| field(name, value)).to_vec()));
+                let answer = [("type", "function_call_output"), ("call_id", &id), ("output", &cut(2500))];
+                out.push(JsonVal::Obj(answer.map(|(name, value)| field(name, value)).to_vec()));
+                if tokens < 5000 {
+                    break;
+                }
+            }
+            out.push(JsonVal::Obj(vec![field("role", "assistant"), field("content", &cut(900))]));
+        }
+        out
+    }
+
+    // The middle one and the largest of some times, in milliseconds.
+    fn usual(mut times: Vec<f64>) -> (f64, f64) {
+        times.sort_by(f64::total_cmp);
+        (times[times.len() / 2] * 1e3, times[times.len() - 1] * 1e3)
+    }
+
+    fn long(program: &mut Program, tokenizer: &tokenizer1214::BpeTokenizer1214, text: &str) {
+        const TIMES: usize = 30;
+        const NEW: &str = "Please go on with that, and tell me when you are done.";
+        println!("Milliseconds of {TIMES} times: the middle one (the largest)");
+        for tokens in [1_000, 30_000, 128_000] {
+            let items = items(tokenizer, text, tokens);
+            let all = JsonVal::Arr(items.clone()).to_json_string();
+            let stored = post("/v1/responses", &format!("{{\"input\":{all}}}"));
+            assert_eq!(program.ask(5, PIECE, &stored).0 .0, 16);
+            let limits = response_store::StoreLimits { max_responses: 512, max_bytes: 1 << 30, ttl: None };
+            let store = response_store::ResponseStore::new(limits);
+            store.insert("resp_long", "".into(), response_store::History::default().append(items));
+            let next = format!("{{\"previous_response_id\":\"resp_long\",\"input\":\"{NEW}\"}}");
+            let next = post("/v1/responses", &next);
+            let last = format!("{},{{\"role\":\"user\",\"content\":\"{NEW}\"}}]", &all[..all.len() - 1]);
+            let whole = post("/v1/responses", &format!("{{\"input\":{last}}}"));
+
+            let theirs = |request: &str| {
+                let (engine, mut out) = (Notes(Mutex::new(None)), Vec::new());
+                let before = used(0);
+                responses::serve(&engine, tokenizer, &store, false, request.to_string(), &mut out, &|| false);
+                answer_of(engine, out, used(0) - before)
+            };
+            let prompt = program.ask(4, PIECE, &next).0;
+            assert!(prompt.0 == 1 && prompt == theirs(&next).0 && prompt == theirs(&whole).0);
+            assert!(prompt == program.ask(4, PIECE, &whole).0);
+
+            let mut ours = |way: u32, request: &str| {
+                usual((0..TIMES).map(|_| program.ask(way, PIECE, request).1).collect())
+            };
+            let (request, read, drafted, done) = (ours(2, &next), ours(6, &next), ours(3, &next), ours(4, &next));
+            let (sent_draft, sent) = (ours(3, &whole), ours(4, &whole));
+            let original = [&next, &whole].map(|request| usual((0..TIMES).map(|_| theirs(request).1).collect()));
+            println!(
+                "{} tokens, {} bytes of stored items: {:.1} ({:.1}). Of these the request {:.1}, reading the items \
+                 {:.1}, the text {:.1} and the tokens {:.1}. The original {:.1} ({:.1})",
+                prompt.1.len() / 4, all.len(), done.0, done.1, request.0, read.0, drafted.0 - read.0 - request.0,
+                done.0 - drafted.0, original[0].0, original[0].1,
+            );
+            println!(
+                "  sent whole instead: {:.1} ({:.1}), of these the tokens {:.1}. The original {:.1} ({:.1})",
+                sent.0, sent.1, sent.0 - sent_draft.0, original[1].0, original[1].1,
+            );
+        }
     }
 
     fn large(program: &mut Program, tokenizer: &tokenizer1214::BpeTokenizer1214, kinds: &[Kind]) {

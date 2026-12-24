@@ -119,21 +119,34 @@ mod compares {
         }
     }
 
-    // Whether the original finds a broken call, if the model goes on and closes all that is open.
+    // Whether the original finds a broken call, even if the model goes on and closes all that is open.
     fn is_broken(body: &str, tokenizer: &BpeTokenizer1214, store: &ResponseStore, room: usize, steps: &Steps) -> bool {
-        let Some(p) = parse_json(body).ok().and_then(|root| prepare(root, store, tokenizer, false, room).ok()) else {
-            return false;
-        };
-        let mut tokens: Vec<i32> = steps.iter().flat_map(|(step, _)| step.clone()).collect();
-        tokens.retain(|token| *token != 1);
-        crate::scripts::add(&mut tokens, "</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>");
-        tokens.push(1);
+        const CLOSINGS: [&str; 4] = [
+            "",
+            "</｜DSML｜ calls>",
+            "</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+            "</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+        ];
+        CLOSINGS.iter().all(|closing| {
+            let root = parse_json(body).ok();
+            root.and_then(|root| prepare(root, store, tokenizer, false, room).ok()).is_some_and(|prepared| {
+                let mut tokens: Vec<i32> = steps.iter().flat_map(|(step, _)| step.clone()).collect();
+                tokens.retain(|token| *token != 1);
+                crate::scripts::add(&mut tokens, closing);
+                tokens.push(1);
+                fails(prepared, tokenizer, tokens)
+            })
+        })
+    }
+
+    fn fails(prepared: Prepared, tokenizer: &BpeTokenizer1214, tokens: Vec<i32>) -> bool {
+        let Prepared { request, params, prompt, .. } = prepared;
         let engine = Script::new(results(&vec![(tokens, 1)]), 0);
-        let mut stream = engine.submit_request_ex(&p.params, p.prompt, ffi::Ds41SubmitOpts::default()).ok().unwrap();
-        let has_tools = crate::request_has_tools_enabled(&p.request.chat);
-        let (mut out, mut usage) = (Output::new(&p.request).unwrap(), Usage::default());
+        let mut stream = engine.submit_request_ex(&params, prompt, ffi::Ds41SubmitOpts::default()).ok().unwrap();
+        let has_tools = crate::request_has_tools_enabled(&request.chat);
+        let (mut out, mut usage) = (Output::new(&request).unwrap(), Usage::default());
         let mut send = |_: Option<&str>| Ok(());
-        let end = generate(&mut stream, tokenizer, &p.params, has_tools, &mut out, &mut usage, &|| false, &mut send);
+        let end = generate(&mut stream, tokenizer, &params, has_tools, &mut out, &mut usage, &|| false, &mut send);
         matches!(end, Ok(Status::Failed(_, _)))
     }
 
