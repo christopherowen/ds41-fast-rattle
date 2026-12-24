@@ -470,7 +470,8 @@ mod compares {
             let same = theirs.starts_with(&ours[..cut]);
             // With a broken call ours can have a whole answer, of which the client took only a part, where the original
             // hears later that the engine has cancelled the request.
-            let whole = ours.starts_with("HTTP/1.1 200 OK\r\nContent-Type: a") && theirs.contains("\"code\":\"cancelled\"");
+            let cancelled = theirs.contains("\"code\":\"cancelled\"");
+            let whole = cancelled && ours.starts_with("HTTP/1.1 200 OK\r\nContent-Type: a");
             return (!same && !whole && !fails_sooner(ours, theirs)).then(|| "left".into());
         }
         if ours != theirs && !fails_sooner(ours, theirs) {
