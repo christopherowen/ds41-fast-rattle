@@ -12,9 +12,9 @@ left out.
 | `layer.rs` | `resolve_and_fetch_owned_rows` and the first half of `prepare_local_rows_sparse_a2a`: a layer's rows out of memory or from the disk |
 | `store.rs` | `start_prefetch`, `prefetch_worker_loop`, `finish_sparse_a2a`, `run_decode_compact_gather`: threads, passes and exchanges |
 
-The disk is read by `mover-disk`, and the links between the ranks are those of `mover-ring`. Nothing here knows of a GPU.
-`mover/src/engram/disk.rs` ties it to the mover: it has the memory that the GPU copies from, and starts the kernel that
-makes numbers of the rows.
+The disk is read by `mover-disk`, and the links between the ranks are those of `mover-ring`. Nothing here knows of a
+GPU. `mover/src/engram/disk.rs` ties it to the mover: it has the memory that the GPU copies from, and starts the
+kernel that makes numbers of the rows.
 
 ## How a pass gets its rows
 
@@ -31,8 +31,9 @@ makes numbers of the rows.
 Each row travels with its number in the pass. Every rank computes which numbers come from whom, and compares them with
 what comes. So a row that is missing, comes twice, or belongs elsewhere stops the mover.
 
-Any error does. It says when this rank asked, when it had its own rows, and when it gave up, in seconds since 1970. So the
-messages of all ranks together show who was late, and whether that was because of its disk. The other ranks notice that nothing comes, and stop too: in the tests below after 7 s at most.
+Any error does. It says when this rank asked, when it had its own rows, and when it gave up, in seconds since 1970. So
+the messages of all ranks together show who was late, and whether that was because of its disk. The other ranks notice
+that nothing comes, and stop too: in the tests below after 7 s at most.
 
 ## What stops the start
 
@@ -41,20 +42,21 @@ With these the answer to `Load` is `Failed`, and the message has the file's path
 - The hash's file is missing, has another length or a wrong checksum, or is that of another model.
 - A table is missing or too short.
 - A table's header has a wrong checksum, is that of another layer or rank, or has other heads than the hash finds.
-- A table is on a file system without `O_DIRECT`, or the system has no `io_uring` (as in most containers). ds41-fast goes on
-  without them, and each pass then waits for the disk. Our start ends instead.
+- A table is on a file system without `O_DIRECT`, or the system has no `io_uring` (as in most containers). ds41-fast
+  goes on without them, and each pass then waits for the disk. Our start ends instead.
 - There is no memory for the cache.
 
-At `Warm` the ranks stop if they have another hash, share out the rows in another way, or if two of them have the same file.
-Its name is in the message. To see that, `Table::mark` reads 16 pages of each file.
+At `Warm` the ranks stop if they have another hash, share out the rows in another way, or if two of them have the same
+file. Its name is in the message. To see that, `Table::mark` reads 16 pages of each file.
 
-A table without a header doesn't say whose it is, and ds41-fast doesn't notice either. If two ranks have each other's file
-under their own name, the mover starts and finds wrong rows.
+A table without a header doesn't say whose it is, and ds41-fast doesn't notice either. If two ranks have each other's
+file under their own name, the mover starts and finds wrong rows. `engram_manifest.json` has the SHA-256 of each file by
+its name, so compare that once with `sha256sum` on every rank after copying. A file has 24 GiB, too much for each start.
 
 ## Memory
 
-`keep` takes all memory of the cache at once, and writes to it, so that it can't be missing later. The mover calls it at the
-end of `Load`, when all else has its memory:
+`keep` takes all memory of the cache at once, and writes to it, so that it can't be missing later. The mover calls it at
+the end of `Load`, when all else has its memory:
 
 | Free then, by `MemAvailable` | For rows |
 | :--- | :--- |
@@ -63,21 +65,22 @@ end of `Load`, when all else has its memory:
 | 12,288 to 13,567 MiB | what is free but for 12,288 MiB, and 256 MiB at most |
 | less | nothing: all rows are read from the disk, and nothing stops |
 
-The 4 GiB for slabs are less if fewer are left to map. The index of the cache is part of these numbers, as in ds41-fast. A
-row takes 284 bytes, 264 of them for itself, so 24 GiB keep 90.7 million rows.
+The 4 GiB for slabs are less if fewer are left to map. The index of the cache is part of these numbers, as in ds41-fast.
+A row takes 284 bytes, 264 of them for itself, so 24 GiB keep 90.7 million rows.
 
 Beside the cache the store takes:
 
 - 33 MiB for the files: a buffer of 16 MiB for each layer, and the hash. Measured.
-- Pinned memory for the rows that the GPU copies: 52 MiB if passes have up to 16,384 rows, and 27 MiB for 8,192. On the GPU
-  15 MiB. Both computed: two times 192 rows and 640 or a quarter of a pass and 2, and 2,304 and 192 rows, of 6,336 bytes.
+- Pinned memory for the rows that the GPU copies: 52 MiB if passes have up to 16,384 rows, and 27 MiB for 8,192. On
+  the GPU 15 MiB. Both computed: two times 192 rows and 640 or a quarter of a pass and 2, and 2,304 and 192 rows, of
+  6,336 bytes.
 - What a pass sends and gets. This grows with the longest pass so far, and then stays.
 
-`run.py memory` measures that nothing else grows. Four ranks read 20 times as many rows as their caches keep, and what each
-of them holds is the same in both halves of the run: 515 MiB with caches of 16 MiB (33 prompts of 3,000 tokens), and 564
-MiB with 64 MiB (132 prompts). 430 MiB of that belong to the links, which the mover has anyway. At the start each cache
-takes exactly its size, also with 1,024 MiB. The index of a layer's half of 24 GiB stays at 865 MiB while 181 million rows
-go through it (`cargo test --release -- --ignored`).
+`run.py memory` measures that nothing else grows. Four ranks read 20 times as many rows as their caches keep, and what
+each of them holds is the same in both halves of the run: 515 MiB with caches of 16 MiB (33 prompts of 3,000 tokens),
+and 564 MiB with 64 MiB (132 prompts). 430 MiB of that belong to the links, which the mover has anyway. At the start
+each cache takes exactly its size, also with 1,024 MiB. The index of a layer's half of 24 GiB stays at 865 MiB while
+181 million rows go through it (`cargo test --release -- --ignored`).
 
 ## Settings that were settled
 
@@ -104,9 +107,9 @@ mover gets the paths as arguments, and leaves 4 GiB for slabs (`DS41_KV_VMM_ENGR
   numbers that a layer finds in its place are compared, and that nothing else was written there.
 - Unit tests: `cargo test`.
 
-"An exchange took too long" means that another rank came over 5 s late or is gone. The tests hit this on a busy host when
-the tables weren't in its memory: in all 3 of 3 runs a rank was 5.3 to 10.8 s late, and everything written before that
-had arrived. With a limit of 60 s, 2 of 2 runs were right, with a rank up to 5.8 s late. A rank waits up to 40 s for its
-own disk, so a slow disk in one rank shows up in the others as this message.
+"An exchange took too long" means that another rank came over 5 s late or is gone. The tests hit this on a busy host
+when the tables weren't in its memory: in all 3 of 3 runs a rank was 5.3 to 10.8 s late, and everything written before
+that had arrived. With a limit of 60 s, 2 of 2 runs were right, with a rank up to 5.8 s late. A rank waits up to 40 s
+for its own disk, so a slow disk in one rank shows up in the others as this message.
 
 Not checked: real tables, a real disk with `io_uring`, a real network, the kernel on a GPU, and any speed.
