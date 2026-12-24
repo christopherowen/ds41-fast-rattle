@@ -361,7 +361,7 @@ class Launch(unittest.TestCase):
             'DS41_ENV=(DS41_SPEC_K=5)': "no setting 'DS41_ENV'",
             'DS41_PORT=$(id)': 'expected DS41_NAME=value',
             'DS41_PORT="`id`"': 'expected DS41_NAME=value',
-            'DS41_PACK_DIR=~/packs': 'expected DS41_NAME=value',
+            'DS41_PACK_DIR=~/packs': 'expected DS41_NAME=value, and a path with a ~ in quotes',
             'DS41_VERBS=one:3,other:2': 'the same index',
             'DS41_PEERS=10.0.0.1:1,10.0.0.2:1': 'has to have 4 addresses',
             'DS41_MIN_FREE_MIB=100': 'from 3072',

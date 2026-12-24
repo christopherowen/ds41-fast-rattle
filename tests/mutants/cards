@@ -16,7 +16,7 @@ name.len() > 64
 ----
 (first.len() == second.len() && same_bytes(first, second))
 =>
-false
+(first.len() == second.len() && same_bytes(second, second))
 ----
     push_text(&mut body, first);
     push_text(&mut body, second);
