@@ -202,6 +202,31 @@ that is listed there, and in the comments of `stage`.
 The traces have no `Forget`, which asks nothing of CUDA. Only `orders.py` tries it. Nothing here tries `Load` for 8192
 rows.
 
+### What each check can't see
+
+No check here sees everything, and a mistake can lie between two of them. One did until 24 December 2026. ds41-fast
+launches `rt_cyclic4_unpack_idx_topk_kernel` with at most 96 blocks, and its threads go round until all rows are done.
+Ours, `unpack_best`, did two rows in each block and no more, and got the same 96 blocks. So in a prompt all rows after
+the 192nd kept what an earlier pass had left there. Three more kernels in `kernels/prefill/src/cyclic.rs` had the same
+mistake. Nothing failed:
+
+| Check | What it compares | What it can't see | Why it was silent |
+| :--- | :--- | :--- | :--- |
+| `compare.py` | each call and launch, with all arguments | what a kernel does with them | 96 blocks in both |
+| `tests/ptx` | what two kernels write | how the mover launches them, unless the test says the same | the test gave ours as many blocks as it needed |
+| `rules.py`, `zeros.py` | the arguments of both | the number of blocks | it isn't an argument |
+| a contract, `launch_contract` | the block's shape and the lengths of the buffers | what it doesn't say | nothing in it named the grid |
+| Lean, `verify` | that no index is outside, and no two threads write the same | places that nobody writes, without `writes_all_elems` | that clause was missing |
+| `four.py prompt` | that each send has its wait, and all ranks answer | numbers: most kernels don't run | the kernel didn't run |
+| `stage` | which orders are taken | what the answers are | but `pack_best` has `writes_all_elems`, so its launch was refused: that is how it was found, with random order 2009 as rank 2 |
+| `digests`, on GPUs | the rows of the ranks with each other | a mistake that all ranks make alike | it hadn't run |
+
+So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
+four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
+`pack_best` and `unpack_best` once. All wrote the same as ds41-fast's kernels with as many blocks. `unpack_word_rows`
+wasn't launched there, nor in any recorded phase: only a long text needs it, whose layer 20 has other rows than the
+layers after it. So only `tests/ptx` and random orders have tried it.
+
 ### With four ranks
 
 `bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:
@@ -240,6 +265,10 @@ stand-in for libibverbs. ds41-fast uses the same one.
   `sends.cpp` does that part of them and nothing else. So `prompt` shows that each send has its wait on all ranks, and
   says nothing about the numbers. With `COPIES=1` the ring's other kernels run too, and those of the streams, which
   takes long. With `RAN=FOLDER` each rank keeps a list of the kernels that ran, with times.
+- With `SHARES=FOLDER`, `prompt` also runs the four kernels that put rows of all ranks together (`unpack_best` and those
+  beside it), as the mover launches them. What the others would have computed are numbers that look like chance, and the
+  ring really brings the ones for `unpack_best`. `CPP=/tmp/original tests/trace/shares.py FOLDER` then gives the same to
+  ds41-fast's kernels, with as many blocks, and compares every byte.
 - With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
   ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
