@@ -444,6 +444,12 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
 | `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.16.0 has the same. The port leaves these two parts out |
 | `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
+| `src/runtime/37_early_work.cuh:274` | If one rank can't record the graph for the rows after a decode pass, it launches these kernels one by one from then on. All four ranks work in step, so all become slower, but only that rank prints a line. The start doesn't compare it. The text stays the same |
+| `src/runtime/32_dspark_draft.cuh:1735` | The same for the graph of a draft of one shape, until the graphs are made anew. Nothing is printed, only a counter of the profile goes up |
+| `src/runtime/32_dspark_draft.cuh:331` | If there is no memory for the INT8 head of the drafter, the reason is dropped, and this rank takes the BF16 head. Each draft tries it again. The line at the start says `int8` all the same, since it only looks at the settings (`src/engine/14_c_api.cuh:1520`) |
+| `include/ds41_z2b_runtime_bridge.cuh:824`, `:789` | If a computer has too little free memory for the drafter's packed matrices, its rank does without all of them. That slows down all four, and nothing is printed |
+| `include/ds41_z2b_runtime_bridge.cuh:419`, `:426` | The same for the packed matrices of the layers, which count more. With too little free memory a rank packs only some of them, and nothing is printed, or none, and then only rank 0 prints a line. If it is another rank, all four are slower and no log says why |
+| `include/ds41_decode_moe_opt.cuh:654`, `:674`, `src/runtime/13_moe_decode.cuh:492`, `:509` | One thread fetches a block's next task, and the others read it after a barrier. If the task's expert has no rows, all go on to the next one without another barrier, so a slow thread could read that one instead. The experts in the list always have rows, so it can't happen today |
 
 ## 36. A silent connection blocks the start
 
@@ -466,7 +472,7 @@ sides check who greets.
 
 ## Kernels that nothing launches
 
-This is dead code and no bug: it makes no output wrong. 115 of the kernels, with about 9,500 lines, are never launched
+This is dead code and no bug: it makes no output wrong. 117 of the kernels, with about 9,500 lines, are never launched
 by the engine or the runtime, with any setting. 99 of them are compiled into the library all the same, which costs build time and
 size. The port leaves them all out. The lines are those of `d29e908`.
 
@@ -522,3 +528,4 @@ runtime sets its attributes at the start, and never launches it. **N**: it isn't
 | `include/ds41_prefill_w1w3_warp_tma.cuh` | `rt_moe_build_tiles_range_kernel` (436, **T**) |
 | `include/ds41_cert_head_tc_cuda.cuh` | `p17c_cert_split_reconstruct_row_int8_kernel` (1654) |
 | `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |
+| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**), `score_depth` (327, **T**, **N**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` (`:82`) does nothing. The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |

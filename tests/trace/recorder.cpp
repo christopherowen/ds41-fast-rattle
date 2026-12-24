@@ -2,6 +2,7 @@
 
 #include <cxxabi.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -17,6 +18,10 @@ namespace trace {
 namespace {
 
 constexpr size_t kPage = 65536;
+
+/// What the system maps at a time: 4 KiB on most computers, and 64 KiB on a Spark.
+size_t page() { static const size_t size = sysconf(_SC_PAGESIZE); return size; }
+
 #ifndef REALLY_COPIED
 #define REALLY_COPIED (4u << 20)
 #endif
@@ -356,8 +361,8 @@ void fill(Stream* s, void* to, int value, size_t bytes, size_t unit, bool waits)
          [=] {
              if (bytes <= kReallyCopied && unit == 1) { std::memset(to, value, bytes); return; }
              if (value != 0) return;
-             const uint64_t start = (reinterpret_cast<uint64_t>(to) + 4095) / 4096 * 4096;
-             const uint64_t end = (reinterpret_cast<uint64_t>(to) + bytes) / 4096 * 4096;
+             const uint64_t start = (reinterpret_cast<uint64_t>(to) + page() - 1) / page() * page();
+             const uint64_t end = (reinterpret_cast<uint64_t>(to) + bytes) / page() * page();
              std::memset(to, 0, start - reinterpret_cast<uint64_t>(to));
              if (end > start) madvise(reinterpret_cast<void*>(start), end - start, MADV_DONTNEED);
              if (end >= start) std::memset(reinterpret_cast<void*>(end), 0, reinterpret_cast<uint64_t>(to)
@@ -417,8 +422,8 @@ void launch(Stream* s, const Launch& l) {
                 continue;
             }
             // A struct may hold an address of the host's. A page that is there tells it from two small numbers.
-            if (offset % 8 == 0 && eight >> 40 && eight < (1ull << 47) &&
-                msync(reinterpret_cast<void*>(eight / 4096 * 4096), 1, MS_ASYNC) == 0) {
+            if (offset % 8 == 0 && eight >> 40 && eight < (1ull << 48) &&
+                msync(reinterpret_cast<void*>(eight / page() * page()), 1, MS_ASYNC) == 0) {
                 line += "host";
                 offset += 8;
                 continue;
@@ -484,6 +489,37 @@ void read_ptx(const char* text, size_t length) {
         state().kernels[symbol] = k;
     }
     if (read_code) read_code(text, length);
+}
+
+bool read_cubin(const char* image) {
+    // An ELF file. For each kernel it has a section `.nv.info.NAME` with entries: a byte for how the value is written,
+    // one for what it is, and two for its size, which are the value itself unless the first byte is 4. The sizes of the
+    // arguments are in those of kind 0x17: the index, the number, the offset, and in the upper 14 bits the size.
+    const auto get = [&](auto kind, size_t at) {
+        std::memcpy(&kind, image + at, sizeof kind);
+        return kind;
+    };
+    if (std::memcmp(image, "\x7f" "ELF\2\1", 6) != 0 || get(uint16_t{}, 18) != 190) return false;
+    const auto header = [&](size_t which) { return get(uint64_t{}, 40) + which * get(uint16_t{}, 58); };
+    const uint64_t names = get(uint64_t{}, header(get(uint16_t{}, 62)) + 24);
+    Guard guard(state().lock);
+    for (size_t which = 0; which < get(uint16_t{}, 60); ++which) {
+        const char* const name = image + names + get(uint32_t{}, header(which));
+        if (std::strncmp(name, ".nv.info.", 9) != 0) continue;
+        Kernel k{short_name(name + 9), name + 9, {}, true};
+        size_t at = get(uint64_t{}, header(which) + 24);
+        for (const size_t end = at + get(uint64_t{}, header(which) + 32); at < end;) {
+            const bool is_apart = image[at] == 4;
+            if (is_apart && image[at + 1] == 0x17) {
+                const size_t number = get(uint16_t{}, at + 8);
+                if (k.sizes.size() <= number) k.sizes.resize(number + 1);
+                k.sizes[number] = get(uint32_t{}, at + 12) >> 18;
+            }
+            at += 4 + (is_apart ? get(uint16_t{}, at + 2) : 0);
+        }
+        state().kernels[k.symbol] = k;
+    }
+    return true;
 }
 
 std::vector<std::pair<uint64_t, size_t>> buffers() {

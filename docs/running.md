@@ -40,13 +40,23 @@ Two for ARM64, the same on all nodes. Neither is built on a Spark.
 | Program | Built by | |
 | :--- | :--- | :--- |
 | `engine` | `tools/arm64.sh engine engine-arm64` | One program for all ranks |
-| `mover` | `tools/mover-arm64.sh`, not merged yet | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
+| `mover` | `tools/mover-arm64.sh std mover` with `CUDA_OXIDE_EMBED=cubin`, see below | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
 
-They go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
+The mover is built in the container of `kernels/core/Cargo.toml`, with cuda-oxide's backend that embeds machine code. The
+sources have to be those of one commit, in a folder that nothing else changes meanwhile. `std` takes minutes and is needed
+once, all kernels take half an hour to an hour, and the mover without new kernels two minutes:
+
+```sh
+export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSION=9.2 CUDA_OXIDE_EMBED=cubin
+ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
+```
+
+The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
 13.0 and 13.11.0.59 of CUDA 13.5. All nodes need the same one.
 
-Before anything else is prepared, one Spark can tell if its driver takes the kernels. This needs no weights and takes
+[one-spark.md](one-spark.md) has the steps for a first try on a single Spark, which needs no weights. Before anything
+else is prepared, that Spark can tell if its driver takes the kernels. This needs no weights and takes
 seconds, but it uses the GPU, so nothing else may be measured there meanwhile:
 
 ```sh

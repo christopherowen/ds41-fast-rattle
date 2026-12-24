@@ -78,8 +78,8 @@ program.mix_and_norm(
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
 `unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
-`cluster/ahead.rs` and the two programs in `bin`, and where kernels write to the ring's memory at the same time
-(`ring.rs`, `long/bands.rs`). A port of a phase needs none.
+`cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the ring's memory at
+the same time (`ring.rs`, `long/bands.rs`). A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -119,6 +119,9 @@ tests/trace/engram/build.sh ORIG ROWS                   # with `libmemory.so`, a
 tests/trace/engram/tables.sh ROWS TABLES
 SET="LD_PRELOAD=ROWS/libmemory.so TRACE_MEMINFO=TABLES/meminfo" python3 tests/trace/orders.py orders.{rank}.txt \
     rank{rank}.ds41 $R /dev/null mover/target/release/mover TABLES/engram_hash_meta_1214.bin TABLES
+bazel build //tests/stage_run                           # and where bazel can't run in this container, copy it here
+python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced rank{rank}.ds41 stage.{rank}.txt \
+    bazel-bin/tests/stage_run/stage_run RUNS SEED
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
@@ -171,6 +174,10 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
+
+The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
+to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
+that is listed there, and in the comments of `stage`.
 
 The traces have no `Forget`, which asks nothing of CUDA. Only `orders.py` tries it. Nothing here tries `Load` for 8192
 rows.
@@ -246,6 +253,31 @@ without the other ranks, it would have to do this for each line above, with the 
 
 A bell that is missing should be named there with its kernel, rows and wave.
 
+### For the Sparks
+
+A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
+computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
+`libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13` when it runs.
+
+```sh
+# In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
+ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
+# With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
+tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
+tests/trace/arm64.sh DIR rings X86 mixed 6
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 100
+tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
+```
+
+`check` compares the kernels in both programs, and they have to be the same text. The trace has to be the same as that
+of the x86-64 program too, line by line. Only the order of what the driver frees in the end may differ. QEMU runs on an
+x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
+or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
+
+In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
+too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
+but nobody has shown that this was it. If it comes again, keep the times of all four ranks.
+
 ## The pipes
 
 Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints
@@ -307,6 +339,7 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 33 to 39 | the ring's set-up |
 | 40 to 47 | images |
 | 48 to 55 | masks for grammars |
+| 56 to 63 | the drafter |
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
 The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
@@ -537,7 +570,8 @@ to do for it has the package's number:
 - **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
 - **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
   `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
-  then, on this rank alone.
+  then, on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and
+  doesn't say so. Here that is an error too.
 - **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
   one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
   different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
@@ -585,12 +619,20 @@ to do for it has the package's number:
 - The mover forgets a chunk that has stopped between two layers when its slot is cut or starts over. ds41-fast lets the
   chunk run to its end first.
 - The device isn't waited for as a whole. The mover waits for its streams.
-- A draft of more than 192 rows is made in two batches. ds41-fast has kernels for up to 256, and beyond that takes
-  others that nobody has seen work.
+- A draft of more than 192 rows is made in batches, with five guesses from 39 slots on. ds41-fast has kernels for up to
+  256 rows, and beyond that takes others that nobody has seen work. So 39 to 51 slots are one batch there and two here.
+  That costs time, but a pass with drafts has no more than 192 rows either, and so one limit does for all buffers.
+- The drafter's scores have room for 192 rows, and not for 512, and it has no room for what is never sent.
+- The drafter has tokens, positions and seeds of its own, and `Follow` still finds there what its draft had. In
+  ds41-fast they are where a pass has its own. The positions of the rows that the last layer keeps have a buffer too,
+  and don't borrow that of the windows' rows, so that each buffer has one use.
 - Rows that a slot's window still lacks before a checkpoint are made by all ranks together, as before a pass. In
-  ds41-fast each rank then makes all of them alone.
+  ds41-fast each rank then makes all of them alone. One way is enough, and it is the one that the traces compare.
+- Rows for the windows are sent from pinned memory, and in ds41-fast from vectors.
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
+- Threads on the host wait for the GPU and the cards with `yield`. So does ds41-fast by default. With `DS41_HOST_WFET=1`
+  its ring's thread sleeps with `WFET` after half a millisecond without work, which saves power. That isn't here.
 
 ## What the comparison found since
 
@@ -636,9 +678,21 @@ Long passes with images aren't done. They go in one batch, and two things here o
 Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
-Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the check of whole blocks
-(`verify_dspark_block_distributed`), `GLP`, `SAM_SOFT_PRIOR` and `PROPOSAL_CALIBRATE` are off in ds41-fast, and not
-here.
+Package 4 has the default way only. What is off in ds41-fast isn't here, and no order asks for it. All kernels that
+these parts launch are ported, so what they need is code in the mover, and phases in `original.cu` to compare it with:
+
+| Left out | On in ds41-fast with | What the engine needs before it can use it |
+|---|---|---|
+| Drafts with a second model, EAGLE-3 | `DS41_EAGLE3_PATH` | `load_eagle3` and `draft_eagle3_block` of `34_eagle3` (600 lines). `Load` has to get the file, and `Draft` has to say which model guesses. The kernels are in `kernels/draft_body/src/eagle.rs` |
+| The check of a draft by its tokens or as a block | `DS41_SPEC_VERIFY_MODE=token` or `block` | Most of `33_verify` (3,000 lines). `Draft` has to keep its scores, and a new order has to answer how many guesses stay and which token comes next. The kernels are in `kernels/attention/src/verify.rs`, `kernels/head/src/interval.rs` and `verdict.rs`, and `rt_dspark_local_top2_lse_kernel` in `kernels/draft_body/src/logits.rs` |
+| A direction that is taken out of the text's states, GLP | `--glp`, `--glp-alpha` | It is a part of the layers and not of the drafter: `05b_glp_fused`, and its places in `27_layer_forward` and `28_prefill_pingpong`. `Load` has to get the file and the strength, and the ranks have to compare both in `Warm`. The kernels are in `kernels/streams/src/glp.rs` |
+| Guesses that a slot's own text makes likelier | `DS41_SAM_SOFT_PRIOR=1` | `ensure_p25b_draft_scratch` and `set_p25b_draft_state` of `33_verify`, and a table for each slot in `Draft`, which the engine makes. The kernels are in `kernels/draft_body/src/extras.rs` |
+| Scales for the drafter's scores | `DS41_PROPOSAL_CALIBRATE=1` | `set_proposal_scales` of `33_verify`: two numbers in `Draft`, which the kernels read on the GPU (`kernels/draft_body/src/logits.rs`). The engine finds the numbers |
+| One exchange for the whole draft of a single slot | `DS41_DSPARK_GUMBEL_1AG=1` | Its branch in `run_chunk_head_and_rollout` of `32_dspark_draft`, and the buffers of `ensure_dspark_shortlist_scratch`. The kernels are in `kernels/draft_head/src/gather_once.rs` |
+
+`Batch::mail` is written, but the Engram has to read it to fetch the rows of guesses early. ds41-fast does that for up
+to 32 slots. `DS41_DSPARK_PREP_FAST=0`, `DS41_DSPARK_K7_PROTECT_MASK=0` and `DS41_CONC_UNIFY=0` have no counterpart
+here: the mover has the default way, and the engine chooses how many guesses it asks for.
 
 As each of the four ranks, what is ported asks CUDA for the same as ds41-fast, in all phases that both programs have, but
 for what `tests/trace/same` gives a reason for, and for [these](#what-the-comparison-found-since). `compare.py` names the phases that only one of them has: it can't compare

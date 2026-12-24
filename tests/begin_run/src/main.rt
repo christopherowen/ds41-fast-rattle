@@ -41,11 +41,11 @@ use accept::Reason;
 use admit::{Admitted, Limits};
 use begin::{starts, Begun, Pasts, Way};
 use lead::{Others, Span};
-use orders::{Order, Sample, Sampling};
+use orders::{Asked, Order, Sample, Sampling};
 use resume::Engine as Rules;
 use serve::{Engine, Part, Want};
 use share::Tables;
-use stage::Stage;
+use stage::{Stage, DECODE};
 use std::io;
 use std::vec::Vec;
 
@@ -301,7 +301,15 @@ fn pass(
     let work = others.work(plan.engine(), &span, rows.as_slice(), which.as_slice())?;
     let words = others.tell(&work)?;
     let work = tables.follow(words.as_slice())?;
-    let stage = stage.run(rows.len(), &work)?;
+    let mut asked = Vec::new();
+    for part in rows.as_slice() {
+        if part.slot >= count {
+            return None;
+        }
+        let prompt = if span.kind == DECODE { 0 } else { plan.engine().job(part.slot)?.prompt };
+        asked.push(Asked { prompt, sample: Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 } });
+    }
+    let stage = stage.run(asked.as_slice(), &work)?;
     let mut told = Vec::new();
     write_rows(&mut told, rows.as_slice());
     if !write_message(&told) {
