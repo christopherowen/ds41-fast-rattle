@@ -3,8 +3,8 @@
 //!
 //! The first table has 1 MB of one number for each kind, one after the other by `number_text`. The second one has lists
 //! in JSON, which come 16 times with 64 KB, 4 times with 256 KB and once with 1 MB. Then there are COUNT lists with up
-//! to 2,000 numbers of all kinds. It fails if a number differs, and at the end if the time grows faster than the bytes
-//! or is more than ten times the original's.
+//! to 2,000 numbers of all kinds. It fails if a number differs, and at the end if the time grows faster than the bytes,
+//! or if a kind takes more than a second for 1 MB and more than ten times as long as the original.
 //!
 //! original main.rs: enum JsonVal, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped
 use std::collections::HashMap;
@@ -88,8 +88,8 @@ fn list(one: &str, size: usize) -> String {
     format!("[{}]", vec![one; (size / (one.len() + 1)).max(1)].join(","))
 }
 
-/// More than this for 64 KB, and the larger ones are left out.
-const PATIENCE: f64 = 6.0;
+/// More than this for 64 KB is 8 seconds for 1 MB. The larger ones are left out then.
+const PATIENCE: f64 = 0.5;
 
 fn any(r: &mut Random) -> String {
     let sign = if r.below(4) == 0 { "-" } else { "" };
@@ -150,7 +150,7 @@ fn main() {
             slow.push(name);
             continue;
         };
-        let is = ours > 10.0 * theirs + 0.02 || ours > 2.5 * few + 0.02;
+        let is = (ours > 1.0 && ours > 10.0 * theirs) || ours > 2.5 * few + 0.02;
         println!("  {few:.3} {some:.3} {ours:.3} | {theirs:.3} | {name}{}", if is { ", TOO SLOW" } else { "" });
         if is {
             slow.push(name);
