@@ -39,9 +39,13 @@ cublasStatus_t cublasLtMatmulDescDestroy(cublasLtMatmulDesc_t d) {
 cublasStatus_t cublasLtMatmulDescSetAttribute(cublasLtMatmulDesc_t d, cublasLtMatmulDescAttributes_t what,
                                               const void* value, size_t size) {
     auto* work = reinterpret_cast<Work*>(d);
-    if (size == 8) { std::memcpy(&work->pointers[what], value, 8); return CUBLAS_STATUS_SUCCESS; }
+    // As the library does: it takes only the size that the attribute has. These two are pointers, the others that are
+    // used here are `int32_t`.
+    const bool pointer = what == CUBLASLT_MATMUL_DESC_A_SCALE_POINTER || what == CUBLASLT_MATMUL_DESC_B_SCALE_POINTER;
+    if (size != (pointer ? 8 : 4)) return CUBLAS_STATUS_INVALID_VALUE;
+    if (pointer) { std::memcpy(&work->pointers[what], value, 8); return CUBLAS_STATUS_SUCCESS; }
     int64_t number = 0;
-    std::memcpy(&number, value, size < 8 ? size : 8);
+    std::memcpy(&number, value, size);
     work->set[what] = std::to_string(number);
     return CUBLAS_STATUS_SUCCESS;
 }
@@ -62,9 +66,11 @@ cublasStatus_t cublasLtMatmulPreferenceDestroy(cublasLtMatmulPreference_t p) {
     delete reinterpret_cast<int*>(p);
     return CUBLAS_STATUS_SUCCESS;
 }
-cublasStatus_t cublasLtMatmulPreferenceSetAttribute(cublasLtMatmulPreference_t, cublasLtMatmulPreferenceAttributes_t,
-                                                    const void*, size_t) {
-    return CUBLAS_STATUS_SUCCESS;
+cublasStatus_t cublasLtMatmulPreferenceSetAttribute(cublasLtMatmulPreference_t, cublasLtMatmulPreferenceAttributes_t what,
+                                                    const void*, size_t size) {
+    // Nothing else is set here, and it is a `uint64_t`.
+    return what == CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES && size == 8 ? CUBLAS_STATUS_SUCCESS
+                                                                        : CUBLAS_STATUS_INVALID_VALUE;
 }
 cublasStatus_t cublasLtMatmulAlgoGetHeuristic(cublasLtHandle_t, cublasLtMatmulDesc_t, cublasLtMatrixLayout_t,
                                               cublasLtMatrixLayout_t,
@@ -80,8 +86,11 @@ cublasStatus_t cublasLtMatmulAlgoGetHeuristic(cublasLtHandle_t, cublasLtMatmulDe
 cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(const cublasLtMatmulAlgo_t*,
                                                     cublasLtMatmulAlgoConfigAttributes_t what,
                                                     void* value, size_t size, size_t* written) {
+    // As the library does: these two are `uint16_t`, the others have four bytes, and it takes no other size.
+    const bool small = what == CUBLASLT_ALGO_CONFIG_INNER_SHAPE_ID || what == CUBLASLT_ALGO_CONFIG_CLUSTER_SHAPE_ID;
+    if (size != (small ? 2 : 4)) return CUBLAS_STATUS_INVALID_VALUE;
     std::memset(value, 0, size);
-    if (what == CUBLASLT_ALGO_CONFIG_SPLITK_NUM && size == 4) {
+    if (what == CUBLASLT_ALGO_CONFIG_SPLITK_NUM) {
         const uint32_t one = 1;
         std::memcpy(value, &one, 4);
     }
