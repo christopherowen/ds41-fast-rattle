@@ -127,7 +127,7 @@ fn two_waves<const STRIPED: bool>(state: &State, slab: &[Word<u8>], out: Sink<Qu
 
 /// Puts the sums of a collective in waves into `out`. The blocks of a row of the grid have a wave.
 macro_rules! take_waves {
-    ($(#[$doc:meta])* $name:ident, $early:literal, $take:expr) => {
+    ($(#[$doc:meta])* $name:ident, $early:literal, $waves:literal, $take:expr) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
@@ -135,7 +135,10 @@ macro_rules! take_waves {
             $(#[$doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+            // Any grid: the blocks go round until all is done.
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                state.len() == 1, $waves <= grid.y,
+            ))]
             pub fn $name(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<Quad, Grid>) {
                 let _ = launch;
                 if $early {
@@ -153,18 +156,18 @@ macro_rules! take_waves {
 }
 take_waves!(
     /// `ds41_ring_wormhole_unpack_reduce_kernel<false>` (line 1489).
-    take_four_waves, false, four_waves);
+    take_four_waves, false, 4, four_waves);
 take_waves!(
     /// `ds41_ring_wormhole_unpack_reduce_kernel<true>` (line 1489).
     #[programmatic_dependent_launch]
-    take_four_waves_early, true, four_waves);
+    take_four_waves_early, true, 4, four_waves);
 take_waves!(
     /// `ds41_ring_wormhole_2wave_unpack_kernel<false>` (line 1807).
-    take_two_waves, false, two_waves::<false>);
+    take_two_waves, false, 2, two_waves::<false>);
 take_waves!(
     /// `ds41_ring_wormhole_2wave_unpack_kernel<true>` (line 1807).
     #[programmatic_dependent_launch]
-    take_two_waves_early, true, two_waves::<false>);
+    take_two_waves_early, true, 2, two_waves::<false>);
 take_waves!(
     /// `ds41_ring_wormhole_2wave_unpack_kernel<false, true>` (line 1807): the ranks add up the second wave themselves.
-    take_two_waves_and_add, false, two_waves::<true>);
+    take_two_waves_and_add, false, 2, two_waves::<true>);

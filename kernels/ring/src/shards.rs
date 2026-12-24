@@ -16,6 +16,7 @@ pub mod kernels {
     /// `out` gets rows with the four parts side by side.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         gathered.len() == 4 * rows * width, out.len() == 4 * rows * width,
     ))]
@@ -34,6 +35,7 @@ pub mod kernels {
     /// `kv_width`. `q` and `kv` get rows with the four parts side by side.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         q.len() == 4 * rows * q_width, kv.len() == 4 * rows * kv_width, gathered.len() == q.len() + kv.len(),
     ))]
