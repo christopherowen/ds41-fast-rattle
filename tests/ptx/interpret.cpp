@@ -197,12 +197,14 @@ static vector<string_view> split(string_view s, char c) {
     }
     return out;
 }
+// The next place for something of this alignment. The unlucky one is a multiple of it, and of nothing larger.
+static u64 aligned(u64 at, u64 align, bool unlucky) { at = (at + align - 1) / align * align; return unlucky && at / align % 2 == 0 ? at + align : at; }
 static bool word(char c) { return isalnum((unsigned char)c) || c == '_' || c == '$' || c == '%'; }
 
 struct Module {
     string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty; std::map<std::pair<string, string>, u64> better;
     std::unordered_map<string, std::pair<size_t, size_t>> spans; size_t head = string::npos;  // where each kernel, function and variable is in the text, and where the first one starts
-    std::map<string, std::unique_ptr<Program>> programs; std::mutex lock;
+    std::map<string, std::unique_ptr<Program>> programs; std::mutex lock; bool unlucky = false;
 
     explicit Module(const string& path) {
         std::ifstream in(path, std::ios::binary); if (!in) fail("can't read " + path);
@@ -244,7 +246,7 @@ struct Module {
         for (auto& s : names) { int st; char* d = abi::__cxa_demangle(s.c_str(), nullptr, nullptr, &st); string it = st == 0 ? d : s; free(d); for (size_t at; (at = it.find("(anonymous namespace)::")) != it.npos;) it.erase(at, 23); pretty.push_back(it); }
     }
     // `.shared .align 4 .b8 name[16]` or several names, and perhaps `= {1, 2}`
-    static void variable(string_view l, std::map<string, Var>& to, u64* local = nullptr) {
+    static void variable(string_view l, std::map<string, Var>& to, u64* local = nullptr, bool unlucky = false) {
         Var v; T t = B8; bool started = false; size_t i = 0;
         while (i < l.size()) {
             while (i < l.size() && (isspace((unsigned char)l[i]) || l[i] == ',')) ++i;
@@ -274,7 +276,7 @@ struct Module {
                     u64 val = number(l.substr(i, q - i)); if (at + bytes_of(t) <= x.size) memcpy(&x.init[at], &val, std::min(8, bytes_of(t))); at += bytes_of(t); i = q - 1;
                 }
             }
-            if (local) { *local = (*local + x.align - 1) / x.align * x.align; x.at = *local; *local += x.size; }
+            if (local) { x.at = *local = aligned(*local, x.align, unlucky); *local += x.size; }
             to[name] = x;
         }
     }
@@ -364,11 +366,12 @@ struct Compiler {
         if (v.sp == LOCAL) return v.at;
         if (v.sp != SHARED) return u64(reinterpret_cast<uintptr_t>(v.init.data()));
         auto it = p.shared_at.find(name); if (it != p.shared_at.end()) return it->second;
-        if (v.open) return p.shared_at[name] = ~0ull;  // after all others, see finish
+        if (v.open) { open_align = std::max(open_align, v.align); return p.shared_at[name] = ~0ull; }  // after all others, see finish
         u64 align = v.align;
-        for (auto& [of, n] : m.better) if (of.first == p.name && name.ends_with(of.second)) align = std::max(align, n);
-        u64 at = (p.shared_bytes + align - 1) / align * align; p.shared_bytes = at + v.size; return p.shared_at[name] = at;
+        for (auto& [of, n] : m.better) if (of.first == p.name && name.ends_with(of.second)) align = n;
+        u64 at = aligned(p.shared_bytes, align, m.unlucky); p.shared_bytes = at + v.size; return p.shared_at[name] = at;
     }
+    u64 open_align = 1;
     vector<int> open_uses;  // constants that wait for the place of dynamic shared memory
     int symbol(string_view s, T* type = nullptr) {
         i64 plus = 0; size_t k = s.find('+'); string_view name = s;
@@ -458,7 +461,7 @@ struct Compiler {
                 if (w == ".loc" || w == ".file") { i = s.find('\n', i) + 1; continue; }
                 size_t e = s.find(';', i); string_view all = string_view(s).substr(j, e - j);
                 if (w == ".reg") registers(all);
-                else if (w == ".local") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars, &p.local_bytes);
+                else if (w == ".local") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars, &p.local_bytes, m.unlucky);
                 else if (w == ".shared") {  // in the order of the declarations: PTX leaves it open, and some kernels need more than the alignment that they ask for
                     std::map<string, Var> these; Module::variable(string_view(s).substr(i, e - i), these);
                     for (auto& [n, v] : these) { auto& kept = scopes[stack.back()].vars[n] = v; if (!kept.open) place(n, kept); }
@@ -496,7 +499,7 @@ struct Compiler {
             if (i.op == O_BRA) i.target = i.target < -1 ? ends.at(i.target) : look(i.label);
             if (i.op == O_BRX) { for (int s = i.scope; s >= 0; s = scopes[s].parent) { auto it = scopes[s].tables.find(i.label); if (it != scopes[s].tables.end()) { for (auto& l : it->second) i.targets.push_back(look(l)); break; } } if (i.targets.empty()) fail("no table " + i.label); }
         }
-        p.shared_bytes = (p.shared_bytes + 15) / 16 * 16;
+        p.shared_bytes = m.unlucky && open_align > 1 ? aligned(p.shared_bytes, open_align, true) : (p.shared_bytes + 15) / 16 * 16;
         for (int c : open_uses) p.constants[c].second += p.shared_bytes;
     }
     std::map<int, int> ends; int next_end = -2;
@@ -1298,13 +1301,15 @@ const char* px_params(void* m, const char* kernel) {
     catch (std::exception& e) { g_error = e.what(); return nullptr; }
 }
 int px_set(void* m, const char* var, const void* data, u64 n) { auto& v = static_cast<Module*>(m)->vars; int hit = 0; for (auto& [k, x] : v) if (k.find(var) != string::npos && x.sp != SHARED) { if (n > x.init.size()) { g_error = "too long"; return -1; } memcpy(x.init.data(), data, n); ++hit; } return hit; }
-// Places a kernel's own variable in shared memory whose name ends in `var` at a multiple of `n`, though it is declared for less.
+// Places a kernel's own variable in shared memory whose name ends in `var` at a multiple of `n`, whatever it is declared for.
 int px_align(void* m, const char* kernel, const char* var, u64 n) {
-    auto& M = *static_cast<Module*>(m); M.better[{kernel, var}] = n;
-    try { for (auto& [name, at] : M.program(kernel).shared_at) if (name.ends_with(var)) return at % n == 0; }
+    auto& M = *static_cast<Module*>(m); M.better[{kernel, var}] = n; M.programs.erase(kernel);
+    try { for (auto& [name, at] : M.program(kernel).shared_at) if (name.ends_with(var)) return at % n == 0 && (!M.unlucky || at / n % 2); }
     catch (std::exception& e) { g_error = e.what(); }
     return 0;
 }
+// From now on each array in shared or local memory gets the least lucky place that its declaration allows. The driver may give it any.
+void px_unlucky(void* m) { static_cast<Module*>(m)->unlucky = true; }
 // The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }

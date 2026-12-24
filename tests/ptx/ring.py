@@ -189,7 +189,7 @@ def _(rng, reserved=-1, ok=1, seq=None, slot=None, band=5, **how):
     return r.sides(r.buffers(), Call('ds41_ring_signal_ready_decoupled_kernel', 1, 1, ['control', OPS['prefill'], 12345, 4, 5, 'state', reserved, band]), Call('signal_band', 1, 1, [CONTROL, STATE, OPS['prefill'], 12345, 4, 5, reserved, band]))
 
 
-STAGED = [dict(n=5120), dict(n=1027, last=3), dict(n=LONG, last=2), dict(n=1000, off=4), dict(n=2560, failed=1), dict(n=5, last=0)]
+STAGED = [dict(n=5120), dict(n=1027, last=3), dict(n=LONG, last=2), dict(n=1000, off=4), dict(n=2560, failed=1), dict(n=5, last=0), dict(n=2560, off=8)]
 for name, theirs, make, size in ('stage_floats', 'f32', floats, 4), ('stage_bf16', 'bf16', bf16, 2), ('stage_bytes', 'bytes', raw, 1):
     @test(name, cases=STAGED)
     def _(rng, n, off=0, name=name, theirs=theirs, make=make, size=size, **how):
@@ -208,7 +208,7 @@ def _(rng, quarter=2560, at=1024, count=1536, grid=5, **how):
     return r.sides(b, Call('ds41_ring_stage_prefill_rs_f32_kernel', grid, 256, ['control', 'a', quarter, at, count, 'state']), Call('stage_quarters', grid, 256, [Slice('a'), SLAB, STATE, quarter, at, count]))
 
 
-SENT = [dict(n=5120), dict(n=15360, last=2), dict(n=2999), dict(n=77, off=4), dict(n=77, fault=1), dict(n=77, failed=1), dict(n=5120, settled=False), dict(n=5120, first_seq=2 ** 64 - 4)]
+SENT = [dict(n=5120), dict(n=15360, last=2), dict(n=2999), dict(n=77, off=4), dict(n=77, fault=1), dict(n=77, failed=1), dict(n=5120, settled=False), dict(n=5120, first_seq=2 ** 64 - 4), dict(n=5120, off=4), dict(n=5120, off=8)]
 for kind, make, size, threads in [('floats', floats, 4, 512), ('floats', floats, 4, 1024), ('bf16', bf16, 2, 512)] + [('bytes', raw, 1, k) for k in (32, 256, 512)]:
     @test(f'send_{kind}_{threads}', cases=SENT)
     def _(rng, n, off=0, kind=kind, make=make, size=size, threads=threads, **how):
