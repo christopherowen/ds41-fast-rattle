@@ -251,8 +251,9 @@ without a difference on 24 December.
 ### Sends that no run on a GPU has shown yet
 
 Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, all four
-ranks end after 5 s with "another rank didn't send in time". Only if a wave is missing after the first bell, then the rank
-at fault says "this rank's own GPU didn't put its numbers in place in time".
+ranks end after 5 s or so. The others say that nothing came from the rank at fault. That one says "this rank's own GPU
+didn't put its numbers in place in time" if a wave's bell is missing. If `ready` is, then its CPU knows of nothing that
+is due, and it says "another rank didn't send in time" like a rank that isn't at fault.
 
 | Kernels | For | What each launch has to leave |
 | :--- | :--- | :--- |

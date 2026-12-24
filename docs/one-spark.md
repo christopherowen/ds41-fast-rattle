@@ -67,7 +67,7 @@ It should print `PASS: the driver took all kernels, in N seconds`. The emulated 
 ## 3. Do the kernels ring?
 
 Kernels that send to the other Sparks write their numbers into the memory that the network cards read, and then ring a
-bell for the CPU there. If a bell never comes, four Sparks end with "another rank didn't send in time". If it comes
+bell for the CPU there. If a bell never comes, four Sparks end with an error that may blame another one. If it comes
 before the numbers, they compute nonsense. `bells` tries this on one Spark. It launches the kernels as the mover does,
 with made-up weights, and a thread of it does what the other three Sparks would. It needs no tables and no cards.
 

@@ -6,8 +6,12 @@
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
 rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
 `broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
-ever send something long to the same one at once. In `silent` a kernel of one rank never says that its numbers are there,
-and then that rank has to say so, and no other. COUNT rings have scripts, orders and delays of their own, from SEED on.
+ever send something long to the same one at once. In `silent` a kernel of one rank never says that its numbers are
+there, and then that rank has to say so, and no other. In `late` one rank stands still, and the others have to say
+which one.
+
+`asleep` needs `cables`. There SparkNet's threads are held between their looks and their sleep (`held.py`), and none may
+sleep on although there is something to do. COUNT rings have scripts, orders and delays of their own, from SEED on.
 
 `like` has a folder in the place of COUNT, where `four.py` left what its four movers asked SparkNet for. ds41-fast does
 the same operations then, and has to make the same writes.
@@ -15,6 +19,7 @@ the same operations then, and has to make the same writes.
 With `cables` there is no switch, and each rank has cables to its neighbours only. Then both programs call SparkNet's
 library, and `same` compares these calls. FOLDER needs what `build.sh` makes with a third argument."""
 import collections, itertools, json, os, random, re, signal, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from ring_map import ring_map
 
 cables = "cables" in sys.argv
@@ -85,13 +90,13 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
     with open(f"{place}/script", "w") as f: f.write("\n".join(lines) + "\n")
     if cables:
         with open(f"{place}/map.json", "w") as f: json.dump(ring_map(), f)
-        settings = dict(settings, RING_CABLES="1", DS41_SPARKNET_MAP=f"{place}/map.json",
-            SPARKNET_REAL=f"{folder}/sparknet_real.so")
+        settings = {"SPARKNET_REAL": f"{folder}/sparknet_real.so", **settings, "RING_CABLES": "1",
+            "DS41_SPARKNET_MAP": f"{place}/map.json"}
     # Linux gives ports from 32768 on to whoever connects.
     port, running = 12000 + (os.getpid() * 131 + seed * 257) % 20000, []
     for rank, program in enumerate(programs):
-        env = dict(os.environ, RING_SEA=f"{place}/sea", RING_RANK=str(rank), RING_SEED=str(seed),
-            LD_LIBRARY_PATH=folder, **settings, **each.get(rank, {}))
+        env = {**os.environ, "RING_SEA": f"{place}/sea", "RING_RANK": str(rank), "RING_SEED": str(seed),
+            "LD_LIBRARY_PATH": folder, **settings, **each.get(rank, {})}
         if trace: env["SPARKNET_LOG" if cables and trace != "verbs" else "RING_TRACE"] = f"{place}/trace{rank}"
         out = open(f"{place}/out{rank}", "w")
         running.append(subprocess.Popen([f"{folder}/{program}", str(rank), str(port), str(seed), f"{place}/script"],
@@ -291,5 +296,60 @@ elif kind == "silent":
         if codes != [3] * 4 or [own in text for text in said] != [other == rank for other in range(4)]:
             failed(seed, lines, said, codes, f"only rank {rank} should say that it is its own GPU")
     print(f"{rounds} rings with a silent GPU, {bad} bad")
+elif kind == "late":
+    # Which rank stands still, how, and what the others say. The rank's neighbours hear from it over their cables, and
+    # the opposite rank both ways. Whoever has only waited for one of those may say something else, but later.
+    own = "this rank's own thread sparknet-proxy stands still"
+    ways = ["nap host", "nap gpu"] + (["proxy", "mesh"] if cables else [])
+    def standing(seed):
+        way, rank, long = ways[seed % len(ways)], seed // len(ways) % 4, seed // len(ways) // 4 % 2
+        work = [f"small {[8, 40_000][long]}"] if way in ("nap host", "proxy") else \
+            [[gpu(3, 20_000, 4)], [gpu(8, 600_000, 1)]][long]
+        lines = ["small 8", *work, *([f"nap {rank} 25000"] if "nap" in way else []), *work * 12]
+        each = {rank: {"SPARKNET_REAL": f"{folder}/sparknet_held.so", "SPARKNET_STUCK": f"{way}:4"}}
+        return way, rank, lines, *ring(["ring_rank"] * 4, lines, seed, each={} if "nap" in way else each)
+    seeds = range(seed0, seed0 + rounds)
+    # They wait most of the time.
+    with ThreadPoolExecutor(4) as pool:
+        for seed, (way, rank, lines, said, codes, _) in zip(seeds, pool.map(standing, seeds)):
+            near, far = [(rank + 1) % 4, (rank + 3) % 4], (rank + 2) % 4
+            end = [text.strip().splitlines()[-1] if text.strip() else "" for text in said]
+            # Whoever waits for something that isn't passed on says so before the others blame that one.
+            if way == "mesh": right = any(f"rank {rank} didn't pass on what rank {near[1 - i]} sent" in said[near[i]]
+                for i in range(2))
+            elif cables: right = all(f"nothing came from rank {rank} over the cable to rank {rank} (" in end[one]
+                for one in near) and f"nothing came from rank {rank}, neither way around" in end[far]
+            # Through a switch some exchanges go in turns, so one rank may wait for one that waits for this one.
+            else: right = sum(f"nothing came from rank {rank}," in end[one] or f"exchange with rank {rank} " in end[one]
+                for one in [*near, far]) >= 2
+            if codes != [3] * 4 or not right or (own in end[rank]) != (way == "proxy"):
+                failed(seed, [way, rank, *lines[:3]], said, codes, f"rank {rank} stands still, and nobody says it")
+            if os.environ.get("RING_SAY"): print(f"{way} rank {rank} {codes}", *said, sep="\n    ", flush=True)
+    print(f"{rounds} rings in which a rank stood still, {bad} bad")
+elif kind == "asleep":
+    # Each place by itself, one of each side, and all of them. Then the thread looks too early, which has to be seen.
+    places = [str(place) for place in range(1, 10)] + ["1,7", "3,6", "3,7", "5,8", "5,9", "2,3,4,5,6,7,8,9"]
+    # The second exchange of each pair meets a thread that goes to sleep after the first one.
+    lines, counts, early = ["small 8", "small 8", "nap 4 120"] * 150, collections.Counter(), 0
+    def sleepers(what):
+        seed, hold = what
+        settings = {"SPARKNET_REAL": f"{folder}/sparknet_held.so", "SPARKNET_ROCE_IDLE_SPIN_MS": "0",
+            "SPARKNET_HOLD_US": "1000", "RING_DELAY": "0", "SPARKNET_HOLD": "1,2,3" if hold == "early" else hold}
+        if hold == "early": settings["SPARKNET_EARLY"] = "1"
+        return seed, hold, *ring(["ring_rank"] * 4, lines, seed, settings)
+    turns = [(seed * 100 + i, hold) for seed in range(seed0, seed0 + rounds)
+        for i, hold in enumerate(places + ["early"])]
+    with ThreadPoolExecutor(4) as pool:
+        for seed, hold, said, codes, _ in pool.map(sleepers, turns):
+            found = [re.search(r"slept (\d+), refused (\d+), seen before (\d+), lost (\d+)", text) for text in said]
+            numbers = [[int(number) for number in one.groups()] if one else [0] * 4 for one in found]
+            total = [sum(column) for column in zip(*numbers)]
+            if os.environ.get("RING_SAY"):
+                print(f"held at {hold}: slept, refused, seen, lost {total} {codes}", flush=True)
+            if hold == "early": early += total[3]; continue
+            if codes != [0] * 4 or not all(found) or total[3]: failed(seed, [hold], said, codes, "a thread slept on")
+            counts.update(dict(zip(("slept", "refused by the kernel", "seen before", "lost"), total)))
+    if not early: failed(seed0, [], [], [], "the test doesn't notice a thread that looks too early")
+    print(f"{rounds * len(places)} rings: {dict(counts)}. With a thread that looks too early: {early} lost. {bad} bad")
 else: sys.exit(__doc__)
 sys.exit(bad != 0)
