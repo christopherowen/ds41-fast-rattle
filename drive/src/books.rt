@@ -3,19 +3,17 @@
 
 ghost { from Rattle.begin.specs use way_at };
 ghost { from Rattle.drive.specs use Blamed, CanRun, Keeps, Tells, Told, cached_by, origin_by };
-ghost { from Rattle.drive.specs.Branches use Ended_with, Goes, held_by, join_order, lesser };
-ghost { from Rattle.guesses.specs use Right };
+ghost { from Rattle.drive.specs.Branches use Emptied, Ended_with, Goes, held_by, join_order, lesser };
+ghost { from Rattle.guesses.specs use Right, asked_free };
 ghost { from Rattle.lead.specs use Are_free, Knows, Sized, picked, with_forks, work_of };
 ghost { from Rattle.orders.specs use tokens_fit };
-ghost { from Rattle.admit.specs.Memory use Evicted };
 ghost { from Rattle.serve.specs use Passed };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.slabs.specs use spare_in };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, length };
-ghost { from std.Bool use Bool };
+ghost { from std.Bool use Bool, false, true };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
-ghost { from std.Logic use ◌⊎◌ };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -563,10 +561,13 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Knows self.old.others stepper.old.inner.engine }
         ensures knows { Knows self.new.others stepper.new.inner.engine }
+        ensures asks { result ≡ None → stepper.new ≡ stepper.old }
         ensures goes {
-            (stepper.new ≡ stepper.old)
-            ⊎ ((slot : _) × Goes stepper.old.inner.engine (held_by self.old stepper.old.inner.engine) (Some slot)
-              × Evicted slot stepper.old.inner.engine.memory stepper.new.inner.engine.memory)
+            (order : _) → result ≡ Some order
+            → (gone : _) × Emptied gone stepper.old stepper.new
+              × (asked_free self.new.guesses.asked ≡ true
+                → Goes stepper.old.inner.engine (held_by self.old stepper.old.inner.engine) gone)
+              × (asked_free self.new.guesses.asked ≡ false → gone ≡ None)
         }
     {
         if self.guessed {

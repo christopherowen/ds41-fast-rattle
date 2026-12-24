@@ -7,9 +7,13 @@ from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Known use begun, begun-again, evicted, known-begun, one-goes, passed, still-knows, took
 from Rattle.drive.types use books-Books as Books
-from Rattle.drive.specs.Branches use join_order
+from Rattle.drive.specs.Branches use Emptied, Goes, held_by, join_order
 from Rattle.accept.specs.Along use given_on
+from Rattle.admit.specs use parked_at
+from Rattle.admit.specs.Memory use is_parked
+from Rattle.admit.types use parked-Parked as Parked
 from Rattle.accept.types use Branch
+from Rattle.guesses.specs use asked_free
 from Rattle.lead.specs use Are_free, Knows
 from Rattle.lead.types use Others
 from Rattle.orders.types use Order
@@ -19,9 +23,10 @@ from Rattle.serve.specs.Forks use Forked, branches_of, chosen, won_of
 from Rattle.serve.types use Answer, Engine, Fork, Part, Won
 from Rattle.share.specs use parts_fit
 from Rattle.step.types use Stepper
+from Rattle.weave.specs use is_begun
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length
-from std.Bool use true
+from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -141,6 +146,40 @@ books-impl-Books-guess-returns-in-Some-clause-knows it =
     both {others = it.args.self.old.others} {engine = after} (ap (λ (books : Books). books.others) it.end-self)
       (ap (λ (stepper : Stepper). stepper.inner.engine) it.end-stepper)
       (still-knows {before = before} {after = after} keeps it.requires.knows)
+
+parked-one : (all : List Parked) (at : ℕ) → at < length all → is_parked (parked_at all at).slot all ≡ true
+parked-one [] _ never = absurd (omega only never)
+parked-one (first ∷ _) zero _ = grind
+parked-one (first ∷ rest) (suc at) inside = grind only (parked-one rest at (omega only inside))
+
+goes-parked : {engine : Engine} {held slot : ℕ} → Goes engine held (Some slot) → is_parked slot engine.memory.parked ≡ true
+goes-parked {engine = engine} (Goes.one at _ _ victim) = parked-one engine.memory.parked at victim.0
+
+pub books-impl-Books-guess-returns-in-Some-clause-goes : goal.books-impl-Books-guess-returns-in-Some-clause-goes-goal
+books-impl-Books-guess-returns-in-Some-clause-goes it _ _ =
+    let before = it.args.stepper.old in
+    let slot = it.in-Some.field-0 in
+    let held : it.held-held.result ≡ held_by it.args.self.old before.inner.engine =
+      it.held-held.ensures.value ∙ ap (held_by it.args.self.old) it.engine.ensures.value in
+    let there : Goes before.inner.engine (held_by it.args.self.old before.inner.engine) (Some slot) =
+      subst (λ held. Goes before.inner.engine held (Some slot)) held
+        (subst (λ (engine : Engine). Goes engine it.held-held.result (Some slot)) it.engine-then-may_branch.ensures.value
+          (subst (Goes it.engine-then-may_branch.result.now it.held-held.result) it.in-Some.is it.goes.ensures.value)) in
+    let free : asked_free it.args.self.new.guesses.asked ≡ true =
+      ap (λ (books : Books). asked_free books.guesses.asked) it.end-self ∙ sym it.may_branch.ensures.value ∙ it.if-may_branch.is in
+    (Some slot, subst (Emptied (Some slot) before) (sym it.end-stepper) (emptied it.evict.result refl there),
+      λ _. there, λ never. absurd (cc only (never, free)))
+  where
+    still-begun : (is : Bool) {test there : Bool} → test ≡ is → (test ≡ false → there ≡ false) → there ≡ true → test ≡ true
+    still-begun true is _ _ = is
+    still-begun false is none there = absurd (cc only (none is, there))
+    emptied : (test : Bool) → it.evict.result ≡ test
+        → Goes it.args.stepper.old.inner.engine (held_by it.args.self.old it.args.stepper.old.inner.engine) (Some it.in-Some.field-0)
+        → Emptied (Some it.in-Some.field-0) it.args.stepper.old it.borrow-evict.new
+    emptied true is _ = inl (it.evict.ensures.evicted is).1
+    emptied false is there =
+        let (same, none) = it.evict.ensures.not_parked is in
+        inr (same, still-begun (is_begun it.in-Some.field-0 it.args.stepper.old.inner.begun) refl none (goes-parked there))
 
 pub books-take-returns-clause-keeps : goal.books-take-returns-clause-keeps-goal
 books-take-returns-clause-keeps it =
