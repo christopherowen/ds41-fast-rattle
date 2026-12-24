@@ -107,7 +107,8 @@ struct Breaker {
     bool done = false;
     u32 slot = kSlots, page = ~0u;  // where it went wrong, if that is one slot or page
     u32 who = 0;                    // the low half of the seed of the first sample that ran there from then on
-    bool draft = false;             // whether the changed word is a draft
+    u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft
+    bool gone = false;              // whether that draft was taken back, on all ranks
     bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
         slot = where;
@@ -562,6 +563,10 @@ private:
     void go_back(Slot &one, u32 number, u32 length) {
         PLAY_NEED(length <= one.length, "slot %u goes back to %u, and has %u tokens", number, length, one.length);
         const u32 lost = one.length - length;
+        if (breaker_ && breaker_->drafted == number) {
+            breaker_->gone = length <= breaker_->place;
+            breaker_->drafted = kSlots;
+        }
         if (lost > 0) {
             if (one.unsure && one.from <= length) {
                 const Rows low = one.now.low;
@@ -703,7 +708,10 @@ private:
             part.from = in.one();
             part.tokens = in.list();
             part.drafts = in.list();
-            if (changed < in.at && changed >= in.at - part.drafts.size()) breaker_->draft = true;
+            if (changed < in.at && changed >= in.at - part.drafts.size()) {
+                breaker_->drafted = part.slot;
+                breaker_->place = part.from + part.tokens.size() + (changed - (in.at - part.drafts.size()));
+            }
             const Slot &old = slot(part.slot);
             for (int source = 0; source < kSources; ++source) {
                 const u32 same = in.one();
