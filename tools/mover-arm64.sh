@@ -8,6 +8,7 @@
 #            If ORIG is the tree of ds41-fast, also what `four.py engram` needs. If SPARKNET is that of
 #            dgx-spark-networking at v0.8.0, also its library for a ring of cables
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
+#   pack     `try_pack`, which says whether the mover can start with a pack. It takes seconds and has no kernels
 #   rows     after these two, with ORIG and the kernels of `streams` in STREAMS: what `tests/trace/engram/run.py gpu` needs
 #            on a Spark, and `try_tables`
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
@@ -16,7 +17,7 @@
 #   rustup   a toolchain with its sources: lib/rustlib/src. `std` adds the library for ARM64 to it
 #   sysroot  usr/aarch64-linux-gnu and usr/lib/gcc-cross/aarch64-linux-gnu of Ubuntu's packages gcc-aarch64-linux-gnu
 #            and libc6-dev-arm64-cross
-# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts` and `rows`. CUDA_OXIDE_BACKEND is as for other builds.
+# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts`, `pack` and `rows`. CUDA_OXIDE_BACKEND is as for other builds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); at=$(realpath "$ARM64"); host=aarch64-unknown-linux-gnu; version=1.99.1
 export RUSTUP_HOME=$at/rustup RUSTC_BOOTSTRAP=1
@@ -117,6 +118,15 @@ parts() {
   done
   find "$at/target/parts/$host/release" -maxdepth 1 -type f -executable -exec cp {} "$at/parts/" \;
   ls "$at/parts"
+}
+
+pack() {
+  cd "$here/mover-pack"
+  cargo +$version build --release --target $host --offline --target-dir "$at/target/pack" --bin try_pack
+  rm -rf "$at/pack"; mkdir -p "$at/pack"
+  cp "$at/target/pack/$host/release/try_pack" "$at/pack/"
+  echo "try_pack needs $(readelf -d "$at/pack/try_pack" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
+    "$(readelf -V "$at/pack/try_pack" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
 }
 
 rows() {
