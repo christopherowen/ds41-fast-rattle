@@ -179,7 +179,7 @@ fn message_of(sees: bool, item: &Json, pictures: &mut Vec<Vec<u8>>) -> Result<Me
 // ---- Messages that belong together
 
 #[total]
-fn plain_message(role: &[u8], blocks: Vec<Block>) -> Message
+pub fn plain_message(role: &[u8], blocks: Vec<Block>) -> Message
     ensures { result ≡ plain_message role.now blocks }
 {
     Message {
@@ -196,7 +196,7 @@ fn plain_message(role: &[u8], blocks: Vec<Block>) -> Message
 }
 
 #[total]
-fn finish(done: &mut Vec<Message>, last: Option<Message>)
+pub fn finish(done: &mut Vec<Message>, last: Option<Message>)
     ensures { done.new ≡ all_of (done.old, last) }
 {
     if let Some(last) = last {
@@ -239,7 +239,7 @@ fn join_user(done: &mut Vec<Message>, last: Option<Message>, message: Message) -
 
 /// The first half of `normalize_messages`, for one message. It gives the message that can still get more.
 #[total]
-fn join(done: &mut Vec<Message>, last: Option<Message>, message: Message) -> Message
+pub fn join(done: &mut Vec<Message>, last: Option<Message>, message: Message) -> Message
     ensures { (done.new, Some result) ≡ join (done.old, last) message }
 {
     if is_same(&message.role, b"developer") {
@@ -311,7 +311,7 @@ fn armed(tools: Block, message: Message) -> Message
 
 /// The first message has the tools. If it isn't a system message, there is a new one before it.
 #[total]
-fn with_tools(tools: Option<Block>, messages: Vec<Message>) -> Vec<Message>
+pub fn with_tools(tools: Option<Block>, messages: Vec<Message>) -> Vec<Message>
     ensures { result ≡ with_tools tools messages }
 {
     let Some(tools) = tools else { return messages };

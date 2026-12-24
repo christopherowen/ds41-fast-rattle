@@ -1,0 +1,151 @@
+-- The names of tools and calls that are known so far, and the maps that stand for them.
+from RattleGenerated.Prelude use ThisTarget
+mod Known where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
+from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, text_cmp
+from Rattle.http.specs use is_same
+from Rattle.json.specs use same
+from Rattle.json.types use Json
+from Rattle.responses.specs use
+    Agrees, Called, call_id_of, grammar_of, has_called, is_call, item_kind, kind_in, other_field, tool_of
+from Rattle.responses.types use Wrong, fields-Group as Group, tools-Tool as Tool
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Names
+
+turned : (a b : List ℕ) → list_eq eqb a b ≡ is_same b a
+turned [] [] = refl
+turned [] (_ ∷ _) = refl
+turned (_ ∷ _) [] = refl
+turned (x ∷ a) (y ∷ b) = let first : eqb x y ≡ eqb y x = grind in grind only (first, turned a b)
+
+pub same-turned : (a b : List ℕ) → same a b ≡ is_same b a
+same-turned a b = sym (list_ties eqb nat_cmp (λ x y. grind) a b) ∙ turned a b
+
+same-is : (one other : List ℕ) → is_same one other ≡ true → one ≡ other
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) never = absurd (grind only (never))
+same-is (_ ∷ _) [] never = absurd (grind only (never))
+same-is (a ∷ one) (b ∷ other) is = grind (is, same-is one other)
+
+-- ---- A list up to a place
+
+-- The next item, when `rest` comes after it.
+pub taken-next : {A : Type 0} (all : List A) (at : ℕ) (one : A) (rest : List A) → drop at all ≡ one ∷ rest
+  → (take (suc at) all ≡ take at all ++ [ one ]) × ((drop (suc at) all ≡ rest) × (suc at ≤ length all))
+taken-next [] zero _ _ never = absurd (grind only (never))
+taken-next [] (suc _) _ _ never = absurd (grind only (never))
+taken-next (_ ∷ _) zero _ _ is = (grind only (is), (grind only (is), omega))
+taken-next (_ ∷ all) (suc at) one rest is =
+    let next = taken-next all at one rest (grind only (is)) in
+    (grind only (next.0), (grind only (next.1.0), omega only (next.1.1)))
+
+pub taken-length : {A : Type 0} (all : List A) (at : ℕ) → at ≤ length all → length (take at all) ≡ at
+taken-length [] zero _ = refl
+taken-length [] (suc _) never = absurd (omega only (never))
+taken-length (_ ∷ _) zero _ = refl
+taken-length (_ ∷ all) (suc at) small = grind only (taken-length all at (omega only (small)))
+
+pub one-longer : {A : Type 0} (done : List A) (one : A) → length (done ++ [ one ]) ≡ length done + 1
+one-longer [] _ = refl
+one-longer (_ ∷ done) one = grind only (one-longer done one)
+
+-- ---- Tools
+
+kind-added : (name : List ℕ) (done : List Tool) (tool : Tool) → kind_in name (done ++ [ tool ])
+  ≡ elim (kind_in name done) [ Some is ↦ Some is | None ↦ cond (is_same tool.name name) (Some tool.is_custom) None ]
+kind-added _ [] _ = refl
+kind-added name (_ ∷ rest) tool = grind only (kind-added name rest tool)
+
+pub agrees-next : (done : List Tool) (tool : Tool) (kinds more : List (List ℕ × Bool))
+  → kind_in tool.name done ≡ None → Agrees done kinds
+    → ((name : List ℕ) → lookup (text_cmp name) more
+      ≡ cond (same name tool.name) (Some tool.is_custom) (lookup (text_cmp name) kinds))
+    → Agrees (done ++ [ tool ]) more
+agrees-next done tool kinds more new agrees added name = go (is_same tool.name name) (kind_in name done) refl refl
+  where
+    go : (here : Bool) (before : Option Bool) → is_same tool.name name ≡ here → kind_in name done ≡ before
+      → lookup (text_cmp name) more ≡ kind_in name (done ++ [ tool ])
+    go true before here _ =
+        let is : tool.name ≡ name = same-is tool.name name here in
+        let none : kind_in name done ≡ None = subst (λ it. kind_in it done ≡ None) is new in
+        grind only (none, here, added name, same-turned name tool.name, kind-added name done tool)
+    go false None here none =
+        grind only (none, here, added name, agrees name, same-turned name tool.name, kind-added name done tool)
+    go false (Some _) here some =
+        grind only (some, here, added name, agrees name, same-turned name tool.name, kind-added name done tool)
+
+-- A tool has the name and the kind that were read first.
+pub tool-own : (path name : List ℕ) (is_custom : Bool) (json : Json) (tool : Tool)
+  → tool_of path is_custom name json ≡ Ok tool → (tool.name ≡ name) × (tool.is_custom ≡ is_custom)
+tool-own path name false json tool is = go (other_field path json Group.Function) refl
+  where
+    go : (other : Option Wrong) → other_field path json Group.Function ≡ other
+      → (tool.name ≡ name) × (tool.is_custom ≡ false)
+    go (Some _) other = absurd (grind only (other, is))
+    go None other = grind only (other, is)
+tool-own path name true json tool is = go (other_field path json Group.Custom) (grammar_of path json) refl refl
+  where
+    go : (other : Option Wrong) (grammar : Result (Option (List ℕ × List ℕ)) Wrong)
+      → other_field path json Group.Custom ≡ other → grammar_of path json ≡ grammar
+      → (tool.name ≡ name) × (tool.is_custom ≡ true)
+    go (Some _) _ other _ = absurd (grind only (other, is))
+    go None (Err _) other wrong = absurd (grind only (other, wrong, is))
+    go None (Ok None) other none = grind only (other, none, is)
+    go None (Ok (Some (_, _))) other some = grind only (other, some, is)
+
+-- ---- Calls
+
+called-added : (id : List ℕ) (before : List Json) (item : Json) → has_called id (before ++ [ item ])
+  ≡ has_called id before || (is_call (item_kind item) && is_same (call_id_of item) id)
+called-added id [] item = go (is_call (item_kind item) && is_same (call_id_of item) id) refl
+  where
+    go : (is : Bool) → is_call (item_kind item) && is_same (call_id_of item) id ≡ is → is || false ≡ false || is
+    go true _ = refl
+    go false _ = refl
+called-added id (one ∷ rest) item =
+    go (is_call (item_kind one) && is_same (call_id_of one) id) refl (called-added id rest item)
+  where
+    go : (is : Bool) → is_call (item_kind one) && is_same (call_id_of one) id ≡ is
+      → has_called id (rest ++ [ item ])
+        ≡ has_called id rest || (is_call (item_kind item) && is_same (call_id_of item) id)
+      → has_called id ((one ∷ rest) ++ [ item ])
+        ≡ has_called id (one ∷ rest) || (is_call (item_kind item) && is_same (call_id_of item) id)
+    go true is _ = grind only (is)
+    go false is later = grind only (is, later)
+
+-- An item that is no call leaves the map as it is.
+pub called-same : (before : List Json) (item : Json) (calls : List (List ℕ × Bool))
+  → is_call (item_kind item) ≡ false → Called calls before → Called calls (before ++ [ item ])
+called-same before item calls other called id = go (has_called id before) refl
+  where
+    go : (is : Bool) → has_called id before ≡ is
+      → lookup (text_cmp id) calls ≡ cond (has_called id (before ++ [ item ])) (Some true) None
+    go true is = grind only (is, other, called id, called-added id before item)
+    go false is = grind only (is, other, called id, called-added id before item)
+
+pub called-next : (before : List Json) (item : Json) (calls more : List (List ℕ × Bool))
+  → is_call (item_kind item) ≡ true → Called calls before
+    → ((id : List ℕ) → lookup (text_cmp id) more
+      ≡ cond (same id (call_id_of item)) (Some true) (lookup (text_cmp id) calls))
+    → Called more (before ++ [ item ])
+called-next before item calls more is-one called added id =
+    go (has_called id before) (is_same (call_id_of item) id) refl refl
+  where
+    go : (is here : Bool) → has_called id before ≡ is → is_same (call_id_of item) id ≡ here
+      → lookup (text_cmp id) more ≡ cond (has_called id (before ++ [ item ])) (Some true) None
+    go true true is here = grind only
+        (is, here, is-one, called id, added id, same-turned id (call_id_of item), called-added id before item)
+    go true false is here = grind only
+        (is, here, is-one, called id, added id, same-turned id (call_id_of item), called-added id before item)
+    go false true is here = grind only
+        (is, here, is-one, called id, added id, same-turned id (call_id_of item), called-added id before item)
+    go false false is here = grind only
+        (is, here, is-one, called id, added id, same-turned id (call_id_of item), called-added id before item)
