@@ -144,6 +144,22 @@ is_number (some number) = not (eqb number 4294967295)
 abbrev pub length_fits : (length : ℕ) → Bool
 length_fits length = leb 1 length && leb length 1048576
 
+-- A picture has a row for each square of 3 by 3 patches, one at the end of each line of them, and two around all.
+abbrev pub picture_rows : (rows columns : ℕ) → ℕ
+picture_rows rows columns = (rows + 2) / 3 * ((columns + 2) / 3 + 1) + 2
+
+abbrev pub sides_fit : (rows columns : ℕ) → Bool
+sides_fit rows columns =
+    leb 1 rows && (leb rows 3072 && (leb 1 columns && (leb columns 3072 && leb (picture_rows rows columns) 1024)))
+
+-- The bits of a float that is a number, and not infinite.
+abbrev pub is_finite : (bits : ℕ) → Bool
+is_finite bits = not (eqb (bits / 8388608 % 256) 255)
+
+abbrev pub look_fits : (rows columns : ℕ) → (patches : List ℕ) → Bool
+look_fits rows columns patches =
+    sides_fit rows columns && (eqb (length patches) (rows * columns * 588) && each_fits is_finite patches)
+
 abbrev pub order_fits : Order → Bool
 order_fits (Order.Load rank rows pages slab _ pack) =
     ltb rank 4 && ((eqb rows 8192 || eqb rows 16384) && (ltb 0 pages && (ltb 0 slab
@@ -151,7 +167,7 @@ order_fits (Order.Load rank rows pages slab _ pack) =
 order_fits (Order.Map slabs) = short (length slabs) && (ltb 0 (length slabs) && above 0 slabs)
 order_fits (Order.Unmap slabs) = short (length slabs) && (ltb 0 (length slabs) && above 0 slabs)
 order_fits Order.Warm = true
-order_fits (Order.Run _ asked work) = short (length asked) && (short (length work) && each_fits asked_fits asked)
+order_fits (Order.Run _ _ asked work) = short (length asked) && (short (length work) && each_fits asked_fits asked)
 order_fits (Order.Draft count slots) =
     leb 1 count && (leb count 8 && (short (length slots)
       && (once (each_of drafting_slot slots) && each_fits (drafting_fits count) slots)))
@@ -174,6 +190,9 @@ order_fits Order.Stop = true
 order_fits Order.Experts = true
 order_fits (Order.Follow before token wanted) =
     leb 1 wanted && (leb wanted 2 && (ltb before 8 && (leb (before + 1 + wanted) 8 && is_token token)))
+order_fits (Order.Look _ rows columns patches) = look_fits rows columns patches
+order_fits (Order.Place slot position _) = slot_fits slot && ltb position 1048576
+order_fits (Order.Drop numbers) = short (length numbers) && (ltb 0 (length numbers) && distinct numbers)
 
 -- ## Their words
 
@@ -182,7 +201,7 @@ kind (Order.Load _ _ _ _ _ _) = 1
 kind (Order.Map _) = 2
 kind (Order.Unmap _) = 3
 kind Order.Warm = 4
-kind (Order.Run _ _ _) = 5
+kind (Order.Run _ _ _ _) = 5
 kind (Order.Draft _ _) = 6
 kind (Order.Shorten _) = 7
 kind (Order.Fork _ _ _) = 8
@@ -197,6 +216,9 @@ kind (Order.Ahead _ _ _) = 16
 kind Order.Stop = 17
 kind Order.Experts = 32
 kind (Order.Follow _ _ _) = 56
+kind (Order.Look _ _ _ _) = 40
+kind (Order.Place _ _ _) = 41
+kind (Order.Drop _) = 42
 
 abbrev pub sample_words : Sample → List ℕ
 sample_words sample = wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k ]
@@ -222,8 +244,8 @@ body (Order.Load rank rows pages slab checks pack) =
 body (Order.Map slabs) = list_words slabs
 body (Order.Unmap slabs) = list_words slabs
 body Order.Warm = []
-body (Order.Run as_many asked work) =
-    [ cond as_many 1 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
+body (Order.Run as_many with_picture asked work) =
+    [ cond as_many 1 0 + cond with_picture 2 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
 body (Order.Draft count slots) = [ count, length slots ] ++ each_words drafting_words slots
 body (Order.Shorten slots) = length slots ∷ each_words cut_words slots
 body (Order.Fork slot base branches) =
@@ -239,6 +261,9 @@ body (Order.Ahead slot from_ tokens) = [ slot, from_ ] ++ list_words tokens
 body Order.Stop = []
 body Order.Experts = []
 body (Order.Follow before token wanted) = [ before, token, wanted ]
+body (Order.Look number rows columns patches) = [ number, rows, columns ] ++ list_words patches
+body (Order.Place slot position number) = [ slot, position, number ]
+body (Order.Drop numbers) = list_words numbers
 
 abbrev pub message_fits : Order → Bool
 message_fits order = order_fits order && leb (length (body order)) 16777216
@@ -288,7 +313,7 @@ read_order kind words =
     (cond (eqb kind 3) (Order.Unmap (read_list words))
     (cond (eqb kind 4) Order.Warm
     (cond (eqb kind 5)
-      (Order.Run (not (eqb one 0)) (read_each read_asked 6 two (drop 2 words))
+      (Order.Run (eqb (one % 2) 1) (eqb (one / 2 % 2) 1) (read_each read_asked 6 two (drop 2 words))
         (read_list (each_rest 6 two (drop 2 words))))
     (cond (eqb kind 6) (Order.Draft one (read_each read_drafting 9 two (drop 2 words)))
     (cond (eqb kind 7) (Order.Shorten (read_each read_cut 3 one (drop 1 words)))
@@ -303,7 +328,10 @@ read_order kind words =
     (cond (eqb kind 16) (Order.Ahead one two (read_list (drop 2 words)))
     (cond (eqb kind 32) Order.Experts
     (cond (eqb kind 56) (Order.Follow one two three)
-      Order.Stop)))))))))))))))))
+    (cond (eqb kind 40) (Order.Look one two three (read_list (drop 3 words)))
+    (cond (eqb kind 41) (Order.Place one two three)
+    (cond (eqb kind 42) (Order.Drop (read_list words))
+      Order.Stop))))))))))))))))))))
 
 -- ## Answers
 
@@ -420,7 +448,7 @@ read_answer kind words =
       Answer.Done))))
 
 abbrev pub gives_more : Order → Bool
-gives_more (Order.Run _ _ _) = true
+gives_more (Order.Run _ _ _ _) = true
 gives_more (Order.Draft _ _) = true
 gives_more (Order.Choose _) = true
 gives_more Order.Experts = true
@@ -429,10 +457,11 @@ gives_more _ = false
 
 abbrev pub may_be_full : Order → Bool
 may_be_full (Order.Map _) = true
+may_be_full (Order.Look _ _ _ _) = true
 may_be_full _ = false
 
 abbrev pub tokens_suit : Order → (count : ℕ) → Bool
-tokens_suit (Order.Run _ _ _) _ = true
+tokens_suit (Order.Run _ _ _ _) _ = true
 tokens_suit (Order.Choose slots) count = eqb count (length slots)
 tokens_suit _ _ = false
 

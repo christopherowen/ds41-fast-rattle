@@ -142,10 +142,12 @@ count / 4).as_slice()
 ----
         Answer::Full => match order {
             Order::Map { .. } => true,
+            Order::Look { .. } => true,
             _ => false,
 =>
         Answer::Full => match order {
             Order::Map { .. } => true,
+            Order::Look { .. } => true,
             _ => true,
 ----
  && experts.len() <= (ROUTES * ROUTED) as usize
@@ -219,3 +221,68 @@ one.position < LONGEST
 0 < one.depth && one.depth <= count
 =>
 one.depth <= count
+----
+ && picture_rows(rows, columns) <= PICTURE as u64
+=>
+
+----
+rows <= SIDE && 1
+=>
+rows < SIDE && 1
+----
+(rows as u64 + 2) / 3 * (
+=>
+rows as u64 / 3 * (
+----
+ / 3 + 1) + 2
+=>
+ / 3 + 1)
+----
+if number / EXPONENT % 256 == 255 {
+=>
+if number / EXPONENT == 255 {
+----
+ && patches.len() == rows as usize * columns as usize * PATCH as usize
+=>
+
+----
+        && are_finite(patches)
+=>
+
+----
+=> slot_fits(*slot) && *position < LONGEST,
+        Order::Drop
+=>
+=> slot_fits(*slot) && *position <= LONGEST,
+        Order::Drop
+----
+short(numbers.len()) && 0 < numbers.len() && distinct(
+=>
+short(numbers.len()) && distinct(
+----
+0 < numbers.len() && distinct(numbers.as_slice()),
+    }
+=>
+0 < numbers.len(),
+    }
+----
+if *with_picture { 2 }
+=>
+if *with_picture { 1 }
+----
+as_many: one % 2 == 1
+=>
+as_many: one != 0
+----
+one / 2 % 2 == 1
+=>
+one % 2 == 1
+----
+&[*slot, *position, *number]
+=>
+&[*slot, *number, *position]
+----
+            Order::Look { .. } => true,
+            _ => false,
+=>
+            _ => false,

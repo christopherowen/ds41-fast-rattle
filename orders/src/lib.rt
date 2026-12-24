@@ -15,10 +15,10 @@ ghost {
         Sized, above, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
         drafting_words, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, in_vocabulary,
-        kind, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
-        order_fits, paired, path_fits, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
+        is_finite, kind, look_fits, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
+        order_fits, paired, path_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
         read_each, read_likely, read_list, read_order, read_pairs, read_sample, read_sampling, read_text, sample_fits,
-        sample_words, sampling_fits, sampling_slot, sampling_words, short, short_twice, slot_fits, suits, text_words,
+        sample_words, sampling_fits, sampling_slot, sampling_words, short, short_twice, sides_fit, slot_fits, suits, text_words,
         token_fits, tokens_fit
 };
 
@@ -41,6 +41,13 @@ pub const ROUTED: u32 = 24;
 pub const DEEPEST: u32 = 8;
 /// What stands for none.
 const NO_EXPERT: u32 = 65_535;
+/// A picture has up to so many rows and columns of patches, and up to so many rows of the prompt.
+pub const SIDE: u32 = 3072;
+pub const PICTURE: u32 = 1024;
+/// The numbers of a patch.
+pub const PATCH: u32 = 588;
+/// 2^23. A float whose bits have 255 above that is infinite or no number.
+const EXPONENT: u32 = 8_388_608;
 
 /// How to choose a token from the logits. The temperature and `top_p` are the bits of floats.
 #[derive(Clone, Copy, Drop)]
@@ -113,8 +120,9 @@ pub enum Order {
     Unmap { slabs: Vec<u32> },
     /// Runs each kernel once.
     Warm,
-    /// A pass. `work` is what `share` wrote on rank 0.
-    Run { as_many: bool, asked: Vec<Asked>, work: Vec<u32> },
+    /// A pass. `work` is what `share` wrote on rank 0. `as_many` takes the kernels for many rows, and `with_picture`
+    /// those for rows with a picture, though none has one: `stage` says when.
+    Run { as_many: bool, with_picture: bool, asked: Vec<Asked>, work: Vec<u32> },
     Draft { count: u32, slots: Vec<Drafting> },
     /// Ends the check of drafts.
     Shorten { slots: Vec<Cut> },
@@ -140,12 +148,19 @@ pub enum Order {
     /// How the slot of the last `Draft` could go on if this token came after `before` of its drafts: `wanted` more
     /// after that one. `stage` says when.
     Follow { before: u32, token: u32, wanted: u32 },
+    /// Computes the rows of a picture and keeps them on all ranks under a number. `patches` is what `pictures` answered:
+    /// 588 floats for each patch, as bits, one row of patches after the other.
+    Look { number: u32, rows: u32, columns: u32, patches: Vec<u32> },
+    /// The slot gets a picture's rows from this position on.
+    Place { slot: u32, position: u32, number: u32 },
+    /// Nobody needs these pictures any more.
+    Drop { numbers: Vec<u32> },
 }
 
 #[derive(Drop)]
 pub enum Answer {
     Done,
-    /// There is no memory for these slabs, and nothing has changed.
+    /// There is no memory for these slabs or for this picture, and nothing has changed.
     Full,
     /// Nothing for a row that had numbers that aren't any.
     Tokens { tokens: Vec<Option<u32>> },
@@ -508,6 +523,44 @@ fn tokens_fit(tokens: &[u32]) -> bool
     true
 }
 
+/// How many rows of the prompt a picture fills: one for each square of 3 by 3 patches, one at the end of each line of
+/// them, and two around all.
+#[total]
+pub fn picture_rows(rows: u32, columns: u32) -> u64
+    ensures { result ≡ picture_rows rows columns }
+{
+    (rows as u64 + 2) / 3 * ((columns as u64 + 2) / 3 + 1) + 2
+}
+
+/// Whether a picture may have these sides.
+#[total]
+fn sides_fit(rows: u32, columns: u32) -> bool
+    ensures { result ≡ sides_fit rows columns }
+{
+    1 <= rows && rows <= SIDE && 1 <= columns && columns <= SIDE && picture_rows(rows, columns) <= PICTURE as u64
+}
+
+/// Whether all are the bits of a float that is a number, and not infinite.
+#[total]
+fn are_finite(numbers: &[u32]) -> bool
+    ensures { result ≡ each_fits is_finite numbers.now }
+{
+    for &number in numbers {
+        if number / EXPONENT % 256 == 255 {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn look_fits(rows: u32, columns: u32, patches: &[u32]) -> bool
+    ensures { result ≡ look_fits rows columns patches.now }
+{
+    sides_fit(rows, columns) && patches.len() == rows as usize * columns as usize * PATCH as usize
+        && are_finite(patches)
+}
+
 /// The same as `check` in `mover/src/orders.rs`.
 #[total]
 fn order_fits(order: &Order) -> bool
@@ -522,7 +575,7 @@ fn order_fits(order: &Order) -> bool
         Order::Map { slabs } => short(slabs.len()) && 0 < slabs.len() && above(0, slabs.as_slice()),
         Order::Unmap { slabs } => short(slabs.len()) && 0 < slabs.len() && above(0, slabs.as_slice()),
         Order::Warm => true,
-        Order::Run { as_many: _, asked, work } => {
+        Order::Run { as_many: _, with_picture: _, asked, work } => {
             short(asked.len()) && short(work.len()) && all_asked_fit(asked.as_slice())
         }
         Order::Draft { count, slots } => {
@@ -563,6 +616,9 @@ fn order_fits(order: &Order) -> bool
             1 <= *wanted && *wanted <= 2 && *before < DEEPEST && *before + 1 + *wanted <= DEEPEST
                 && *token < VOCABULARY
         }
+        Order::Look { number: _, rows, columns, patches } => look_fits(*rows, *columns, patches.as_slice()),
+        Order::Place { slot, position, number: _ } => slot_fits(*slot) && *position < LONGEST,
+        Order::Drop { numbers } => short(numbers.len()) && 0 < numbers.len() && distinct(numbers.as_slice()),
     }
 }
 
@@ -592,6 +648,9 @@ fn kind(order: &Order) -> u32
         Order::Stop => 17,
         Order::Experts => 32,
         Order::Follow { .. } => 56,
+        Order::Look { .. } => 40,
+        Order::Place { .. } => 41,
+        Order::Drop { .. } => 42,
     }
 }
 
@@ -703,8 +762,9 @@ fn body(order: &Order) -> Vec<u32>
         Order::Map { slabs } => push_list(&mut words, slabs.as_slice()),
         Order::Unmap { slabs } => push_list(&mut words, slabs.as_slice()),
         Order::Warm => {}
-        Order::Run { as_many, asked, work } => {
-            words.extend_from_copies(&[if *as_many { 1 } else { 0 }, asked.len() as u32]);
+        Order::Run { as_many, with_picture, asked, work } => {
+            let how: u32 = (if *as_many { 1 } else { 0 }) + (if *with_picture { 2 } else { 0 });
+            words.extend_from_copies(&[how, asked.len() as u32]);
             push_asked(&mut words, asked.as_slice());
             push_list(&mut words, work.as_slice());
         }
@@ -741,6 +801,12 @@ fn body(order: &Order) -> Vec<u32>
             words.push(*token);
             words.push(*wanted);
         }
+        Order::Look { number, rows, columns, patches } => {
+            words.extend_from_copies(&[*number, *rows, *columns]);
+            push_list(&mut words, patches.as_slice());
+        }
+        Order::Place { slot, position, number } => words.extend_from_copies(&[*slot, *position, *number]),
+        Order::Drop { numbers } => push_list(&mut words, numbers.as_slice()),
     }
     words
 }
@@ -883,7 +949,12 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         4 => Order::Warm,
         5 => {
             let rest = after(words, 2);
-            Order::Run { as_many: one != 0, asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 6, two)) }
+            Order::Run {
+                as_many: one % 2 == 1,
+                with_picture: one / 2 % 2 == 1,
+                asked: read_all_asked(rest, two),
+                work: read_list(each_rest(rest, 6, two)),
+            }
         }
         6 => Order::Draft { count: one, slots: read_all_drafting(after(words, 2), two) },
         7 => Order::Shorten { slots: read_all_cuts(after(words, 1), one) },
@@ -898,6 +969,9 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         16 => Order::Ahead { slot: one, from: two, tokens: read_list(after(words, 2)) },
         32 => Order::Experts,
         56 => Order::Follow { before: one, token: two, wanted: three },
+        40 => Order::Look { number: one, rows: two, columns: three, patches: read_list(after(words, 3)) },
+        41 => Order::Place { slot: one, position: two, number: three },
+        42 => Order::Drop { numbers: read_list(words) },
         _ => Order::Stop,
     }
 }
@@ -1162,6 +1236,7 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
         },
         Answer::Full => match order {
             Order::Map { .. } => true,
+            Order::Look { .. } => true,
             _ => false,
         },
         Answer::Tokens { tokens } => match order {

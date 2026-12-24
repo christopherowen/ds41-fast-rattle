@@ -30,6 +30,11 @@ all_drafting_fit = record {
       ≡ specs.each_fits (specs.drafting_fits now.count) now.all.now;
 }
 
+abbrev pub are_finite {𝓁} : given.are_finite-given {𝓁, _}
+are_finite = record {
+  loop-number = λ now. specs.each_fits specs.is_finite now.number-iterator ≡ specs.each_fits specs.is_finite now.numbers.now;
+}
+
 abbrev pub are_slots {𝓁} : given.are_slots-given {𝓁, _}
 are_slots = record {
   loop-slot = λ now. specs.each_fits specs.slot_fits now.slot-iterator ≡ specs.each_fits specs.slot_fits now.slots.now;

@@ -143,13 +143,19 @@ order_again (Order.Load rank rows pages slab false pack) fits =
 order_again (Order.Map slabs) _ = ap Order.Map (all_of slabs)
 order_again (Order.Unmap slabs) _ = ap Order.Unmap (all_of slabs)
 order_again Order.Warm _ = refl
-order_again (Order.Run as_many asked work) _ =
+order_again (Order.Run as_many with_picture asked work) _ =
     let (those, left) = each_again asked_words read_asked 6 asked_back asked (list_words work) in
     let rest : read_list (each_rest 6 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
       ap read_list left ∙ all_of work in
     elim as_many [
-      | true ↦ grind only (those, rest)
-      | false ↦ grind only (those, rest)
+      | true ↦ elim with_picture [
+        | true ↦ grind only (those, rest)
+        | false ↦ grind only (those, rest)
+      ]
+      | false ↦ elim with_picture [
+        | true ↦ grind only (those, rest)
+        | false ↦ grind only (those, rest)
+      ]
     ]
 order_again (Order.Draft count slots) _ =
     ap (Order.Draft count)
@@ -178,6 +184,9 @@ order_again (Order.Ahead slot from_ tokens) _ = ap (Order.Ahead slot from_) (all
 order_again Order.Stop _ = refl
 order_again Order.Experts _ = refl
 order_again (Order.Follow _ _ _) _ = refl
+order_again (Order.Look number rows columns patches) _ = ap (Order.Look number rows columns) (all_of patches)
+order_again (Order.Place _ _ _) _ = refl
+order_again (Order.Drop numbers) _ = ap Order.Drop (all_of numbers)
 
 -- ## Answers
 
