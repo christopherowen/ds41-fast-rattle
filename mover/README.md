@@ -303,7 +303,23 @@ did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failur
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
 exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. Since the mover looks at
 the slots itself, the exam and `refused` passed again both ways, and all 744 phases of `MORE=1` ran over cables without a
-refusal. The mutants haven't run yet.
+refusal.
+
+### With bugs put in
+
+`tests/trace/mutants.py` puts one bug at a time into a crate, builds it, and runs its unit tests and the checks with the
+stand-ins until one fails. A bug counts as caught only then. With the code of 15077a07:
+
+| Crate | Caught | When |
+| :--- | :--- | :--- |
+| `mover-disk` | 36 of 36 | 24 December 2026 |
+| `mover-ring` | runs now, 44 bugs | |
+| `mover` | not run yet, 29 bugs | |
+
+These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that were all caught. Until 15077a07 the script
+ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
+it happened to the programs, the ones from before were tried. So on a busy machine the clock could decide. Four bugs also
+no longer fitted the source.
 
 ### Sends that no run on a GPU has shown yet
 
