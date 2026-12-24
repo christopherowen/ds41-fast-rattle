@@ -73,6 +73,8 @@ void result_of(const std::string& kernel, Result result);
 
 // The sizes of every kernel's arguments in a module's PTX, by the kernel's symbol.
 void read_ptx(const char* text, size_t length);
+// The same for a module that ptxas has made. It says no if this is something else.
+bool read_cubin(const char* image);
 const Kernel* kernel(const std::string& symbol);
 
 // Where the buffers are that are there now, and their sizes.

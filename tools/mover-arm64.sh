@@ -3,6 +3,7 @@
 # the container of cuda-oxide and needs no network. The steps, in this order:
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
+#   mover    only the mover, which takes a minute if no kernel has changed
 #   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
@@ -46,8 +47,10 @@ build() {
   local headers=$at/sysroot/usr/aarch64-linux-gnu/include
   export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="--sysroot=$at/sysroot -isystem $headers"
   cd "$here/mover"
-  cargo +$version oxide build --arch sm_121a --cargo-target-dir "$at/target" -- --release --target $host --offline
+  cargo +$version oxide build --arch sm_121a --cargo-target-dir "$at/target" -- --release --target $host --offline "$@"
 }
+
+mover() { build --bin mover; }
 
 library() {
   # Ubuntu's packages have libstdc++ for ARM64, but its headers only for this computer. They are the same.
