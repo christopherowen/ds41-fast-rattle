@@ -177,7 +177,9 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. Most of these counts were made with an older rule, which
+  also counted a bug if the proofs only missed the name of a step that the bug took away. So a number can be too high. The
+  branch `next` says for which packages that is so, and these are being run again there:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
