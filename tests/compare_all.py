@@ -81,7 +81,8 @@ def build_and_run(name, ds41, programs, more, seed, made):
         for file in front.iterdir():
             if file.is_file(): shutil.copy(file, made / 'src')
         (made / 'src/diff.rs').write_text(''.join(p.read_text() for p in (front / 'main.rs', tests / 'requests.rs', tests / f'{name}_diff.rs')))
-        return program, [rustc('--test', 'src/diff.rs', '-o', 'diff'),
+        return program, [['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', 'decode.o'],
+                         rustc('--test', 'src/diff.rs', '-C', 'link-arg=decode.o', '-o', 'diff'),
                          ['env', f'COUNT={count(ENDS[name])}', f'SEED={seed}', f'PROGRAM={program}', './diff', 'compares', '--nocapture']]
     if name == 'schema':
         for file in (front / 'json_schema.rs', tests / 'schema_diff.rs'): shutil.copy(file, made)

@@ -28,8 +28,8 @@
 //! Each answer ends with the state: for each slot how many tokens it has, whether a request runs in it, and what is
 //! remembered of it. Then come the parked slots with the time of their last use, and those that run, as admitted.
 //!
-//! All orders and passes go through `stage`, which knows what the mover would take. If it refuses one, the program ends
-//! with 7.
+//! All orders go through `stage`, which knows what the mover would take, and so do the passes, into which the engine
+//! would split the parts of a turn. If it refuses one, the program ends with 7.
 
 #![targets("x86_64-linux")]
 
@@ -40,12 +40,14 @@ ghost { from native.List use get_elem?, length };
 use accept::Reason;
 use admit::{Admitted, Limits};
 use begin::{starts, Begun, Pasts, Way};
+use drive::flying::shapes_of;
+use forwards::split;
 use lead::{Others, Span};
 use orders::{Asked, Order, Sample, Sampling};
 use resume::Engine as Rules;
 use serve::{Engine, Part, Want};
 use share::Tables;
-use stage::{Stage, DECODE};
+use stage::{Stage, DECODE, LAYERS};
 use std::io;
 use std::vec::Vec;
 
@@ -292,24 +294,24 @@ fn pass(
     }
     let rows = pasts.rows(plan.engine(), plan.parts());
     let Mover { stage, others, tables, limits } = mover;
-    let (mut others, mut tables) = (others, tables);
-    let span = Span { kind: kind_of(plan.engine(), parts.as_slice()), from: 0, to: 40 };
-    let mut which = Vec::new();
-    while which.len() < rows.len() {
-        which.push(which.len());
-    }
-    let work = others.work(plan.engine(), &span, rows.as_slice(), which.as_slice())?;
-    let words = others.tell(&work)?;
-    let work = tables.follow(words.as_slice())?;
-    let mut asked = Vec::new();
-    for part in rows.as_slice() {
-        if part.slot >= count {
-            return None;
+    let (mut others, mut tables, mut stage) = (others, tables, stage);
+    let shapes = shapes_of(plan.engine(), pasts, rows.as_slice());
+    let passes = split(shapes.as_slice());
+    for one in passes.as_slice() {
+        let span = Span { kind: one.kind, from: 0, to: LAYERS };
+        let work = others.work(plan.engine(), &span, rows.as_slice(), one.parts.as_slice())?;
+        let words = others.tell(&work)?;
+        let work = tables.follow(words.as_slice())?;
+        let mut asked = Vec::new();
+        for &which in one.parts.as_slice() {
+            if which >= rows.len() || rows[which].slot >= count {
+                return None;
+            }
+            let prompt = if one.kind == DECODE { 0 } else { plan.engine().job(rows[which].slot)?.prompt };
+            asked.push(Asked { prompt, sample: Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 } });
         }
-        let prompt = if span.kind == DECODE { 0 } else { plan.engine().job(part.slot)?.prompt };
-        asked.push(Asked { prompt, sample: Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 } });
+        stage = stage.run(asked.as_slice(), &work)?;
     }
-    let stage = stage.run(asked.as_slice(), &work)?;
     let mut told = Vec::new();
     write_rows(&mut told, rows.as_slice());
     if !write_message(&told) {
@@ -346,27 +348,6 @@ fn pass(
     write_orders(answer, orders.as_slice());
     let mover = all_given(Mover { stage, others, tables, limits }, orders.as_slice())?;
     Some((after, mover))
-}
-
-// 2 if all of them write, or else 1 if one of them is the last chunk of a prompt.
-fn kind_of(engine: &Engine, parts: &[Part]) -> u32 {
-    let (mut kind, mut at) = (2, 0);
-    while at < parts.len() {
-        let part = &parts[at];
-        if part.slot < engine.memory().count() {
-            if let Some(job) = engine.job(part.slot) {
-                let to = part.from as u64 + part.tokens.len() as u64;
-                if part.from < job.prompt && to < job.prompt as u64 && kind == 2 {
-                    kind = 0;
-                }
-                if part.from < job.prompt && to >= job.prompt as u64 {
-                    kind = 1;
-                }
-            }
-        }
-        at += 1;
-    }
-    kind
 }
 
 fn are_inside(parts: &[Part], count: u32) -> bool
