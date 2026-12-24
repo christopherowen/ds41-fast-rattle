@@ -1,0 +1,164 @@
+-- The store holds the conversations of the connections that wait, and no others.
+
+mod Held where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.replies.specs use End, ends, is_end, is_known, is_one_of, without_one
+from Rattle.replies.types use Replies
+from Rattle.talks.specs use Same, are_distinct, end_in, ends_of, how_many, is_running, without_it
+from Rattle.talks.types use Running
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+pub end-same : (one other : End) → is_end one other ≡ true → one ≡ other
+end-same None None _ = refl
+end-same None (Some _) is = absurd (grind only is)
+end-same (Some _) None is = absurd (grind only is)
+end-same (Some a) (Some b) is = grind (is)
+
+pub end-itself : (end : End) → is_end end end ≡ true
+end-itself None = refl
+end-itself (Some _) = grind
+
+pub many-app : (end : End) (one other : List End) → how_many end (one ++ other) ≡ how_many end one + how_many end other
+many-app _ [] _ = refl
+many-app end (first ∷ rest) other = grind (many-app end rest other)
+
+pub one-of-many : (end : End) (all : List End) → is_one_of end all ≡ ltb 0 (how_many end all)
+one-of-many _ [] = refl
+one-of-many end (first ∷ rest) = by (is_end end first) refl
+  where
+    by : (is : Bool) → is_end end first ≡ is
+        → is_one_of end (first ∷ rest) ≡ ltb 0 (how_many end (first ∷ rest))
+    by true is = grind (is)
+    by false is = grind (is, one-of-many end rest)
+
+-- One less of those that end like the one that goes.
+pub fewer : (end gone : End) (all : List End) → is_one_of gone all ≡ true
+    → how_many end (without_one gone all) + cond (is_end end gone) 1 0 ≡ how_many end all
+fewer _ _ [] is = absurd (grind only is)
+fewer end gone (first ∷ rest) is = by (is_end gone first) refl
+  where
+    by : (same : Bool) → is_end gone first ≡ same
+        → how_many end (without_one gone (first ∷ rest)) + cond (is_end end gone) 1 0 ≡ how_many end (first ∷ rest)
+    by true same = grind (same, end-same gone first same)
+    by false same = grind (same, fewer end gone rest (grind only (is, same)))
+
+pub fewer-running : (end gone : End) (number : ℕ) (running : List Running) → end_in number running ≡ Some gone
+    → how_many end (ends_of (without_it number running)) + cond (is_end end gone) 1 0
+      ≡ how_many end (ends_of running)
+fewer-running _ _ _ [] is = absurd (grind only is)
+fewer-running end gone number (first ∷ rest) is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same
+        → how_many end (ends_of (without_it number (first ∷ rest))) + cond (is_end end gone) 1 0
+          ≡ how_many end (ends_of (first ∷ rest))
+    by true same = grind (same, is)
+    by false same = grind (same, fewer-running end gone number rest (grind only (is, same)))
+
+pub none-gone : (number : ℕ) (running : List Running) → end_in number running ≡ None
+    → without_it number running ≡ running
+none-gone _ [] _ = refl
+none-gone number (first ∷ rest) is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same → without_it number (first ∷ rest) ≡ first ∷ rest
+    by true same = absurd (grind only (is, same))
+    by false same = grind (same, none-gone number rest (grind only (is, same)))
+
+pub others-stay : (other number : ℕ) (running : List Running) → eqb other number ≡ false
+    → end_in other (without_it number running) ≡ end_in other running
+others-stay _ _ [] _ = refl
+others-stay other number (first ∷ rest) apart = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same
+        → end_in other (without_it number (first ∷ rest)) ≡ end_in other (first ∷ rest)
+    by true same = grind (same, apart)
+    by false same = grind (same, others-stay other number rest apart)
+
+pub end-app : (number : ℕ) (one other : List Running) → end_in number one ≡ None
+    → end_in number (one ++ other) ≡ end_in number other
+end-app _ [] _ _ = refl
+end-app number (first ∷ rest) other none = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same
+        → end_in number ((first ∷ rest) ++ other) ≡ end_in number other
+    by true same = absurd (grind only (none, same))
+    by false same = grind (same, end-app number rest other (grind only (none, same)))
+
+pub end-first : (number : ℕ) (one other : List Running) (end : End) → end_in number one ≡ Some end
+    → end_in number (one ++ other) ≡ Some end
+end-first _ [] _ _ is = absurd (grind only is)
+end-first number (first ∷ rest) other end is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same → end_in number ((first ∷ rest) ++ other) ≡ Some end
+    by true same = grind (is, same)
+    by false same = grind (same, end-first number rest other end (grind only (is, same)))
+
+-- ## No connection has two
+
+pub running-app : (number : ℕ) (one other : List Running)
+    → is_running number (one ++ other) ≡ (is_running number one || is_running number other)
+running-app _ [] _ = refl
+running-app number (first ∷ rest) other = grind (running-app number rest other)
+
+pub not-running : (number : ℕ) (running : List Running) → is_running number running ≡ false
+    → end_in number running ≡ None
+not-running _ [] _ = refl
+not-running number (first ∷ rest) is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same → end_in number (first ∷ rest) ≡ None
+    by true same = absurd (grind only (is, same))
+    by false same = grind (same, not-running number rest (grind only (is, same)))
+
+still-not : (other number : ℕ) (running : List Running) → is_running other running ≡ false
+    → is_running other (without_it number running) ≡ false
+still-not _ _ [] _ = refl
+still-not other number (first ∷ rest) is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same
+        → is_running other (without_it number (first ∷ rest)) ≡ false
+    by true same = grind (is, same)
+    by false same = grind (is, same, still-not other number rest (grind only is))
+
+pub distinct-stays : (number : ℕ) (running : List Running) → are_distinct running ≡ true
+    → are_distinct (without_it number running) ≡ true
+distinct-stays _ [] _ = refl
+distinct-stays number (first ∷ rest) is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same → are_distinct (without_it number (first ∷ rest)) ≡ true
+    by true same = grind (is, same)
+    by false same = grind
+      (is, same, distinct-stays number rest (grind only is), still-not first.number number rest (grind only is))
+
+pub is-gone : (number : ℕ) (running : List Running) → are_distinct running ≡ true
+    → is_running number (without_it number running) ≡ false
+is-gone _ [] _ = refl
+is-gone number (first ∷ rest) is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same → is_running number (without_it number (first ∷ rest)) ≡ false
+    by true same = grind (is, same)
+    by false same = grind (is, same, is-gone number rest (grind only is))
+
+pub distinct-more : (running : List Running) (one : Running) → are_distinct running ≡ true
+    → is_running one.number running ≡ false → are_distinct (running ++ (one ∷ [])) ≡ true
+distinct-more [] _ _ _ = refl
+distinct-more (first ∷ rest) one is not =
+    grind (is, not, distinct-more rest one (grind only is) (grind only not), running-app first.number rest (one ∷ []))
+
+-- ## What is needed stays
+
+pub is-held : (number : ℕ) (running : List Running) (end : End) → end_in number running ≡ Some end
+    → ltb 0 (how_many end (ends_of running)) ≡ true
+is-held _ [] _ is = absurd (grind only is)
+is-held number (first ∷ rest) end is = by (eqb first.number number) refl
+  where
+    by : (same : Bool) → eqb first.number number ≡ same → ltb 0 (how_many end (ends_of (first ∷ rest))) ≡ true
+    by true same = grind (is, same, end-itself end)
+    by false same = grind (is, same, is-held number rest end (grind only (is, same)))
+
+pub known : (number : ℕ) (running : List Running) (replies : Replies) (end : End)
+    → Same replies.held (ends_of running) → end_in number running ≡ Some end → is_known end replies ≡ true
+known number running replies end same is =
+    grind (one-of-many end replies.held, same end, is-held number running end is)

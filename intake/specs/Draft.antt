@@ -5,21 +5,18 @@ from Rattle.ask.specs use
     IsFloat, field_at, field_of, has_tools_on, in_field, open_params, open_stops, options_of, other_effort,
     other_options, other_params, other_stops, talk_of
 from Rattle.ask.types use Fault, Float, Options, Params, Talk
-from Rattle.chat.specs.Prompt use encoded, ends_thinking
+from Rattle.chat.specs.Prompt use encoded
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.http.specs use answer
 from Rattle.http.types use Fine, JsonText
 from Rattle.intake.specs.Refuse use
-    Or, and_then, by_open, by_other, misfit_said, open_wrong, other_wrong, refusal, wrong_said
+    Or, and_then, by_open, by_other, open_wrong, other_wrong, refusal, wrong_said
 from Rattle.intake.specs.Turns use messages_of
-from Rattle.intake.types use Aim, Asking, Draft, Go, Reads, Say, Task, draft-Written as Written
+from Rattle.intake.types use Aim, Asking, Draft, Go, Goal, Reads, Say, Task, Wanted, draft-Written as Written
 from Rattle.job.types use shape-Kind as Kind
 from Rattle.json.specs use ascii
 from Rattle.json.types use Bool as Truth, Json
-from Rattle.tokens.specs.Prompt use with_images
 from Rattle.tokens.specs.Utf8 use nothing, read
-from Rattle.tokens.specs.Words use Vocabulary
-from Rattle.tokens.types use prompt-WithImages as WithImages
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use ltb
 from native.List use length
@@ -80,14 +77,14 @@ write_talk effort talk =
 abbrev pub write : Json → (sees : Bool) (effort : ℕ) → Or Written
 write root sees effort = and_then (talk_of sees root) (write_talk effort)
 
-abbrev pub draft_of : Kind → Option Aim → Written → Draft
-draft_of kind aim written = record {
-  kind = kind; parts = written.parts; pictures = written.pictures; shown = written.shown; aim = aim;
+abbrev pub draft_of : Goal → Written → Draft
+draft_of goal written = record {
+  goal = goal; parts = written.parts; pictures = written.pictures; shown = written.shown;
 }
 
-abbrev pub drafted : Kind → (said : List ℕ → List ℕ) → Option Aim → Or Written → Or Draft
-drafted kind _ aim (Ok written) = Ok (draft_of kind aim written)
-drafted _ said _ (Err message) = Err (said message)
+abbrev pub drafted : (said : List ℕ → List ℕ) → Goal → Or Written → Or Draft
+drafted _ goal (Ok written) = Ok (draft_of goal written)
+drafted said _ (Err message) = Err (said message)
 
 abbrev pub aim_of : Json → Params → Options → (stops : List (List ℕ)) → Aim
 aim_of root params options stops = record {
@@ -104,7 +101,7 @@ chat_draft root sees params =
     and_then (by_open (open_stops root)) (λ stops.
     and_then (by_open (options_of root)) (λ options.
     and_then (by_open params) (λ params.
-    drafted Kind.Chat open_wrong (Some (aim_of root params options stops)) (write root sees params.effort))))
+    drafted open_wrong (Goal.Answer Kind.Chat (aim_of root params options stops)) (write root sees params.effort))))
 
 abbrev pub or_fault : Option Fault → Or Bool
 or_fault None = Ok false
@@ -115,17 +112,14 @@ message_draft root sees params =
     and_then (by_other (other_stops root)) (λ stops.
     and_then (or_fault (other_options root)) (λ _.
     and_then (by_other params) (λ params.
-    drafted Kind.Message other_wrong (Some (aim_of root params (record { salt = None; ignore_eos = false; }) stops))
+    drafted other_wrong
+      (Goal.Answer Kind.Message (aim_of root params (record { salt = None; ignore_eos = false; }) stops))
       (write root sees params.effort))))
 
 abbrev pub count_draft : Json → (sees : Bool) (effort : ℕ) → Or Draft
-count_draft root sees effort = drafted Kind.Message other_wrong None (write root sees effort)
+count_draft root sees effort = drafted other_wrong Goal.Count (write root sees effort)
 
 -- ---- The request for the engine
-
-abbrev pub wrong_in : Kind → (message : List ℕ) → List ℕ
-wrong_in Kind.Message message = other_wrong message
-wrong_in _ message = open_wrong message
 
 abbrev pub full : Kind → List ℕ
 full Kind.Chat =
@@ -156,10 +150,10 @@ asking_of kind prompt starts aim reads most = record {
   most = most;
   params = aim.params;
   options = aim.options;
-  wish = record {
+  wish = Wanted.Answer (record {
     kind = kind; streams = aim.streams; thinks = reads.thinks; tools = aim.tools; stops = aim.stops;
     usage = reads.usage; echo = reads.echo; decoder = reads.decoder;
-  };
+  });
 }
 
 abbrev pub ask_for : Kind → (prompt starts : List ℕ) → Aim → Reads → (most : ℕ) → Task
@@ -170,19 +164,3 @@ ask_for kind prompt starts aim reads most = elim (room most (length prompt) aim.
 
 abbrev pub reads_after : (thinks : Bool) → Reads
 reads_after thinks = record { thinks = thinks; usage = false; echo = []; decoder = record { started = nothing; }; }
-
-abbrev pub settle_aim : Draft → Aim → WithImages → (pictures most : ℕ) → Task
-settle_aim draft aim made pictures most = elim (unfit aim.options pictures) [
-  | Some name ↦ Say (refusal name (ascii "cache_salt and ignore_eos are not supported on multimodal requests")
-      (ascii "invalid_parameter"))
-  | None ↦ ask_for draft.kind made.tokens made.starts aim (reads_after (ends_thinking draft.parts)) most
-]
-
-abbrev pub settled : Vocabulary → Draft → (sizes : List ℕ) (most : ℕ) → Task
-settled vocabulary draft sizes most = elim (with_images vocabulary draft.parts sizes) [
-  | Err misfit ↦ Say (wrong_in draft.kind (misfit_said misfit (length sizes)))
-  | Ok made ↦ elim draft.aim [
-      | None ↦ Say (count_said (length made.tokens))
-      | Some aim ↦ settle_aim draft aim made (length sizes) most
-    ]
-]

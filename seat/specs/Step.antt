@@ -6,11 +6,13 @@ from Rattle.http.types use Reader, Request
 from Rattle.intake.types use Draft
 from Rattle.job.specs use begun, failed, opened, streams, taken
 from Rattle.job.types use Job, fault-Fault as Fault, shape-Kind as Kind, Then as Next
+from Rattle.respond.specs use failed as run_failed, knowing, opened as run_opened, taken as run_taken
+from Rattle.respond.types use Run, Then
 from Rattle.seat.specs.Line use Flow, added, is_empty, is_stuck, later, took, view_line
 from Rattle.seat.specs.Said use comment, crowded, go_on, late, refused, unwell, well
 from Rattle.seat.types use
-    After, Answer, Asks, Done, Ends, Fails, Fresh, Limits, Length, Looks, Made, Open, Probe, Reads, Runs, Seat,
-    Stage, Stop, Whole, Work
+    After, Answer, Asks, Done, Ends, Fails, Fresh, Limits, Length, Looks, Made, Open, Probe, Reads, Response, Runs,
+    Seat, Stage, Stop, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb, ⊤
 from native.Bool use ltb
@@ -153,47 +155,53 @@ asked place work = elim place.stage [
 
 -- ---- What the engine does
 
-abbrev pub job_in : Work → Option Job
-job_in Probe = None
-job_in (Fresh job) = Some job
-job_in (Answer job) = Some job
+abbrev pub streams_in : Work → Option Bool
+streams_in Probe = None
+streams_in (Fresh job) = Some (streams job)
+streams_in (Answer job) = Some (streams job)
+streams_in (Response run) = Some run.streams
 
-abbrev pub time_in : Option Job → Limits → ℕ
+abbrev pub time_in : Option Bool → Limits → ℕ
 time_in None limits = limits.probe
-time_in (Some job) limits = cond (streams job) limits.stream limits.whole
+time_in (Some streams) limits = cond streams limits.stream limits.whole
 
 abbrev pub time_for : Work → Limits → ℕ
-time_for work limits = time_in (job_in work) limits
+time_for work limits = time_in (streams_in work) limits
 
--- A stream has its HTTP header as soon as the engine has the request.
-abbrev pub opened_by : Option Job → List ℕ
-opened_by None = []
-opened_by (Some job) = opened job
-
-abbrev pub first_out : Work → List ℕ
-first_out work = opened_by (job_in work)
+-- A stream has its HTTP header as soon as the engine has the request, and one of a response also its first events.
+abbrev pub started : Work → (now : ℕ) → List ℕ × Work
+started Probe _ = ([], Probe)
+started (Fresh job) _ = (opened job, Fresh job)
+started (Answer job) _ = (opened job, Answer job)
+started (Response run) now = let (out, run) = run_opened run now in (out, Response run)
 
 abbrev pub entered : Place → (id now : ℕ) → Limits → Place
 entered place id now limits = elim place.stage [
   | Asks work ↦ record {
-      stage = Runs id work;
-      line = add now limits (first_out work) place.line;
+      stage = Runs id (started work now).1;
+      line = add now limits (started work now).0 place.line;
       until = later now (time_for work limits);
     }
   | stage ↦ record place { stage = stage; }
 ]
 
 abbrev pub made_of : Next → (out : List ℕ) → Made
-made_of (Next.Goes job) out = record { out = out; work = Some (Answer job); }
-made_of (Next.Over _) out = record { out = out; work = None; }
-made_of (Next.Fails _) out = record { out = out; work = None; }
+made_of (Next.Goes job) out = record { out = out; work = Some (Answer job); stored = None; }
+made_of (Next.Over _) out = record { out = out; work = None; stored = None; }
+made_of (Next.Fails _) out = record { out = out; work = None; stored = None; }
+
+abbrev pub run_made : Then → (out : List ℕ) → Made
+run_made (Then.Goes run) out = record { out = out; work = Some (Response run); stored = None; }
+run_made (Then.Over _ stored) out = record { out = out; work = None; stored = stored; }
+run_made (Then.Fails _) out = record { out = out; work = None; stored = None; }
 
 abbrev pub broken : Made → Fault → Made
 broken made fault = elim made.work [
-  | None ↦ record { out = made.out; work = None; }
-  | Some Probe ↦ record { out = made.out; work = None; }
-  | Some (Fresh job) ↦ record { out = made.out ++ failed job fault; work = None; }
-  | Some (Answer job) ↦ record { out = made.out ++ failed job fault; work = None; }
+  | None ↦ record { out = made.out; work = None; stored = made.stored; }
+  | Some Probe ↦ record { out = made.out; work = None; stored = made.stored; }
+  | Some (Fresh job) ↦ record { out = made.out ++ failed job fault; work = None; stored = made.stored; }
+  | Some (Answer job) ↦ record { out = made.out ++ failed job fault; work = None; stored = made.stored; }
+  | Some (Response run) ↦ record { out = made.out ++ run_failed run fault; work = None; stored = made.stored; }
 ]
 
 abbrev pub taken_by : Vocabulary → Job → (tokens : List ℕ) → (code : Option ℕ) → Made
@@ -201,7 +209,7 @@ taken_by vocabulary job tokens code =
     made_of (taken vocabulary job tokens code).1 (taken vocabulary job tokens code).0
 
 abbrev pub before_fault : Vocabulary → Job → (tokens : List ℕ) → Made
-before_fault _ job [] = record { out = []; work = Some (Answer job); }
+before_fault _ job [] = record { out = []; work = Some (Answer job); stored = None; }
 before_fault vocabulary job (token ∷ rest) = taken_by vocabulary job (token ∷ rest) None
 
 -- The tokens of an answer in one step. A client has those that came before a fault.
@@ -211,22 +219,39 @@ answered vocabulary job tokens (Some Stop) = taken_by vocabulary job tokens (Som
 answered vocabulary job tokens (Some Length) = taken_by vocabulary job tokens (Some 2)
 answered vocabulary job tokens (Some (Fails fault)) = broken (before_fault vocabulary job tokens) fault
 
+abbrev pub run_by : Vocabulary → Run → (tokens : List ℕ) → (code : Option ℕ) → (cached now : ℕ) → Made
+run_by vocabulary run tokens code cached now =
+    run_made (run_taken vocabulary run tokens code cached now).1 (run_taken vocabulary run tokens code cached now).0
+
+abbrev pub run_before_fault : Vocabulary → Run → (tokens : List ℕ) (cached now : ℕ) → Made
+run_before_fault _ run [] cached _ = record { out = []; work = Some (Response (knowing run cached)); stored = None; }
+run_before_fault vocabulary run (token ∷ rest) cached now = run_by vocabulary run (token ∷ rest) None cached now
+
+-- The same for a response.
+abbrev pub responded : Vocabulary → Run → (tokens : List ℕ) → Option Done → (cached now : ℕ) → Made
+responded vocabulary run tokens None cached now = run_by vocabulary run tokens None cached now
+responded vocabulary run tokens (Some Stop) cached now = run_by vocabulary run tokens (Some 1) cached now
+responded vocabulary run tokens (Some Length) cached now = run_by vocabulary run tokens (Some 2) cached now
+responded vocabulary run tokens (Some (Fails fault)) cached now =
+    broken (run_before_fault vocabulary run tokens cached now) fault
+
 abbrev pub probed : (tokens : List ℕ) → Option Done → Made
-probed (_ ∷ _) _ = record { out = well; work = None; }
-probed [] (Some _) = record { out = unwell; work = None; }
-probed [] None = record { out = []; work = Some Probe; }
+probed (_ ∷ _) _ = record { out = well; work = None; stored = None; }
+probed [] (Some _) = record { out = unwell; work = None; stored = None; }
+probed [] None = record { out = []; work = Some Probe; stored = None; }
 
 -- The first news say how many tokens of the prompt were there already, and the client is told that first.
 abbrev pub first_made : Vocabulary → Job → (tokens : List ℕ) → Option Done → (cached : ℕ) → Made
 first_made vocabulary job tokens done cached =
     let (told, job) = begun job cached in
     let made = answered vocabulary job tokens done in
-    record { out = told ++ made.out; work = made.work; }
+    record { out = told ++ made.out; work = made.work; stored = made.stored; }
 
-abbrev pub made : Vocabulary → Work → (tokens : List ℕ) → Option Done → (cached : ℕ) → Made
-made vocabulary (Fresh job) tokens done cached = first_made vocabulary job tokens done cached
-made vocabulary (Answer job) tokens done _ = answered vocabulary job tokens done
-made _ Probe tokens done _ = probed tokens done
+abbrev pub made : Vocabulary → Work → (tokens : List ℕ) → Option Done → (cached now : ℕ) → Made
+made vocabulary (Fresh job) tokens done cached _ = first_made vocabulary job tokens done cached
+made vocabulary (Answer job) tokens done _ _ = answered vocabulary job tokens done
+made vocabulary (Response run) tokens done cached now = responded vocabulary run tokens done cached now
+made _ Probe tokens done _ _ = probed tokens done
 
 -- A request that the engine has ended isn't cancelled.
 abbrev pub wanted : (id : ℕ) → Option Done → Option ℕ
@@ -243,7 +268,7 @@ abbrev pub news : Vocabulary → Place → (tokens : List ℕ) → Option Done �
     → Option Place × Option ℕ
 news vocabulary place tokens done cached now limits = elim place.stage [
   | Runs id work ↦ cond (ltb limits.waits (length place.line.left)) (None, wanted id done)
-      (made_known id (made vocabulary work tokens done cached) done place.line place.until now limits)
+      (made_known id (made vocabulary work tokens done cached now) done place.line place.until now limits)
   | stage ↦ stay stage place.line place.until
 ]
 
@@ -256,17 +281,23 @@ abbrev pub too_late : Work → List ℕ
 too_late Probe = unwell
 too_late (Fresh job) = failed_late job
 too_late (Answer job) = failed_late job
+too_late (Response run) = run_failed run Fault.Late
 
 abbrev pub is_message : Kind → Bool
 is_message Kind.Message = true
 is_message _ = false
 
-abbrev pub comment_in : Option Job → List ℕ
-comment_in None = []
-comment_in (Some job) = cond (streams job) (comment (is_message job.kind)) []
+abbrev pub pings : Work → Bool
+pings (Fresh job) = is_message job.kind
+pings (Answer job) = is_message job.kind
+pings _ = false
+
+abbrev pub comment_in : Option Bool → (pings : Bool) → List ℕ
+comment_in None _ = []
+comment_in (Some streams) pings = cond streams (comment pings) []
 
 abbrev pub comment_for : Stage → List ℕ
-comment_for (Runs _ work) = comment_in (job_in work)
+comment_for (Runs _ work) = comment_in (streams_in work) (pings work)
 comment_for _ = []
 
 abbrev pub quiet : Place → (now : ℕ) → Limits → Option Place × Option ℕ
