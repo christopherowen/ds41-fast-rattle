@@ -183,6 +183,7 @@ def commit_window(l):
 def project_scores_of_norm(l):
     x, gate, scores, rows, experts, width, one, _, more = l.arguments
     m = int(rows)
+    if l.template[1] == '0': return same.wide_product(l)
     assert (l.template[:2], experts, width, one) == (['false', '2'], '384', '5120', '0x3f800000')
     if l.template[2] == 'false':
         return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 192 * m, m, 384, 80]

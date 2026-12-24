@@ -17,10 +17,10 @@ def ring(to):
 def is_sent(to):
     return set(to.strip('{}').split()) != {'0'}
 
-def turned(positions, turns, m):
+def turned(positions, turns, m, head='512'):
     if positions == '0': return [*same.nothing * 2, 0]
     # Those of the guesses that the drafter's last layer keeps, for which ds41-fast borrows a buffer.
-    return [positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos'), m, turns, 32, 512]
+    return [positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos'), m, turns, 32, head]
 
 # ---------------------------------------------------------------- matrices as they are
 def product(l, word=1):
@@ -115,8 +115,7 @@ def unpacked(l, x, scales, view, out, m, sizes, room, to, word=16):
     if is_sent(to):
         # The same as for `sent`.
         memory, (at, op, flags, direct) = ring(to)
-        assert direct == '1'
-        out, memory = '0', [*memory, at, op, flags, 1]
+        out, memory = '0', [*memory, at, op, flags, direct]
     out = [out, m * y_row // (2 if is_bf16 else 1)] if out != '0' else same.nothing
     return [*coded(x, scales, m, x_row, word), *extra, *same.nothing, *small, frequent, k, 1, 1, *out,
             int(is_bf16), m, made, x_row, x_group, y_row, y_group, room, int(room == 256), *memory]
@@ -125,10 +124,11 @@ def unpacked(l, x, scales, view, out, m, sizes, room, to, word=16):
 def tide(l):
     x, scales, view, out, m, *rest = l.arguments
     sizes, (positions, turns, a, b, to) = rest[:5], rest[5:]
-    is_bf16, _, high, room, places, is_odd, _, _, early = l.template
+    is_bf16, _, high, room, places, is_odd, _, head, early = l.template
     assert (a, b) == ('0', '0')
     name = f'tide_{high}' + '_odd' * (is_odd == 'true') + '_dense' * (places == '6') + '_early' * (early == 'true')
-    return name, [*unpacked(l, x, scales, view, out, m, sizes, int(room[:-1]) + 8, to), *turned(positions, turns, m),
+    return name, [*unpacked(l, x, scales, view, out, m, sizes, int(room[:-1]) + 8, to),
+                  *turned(positions, turns, m, head),
                   *same.nothing * 4]
 
 @same.launch('z2b_mxfp8_decode_wide_allwarp_kernel')
@@ -136,12 +136,12 @@ def many(l):
     x, scales, view, out, m, *rest = l.arguments
     sizes, (to, positions, turns, head, codes, code_scales, a, b) = rest[:5], rest[5:]
     _, warps, tiles, room, groups, early = l.template
-    assert (warps, a, b, head) == ('4', '0', '0', '512' if positions != '0' else '0')
+    assert (warps, a, b) == ('4', '0', '0') and (head == '0') == (positions == '0')
     size = int(m) * int(sizes[3])
     made = [codes, size // 4, code_scales, size // 32] if codes != '0' else same.nothing * 2
     name = f'many_{16 * int(tiles)}' + '_any' * (groups == '1') + '_early' * (early == 'true')
     return name, [*unpacked(l, x, scales, view, out, m, sizes, [648, 1608, 256][int(room)], to),
-                  *turned(positions, turns, m), *made, *same.nothing * 2]
+                  *turned(positions, turns, m, head), *made, *same.nothing * 2]
 
 @same.launch('z2b_mxfp8_decode_seq16_kernel')
 def few(l):
@@ -167,7 +167,6 @@ def few_codes(l):
 @same.launch('z2b_verify_roundtrip_gpu_kernel')
 def compare_unpacked(l):
     view, weight, scale, wrong = l.arguments
-    if view.startswith('{layers.') and '.shared_experts.w2.' not in view: return '?attention', []
     extra, small, frequent, (n, k) = packed(view)
     name = extra[0].removesuffix('.panels')
     # Some columns of the matrix lie side by side in a buffer that has no name there.
@@ -176,7 +175,7 @@ def compare_unpacked(l):
                                 scale, n * k // 1024, f'{name}.wrong', 1]
 
 # In this phase only lines about buffers that it makes are compared. These are about others, or have no name there.
-MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b)|ffn\.shared_experts\.w2)'
+MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b|indexer\.wq_b)|ffn\.shared_experts\.w2)'
 same.only('rust', rf'^copy d2h host <- {MATRIX}\.(weight|scale) ', "ds41-fast copies a matrix that it packs too, "
           "but on the stream", 'start')
 same.only('rust', rf'^((allocate|free) device|fill|copy d2h host <-) {MATRIX}\.wrong\b', "ds41-fast counts what the "

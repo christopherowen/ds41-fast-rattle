@@ -10,6 +10,9 @@ use crate::layers::{Rows, SHARED_SEARCH};
 use crate::long::TOP;
 use crate::long::mixes::of;
 use crate::memory::{Buffer, Read};
+use crate::check;
+use crate::packed::Packed;
+use std::ops::Range;
 use crate::model::{HIDDEN, QUERY, SCALED, halves};
 use crate::pass::Text;
 use crate::products::{self, Coded};
@@ -39,23 +42,44 @@ pub struct Chosen<'a> {
     pub blocks_at: usize,
 }
 
-/// Makes the queries for the index in `Rows::shared`.
+/// The most rows for which there are kernels with packed weights, and the room that they have in shared memory for the
+/// extra exponents of a tile, in words: for up to 16 rows, and for more. `z2b_mxfp8_decode_tide_sma_kernel` and
+/// `z2b_mxfp8_decode_wide_allwarp_kernel`.
+const PACKED: usize = 48;
+const TIDE_ROOMS: [usize; 3] = [264, 456, 648];
+const ROOMS: [usize; 2] = [648, 1608];
+
+/// How many words a tile of the matrix needs. The original goes on with other kernels if there is no room, on this rank
+/// alone.
+pub fn fits(packed: &Packed) -> Result<()> {
+    check!(packed.most + 8 <= TIDE_ROOMS[2], "eight rows of a wq_b have {} words of extra exponents", packed.most);
+    Ok(())
+}
+
+/// Makes the queries for the index in `Rows::shared`. Rows of a decode pass have the packed matrix for that.
 pub fn ask(
-    on: On<'_>, asks: &Choosing<'_>, places: Places<'_>, speeds: &Read<'_, f32>, rows: &mut Rows,
+    on: On<'_>, asks: &Choosing<'_>, few: Option<&Packed>, places: Places<'_>, speeds: &Read<'_, f32>, rows: &mut Rows,
 ) -> Result<Queries> {
     let On { kernels, stream, .. } = on;
     let (m, most) = (asks.rows.len(), rows.scale.len());
     let part = |start: usize, bytes: usize| most * start..most * start + m * bytes;
     let plain = part(AT_PLAIN, PLAIN);
     let queries = Queries { coded: part(AT_CODED, CODED), counts: part(AT_COUNTS, COUNTS) };
-    {
+    let packed = few.filter(|_| m <= PACKED);
+    if let Some(packed) = packed {
+        multiply_packed(on, packed, &places.positions(stream, asks.rows.clone())?, speeds, plain.clone(), rows)?;
+    } else {
         let codes = asks.codes..asks.codes + m * QUERY;
         let scales = stream.read(&rows.scales, codes.start / SCALED..codes.end / SCALED)?;
         let x = Coded::new(stream.read(&rows.codes, codes)?, scales, QUERY)?;
         let table = products::Part::all(&asks.chooser.queries, QUERY);
-        products::rounded(on, &mut rows.large, &x, &table, stream.write(&mut rows.shared, plain.clone())?)?;
+        let to = stream.write(&mut rows.shared, plain.clone())?;
+        match few {
+            Some(_) => products::few_rounded(on, &mut rows.large, &x, &table, to)?,
+            None => products::rounded(on, &mut rows.large, &x, &table, to)?,
+        }
     }
-    {
+    if packed.is_none() {
         let to = stream.write(&mut rows.shared, plain.clone())?;
         let positions = places.positions(stream, asks.rows.clone())?;
         let sizes = (m as u32, HEADS as u32, WIDTH as u32);
@@ -83,7 +107,10 @@ pub fn ask(
     }
     let x = stream.read(&rows.input, asks.input * HIDDEN..(asks.input + m) * HIDDEN)?;
     let to = stream.write(&mut rows.shared, queries.counts.clone())?;
-    products::plain(on, &mut rows.large, x, &asks.chooser.weights, to)?;
+    match few {
+        Some(_) => products::plain_few(on, &mut rows.large, x, &asks.chooser.weights, to)?,
+        None => products::plain(on, &mut rows.large, x, &asks.chooser.weights, to)?,
+    }
     let program = &kernels.attention.scale_weights;
     program.scale_weights(
         stream,
@@ -91,6 +118,70 @@ pub fn ask(
         &mut *stream.write(&mut rows.shared, queries.counts.clone())?.of()?,
     )?;
     Ok(queries)
+}
+
+/// The product with packed weights, for the first rows of `rows.codes`. The kernel also turns the last numbers of each
+/// head.
+fn multiply_packed(
+    on: On<'_>, matrix: &Packed, positions: &Read<'_, i32>, speeds: &Read<'_, f32>, to: Range<usize>, rows: &mut Rows,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let (m, n, k) = (positions.len(), (HEADS * WIDTH) as u32, QUERY as u32);
+    macro_rules! launch {
+        ($name:ident, $prepare:ident, $room:expr) => {{
+            let (program, room) = (&kernels.moe.$name, $room.into_iter().find(|room| matrix.most + 8 <= *room));
+            let room = room.unwrap_or(0) as u32;
+            check!(room > 0, "eight rows of a wq_b have {} words of extra exponents", matrix.most);
+            let blocks = [HEADS * WIDTH / 32, 1];
+            program.$name(
+                stream,
+                &*kernels.two_sharing(blocks, [128, 1], 16 * room, |shape| program.$prepare(shape))?,
+                &*stream.read(&rows.codes, ..m * QUERY)?.of()?,
+                &*stream.read(&rows.scales, ..m * QUERY / SCALED)?,
+                &*stream.read(&matrix.panels, ..)?,
+                &*stream.read(&matrix.extra, ..)?,
+                &*stream.read(&matrix.starts, ..)?,
+                &*stream.nothing()?,
+                &*stream.read(&matrix.scales, ..)?,
+                matrix.frequent,
+                k,
+                1,
+                true,
+                &mut *stream.write(&mut rows.shared, to)?.of()?,
+                true,
+                m as u32,
+                n,
+                k,
+                k,
+                n,
+                n,
+                room,
+                false,
+                &*stream.nothing_mut::<u8>()?.shared()?,
+                &*stream.nothing_mut::<u8>()?.shared()?,
+                &*stream.nothing_mut::<u8>()?.shared()?,
+                &*stream.nothing_mut::<u8>()?.shared()?,
+                0,
+                0,
+                0,
+                false,
+                &**positions,
+                &**speeds,
+                WIDTH as u32,
+                &mut *stream.nothing_mut()?,
+                &mut *stream.nothing_mut()?,
+                &*stream.nothing_mut::<u32>()?.shared()?,
+                &*stream.nothing_mut::<u32>()?.shared()?,
+            )?
+        }};
+    }
+    match m {
+        ..=8 => launch!(tide_8_dense_early, prepare_tide_8_dense_early, TIDE_ROOMS),
+        ..=16 => launch!(tide_16_early, prepare_tide_16_early, TIDE_ROOMS),
+        ..=32 => launch!(many_32, prepare_many_32, ROOMS),
+        _ => launch!(many_48, prepare_many_48, ROOMS),
+    }
+    Ok(())
 }
 
 /// How many entries the last one of some rows can read.

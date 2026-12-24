@@ -5,6 +5,7 @@
 mod back;
 mod bounds;
 mod entries;
+mod few;
 mod index;
 mod search;
 mod shared;
@@ -20,11 +21,10 @@ use crate::long::mixes::of;
 use crate::long::{TOP, plan::Batch};
 use crate::memory::{Buffer, Fixed, Read};
 use crate::model::{HEADS, HEAD_WIDTH, QUERY, RANKS, SOURCES};
-use crate::not_ported;
 use crate::pass::{Pass, Text};
-use crate::ring::Sent;
 use crate::slots::{Slots, TABLE};
 use crate::weights::{Chooser, Layer, Weights};
+use few::Few;
 use index::Chosen;
 use search::{Asking, BLOCKS, Places, Search};
 use std::ops::Range;
@@ -55,6 +55,7 @@ pub struct Attention {
     own_blocks: Option<(usize, To)>,
     dealt: Dealt,
     search: Search,
+    few: Few,
     /// When a rank's keys of the window are ready, and when it has those of all.
     ready: Event,
     arrived: Event,
@@ -167,9 +168,10 @@ fn speeds() -> [f32; 2 * SPEEDS] {
 }
 
 impl Attention {
-    pub fn new(device: &Device, most: usize) -> Result<Self> {
+    pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {
+            few: Few::new(device, on, weights)?,
             chosen: device.zeros("d_comp_topk_n", most)?,
             tops: device.zeros("d_comp_topk", most * TOP)?,
             candidates: device.zeros("d_cand_count", most)?,
@@ -230,7 +232,7 @@ impl Attention {
             return index::all_of(on, places.positions(on.stream, asks.rows.clone())?, asks.layer, &mut to);
         }
         let speeds = speeds_of(speeds, on.stream, asks.layer)?;
-        let queries = index::ask(on, asks, places, &speeds, rows)?;
+        let queries = index::ask(on, asks, None, places, &speeds, rows)?;
         let asking = Asking {
             places,
             rows: asks.rows.clone(),
@@ -377,16 +379,6 @@ impl Attention {
         }
         let input = which.start;
         self.compress_whole(on, layer, TRIMS, which, input, slots, pass, rows)
-    }
-
-    /// The same for a few rows of slots that write. The sum is still on its way: `Sent` says how, so that the kernel
-    /// that waits for it can go on with the streams.
-    pub fn run_few(
-        &mut self, on: On<'_>, half: Halves, _weights: &Weights, _slots: &mut Slots, _pass: &mut Pass,
-        _rows: &mut Rows,
-    ) -> Result<Sent> {
-        not_ported!("attention in decode passes")?;
-        Sent::of(on.ring, half.rows(), false)
     }
 }
 

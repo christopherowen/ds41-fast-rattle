@@ -96,19 +96,6 @@ def update_streams(l):
         *same.nothing, norm, ROW // 4, *made, drafts, length if is_once else 0, epsilon]
 
 # ---------------------------------------------------------------- attention
-@same.launch('rt_fused_qkv_shard_mxfp8_p12_kernel')
-def project_queries(l):
-    x, scales, q, q_scales, kv, kv_scales, _, m, q_row, kv_row, row, a, b, to = l.arguments
-    control, state, waves, flags, *rest = to.strip('{}').split()
-    assert (q_row, kv_row, row, a, b, set(rest)) == ('320', '128', str(ROW), '0', '0', {'0'})
-    is_early, most = l.template[4] == 'true', l.template[5]
-    m, scale = int(m), 8 if is_early else 1
-    # The ring's kernel sends them on, and nobody reads the buffer that ds41-fast names too.
-    return f'project_queries_{most}' + '_wide_early' * is_early, [
-        *coded(x, scales, m, ROW, 16, scale), *matrix(q, q_scales, 320 * ROW, scale),
-        *matrix(kv, kv_scales, 128 * ROW, scale), *same.nothing, control, 1, state, 1, waves, 1, 'ring_control',
-        '~', flags, 0, 0, *same.nothing, m, q_row, kv_row, int(row) // 32, 0, 0]
-
 @same.launch('rt_unpack_qkv_ag_bf16')
 def join_shards(l):
     quarters, q, kv, m, q_row, kv_row = l.arguments
