@@ -1,0 +1,248 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.habits.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.habits.crate.proofs.Steps use
+    best-is, best-two, each-few, ratio-few, root-found, times-both, true_or_not
+from Rattle.habits.specs use
+    base_of, best_of, beyond, cap_of, each_of, expected, failed, further, is_risked, lesser, nothing, risked, run_of,
+    time_at, time_of, tokens_at
+from Rattle.habits.types use Outcome
+from RattleGenerated.Prelude use Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+or-found : {A : Type 0} (list : List A) (at : ℕ) (other : A) {one : A} → get_elem? list at ≡ Some one
+    → get_or list at other ≡ one
+or-found [] _ _ never = absurd (grind only never)
+or-found (_ ∷ _) zero _ found = grind only found
+or-found (_ ∷ rest) (suc at) other found = or-found rest at other found
+
+-- ## Roots
+
+pub root-returns-clause-is : goal.root-returns-clause-is-goal
+root-returns-clause-is it =
+    let (less, few, is-so, not-so) = it.loop-low.invariant in
+    let next : it.loop-low.high ≡ it.loop-low.low + 1 = omega only (less, it.loop-low-test.is) in
+    sym (root-found it.args.chance it.args.degree it.loop-low.low (omega only (less, few)) is-so
+      (λ more. subst (λ n. Rattle.habits.specs.is_below n it.args.chance it.args.degree ≡ false) next
+        (not-so (omega only (next, more)))))
+
+pub below-overflow_mul-result-else-degree-eq3-3 : goal.below-overflow_mul-result-else-degree-eq3-3-goal
+below-overflow_mul-result-else-degree-eq3-3 it =
+    let few : it.args.part ≤ 32768 = it.requires.0 in
+    let two = times-both it.args.part 32768 it.args.part 32768 few few in
+    let part = it.args.part in
+    omega only (times-both (part * part) 1073741824 (part * part) 1073741824 (omega only two) (omega only two))
+
+-- ## How long a run is
+
+pub run-returns-then-base-le1073-clause-is : goal.run-returns-then-base-le1073-clause-is-goal
+run-returns-then-base-le1073-clause-is it =
+    let chances = it.args.chances.now in
+    let drafted : it.if-len-lt8.drafted ≡ lesser (length chances) 8 = elim it.if-len-lt8.branch [
+      | inl way ↦ grind only (way.drafted-is, way.drafted.is, way.len-then-len-lt8.ensures.value, way.if-len-lt8.is,
+          it.len.ensures.value)
+      | inr way ↦ grind only (way.drafted-is, way.if-len-lt8.is, it.len.ensures.value)
+    ] in
+    let base : it.if-shown-eq0.base ≡ base_of chances it.lesser-shown.result = elim it.if-shown-eq0.branch [
+      | inl way ↦ grind only (way.base-is, way.if-shown-eq0.is)
+      | inr way ↦
+          let one = or-found chances (it.lesser-shown.result - 1) 0 way.element-chances.is in
+          grind only (one, way.base-is, way.if-shown-eq0.is, way.lesser-base.ensures.value)
+    ] in
+    grind only (drafted, base, it.lesser-shown.ensures.value, it.lesser-right.ensures.value, it.if-right-shown.is,
+      it.if-shown.is, it.if-base-le1073.is)
+
+pub run-loop-at-init : goal.run-loop-at-init-goal
+run-loop-at-init it =
+    let chances = it.args.chances.now in
+    let drafted : it.if-len-lt8.drafted ≡ lesser (length chances) 8 = elim it.if-len-lt8.branch [
+      | inl way ↦ grind only (way.drafted-is, way.drafted.is, way.len-then-len-lt8.ensures.value, way.if-len-lt8.is,
+          it.len.ensures.value)
+      | inr way ↦ grind only (way.drafted-is, way.if-len-lt8.is, it.len.ensures.value)
+    ] in
+    let base : it.if-shown-eq0.base ≡ base_of chances it.lesser-shown.result = elim it.if-shown-eq0.branch [
+      | inl way ↦ grind only (way.base-is, way.if-shown-eq0.is)
+      | inr way ↦
+          let one = or-found chances (it.lesser-shown.result - 1) 0 way.element-chances.is in
+          grind only (one, way.base-is, way.if-shown-eq0.is, way.lesser-base.ensures.value)
+    ] in
+    let each : it.if-drafted-lt5.each ≡ each_of chances it.if-len-lt8.drafted = elim it.if-drafted-lt5.branch [
+      | inl way ↦
+          let one = or-found chances (it.if-len-lt8.drafted - 1) 0 way.element-chances.is in
+          let less : ltb it.if-len-lt8.drafted 5 ≡ true = grind only way.if-drafted-lt5.is in
+          way.each-is ∙ way.root-each.ensures.is
+            ∙ ap (λ n. Rattle.habits.specs.root n it.if-len-lt8.drafted)
+              (way.lesser-then-drafted-lt5.ensures.value ∙ ap (λ n. lesser n 1073741824) (sym one))
+            ∙ ap (λ b. cond b
+                (Rattle.habits.specs.root (lesser (get_or chances (it.if-len-lt8.drafted - 1) 0) 1073741824)
+                  it.if-len-lt8.drafted) 0) (sym less)
+      | inr way ↦
+          let more : ltb it.if-len-lt8.drafted 5 ≡ false = grind only way.if-drafted-lt5.is in
+          way.each-is ∙ ap (λ b. cond b
+              (Rattle.habits.specs.root (lesser (get_or chances (it.if-len-lt8.drafted - 1) 0) 1073741824)
+                it.if-len-lt8.drafted) 0) (sym more)
+    ] in
+    let shown = it.lesser-shown.result in
+    let whole : shown * 1073741824
+        + beyond chances it.if-len-lt8.drafted it.if-shown-eq0.base it.if-drafted-lt5.each shown it.if-shown-eq0.base
+            (5 - shown) ≡ run_of chances it.args.checked it.args.accepted =
+        grind only (drafted, base, each, it.lesser-shown.ensures.value, it.lesser-right.ensures.value,
+          it.if-right-shown.is, it.if-shown.is, it.if-base-le1073.is) in
+    (omega only it.if-shown.is, omega only, omega only, whole)
+
+pub run-loop-at-preserved : goal.run-loop-at-preserved-goal
+run-loop-at-preserved it =
+    let chances = it.args.chances.now in
+    let (few, less, some, is) = it.loop-at.invariant in
+    let each : it.if-drafted-lt5.each ≤ 32768 = elim it.if-drafted-lt5.branch [
+      | inl way ↦ omega only (way.each-is, way.root-each.ensures.few)
+      | inr way ↦ omega only way.each-is
+    ] in
+    let last : it.if-at-drafted.value
+        ≡ further chances it.if-len-lt8.drafted it.if-drafted-lt5.each it.loop-at.at it.loop-at.last =
+        elim it.if-at-drafted.branch [
+          | inl way ↦
+              let one = or-found chances it.loop-at.at 0 way.element-chances.is in
+              grind only (one, way.value-is, way.if-at-drafted.is, way.lesser-last.ensures.value)
+          | inr way ↦ grind only (way.value-is, way.if-at-drafted.is)
+        ] in
+    let small : it.if-at-drafted.value ≤ it.if-shown-eq0.base = elim it.if-at-drafted.branch [
+      | inl way ↦ grind only (way.value-is, way.lesser-last.ensures.value, less)
+      | inr way ↦ subst (λ n. n ≤ it.if-shown-eq0.base) (sym way.value-is)
+          (each-few it.loop-at.last it.if-drafted-lt5.each it.if-shown-eq0.base less each)
+    ] in
+    let part = ratio-few it.if-at-drafted.value it.if-shown-eq0.base small in
+    let left : 5 - it.loop-at.at ≡ suc (5 - it.at.result) = omega only (it.at.is, it.loop-at-test.is) in
+    let next : it.at.result ≡ suc it.loop-at.at = omega only it.at.is in
+    let rest = beyond chances it.if-len-lt8.drafted it.if-shown-eq0.base it.if-drafted-lt5.each in
+    let step : rest it.loop-at.at it.loop-at.last (5 - it.loop-at.at)
+        ≡ it.if-at-drafted.value * 1073741824 / it.if-shown-eq0.base
+          + rest it.at.result it.if-at-drafted.value (5 - it.at.result) =
+        ap (rest it.loop-at.at it.loop-at.last) left
+          ∙ ap (λ n. n * 1073741824 / it.if-shown-eq0.base + rest (suc it.loop-at.at) n (5 - it.at.result)) (sym last)
+          ∙ ap (λ n. it.if-at-drafted.value * 1073741824 / it.if-shown-eq0.base
+              + rest n it.if-at-drafted.value (5 - it.at.result)) (sym next) in
+    (omega only (next, it.loop-at-test.is), small, omega only (it.run.is, part, some, next),
+      omega only (it.run.is, step, is))
+
+-- ## Outcomes
+
+pub impl-Window-all_right-returns : goal.impl-Window-all_right-returns-goal
+impl-Window-all_right-returns it =
+    let outcomes = it.args.self.now.outcomes in
+    let next = it.args.self.now.next in
+    let room = it.args.self.now.room in
+    let place : it.if-next-eq0.value ≡ cond (eqb next 0) (room - 1) (next - 1) = elim it.if-next-eq0.branch [
+      | inl way ↦ grind only (way.value-is, way.if-next-eq0.is)
+      | inr way ↦ grind only (way.value-is, way.if-next-eq0.is)
+    ] in
+    let found : get_elem? outcomes it.if-next-eq0.value ≡ Some it.element-value.value =
+        ap (λ l. get_elem? l it.if-next-eq0.value) (sym it.deref-last.ensures.value) ∙ it.element-value.is in
+    let one : get_or outcomes (cond (eqb next 0) (room - 1) (next - 1)) nothing ≡ it.element-value.value =
+        ap (λ n. get_or outcomes n nothing) (sym place) ∙ or-found outcomes it.if-next-eq0.value nothing found in
+    let some : eqb (length outcomes) 0 ≡ false = grind only (it.if-len-eq0.is, it.len.ensures.value) in
+    ap (λ outcome. leb outcome.count outcome.accepted) (sym one)
+      ∙ ap (λ b. b || leb (get_or outcomes (cond (eqb next 0) (room - 1) (next - 1)) nothing).count
+          (get_or outcomes (cond (eqb next 0) (room - 1) (next - 1)) nothing).accepted) (sym some)
+
+pub impl-Window-survive-loop-at-preserved : goal.impl-Window-survive-loop-at-preserved-goal
+impl-Window-survive-loop-at-preserved it =
+    let outcomes = it.args.self.now.outcomes in
+    let (few, risked-few, failed-few, risked-is, failed-is) = it.loop-at.invariant in
+    let one = it.element-value.value in
+    let found : get_elem? outcomes it.loop-at.at ≡ Some one =
+        ap (λ l. get_elem? l it.loop-at.at) (sym it.deref-outcome.ensures.value) ∙ it.element-value.is in
+    let next : drop it.loop-at.at outcomes ≡ one ∷ drop it.at.result outcomes =
+        drop_next outcomes it.loop-at.at found ∙ ap (λ n. one ∷ drop n outcomes) (sym it.at.is) in
+    let count = it.args.count in
+    let rest = drop it.at.result outcomes in
+    let more : risked (drop it.loop-at.at outcomes) count
+        ≡ cond (is_risked count one) (suc (risked rest count)) (risked rest count) =
+        ap (λ l. risked l count) next in
+    let lost : failed (drop it.loop-at.at outcomes) count
+        ≡ cond (is_risked count one && ltb one.accepted count) (suc (failed rest count)) (failed rest count) =
+        ap (λ l. failed l count) next in
+    let inside : it.at.result ≤ length outcomes =
+        omega only (it.at.is, it.loop-at-test.is, it.len.ensures.value) in
+    elim it.after-if-count-count.branch [
+      | inl way ↦ elim way.if-accepted-count.branch [
+          | inl by ↦ grind only (more, lost, inside, few, risked-few, failed-few, risked-is, failed-is, it.at.is,
+              way.if-count-count.is, way.if-count-accepted.is, way.risked.is, way.risked-is, way.failed-is,
+              by.if-accepted-count.is, by.failed.is, by.failed-is)
+          | inr by ↦ grind only (more, lost, inside, few, risked-few, failed-few, risked-is, failed-is, it.at.is,
+              way.if-count-count.is, way.if-count-accepted.is, way.risked.is, way.risked-is, way.failed-is,
+              by.if-accepted-count.is, by.failed-is)
+        ]
+      | inr way ↦
+          let not-so : is_risked count one ≡ false = elim way.not-then-count-count.branch [
+            | inl by ↦ grind only by.if-count-count.is
+            | inr by ↦ grind only (by.if-count-count.is, by.if-count-accepted.is)
+          ] in
+          grind only (more, lost, inside, few, risked-few, failed-few, risked-is, failed-is, it.at.is, not-so,
+            way.risked-is, way.failed-is)
+    ]
+
+-- ## How much of a copy is taken
+
+pub impl-Copying-choose-returns-clause-few : goal.impl-Copying-choose-returns-clause-few-goal
+impl-Copying-choose-returns-clause-few it =
+    let copies = it.args.self.now.copies.outcomes in
+    let few : it.loop-count.count ≤ it.if-most-le2.cap = it.loop-count.invariant.0 in
+    let best : it.loop-count.best ≡ best_of copies it.args.at it.loop-count.count = it.loop-count.invariant.4 in
+    let small : it.loop-count.best ≤ it.loop-count.count = it.loop-count.invariant.13 in
+    let cap : it.if-most-le2.cap ≤ it.args.there = elim it.if-most-le2.branch [
+      | inl way ↦ omega only (way.cap-is, it.if-there-lt2.is)
+      | inr way ↦ grind only (way.cap-is, way.lesser-cap.ensures.value)
+    ] in
+    let two = best-two copies it.args.at it.loop-count.count in
+    elim it.if-time-tokens.branch [
+      | inl way ↦ (omega only (way.value-is, small, few, cap),
+          elim two [
+            | inl none ↦ inl (way.value-is ∙ best ∙ none)
+            | inr some ↦ inr (omega only (way.value-is, best, some))
+          ])
+      | inr way ↦ (omega only way.value-is, inl way.value-is)
+    ]
+
+pub impl-Copying-choose-returns-clause-best : goal.impl-Copying-choose-returns-clause-best-goal
+impl-Copying-choose-returns-clause-best it other _ two few some =
+    let copies = it.args.self.now.copies.outcomes in
+    let at = it.args.at in
+    let small : it.loop-count.count ≤ it.if-most-le2.cap = it.loop-count.invariant.0 in
+    let best : it.loop-count.best ≡ best_of copies at it.loop-count.count = it.loop-count.invariant.4 in
+    let cap : it.if-most-le2.cap ≡ cap_of it.args.there it.args.most = elim it.if-most-le2.branch [
+      | inl way ↦ grind only (way.cap-is, way.if-most-le2.is)
+      | inr way ↦ grind only (way.cap-is, way.lesser-cap.ensures.value, way.if-most-le2.is)
+    ] in
+    let inside : other ≤ it.loop-count.count = omega only (few, cap, it.loop-count-test.is) in
+    elim it.if-time-tokens.branch [
+      | inr way ↦ absurd (omega only (way.value-is, some))
+      | inl way ↦
+          let is : it.if-time-tokens.value ≡ best_of copies at it.loop-count.count = way.value-is ∙ best in
+          let (found, all) = best-is copies at it.loop-count.count other two inside in
+          let out : (n : ℕ) → n ≡ best_of copies at it.loop-count.count
+              → expected copies at other * time_of n at ≤ expected copies at n * time_of other at =
+              λ n same. subst (λ m. expected copies at other * time_of m at ≤ expected copies at m * time_of other at)
+                (sym same) (real copies at other (best_of copies at it.loop-count.count) two found all) in
+          out it.if-time-tokens.value is
+    ]
+  where
+    real : (copies : List Outcome) (at other best : ℕ) → 2 ≤ other → 0 < best
+        → tokens_at copies at other * time_at at best ≤ tokens_at copies at best * time_at at other
+        → expected copies at other * time_of best at ≤ expected copies at best * time_of other at
+    real copies at other best two some all =
+        let one : tokens_at copies at other ≡ expected copies at other = grind only two in
+        let time : time_at at other ≡ time_of other at = grind only two in
+        let found : tokens_at copies at best ≡ expected copies at best = grind only some in
+        let most : time_at at best ≡ time_of best at = grind only some in
+        subst (λ n. n * time_of best at ≤ expected copies at best * time_of other at) one
+          (subst (λ n. tokens_at copies at other * n ≤ expected copies at best * time_of other at) most
+            (subst (λ n. tokens_at copies at other * time_at at best ≤ n * time_of other at) found
+              (subst (λ n. tokens_at copies at other * time_at at best ≤ tokens_at copies at best * n) time all)))

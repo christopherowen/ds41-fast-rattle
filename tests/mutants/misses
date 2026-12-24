@@ -1,0 +1,71 @@
+const DRAWN: u32 = 1_009_317_315;
+=>
+const DRAWN: u32 = 1_009_317_316;
+----
+const OWN: [u32; 4] = [75_161_928, 61_632_781,
+=>
+const OWN: [u32; 4] = [75_161_928, 61_632_780,
+----
+const SECOND: [u32; 4] = [515_396_076,
+=>
+const SECOND: [u32; 4] = [515_396_077,
+----
+        Some(there) => there == token,
+=>
+        Some(there) => there != token,
+----
+        Guess { one: lesser(self.one, SURE), two: lesser(self.two, SURE), three: lesser(self.three, SURE), ..self }
+=>
+        Guess { one: lesser(self.one, SURE), two: lesser(self.two, SURE), ..self }
+----
+        if self.token == token {
+=>
+        if self.token != token {
+----
+            let most = if drawn { DRAWN } else { GUESSED };
+=>
+            let most = if drawn { GUESSED } else { DRAWN };
+----
+            let two = lesser(self.two, SURE - one);
+=>
+            let two = lesser(self.two, rest);
+----
+            let two = lesser(rest, lesser(SECOND[depth], self.two + OTHER[depth]));
+=>
+            let two = lesser(rest, lesser(SECOND[depth], self.two + OWN[depth]));
+----
+            if two <= self.two { self }
+=>
+            if two < self.two { self }
+----
+            let left = if self.two < rest { rest - self.two } else { 0 };
+=>
+            let left = if self.two < rest { rest } else { 0 };
+----
+Guess { second: self.third, third: self.second, two: three, three: self.two, ..self }
+=>
+Guess { two: three, three: self.two, ..self }
+----
+        self.at = at as u64 + accepted as u64 + 1;
+=>
+        self.at = at as u64 + accepted as u64;
+----
+        let mut index = accepted as usize + 1;
+=>
+        let mut index = accepted as usize;
+----
+        if self.at <= place && place - self.at < self.tokens.len() as u64 {
+=>
+        if self.at < place && place - self.at < self.tokens.len() as u64 {
+----
+            let guess = guesses[depth].inside();
+=>
+            let guess = guesses[0].inside();
+----
+            all.push(match self.chosen(at as u64 + depth as u64) {
+=>
+            all.push(match self.chosen(at as u64 + depth as u64 + 1) {
+----
+                Some(token) => if depth < PLACES { guess.raise(token, depth, drawn) } else { guess },
+=>
+                Some(token) => if depth < PLACES { guess.raise(token, 0, drawn) } else { guess },

@@ -1,0 +1,26 @@
+-- Lemmas about lists for `count`.
+
+mod Counts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.shares.specs use Each_below, sum_of
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ◌≡◌
+
+pub take-next : (order : List ℕ) (at : ℕ) {one : ℕ} → get_elem? order at ≡ Some one
+    → take (suc at) order ≡ take at order ++ (one ∷ [])
+take-next [] _ never = absurd (grind only never)
+take-next (_ ∷ _) zero is = grind only is
+take-next (_ ∷ rest) (suc at) is = grind only (take-next rest at is)
+
+pub below-at : (slots : ℕ) (order : List ℕ) (at : ℕ) {one : ℕ} → Each_below slots order → get_elem? order at ≡ Some one
+    → one < slots
+below-at _ [] _ _ never = absurd (grind only never)
+below-at _ (_ ∷ _) zero (below, _) is = grind only (below, is)
+below-at slots (_ ∷ rest) (suc at) (_, below) is = below-at slots rest at below is
+
+pub one-few : (taken : List ℕ) (at : ℕ) → get_or taken at 0 ≤ sum_of taken
+one-few [] _ = grind only
+one-few (_ ∷ _) zero = grind only
+one-few (_ ∷ rest) (suc at) = grind only (one-few rest at)

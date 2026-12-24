@@ -1,0 +1,107 @@
+//! Looks for copies in texts, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. The input has texts. Each is the prompt, a list,
+//! then how many things happen to it, and these:
+//!
+//! - 0, a list: the text goes on with these tokens.
+//! - 1, `most`, a list: what is there to go on with after these tokens? The answer has `from`, `count` and `matched`.
+//! - 2, `most`: the same after the last 64 tokens of the text itself.
+//!
+//! A list is its length and then its tokens.
+
+#![targets("x86_64-linux")]
+
+use copies::{Copy, Text};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        go_through(&input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn go_through(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let prompt = list(input, at);
+    let mut text = Text::new(prompt.as_slice());
+    let mut left = next(input, at);
+    while 0 < left && *at < input.len() / 4 {
+        let kind = next(input, at);
+        if kind == 0 {
+            let more = list(input, at);
+            for &token in more.as_slice() {
+                text.add(token);
+            }
+        } else if kind == 1 {
+            let most = next(input, at);
+            let tail = list(input, at);
+            answer(output, text.find(tail.as_slice(), most));
+        } else {
+            let most = next(input, at);
+            answer(output, text.propose(most));
+        }
+        left -= 1;
+    }
+}
+
+fn answer(output: &mut Vec<u8>, copy: Copy) {
+    put(output, copy.from);
+    put(output, copy.count);
+    put(output, copy.matched);
+}
+
+fn list(input: &Vec<u8>, at: &mut usize) -> Vec<u32> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        found.push(next(input, at));
+        left -= 1;
+    }
+    found
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

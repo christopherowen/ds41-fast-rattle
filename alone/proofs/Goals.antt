@@ -1,0 +1,197 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.alone.crate.needs {𝓁} as goal
+from Rattle.alone.crate.contracts {𝓁} use PRICES-value
+from Rattle.alone.specs use all_known, keep, keep_from, lesser, prices, room_after, tail_of
+from Rattle.copies.specs use copied
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, length
+from native.Nat use div-le_of_le-mul, mul-le-mul
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (first ∷ _) zero is = grind only is
+or-found (_ ∷ rest) (suc at) is = or-found rest at is
+
+found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value at ≡ Some one → get_or prices at 0 ≡ one
+unfolding prices
+found-price at found = or-found PRICES-value at found
+
+pub price-returns-clause-is : goal.price-returns-clause-is-goal
+price-returns-clause-is it =
+    ap (λ n. n + it.args.extra) (sym (found-price it.args.drafts it.element-value.is))
+
+pub impl-Alone-eighth_pays-overflow_mul-result-2 : goal.impl-Alone-eighth_pays-overflow_mul-result-2-goal
+impl-Alone-eighth_pays-overflow_mul-result-2 it =
+    let tokens = it.expected.ensures.few in
+    let time = it.price.ensures.few in
+    let more : it.if-tested.more ≤ 21 = elim it.if-tested.branch [
+      | inl way ↦ omega only way.more-is
+      | inr way ↦ omega only way.more-is
+    ] in
+    let one : it.expected.result * (it.price.result + 250) ≤ 9663676416 * 1038750 =
+        mul-le-mul {m₂ = 1038750} tokens.1 (omega only time) in
+    let all : it.expected.result * (it.price.result + 250) * it.if-tested.more ≤ 9663676416 * 1038750 * 21 =
+        mul-le-mul one more in
+    omega only all
+
+-- ## What is kept of the drafts
+
+drop-next : {A : Type 0} (list : List A) (at : ℕ) {one : A} {next : ℕ} → get_elem? list at ≡ Some one
+    → next ≡ at + 1 → drop at list ≡ one ∷ drop next list
+drop-next list at {one} found more = drop_next list at found ∙ ap (λ n. one ∷ drop n list) (sym more)
+
+known-at : (list : List (Option ℕ)) (at : ℕ) → all_known list ≡ true → ¬ (get_elem? list at ≡ Some None)
+known-at [] _ _ = λ never. grind only never
+known-at (None ∷ _) _ never = absurd (grind only never)
+known-at (Some _ ∷ _) zero _ = λ never. grind only never
+known-at (Some _ ∷ rest) (suc at) known = known-at rest at known
+
+pub all_known-returns-then-is_none : goal.all_known-returns-then-is_none-goal
+all_known-returns-then-is_none it =
+    let numbers = it.args.numbers.now in
+    let at = it.loop-index.index in
+    let split = drop-next numbers at it.element-numbers.is refl in
+    none it.element-numbers.value (sym it.is_none.ensures.value ∙ it.if-is_none.is) split
+      ∙ it.loop-index.invariant.1
+  where
+    none : (one : Option ℕ) {list rest : List (Option ℕ)} → (elim one [ Some _ ↦ false | None ↦ true ]) ≡ true
+        → list ≡ one ∷ rest → false ≡ all_known list
+    none None _ split = sym (ap all_known split)
+    none (Some _) never _ = absurd (grind only never)
+
+pub all_known-loop-index-preserved : goal.all_known-loop-index-preserved-goal
+all_known-loop-index-preserved it =
+    let numbers = it.args.numbers.now in
+    let at = it.loop-index.index in
+    let split = drop-next numbers at it.element-numbers.is it.index.is in
+    (omega only (it.index.is, it.loop-index-test.is, it.len.ensures.value),
+      some it.element-numbers.value (sym it.is_none.ensures.value ∙ it.if-is_none.is) split
+        ∙ it.loop-index.invariant.1)
+  where
+    some : (one : Option ℕ) {list rest : List (Option ℕ)} → (elim one [ Some _ ↦ false | None ↦ true ]) ≡ false
+        → list ≡ one ∷ rest → all_known rest ≡ all_known list
+    some None never _ = absurd (grind only never)
+    some (Some _) _ split = sym (ap all_known split)
+
+-- If the temperature is mild and every number is there, the rule applies.
+applies : (sure first : List (Option ℕ)) (temperature : ℕ) → 1 ≤ temperature → temperature ≤ 1060320067
+    → all_known sure ≡ true → all_known first ≡ true
+    → keep sure first temperature ≡ keep_from 1073741824 0 sure first
+applies sure first temperature low high one two =
+    pick-one (all-four (leb 1 temperature) (leb temperature 1060320067) (all_known sure) (all_known first)
+      (grind only low) (grind only high) one two)
+  where
+    all-four : (a b c d : Bool) → a ≡ true → b ≡ true → c ≡ true → d ≡ true → (a && b && c && d) ≡ true
+    all-four true true true true _ _ _ _ = refl
+    all-four false _ _ _ never _ _ _ = absurd (grind only never)
+    all-four true false _ _ _ never _ _ = absurd (grind only never)
+    all-four true true false _ _ _ never _ = absurd (grind only never)
+    all-four true true true false _ _ _ never = absurd (grind only never)
+    pick-one : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
+    pick-one {x} {y} is-so = ap (λ b. cond b x y) is-so
+
+keep-next : (right at : ℕ) {sure first more rest : List (Option ℕ)} {own chance : ℕ} → sure ≡ Some own ∷ more
+    → first ≡ Some chance ∷ rest
+    → keep_from right at sure first
+      ≡ keep_from right at (Some own ∷ more) (Some chance ∷ rest)
+keep-next right at {first} {more} {own} is too =
+    ap (λ l. keep_from right at l first) is ∙ ap (keep_from right at (Some own ∷ more)) too
+
+pub keep-returns-else-clause-is : goal.keep-returns-else-clause-is-goal
+keep-returns-else-clause-is it =
+    let sure = sym it.all_known.ensures.value ∙ it.if-not-all_known.is in
+    let first = sym it.all_known-else-not-all_known.ensures.value ∙ it.if-not-all_known-else-not-all_known.is in
+    elim it.not-in-Some.branch [
+      | inl way ↦ absurd (known-at it.args.sure.now it.loop-at.at sure (it.element-sure.is ∙ ap Some way.in-None.is))
+      | inr way ↦
+          absurd (known-at it.args.first.now it.loop-at.at first (it.element-first.is ∙ ap Some way.in-None-2.is))
+    ]
+
+pub keep-returns-then-chance-lt805306368-clause-is : goal.keep-returns-then-chance-lt805306368-clause-is-goal
+keep-returns-then-chance-lt805306368-clause-is it =
+    let (sure, first) : List (Option ℕ) × List (Option ℕ) = (it.args.sure.now, it.args.first.now) in
+    let (right, at) : ℕ × ℕ = (it.loop-at.right, it.loop-at.at) in
+    let own = drop-next sure at (it.element-sure.is ∙ ap Some it.in-Some.is) refl in
+    let chance = drop-next first at (it.element-first.is ∙ ap Some it.in-Some-2.is) refl in
+    let next : it.right.result ≡ right * lesser it.in-Some.field-0 1073741824 / 1073741824 =
+        it.right.is ∙ ap (λ n. right * n / 1073741824) it.lesser.ensures.value in
+    let ends : keep_from right at (Some it.in-Some.field-0 ∷ drop (at + 1) sure)
+        (Some it.in-Some-2.field-0 ∷ drop (at + 1) first) ≡ at =
+        cut-here at it.in-Some-2.field-0 it.if-at.is (subst (λ n. n < 214748365) next it.if-right-lt214748365.is)
+          it.if-chance-lt805306368.is in
+    sym (applies sure first it.args.temperature (omega only it.if-temperature-eq0.is) it.if-temperature.is
+        (sym it.all_known.ensures.value ∙ it.if-not-all_known.is)
+        (sym it.all_known-else-not-all_known.ensures.value ∙ it.if-not-all_known-else-not-all_known.is)
+      ∙ sym it.loop-at.invariant.2 ∙ keep-next right at own chance ∙ ends)
+  where
+    cut-here : (at chance : ℕ) {next kept : ℕ} → 0 < at → next < 214748365 → chance < 805306368
+        → cond (ltb 0 at && (ltb next 214748365 && ltb chance 805306368)) at kept ≡ at
+    cut-here at chance one two three = grind only (one, two, three)
+
+pub keep-loop-at-preserved : goal.keep-loop-at-preserved-goal
+keep-loop-at-preserved it =
+    let (sure, first) : List (Option ℕ) × List (Option ℕ) = (it.args.sure.now, it.args.first.now) in
+    let (right, at) : ℕ × ℕ = (it.loop-at.right, it.loop-at.at) in
+    let (_, few, is) = it.loop-at.invariant in
+    let own = drop-next sure at (it.element-sure.is ∙ ap Some it.in-Some.is) refl in
+    let chance = drop-next first at (it.element-first.is ∙ ap Some it.in-Some-2.is) refl in
+    let next : it.right.result ≡ right * lesser it.in-Some.field-0 1073741824 / 1073741824 =
+        it.right.is ∙ ap (λ n. right * n / 1073741824) it.lesser.ensures.value in
+    let on = keep_from it.right.result (at + 1) (drop (at + 1) sure) (drop (at + 1) first) in
+    let not-yet : cond (ltb 0 at && (ltb it.right.result 214748365 && ltb it.in-Some-2.field-0 805306368)) at on ≡ on =
+        elim it.not-then-at.branch [
+          | inl way ↦ grind only way.if-at.is
+          | inr (inl way) ↦ grind only way.if-right-lt214748365.is
+          | inr (inr way) ↦ grind only way.if-chance-lt805306368.is
+        ] in
+    let same : keep_from right at (Some it.in-Some.field-0 ∷ drop (at + 1) sure)
+        (Some it.in-Some-2.field-0 ∷ drop (at + 1) first)
+        ≡ cond (ltb 0 at && (ltb it.right.result 214748365 && ltb it.in-Some-2.field-0 805306368)) at on =
+        ap (λ n. cond (ltb 0 at && (ltb n 214748365 && ltb it.in-Some-2.field-0 805306368)) at
+            (keep_from n (at + 1) (drop (at + 1) sure) (drop (at + 1) first))) (sym next) in
+    (omega only (it.at.is, it.loop-at-test.is, it.len-2.ensures.value),
+      subst (λ n. n ≤ 1073741824) (sym next) (still right (lesser it.in-Some.field-0 1073741824) few (grind only)),
+      ap (λ n. keep_from it.right.result n (drop n sure) (drop n first)) it.at.is
+        ∙ sym (keep-next right at own chance ∙ same ∙ not-yet) ∙ is)
+  where
+    still : (right own : ℕ) → right ≤ 1073741824 → own ≤ 1073741824 → right * own / 1073741824 ≤ 1073741824
+    still right own few less =
+        div-le_of_le-mul 1073741824 (mul-le-mul few less)
+
+-- ## What follows them
+
+pub go_on-returns-clause-is : goal.go_on-returns-clause-is-goal
+go_on-returns-clause-is it =
+    let tokens = it.args.text.now.tokens in
+    let drafts = it.args.drafts.now in
+    let count : it.count.result ≡ length drafts = it.count.is ∙ it.len.ensures.value in
+    let room = it.lesser-room.ensures.value ∙ ap (lesser 4) (it.lesser-2.ensures.value
+        ∙ ap (λ n. lesser n it.args.rows) (it.less.ensures.value
+          ∙ ap (λ n. n - it.count.result) it.lesser.ensures.value ∙ ap (λ n. lesser 8 it.args.most - n) count)) in
+    let start : it.if-len.start ≡ length tokens - 65 = elim it.if-len.branch [
+      | inl way ↦ omega only (way.start-is, way.start.is, way.len-then-len.ensures.value,
+          ap length it.tokens-tokens.ensures.value)
+      | inr way ↦ omega only (way.start-is, way.if-len.is, it.len-2.ensures.value,
+          ap length it.tokens-tokens.ensures.value)
+    ] in
+    let front = it.extend_from_copies.ensures.value ∙ ap (λ l. l ++ it.split_at.result.1.now) it.new-tail.ensures.value
+        ∙ it.split_at.ensures.rest ∙ ap (drop it.if-len.start) it.tokens-tokens.ensures.value
+        ∙ ap (λ n. drop n tokens) start in
+    let tail : it.as_slice.result.now ≡ tail_of tokens drafts =
+        it.as_slice.ensures.value ∙ it.extend_from_copies-2.ensures.value ∙ ap (λ l. l ++ drafts) front in
+    let found = it.find-copy.ensures.is ∙ ap (λ l. copied tokens l it.lesser-room.result) tail
+        ∙ ap (copied tokens (tail_of tokens drafts)) room in
+    let some : ¬ (length drafts ≡ 0) = λ none. it.if-count-eq0.is (count ∙ none) in
+    let wide : 2 ≤ room_after (length drafts) it.args.most it.args.rows = omega only (it.if-room-lt2.is, room) in
+    elim it.if-count-lt2.branch [
+      | inl way ↦ way.value-is ∙ grind only (ap (λ c. c.count) found, way.if-count-lt2.is)
+      | inr way ↦ way.value-is ∙ found ∙ grind only (ap (λ c. c.count) found, way.if-count-lt2.is, some, wide)
+    ]

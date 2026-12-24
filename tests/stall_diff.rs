@@ -498,6 +498,18 @@ mod compares {
         all
     }
 
+    // Numbers of more than 1100 digits aren't finite numbers for the port, as docs/port.md says. The original rounds
+    // them.
+    fn no_number(name: &str, (_, ours): &Answer) -> bool {
+        let ours = String::from_utf8_lossy(ours);
+        ["temperature", "top_p"].iter().any(|parameter| {
+            name == format!("digits of {parameter}")
+                && ours.starts_with("HTTP/1.1 400 ")
+                && ours.contains(&format!("\"param\":\"{parameter}\""))
+                && ours.contains("Expected a finite number")
+        })
+    }
+
     // The least times of ours and the original for so many requests of a size.
     fn both(
         program: &mut Program,
@@ -509,7 +521,10 @@ mod compares {
         for _ in 0..times {
             let (ours, time) = program.ask(4, PIECE, request);
             let (wanted, their_time) = original(tokenizer, request);
-            let same = ours == wanted || name.contains("of a picture") || name.contains("in a picture");
+            let same = ours == wanted
+                || name.contains("of a picture")
+                || name.contains("in a picture")
+                || no_number(name, &ours);
             assert!(same, "{name}: {} and not {}", shown(&ours), shown(&wanted));
             all[0] += time;
             all[1] += their_time;
