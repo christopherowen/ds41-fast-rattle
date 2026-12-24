@@ -6,21 +6,22 @@
 //! - 0: the index, two lengths and two names. The answer is the order that `open` makes, as a list, or an empty one.
 //! - 1: the bytes that came through a pipe. The answer is 0 if no answer begins so, 1 and how many bytes are needed if
 //!   more have to come, and 2, how many bytes the answer has, and its words as a list.
-//! - 2: a CPU, or 2^32 - 1 for none. A new meeting begins. No answer.
+//! - 2: a CPU, or 2^32 - 1 for none, and 1 if cables connect the ranks. A new meeting begins. No answer.
 //! - 3: the words of the mover's answer. The answer is the list that all ranks have to hear.
 //! - 4: what all ranks told. The answer is 1 and the next order as a list, or 2 and if there are messages, or 3, how
 //!   many troubles there are, and for each its rank and what it is.
+//! - 5: the path of a map. The answer is as for 0.
 
 #![targets("x86_64-linux")]
 
-use cards::{front, open, Front, Meeting, Rails, Step, What};
+use cards::{front, open, Front, Meeting, Net, Rails, Step, What};
 use std::io;
 use std::vec::Vec;
 use wire::words::{from_bytes, number};
 
 #[unconfined]
 fn main() -> u8 {
-    let mut meeting = Meeting::new(None);
+    let mut meeting = Meeting::new(None, false);
     loop {
         let Some(head) = read(8) else {
             return 0;
@@ -33,7 +34,12 @@ fn main() -> u8 {
         match kind {
             0 => rails(&mut output, body),
             1 => answer(&mut output, body),
-            2 => meeting = Meeting::new(number(word(body, 0))),
+            2 => meeting = Meeting::new(number(word(body, 0)), word(body, 4) == 1),
+            5 => {
+                let mut map = Vec::new();
+                map.extend_from_copies(body);
+                order(&mut output, Net::Cables(map));
+            }
             3 => {
                 if let Some(words) = from_bytes(body) {
                     put_list(&mut output, meeting.tell(words.as_slice()).as_slice());
@@ -63,7 +69,11 @@ fn rails(output: &mut Vec<u8>, body: &[u8]) {
         }
         at += 1;
     }
-    match open(&Rails { first, second, index: index as u8 }) {
+    order(output, Net::Switch(Rails { first, second, index: index as u8 }));
+}
+
+fn order(output: &mut Vec<u8>, net: Net) {
+    match open(&net) {
         Some(words) => put_list(output, words.as_slice()),
         None => put(output, 0),
     }

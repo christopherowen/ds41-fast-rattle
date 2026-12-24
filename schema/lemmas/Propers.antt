@@ -1,0 +1,633 @@
+-- What holds of each schema that is read.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, text_eq
+from Rattle.grammar.specs use AtMost, GoodNumbers, GoodTexts, all_of_number, is_digit, of_number, some_number
+from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts
+from Rattle.schema.specs.Lemmas.Namings use same-text
+from Rattle.schema.specs.Lemmas.Tables use end-or-not, length-more, same-some, there-more, there-small
+from Rattle.schema.specs.Bounds use FineLimits, is_open, range_of, within
+from Rattle.schema.specs.Lemmas.Bounds use range-good
+from Rattle.schema.specs.Lemmas.Limits use limits-fine
+from Rattle.schema.specs.Numbers use
+    after_digits, after_e, after_sign, digits_of, is_empty, is_sign, is_whole, later, open_fraction, open_power, power_of, read_number, read_part,
+    read_power, read_size, starts_with
+from Rattle.schema.specs.Read use
+    add_need, among, and_then, at_most, count_in, each, find, first_property, fits_length, has_key, is_there, items_in, keys_fine, made, made_with,
+    may_nest, name_fine, names_fine, names_part, need, need_all, no_words, numbers_of, open_in, or_zero, place_from, place_of, plain_of, properties,
+    free_numbers, limits_in, numbers_within, properties_in, read, require_at, required, required_in, take_number, take_word, take_words, texts_of,
+    types_in, types_or_all, words_in, words_of
+from Rattle.schema.specs.Tree use AreProper, GoodProperties, IsNamed, Proper
+from Rattle.schema.specs.Words use ascii, escapes, written
+from Rattle.schema.types use
+    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
+    json-Json as Json, json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words,
+    tree-Property as Property, tree-Property-list-back, tree-Property-list-view-back, tree-Schema as Schema
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The same text
+
+text-eq : (a b : List ℕ) → list_eq eqb a b ≡ text_eq a b
+text-eq a b = list_ties eqb nat_cmp (λ x y. grind) a b
+
+pub text-same : (a b : List ℕ) → text_eq a b ≡ true → a ≡ b
+text-same a b is = go a b (text-eq a b ∙ is)
+  where
+    go : (a b : List ℕ) → list_eq eqb a b ≡ true → a ≡ b
+    go [] [] _ = refl
+    go [] (_ ∷ _) never = absurd (grind only never)
+    go (_ ∷ _) [] never = absurd (grind only never)
+    go (x ∷ a) (y ∷ b) is = grind (go a b)
+
+pub text-self : (a : List ℕ) → text_eq a a ≡ true
+text-self a = sym (text-eq a a) ∙ go a
+  where
+    go : (a : List ℕ) → list_eq eqb a a ≡ true
+    go [] = refl
+    go (x ∷ a) = grind (go a)
+
+-- ## Numbers
+
+both-numbers : (a b : List ℕ) → all_of_number a ≡ true → all_of_number b ≡ true → all_of_number (a ++ b) ≡ true
+both-numbers [] _ _ it = it
+both-numbers (c ∷ a) b all it = let rest = both-numbers a b (grind_qf only all) it in grind_qf only (all, rest)
+
+digits-split : (text : List ℕ) → (text ≡ digits_of text ++ after_digits text) × (all_of_number (digits_of text) ≡ true)
+digits-split [] = (refl, refl)
+digits-split (c ∷ rest) = go (digits-split rest) (is_digit c) refl
+  where
+    go : (rest ≡ digits_of rest ++ after_digits rest) × (all_of_number (digits_of rest) ≡ true) → (is : Bool) → is_digit c ≡ is
+        → (c ∷ rest ≡ cond is (c ∷ digits_of rest) [] ++ cond is (after_digits rest) (c ∷ rest)) × (all_of_number (cond is (c ∷ digits_of rest) []) ≡ true)
+    go _ false _ = (refl, refl)
+    go (split, all) true is = (ap (c ∷◌) split, grind_qf only (is, all))
+
+digits-then : (text : List ℕ) → all_of_number (after_digits text) ≡ true → all_of_number text ≡ true
+digits-then text rest =
+    let (split, all) = digits-split text in ap all_of_number split ∙ both-numbers (digits_of text) (after_digits text) all rest
+
+starts-is : (byte : ℕ) (text : List ℕ) → starts_with byte text ≡ true → text ≡ byte ∷ later text
+starts-is _ [] never = absurd (grind_qf only never)
+starts-is byte (c ∷ rest) is = grind_qf only is
+
+starts-number : (byte : ℕ) (text : List ℕ) → starts_with byte text ≡ true → of_number byte ≡ true → all_of_number (later text) ≡ true
+    → all_of_number text ≡ true
+starts-number byte text is one rest = ap all_of_number (starts-is byte text is) ∙ (let it : of_number byte && all_of_number (later text) ≡ true = grind_qf only (one, rest) in it)
+
+nothing-there : (text : List ℕ) → is_empty text ≡ true → text ≡ []
+nothing-there [] _ = refl
+nothing-there (_ ∷ _) never = absurd (grind_qf only never)
+
+abbrev Given : {A : Type 0} → Option A → Type 0
+Given {A} it = (value : A) × (it ≡ some value)
+
+power-number : (text : List ℕ) → Given (open_power text) → all_of_number text ≡ true
+power-number [] _ = refl
+power-number (c ∷ rest) (value, is) = go (eqb c 101 || eqb c 69) refl is
+  where
+    after : Given (after_e rest) → all_of_number rest ≡ true
+    after (value, is) = signed (starts_with 45 rest) refl (starts_with 43 rest) refl
+      where
+        digits : (text : List ℕ) → text ≡ after_sign rest → all_of_number text ≡ true
+        digits text same = go (is_empty (digits_of (after_sign rest))) refl (is_empty (after_digits (after_sign rest))) refl
+          where
+            go : (a : Bool) → is_empty (digits_of (after_sign rest)) ≡ a → (b : Bool) → is_empty (after_digits (after_sign rest)) ≡ b
+                → all_of_number text ≡ true
+            go true a _ _ = absurd (grind_qf only (is, a))
+            go false a false b = absurd (grind_qf only (is, a, b))
+            go false a true b =
+                ap all_of_number same
+                  ∙ digits-then (after_sign rest) (ap all_of_number (nothing-there (after_digits (after_sign rest)) b))
+        signed : (a : Bool) → starts_with 45 rest ≡ a → (b : Bool) → starts_with 43 rest ≡ b → all_of_number rest ≡ true
+        signed true a _ _ = starts-number 45 rest a refl (digits (later rest) (grind_qf only (a)))
+        signed false a true b = starts-number 43 rest b refl (digits (later rest) (grind_qf only (a, b)))
+        signed false a false b = digits rest (grind_qf only (a, b))
+    go : (e : Bool) → (eqb c 101 || eqb c 69) ≡ e → cond e (after_e rest) none ≡ some value → all_of_number (c ∷ rest) ≡ true
+    go false _ never = absurd (grind_qf only never)
+    go true e is =
+        let all = after (value, is) in
+        let one : of_number c ≡ true = grind (e) in
+        grind_qf only (one, all)
+
+fraction-number : (negative : Bool) (front text : List ℕ) → Given (read_part negative front (open_fraction text)) → all_of_number text ≡ true
+fraction-number negative front text (value, is) = go (starts_with 46 text) refl (is_empty (digits_of (later text))) refl
+  where
+    power : (part rest : List ℕ) → open_fraction text ≡ some (part, rest) → all_of_number rest ≡ true
+    power part rest here = power-number rest (given (open_power rest) refl)
+      where
+        given : (it : Option (Bool × List ℕ)) → open_power rest ≡ it → Given (open_power rest)
+        given none nothing = absurd (grind_qf only (is, here, nothing))
+        given (some it) there = (it, there)
+    go : (a : Bool) → starts_with 46 text ≡ a → (b : Bool) → is_empty (digits_of (later text)) ≡ b → all_of_number text ≡ true
+    go false a _ _ = power [] text (rw (a) refl)
+    go true a true b = absurd (grind_qf only (is, a, b))
+    go true a false b =
+        starts-number 46 text a refl (digits-then (later text) (power (digits_of (later text)) (after_digits (later text)) (rw (a, b) refl)))
+
+size-number : (negative : Bool) (text : List ℕ) → Given (read_size negative text) → (0 < length text) × (all_of_number text ≡ true)
+size-number negative text (value, is) = go (is_empty (digits_of text)) refl
+  where
+    long : (text : List ℕ) → is_empty (digits_of text) ≡ false → 0 < length text
+    long [] never = absurd (grind_qf only never)
+    long (_ ∷ _) _ = omega
+    go : (empty : Bool) → is_empty (digits_of text) ≡ empty → (0 < length text) × (all_of_number text ≡ true)
+    go true it = absurd (grind_qf only (is, it))
+    go false it =
+        (long text it, digits-then text (fraction-number negative (digits_of text) (after_digits text) (value, grind_qf only (is, it))))
+
+pub read-is-number : (text : List ℕ) (number : Number) → read_number text ≡ some number → (0 < length text) × (all_of_number text ≡ true)
+read-is-number text number is = go (starts_with 45 text) refl
+  where
+    long : (text : List ℕ) → starts_with 45 text ≡ true → 0 < length text
+    long [] never = absurd (grind_qf only never)
+    long (_ ∷ _) _ = omega
+    go : (minus : Bool) → starts_with 45 text ≡ minus → (0 < length text) × (all_of_number text ≡ true)
+    go true minus =
+        (long text minus, starts-number 45 text minus refl ((size-number true (later text) (number, grind_qf only (is, minus))).1))
+    go false minus = size-number false text (number, grind_qf only (is, minus))
+
+-- ## The words of an `enum`
+
+abbrev AreTexts : List (List ℕ) → Type 0
+AreTexts words = (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → (text : List ℕ) × (word ≡ written text)
+
+abbrev AreNumbers : List (List ℕ) → Type 0
+AreNumbers words = (i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → (0 < length word) × (all_of_number word ≡ true)
+
+abbrev GoodWords : Words → Type 0
+GoodWords words = AreTexts words.texts × AreNumbers words.numbers
+
+-- What holds of each and of one more holds of all.
+one-more : {A : Type 0} (P : A → Type 0) (xs : List A) (x : A) → ((i : ℕ) (it : A) → get_elem? xs i ≡ some it → P it) → P x
+    → (i : ℕ) (it : A) → get_elem? (xs ++ [ x ]) i ≡ some it → P it
+one-more P [] x _ last zero it is = subst P (same-some is) last
+one-more P [] x _ _ (suc _) it never = absurd (grind_qf only never)
+one-more P (y ∷ xs) x all last zero it is = all zero it is
+one-more P (y ∷ xs) x all last (suc i) it is = one-more P xs x (λ i. all (suc i)) last i it is
+
+keeps-word : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (words : Words) (item : Json) (next : Words) → GoodWords words
+    → take_word types least most limits words item ≡ some next → GoodWords next
+keeps-word types least most limits words Json.Null next good is = subst GoodWords (same-some is) good
+keeps-word types least most limits words (Json.Bool true) next good is = subst GoodWords (same-some is) good
+keeps-word types least most limits words (Json.Bool false) next good is = subst GoodWords (same-some is) good
+keeps-word types least most limits words (Json.Arr _) next good never = absurd (grind_qf only never)
+keeps-word types least most limits words (Json.Obj _) next good never = absurd (grind_qf only never)
+keeps-word types least most limits words (Json.Str text) next (texts, numbers) is = go (is_utf8 text) (types.text && fits_length least most text) is
+  where
+    go : (a b : Bool) → cond a (some (cond b (record words { texts = words.texts ++ [ written text ]; }) words)) none ≡ some next → GoodWords next
+    go false _ never = absurd (grind_qf only never)
+    go true false is = subst GoodWords (same-some is) (texts, numbers)
+    go true true is =
+        subst GoodWords (same-some is)
+          (one-more (λ word. (text : List ℕ) × (word ≡ written text)) words.texts (written text) texts (text, refl), numbers)
+keeps-word types least most limits words (Json.Num text) next (texts, numbers) is = go (types.whole || types.number) is
+  where
+    take : (number : Option Number) → read_number text ≡ number → take_number types limits words text number ≡ some next → GoodWords next
+    take none _ never = absurd (grind_qf only never)
+    take (some number) known is = add ((types.number || is_whole number) && within limits number) is
+      where
+        add : (it : Bool) → some (cond it (record words { numbers = words.numbers ++ [ text ]; }) words) ≡ some next → GoodWords next
+        add false is = subst GoodWords (same-some is) (texts, numbers)
+        add true is =
+            subst GoodWords (same-some is)
+              (texts, one-more (λ word. (0 < length word) × (all_of_number word ≡ true)) words.numbers text numbers (read-is-number text number known))
+    go : (a : Bool) → cond a (take_number types limits words text (read_number text)) (some words) ≡ some next → GoodWords next
+    go false is = subst GoodWords (same-some is) (texts, numbers)
+    go true is = take (read_number text) refl is
+
+keeps-words : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (items : List Json) (words next : Words) → GoodWords words
+    → take_words types least most limits (some words) items ≡ some next → GoodWords next
+keeps-words types least most limits [] words next good is = subst GoodWords (same-some is) good
+keeps-words types least most limits (item ∷ rest) words next good is =
+    go (λ it good is. keeps-words types least most limits rest it next good is) (take_word types least most limits words item) refl is
+  where
+    go : ((it : Words) → GoodWords it → take_words types least most limits (some it) rest ≡ some next → GoodWords next) → (it : Option Words) → take_word types least most limits words item ≡ it → take_words types least most limits it rest ≡ some next → GoodWords next
+    go _ none _ never = absurd (grind_qf only (no-words rest, never))
+      where
+        no-words : (rest : List Json) → take_words types least most limits none rest ≡ none
+        no-words [] = refl
+        no-words (_ ∷ _) = refl
+    go later (some it) step is = later it (keeps-word types least most limits words item it good step) is
+
+abbrev MayGood : Option Words → Type 0
+MayGood none = Unit {0}
+MayGood (some words) = GoodWords words
+
+words-good : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (value : Option Json) (words : Option Words)
+    → words_in types least most limits value ≡ some words → MayGood words
+words-good types least most limits none words is = subst MayGood (same-some is) tt
+words-good types least most limits (some Json.Null) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Bool _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Num _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Str _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Obj _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Arr items)) words is = go (words_of types least most limits (json-Json-list-view items)) refl is
+  where
+    go : (it : Option Words) → words_of types least most limits (json-Json-list-view items) ≡ it → and_then it (λ words. some (some words)) ≡ some words
+        → MayGood words
+    go none _ never = absurd (grind_qf only never)
+    go (some it) found is =
+        subst MayGood (same-some is)
+          (inside (is_empty (json-Json-list-view items) || ltb 4096 (length (json-Json-list-view items))) found)
+      where
+        inside : (a : Bool) → cond a none (take_words types least most limits (some no_words) (json-Json-list-view items)) ≡ some it → GoodWords it
+        inside true never = absurd (grind_qf only never)
+        inside false is =
+            keeps-words types least most limits (json-Json-list-view items) no_words it
+              ((λ _ _ never. absurd (grind_qf only never)), (λ _ _ never. absurd (grind_qf only never))) is
+
+written-long : (text : List ℕ) → ¬ (written text ≡ [])
+written-long text never = let long = length-more (escapes text) [ 34 ] in let none = ap length never in omega only (long, none)
+
+good-texts : (words : List (List ℕ)) → AreTexts words → GoodTexts (texts_of words)
+good-texts [] _ = tt
+good-texts (word ∷ rest) all =
+    (omega,
+      (λ i never. let (text, is) = all i [] never in written-long text (sym is)),
+      (λ i j one more at-i at-j.
+        let (text, is) = all i one at-i in
+        let (text', is') = all j (one ++ more) at-j in
+        (same-text text text' more (ap (◌++ more) (sym is) ∙ is')).1))
+
+good-numbers : (words : List (List ℕ)) → AreNumbers words → GoodNumbers (numbers_of words)
+good-numbers [] _ = tt
+good-numbers (word ∷ rest) all = (omega, all)
+
+most-fits : (least : ℕ) (most : Option ℕ) → at_most least most ≡ true → AtMost most least
+most-fits least none _ = tt
+most-fits least (some most) is = grind_qf only is
+
+plain-good : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (words : Option Words) → FineLimits limits → MayGood words
+    → GoodTexts (plain_of types least most limits words).text × GoodNumbers (plain_of types least most limits words).number
+plain-good types least most limits (some words) _ (texts, numbers) = (good-texts words.texts texts, good-numbers words.numbers numbers)
+plain-good types least most limits none fine _ = (text (types.text && at_most least most) refl, number (types.whole || types.number))
+  where
+    text : (is : Bool) → (types.text && at_most least most) ≡ is → GoodTexts (cond is (Texts.Any least most) Texts.Never)
+    text false _ = tt
+    text true is = most-fits least most (grind_qf only is)
+    number : (is : Bool) → GoodNumbers (cond is (free_numbers types.number limits) Numbers.Never)
+    number false = tt
+    number true = limited (is_open limits)
+      where
+        limited : (is : Bool) → GoodNumbers (cond is (Numbers.Any types.number) (numbers_within types.number (range_of limits)))
+        limited true = tt
+        limited false = some-one (some_number types.number (range_of limits)) refl
+          where
+            some-one : (is : Bool) → some_number types.number (range_of limits) ≡ is
+                → GoodNumbers (cond is (Numbers.Within types.number (range_of limits)) Numbers.Never)
+            some-one false _ = tt
+            some-one true is = let (below, above) = range-good limits fine in (below, above, is)
+
+-- ## The names of an object
+
+abbrev GoodNamed : List Property → Type 0
+GoodNamed names = GoodProperties names × AreProper (tree-Property-list-back names)
+
+abbrev MayNamed : Option Kept → Type 0
+MayNamed none = Unit {0}
+MayNamed (some kept) = GoodNamed kept.names
+
+-- Whether a name has to be there says nothing of the rest.
+required-length : (at : ℕ) (names : List Property) → length (require_at at names) ≡ length names
+required-length _ [] = refl
+required-length zero (Property.make _ _ _ ∷ _) = refl
+required-length (suc at) (_ ∷ rest) = ap suc (required-length at rest)
+
+required-named : (at : ℕ) (names : List Property) (i : ℕ) (name : List ℕ) → IsNamed (require_at at names) i name → IsNamed names i name
+required-named _ [] _ _ it = it
+required-named zero (Property.make one was value ∷ rest) zero name (needed, it, is) =
+    (was, value, let same : one ≡ name = grind_qf only is in ap (λ name. some (Property.make name was value)) same)
+required-named zero (Property.make _ _ _ ∷ _) (suc _) name it = it
+required-named (suc _) (_ ∷ _) zero name it = it
+required-named (suc at) (_ ∷ rest) (suc i) name it = required-named at rest i name it
+
+required-proper : (at : ℕ) (names : List Property) → AreProper (tree-Property-list-back names) → AreProper (tree-Property-list-back (require_at at names))
+required-proper _ [] _ = tt
+required-proper zero (Property.make _ _ _ ∷ _) it = it
+required-proper (suc at) (Property.make _ _ _ ∷ rest) (one, all) = (one, required-proper at rest all)
+
+required-good : (at : ℕ) (names : List Property) → GoodNamed names → GoodNamed (require_at at names)
+required-good at names ((few, apart, texts), proper) =
+    ((let same = required-length at names in omega only (few, same),
+        (λ i j name one other. apart i j name (required-named at names i name one) (required-named at names j name other)),
+        (λ i name it. texts i name (required-named at names i name it))),
+      required-proper at names proper)
+
+nowhere-named : (from : ℕ) (name : List ℕ) (names : List Property) → place_from from name names ≡ none → (i : ℕ) → IsNamed names i name → ⊥
+nowhere-named from name [] _ i (_, _, never) = grind_qf only never
+nowhere-named from name (Property.make other was value ∷ rest) is i it = go (nowhere-named (from + 1) name rest) (text_eq other name) refl is i it
+  where
+    go : (place_from (from + 1) name rest ≡ none → (i : ℕ) → IsNamed rest i name → ⊥) → (same : Bool) → text_eq other name ≡ same → cond same (some from) (place_from (from + 1) name rest) ≡ none → (i : ℕ)
+        → IsNamed (Property.make other was value ∷ rest) i name → ⊥
+    go _ true _ never _ _ = grind_qf only never
+    go _ false differs is zero (_, _, here) =
+        let same : other ≡ name = grind_qf only here in
+        let self = text-self name in grind_qf only (differs, self, same)
+    go later false differs is (suc i) it = later is i it
+
+named-end : (names : List Property) (it : Property) (i : ℕ) (name : List ℕ) → IsNamed (names ++ [ it ]) i name
+    → IsNamed names i name ⊎ ((i ≡ length names) × ((required : Bool) × (value : Schema) × (it ≡ Property.make name required value)))
+named-end names it i name (required, value, is) = elim (end-or-not names it i is) [
+  | inl there ↦ inl (required, value, there)
+  | inr (at, same) ↦ inr (at, (required, value, sym same))
+]
+
+named-small : (names : List Property) (i : ℕ) (name : List ℕ) → IsNamed names i name → i < length names
+named-small names i name (_, _, is) = there-small names i is
+
+proper-end : (names : List Property) (name : List ℕ) (required : Bool) (value : Schema) → AreProper (tree-Property-list-back names) → Proper value
+    → AreProper (tree-Property-list-back (names ++ [ Property.make name required value ]))
+proper-end [] _ _ _ _ last = (last, tt)
+proper-end (Property.make _ _ _ ∷ names) name required value (one, all) last = (one, proper-end names name required value all last)
+
+-- One more name, which isn't there yet.
+added-good : (names : List Property) (name : List ℕ) (required : Bool) (value : Schema) → GoodNamed names → is_utf8 name ≡ true
+    → ((i : ℕ) → IsNamed names i name → ⊥) → length names < 128 → Proper value → GoodNamed (names ++ [ Property.make name required value ])
+added-good names name required value ((few, apart, texts), proper) text new room last =
+    ((let longer = length-more names [ Property.make name required value ] in omega only (longer, room), differ, right),
+      proper-end names name required value proper last)
+  where
+    differ : (i j : ℕ) (one : List ℕ) → IsNamed (names ++ [ Property.make name required value ]) i one
+        → IsNamed (names ++ [ Property.make name required value ]) j one → i ≡ j
+    differ i j one first second =
+        elim (named-end names (Property.make name required value) i one first) [
+          | inl old ↦ elim (named-end names (Property.make name required value) j one second) [
+              | inl old' ↦ apart i j one old old'
+              | inr (_, (_, _, same)) ↦ let is : name ≡ one = grind_qf only same in absurd (new i (subst (IsNamed names i) (sym is) old))
+            ]
+          | inr (at, (_, _, same)) ↦ elim (named-end names (Property.make name required value) j one second) [
+              | inl old' ↦ let is : name ≡ one = grind_qf only same in absurd (new j (subst (IsNamed names j) (sym is) old'))
+              | inr (at', _) ↦ at ∙ sym at'
+            ]
+        ]
+    right : (i : ℕ) (one : List ℕ) → IsNamed (names ++ [ Property.make name required value ]) i one → is_utf8 one ≡ true
+    right i one it = elim (named-end names (Property.make name required value) i one it) [
+      | inl old ↦ texts i one old
+      | inr (_, (_, _, same)) ↦ let is : name ≡ one = grind_qf only same in subst (λ it. is_utf8 it ≡ true) is text
+    ]
+
+need-good : (room : ℕ) (more : Bool) (kept : Kept) (name : List ℕ) → GoodNamed kept.names → is_utf8 name ≡ true
+    → MayNamed (need room more kept name)
+need-good room more kept name good text = go (place_of name kept.names) refl
+  where
+    go : (at : Option ℕ) → place_of name kept.names ≡ at → MayNamed (add_need room more kept name at)
+    go (some at) _ = required-good at kept.names good
+    go none is = inside more (leb room 1) (leb 128 (length kept.names)) refl
+      where
+        inside : (a b c : Bool) → leb 128 (length kept.names) ≡ c
+            → MayNamed (cond a (cond b (some kept)
+                (cond c none (some (record kept { names = kept.names ++ [ Property.make name true Schema.Any ]; })))) (some (record kept { missing = true; })))
+        inside false _ _ _ = good
+        inside true true _ _ = good
+        inside true false true _ = tt
+        inside true false false small =
+            added-good kept.names name true Schema.Any good text (nowhere-named 0 name kept.names is) (grind_qf only small) tt
+
+abbrev AreFine : List (List ℕ) → Type 0
+AreFine [] = Unit {0}
+AreFine (name ∷ rest) = (is_utf8 name ≡ true) × AreFine rest
+
+all-good : (room : ℕ) (more : Bool) (names : List (List ℕ)) (kept : Option Kept) → AreFine names → MayNamed kept → MayNamed (need_all room more kept names)
+all-good room more [] none _ _ = tt
+all-good room more (_ ∷ _) none _ _ = tt
+all-good room more [] (some kept) _ good = good
+all-good room more (name ∷ rest) (some kept) (text, fine) good = all-good room more rest (need room more kept name) fine (need-good room more kept name good text)
+
+abbrev MayFine : Option (List (List ℕ)) → Type 0
+MayFine none = Unit {0}
+MayFine (some names) = AreFine names
+
+fine-end : (names : List (List ℕ)) (name : List ℕ) → AreFine names → is_utf8 name ≡ true → AreFine (names ++ [ name ])
+fine-end [] _ _ last = (last, tt)
+fine-end (_ ∷ names) name (one, all) last = (one, fine-end names name all last)
+
+required-fine : (found : List (List ℕ)) (items : List Json) → AreFine found → MayFine (required found items)
+required-fine found [] fine = fine
+required-fine found (Json.Str name ∷ rest) fine = go (required-fine (found ++ [ name ]) rest) (name_fine name && not (among name found)) refl
+  where
+    go : (AreFine (found ++ [ name ]) → MayFine (required (found ++ [ name ]) rest)) → (is : Bool) → (name_fine name && not (among name found)) ≡ is → MayFine (cond is (required (found ++ [ name ]) rest) none)
+    go _ false _ = tt
+    go later true is = later (fine-end found name fine (grind_qf only is))
+required-fine found (Json.Null ∷ _) _ = tt
+required-fine found (Json.Bool _ ∷ _) _ = tt
+required-fine found (Json.Num _ ∷ _) _ = tt
+required-fine found (Json.Arr _ ∷ _) _ = tt
+required-fine found (Json.Obj _ ∷ _) _ = tt
+
+required-in-fine : (value : Option Json) → MayFine (required_in value)
+required-in-fine none = tt
+required-in-fine (some Json.Null) = tt
+required-in-fine (some (Json.Bool _)) = tt
+required-in-fine (some (Json.Num _)) = tt
+required-in-fine (some (Json.Str _)) = tt
+required-in-fine (some (Json.Obj _)) = tt
+required-in-fine (some (Json.Arr items)) = go (ltb 128 (length (json-Json-list-view items)))
+  where
+    go : (is : Bool) → MayFine (cond is none (required [] (json-Json-list-view items)))
+    go true = tt
+    go false = required-fine [] (json-Json-list-view items) tt
+
+names-part-good : (room : ℕ) (entries : List Entry) (names : List Property) (more : Bool) → GoodNamed names → MayNamed (names_part room entries names more)
+names-part-good room entries names more good = go (required_in (find (ascii "required") entries)) (required-in-fine (find (ascii "required") entries))
+  where
+    go : (it : Option (List (List ℕ))) → MayFine it
+        → MayNamed (and_then it λ required. need_all room more (some (record { names = names; missing = false; })) required)
+    go none _ = tt
+    go (some it) fine = all-good room more it (some (record { names = names; missing = false; })) fine good
+
+-- ## The names of properties
+
+has-front : (name : List ℕ) (before after : List Entry) → has_key name before ≡ true → has_key name (before ++ after) ≡ true
+has-front name [] _ never = absurd (grind_qf only never)
+has-front name (Entry.make key _ ∷ before) after is = go (text_eq key name) (has-front name before after) is
+  where
+    go : (here : Bool) → (has_key name before ≡ true → has_key name (before ++ after) ≡ true) → (here || has_key name before) ≡ true
+        → (here || has_key name (before ++ after)) ≡ true
+    go true _ _ = refl
+    go false later is = later is
+
+has-end : (name : List ℕ) (value : Json) (before : List Entry) → has_key name (before ++ [ Entry.make name value ]) ≡ true
+has-end name value [] = rw (text-self name) refl
+has-end name value (Entry.make key _ ∷ before) = go (text_eq key name) (has-end name value before)
+  where
+    go : (here : Bool) {rest : Bool} → rest ≡ true → (here || rest) ≡ true
+    go true _ = refl
+    go false is = is
+
+fine-key : (before after : List Entry) → names_fine before after ≡ true → (i : ℕ) (name : List ℕ) (value : Json)
+    → get_elem? after i ≡ some (Entry.make name value) → (name_fine name ≡ true) × (has_key name before ≡ false)
+fine-key before [] _ _ _ _ never = absurd (grind_qf only never)
+fine-key before (Entry.make key it ∷ rest) fine zero name value is =
+    let same : key ≡ name = grind_qf only is in
+    subst (λ name. (name_fine name ≡ true) × (has_key name before ≡ false)) same (grind_qf only fine, grind_qf only fine)
+fine-key before (Entry.make key it ∷ rest) fine (suc i) name value is =
+    let (one, new) = fine-key (before ++ [ Entry.make key it ]) rest (grind_qf only fine) i name value is in
+    (one, go (has_key name before) refl new)
+  where
+    go : (was : Bool) → has_key name before ≡ was → has_key name (before ++ [ Entry.make key it ]) ≡ false → has_key name before ≡ false
+    go false is _ = is
+    go true is never = let still = has-front name before [ Entry.make key it ] is in absurd (grind_qf only (still, never))
+
+keys-apart : (before after : List Entry) → names_fine before after ≡ true → (i j : ℕ) (name : List ℕ) (one other : Json)
+    → get_elem? after i ≡ some (Entry.make name one) → get_elem? after j ≡ some (Entry.make name other) → i ≡ j
+keys-apart before [] _ _ _ _ _ _ never _ = absurd (grind_qf only never)
+keys-apart before (_ ∷ _) _ zero zero _ _ _ _ _ = refl
+keys-apart before (Entry.make key it ∷ rest) fine zero (suc j) name one other at-i at-j =
+    twice before key it rest fine j name one other at-i at-j
+  where
+    twice : (before : List Entry) (key : List ℕ) (it : Json) (rest : List Entry) → names_fine before (Entry.make key it ∷ rest) ≡ true
+        → (j : ℕ) (name : List ℕ) (one other : Json) → some (Entry.make key it) ≡ some (Entry.make name one)
+        → get_elem? rest j ≡ some (Entry.make name other) → {A : Type 0} → A
+    twice before key it rest fine j name one other here there =
+        let same : key ≡ name = grind_qf only here in
+        let (_, new) = fine-key (before ++ [ Entry.make key it ]) rest (grind_qf only fine) j name other there in
+        let old = has-end key it before in
+        absurd (grind_qf only (new, old, same))
+keys-apart before (Entry.make key it ∷ rest) fine (suc i) zero name one other at-i at-j =
+    let same : key ≡ name = grind_qf only at-j in
+    let (_, new) = fine-key (before ++ [ Entry.make key it ]) rest (grind_qf only fine) i name one at-i in
+    let old = has-end key it before in
+    absurd (grind_qf only (new, old, same))
+keys-apart before (Entry.make key it ∷ rest) fine (suc i) (suc j) name one other at-i at-j =
+    ap suc (keys-apart (before ++ [ Entry.make key it ]) rest (grind_qf only fine) i j name one other at-i at-j)
+
+-- ## All of it
+
+then-good : {A B : Type 0} (P : Option B → Type 0) (it : Option A) (next : A → Option B) → P none → ((a : A) → it ≡ some a → P (next a))
+    → P (and_then it next)
+then-good P none next nothing _ = nothing
+then-good P (some a) next _ something = something a refl
+
+abbrev pub MayProper : Option Schema → Type 0
+MayProper none = Unit {0}
+MayProper (some schema) = Proper schema
+
+abbrev MayAll : Option (List Property) → Type 0
+MayAll none = Unit {0}
+MayAll (some names) = GoodNamed names
+
+made-good : (room : ℕ) (entries : List Entry) (named : Option Types) (names : List Property) (items : Schema) → GoodNamed names → Proper items
+    → MayProper (made room entries named names items)
+made-good room entries named names items good proper =
+    let types = types_or_all named in
+    then-good MayProper (open_in (find (ascii "additionalProperties") entries)) _ tt λ more _.
+    then-good MayProper (names_part room entries names more) _ tt λ kept kept-is.
+    then-good MayProper (count_in (find (ascii "minItems") entries)) _ tt λ least _.
+    then-good MayProper (count_in (find (ascii "maxItems") entries)) _ tt λ most _.
+    then-good MayProper (count_in (find (ascii "minLength") entries)) _ tt λ shortest _.
+    then-good MayProper (count_in (find (ascii "maxLength") entries)) _ tt λ longest _.
+    then-good MayProper (limits_in entries) _ tt λ limits limits-is.
+    then-good MayProper (words_in types (or_zero shortest) longest limits (find (ascii "enum") entries)) _ tt λ words words-is.
+    let (properties, all) = subst MayNamed kept-is (names-part-good room entries names more good) in
+    let (texts, numbers) = plain-good types (or_zero shortest) longest limits words (limits-fine entries limits limits-is)
+        (words-good types (or_zero shortest) longest limits (find (ascii "enum") entries) words words-is) in
+    (texts, numbers, subst GoodProperties (sym (tree-Property-list-view-back kept.names)) properties,
+      (λ is. most-fits (or_zero least) most (last (not (is_there words)) types.list (at_most (or_zero least) most) is)), all, proper)
+  where
+    last : (a b c : Bool) → (a && b && c) ≡ true → c ≡ true
+    last true true _ is = is
+    last true false _ never = absurd (grind_qf only never)
+    last false _ _ never = absurd (grind_qf only never)
+
+-- The names come from the entries, one by one.
+abbrev FromKeys : Option (List Property) → List Entry → Type 0
+FromKeys none _ = Unit {0}
+FromKeys (some names) entries =
+    (length names ≡ length entries) × AreProper (tree-Property-list-back names)
+      × ((i : ℕ) (name : List ℕ) → IsNamed names i name → (value : Json) × (get_elem? entries i ≡ some (Entry.make name value)))
+
+mutual
+  pub read-proper : (json : Json) (room : ℕ) → MayProper (read json room)
+  read-proper Json.Null _ = tt
+  read-proper (Json.Bool _) _ = tt
+  read-proper (Json.Num _) _ = tt
+  read-proper (Json.Str _) _ = tt
+  read-proper (Json.Arr _) _ = tt
+  read-proper (Json.Obj entries) room =
+      go (types_in (find (ascii "type") (json-Entry-list-view entries))) (properties_in entries (room - 1)) (properties-in-proper entries (room - 1))
+        (items_in entries (room - 1)) (items-proper entries (room - 1))
+    where
+      go : (types : Option (Option Types)) (names : Option (List Property)) → MayAll names → (items : Option Schema) → MayProper items
+          → MayProper (made_with room (json-Entry-list-view entries) types names items)
+      go none _ _ _ _ = tt
+      go (some types) names good items proper = inside (keys_fine types [] (json-Entry-list-view entries) && may_nest types room) names good items proper
+        where
+          inside : (is : Bool) (names : Option (List Property)) → MayAll names → (items : Option Schema) → MayProper items
+              → MayProper (cond is (and_then names λ names. and_then items λ items. made room (json-Entry-list-view entries) types names items) none)
+          inside false _ _ _ _ = tt
+          inside true none _ _ _ = tt
+          inside true (some _) _ none _ = tt
+          inside true (some names) good (some items) proper = made-good room (json-Entry-list-view entries) types names items good proper
+
+  properties-proper : (json : Json) (room : ℕ) → MayAll (properties json room)
+  properties-proper Json.Null _ = tt
+  properties-proper (Json.Bool _) _ = tt
+  properties-proper (Json.Num _) _ = tt
+  properties-proper (Json.Str _) _ = tt
+  properties-proper (Json.Arr _) _ = tt
+  properties-proper (Json.Obj entries) room =
+      go (ltb 128 (length (json-Entry-list-view entries))) refl (names_fine [] (json-Entry-list-view entries)) refl (each entries room)
+        (each-proper entries room)
+    where
+      go : (many : Bool) → ltb 128 (length (json-Entry-list-view entries)) ≡ many → (fine : Bool) → names_fine [] (json-Entry-list-view entries) ≡ fine
+          → (names : Option (List Property)) → FromKeys names (json-Entry-list-view entries) → MayAll (cond (many || not fine) none names)
+      go true _ _ _ _ _ = tt
+      go false _ false _ _ _ = tt
+      go false _ true _ none _ = tt
+      go false few true fine (some names) (same, all, keys) =
+          ((let short : length (json-Entry-list-view entries) ≤ 128 = grind_qf only few in omega only (short, same),
+              (λ i j name one other.
+                let (a, at-i) = keys i name one in
+                let (b, at-j) = keys j name other in
+                keys-apart [] (json-Entry-list-view entries) fine i j name a b at-i at-j),
+              (λ i name it.
+                let (value, at) = keys i name it in
+                let (is, _) = fine-key [] (json-Entry-list-view entries) fine i name value at in
+                grind_qf only is)),
+            all)
+
+  each-proper : (entries : Entries) (room : ℕ) → FromKeys (each entries room) (json-Entry-list-view entries)
+  each-proper json-Entry-list-nil _ = (refl, tt, λ _ _ (_, _, never). absurd (grind_qf only never))
+  each-proper (json-Entry-list-cons (Entry.make name value) rest) room =
+      go (read value room) (read-proper value room) (each rest room) (each-proper rest room)
+    where
+      go : (it : Option Schema) → MayProper it → (names : Option (List Property)) → FromKeys names (json-Entry-list-view rest)
+          → FromKeys (first_property name it names) (Entry.make name value ∷ json-Entry-list-view rest)
+      go none _ _ _ = tt
+      go (some _) _ none _ = tt
+      go (some schema) proper (some names) (same, all, keys) = (ap suc same, (proper, all), λ i it named. key i it named)
+        where
+          key : (i : ℕ) (it : List ℕ) → IsNamed (Property.make name false schema ∷ names) i it
+              → (found : Json) × (get_elem? (Entry.make name value ∷ json-Entry-list-view rest) i ≡ some (Entry.make it found))
+          key zero it (_, _, is) = (value, let one : name ≡ it = grind_qf only is in ap (λ name. some (Entry.make name value)) one)
+          key (suc i) it named = keys i it named
+
+  properties-in-proper : (entries : Entries) (room : ℕ) → MayAll (properties_in entries room)
+  properties-in-proper json-Entry-list-nil _ = none-there
+    where
+      none-there : GoodNamed []
+      none-there = ((omega, (λ _ _ _ (_, _, never) _. absurd (grind_qf only never)), (λ _ _ (_, _, never). absurd (grind_qf only never))), tt)
+  properties-in-proper (json-Entry-list-cons (Entry.make key value) rest) room =
+      go (text_eq key (ascii "properties")) (properties-proper value room) (properties-in-proper rest room)
+    where
+      go : (is : Bool) → MayAll (properties value room) → MayAll (properties_in rest room)
+          → MayAll (cond is (properties value room) (properties_in rest room))
+      go true it _ = it
+      go false _ it = it
+
+  items-proper : (entries : Entries) (room : ℕ) → MayProper (items_in entries room)
+  items-proper json-Entry-list-nil _ = tt
+  items-proper (json-Entry-list-cons (Entry.make key value) rest) room =
+      go (text_eq key (ascii "items")) (read-proper value room) (items-proper rest room)
+    where
+      go : (is : Bool) → MayProper (read value room) → MayProper (items_in rest room) → MayProper (cond is (read value room) (items_in rest room))
+      go true it _ = it
+      go false _ it = it

@@ -13,6 +13,11 @@ name_fits = record {
   loop-byte = λ now. orders.each_fits specs.is_mark now.byte-iterator ≡ orders.each_fits specs.is_mark now.name.now;
 }
 
+abbrev pub path_fits {𝓁} : given.path_fits-given {𝓁, _}
+path_fits = record {
+  loop-byte = λ now. orders.each_fits specs.is_named now.byte-iterator ≡ orders.each_fits specs.is_named now.path.now;
+}
+
 abbrev pub same_bytes {𝓁} : given.same_bytes-given {𝓁, _}
 same_bytes = record {
   loop-index = λ now.

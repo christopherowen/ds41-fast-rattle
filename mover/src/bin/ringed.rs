@@ -327,6 +327,19 @@ impl Exam {
         Ok(())
     }
 
+    /// Sums of which each rank gets a quarter.
+    fn quarters(&mut self) -> Result<()> {
+        for (i, each) in [4, 1000, 70_001, 819_200, (9 << 18) + 4].into_iter().enumerate() {
+            self.turn += 1;
+            let on = if i % 2 == 1 { &self.beside } else { &self.main };
+            let from = self.put(&self.numbers(RANKS * each))?;
+            let mut to = self.put(&vec![0u16; each])?;
+            self.ring.sum_to_owners(on, &on.read(&from, ..)?, &mut on.write(&mut to, ..)?)?;
+            self.same("a quarter of the sums", &to, |i| half(sum(self.turn, self.rank * each + i)))?;
+        }
+        Ok(())
+    }
+
     /// The bands of a long prompt: kernels put what each other rank adds up right where it goes out from, and this
     /// rank's quarter beside it.
     fn bands(&mut self) -> Result<()> {
@@ -395,12 +408,13 @@ impl Exam {
 
     fn all(&mut self) -> Result<()> {
         // More than three slots, with everything between everything else.
-        let parts: [(&str, fn(&mut Self) -> Result<()>); 7] = [
+        let parts: [(&str, fn(&mut Self) -> Result<()>); 8] = [
             ("sums", Self::sums),
             ("sums in waves", Self::waves),
             ("gathers", Self::gathers),
             ("gathers of placed rows", Self::placed_gathers),
             ("swaps", Self::swaps),
+            ("quarters of sums", Self::quarters),
             ("bands", Self::bands),
             ("what goes from CPU to CPU", Self::hosts),
         ];
@@ -479,7 +493,7 @@ fn serve() -> Result<()> {
             Ok((ring, Rc::new(store::Missing)))
         })
     };
-    pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, connect), exam })
+    pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, Ok(connect)), exam })
 }
 
 fn main() {

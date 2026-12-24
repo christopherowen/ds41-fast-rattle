@@ -5,11 +5,12 @@
 
 use super::{EPSILON, Rows};
 use crate::check;
+use crate::device::Stream;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::Fixed;
 use crate::model::HIDDEN;
-use crate::ring::{Mixing, Sent};
+use crate::ring::{Meanwhile, Mixing, Sent};
 use crate::weights::Mix;
 use std::mem::swap;
 use std::ops::Range;
@@ -278,8 +279,25 @@ impl Rows {
     /// Only the sum, into `output`. It ends the last layer of a graph.
     pub fn sum(&mut self, on: On<'_>, half: Half, rows: usize, sent: Sent) -> Result<()> {
         let On { stream, ring, .. } = on;
-        sent.sum(ring, stream, &mut stream.write(&mut self.output, ..rows * HIDDEN)?)?;
-        stream.wait_for(&self.mixed[half as usize])
+        let mut mixed = |on: &Stream| on.wait_for(&self.mixed[half as usize]);
+        sent.sum(ring, stream, &mut stream.write(&mut self.output, ..rows * HIDDEN)?, Some(&mut mixed))
+    }
+
+    /// The same for prompts, where the kernels may still have to send: then `sent` is None. With a `mix` for all rows,
+    /// `share` runs while the numbers are on their way.
+    pub fn sum_and_share(&mut self, on: On<'_>, mix: Option<&Mix>, rows: usize, sent: Option<Sent>) -> Result<()> {
+        let On { stream, ring, .. } = on;
+        let mut output = self.output.take();
+        let mut share = |stream: &Stream| mix.map_or(Ok(()), |mix| self.share(On { stream, ..on }, mix, rows, rows));
+        let done = stream.write(&mut output, ..rows * HIDDEN).and_then(|mut values| {
+            let meanwhile: Meanwhile<'_> = if mix.is_some() { Some(&mut share) } else { None };
+            match sent {
+                Some(sent) => sent.sum(ring, stream, &mut values, meanwhile),
+                None => ring.sum(stream, &mut values, meanwhile),
+            }
+        });
+        self.output = output;
+        done
     }
 
     /// What was next is now. Each half of a layer ends so, whichever kernel mixes.

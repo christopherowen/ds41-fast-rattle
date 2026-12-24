@@ -1,0 +1,125 @@
+-- What a text is made of, up to its characters.
+--
+-- A text is a list of bytes. A `Lang` says of a text whether it is one of those that are meant. Most of these are given
+-- another one, `K`, for what has to come after: a text belongs to `Byte 44 K` if it starts with a comma and `K` holds of
+-- the rest.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Lang : Type 1
+Lang = List ℕ → Type 0
+
+abbrev pub Never : Lang
+Never _ = ⊥
+
+abbrev pub End : Lang
+End [] = Unit {0}
+End (_ ∷ _) = ⊥
+
+abbrev pub Byte : ℕ → Lang → Lang
+Byte _ _ [] = ⊥
+Byte b K (c ∷ rest) = (c ≡ b) × K rest
+
+-- All these bytes.
+abbrev pub Begins : List ℕ → Lang → Lang
+Begins [] K = K
+Begins (b ∷ more) K = Byte b (Begins more K)
+
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 32 || (eqb c 9 || (eqb c 10 || eqb c 13))
+
+-- At most so many spaces, tabs and ends of lines.
+abbrev pub Gap : (most : ℕ) → Lang → Lang
+Gap _ K [] = K []
+Gap zero K (c ∷ rest) = K (c ∷ rest)
+Gap (suc most) K (c ∷ rest) = K (c ∷ rest) ⊎ ((is_space c ≡ true) × Gap most K rest)
+
+-- ## Characters
+
+-- A character's bytes in UTF-8.
+abbrev pub utf8 : ℕ → List ℕ
+utf8 c = cond (ltb c 128) [ c ] (
+    cond (ltb c 2048) [ 192 + c / 64, 128 + c % 64 ] (
+      cond (ltb c 65536) [ 224 + c / 4096, 128 + c / 64 % 64, 128 + c % 64 ]
+        [ 240 + c / 262144, 128 + c / 4096 % 64, 128 + c / 64 % 64, 128 + c % 64 ]))
+
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit c =
+    cond (leb 48 c && leb c 57) (some (c - 48)) (cond (leb 97 c && leb c 102) (some (c - 97 + 10))
+      (cond (leb 65 c && leb c 70) (some (c - 65 + 10)) none))
+
+-- What stands after a backslash, and what it means. `u` isn't here.
+abbrev pub escaped : ℕ → Option ℕ
+escaped c =
+    cond (eqb c 34 || (eqb c 92 || eqb c 47)) (some c) (cond (eqb c 98) (some 8) (cond (eqb c 102) (some 12)
+      (cond (eqb c 110) (some 10) (cond (eqb c 114) (some 13) (cond (eqb c 116) (some 9) none)))))
+
+-- The first byte of a character that stands for itself: how many come after it, and between which numbers the next one is.
+-- The ones after that are from 128 to 191. This is the table of RFC 3629, without the quote, the backslash and what is
+-- below the space.
+abbrev pub first_byte : ℕ → Option (ℕ × ℕ × ℕ)
+first_byte c =
+    cond (ltb c 32 || (eqb c 34 || eqb c 92)) none (cond (ltb c 128) (some (0, 0, 0)) (cond (ltb c 194) none
+      (cond (ltb c 224) (some (1, 128, 191)) (cond (eqb c 224) (some (2, 160, 191)) (cond (eqb c 237) (some (2, 128, 159))
+        (cond (ltb c 240) (some (2, 128, 191)) (cond (eqb c 240) (some (3, 144, 191)) (cond (ltb c 244) (some (3, 128, 191))
+          (cond (eqb c 244) (some (3, 128, 143)) none)))))))))
+
+-- The halves of a pair.
+abbrev pub is_high : ℕ → Bool
+is_high unit = eqb (unit / 1024) 54
+
+abbrev pub is_low : ℕ → Bool
+is_low unit = eqb (unit / 1024) 55
+
+abbrev pub joined : (high low : ℕ) → ℕ
+joined high low = 65536 + high % 1024 * 1024 + low % 1024
+
+-- So many digits, after which `K` gets the number.
+abbrev pub Hex : (left value : ℕ) → (ℕ → Lang) → Lang
+Hex zero value K text = K value text
+Hex (suc _) _ _ [] = ⊥
+Hex (suc left) value K (c ∷ rest) = (digit : ℕ) × (hex_digit c ≡ some digit) × Hex left (16 * value + digit) K rest
+
+-- A character, and what it means. `K` gets that: `so_far` with the character's bytes in UTF-8, which `add` adds one by one.
+mod _ {A : Type 0} (add : A → ℕ → A) where
+  abbrev pub add_all : A → List ℕ → A
+  add_all so_far [] = so_far
+  add_all so_far (c ∷ rest) = add_all (add so_far c) rest
+
+  abbrev pub Raw : (left low high : ℕ) → A → (A → Lang) → Lang
+  Raw zero _ _ so_far K text = K so_far text
+  Raw (suc _) _ _ _ _ [] = ⊥
+  Raw (suc left) low high so_far K (c ∷ rest) = (low ≤ c × c ≤ high) × Raw left 128 191 (add so_far c) K rest
+
+  abbrev pub RawFrom : Option (ℕ × ℕ × ℕ) → A → (A → Lang) → Lang
+  RawFrom none _ _ _ = ⊥
+  RawFrom (some (left, low, high)) so_far K text = Raw left low high so_far K text
+
+  abbrev pub SecondHalf : A → (A → Lang) → (high low : ℕ) → Lang
+  SecondHalf so_far K high low text = (is_low low ≡ true) × K (add_all so_far (utf8 (joined high low))) text
+
+  -- After four digits.
+  abbrev pub Unit16 : A → (A → Lang) → ℕ → Lang
+  Unit16 so_far K unit text =
+      cond (is_high unit) (Byte 92 (Byte 117 (Hex 4 0 (SecondHalf so_far K unit))) text)
+        ((is_low unit ≡ false) × K (add_all so_far (utf8 unit)) text)
+
+  abbrev pub Meant : Option ℕ → A → (A → Lang) → Lang
+  Meant none _ _ _ = ⊥
+  Meant (some c) so_far K text = K (add so_far c) text
+
+  -- After a backslash.
+  abbrev pub Escape : A → (A → Lang) → Lang
+  Escape _ _ [] = ⊥
+  Escape so_far K (c ∷ rest) = cond (eqb c 117) (Hex 4 0 (Unit16 so_far K) rest) (Meant (escaped c) so_far K rest)
+
+  abbrev pub Character : A → (A → Lang) → Lang
+  Character _ _ [] = ⊥
+  Character so_far K (c ∷ rest) = cond (eqb c 92) (Escape so_far K rest) (RawFrom (first_byte c) (add so_far c) K rest)

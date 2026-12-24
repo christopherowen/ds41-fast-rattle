@@ -38,6 +38,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `passes/pause.rs` | a chunk of a prompt that stops between two layers |
 | `faults.rs` | what kernels find wrong, and whose rows it was |
 | `drafter.rs`, `drafter/` | the small model that guesses tokens: each slot's window, its three layers, and its tokens |
+| `driver.rs` | looks at the start whether the GPU's driver has every function that the mover calls |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 | `bin/ringed.rs` | a mover that uses the ring in every way when it gets `Warm`, for `tests/trace/four.py` |
 
@@ -143,9 +144,10 @@ To port a phase:
    elements there and groups of 32 here, and a rule that copies a mistake of the mover agrees with it. `rules.py` gives
    each rule the launches of the byte tests in `tests/ptx`, and says which numbers our kernels got other ones for there.
    It runs in the image of `tests/ptx`: `python3 -O tests/trace/rules.py CRATE...`, for the crates of the kernels.
-4. Say with `same.covers` which lines of a phase are ported. When all are, take it out.
-5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
-   reason.
+4. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
+   reason. If only a part is ported, say so in the reason of a `same.only` that names the lines that are missing. At its
+   end `compare.py` says how often each rule let something differ. One that did so more often than its reason explains
+   is too wide.
 
 `layers/mixes.rs` is the example: its functions, which launch the kernels of `core` and `streams`, and
 `tests/trace/same/mixes.py`. They cover all that mixes the streams
@@ -154,13 +156,17 @@ in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`
 A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. Of an address
 only its place in the buffer counts. The tables here have slices, where those of ds41-fast have addresses. If all slices
 of a table are equally long, the digest is that of the addresses, and the length comes after it (`each 92160`). What
-kernels compute isn't compared: `tests/ptx` does that for each kernel.
+kernels compute isn't compared: `tests/ptx` does that for each kernel. The numbers of the slots' pages are in the trace
+themselves, and after each phase the GPU has to have the same ones, whichever program sent them when.
 
 Only all four ranks together are a PASS. Where a rank's part begins is 0 as rank 0, so a trace of rank 0 doesn't show a
 part that is taken from the wrong place. Until 2026-12-24 only that one was compared, and three errors were hidden: rows
 that made entries of the KV cache came from the wrong place, a decode pass read ahead another rank's weights, and the
 drafter's ranks sent twelve tokens each, instead of 12, 2, 1 and 1. With RANK set, a check runs as one rank only and
 says so. A rule that is only for one rank asks for `same.rank`, and says why.
+
+`zeros.py` looks at the byte tests for the same reason: a number that is 0 as rank 0 only has to be something else in one
+of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRACES/r.{rank}.txt`.
 
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
@@ -200,6 +206,11 @@ REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # wi
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
   and with which arguments. No kernel runs there.
 
+`four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
+did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Two
+things haven't run yet: `start` with the weights since its first failure was corrected, and the mutants. `real.sh` ends
+without a difference on 24 December.
+
 ### Sends that no run on a GPU has shown yet
 
 Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, the
@@ -209,7 +220,7 @@ at fault.
 | Kernels | For | What each launch has to leave |
 | :--- | :--- | :--- |
 | `last_16_waves` | the experts, 33 to 192 rows, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
-| `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
+| `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows, and up to 64 in decode passes | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
 | `up_early_8`, then `down_early_8` | the experts, up to 8 rows (prompts from 4 on) | the slot's `order` and its `ready` |
 | `few_8_early` | the attention of decode passes, up to 8 rows | the slot's `order` and its `ready` |
 | `many_16_early`, `many_32`, `many_48`, `sent_64` | the same for 9 to 192 rows, after `begin_waves` | all four `wave_ready` |
@@ -378,7 +389,8 @@ ones. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the net
 
 The process gets the paths: `mover HASH FOLDER`. HASH is the file `engram_hash_meta_1214.bin`, and FOLDER has
 `engram_L1_rank{R}.bin` and `engram_L14_rank{R}.bin` of its rank. If they are missing or don't fit, the answer to `Load`
-is `Failed` and says why. At `Warm` all ranks compare theirs (`agree`).
+is `Failed` and says why. It doesn't read the weights first if a path is missing, isn't absolute or leads nowhere, or if
+there are more than two. At `Warm` all ranks compare their tables (`agree`).
 [mover-engram](../mover-engram/README.md#what-stops-the-start) has the list, and how much memory it takes.
 
 **The mover fills nearly all free memory with rows.** ds41-fast does so too: up to 24 GiB, as long as 9 GiB stay free. So
@@ -557,13 +569,17 @@ to do for it has the package's number:
   `cudaHostAlloc` then, and after that goes on without a ring. A sum of more than 1024 rows is refused, which ds41-fast
   sends through the hosts.
 - What a stream reads ahead after a wait has a place of its own for each wait. ds41-fast has one for all, which the next
-  wait may write while the stream still reads it.
+  wait may write while the stream still reads it. There is a place for each layer of a pass, and a wait that finds none
+  gets no hints after it. The main stream never waits for hints but where ds41-fast does, at the end of a graph.
 - How a prompt runs follows from the work alone, which is the same on all ranks. So they don't ask each other for it
   before each prompt.
 - When a prompt drops so many rows that each rank has all of them from then on, they are gathered with copies and the
   gather that all other moves use. ds41-fast has two kernels for that case, `rt_sp_ced_pack_h4_ranges_kernel` and
   `rt_sp_ced_unpack_h4_ranges_kernel`. None of the traced phases comes to that, but a chunk of 1000 rows does, if 2000
   tokens come after it.
+- With a row at token 16,384 or later, the search of a decode pass has 96 blocks. ds41-fast takes 48 if the pass that
+  recorded the graph had fewer than 16,384 entries in that source, and keeps them when the text grows. That only changes
+  how many pages a block has. The usual traces have no text of such a length in a decode pass.
 - A prompt with fewer than 640 rows and images runs the same kernels as one without. ds41-fast has other ones there for
   some numbers of rows.
 - The mover forgets a chunk that has stopped between two layers when its slot is cut or starts over. ds41-fast lets the
@@ -575,6 +591,25 @@ to do for it has the package's number:
   ds41-fast each rank then makes all of them alone.
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
+
+## What the comparison found since
+
+The comparison on all four ranks ended without a difference on 2026-12-23. After that these errors were found, which it had
+not shown:
+
+| What | Why it wasn't seen | State |
+| :--- | :--- | :--- |
+| In a pass with two batches that began at an odd position, rows of the second batch took a wrong partner for their entry. The numbers were wrong, without an error | No prompt of the test began at an odd position | Repaired. Nine such chunks, with up to 16,384 rows, ask for the same as in ds41-fast on all four ranks |
+| The second step of the experts took 16 rows of an expert at once in prompts of more than 48 rows, where ds41-fast takes 32, and had the wrong grid for fewer | The rule had the same wrong name | Repaired and compared |
+| In prompts of up to 128 rows the mixes of a layer began after the wait for the other ranks, and in ds41-fast before it. That only cost time | The stand-in for the ring wrote one line for both | Repaired and compared. The stand-in now also says when a sum is taken |
+| For prompts of 640 to 768 rows the experts' sums went to the other ranks in bands, and in ds41-fast at once. That only cost time: a rank's sums have the same bits in both ways (`down, for few rows` in `tests/ptx/prefill.py`), and so have those of all ranks (`add_quarters, in bands` in `tests/ptx/ring.py`) | No prompt of the test had so many rows | Repaired and compared, with 29 lengths from 1 to 641 rows |
+| After a pass with a single row the drafter got that row with the next order, and in ds41-fast at once | The same | Repaired and compared |
+| If the last 128 tokens of a prompt were in two chunks, the drafter got other rows of layers 37 and 38 for those in the first chunk. Only the drafter reads these, so its guesses could be worse, but the text stays the same | No prompt of the test ended with a chunk of fewer than 128 rows | Repaired and compared |
+
+Until then the comparison also left out lines of ds41-fast that no rule named, without saying so. Now each line of both
+sides has to be the same or to have a rule. None of those that were hidden changes a result, but for the rows of images,
+which aren't ported. With the ring's own code in place of the stand-in, `real.sh` ends without a difference too, since
+2026-12-24 and as all four ranks. It had found the mixes that began too late.
 
 ## What is left
 
@@ -588,7 +623,15 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 2 Experts and the layer, which are there | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/shared.rs`, `layers/ahead.rs`, `layers/mixes.rs`, `packed.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
-| 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+| 5 Long prompts, which are there | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+
+Long passes with images aren't done. They go in one batch, and two things here only know long passes in two:
+
+- `most_of_a_rank` in `products.rs` asks cuBLASLt for no more than 2,304 rows, a rank's part of the longest batch. So a
+  pass with images and more than 9,216 rows stops the mover when it makes entries: "cuBLASLt wasn't asked at the start".
+  ds41-fast runs it. This was tried with 13,001 rows.
+- From 12,000 rows on, ds41-fast multiplies with the experts by `rt_prefill_moe_w1w3_p24d_ws_kernel` in one batch too,
+  which is `up_team` here. `Experts::first_96` always launches `up_96`.
 
 Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
@@ -597,10 +640,9 @@ Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the c
 (`verify_dspark_block_distributed`), `GLP`, `SAM_SOFT_PRIOR` and `PROPOSAL_CALIBRATE` are off in ds41-fast, and not
 here.
 
-The traces are the same only as rank 0 so far. As ranks 1 to 3 the drafter's lines still differ, and what is wrong there
-is being corrected. They compare: 1 its launches in all `prefill_*` and `decode_*`, 2 the same for the experts and the ends of layers, 3
-whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 `prefill_9000`
-to `prefill_40000`.
+As each of the four ranks, what is ported asks CUDA for the same as ds41-fast, in all phases that both programs have, but
+for what `tests/trace/same` gives a reason for, and for [these](#what-the-comparison-found-since). `compare.py` names the phases that only one of them has: it can't compare
+those. Which bytes the kernels then make isn't in a trace, and neither is what the other ranks really send.
 
 Notes for them:
 

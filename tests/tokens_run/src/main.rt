@@ -6,10 +6,11 @@
 
 #![targets("x86_64-linux")]
 
+use calls::Letter;
 use std::io;
 use std::vec::Vec;
 use tokens::built_in::built_in;
-use tokens::decode::{Decoder, Letter};
+use tokens::decode::Decoder;
 use tokens::prompt::{Misfit, Part};
 use tokens::trip::rehearse;
 use tokens::utf8::characters;

@@ -179,3 +179,67 @@ pub fn are_slots(words: &[u32]) -> bool
     }
     true
 }
+
+/// The first `size` numbers, and the filler in the place of those that aren't there.
+#[total]
+pub fn push_padded(words: &mut Vec<u32>, numbers: &[u32], size: usize, filler: u32)
+    ensures { words.new ≡ words.old ++ specs.padded size filler numbers.now }
+{
+    let (mut rest, mut left) = (numbers, size);
+    while 0 < left {
+        if let [first, later @ ..] = rest {
+            words.push(*first);
+            rest = later;
+        } else {
+            words.push(filler);
+        }
+        left -= 1;
+    }
+}
+
+/// Writes bytes into `count` words, four into each and zeros after the last.
+#[total]
+pub fn push_packed(words: &mut Vec<u32>, bytes: &[u8], count: usize)
+    ensures { words.new ≡ words.old ++ specs.packed count bytes.now }
+{
+    let (mut rest, mut left) = (bytes, count);
+    while 0 < left {
+        if let [a, b, c, d, later @ ..] = rest {
+            words.push(four(*a, *b, *c, *d));
+            rest = later;
+        } else {
+            words.push(four(byte_at(rest, 0), byte_at(rest, 1), byte_at(rest, 2), 0));
+            rest = &[];
+        }
+        left -= 1;
+    }
+}
+
+#[total]
+fn four(a: u8, b: u8, c: u8, d: u8) -> u32
+    ensures { result ≡ a + 256 * b + 65536 * c + 16777216 * d }
+{
+    a as u32 + 256 * b as u32 + 65536 * c as u32 + 16_777_216 * d as u32
+}
+
+#[total]
+fn byte_at(bytes: &[u8], index: usize) -> u8
+    ensures { result ≡ get_or bytes.now index 0 }
+{
+    if index < bytes.len() { bytes[index] } else { 0 }
+}
+
+/// The first `count` bytes of the words, or all if there are fewer.
+#[total]
+pub fn read_packed(words: &[u32], count: u32) -> Vec<u8>
+    ensures { result ≡ specs.read_packed count words.now }
+{
+    let bytes = to_bytes(front(words, ((count as u64 + 3) / 4) as usize));
+    let mut first = Vec::new();
+    if (count as usize) < bytes.len() {
+        first.extend_from_copies(bytes.as_slice().split_at(count as usize).0);
+    } else {
+        first.extend_from_copies(bytes.as_slice());
+    }
+    first
+}

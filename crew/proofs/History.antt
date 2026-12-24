@@ -1,0 +1,273 @@
+-- The movers of all ranks are given the same orders.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.crew.specs.Follower use answers_in, first_in, forgets_in, goes_on_in, gives, own_order, same_slabs, says, takes_in, wrong
+from Rattle.crew.specs.History use
+    Alike, Deals, IsPart, IsSome, Met, SoFar, as_it_is, came, history, meets, took
+from Rattle.crew.specs.Root use is_load
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did
+from Rattle.orders.specs use message_fits, message_words
+from Rattle.orders.types use Answer, Order
+from Rattle.wire.specs use starts_with
+from RattleGenerated.Prelude use cond
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Two ranks that took the same orders
+
+-- A rank's own number and pack are only in `Load`.
+abbrev pub LeavesMaps : (own : Order → Order) → Type 0
+LeavesMaps own =
+    (slabs : List ℕ) → (own (Order.Map slabs) ≡ Order.Map slabs) × (own (Order.Unmap slabs) ≡ Order.Unmap slabs)
+
+alone : {own : Order → Order} → LeavesMaps own → (slabs : List ℕ)
+    → [ message_words (own (Order.Map slabs)) ] ≡ [ message_words (Order.Map slabs) ]
+alone leaves slabs = ap (λ order. [ message_words order ]) (leaves slabs).0
+
+pair : {own : Order → Order} → LeavesMaps own → (slabs again : List ℕ) → again ≡ slabs
+    → [ message_words (own (Order.Map slabs)), message_words (own (Order.Unmap again)) ]
+      ≡ [ message_words (Order.Map slabs), message_words (Order.Unmap slabs) ]
+pair {own} leaves slabs again same =
+    ap (λ order. [ message_words order, message_words (own (Order.Unmap again)) ]) (leaves slabs).0
+      ∙ ap (λ order. [ message_words (Order.Map slabs), message_words order ]) (leaves again).1
+      ∙ ap (λ slabs'. [ message_words (Order.Map slabs), message_words (Order.Unmap slabs') ]) same
+
+pub alike : {own other_own : Order → Order} {orders : List Order} {given others : List (List ℕ)}
+    → LeavesMaps own → LeavesMaps other_own
+    → Deals own orders given → Deals other_own orders others → Alike own other_own given others
+alike _ _ Deals.nothing Deals.nothing = Alike.nothing
+alike leaves other_leaves (Deals.gave order one) (Deals.gave _ other) =
+    Alike.both order (alike leaves other_leaves one other)
+alike {own = own} leaves _ (Deals.gave _ Deals.nothing) (Deals.lacks slabs) =
+    Alike.but slabs _ [] (inl (inr (alone {own = own} leaves slabs))) (inl (inl refl)) Alike.nothing
+alike {other_own = own} _ other_leaves (Deals.lacks slabs) (Deals.gave _ Deals.nothing) =
+    Alike.but slabs [] _ (inl (inl refl)) (inl (inr (alone {own = own} other_leaves slabs))) Alike.nothing
+alike _ _ (Deals.lacks slabs) (Deals.lacks _) = Alike.nothing
+alike {own = own} leaves other_leaves (Deals.gave _ (Deals.gave _ one)) (Deals.lacked slabs again part same is other) =
+    Alike.but slabs [ _, _ ] part (inr (pair {own = own} leaves slabs again same)) (inl is)
+      (alike leaves other_leaves one other)
+alike {other_own = own} leaves other_leaves (Deals.lacked slabs again part same is one) (Deals.gave _ (Deals.gave _ other)) =
+    Alike.but slabs part [ _, _ ] (inl is) (inr (pair {own = own} other_leaves slabs again same))
+      (alike leaves other_leaves one other)
+alike leaves other_leaves (Deals.lacked slabs _ part _ is one) (Deals.lacked _ _ other_part _ other_is other) =
+    Alike.but slabs part other_part (inl is) (inl other_is) (alike leaves other_leaves one other)
+
+-- What a mover was given of the first of its orders.
+abbrev pub Front : (own : Order → Order) (orders more : List Order) (given : List (List ℕ)) → Type 0
+Front own orders more given =
+    (front : List (List ℕ)) × (back : List (List ℕ)) × (given ≡ front ++ back) × (more ≡ [] → back ≡ [])
+      × Deals own orders front
+
+none_given : {own : Order → Order} {orders : List Order} {given : List (List ℕ)}
+    → Deals own orders given → orders ≡ [] → given ≡ []
+none_given Deals.nothing _ = refl
+none_given (Deals.gave _ _) empty = absurd (grind only empty)
+none_given (Deals.lacks _) _ = refl
+none_given (Deals.lacked _ _ _ _ _ _) empty = absurd (grind only empty)
+
+-- The first two of a list, and the rest.
+pub heads : {A : Type 0} {one other : A} {rest others : List A} → one ∷ rest ≡ other ∷ others → (one ≡ other) × (rest ≡ others)
+heads same = (grind only same, grind only same)
+
+pub so_far : {own : Order → Order} → LeavesMaps own → (orders more : List Order) {all : List Order} {given : List (List ℕ)}
+    → all ≡ orders ++ more → Deals own all given → Front own orders more given
+so_far leaves [] more {given = given} same deals =
+    ([], given, refl, λ empty. none_given deals (same ∙ empty), Deals.nothing)
+so_far _ (_ ∷ _) _ same Deals.nothing = absurd (grind only same)
+so_far {own = own} leaves (order ∷ orders) more same (Deals.gave first deals) =
+    let (head, tail) = heads same in
+    let (front, back, splits, ends, begins) = so_far leaves orders more tail deals in
+    (message_words (own first) ∷ front, back, ap (message_words (own first) ∷◌) splits, ends,
+      subst (λ order. Deals own (order ∷ orders) (message_words (own first) ∷ front)) head (Deals.gave first begins))
+so_far {own = own} _ [ order ] more same (Deals.lacks slabs) =
+    ([], [], refl, λ _. refl, subst (λ order. Deals own [ order ] []) (heads same).0 (Deals.lacks slabs))
+so_far _ (_ ∷ _ ∷ _) _ same (Deals.lacks _) = absurd (grind only same)
+so_far {own = own} _ [ order ] more same (Deals.lacked slabs _ part {given = given} _ (inl is) _) =
+    ([], part ++ given, refl, λ empty. absurd (grind only (same, empty)),
+      subst (λ order. Deals own [ order ] []) (heads same).0 (Deals.lacks slabs))
+so_far {own = own} leaves [ order ] more same (Deals.lacked slabs _ part {given = given} _ (inr is) _) =
+    (part, given, refl, λ empty. absurd (grind only (same, empty)),
+      subst (λ order. Deals own [ order ] part) (heads same).0
+        (subst (Deals own [ Order.Map slabs ]) (alone {own = own} leaves slabs ∙ sym is)
+          (Deals.gave (Order.Map slabs) Deals.nothing)))
+so_far {own = own} leaves (order ∷ next ∷ orders) more same (Deals.lacked slabs again part again_is is deals) =
+    let (head, tail) = heads same in
+    let (second, rest) = heads tail in
+    let (front, back, splits, ends, begins) = so_far leaves orders more rest deals in
+    (part ++ front, back, ap (part ++◌) splits ∙ sym (append_assoc part front back), ends,
+      subst (λ first. Deals own (first ∷ next ∷ orders) (part ++ front)) head
+        (subst (λ next. Deals own (Order.Map slabs ∷ next ∷ orders) (part ++ front)) second
+          (Deals.lacked slabs again part again_is is begins)))
+
+-- ## What a rank other than 0 does
+
+-- One step more, and then the rest.
+abbrev pub then : Follower → List Met → List Order × List (List ℕ) × Phase → List Order × List (List ℕ) × Phase
+then me later step = let rest = history me step.2 later in (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
+
+fits_or_not : (fits : Bool) (outcome : Step × Phase)
+    → (cond fits outcome wrong ≡ wrong) ⊎ ((true ≡ true) × (cond fits outcome wrong ≡ outcome))
+fits_or_not true _ = inr (refl, refl)
+fits_or_not false _ = inl refl
+
+never_first : (me : Follower) (order : Order) → is_load order ≡ false → first_in me order ≡ wrong
+never_first me (Order.Load _ _ _ _ _ _) is_load = absurd (grind only is_load)
+never_first me order _ = grind
+
+pub first_step : (me : Follower) (order : Order)
+    → (first_in me order ≡ wrong)
+      ⊎ ((is_load order ≡ true) × (first_in me order ≡ gives (own_order me.rank me.pack order)))
+first_step me (Order.Load _ rows pages slab checks _) =
+    fits_or_not (message_fits (Order.Load me.rank rows pages slab checks me.pack)) _
+first_step me order = inl (never_first me order grind)
+
+pub later_step : (me : Follower) (order : Order) (available : Option ℕ)
+    → (goes_on_in me order available ≡ wrong)
+      ⊎ ((goes_on_in me order available ≡ gives order) × (own_order me.rank me.pack order ≡ order))
+      ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs)
+        × (goes_on_in me order available ≡ (says Did.Full available, Phase.Refused slabs)))
+later_step me (Order.Map slabs) available = grind
+later_step me order available = grind
+
+whole : (slabs again : List ℕ) → same_slabs slabs again ≡ true → again ≡ slabs
+whole [] [] _ = refl
+whole [] (_ ∷ _) same = absurd (grind only same)
+whole (_ ∷ _) [] same = absurd (grind only same)
+whole (slab ∷ slabs) (other ∷ again) same = grind (whole slabs again)
+
+same_or_not : (slabs again : List ℕ) (available : Option ℕ) (are : Bool) → same_slabs slabs again ≡ are
+    → (forgets_in slabs (Order.Unmap again) available ≡ wrong)
+      ⊎ ((others : List ℕ) × (Order.Unmap again ≡ Order.Unmap others) × (others ≡ slabs)
+        × (forgets_in slabs (Order.Unmap again) available ≡ (says Did.Done available, Phase.Idle)))
+same_or_not slabs again available true are =
+    inr (again, refl, whole slabs again are, ap (λ are. cond are (says Did.Done available, Phase.Idle) wrong) are)
+same_or_not slabs again available false are = inl (ap (λ are. cond are (says Did.Done available, Phase.Idle) wrong) are)
+
+pub forget_step : (slabs : List ℕ) (order : Order) (available : Option ℕ)
+    → (forgets_in slabs order available ≡ wrong)
+      ⊎ ((again : List ℕ) × (order ≡ Order.Unmap again) × (again ≡ slabs)
+        × (forgets_in slabs order available ≡ (says Did.Done available, Phase.Idle)))
+forget_step slabs (Order.Unmap again) available = same_or_not slabs again available (same_slabs slabs again) refl
+forget_step slabs order available = inl grind
+
+pub answer_step : (order : Order) (answer : Answer)
+    → ((answers_in (Phase.Busy order) answer).1 ≡ Phase.Ended)
+      ⊎ (answers_in (Phase.Busy order) answer ≡ (Did.Done, Phase.Idle))
+      ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × (answers_in (Phase.Busy order) answer ≡ (Did.Full, Phase.Refused slabs)))
+answer_step (Order.Map slabs) answer = grind
+answer_step order answer = grind
+
+-- Once it has ended, it takes nothing.
+pub ended : (me : Follower) (events : List Met)
+    → ((history me Phase.Ended events).0 ≡ []) × ((history me Phase.Ended events).1 ≡ [])
+ended _ [] = (refl, refl)
+ended me (Met.Comes _ _ ∷ later) = ended me later
+ended me (Met.Nonsense ∷ later) = ended me later
+ended me (Met.Answers _ ∷ later) = ended me later
+
+-- What still comes after a `Map` that there was no memory for.
+abbrev pub After : (own : Order → Order) (slabs : List ℕ) (orders : List Order) (given : List (List ℕ)) → Type 0
+After own slabs orders given =
+    ((orders ≡ []) × (given ≡ []))
+    ⊎ ((again : List ℕ) × (rest : List Order) × (orders ≡ Order.Unmap again ∷ rest) × (again ≡ slabs) × Deals own rest given)
+
+abbrev pub Later : (own : Order → Order) → Phase → (orders : List Order) (given : List (List ℕ)) → Type 0
+Later own (Phase.Refused slabs) orders given = After own slabs orders given
+Later own (Phase.Busy order) orders given =
+    Deals own orders given ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × After own slabs orders given)
+Later own _ orders given = Deals own orders given
+
+abbrev pub mine : Follower → Order → Order
+mine me = own_order me.rank me.pack
+
+abbrev Goes : Follower → Phase → List Order × List (List ℕ) × Phase → Type 0
+Goes me phase story = Later (mine me) phase story.0 story.1
+
+pub no_deals : {own : Order → Order} {orders : List Order} {given : List (List ℕ)}
+    → orders ≡ [] → given ≡ [] → Deals own orders given
+no_deals {own = own} {given = given} orders_empty given_empty =
+    subst (λ orders. Deals own orders given) (sym orders_empty) (subst (Deals own []) (sym given_empty) Deals.nothing)
+
+-- An order that its mover got, and what came after it.
+pub gave_it : {own : Order → Order} (order : Order) {orders : List Order} {given : List (List ℕ)}
+    → own order ≡ order → Later own (Phase.Busy order) orders given
+    → Deals own (order ∷ orders) (message_words order ∷ given)
+gave_it {own = own} order {orders = orders} {given = given} same (inl deals) =
+    subst (λ mine. Deals own (order ∷ orders) (message_words mine ∷ given)) same (Deals.gave order deals)
+gave_it {own = own} order {orders = orders} {given = given} same (inr (slabs, _, inl (none_came, none_given))) =
+    subst (λ mine. Deals own (order ∷ orders) (message_words mine ∷ given)) same
+      (Deals.gave order (no_deals none_came none_given))
+gave_it {own = own} order {given = given} same (inr (slabs, is_map, inr (again, rest, is_next, is_same, deals))) =
+    subst (λ orders. Deals own (order ∷ orders) (message_words order ∷ given)) (sym is_next)
+      (subst (λ order. Deals own (order ∷ Order.Unmap again ∷ rest) (message_words order ∷ given)) (sym is_map)
+        (Deals.lacked slabs again [ message_words (Order.Map slabs) ] is_same (inr refl) deals))
+
+lacked_it : {own : Order → Order} (slabs : List ℕ) {orders : List Order} {given : List (List ℕ)}
+    → After own slabs orders given → Deals own (Order.Map slabs ∷ orders) given
+lacked_it {own = own} slabs {orders = orders} (inl (none_came, none_given)) =
+    subst (λ orders. Deals own (Order.Map slabs ∷ orders) _) (sym none_came)
+      (subst (Deals own [ Order.Map slabs ]) (sym none_given) (Deals.lacks slabs))
+lacked_it {own = own} slabs {given = given} (inr (again, rest, is_next, is_same, deals)) =
+    subst (λ orders. Deals own (Order.Map slabs ∷ orders) given) (sym is_next)
+      (Deals.lacked slabs again [] is_same (inl refl) deals)
+
+-- The words of its own `Load`.
+not_a_map : (me : Follower) (order : Order) (slabs : List ℕ) → is_load order ≡ true
+    → mine me order ≡ Order.Map slabs → ⊥
+not_a_map me (Order.Load _ _ _ _ _ _) slabs _ same = grind only same
+not_a_map me order slabs is_first same = grind
+
+pub follows : (me : Follower) (phase : Phase) (events : List Met) → Goes me phase (history me phase events)
+follows me Phase.New [] = Deals.nothing
+follows me Phase.Idle [] = Deals.nothing
+follows me Phase.Ended events = no_deals (ended me events).0 (ended me events).1
+follows me (Phase.Busy _) [] = inl Deals.nothing
+follows me (Phase.Refused _) [] = inl (refl, refl)
+follows me Phase.New (Met.Nonsense ∷ later) = follows me Phase.Ended later
+follows me Phase.Idle (Met.Nonsense ∷ later) = follows me Phase.Ended later
+follows me (Phase.Busy _) (Met.Nonsense ∷ later) = inl (follows me Phase.Ended later)
+follows me (Phase.Refused _) (Met.Nonsense ∷ later) = inl (ended me later)
+follows me Phase.New (Met.Answers _ ∷ later) = follows me Phase.Ended later
+follows me Phase.Idle (Met.Answers _ ∷ later) = follows me Phase.Ended later
+follows me (Phase.Refused _) (Met.Answers _ ∷ later) = inl (ended me later)
+follows me (Phase.Busy order) (Met.Answers answer ∷ later) =
+    let goal = λ (next : Phase). Goes me (Phase.Busy order) (then me later ([], [], next)) in
+    elim (answer_step order answer) [
+      | inl is ↦ subst goal (sym is) (inl (follows me Phase.Ended later))
+      | inr (inl is) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is)) (inl (follows me Phase.Idle later))
+      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is))
+          (inr (slabs, is_map, follows me (Phase.Refused slabs) later))
+    ]
+follows me (Phase.Busy _) (Met.Comes _ _ ∷ later) = inl (follows me Phase.Ended later)
+follows me Phase.New (Met.Comes order _ ∷ later) =
+    let goal = λ (outcome : Step × Phase). Goes me Phase.New (then me later (took order outcome)) in
+    elim (first_step me order) [
+      | inl is ↦ subst goal (sym is) (follows me Phase.Ended later)
+      | inr (is_first, is) ↦ subst goal (sym is) (elim (follows me (Phase.Busy (mine me order)) later) [
+          | inl deals ↦ Deals.gave order deals
+          | inr (slabs, is_map, _) ↦ absurd (not_a_map me order slabs is_first is_map)
+        ])
+    ]
+follows me Phase.Idle (Met.Comes order available ∷ later) =
+    let goal = λ (outcome : Step × Phase). Goes me Phase.Idle (then me later (took order outcome)) in
+    elim (later_step me order available) [
+      | inl is ↦ subst goal (sym is) (follows me Phase.Ended later)
+      | inr (inl (is, same)) ↦ subst goal (sym is) (gave_it order same (follows me (Phase.Busy order) later))
+      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym is)
+          (subst (λ order. Deals (mine me) (order ∷ (history me (Phase.Refused slabs) later).0)
+              (history me (Phase.Refused slabs) later).1)
+            (sym is_map) (lacked_it slabs (follows me (Phase.Refused slabs) later)))
+    ]
+follows me (Phase.Refused slabs) (Met.Comes order available ∷ later) =
+    let goal = λ (outcome : Step × Phase). Goes me (Phase.Refused slabs) (then me later (took order outcome)) in
+    elim (forget_step slabs order available) [
+      | inl is ↦ subst goal (sym is) (inl (ended me later))
+      | inr (again, is_unmap, same, is) ↦ subst goal (sym is)
+          (inr (again, (history me Phase.Idle later).0, ap (◌∷ (history me Phase.Idle later).0) is_unmap, same,
+            follows me Phase.Idle later))
+    ]

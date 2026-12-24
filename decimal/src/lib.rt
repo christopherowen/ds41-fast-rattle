@@ -1,10 +1,12 @@
-//! Numbers in decimal: whole numbers in a range, the bits of the nearest float, and the shortest text of a float.
+//! Numbers in decimal: whole numbers in a range, the bits of the nearest float, and the shortest text of a float and the
+//! one with six digits behind its point.
 //!
 //! All of it is done with whole numbers. No float is ever computed with.
 #![targets("x86_64-linux")]
 #![total(derives)]
 
 pub mod big;
+pub mod fixed;
 pub mod float;
 pub mod integer;
 pub mod nearest;

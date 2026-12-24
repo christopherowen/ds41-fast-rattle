@@ -1,0 +1,122 @@
+-- The list of the other ranks' replies.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Replies {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.crew.crate.needs {𝓁} as goal
+from Rattle.crew.specs.Root use available_of, is_none, least_of, lesser, missing_from, nobody
+from Rattle.crew.types use reply-Reply as Reply
+from native.List use drop, get_elem?, get_or, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+one_less : (left : ℕ) → 0 < left → nobody left ≡ none ∷ nobody (left - 1)
+one_less zero some_left = absurd (omega only some_left)
+one_less (suc left) _ = let less : left ≡ suc left - 1 = omega in ap (λ left. none ∷ nobody left) less
+
+pub root-nobody-loop-left-preserved : goal.root-nobody-loop-left-preserved-goal
+root-nobody-loop-left-preserved it =
+    ap (◌++ nobody it.left.result) it.push.ensures.value
+      ∙ append_assoc it.loop-left.replies [ none ] (nobody it.left.result)
+      ∙ ap (λ left. it.loop-left.replies ++ none ∷ nobody left) it.left.is
+      ∙ ap (it.loop-left.replies ++◌) (sym (one_less it.loop-left.left it.loop-left-test.is))
+      ∙ it.loop-left.invariant
+
+pub root-nobody-returns : goal.root-nobody-returns-goal
+root-nobody-returns it =
+    let over : it.loop-left.left ≡ 0 = omega only (it.loop-left-test.is) in
+    sym (append-nil it.loop-left.replies) ∙ ap (λ left. it.loop-left.replies ++ nobody left) (sym over)
+      ∙ it.loop-left.invariant
+
+none_last : (one : Option ℕ) → lesser one none ≡ none
+none_last none = refl
+none_last (some _) = refl
+
+-- If one doesn't know, then nobody does.
+unknown : (replies : List (Option Reply)) (index : ℕ) (reply : Option Reply) → get_elem? replies index ≡ some reply
+    → available_of reply ≡ none → least_of replies ≡ none
+unknown [] _ _ here _ = absurd (grind only (here))
+unknown (first ∷ replies) zero reply here is_none = grind (here, is_none)
+unknown (first ∷ replies) (suc index) reply here is_none =
+    ap (lesser (available_of first)) (unknown replies index reply here is_none) ∙ none_last (available_of first)
+
+pub one_more : {A : Type 0} (list : List A) (index : ℕ) (one : A) → get_elem? list index ≡ some one
+    → drop index list ≡ one ∷ drop (index + 1) list
+one_more [] _ _ here = absurd (grind only (here))
+one_more (first ∷ list) zero one here = grind (here)
+one_more (first ∷ list) (suc index) one here =
+    let next : suc (index + 1) ≡ suc index + 1 = omega in
+    one_more list index one here ∙ ap (λ index. one ∷ drop index (first ∷ list)) next
+
+pub or_none : (replies : List (Option Reply)) (index : ℕ) (reply : Option Reply) → get_elem? replies index ≡ some reply
+    → (index < length replies) × (get_or replies index none ≡ reply)
+or_none [] _ _ here = absurd (grind only (here))
+or_none (first ∷ replies) zero reply here = grind (here)
+or_none (first ∷ replies) (suc index) reply here =
+    let (within, same) = or_none replies index reply here in (omega only (within), same)
+
+no_more : (list : List (Option Reply)) → length list < 1 → list ≡ []
+no_more [] _ = refl
+no_more (_ ∷ _) long = absurd (omega only long)
+
+pub root-impl-Root-missing-loop-rest-preserved : goal.root-impl-Root-missing-loop-rest-preserved-goal
+root-impl-Root-missing-loop-rest-preserved it =
+    let (count, listed) = it.loop-rest.invariant in
+    let starts = it.element-rest.starts in
+    let later : it.middle-later.result.now ≡ drop 1 it.loop-rest.rest.now = sym (it.middle-later.ensures.rest) in
+    let long = ap length starts in
+    (omega only (count, long, it.rank.is, ap length later),
+      elim it.if-is_none-then-len-ge1.branch [
+        | inl way ↦ grind (listed, starts, later, it.rank.is, it.is_none-then-len-ge1.ensures.value,
+            way.if-is_none-then-len-ge1.is, way.missing-is, way.push-then-is_none.ensures.value, append_assoc)
+        | inr way ↦ grind (listed, starts, later, it.rank.is, it.is_none-then-len-ge1.ensures.value,
+            way.if-is_none-then-len-ge1.is, way.missing-is)
+      ])
+
+pub root-impl-Root-missing-returns : goal.root-impl-Root-missing-returns-goal
+root-impl-Root-missing-returns it =
+    let (_, listed) = it.loop-rest.invariant in
+    sym (append-nil it.loop-rest.missing)
+      ∙ ap (λ rest. it.loop-rest.missing ++ missing_from it.loop-rest.rank rest) (sym (no_more _ it.if-len-ge1.is))
+      ∙ listed
+
+pub root-impl-Root-misses-returns : goal.root-impl-Root-misses-returns-goal
+root-impl-Root-misses-returns it =
+    let (within, same) = or_none it.deref.result.now (it.args.rank - 1) it.element-value.value it.element-value.is in
+    grind (it.is_none.ensures.value, within, same, it.deref.ensures.value, it.if-rank-eq0.is)
+
+pub root-least-returns-else-replies : goal.root-least-returns-else-replies-goal
+root-least-returns-else-replies it =
+    sym (unknown it.args.replies.now it.index.result it.element-replies.value it.element-replies.is (
+      elim it.not-in-Some.branch [
+        | inl way ↦ ap available_of way.in-None.is
+        | inr way ↦ ap available_of way.in-Some.is ∙ way.in-None-available.is
+      ]))
+
+pub root-least-loop-index-preserved : goal.root-least-loop-index-preserved-goal
+root-least-loop-index-preserved it =
+    let (small, least) = it.loop-index.invariant in
+    let next : it.index.result + 1 ≡ it.loop-index.index = omega only (it.index.is, it.loop-index-test.is) in
+    let has : available_of it.element-replies.value ≡ some it.in-Some-available.field-0 =
+      ap available_of it.in-Some.is ∙ it.in-Some-available.is in
+    let split = one_more it.args.replies.now it.index.result it.element-replies.value it.element-replies.is in
+    (omega only (small, next),
+      grind only (split, next, least, has, it.if-mib-least.branch, least_of, lesser))
+
+beyond : (replies : List (Option Reply)) (index : ℕ) → length replies ≤ index → get_or replies index none ≡ none
+beyond [] zero _ = refl
+beyond [] (suc _) _ = refl
+beyond (_ ∷ _) zero far = absurd (omega only far)
+beyond (_ ∷ replies) (suc index) far = beyond replies index (omega only far)
+
+pub root-impl-Root-may_leave-returns : goal.root-impl-Root-may_leave-returns-goal
+root-impl-Root-may_leave-returns it =
+    let (_, same) = or_none it.deref.result.now (it.args.rank - 1) it.element-value.value it.element-value.is in
+    grind (it.is_some-2.ensures.value, same, it.deref.ensures.value, it.if-rank-eq0.is, it.in-Waiting.is, it.in-Stop.is)
+
+pub root-impl-Root-may_leave-returns-then-len-rank : goal.root-impl-Root-may_leave-returns-then-len-rank-goal
+root-impl-Root-may_leave-returns-then-len-rank it =
+    let none_there = beyond it.args.self.now.replies (it.args.rank - 1) (omega only (it.if-len-rank.is, it.len.ensures.value)) in
+    grind (none_there, it.if-rank-eq0.is, it.in-Waiting.is, it.in-Stop.is)

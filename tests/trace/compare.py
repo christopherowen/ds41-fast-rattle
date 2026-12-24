@@ -5,9 +5,9 @@ It does so for all four ranks, and `{rank}` in the names of the traces stands fo
 
 The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is
 in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. The folder FOLDER
-of `same` has more of these, for traces that need them. Everything else is a difference, and the program fails. As long
-as only a part of a phase is ported, `same.covers` says which lines of ds41-fast are. In a phase whose order doesn't
-matter, only the buffers, streams and events that the mover has are compared, and the others are counted.
+of `same` has more of these, for traces that need them. Everything else is a difference, and the program fails. In a
+phase whose order doesn't matter, only the buffers, streams and events that the mover has are compared, and the others
+are counted. At the end it says which rules let something differ and how often, and which ones did nothing.
 
 A buffer without a name in the trace of ds41-fast (`device12`), or a graph, is the one that stands in its place here, as
 long as it is the same one each time.
@@ -33,48 +33,65 @@ class Rules:
     """What `same/*.py` are given as `same`."""
     # A slice without elements. Its address means nothing.
     nothing = ('~', 0)
+    # For how many rows the last sum in waves was begun. Only the rules for the real ring read it.
+    rows_of_waves = None
+    # The ring's memory. ds41-fast only says where it starts, and a kernel here gets all of it. This is what the
+    # stand-ins have.
+    ring_bytes = 65536
 
     def __init__(self, rank):
         self.rank = rank
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
         self.renamed_there = []
-        self.mixed, self.covered, self.moved, self.said = {}, [], [], []
+        self.mixed, self.tables, self.moved, self.said, self.needless = {}, {}, [], [], []
+
+    @staticmethod
+    def why(reason):
+        """The reason with the place of the rule."""
+        assert reason
+        rule = sys._getframe(2)
+        return f'{os.path.relpath(rule.f_code.co_filename, HERE)}:{rule.f_lineno}: {reason}'
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
-        its buffer and then its length. It may change `grid`, `block`, `shared`, `marks` and `stream` of what it is
-        given."""
+        its buffer and then its length. `~` stands for any number, and `NAME+~` for any place in the buffer NAME. It
+        may change `grid`, `block`, `shared`, `marks` and `stream` of what it is given."""
         def keep(function):
             assert name not in self.launches, name
             self.launches[name] = function
             return function
         return keep
 
-    def only(self, side, pattern, reason, phases='.*'):
-        """Lines that only `cpp` or only `rust` has."""
-        assert side in ('cpp', 'rust') and reason
-        self.lines.append((side, re.compile(pattern), reason, re.compile(phases)))
+    def only(self, side, pattern, reason, phases='.*', until='$^'):
+        """Lines that only `cpp` or only `rust` has, in these phases, before the first line that matches `until`."""
+        assert side in ('cpp', 'rust')
+        self.lines.append((side, re.compile(pattern), self.why(reason), re.compile(phases), re.compile(until)))
 
     def host(self, pattern, reason):
         """Pinned memory here, where ds41-fast copies from memory that isn't pinned."""
-        self.hosts.append((re.compile(pattern), reason))
+        self.hosts.append((re.compile(pattern), self.why(reason)))
 
     def line(self, pattern, here, reason):
         """How a line of ds41-fast that isn't a launch looks here, as in `re.sub`."""
-        self.said.append((re.compile(pattern), here, reason))
+        self.said.append((re.compile(pattern), here, self.why(reason)))
 
     def in_any_order(self, phase, reason):
         """A phase in which only the lines matter, and not their order."""
-        self.mixed[phase] = reason
+        self.mixed[phase] = self.why(reason)
 
-    def covers(self, phases, lines, until=None):
-        """Which lines of ds41-fast are ported in phases of which only parts are. All rules for a phase count together.
-        `until` ends this one at the first line that matches."""
-        self.covered.append((re.compile(phases), re.compile(lines), until and re.compile(until)))
+    def table(self, buffer, reason):
+        """A table whose numbers are in the trace. ds41-fast sends them in other pieces, at other times, or once more.
+        After each phase, all that either has sent in it has to be the same on the GPU."""
+        self.tables[buffer] = self.why(reason)
+
+    def waited(self, events, reason):
+        """Events that only make a stream wait for what it has waited for already. `needless` checks that this is so
+        each time, and where it isn't, the lines are compared."""
+        self.needless.append((re.compile(events), self.why(reason)))
 
     def anywhere(self, pattern, reason, phases='.*'):
         """Lines that may come at another place of the same phase."""
-        self.moved.append((re.compile(pattern), reason, re.compile(phases)))
+        self.moved.append((re.compile(pattern), self.why(reason), re.compile(phases)))
 
     def name(self, cpp, rust, offset=0, phases=None):
         """A buffer, stream or event that has another name here, or is a part of another one from `offset` on. If that
@@ -142,12 +159,16 @@ def main():
         module.same = rules
         spec.loader.exec_module(module)
 
-    used, loose, unnamed, back = collections.Counter(), collections.Counter(), {}, {}
+    used, loose, left_open, unnamed, back = *(collections.Counter() for _ in range(3)), {}, {}
 
-    def keep(side, line, phase):
-        for which, pattern, reason, phases in rules.lines:
-            if which == side and pattern.search(line) and phases.fullmatch(phase): used[side, reason] += 1; return False
-        return True
+    def in_both(side, lines, phase):
+        """The lines that `only` leaves."""
+        found = [rule for rule in rules.lines if rule[0] == side and rule[3].fullmatch(phase)]
+        for line in lines:
+            found = [rule for rule in found if not rule[4].search(line)]
+            reason = next((rule[2] for rule in found if rule[1].search(line)), None)
+            if reason: used[side, reason] += 1
+            else: yield line
 
     def name(line):
         """The buffer, stream or event that a line is about."""
@@ -168,16 +189,64 @@ def main():
             return name + (f'+{offset}' if offset else '')
         return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
 
-    def ported_lines(phase, lines):
-        """Those that `covers` names, or all if it says nothing about the phase."""
-        found = [rule for rule in rules.covered if rule[0].fullmatch(phase)]
-        if not found: return lines
-        chosen = set()
-        for _, pattern, until in found:
+    def follow(trace, buffer):
+        """For each phase: the numbers in this buffer after it, those that were sent in it, and how many copies did that.
+        These are gone from the trace."""
+        change = re.compile(rf'(copy|fill)(?:-async)? (h2d |d2d )?{buffer}(?:\+(\d+))?(?: <-)? (\S+) (\d+)'
+                            r'(?: = pages (.*?))?(?: on \S+)?')
+        has, after = {}, {}
+        for phase, lines in trace.items():
+            sent, rest = {}, []
+            for line in lines:
+                found = change.fullmatch(line)
+                if not found: rest.append(line); continue
+                how, where, start, value, bytes, pages = found.groups()
+                words = range(int(start or 0) // 4, (int(start or 0) + int(bytes)) // 4)
+                if where == 'h2d ':
+                    runs = [(each + '*1').split('*')[:2] for each in pages.split()]
+                    sent.update(zip(words, [int(first) + i for first, count in runs for i in range(int(count))]))
+                    has.update((word, sent[word]) for word in words)
+                    continue
+                rest.append(line)
+                # Nothing is there after 255, and what comes from another buffer isn't known.
+                for word in words if len(words) < len(has) else [word for word in has if word in words]:
+                    if how == 'fill' and value == '255': has.pop(word, None)
+                    else: has[word] = None
+            after[phase] = dict(has), sent, len(lines) - len(rest)
+            trace[phase] = rest
+        return after
+
+    def needless(trace, events, reason):
+        """Takes the steps with these events out of a trace that change nothing."""
+        # How much each stream has done, how much of it each other one has waited for, and what an event stands for.
+        done, seen, stands = collections.Counter(), collections.defaultdict(collections.Counter), {}
+        for phase, lines in trace.items():
+            gone = {}
             for i, line in enumerate(lines):
-                if until and until.search(line): break
-                if pattern.search(line): chosen.add(i)
-        return [lines[i] for i in sorted(chosen)]
+                # The steps of a graph count when it runs, and not when it is made.
+                found = re.fullmatch(r'(?:> )?(?:(record|wait) (\S+)|[^|].*) on (\S+)', line)
+                if not found: continue
+                how, event, stream = found.groups()
+                if how == 'record': stands[event] = i, stream, done[stream], seen[stream].copy()
+                elif how == 'wait' and event in stands:
+                    at, other, count, more = stands[event]
+                    if events.fullmatch(event) and lines[at] == f'record {event} on {other}':
+                        gone[at] = gone.get(at, True) and seen[stream][other] >= count
+                        gone[i] = gone[at]
+                    seen[stream] |= more | collections.Counter({other: count})
+                else: done[stream] += 1
+            used['both', reason] += sum(gone.values())
+            trace[phase] = [line for i, line in enumerate(lines) if not gone.get(i)]
+
+    def tables(phase):
+        """The numbers that are not the same in both."""
+        for buffer, reason in rules.tables.items():
+            (has, sent, some), (here, too, others) = (told[buffer][side][phase] for side in ('cpp', 'rust'))
+            used['both', reason] += some + others
+            for word in sorted(sent.keys() | too.keys()):
+                # What was sent counts, also if the pass itself took it out again when it had run.
+                a, b = sent.get(word, has.get(word, -1)), too.get(word, here.get(word, -1))
+                if a != b and a is not None: yield f'{buffer}+{4 * word} = ' + '{}', a, b
 
     def move(lines, others):
         """Takes out of both what may come anywhere and is in both."""
@@ -231,8 +300,8 @@ def main():
         if a == b: return True
         # Now only names that ds41-fast doesn't have may differ, graphs, and the addresses of empty slices.
         x, y = re.split(r'(\b(?:device|graph)\d+\b)', a), b
-        pattern = ''.join(r'([\w.\[\]]+)' if i % 2 else re.escape(p).replace(re.escape('~'), r'\d+')
-                          for i, p in enumerate(x))
+        pattern = ''.join(r'([\w.\[\]]+)' if i % 2 else re.escape(p).replace(re.escape('+~'), r'(?:\+\d+)?')
+                          .replace(re.escape('~'), r'\d+') for i, p in enumerate(x))
         m = re.fullmatch(pattern, y)
         if not m: return False
         for mine, its in zip(x[1::2], m.groups()):
@@ -240,8 +309,12 @@ def main():
         for mine, its in zip(x[1::2], m.groups()):
             unnamed[mine], back[its] = its, mine
             if a.startswith('free '): del unnamed[mine], back[its]
+        if '~' in a.replace('~, 0', ''): left_open[a.partition('launch ')[2].partition(' ')[0] or a] += 1
         return True
 
+    for events, reason in rules.needless:
+        for trace in cpp, rust: needless(trace, events, reason)
+    told = {buffer: {'cpp': follow(cpp, buffer), 'rust': follow(rust, buffer)} for buffer in rules.tables}
     wrong = compared = 0
     show = int(options['--show'])
     for side, trace in ('ds41-fast', cpp), ('the mover', rust):
@@ -255,9 +328,10 @@ def main():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
         renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
         rules.phase = phase
-        theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
-        lines = [hosted(line) for line in lines if keep('rust', line, phase)]
+        theirs = [renamed(line) for line in in_both('cpp', cpp[phase], phase)]
+        lines = [hosted(line) for line in in_both('rust', lines, phase)]
         theirs = [here(line) for line in theirs]
+        for text, a, b in tables(phase): theirs.append((text.format(a), False)); lines.append(text.format(b))
         if phase in rules.mixed:
             there = {name(line) for line in rust[phase] if re.match('allocate|make|launch', line)}
             missing = {name(line) for line, _ in theirs if re.match('allocate|make', line)} - there
@@ -298,7 +372,16 @@ def main():
             i, j = i + di, j + dj
         print(f'{phase}: {len(theirs)} lines of ds41-fast, {len(lines)} here, {bad} differ')
         wrong += bad
-    for (side, reason), count in sorted(used.items()): print(f'{side}, {count} lines: {reason}')
+    # A rule that lets more through than its reason says shows here.
+    for (side, reason), count in sorted(used.items(), key=lambda each: each[0][::-1]):
+        print(f'{reason} ({side}, {count})')
+    every = {rule[2] for rule in rules.lines} | {each[-1] for each in rules.hosts + rules.said}
+    every |= {reason for _, reason, _ in rules.moved} | {*rules.mixed.values(), *rules.tables.values()}
+    every |= {reason for _, reason in rules.needless}
+    if not options['--phase']:
+        for reason in sorted(every - {reason for _, reason in used}): print(f'{reason} (nothing did)')
+    for name, count in left_open.most_common():
+        print(f'with a number that ds41-fast does not say: {name}, {count} times')
     for name, count in loose.most_common(): print(f'compared without lengths and numbers: {name}, {count} times')
     ranks.end(wrong or not compared, f'{compared} lines are the same'
               + f' in the phases {options["--phase"]}' * (options['--phase'] is not None))

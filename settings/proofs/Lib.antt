@@ -1,0 +1,74 @@
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Decimal use ReadsAs
+use Rattle.settings.crate.needs {𝓁} as goal
+from Rattle.settings.specs use Has, Maybe, MaybeText, Means, Number
+from Rattle.settings.types use
+    CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SLOTS, TOKENIZER, TOKENS
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+pub number-returns : goal.number-returns-goal
+number-returns it = λ n is. elim it.after-match-natural_in.branch [
+  | inl way ↦
+      let same : way.in-Some.field-0 ≡ n = cc only (is, way.value-is) in
+      let (reads, small) = (it.natural_in.ensures.value way.in-Some.field-0).0 way.in-Some.is in
+      let (has, _) = it.text-text.ensures.value it.in_ok-text.field-0 it.in_ok-text.is in
+      subst (λ n. Number it.args.args.now it.args.name.now n × it.args.least ≤ n × n ≤ it.args.most) same
+        ((it.in_ok-text.field-0, has, subst (λ text. ReadsAs text way.in-Some.field-0) it.as_slice.ensures.value reads),
+          way.if-natural_in-least.is, small)
+  | inr way ↦ absurd (cc only (is, way.value-is))
+]
+
+what_is : {A E : Type 0} (otherwise : A) → Result A E → A
+what_is _ (Ok it) = it
+what_is otherwise (Err _) = otherwise
+
+ok_is : {A E : Type 0} {one other : A} {result : Result A E} → result ≡ Ok one → result ≡ Ok other → one ≡ other
+unfolding what_is
+ok_is {one = one} first second = ap (what_is one) (sym first ∙ second)
+
+maybe_is : (args : List (List ℕ)) (name : List ℕ) {most : ℕ} {E : Type 0} (result : Result (Option ℕ) E)
+    → (result ≡ Ok none → Has args name [ 110, 111, 110, 101 ]) → ((n : ℕ) → result ≡ Ok (some n) → Number args name n × n ≤ most)
+    → (cpu : Option ℕ) → result ≡ Ok cpu → Maybe args name cpu
+maybe_is _ _ _ is_none _ none is = is_none is
+maybe_is _ _ _ _ is_some (some n) is = (is_some n is).0
+
+maybe_text : (args : List (List ℕ)) (name : List ℕ) {E : Type 0} (result : Result (Option (List ℕ)) E)
+    → (result ≡ Ok none → Has args name [ 110, 111, 110, 101 ]) → ((text : List ℕ) → result ≡ Ok (some text) → Has args name text × 0 < length text)
+    → (map : Option (List ℕ)) → result ≡ Ok map → MaybeText args name map
+maybe_text _ _ _ is_none _ none is = is_none is
+maybe_text _ _ _ _ is_some (some text) is = is_some text is
+
+pub read-returns-clause-means : goal.read-returns-clause-means-goal
+read-returns-clause-means it =
+    let args = it.args.args.now in
+    λ _ is. subst (Means args) (ok_is refl is) (record {
+      rank = subst (Number args RANK) (sym it.rank.is) (it.number.ensures.value _ it.in_ok-number.is).0;
+      job = (it.number-job.ensures.value _ it.in_ok-job.is).0;
+      build = (it.number-build.ensures.value _ it.in_ok-build.is).0;
+      weights = (it.number-weights.ensures.value _ it.in_ok-weights.is).0;
+      table = (it.number-table.ensures.value _ it.in_ok-table.is).0;
+      leader = it.leader-leader.ensures.value _ it.in_ok-leader.is;
+      card = (it.text-card.ensures.value _ it.in_ok-card.is).0;
+      other_card = (it.text-other_card.ensures.value _ it.in_ok-other_card.is).0;
+      index = subst (Number args INDEX) (sym it.index.is) (it.number-2.ensures.value _ it.in_ok-number-2.is).0;
+      map = maybe_text args MAP it.path-map.result it.path-map.ensures.none it.path-map.ensures.some _ it.in_ok-map.is;
+      cpu = maybe_is args CPU it.maybe-cpu.result it.maybe-cpu.ensures.none it.maybe-cpu.ensures.some _ it.in_ok-cpu.is;
+      pack = (it.text-pack.ensures.value _ it.in_ok-pack.is).0;
+      tokenizer = (it.text-tokenizer.ensures.value _ it.in_ok-tokenizer.is).0;
+      port = subst (Number args PORT) (sym it.port.is) (it.number-3.ensures.value _ it.in_ok-number-3.is).0;
+      slots = subst (Number args SLOTS) (sym it.slots.is) (it.number-4.ensures.value _ it.in_ok-number-4.is).0;
+      tokens = subst (Number args TOKENS) (sym it.tokens.is) (it.number-5.ensures.value _ it.in_ok-number-5.is).0;
+      longest = subst (Number args LONGEST) (sym it.longest.is) (it.number-6.ensures.value _ it.in_ok-number-6.is).0;
+      floor = subst (Number args FLOOR) (sym it.floor.is) (it.number-7.ensures.value _ it.in_ok-number-7.is).0;
+      chain = subst (Number args CHAIN) (sym it.chain.is) (it.number-8.ensures.value _ it.in_ok-number-8.is).0;
+      checkpoints = subst (Number args CHECKPOINTS) (sym it.checkpoints.is) (it.number-9.ensures.value _ it.in_ok-number-9.is).0;
+    })

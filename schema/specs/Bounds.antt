@@ -1,0 +1,128 @@
+-- What `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum` say of a number.
+--
+-- `InLimits` is the definition. `range_of` is how the code makes a range of it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs use digits_in, digits_only, is_number, no_number, part_of, read_on, reps, used_bytes
+from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
+from Rattle.schema.specs.Numbers use all_zero, is_empty
+from Rattle.schema.types use bounds-Limits as Limits, number-Number as Number
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## The definition
+
+-- Without its minus, a number is `top` over `bottom`.
+abbrev pub top : Number → ℕ
+top number = value_after 0 number.digits * 10 ^ number.above
+
+abbrev pub bottom : Number → ℕ
+bottom number = 10 ^ (number.part + number.below)
+
+abbrev pub is_smaller : Number → Number → Bool
+is_smaller one other = ltb (top one * bottom other) (top other * bottom one)
+
+-- Zero may have a minus too.
+abbrev pub is_less : Number → Number → Bool
+is_less one other =
+    cond one.negative
+      (cond other.negative (is_smaller other one) (not (all_zero one.digits) || not (all_zero other.digits)))
+      (cond other.negative false (is_smaller one other))
+
+abbrev pub holds : Option Number → (Number → Bool) → Bool
+holds none _ = true
+holds (some limit) says = says limit
+
+abbrev pub within : Limits → Number → Bool
+within limits number =
+    holds limits.minimum (λ limit. not (is_less number limit)) && (holds limits.over (λ limit. is_less limit number)
+      && (holds limits.maximum (λ limit. not (is_less limit number)) && holds limits.under (λ limit. is_less number limit)))
+
+abbrev pub is_missing_one : Option Number → Bool
+is_missing_one none = true
+is_missing_one (some _) = false
+
+abbrev pub is_open : Limits → Bool
+is_open limits =
+    is_missing_one limits.minimum && (is_missing_one limits.over && (is_missing_one limits.maximum && is_missing_one limits.under))
+
+-- The number that a text without a power says.
+abbrev pub number_of : SoFar → Number
+number_of it = record { negative = it.minus; digits = digits_in it; part = length (part_of it); above = 0; below = 0; }
+
+-- A number without a power, which has at most 48 bytes, and is within the limits.
+abbrev pub InLimits : (fractions : Bool) → Limits → List ℕ → Type 0
+InLimits fractions limits word =
+    (it : SoFar) × (read_on fractions (some no_number) word ≡ some it) × (is_number it ≡ true) × (used_bytes it ≤ 48)
+      × (within limits (number_of it) ≡ true)
+
+abbrev pub FineNumber : Number → Type 0
+FineNumber number = digits_only number.digits ≡ true
+
+abbrev pub FineLimit : Option Number → Type 0
+FineLimit none = Unit {0}
+FineLimit (some limit) = FineNumber limit
+
+abbrev pub FineLimits : Limits → Type 0
+FineLimits limits = FineLimit limits.minimum × FineLimit limits.over × FineLimit limits.maximum × FineLimit limits.under
+
+-- ## Texts of digits
+
+abbrev pub strip : List ℕ → List ℕ
+strip [] = []
+strip (c ∷ rest) = cond (eqb c 48) (strip rest) (c ∷ rest)
+
+abbrev pub less_digits : List ℕ → List ℕ → Bool
+less_digits [] other = not (all_zero other)
+less_digits (_ ∷ _) [] = false
+less_digits (c ∷ one) (d ∷ other) = cond (eqb c d) (less_digits one other) (ltb c d)
+
+-- 94 digits: these ones with so many zeros after them, and zeros at the front.
+abbrev pub filled_up : (front : List ℕ) → (zeros : ℕ) → (is_exact : Bool) → Option (List ℕ × Bool)
+filled_up front zeros is_exact =
+    cond (is_empty front) (some (reps 94 48, is_exact))
+      (cond (ltb 94 (length front + zeros)) none
+        (some ((reps (94 - length front - zeros) 48 ++ front) ++ reps zeros 48, is_exact)))
+
+-- How many digits stand before the point after the number was taken 10 ^ 46 times.
+abbrev pub kept_of : Number → ℕ
+kept_of limit = length limit.digits - (limit.part + limit.below - (limit.above + 46))
+
+abbrev pub floor_of : Number → Option (List ℕ × Bool)
+floor_of limit =
+    filled_up (strip (take (kept_of limit) limit.digits)) (limit.above + 46 - (limit.part + limit.below))
+      (all_zero (drop (kept_of limit) limit.digits))
+
+abbrev pub edge_from : (past : Bool) → Option (List ℕ × Bool) → List ℕ
+edge_from _ none = reps 95 57
+edge_from past (some (digits, is_exact)) = digits ++ [ cond (is_exact && not past) 48 49 ]
+
+abbrev pub edge_of : Number → (turned past : Bool) → List ℕ
+edge_of limit turned past =
+    cond (cond limit.negative (not turned) turned && not (all_zero limit.digits)) (reps 95 48) (edge_from past (floor_of limit))
+
+abbrev pub higher : List ℕ → Option Number → (turned past : Bool) → List ℕ
+higher edge none _ _ = edge
+higher edge (some limit) turned past = cond (less_digits edge (edge_of limit turned past)) (edge_of limit turned past) edge
+
+abbrev pub lower : List ℕ → Option Number → (turned past : Bool) → List ℕ
+lower edge none _ _ = edge
+lower edge (some limit) turned past = cond (less_digits (edge_of limit turned past) edge) (edge_of limit turned past) edge
+
+abbrev pub range_of : Limits → Range
+range_of limits = record {
+  below = record {
+    from = higher (higher (reps 95 48) limits.maximum true false) limits.under true true;
+    to = lower (lower (reps 95 57) limits.minimum true true) limits.over true false;
+  };
+  above = record {
+    from = higher (higher (reps 95 48) limits.minimum false false) limits.over false true;
+    to = lower (lower (reps 95 57) limits.maximum false true) limits.under false false;
+  };
+}

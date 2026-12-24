@@ -1,0 +1,152 @@
+//! `parse_peers_csv`: the address and port of each rank, as the settings have them.
+
+ghost { from native.List use length };
+ghost { from Rattle.links.specs.Peers use ArePeers, are_peers, decimal, digit_if, number_from, peer_text, peers_text };
+
+use std::vec::Vec;
+
+#[derive(Clone, Copy)]
+pub struct Peer {
+    pub address: [u8; 4],
+    pub port: u16,
+}
+
+/// Reads a number, and leaves out the letter after it.
+#[total]
+fn next(text: &[u8]) -> (u32, &[u8])
+    ensures number { result.0 ≡ (number_from 0 text.now).0 }
+    ensures rest { result.1.now ≡ (number_from 0 text.now).1 }
+    ensures shorter { length result.1.now ≤ length text.now - 1 }
+{
+    let mut value: u32 = 0;
+    let mut rest = text;
+    while let [letter, later @ ..] = rest {
+        rest = later;
+        if *letter < 48 || *letter > 57 || value > 65_535 {
+            return (value, rest);
+        }
+        value = value * 10 + (*letter - 48) as u32;
+    }
+    (value, rest)
+}
+
+/// A byte of an address. `parse` refuses a number that is too large for one, since it then prints differently.
+#[total]
+fn low(number: u32) -> u8
+    ensures { result ≡ number % 256 }
+{
+    (number % 256) as u8
+}
+
+#[total]
+fn push_digit(text: &mut Vec<u8>, shown: bool, digit: u8)
+    requires { digit < 10 }
+    ensures { text.new ≡ text.old ++ digit_if shown digit }
+{
+    if shown {
+        text.push(48 + digit);
+    }
+}
+
+#[total]
+fn push_decimal(text: &mut Vec<u8>, number: u16)
+    ensures { text.new ≡ text.old ++ decimal number }
+{
+    push_digit(text, 10_000 <= number, (number / 10_000) as u8);
+    push_digit(text, 1000 <= number, (number / 1000 % 10) as u8);
+    push_digit(text, 100 <= number, (number / 100 % 10) as u8);
+    push_digit(text, 10 <= number, (number / 10 % 10) as u8);
+    push_digit(text, true, (number % 10) as u8);
+}
+
+#[total]
+fn push_peer(text: &mut Vec<u8>, peer: Peer)
+    ensures { text.new ≡ text.old ++ peer_text peer }
+{
+    let [a, b, c, d] = peer.address;
+    push_decimal(text, a as u16);
+    text.push(46);
+    push_decimal(text, b as u16);
+    text.push(46);
+    push_decimal(text, c as u16);
+    text.push(46);
+    push_decimal(text, d as u16);
+    text.push(58);
+    push_decimal(text, peer.port);
+    text.push(44);
+}
+
+#[total]
+fn text_of(peers: &[Peer]) -> Vec<u8>
+    ensures { result ≡ peers_text peers.now }
+{
+    let mut text = Vec::new();
+    for &peer in peers {
+        push_peer(&mut text, peer);
+    }
+    text
+}
+
+#[total]
+fn are_peers(peers: &[Peer]) -> bool
+    ensures { result ≡ are_peers peers.now }
+{
+    for &peer in peers {
+        let [a, b, c, d] = peer.address;
+        if (a == 0 && b == 0 && c == 0 && d == 0) || peer.port == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn are_same(text: &[u8], other: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (text.now ≡ other.now) }
+{
+    if text.len() != other.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < text.len() {
+        if text[index] != other[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// The ranks in order, rank 0 first. Nothing if the text isn't exactly as `text_of` writes them, without the last
+/// comma. So there are no blanks, no zeros before a number, and no names.
+#[total]
+pub fn parse(text: &[u8]) -> Option<Vec<Peer>>
+    requires { length text.now < 65536 }
+    ensures only_these {
+        (peers : _) → result ≡ Some peers → (text.now ++ [ 44 ] ≡ peers_text peers) × (are_peers peers ≡ true)
+    }
+    ensures all_of_these {
+        (peers : _) → ArePeers peers → are_peers peers ≡ true → text.now ++ [ 44 ] ≡ peers_text peers
+        → result ≡ Some peers
+    }
+{
+    let mut whole = Vec::new();
+    whole.extend_from_copies(text);
+    whole.push(44);
+    let mut found = Vec::new();
+    let mut rest = whole.as_slice();
+    while rest.len() > 0 {
+        let (a, later) = next(rest);
+        let (b, later) = next(later);
+        let (c, later) = next(later);
+        let (d, later) = next(later);
+        let (port, later) = next(later);
+        found.push(Peer { address: [low(a), low(b), low(c), low(d)], port: (port % 65_536) as u16 });
+        rest = later;
+    }
+    if are_peers(found.as_slice()) && are_same(text_of(found.as_slice()).as_slice(), whole.as_slice()) {
+        Some(found)
+    } else {
+        None
+    }
+}

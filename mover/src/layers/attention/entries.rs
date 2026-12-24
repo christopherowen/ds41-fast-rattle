@@ -218,9 +218,11 @@ impl<'a> Making<'a> {
             return self.norm(slots, pass, rows, pooled, Some(self.rows.clone()));
         }
         if pass.alike().is_err() {
-            pair(self.on, pass)?;
+            pair(self.on, pass, self.rows.clone())?;
         }
         let part = |part| pass.read_rows(stream, part, self.rows.clone());
+        // Partners are counted from the first row here on, and stand at the front. A decode pass has all its rows here.
+        let partners = |part| pass.read_rows(stream, part, 0..m);
         let (keys, weights) = (places.keys(0..m), places.weights(0..m));
         let blocks = [2, m];
         let program = &kernels.attention.pool_with_carry;
@@ -234,7 +236,7 @@ impl<'a> Making<'a> {
                 &*weights.of()?,
                 &*part(Part::Slots)?,
                 &*part(Part::Positions)?.of()?,
-                &*part(Part::First)?,
+                &*partners(Part::First)?,
                 &*stream.read(&slots.carry, ..)?,
                 &*stream.read(&slots.carry_weight, ..)?,
                 &mut *stream.write(&mut slots.carry_at, ..)?,
@@ -273,7 +275,7 @@ impl<'a> Making<'a> {
                 &*weights,
                 &*part(Part::Slots)?,
                 &*part(Part::Positions)?.of()?,
-                &*part(Part::Waits)?,
+                &*partners(Part::Waits)?,
                 &mut *stream.write(&mut slots.carry, ..)?,
                 &mut *stream.write(&mut slots.carry_weight, ..)?,
                 &mut *stream.write(&mut slots.carry_at, ..)?,
@@ -414,18 +416,23 @@ impl<'a> Making<'a> {
         (slot * SOURCES.len() + self.source) * TABLE
     }
 
-    /// Gives all ranks some bytes of `Rows::shared`, of which each has a part.
-    fn share(&self, ways: &Ways<'_>, rows: &mut Rows, start: usize, each: usize) -> Result<()> {
+    /// Gives all ranks some bytes of `Rows::shared`, of which each has a part. Each of `all` is where they start, and
+    /// how many a rank has.
+    fn share<const N: usize>(&self, ways: &Ways<'_>, rows: &mut Rows, all: [(usize, usize); N]) -> Result<()> {
         let On { stream, side, ring, .. } = self.on;
-        let all = start..start + RANKS * each;
-        let Some((ready, arrived)) = ways.beside else {
-            return ring.gather(stream, &mut stream.write(&mut rows.shared, all)?);
-        };
-        stream.record(ready)?;
-        side.comm.wait_for(ready)?;
-        ring.gather(&side.comm, &mut side.comm.write(&mut rows.shared, all)?)?;
-        side.comm.record(arrived)?;
-        stream.wait_for(arrived)
+        let on = if ways.beside.is_some() { &side.comm } else { stream };
+        if let Some((ready, _)) = ways.beside {
+            stream.record(ready)?;
+            on.wait_for(ready)?;
+        }
+        for (start, each) in all {
+            ring.gather(on, &mut on.write(&mut rows.shared, start..start + RANKS * each)?)?;
+        }
+        if let Some((_, arrived)) = ways.beside {
+            on.record(arrived)?;
+            stream.wait_for(arrived)?;
+        }
+        Ok(())
     }
 
     /// Each row is an entry: the ranks make those of their own rows, and tell each other.
@@ -437,7 +444,7 @@ impl<'a> Making<'a> {
         self.norm(slots, pass, rows, places.pooled(own.clone()), Some(pass_rows))?;
         let sent = places.keys + ways.rank * each;
         self.pack(rows, places.pooled(own.clone()), sent, text.from + own.start)?;
-        self.share(ways, rows, places.keys, each)?;
+        self.share(ways, rows, [(places.keys, each)])?;
         let m = self.rows.len();
         self.place(text.slot, slots, rows, places.keys..places.keys + m * ENTRY, 0, [m, 0, 0, 0], [text.from, 0, 0, 0])
     }
@@ -505,7 +512,7 @@ impl<'a> Making<'a> {
             let ([from], [to]) = stream.parts(&mut rows.shared, [aside..aside + extra], [to])?;
             stream.copy(to, from)?;
         }
-        self.share(ways, rows, places.keys, pairs.bytes)?;
+        self.share(ways, rows, [(places.keys, pairs.bytes)])?;
         let all = places.keys..places.keys + RANKS * pairs.bytes;
         if extra == 0 {
             // Then the entries of all ranks follow each other.
@@ -537,13 +544,13 @@ impl<'a> Making<'a> {
     fn share_plain(&self, ways: &Ways<'_>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows) -> Result<()> {
         let (places, own) = (Places::of(rows), &ways.own);
         if halves(self.layer) {
-            self.share(ways, rows, places.keys, ways.each * HEAD_WIDTH * 4)?;
-            self.share(ways, rows, places.weights, ways.each * 4)?;
+            let parts = [(places.keys, ways.each * HEAD_WIDTH * 4), (places.weights, ways.each * 4)];
+            self.share(ways, rows, parts)?;
             self.pool(slots, pass, rows)?;
         } else {
             let of_pass = self.rows.start + own.start..self.rows.start + own.end;
             self.norm(slots, pass, rows, places.pooled(own.clone()), Some(of_pass))?;
-            self.share(ways, rows, places.pooled, ways.each * HEAD_WIDTH * 2)?;
+            self.share(ways, rows, [(places.pooled, ways.each * HEAD_WIDTH * 2)])?;
         }
         self.write(slots, pass, rows)
     }
@@ -676,13 +683,14 @@ impl<'a> Making<'a> {
     }
 }
 
-/// Finds for each row of a prompt the one before it that it shares an entry with, and which rows wait for the next
-/// one. A decode pass has got both from the host.
-fn pair(on: On<'_>, pass: &mut Pass) -> Result<()> {
+/// Finds for each of these rows of a prompt the one before it that it shares an entry with, and which rows wait for the
+/// next one. A long pass goes in two batches, and each is on its own here: a row whose other one is in the batch before
+/// finds it where rows wait. A decode pass has got both from the host.
+fn pair(on: On<'_>, pass: &mut Pass, rows: Range<usize>) -> Result<()> {
     let On { kernels, stream, .. } = on;
-    let (program, blocks) = (&kernels.attention.pair_tokens, pass.rows().div_ceil(256));
+    let (program, blocks) = (&kernels.attention.pair_tokens, rows.len().div_ceil(256));
     let ([slots, positions], [first, waits]) =
-        pass.parts(stream, [Part::Slots, Part::Positions], [Part::First, Part::Waits])?;
+        pass.parts(stream, [Part::Slots, Part::Positions], rows, [Part::First, Part::Waits])?;
     program.pair_tokens(
         stream,
         &*kernels.one(blocks, 256, |shape| program.prepare_pair_tokens(shape))?,

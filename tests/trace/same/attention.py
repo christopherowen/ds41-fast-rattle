@@ -18,20 +18,12 @@ same.name('d_flash_split_ml', 'd_q_local', 16388 * 40448 + 37748736)
 same.name('d_lctx_ord_scores', 'd_q_local', 16388 * 50944)
 same.name('d_lctx_blk_max', 'd_q_local', 16388 * 50944 + 4 * SCORES)
 
-# With attention, the passes of prompts are whole but for what the drafter does after them, and for the pages of the
-# slots, which `same/passes.py` and `same/branches.py` compare. At the end of a pass ds41-fast also waits for the work
-# beside `stream`, which has waited for the last of it before.
-BESIDE = r'yield |make ev_slice_|(record|wait) ev_aux_idle |.*(dspark|\bmtp\.|d_sharded_ag_|h2d d_page_tables)'
-same.covers('prefill_.*|resume', f'^(?!{BESIDE})')
-# What images put into their rows isn't there yet.
-same.covers('image', rf'^(?!{BESIDE}|.*\bd_(embeds|vis_(chunk_rows|embed_idx))\b)')
+# At the end of a pass ds41-fast waits for the streams beside `stream`, whether they have done anything since.
+same.waited('ev_aux_idle|ev_slice_join_(comm|mhc)', "the stream has waited for the last of that work before")
 
 same.line(r'^((allocate device|fill) d_topk_phys( 0)?) 786432\b', r'\1 393216', "a decode pass has 192 rows at most")
 same.line(r'^((allocate device|fill) d_mhc_shard_grp_ctr( 0)?) 128\b', r'\1 36',
           "ds41-fast has room for more than the nine counters")
-
-# Decode passes are whole too, until the drafter gets what it starts from.
-same.covers('(decode|verify)_.*|fork.*', r'^(?!yield |.*(dspark|\bmtp\.))', until='^record ev_fwd_out')
 
 # Long prompts have these words of a pass behind each other, each for as many rows as there is room for.
 same.name('d_comp_pair_even', 'd_pass', 4 * 65600)
@@ -289,10 +281,15 @@ def pair_tokens(l):
 
 CARRY, WAITING = 64 * 3 * 512, 64 * 3
 
+# The number of `prefill_sliced` in ds41-fast, which depends on how many passes come before it.
+SLICED = 16
+
 def number_of(number):
-    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there."""
+    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`. That can't blame a wrong
+    slot: each slot has its own word for the last pass that wrote something bad, and one for the last pass that doesn't
+    count any more. Both come from the mover's own count, which only grows (`faults.rs`)."""
     number = int(number)
-    return '~' if number == 16 else number + 2 * (number > 16)
+    return '~' if number == SLICED else number + 2 * (number > SLICED)
 
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):
@@ -608,7 +605,7 @@ def find_cutoffs(l):
 def in_two(a, b):
     return f'{a}x{b}' if b > 1 else str(a)
 
-RING_MEMORY = ['ring_control', '~']
+def ring_memory(): return ['ring_control', same.ring_bytes]
 FEW = 192
 
 @same.launch('rt_fused_qkv_shard_mxfp8_p12_kernel')
@@ -631,7 +628,7 @@ def project_queries(l):
     # The ring's memory gets the numbers, and nobody reads the buffer that ds41-fast names too.
     return f'project_queries_{room}' + '_wide' * is_wide + '_early' * (early == 'true'), [
         x, 320 * m, scales, 160 * m // word, q, parts * 320 * 320, q_scale, parts * 320 * 5 // word, k,
-        parts * 128 * 320, k_scale, parts * 128 * 5 // word, *no, control, 1, state, 1, waves, 1, *RING_MEMORY,
+        parts * 128 * 320, k_scale, parts * 128 * 5 // word, *no, control, 1, state, 1, waves, 1, *ring_memory(),
         flags, extra, count,
         *((told[0], 1) if extra != '0' else no), m, for_queries, for_keys, 160, *starts]
 
@@ -642,7 +639,7 @@ def norm_projections(l):
     m, how = int(rows), l.template
     assert (joined, is_bf16, key_is_bf16) == ('0', '1', '1') and how[0] == how[1]
     return 'norm_projections' + ('_early' if how[0] == 'true' else '_shared'), [
-        *no, state, 1, *RING_MEMORY, queries, 160 * m, keys, 64 * m, norm, 320, *no, key_norm, 512, positions, m,
+        *no, state, 1, *ring_memory(), queries, 160 * m, keys, 64 * m, norm, 320, *no, key_norm, 512, positions, m,
         speeds, 32, codes, 160 * m, scales, 40 * m, m, epsilon]
 
 @same.launch('rt_mhc_shard_split30_dmr_kernel')
@@ -652,14 +649,14 @@ def project_share(l):
     assert (l.grid, width) == ('3x1x10', '5120')
     l.grid = '3x10'
     return 'project_share', [streams, 2560 * m, function, 24 * 5120, m, parts, 240 * m, groups, 9, rank, control, 1,
-                             state, 1, waves, 1, *RING_MEMORY, int(begin) // 4, blocks, count, flags, told, 1]
+                             state, 1, waves, 1, *ring_memory(), int(begin) // 4, blocks, count, flags, told, 1]
 
 @same.launch('rt_mhc_shard_dmr_rx_sinkhorn_kernel')
 def balance_shares(l):
     state, told, begin, rows, scale, factors, f, offsets, o, before, after, matrix = l.arguments
     m = int(rows)
     assert (f, o) == ('0', '0')
-    return 'balance_shares', [state, 1, *RING_MEMORY, told, 1, int(begin) // 4, m, scale, m, factors, 3, offsets, 24,
+    return 'balance_shares', [state, 1, *ring_memory(), told, 1, int(begin) // 4, m, scale, m, factors, 3, offsets, 24,
                               before, 4 * m, after, 4 * m, matrix, 16 * m]
 
 @same.launch('p20b_attn_window_l2pf_kernel')

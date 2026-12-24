@@ -1,0 +1,191 @@
+-- What a reader finds of the histograms.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.gauges.specs use
+    ascii, bucket_row, bucket_rows, buckets_after, capped, Climbs, Count, counts_of, engine_rows, first_help,
+    first_name, front_rows, image_rows, is_within, IsHistogram, last_help, last_name, most_of, page_rows, prefix_rows,
+    request_rows, Row, samples, starts, text_of, times_after, times_rows, told, told_by, values_of
+from Rattle.gauges.types use Engine, Front, times-Bucket as Bucket, times-Times as Times, Vision
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One more time
+
+abbrev pub is_rising : List ℕ → Bool
+is_rising [] = true
+is_rising (_ ∷ []) = true
+is_rising (one ∷ (next ∷ rest)) = leb one next && is_rising (next ∷ rest)
+
+pub most-after : (nanos : ℕ) (buckets : List Bucket) → most_of (buckets_after nanos buckets) ≡ most_of buckets
+most-after _ [] = refl
+most-after nanos (bucket ∷ rest) = ap (bucket.most ∷◌) (most-after nanos rest)
+
+one-climbs : (nanos most next count other : ℕ) → most ≤ next → count ≤ other
+    → capped (count + cond (is_within nanos most) 1 0) ≤ capped (other + cond (is_within nanos next) 1 0)
+one-climbs nanos most next count other rises less = grind only (rises, less)
+
+last-climbs : (nanos most count other : ℕ) → count ≤ other
+    → capped (count + cond (is_within nanos most) 1 0) ≤ capped (other + 1)
+last-climbs nanos most count other less = grind only (less)
+
+pub climbs-after : (nanos : ℕ) (buckets : List Bucket) (count : ℕ) → is_rising (most_of buckets) ≡ true
+    → Climbs (counts_of buckets count) count
+    → Climbs (counts_of (buckets_after nanos buckets) (capped (count + 1))) (capped (count + 1))
+climbs-after _ [] _ _ _ = refl
+climbs-after nanos (one ∷ []) count _ (less, _) = (last-climbs nanos one.most one.count count less, refl)
+climbs-after nanos (one ∷ (next ∷ rest)) count rises (less, more) =
+    (one-climbs nanos one.most next.most one.count next.count (grind only (rises)) less,
+      climbs-after nanos (next ∷ rest) count (grind only (rises)) more)
+
+-- ## Finding them
+
+told-append : (one other : List Row) → told (one ++ other) ≡ told one ++ told other
+told-append [] _ = refl
+told-append (one ∷ rest) other =
+    ap (told_by one ++◌) (told-append rest other) ∙ sym (std.List.append_assoc (told_by one) (told rest) (told other))
+
+values-append : (start : List ℕ) (one other : List (List ℕ × ℕ))
+    → values_of start (one ++ other) ≡ values_of start one ++ values_of start other
+values-append _ [] _ = refl
+values-append start (one ∷ rest) other = grind (values-append start rest other)
+
+parted : (start : List ℕ) (one other : List Row)
+    → values_of start (told (one ++ other)) ≡ values_of start (told one) ++ values_of start (told other)
+parted start one other = ap (values_of start) (told-append one other) ∙ values-append start (told one) (told other)
+
+none-here : (start : List ℕ) (one other : List Row) → values_of start (told one) ≡ []
+    → values_of start (told (one ++ other)) ≡ values_of start (told other)
+none-here start one other none = parted start one other ∙ ap (◌++ values_of start (told other)) none
+
+abbrev pub millions : List ℕ → List ℕ
+millions [] = []
+millions (one ∷ rest) = one * 1000000 ∷ millions rest
+
+climbs-too : (list : List ℕ) (top : ℕ) → Climbs list top → Climbs (millions list) (top * 1000000)
+climbs-too [] _ never = absurd never
+climbs-too (one ∷ []) top is = ap (◌* 1000000) is
+climbs-too (one ∷ (next ∷ rest)) top (less, more) = (omega only (less), climbs-too (next ∷ rest) top more)
+
+-- The rows of a histogram, for a reader who looks for names that start like this.
+mod _ (start name : List ℕ) where
+  buckets-found : ((tail : List ℕ) → starts start (name ++ (ascii "_bucket{le=\"" ++ tail)) ≡ true)
+      → (buckets : List Bucket) (rest : List Row) (count : ℕ) → values_of start (told rest) ≡ [ count * 1000000 ]
+      → values_of start (told (bucket_rows name buckets ++ rest)) ≡ millions (counts_of buckets count)
+  buckets-found _ [] _ _ last = last
+  buckets-found found (bucket ∷ buckets) rest count last =
+      let more = buckets-found found buckets rest count last in
+      let tail = Rattle.gauges.specs.seconds bucket.most ++ ascii "\"}" in
+      ap (λ is.
+          cond is ((bucket.count * 1000000) ∷ values_of start (told (bucket_rows name buckets ++ rest)))
+            (values_of start (told (bucket_rows name buckets ++ rest)))) (found tail)
+        ∙ ap ((bucket.count * 1000000) ∷◌) more
+
+  buckets-missed : ((tail : List ℕ) → starts start (name ++ (ascii "_bucket{le=\"" ++ tail)) ≡ false)
+      → (buckets : List Bucket) (rest : List Row)
+      → values_of start (told (bucket_rows name buckets ++ rest)) ≡ values_of start (told rest)
+  buckets-missed _ [] _ = refl
+  buckets-missed missed (bucket ∷ buckets) rest =
+      let tail = Rattle.gauges.specs.seconds bucket.most ++ ascii "\"}" in
+      ap (λ is.
+          cond is ((bucket.count * 1000000) ∷ values_of start (told (bucket_rows name buckets ++ rest)))
+            (values_of start (told (bucket_rows name buckets ++ rest)))) (missed tail)
+        ∙ buckets-missed missed buckets rest
+
+abbrev pub ends : (name : List ℕ) → Times → List Row
+ends name times =
+    [ Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count,
+      Rattle.gauges.specs.Millionths (name ++ ascii "_sum") (Rattle.gauges.specs.shown times.micros 1000000),
+      Count (name ++ ascii "_count") times.count ]
+
+-- ## On the page
+
+-- Only the two histograms have such names.
+abbrev pub IsApart : (start : List ℕ) → Type 0
+IsApart start =
+    ((engine : Engine) → values_of start (told (engine_rows engine)) ≡ [])
+      × ((it : Rattle.gauges.types.Prefix) → values_of start (told (prefix_rows it)) ≡ [])
+      × ((it : Option Vision) → values_of start (told (image_rows it)) ≡ [])
+      × ((front : Front) → values_of start (told (request_rows front)) ≡ [])
+
+page-has : (start : List ℕ) (engine : Engine) (front : Front) → IsApart start
+    → values_of start (told (page_rows engine front))
+      ≡ values_of start (told (times_rows first_name first_help front.first))
+        ++ values_of start (told (times_rows last_name last_help front.last))
+page-has start engine front (no-engine, no-prefix, no-images, no-requests) =
+    let first = times_rows first_name first_help front.first in
+    let last = times_rows last_name last_help front.last in
+    let own = front_rows front in
+    none-here start (engine_rows engine) (prefix_rows engine.prefixes ++ (image_rows engine.images ++ own))
+        (no-engine engine)
+      ∙ none-here start (prefix_rows engine.prefixes) (image_rows engine.images ++ own) (no-prefix engine.prefixes)
+      ∙ none-here start (image_rows engine.images) own (no-images engine.images)
+      ∙ none-here start (request_rows front) (first ++ last) (no-requests front)
+      ∙ parted start first last
+
+no-images-in : (start : List ℕ) → ((it : Vision) → values_of start (told (Rattle.gauges.specs.vision_rows it)) ≡ [])
+    → (it : Option Vision) → values_of start (told (image_rows it)) ≡ []
+no-images-in _ _ None = refl
+no-images-in _ none (Some it) = none it
+
+abbrev pub first_buckets : List ℕ
+first_buckets = first_name ++ ascii "_bucket{"
+
+abbrev pub last_buckets : List ℕ
+last_buckets = last_name ++ ascii "_bucket{"
+
+abbrev pub first_count : List ℕ
+first_count = first_name ++ ascii "_count"
+
+abbrev pub last_count : List ℕ
+last_count = last_name ++ ascii "_count"
+
+pub first-is : (engine : Engine) (front : Front) (text : List ℕ) → samples text ≡ told (page_rows engine front)
+    → Climbs (counts_of front.first.buckets front.first.count) front.first.count → IsHistogram first_name text
+first-is engine front text reads climbs =
+    let count = front.first.count in
+    let buckets =
+          ap (values_of first_buckets) reads
+            ∙ page-has first_buckets engine front
+                ((λ _. refl), (λ _. refl), no-images-in first_buckets (λ _. refl), (λ _. refl))
+            ∙ ap (values_of first_buckets (told (times_rows first_name first_help front.first)) ++◌)
+                (buckets-missed first_buckets last_name (λ _. refl) front.last.buckets (ends last_name front.last))
+            ∙ append-nil (values_of first_buckets (told (times_rows first_name first_help front.first)))
+            ∙ buckets-found first_buckets first_name (λ _. refl) front.first.buckets (ends first_name front.first) count
+                refl in
+    let counts =
+          ap (values_of first_count) reads
+            ∙ page-has first_count engine front
+                ((λ _. refl), (λ _. refl), no-images-in first_count (λ _. refl), (λ _. refl))
+            ∙ ap (values_of first_count (told (times_rows first_name first_help front.first)) ++◌)
+                (buckets-missed first_count last_name (λ _. refl) front.last.buckets (ends last_name front.last))
+            ∙ append-nil (values_of first_count (told (times_rows first_name first_help front.first)))
+            ∙ buckets-missed first_count first_name (λ _. refl) front.first.buckets (ends first_name front.first) in
+    (count * 1000000, counts,
+      subst (λ list. Climbs list (count * 1000000)) (sym buckets)
+        (climbs-too (counts_of front.first.buckets count) count climbs))
+
+pub last-is : (engine : Engine) (front : Front) (text : List ℕ) → samples text ≡ told (page_rows engine front)
+    → Climbs (counts_of front.last.buckets front.last.count) front.last.count → IsHistogram last_name text
+last-is engine front text reads climbs =
+    let count = front.last.count in
+    let buckets =
+          ap (values_of last_buckets) reads
+            ∙ page-has last_buckets engine front
+                ((λ _. refl), (λ _. refl), no-images-in last_buckets (λ _. refl), (λ _. refl))
+            ∙ ap (◌++ values_of last_buckets (told (times_rows last_name last_help front.last)))
+                (buckets-missed last_buckets first_name (λ _. refl) front.first.buckets (ends first_name front.first))
+            ∙ buckets-found last_buckets last_name (λ _. refl) front.last.buckets (ends last_name front.last) count
+                refl in
+    let counts =
+          ap (values_of last_count) reads
+            ∙ page-has last_count engine front
+                ((λ _. refl), (λ _. refl), no-images-in last_count (λ _. refl), (λ _. refl))
+            ∙ ap (◌++ values_of last_count (told (times_rows last_name last_help front.last)))
+                (buckets-missed last_count first_name (λ _. refl) front.first.buckets (ends first_name front.first))
+            ∙ buckets-missed last_count last_name (λ _. refl) front.last.buckets (ends last_name front.last) in
+    (count * 1000000, counts,
+      subst (λ list. Climbs list (count * 1000000)) (sym buckets)
+        (climbs-too (counts_of front.last.buckets count) count climbs))

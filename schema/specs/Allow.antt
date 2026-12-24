@@ -1,0 +1,21 @@
+-- What a schema allows.
+--
+-- `Allows json text` is the definition of what a schema accepts, from the JSON value to the bytes of an answer.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.schema.specs.Read use read
+from Rattle.schema.specs.Tree use Right, count_schemas
+from Rattle.schema.types use json-Json as Json, tree-Schema as Schema
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The schema can be read, and the text is right for it. Twelve objects and lists may be inside of each other.
+abbrev pub Allows : Json → List ℕ → Type 0
+Allows json text = (schema : Schema) × (read json 13 ≡ some schema) × Right schema text
+
+-- There is no grammar if the schema can't be read, if there are more than 1023 schemas in it, or if no text is right.
+abbrev pub Refused : Json → Type 0
+Refused json =
+    (schema : Schema) → read json 13 ≡ some schema → (1023 < count_schemas schema) ⊎ ((text : List ℕ) → ¬ (Right schema text))

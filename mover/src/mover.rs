@@ -33,7 +33,7 @@ const FOR_SLABS: u64 = 4096;
 
 /// It waits for the first order with what that needs, or has done it.
 pub enum Mover {
-    Waits(Option<(Option<Names>, Connect)>),
+    Waits(Option<(Option<Names>, Result<Connect>)>),
     Has(Box<Loaded>),
 }
 
@@ -62,7 +62,8 @@ pub struct Loaded {
 }
 
 impl Mover {
-    pub fn new(names: Option<Names>, connect: Connect) -> Self {
+    /// If there is no way to connect, the answer to the first order says why, before the weights are read.
+    pub fn new(names: Option<Names>, connect: Result<Connect>) -> Self {
         Self::Waits(Some((names, connect)))
     }
 }
@@ -111,7 +112,7 @@ impl Obey for Mover {
                 let Some((names, connect)) = with.take() else {
                     return Err(Error::new("it could not load, and only once can it try"));
                 };
-                *self = Self::Has(Box::new(Loaded::new(names, connect, order)?));
+                *self = Self::Has(Box::new(Loaded::new(names, connect?, order)?));
                 return Ok(Answer::Done);
             }
         };

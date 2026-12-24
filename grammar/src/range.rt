@@ -1,0 +1,378 @@
+//! Numbers in a range.
+//!
+//! Like in the original they have no power, and at most 48 bytes. So at most 48 digits stand before the dot and at most
+//! 46 after it, and an edge with 48 digits before the dot and 47 after it is as good as one with more.
+
+ghost {
+    from Rattle.grammar.specs use
+        cell, cells, digits_in, falls, goes_in, longer, hits, in_span, is_in, is_number, no_number, reaches, rises,
+        room_after, room_of, some_digit, some_length, some_number, span_for, step_range, zero_alone
+};
+ghost { from native.List use drop, length };
+
+use std::vec::Vec;
+
+/// How many bytes a number in a range may have. It is `MAX_NUM_BUF`.
+const LONGEST: usize = 48;
+/// How many digits an edge has.
+pub const EDGE: usize = 95;
+
+/// The numbers that are at least `from` and less than `to`.
+#[derive(Drop)]
+pub struct Span {
+    pub from: Vec<u8>,
+    pub to: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Range {
+    /// What may stand after a minus.
+    pub below: Span,
+    /// What may stand without one.
+    pub above: Span,
+}
+
+/// A number so far.
+#[derive(Drop)]
+pub struct SoFar {
+    pub minus: bool,
+    /// The digits before the dot.
+    pub front: Vec<u8>,
+    /// The digits after the dot, if it is there.
+    pub part: Option<Vec<u8>>,
+}
+
+#[total]
+fn copied(digits: &Vec<u8>) -> Vec<u8>
+    ensures { result ≡ digits.now }
+{
+    let mut copied = Vec::new();
+    copied.extend_from_copies(digits.as_slice());
+    copied
+}
+
+/// Before the first byte.
+#[total]
+pub(crate) fn no_number() -> SoFar
+    ensures { result ≡ no_number }
+{
+    SoFar { minus: false, front: Vec::new(), part: None }
+}
+
+impl SoFar {
+    #[total]
+    pub fn copy(&self) -> SoFar
+        ensures { result ≡ self.now }
+    {
+        let part = match &self.part {
+            None => None,
+            Some(part) => Some(copied(part)),
+        };
+        SoFar { minus: self.minus, front: copied(&self.front), part }
+    }
+
+    /// With one more byte, if that may be the beginning of a number.
+    #[total]
+    fn longer(self, fractions: bool, byte: u8) -> Option<SoFar>
+        ensures { result ≡ longer fractions self byte }
+    {
+        let SoFar { minus, front, part } = self;
+        let mut front = front;
+        if let Some(part) = part {
+            if byte < b'0' || b'9' < byte {
+                return None;
+            }
+            let mut part = part;
+            part.push(byte);
+            return Some(SoFar { minus, front, part: Some(part) });
+        }
+        if byte == b'-' {
+            return if minus || !front.is_empty() { None } else { Some(SoFar { minus: true, front, part: None }) };
+        }
+        if byte == b'.' {
+            return if fractions && !front.is_empty() {
+                Some(SoFar { minus, front, part: Some(Vec::new()) })
+            } else {
+                None
+            };
+        }
+        if byte < b'0' || b'9' < byte || zero_alone(front.as_slice()) {
+            return None;
+        }
+        front.push(byte);
+        Some(SoFar { minus, front, part: None })
+    }
+
+    /// How many bytes may still come, if there aren't too many.
+    #[total]
+    fn room(&self) -> Option<usize>
+        ensures { result ≡ room_of self.now }
+    {
+        let count = self.front.len();
+        let part = match &self.part {
+            None => 0,
+            Some(part) => part.len(),
+        };
+        if count > LONGEST || part > LONGEST {
+            return None;
+        }
+        let used = if self.minus { 1 } else { 0 } + count + if self.part.is_some() { 1 + part } else { 0 };
+        if used > LONGEST { None } else { Some(LONGEST - used) }
+    }
+
+    /// The digits before and after the dot.
+    #[total]
+    fn digits(&self) -> Vec<u8>
+        ensures { result ≡ digits_in self.now }
+    {
+        let mut digits = copied(&self.front);
+        if let Some(part) = &self.part {
+            digits.extend_from_copies(part.as_slice());
+        }
+        digits
+    }
+
+    /// Whether it may end here, but for its size.
+    #[total]
+    fn is_number(&self) -> bool
+        ensures { result ≡ is_number self.now }
+    {
+        !self.front.is_empty() && match &self.part {
+            None => true,
+            Some(part) => !part.is_empty(),
+        }
+    }
+}
+
+/// A zero has no more digits before the dot.
+#[total]
+#[inline]
+fn zero_alone(front: &[u8]) -> bool
+    ensures { result ≡ zero_alone front.now }
+{
+    front.len() == 1 && front[0] == b'0'
+}
+
+// ---- Texts of digits
+//
+// These functions look at all texts of 95 digits that begin with `zeros` zeros, go on with `digits` and then with
+// `free` digits, and end with zeros. All of them are numbers that are 10 ^ 47 times as large.
+
+/// The digit at this place, or nothing if it may be any.
+#[total]
+#[inline]
+fn cell(zeros: usize, digits: &[u8], free: usize, at: usize) -> Option<u8>
+    ensures { result ≡ cell zeros digits.now free at }
+{
+    if at < zeros {
+        return Some(b'0');
+    }
+    let at = at - zeros;
+    if at < digits.len() {
+        return Some(digits[at]);
+    }
+    if at - digits.len() < free { None } else { Some(b'0') }
+}
+
+/// Whether one of the texts isn't less than `edge`, if only the places from `from` on count.
+#[total]
+fn rises(edge: &[u8], zeros: usize, digits: &[u8], free: usize, from: usize) -> bool
+    requires { from ≤ 95 }
+    ensures { result ≡ rises (cells zeros digits.now free from (95 - from)) (drop from edge.now) }
+{
+    let mut at = from;
+    while at < EDGE {
+        if at >= edge.len() {
+            return false;
+        }
+        let digit = cell(zeros, digits, free, at).unwrap_or(b'9');
+        if digit != edge[at] {
+            return edge[at] < digit;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether one of the texts is less than `edge`, if only the places from `from` on count.
+#[total]
+fn falls(edge: &[u8], zeros: usize, digits: &[u8], free: usize, from: usize) -> bool
+    requires { from ≤ 95 }
+    ensures { result ≡ falls (cells zeros digits.now free from (95 - from)) (drop from edge.now) }
+{
+    let mut at = from;
+    while at < EDGE {
+        if at >= edge.len() {
+            return false;
+        }
+        let digit = cell(zeros, digits, free, at).unwrap_or(b'0');
+        if digit != edge[at] {
+            return digit < edge[at];
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Whether one of the texts is in `span`.
+#[total]
+fn in_span(span: &Span, zeros: usize, digits: &[u8], free: usize) -> bool
+    ensures { result ≡ in_span span.now zeros digits.now free }
+{
+    let mut at = 0;
+    while at < EDGE {
+        if at >= span.from.len() || at >= span.to.len() {
+            return false;
+        }
+        let (least, most) = (span.from[at], span.to[at]);
+        match cell(zeros, digits, free, at) {
+            Some(digit) => {
+                if digit < least || most < digit {
+                    return false;
+                }
+                if least != most {
+                    if digit == least {
+                        return rises(span.from.as_slice(), zeros, digits, free, at + 1);
+                    }
+                    return digit != most || falls(span.to.as_slice(), zeros, digits, free, at + 1);
+                }
+            }
+            None => {
+                if most < least {
+                    return false;
+                }
+                if least != most {
+                    return most - least > 1 || rises(span.from.as_slice(), zeros, digits, free, at + 1)
+                        || falls(span.to.as_slice(), zeros, digits, free, at + 1);
+                }
+            }
+        }
+        at += 1;
+    }
+    false
+}
+
+// ---- What may still come
+
+/// How many digits may stand after the dot, if so many bytes are left before it.
+#[total]
+#[inline]
+fn room_after(fractions: bool, left: usize) -> usize
+    ensures { result ≡ room_after fractions left }
+{
+    if fractions && left > 1 { left - 1 } else { 0 }
+}
+
+#[total]
+#[inline]
+fn zeros_before(digits: usize) -> usize
+    ensures { result ≡ 48 - digits }
+{
+    if digits < LONGEST { LONGEST - digits } else { 0 }
+}
+
+/// Whether a number that begins with these digits, and doesn't have its dot yet, can end in `span`. The zero alone is
+/// none of them.
+#[total]
+fn some_length(fractions: bool, span: &Span, digits: &[u8], left: usize) -> bool
+    requires { (length digits.now ≤ 48) × (left ≤ 48) }
+    ensures { result ≡ some_length fractions span.now digits.now (left + 1) 0 left }
+{
+    let mut more = 0;
+    while more <= left {
+        let free = more + room_after(fractions, left - more);
+        if in_span(span, zeros_before(digits.len() + more), digits, free) {
+            return true;
+        }
+        more += 1;
+    }
+    false
+}
+
+/// Whether a number that has digits can end in `span`.
+#[total]
+fn reaches(fractions: bool, span: &Span, it: &SoFar) -> bool
+    ensures { result ≡ reaches fractions span.now it.now }
+{
+    let Some(left) = it.room() else { return false };
+    match &it.part {
+        None => {
+            let digits = it.front.as_slice();
+            if zero_alone(digits) {
+                return in_span(span, 47, digits, room_after(fractions, left));
+            }
+            some_length(fractions, span, digits, left)
+        }
+        Some(part) => {
+            if part.is_empty() && left == 0 {
+                return false;
+            }
+            in_span(span, zeros_before(it.front.len()), it.digits().as_slice(), left)
+        }
+    }
+}
+
+impl Range {
+    #[total]
+    #[inline]
+    fn span_for(&self, minus: bool) -> &Span
+        ensures { result.now ≡ span_for self.now minus }
+    {
+        if minus { &self.below } else { &self.above }
+    }
+
+    /// Whether there is a number in the range that begins with a digit, or with a minus and a digit.
+    #[total]
+    fn some_digit(&self, fractions: bool, minus: bool) -> bool
+        ensures { result ≡ some_digit fractions (span_for self.now minus) minus 10 48 }
+    {
+        let span = self.span_for(minus);
+        let mut digit = b'0';
+        while digit <= b'9' {
+            let mut front = Vec::new();
+            front.push(digit);
+            if reaches(fractions, span, &SoFar { minus, front, part: None }) {
+                return true;
+            }
+            digit += 1;
+        }
+        false
+    }
+
+    /// Whether what is there can still become a number in the range. `num_prefix_feasible`
+    #[total]
+    fn goes_in(&self, fractions: bool, it: &SoFar) -> bool
+        ensures { result ≡ goes_in fractions self.now it.now }
+    {
+        if !it.front.is_empty() {
+            return reaches(fractions, self.span_for(it.minus), it);
+        }
+        self.some_digit(fractions, it.minus) || (!it.minus && self.some_digit(fractions, true))
+    }
+
+    /// Whether there is a number in the range at all.
+    #[total]
+    pub fn some_number(&self, fractions: bool) -> bool
+        ensures { result ≡ some_number fractions self.now }
+    {
+        self.goes_in(fractions, &no_number())
+    }
+
+    /// What is there after one more byte, if a number in the range can begin like that.
+    #[total]
+    pub(crate) fn next(&self, fractions: bool, it: SoFar, byte: u8) -> Option<SoFar>
+        ensures { result ≡ step_range fractions self.now it byte }
+    {
+        let next = it.longer(fractions, byte)?;
+        if self.goes_in(fractions, &next) { Some(next) } else { None }
+    }
+
+    /// Whether what is there is a number in the range.
+    #[total]
+    pub(crate) fn has(&self, it: &SoFar) -> bool
+        ensures { result ≡ is_in self.now it.now }
+    {
+        it.is_number() && it.room().is_some()
+            && in_span(self.span_for(it.minus), zeros_before(it.front.len()), it.digits().as_slice(), 0)
+    }
+}

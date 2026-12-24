@@ -2,5 +2,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "tokens",
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//calls",
+        "@rattle//library/std",
+    ],
 )

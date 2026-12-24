@@ -1,0 +1,128 @@
+-- Texts of digits, and the numbers that they are.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs.Ranges use digits_only, is_digit, reps
+from native.Bool use eqb, ltb
+from native.List use length, length-append
+from native.Nat use mul-le-mul_right, one-le-pow, pow-suc, suc-mul
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub reps-length : (n c : ℕ) → length (reps n c) ≡ n
+reps-length zero c = refl
+reps-length (suc n) c = ap suc (reps-length n c)
+
+pub zeros-only : (n : ℕ) → digits_only (reps n 48) ≡ true
+zeros-only zero = refl
+zeros-only (suc n) = let rest = zeros-only n in grind_qf only rest
+
+pub only-both : (a b : List ℕ) → digits_only a ≡ true → digits_only b ≡ true → digits_only (a ++ b) ≡ true
+only-both [] b _ fine = fine
+only-both (c ∷ a) b one other = let rest = only-both a b (grind_qf only one) other in grind_qf only (one, rest)
+
+pub only-parts : (a b : List ℕ) → digits_only (a ++ b) ≡ true → (digits_only a ≡ true) × (digits_only b ≡ true)
+only-parts [] b fine = (refl, fine)
+only-parts (c ∷ a) b fine = let (one, other) = only-parts a b (grind_qf only fine) in (grind_qf only (fine, one), other)
+
+-- ## Values
+
+pub some-tens : (n : ℕ) → 1 ≤ 10 ^ n
+some-tens n = one-le-pow n 10 omega
+
+pub value-append : (n : ℕ) (a b : List ℕ) → value_after n (a ++ b) ≡ value_after (value_after n a) b
+value-append n [] b = refl
+value-append n (c ∷ a) b = value-append (n * 10 + (c - 48)) a b
+
+pub value-split : (n : ℕ) (xs : List ℕ) → value_after n xs ≡ n * 10 ^ length xs + value_after 0 xs
+value-split n [] = omega
+value-split n (c ∷ xs) =
+    let a = value-split (n * 10 + (c - 48)) xs in
+    let b = value-split (0 * 10 + (c - 48)) xs in
+    let p = ap (n *◌) (pow-suc 10 (length xs)) in
+    omega only (a, b, p)
+
+pub value-small : (xs : List ℕ) → digits_only xs ≡ true → value_after 0 xs < 10 ^ length xs
+value-small [] _ = omega
+value-small (c ∷ xs) fine =
+    let small = value-small xs (grind_qf only fine) in
+    let digit : c - 48 ≤ 9 = grind_qf only fine in
+    let most = mul-le-mul_right (10 ^ length xs) digit in
+    let is = value-split (0 * 10 + (c - 48)) xs in
+    let p = pow-suc 10 (length xs) in
+    omega only (small, most, is, p)
+
+pub zeros-before : (n : ℕ) (xs : List ℕ) → value_after 0 (reps n 48 ++ xs) ≡ value_after 0 xs
+zeros-before zero xs = refl
+zeros-before (suc n) xs = zeros-before n xs
+
+pub zeros-after : (n value : ℕ) → value_after value (reps n 48) ≡ value * 10 ^ n
+zeros-after zero value = omega
+zeros-after (suc n) value =
+    let is = zeros-after n (value * 10 + (48 - 48)) in
+    let p = ap (value *◌) (pow-suc 10 n) in
+    omega only (is, p)
+
+-- ## Which of two is less
+
+abbrev pub less : List ℕ → List ℕ → Bool
+less [] _ = false
+less (_ ∷ _) [] = false
+less (c ∷ a) (d ∷ b) = cond (eqb c d) (less a b) (ltb c d)
+
+pub first-counts : (x y size v w : ℕ) → x < y → v < size → x * size + v < y * size + w
+first-counts x y size v w lower small =
+    let more : suc x ≤ y = lower in
+    let most = mul-le-mul_right size more in
+    let is = suc-mul x size in
+    omega only (small, most, is)
+
+pub less-value : (a b : List ℕ) → length a ≡ length b → digits_only a ≡ true → digits_only b ≡ true
+    → less a b ≡ true ↔ value_after 0 a < value_after 0 b
+less-value [] [] _ _ _ = (λ never. absurd (grind_qf only never), λ never. absurd (omega only never))
+less-value [] (_ ∷ _) never _ _ = absurd (omega only never)
+less-value (_ ∷ _) [] never _ _ = absurd (omega only never)
+less-value (c ∷ a) (d ∷ b) same one other =
+    go (less-value a b (omega only same) (grind_qf only one) (grind_qf only other)) (eqb c d) refl (ltb c d) refl
+  where
+    long : length a ≡ length b
+    long = omega only same
+    A : value_after (0 * 10 + (c - 48)) a ≡ (0 * 10 + (c - 48)) * 10 ^ length a + value_after 0 a
+    A = value-split (0 * 10 + (c - 48)) a
+    B : value_after (0 * 10 + (d - 48)) b ≡ (0 * 10 + (d - 48)) * 10 ^ length a + value_after 0 b
+    B = value-split (0 * 10 + (d - 48)) b ∙ ap (λ n. (0 * 10 + (d - 48)) * 10 ^ n + value_after 0 b) (sym long)
+    small-a : value_after 0 a < 10 ^ length a
+    small-a = value-small a (grind_qf only one)
+    small-b : value_after 0 b < 10 ^ length a
+    small-b = subst (λ n. value_after 0 b < 10 ^ n) (sym long) (value-small b (grind_qf only other))
+    go : (less a b ≡ true ↔ value_after 0 a < value_after 0 b) → (same' : Bool) → same' ≡ eqb c d → (lower : Bool) → lower ≡ ltb c d
+        → cond same' (less a b) lower ≡ true
+          ↔ value_after (0 * 10 + (c - 48)) a < value_after (0 * 10 + (d - 48)) b
+    go later true same' _ _ =
+        let is : c ≡ d = grind_qf only same' in
+        let first = ap (λ c. (0 * 10 + (c - 48)) * 10 ^ length a) is in
+        (λ it. let now = later.0 it in omega only (A, B, first, now), λ it. later.1 (omega only (A, B, first, it)))
+    go _ false _ true lower =
+        let is : 0 * 10 + (c - 48) < 0 * 10 + (d - 48) = grind_qf only (lower, one, other) in
+        let now = first-counts (0 * 10 + (c - 48)) (0 * 10 + (d - 48)) (10 ^ length a) (value_after 0 a) (value_after 0 b) is small-a in
+        (λ _. omega only (A, B, now), λ _. refl)
+    go _ false differ false not_lower =
+        let is : 0 * 10 + (d - 48) < 0 * 10 + (c - 48) = grind_qf only (differ, not_lower, one, other) in
+        let now = first-counts (0 * 10 + (d - 48)) (0 * 10 + (c - 48)) (10 ^ length a) (value_after 0 b) (value_after 0 a) is small-b in
+        (λ never. absurd (grind_qf only never), λ it. absurd (omega only (A, B, now, it)))
+
+-- Not less.
+pub least-value : (a b : List ℕ) → length a ≡ length b → digits_only a ≡ true → digits_only b ≡ true
+    → less a b ≡ false ↔ value_after 0 b ≤ value_after 0 a
+least-value a b same one other = go (less a b) refl
+  where
+    is : less a b ≡ true ↔ value_after 0 a < value_after 0 b
+    is = less-value a b same one other
+    go : (lower : Bool) → less a b ≡ lower → lower ≡ false ↔ value_after 0 b ≤ value_after 0 a
+    go true lower = let now = is.0 lower in (λ never. absurd (grind_qf only never), λ it. absurd (omega only (now, it)))
+    go false lower = (λ _. at-least (λ it. grind_qf only (lower, is.1 it)), λ _. refl)
+      where
+        at-least : ¬ (value_after 0 a < value_after 0 b) → value_after 0 b ≤ value_after 0 a
+        at-least it = omega only it

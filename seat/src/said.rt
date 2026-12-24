@@ -1,0 +1,119 @@
+//! What a client gets that isn't made of tokens.
+
+ghost { from Rattle.http.specs use answer, event_text, keepalive };
+ghost { from Rattle.http.types use Fine, JsonText, PayloadTooLarge, Timeout, Unavailable };
+ghost { from Rattle.job.specs use plain_failure };
+ghost { from Rattle.json.specs use ascii, written };
+ghost { from Rattle.seat.specs use refused, why_said };
+
+use http::answer::push_answer;
+use http::events::{push_keepalive, push_ping};
+use http::{Kind, Status, Why};
+use job::fault::plain_failure;
+use json::write::to_json;
+use std::vec::Vec;
+
+/// `{"error":MESSAGE}`
+#[total]
+fn failure(status: Status, message: &[u8]) -> Vec<u8>
+    ensures { result ≡ answer status JsonText (written false (plain_failure message.now)) }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, status, Kind::JsonText, to_json(&plain_failure(message), false).as_slice());
+    out
+}
+
+#[total]
+fn why_said(why: Why) -> &'static [u8]
+    ensures { result.now ≡ why_said why }
+{
+    match why {
+        Why::BadHead => b"invalid HTTP request head",
+        Why::BadLength => b"invalid Content-Length header",
+        Why::TwoLengths => b"conflicting Content-Length headers",
+        Why::Coding => b"unsupported Transfer-Encoding",
+        Why::Both => b"conflicting Content-Length and Transfer-Encoding headers",
+        Why::TooLarge => b"request payload too large",
+        Why::Size => b"invalid chunk size",
+        Why::LongSize => b"chunk size line too long",
+        Why::ChunkEnd => b"missing CRLF after chunk data",
+        Why::Trailer => b"invalid chunked trailer",
+        Why::LongTrailer => b"chunked trailer line too long",
+        Why::NotUtf8 => b"invalid UTF-8 in HTTP request",
+        Why::Ended => b"the request isn't complete",
+    }
+}
+
+/// The answer to bytes that are no request.
+#[total]
+pub fn refused(why: Why) -> Vec<u8>
+    ensures { result ≡ refused why }
+{
+    let status = match why {
+        Why::TooLarge => Status::PayloadTooLarge,
+        _ => Status::BadRequest,
+    };
+    failure(status, why_said(why))
+}
+
+/// The answer to a request that takes too long to come.
+#[total]
+pub fn late() -> Vec<u8>
+    ensures { result ≡ answer Timeout JsonText (written false (plain_failure (ascii "request read timeout"))) }
+{
+    failure(Status::Timeout, b"request read timeout")
+}
+
+/// The answer when there are too many connections.
+#[total]
+pub fn crowded() -> Vec<u8>
+    ensures {
+        result ≡ answer Unavailable JsonText (written false (plain_failure (ascii "too many concurrent connections")))
+    }
+{
+    failure(Status::Unavailable, b"too many concurrent connections")
+}
+
+/// The client may send the rest of its request.
+#[total]
+pub fn go_on() -> Vec<u8>
+    ensures { result ≡ specs.go_on }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(b"HTTP/1.1 100 Continue\r\n\r\n");
+    out
+}
+
+/// What keeps a stream busy. `/v1/messages` has an event for it.
+#[total]
+pub fn comment(pings: bool) -> Vec<u8>
+    ensures { result ≡ specs.comment pings }
+{
+    let mut out = Vec::new();
+    if pings {
+        push_ping(&mut out);
+    } else {
+        push_keepalive(&mut out);
+    }
+    out
+}
+
+/// The engine works.
+#[total]
+pub fn well() -> Vec<u8>
+    ensures { result ≡ specs.well }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::Fine, Kind::JsonText, b"{\"status\":\"ok\"}");
+    out
+}
+
+/// The engine made no token in time.
+#[total]
+pub fn unwell() -> Vec<u8>
+    ensures { result ≡ specs.unwell }
+{
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::Unavailable, Kind::JsonText, b"{\"status\":\"unhealthy\"}");
+    out
+}

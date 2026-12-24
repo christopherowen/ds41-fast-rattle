@@ -1,0 +1,29 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "engine",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//begin",
+        "//cards",
+        "//crew",
+        "//cut",
+        "//desk",
+        "//door",
+        "//drive",
+        "//gauges",
+        "//links",
+        "//lists",
+        "//order",
+        "//orders",
+        "//pace",
+        "//pipes",
+        "//ranks",
+        "//resume",
+        "//settings",
+        "//slabs",
+        "//step",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

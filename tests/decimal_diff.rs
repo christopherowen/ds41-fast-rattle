@@ -1,6 +1,7 @@
 //! Compares the numbers of `decimal` with Rust's `str::parse`, which the original uses: PROGRAM SEED COUNT.
 //!
-//! It makes texts of floats, of the middle of two floats, a little beside it, very long ones and broken ones.
+//! It makes texts of floats, of the middle of two floats, a little beside it, very long ones and broken ones. Then it
+//! compares quotients and `{:.6}`, for as many fractions and for as many floats of any size.
 include!("rust_diff_common.rs");
 
 /// The exact text of `mantissa * 2 ^ exponent`, in whole numbers.
@@ -84,6 +85,49 @@ fn text(r: &mut Random) -> String {
     out
 }
 
+/// Two whole numbers: any, or with a quotient that is in the middle of two numbers with six digits.
+fn fraction(r: &mut Random) -> (u64, u64) {
+    let whole = |r: &mut Random| match r.below(6) {
+        0 => u64::MAX - r.below(3) as u64,
+        1 => (1u64 << (53 + r.below(11))) + r.below(5) as u64,
+        _ => r.next() >> r.below(64),
+    };
+    match r.below(4) {
+        0 => (2 * (r.next() >> (8 + r.below(50))) + 1, 1 << (7 + r.below(8))),
+        1 => (whole(r), 1_000_000),
+        _ => (whole(r), whole(r).max(1)),
+    }
+}
+
+/// The bits of a float from 0 on: any, one with few digits, or one near the middle of two numbers with six digits.
+fn float(r: &mut Random) -> u64 {
+    match r.below(5) {
+        0 => r.next() >> 1,
+        1 => (r.next() >> r.below(64)) & (u64::MAX >> 1),
+        2 => ((r.next() >> r.below(64)) as f64 / 128.0).to_bits(),
+        _ => {
+            let middle = ((r.next() >> (10 + r.below(53))) as f64 + 0.5) / 1e6;
+            (middle.to_bits() + r.below(5) as u64).saturating_sub(2)
+        }
+    }
+    .min(f64::INFINITY.to_bits() - 1)
+}
+
+fn six_digits(program: &str, r: &mut Random, count: usize) {
+    let fractions: Vec<(u64, u64)> = (0..count).map(|_| fraction(r)).collect();
+    let floats: Vec<u64> = (0..count).map(|_| float(r)).collect();
+    let frame = |kind: u8, one: u64, two: u64| [&[kind][..], &one.to_le_bytes(), &two.to_le_bytes()].concat();
+    let frames: Vec<Vec<u8>> = fractions.iter().map(|it| frame(0, it.0, it.1)).chain(floats.iter().map(|&it| frame(1, it, 0))).collect();
+    let mut answers = Answers::of(program, frames.iter().map(|it| &it[..]));
+    let quotients = fractions.iter().map(|it| it.0 as f64 / it.1 as f64);
+    for (value, frame) in quotients.chain(floats.iter().map(|&it| f64::from_bits(it))).zip(&frames) {
+        answers.want_long(value.to_bits(), frame);
+        answers.want(format!("{value:.6}").as_bytes(), frame);
+    }
+    answers.end();
+    println!("{count} quotients and {count} floats with six digits: all the same");
+}
+
 fn main() {
     let (program, mut r, count) = arguments();
     let texts: Vec<String> = (0..count).map(|_| text(&mut r)).collect();
@@ -109,4 +153,5 @@ fn main() {
     }
     answers.end();
     println!("{count} texts, {floats} floats and {wholes} whole numbers: all the same");
+    six_digits(&program, &mut r, count);
 }

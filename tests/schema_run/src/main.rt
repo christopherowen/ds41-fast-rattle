@@ -1,0 +1,212 @@
+//! Reads schemas and follows answers, for a comparison with the original.
+//!
+//! A number has four bytes, the lowest first. A text is the count of its bytes and the bytes.
+//!
+//! The input begins with the vocabulary: the count of tokens, the text of each, and the token that ends the answer. Then
+//! there is one schema after another: 0 to 2 for a schema, the format of a chat and the format of a response, the JSON value,
+//! the token that the answer begins after, how many words a row has, a count of steps, and for each step a count of drafts,
+//! the drafts, and the token that is taken. A JSON value is 0 to 5 for null, a boolean, a number, a text, a list and an
+//! object, and then what is in it.
+//!
+//! The answer to a schema is 0 if it is refused, and 2 if any text is right. Otherwise it is 1, and for each step 0 if there
+//! are no rows, or 1 and for each row 0, or 1 and its words. After that it is 0 to 2 for what the token led to: the answer
+//! goes on, it is complete, or it can't be completed. Nothing is said of the steps after one that ends the answer.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.masks.specs use SeenRight };
+
+use grammar::node::Grammar;
+use masks::seen::Seen;
+use masks::session::{Advance, Session};
+use masks::vocabulary::Vocabulary;
+use schema::compile::compile;
+use schema::format::{for_chat, for_response};
+use schema::json::{Entry, Json};
+use std::io;
+use std::vec::Vec;
+
+const NO_TOKEN: u32 = 4294967295;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    let vocabulary = vocabulary(&input, &mut at);
+    while at < input.len() {
+        answer(&vocabulary, &input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn vocabulary(input: &Vec<u8>, at: &mut usize) -> Vocabulary {
+    let (mut words, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() {
+        words.push(text(input, at));
+        left -= 1;
+    }
+    Vocabulary::new(words, next(input, at))
+}
+
+fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let kind = next(input, at);
+    let value = json(input, at);
+    let until = next(input, at);
+    let until = if until == NO_TOKEN { None } else { Some(until) };
+    let width = next(input, at) as usize;
+    let mut seen = Seen::new();
+    let mut session = None;
+    match grammar_of(kind, &value) {
+        None => put(output, 0),
+        Some(None) => put(output, 2),
+        Some(Some(grammar)) => {
+            put(output, 1);
+            session = Some(Session::new(grammar, until));
+        }
+    }
+    let mut left = next(input, at);
+    while 0 < left && *at < input.len() {
+        let (mut drafts, mut more) = (Vec::new(), next(input, at));
+        while 0 < more && *at < input.len() {
+            drafts.push(next(input, at));
+            more -= 1;
+        }
+        let token = next(input, at);
+        session = match session {
+            None => None,
+            Some(session) => step(vocabulary, session, &mut seen, drafts.as_slice(), width, token, output),
+        };
+        left -= 1;
+    }
+}
+
+fn grammar_of(kind: u32, value: &Json) -> Option<Option<Grammar>> {
+    if kind == 1 {
+        return for_chat(value);
+    }
+    if kind == 2 {
+        return for_response(value);
+    }
+    Some(Some(compile(value)?))
+}
+
+fn step(
+    vocabulary: &Vocabulary, session: Session, seen: &mut Seen, drafts: &[u32], width: usize, token: u32, output: &mut Vec<u8>,
+) -> Option<Session>
+    requires { SeenRight session.grammar vocabulary.now.words vocabulary.now.end seen.old }
+    ensures { (next : _) → result ≡ Some next → SeenRight next.grammar vocabulary.now.words vocabulary.now.end seen.new }
+{
+    match session.rows(vocabulary, seen, drafts, width) {
+        None => put(output, 0),
+        Some(rows) => {
+            put(output, 1);
+            for row in &rows {
+                match row {
+                    None => put(output, 0),
+                    Some(row) => {
+                        put(output, 1);
+                        for word in row {
+                            put(output, *word);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match session.advance(vocabulary, token) {
+        Advance::Continue(session) => {
+            put(output, 0);
+            Some(session)
+        }
+        Advance::Complete => {
+            put(output, 1);
+            None
+        }
+        Advance::DeadEnd => {
+            put(output, 2);
+            None
+        }
+    }
+}
+
+fn json(input: &Vec<u8>, at: &mut usize) -> Json {
+    let kind = next(input, at);
+    if kind == 1 {
+        Json::Bool(next(input, at) != 0)
+    } else if kind == 2 {
+        Json::Num(text(input, at))
+    } else if kind == 3 {
+        Json::Str(text(input, at))
+    } else if kind == 4 {
+        let (mut items, mut left) = (Vec::new(), next(input, at));
+        while 0 < left && *at < input.len() {
+            items.push(json(input, at));
+            left -= 1;
+        }
+        Json::Arr(items)
+    } else if kind == 5 {
+        let (mut entries, mut left) = (Vec::new(), next(input, at));
+        while 0 < left && *at < input.len() {
+            let key = text(input, at);
+            entries.push(Entry { key, value: json(input, at) });
+            left -= 1;
+        }
+        Json::Obj(entries)
+    } else {
+        Json::Null
+    }
+}
+
+fn text(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
+    let count = next(input, at) as usize;
+    let start = if *at < input.len() { *at } else { input.len() };
+    let end = if count < input.len() - start { start + count } else { input.len() };
+    *at = end;
+    let mut bytes = Vec::new();
+    bytes.extend_from_copies(input.as_slice().split_at(end).0.split_at(start).1);
+    bytes
+}
+
+// The next number, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    let start = *at;
+    if input.len() < 4 || input.len() - 4 < start {
+        *at = input.len();
+        return 0;
+    }
+    *at += 4;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

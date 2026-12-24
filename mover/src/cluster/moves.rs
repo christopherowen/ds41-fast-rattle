@@ -266,6 +266,38 @@ impl Cluster {
         )
     }
 
+    /// `ring_reducescatter_f32_to_bf16`: each rank gets the sums of its quarter of `values`.
+    pub(super) fn sum_quarters(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        const MOST: usize = TO_EACH / 4 & !3;
+        let (each, flags, most) = (values.len() / RANKS, self.flags()? | TO_HALVES, most_blocks(on).min(32));
+        let fits = values.len().is_multiple_of(RANKS) && own.len() == each && values.len() <= u32::MAX as usize;
+        check!(fits, "quarters of {} numbers for {}", values.len(), own.len());
+        let count = |piece: usize| MOST.min(each - piece * MOST);
+        in_pieces(
+            each.div_ceil(MOST),
+            4 * MOST.min(each),
+            |piece| {
+                let n = count(piece);
+                self.wait_for_room(on)?;
+                let (Parts { state, slab, .. }, blocks) = (self.parts()?, for_words(PEERS * n, most));
+                launch!(self, on, blocks x 256, send.prepare_stage_quarters, stage_quarters(
+                    &*values.part(..)?, &slab, &state, each as u32, (piece * MOST) as u32, n as u32,
+                ));
+                self.ring(on, op::PREFILL_SCATTER, n, 4, flags, -1)
+            },
+            |piece, lag| {
+                let (n, blocks) = (count(piece), for_words(count(piece), most));
+                let Parts { control, state, slab } = self.parts()?;
+                launch!(self, on, 1 x 32, wait.prepare_wait_for_floats,
+                    wait_for_floats(&control, &state, n as u64, lag, LOOKS));
+                launch!(self, on, blocks x 256, receive.prepare_add_quarters, add_quarters(
+                    &state, &slab, &*values.part(..)?, own, each as u64, (piece * MOST) as u64, n as u64, lag,
+                ));
+                Ok(())
+            },
+        )
+    }
+
     /// `ring_w2_direct_mr_reserve_tx`.
     pub(super) fn reserve(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
         let Band { at, values, empty, empties, ranks, ahead } = band;

@@ -1,0 +1,25 @@
+-- Whether two states are the same.
+from RattleGenerated.Prelude use ThisTarget
+mod Same {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+use Rattle.grammar.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from native.List use drop, get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+one-back : {A : Type 0} (one other : List A) (i : ℕ) {x y : A} → get_elem? one i ≡ some x → get_elem? other i ≡ some y → x ≡ y
+    → drop (suc i) one ≡ drop (suc i) other → drop i one ≡ drop i other
+one-back one other i {x} {y} there there' same rest =
+    drop_at one i there ∙ ap (◌∷ drop (suc i) one) same ∙ ap (y ∷◌) rest ∙ sym (drop_at other i there')
+
+pub state-same_stack-loop-i-preserved : goal.state-same_stack-loop-i-preserved-goal
+state-same_stack-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let (_, long, back) = known.loop-i.invariant in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    (omega only (next, known.loop-i-test.is, known.len-3.ensures.value), long,
+      λ rest. back (one-back known.args.one.now known.args.other.now i known.element-one.is known.element-other.is
+        (known.is_same.ensures.value known.if-not-is_same.is)
+        (ap (λ i. drop i known.args.one.now) (sym next) ∙ rest ∙ ap (λ i. drop i known.args.other.now) next)))

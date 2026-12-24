@@ -1,0 +1,253 @@
+-- Texts without a conversation.
+
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs use quoted
+from Rattle.ask.specs use field_at, field_of, open_stops, options_of, unless_null, whole_of
+from Rattle.ask.types use Fault, Options, Params, Whole
+from Rattle.calls.types use Letter
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.http.specs use answer
+from Rattle.http.types use Fine, JsonText
+from Rattle.intake.specs.Draft use ask_for, chars_of
+from Rattle.intake.specs.Refuse use Or, and_then, by_open, invalid, unscored
+from Rattle.intake.types use Say, Task, plain-Flags as Flags, plain-Prompt as Prompt
+from Rattle.job.types use shape-Kind as Kind
+from Rattle.json.specs use ascii
+from Rattle.json.types use Arr, Bool as Truth, Json, Json-list-view, Num, Obj, Str
+from Rattle.tokens.specs.Decode use said, said_from
+from Rattle.tokens.specs.Prompt use first_token, is_token
+from Rattle.tokens.specs.Utf8 use nothing, read
+from Rattle.tokens.specs.Vocabulary use known
+from Rattle.tokens.specs.Words use Vocabulary, text_tokens
+from Rattle.tokens.types use decode-Decoder as Decoder
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub given_at : (name : List ℕ) → Json → Option Json
+given_at name root = unless_null (field_at name root)
+
+abbrev pub flag_in : (name : List ℕ) → Option Json → Or (Option Bool)
+flag_in _ None = Ok None
+flag_in _ (Some (Truth is)) = Ok (Some is)
+flag_in name (Some _) = Err (invalid name (ascii "Expected a boolean"))
+
+abbrev pub flag : Json → (name : List ℕ) → Or (Option Bool)
+flag root name = flag_in name (given_at name root)
+
+abbrev pub or_else : Bool → Option Bool → Bool
+or_else usual None = usual
+or_else _ (Some is) = is
+
+abbrev pub is_on : Json → (name : List ℕ) → Or Bool
+is_on root name = and_then (flag root name) (λ found. Ok (or_else false found))
+
+abbrev pub usage_from : Option Json → Or Bool
+usage_from None = Ok false
+usage_from (Some (Truth is)) = Ok is
+usage_from (Some _) = Err (invalid (ascii "stream_options.include_usage") (ascii "Expected a boolean"))
+
+abbrev pub usage_of : Option Json → Or Bool
+usage_of None = Ok false
+usage_of (Some (Obj entries)) = usage_from (given_at (ascii "include_usage") (Obj entries))
+usage_of (Some _) = Err (invalid (ascii "stream_options") (ascii "Expected an object"))
+
+abbrev pub usage_in : Json → Or Bool
+usage_in root = usage_of (given_at (ascii "stream_options") root)
+
+abbrev pub natural_of : Option Whole → Option ℕ
+natural_of None = None
+natural_of (Some whole) =
+    cond (eqb whole.size 0) (Some 0)
+      (cond (whole.negative || ltb 9223372036854775807 whole.size) None (Some whole.size))
+
+abbrev pub number_in : Json → Option ℕ
+number_in (Num text) = natural_of (whole_of text)
+number_in _ = None
+
+abbrev pub score_of : (name : List ℕ) (most : ℕ) (larger other : List ℕ) → Option ℕ → Or Bool
+score_of name _ _ other None = Err (invalid name other)
+score_of name most larger _ (Some number) = cond (ltb most number) (Err (invalid name larger)) (Ok true)
+
+abbrev pub scores_in : (name : List ℕ) (most : ℕ) (larger other : List ℕ) → Option Json → Or Bool
+scores_in _ _ _ _ None = Ok false
+scores_in _ _ _ _ (Some (Truth false)) = Ok false
+scores_in name most larger other (Some value) = score_of name most larger other (number_in value)
+
+abbrev pub scores : Json → (name : List ℕ) (most : ℕ) (larger other : List ℕ) → Or Bool
+scores root name most larger other = scores_in name most larger other (given_at name root)
+
+abbrev pub is_one : Option ℕ → Bool
+is_one None = false
+is_one (Some number) = eqb number 1
+
+abbrev pub once_in : (name message : List ℕ) → Option Json → Or Bool
+once_in _ _ None = Ok true
+once_in name message (Some value) = cond (is_one (number_in value)) (Ok true) (Err (invalid name message))
+
+abbrev pub once : Json → (name message : List ℕ) → Or Bool
+once root name message = once_in name message (given_at name root)
+
+-- ---- The prompt
+
+abbrev pub id_from : Vocabulary → Option ℕ → Option ℕ
+id_from _ None = None
+id_from vocabulary (Some id) = cond (ltb id 129280 && is_token (known vocabulary.names id)) (Some id) None
+
+abbrev pub id_of : Vocabulary → Json → Option ℕ
+id_of vocabulary value = id_from vocabulary (number_in value)
+
+-- The tokens up to the first thing that isn't one, and whether all are.
+abbrev pub ids_of : Vocabulary → (before : List ℕ) → List Json → List ℕ × Bool
+ids_of _ before [] = (before, true)
+ids_of vocabulary before (item ∷ rest) = elim (id_of vocabulary item) [
+  | None ↦ (before, false)
+  | Some id ↦ ids_of vocabulary (before ++ [ id ]) rest
+]
+
+abbrev pub first_if : Vocabulary → (start : Bool) → List ℕ
+first_if vocabulary start = cond start [ first_token vocabulary ] []
+
+abbrev pub unless_empty : Prompt → Or Prompt
+unless_empty prompt = elim prompt.tokens [
+  | [] ↦ Err (invalid (ascii "prompt") (ascii "prompt must not be empty"))
+  | _ ∷ _ ↦ Ok prompt
+]
+
+abbrev pub prompt_in : Vocabulary → (start : Bool) (text : List ℕ) → Or Prompt
+prompt_in vocabulary start text = unless_empty (record {
+  tokens = first_if vocabulary start ++ text_tokens vocabulary text;
+  text = cond start None (Some (read text));
+})
+
+abbrev pub prompt_ids : List ℕ × Bool → Or Prompt
+prompt_ids (tokens, true) = Ok (record { tokens = tokens; text = None; })
+prompt_ids (_, false) =
+    Err (invalid (ascii "prompt") (ascii "Token IDs must be valid tokenizer IDs in [0, 129280)"))
+
+abbrev pub prompt_from : Vocabulary → (start : Bool) → List Json → Or Prompt
+prompt_from _ _ [] = Err (invalid (ascii "prompt") (ascii "prompt must not be empty"))
+prompt_from vocabulary start (Str text ∷ []) = prompt_in vocabulary start text
+prompt_from _ _ (Str _ ∷ _ ∷ _) =
+    Err (invalid (ascii "prompt") (ascii "Batched string prompts are not supported"))
+prompt_from _ _ (Arr _ ∷ _) = Err (invalid (ascii "prompt") (ascii "Batched token-ID prompts are not supported"))
+prompt_from vocabulary start (first ∷ rest) =
+    prompt_ids (ids_of vocabulary (first_if vocabulary start) (first ∷ rest))
+
+abbrev pub prompt_at : Vocabulary → Option Json → (start : Bool) → Or Prompt
+prompt_at vocabulary (Some (Str text)) start = prompt_in vocabulary start text
+prompt_at vocabulary (Some (Arr items)) start = prompt_from vocabulary start (Json-list-view items)
+prompt_at _ _ _ = Err (invalid (ascii "prompt") (ascii "Expected a string or integer token-ID array"))
+
+abbrev pub prompt_of : Vocabulary → Json → Or Prompt
+prompt_of vocabulary root =
+    and_then (is_on root (ascii "add_special_tokens")) (prompt_at vocabulary (field_of "prompt" root))
+
+abbrev pub codes_of : List Letter → List ℕ
+codes_of [] = []
+codes_of (letter ∷ rest) = letter.code ∷ codes_of rest
+
+abbrev pub echo_of : Vocabulary → (echoes : Bool) (prompt : List ℕ) (text : Option (List ℕ)) → List ℕ × Decoder
+echo_of _ false _ _ = ([], record { started = nothing; })
+echo_of _ true _ (Some text) = (text, record { started = nothing; })
+echo_of vocabulary true prompt None =
+    let (letters, started) = said_from vocabulary nothing prompt in
+    (codes_of letters, record { started = started; })
+
+-- ---- `/v1/completions`
+
+abbrev pub larger_said : List ℕ
+larger_said =
+    ascii "Only logprobs=0 or logprobs=1 with echo=true (observed token logprobs without top-k "
+      ++ ascii "alternatives) is supported"
+
+abbrev pub flags_of : Json → Or Flags
+flags_of root =
+    and_then (is_on root (ascii "stream")) (λ streams.
+    and_then (usage_in root) (λ usage.
+    and_then (is_on root (ascii "echo")) (λ echo.
+    and_then (scores root (ascii "logprobs") 1 larger_said (ascii "Expected 0, 1, false, or null")) (λ some.
+    and_then (scores root (ascii "prompt_logprobs") 0
+      (ascii "Only prompt_logprobs=0 (observed prompt token logprobs without top-k alternatives) is supported")
+      (ascii "Expected 0, false, or null")) (λ prompt.
+    Ok (record { streams = streams; usage = usage; echo = echo; scores = some; scores_prompt = prompt; }))))))
+
+-- What a request can't have together.
+abbrev pub unless_scored : Flags → Or Bool
+unless_scored flags =
+    cond (flags.echo && flags.scores || flags.scores_prompt)
+      (cond flags.streams
+        (Err (invalid (ascii "stream") (ascii "Streaming is not supported with prompt_logprobs or echo+logprobs")))
+        (Err unscored))
+      (cond flags.scores
+        (Err (invalid (ascii "logprobs")
+          (ascii "logprobs requires echo=true or prompt_logprobs (with max_tokens <= 1)")))
+        (Ok true))
+
+abbrev pub text_asked : Vocabulary → (most : ℕ) → Flags → Options → (stops : List (List ℕ)) → Prompt → Params → Task
+text_asked vocabulary most flags options stops prompt params =
+    let (echo, decoder) = echo_of vocabulary flags.echo prompt.tokens prompt.text in
+    ask_for Kind.Text prompt.tokens []
+      (record {
+        params = params; options = options; streams = flags.streams; tools = false; stops = chars_of stops;
+      })
+      (record { thinks = false; usage = flags.usage; echo = echo; decoder = decoder; })
+      most
+
+abbrev pub text_aimed : Vocabulary → Json → (most : ℕ) → Result Params Fault → Or Task
+text_aimed vocabulary root most params =
+    and_then (flags_of root) (λ flags.
+    and_then (by_open (options_of root)) (λ options.
+    and_then (once root (ascii "n") (ascii "Only n=1 is supported")) (λ _.
+    and_then (once root (ascii "best_of") (ascii "Only best_of=1 is supported")) (λ _.
+    and_then (by_open (open_stops root)) (λ stops.
+    and_then (prompt_of vocabulary root) (λ prompt.
+    and_then (unless_scored flags) (λ _.
+    and_then (by_open params) (λ params.
+    Ok (text_asked vocabulary most flags options stops prompt params)))))))))
+
+abbrev pub or_say : Or Task → Task
+or_say (Ok task) = task
+or_say (Err said) = Say said
+
+abbrev pub text_task : Vocabulary → Json → (most : ℕ) → Result Params Fault → Task
+text_task vocabulary root most params = or_say (text_aimed vocabulary root most params)
+
+-- ---- `/tokenize` and `/detokenize`
+
+abbrev pub numbers_said : List ℕ → List ℕ
+numbers_said [] = []
+numbers_said (number ∷ []) = of_natural number
+numbers_said (number ∷ next ∷ rest) = of_natural number ++ (44 ∷ numbers_said (next ∷ rest))
+
+abbrev pub split_said : (tokens : List ℕ) (most : ℕ) → List ℕ
+split_said tokens most = answer Fine JsonText
+  (ascii "{\"tokens\":[" ++ (numbers_said tokens ++ (ascii "],\"count\":" ++ (of_natural (length tokens)
+    ++ (ascii ",\"max_model_len\":" ++ (of_natural most ++ [ 125 ]))))))
+
+abbrev pub split_text : Vocabulary → Option Json → (most : ℕ) (start : Bool) → List ℕ
+split_text vocabulary (Some (Str text)) most start =
+    split_said (first_if vocabulary start ++ text_tokens vocabulary text) most
+split_text _ _ _ _ = invalid (ascii "prompt") (ascii "Expected a string prompt")
+
+abbrev pub split : Vocabulary → Json → (most : ℕ) → List ℕ
+split vocabulary root most = elim (flag root (ascii "add_special_tokens")) [
+  | Err said ↦ said
+  | Ok start ↦ split_text vocabulary (field_of "prompt" root) most (or_else true start)
+]
+
+abbrev pub joined_ids : Vocabulary → List ℕ × Bool → List ℕ
+joined_ids vocabulary (tokens, true) =
+    answer Fine JsonText (ascii "{\"prompt\":" ++ (quoted (encode_all (codes_of (said vocabulary tokens))) ++ [ 125 ]))
+joined_ids _ (_, false) =
+    invalid (ascii "tokens") (ascii "Token IDs must be valid vocabulary integers in [0, 129280)")
+
+abbrev pub joined_in : Vocabulary → Option Json → List ℕ
+joined_in vocabulary (Some (Arr items)) = joined_ids vocabulary (ids_of vocabulary [] (Json-list-view items))
+joined_in _ _ = invalid (ascii "tokens") (ascii "Expected an array of integer token IDs")
+
+abbrev pub joined : Vocabulary → Json → List ℕ
+joined vocabulary root = joined_in vocabulary (field_of "tokens" root)

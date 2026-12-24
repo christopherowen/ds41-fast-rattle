@@ -1,0 +1,451 @@
+-- Places in a list, and the connections there.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.desk.specs.State use Spot, all_seated, has_seat, rising, spot_in, view_places
+from Rattle.desk.specs.Step use
+    after_one, cancel_after, find, first_whole, moved, place_of, told, whole_one, whole_seat, without
+from Rattle.desk.types use Act, Place
+from Rattle.seat.specs use Moment, Place as Seated, is_whole, number_in, step, view
+from Rattle.seat.specs.Meaning use eqb-same, true_or_not
+from Rattle.seat.types use Limits, Seat
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub view-more : (one more : List Place) → view_places (one ++ more) ≡ view_places one ++ view_places more
+view-more [] _ = refl
+view-more (place ∷ one) more =
+    ap (spot_in place.number place.seat ++◌) (view-more one more)
+      ∙ sym (append_assoc (spot_in place.number place.seat) (view_places one) (view_places more))
+
+pub seated-more : (one more : List Place) → all_seated (one ++ more) ≡ all_seated one && all_seated more
+seated-more [] _ = refl
+seated-more (place ∷ one) more = grind only (seated-more one more)
+
+-- ## The place at an index
+
+abbrev pub absent : (number : ℕ) → List Place → Bool
+absent _ [] = true
+absent number (one ∷ rest) = not (eqb one.number number) && absent number rest
+
+-- The first place with a number, and what is before and after it.
+pub record Split (number at : ℕ) (places : List Place) (one : Place) : Type 0 where
+  pub before : List Place
+  pub after : List Place
+  pub whole : places ≡ before ++ (one ∷ after)
+  pub place : at ≡ length before
+  pub first : absent number before ≡ true
+  pub same : one.number ≡ number
+
+pub split-at : (number : ℕ) (places : List Place) (one : Place) (at : ℕ) → place_of number places ≡ Some at
+    → get_elem? places at ≡ Some one → Split number at places one
+split-at _ [] _ _ is _ = absurd (grind only is)
+split-at number (first ∷ rest) one at is there =
+    by (split-at number rest one) (true_or_not (eqb first.number number)) (place_of number rest) refl
+  where
+    by : ((at : ℕ) → place_of number rest ≡ Some at → get_elem? rest at ≡ Some one → Split number at rest one)
+        → (eqb first.number number ≡ true) ⊎ (eqb first.number number ≡ false)
+        → (found : Option ℕ) → place_of number rest ≡ found → Split number at (first ∷ rest) one
+    by _ (inl here) _ _ =
+        let zero-there : at ≡ 0 = grind only (is, here) in
+        record {
+          before = [];
+          after = rest;
+          whole = grind only (zero-there, there);
+          place = zero-there;
+          first = refl;
+          same = grind only (zero-there, there, here);
+        }
+    by _ (inr other) None found = absurd (grind only (is, other, found))
+    by more (inr other) (Some before) found =
+        let next : at ≡ suc before = grind only (is, other, found) in
+        let it = more before found (grind only (next, there)) in
+        record {
+          before = first ∷ it.before;
+          after = it.after;
+          whole = ap (first ∷◌) it.whole;
+          place = grind only (next, it.place);
+          first = grind only (other, it.first);
+          same = it.same;
+        }
+
+pub absent-all : (number : ℕ) (places : List Place) → place_of number places ≡ None → absent number places ≡ true
+absent-all _ [] _ = refl
+absent-all number (first ∷ rest) is = by (true_or_not (eqb first.number number)) (place_of number rest) refl
+    (absent-all number rest)
+  where
+    by : (eqb first.number number ≡ true) ⊎ (eqb first.number number ≡ false)
+        → (found : Option ℕ) → place_of number rest ≡ found
+        → (place_of number rest ≡ None → absent number rest ≡ true) → absent number (first ∷ rest) ≡ true
+    by (inl here) _ _ _ = absurd (grind only (is, here))
+    by (inr other) None found more = grind only (other, more found)
+    by (inr other) (Some _) found _ = absurd (grind only (is, other, found))
+
+-- ---- The list with something else there
+
+set-there : (before after : List Place) (one other : Place)
+    → set (before ++ (one ∷ after)) (length before) other ≡ before ++ (other ∷ after)
+set-there [] _ _ _ = refl
+set-there (first ∷ before) after one other = ap (first ∷◌) (set-there before after one other)
+
+take-there : (before rest : List Place) → take (length before) (before ++ rest) ≡ before
+take-there [] _ = refl
+take-there (first ∷ before) rest = ap (first ∷◌) (take-there before rest)
+
+drop-there : (before after : List Place) (one : Place)
+    → drop (length before + 1) (before ++ (one ∷ after)) ≡ after
+drop-there [] _ _ = refl
+drop-there (_ ∷ before) after one = grind only (drop-there before after one)
+
+-- One place without its seat, as it is for a moment.
+abbrev pub bare : (at number : ℕ) → List Place → List Place
+bare at number places = set places at (record { number = number; seat = None; })
+
+-- And then with another seat, or gone.
+abbrev pub put : (at number : ℕ) → Seat → List Place → List Place
+put at number seat places = set (bare at number places) at (record { number = number; seat = Some seat; })
+
+abbrev pub out_of : (at : ℕ) → List Place → List Place
+out_of at places = take at places ++ drop (at + 1) places
+
+pub put-there : (number at : ℕ) (places : List Place) (one : Place) (seat : Seat) (it : Split number at places one)
+    → put at one.number seat places
+      ≡ it.before ++ (record { number = one.number; seat = Some seat; } ∷ it.after)
+put-there number at places one seat it =
+    subst (λ all. put at one.number seat all ≡ it.before ++ (full ∷ it.after)) (sym it.whole)
+      (subst (λ at. put at one.number seat (it.before ++ (one ∷ it.after)) ≡ it.before ++ (full ∷ it.after))
+        (sym it.place)
+        (ap (λ all. set all (length it.before) full) (set-there it.before it.after one empty)
+          ∙ set-there it.before it.after empty full))
+  where
+    empty : Place
+    empty = record { number = one.number; seat = None; }
+    full : Place
+    full = record { number = one.number; seat = Some seat; }
+
+out-plain : (before after : List Place) (one : Place)
+    → out_of (length before) (before ++ (one ∷ after)) ≡ before ++ after
+out-plain before after one = grind only (take-there before (one ∷ after), drop-there before after one)
+
+pub out-there : (number at : ℕ) (places : List Place) (one : Place) (it : Split number at places one)
+    → out_of at places ≡ it.before ++ it.after
+out-there number at places one it =
+    subst (λ all. out_of at all ≡ it.before ++ it.after) (sym it.whole)
+      (subst (λ at. out_of at (it.before ++ (one ∷ it.after)) ≡ it.before ++ it.after) (sym it.place)
+        (out-plain it.before it.after one))
+
+pub bare-there : (number at : ℕ) (places : List Place) (one : Place) (it : Split number at places one)
+    → out_of at (bare at one.number places) ≡ it.before ++ it.after
+bare-there number at places one it =
+    subst (λ all. out_of at (bare at one.number all) ≡ it.before ++ it.after) (sym it.whole)
+      (subst (λ at. out_of at (bare at one.number (it.before ++ (one ∷ it.after))) ≡ it.before ++ it.after)
+        (sym it.place)
+        (ap (out_of (length it.before)) (set-there it.before it.after one empty)
+          ∙ out-plain it.before it.after empty))
+  where
+    empty : Place
+    empty = record { number = one.number; seat = None; }
+
+-- ## What `told` does there
+
+pub told-absent : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (places : List Place)
+    → absent number places ≡ true
+    → told vocabulary limits number event (view_places places) ≡ (view_places places, [])
+told-absent _ _ _ _ [] _ = refl
+told-absent vocabulary limits number event (first ∷ rest) is =
+    by first.seat refl (told-absent vocabulary limits number event rest (grind only is))
+  where
+    by : (seat : Option Seat) → first.seat ≡ seat
+        → told vocabulary limits number event (view_places rest) ≡ (view_places rest, [])
+        → told vocabulary limits number event (view_places (first ∷ rest)) ≡ (view_places (first ∷ rest), [])
+    by None none more = grind only (none, more)
+    by (Some seat) some more = grind only (some, more, is)
+
+told-split : (vocabulary : Vocabulary) (limits : Limits) (event : Moment) (before after : List Place) (one : Place)
+    → (seat : Seat) → absent one.number before ≡ true → one.seat ≡ Some seat
+    → told vocabulary limits one.number event (view_places (before ++ (one ∷ after)))
+      ≡ ( view_places before
+            ++ ((after_one one.number (step vocabulary limits (view seat) event)).0 ++ view_places after),
+          (after_one one.number (step vocabulary limits (view seat) event)).1 )
+told-split vocabulary limits event [] after one seat _ has = grind only (has, eqb-same one.number)
+told-split vocabulary limits event (first ∷ before) after one seat is has =
+    by first.seat refl (told-split vocabulary limits event before after one seat (grind only is) has)
+  where
+    all : List Spot × List Act
+    all = after_one one.number (step vocabulary limits (view seat) event)
+    by : (own : Option Seat) → first.seat ≡ own
+        → told vocabulary limits one.number event (view_places (before ++ (one ∷ after)))
+          ≡ (view_places before ++ (all.0 ++ view_places after), all.1)
+        → told vocabulary limits one.number event (view_places (first ∷ (before ++ (one ∷ after))))
+          ≡ (view_places (first ∷ before) ++ (all.0 ++ view_places after), all.1)
+    by None none more = grind only (none, more)
+    by (Some own) some more = grind only (some, more, is)
+
+pub told-put : (vocabulary : Vocabulary) (limits : Limits) (event : Moment) (at : ℕ) (places : List Place) (one : Place)
+    → (seat next : Seat) (cancel : Option ℕ) → Split one.number at places one → one.seat ≡ Some seat
+    → step vocabulary limits (view seat) event ≡ (Some (view next), cancel)
+    → told vocabulary limits one.number event (view_places places)
+      ≡ (view_places (put at one.number next places), cancel_after cancel)
+told-put vocabulary limits event at places one seat next cancel it has goes =
+    let split = told-split vocabulary limits event it.before it.after one seat it.first has in
+    let there = put-there one.number at places one next it in
+    let views = view-more it.before (record { number = one.number; seat = Some next; } ∷ it.after) in
+    subst (λ all. told vocabulary limits one.number event (view_places all)
+        ≡ (view_places (put at one.number next places), cancel_after cancel)) (sym it.whole)
+      (grind only (split, there, views, goes))
+
+pub told-out : (vocabulary : Vocabulary) (limits : Limits) (event : Moment) (at : ℕ) (places : List Place) (one : Place)
+    → (seat : Seat) (cancel : Option ℕ) → Split one.number at places one → one.seat ≡ Some seat
+    → step vocabulary limits (view seat) event ≡ (None, cancel)
+    → told vocabulary limits one.number event (view_places places)
+      ≡ (view_places (out_of at (bare at one.number places)), Act.Close one.number ∷ cancel_after cancel)
+told-out vocabulary limits event at places one seat cancel it has goes =
+    let split = told-split vocabulary limits event it.before it.after one seat it.first has in
+    let there = bare-there one.number at places one it in
+    let views = view-more it.before it.after in
+    subst (λ all. told vocabulary limits one.number event (view_places all)
+        ≡ (view_places (out_of at (bare at one.number places)), Act.Close one.number ∷ cancel_after cancel))
+      (sym it.whole) (grind only (split, there, views, goes))
+
+-- ## The same for the others
+
+pub find-absent : (number : ℕ) (places : List Place) → absent number places ≡ true
+    → find number (view_places places) ≡ None
+find-absent _ [] _ = refl
+find-absent number (first ∷ rest) is = by first.seat refl (find-absent number rest (grind only is))
+  where
+    by : (seat : Option Seat) → first.seat ≡ seat → find number (view_places rest) ≡ None
+        → find number (view_places (first ∷ rest)) ≡ None
+    by None none more = grind only (none, more)
+    by (Some seat) some more = grind only (some, more, is)
+
+find-split : (before after : List Place) (one : Place) (seat : Seat) → absent one.number before ≡ true
+    → one.seat ≡ Some seat → find one.number (view_places (before ++ (one ∷ after))) ≡ Some (view seat)
+find-split [] after one seat _ has = grind only (has, eqb-same one.number)
+find-split (first ∷ before) after one seat is has =
+    by first.seat refl (find-split before after one seat (grind only is) has)
+  where
+    by : (own : Option Seat) → first.seat ≡ own
+        → find one.number (view_places (before ++ (one ∷ after))) ≡ Some (view seat)
+        → find one.number (view_places (first ∷ (before ++ (one ∷ after)))) ≡ Some (view seat)
+    by None none more = grind only (none, more)
+    by (Some own) some more = grind only (some, more, is)
+
+pub find-there : (at : ℕ) (places : List Place) (one : Place) (seat : Seat) → Split one.number at places one
+    → one.seat ≡ Some seat → find one.number (view_places places) ≡ Some (view seat)
+find-there at places one seat it has =
+    subst (λ all. find one.number (view_places all) ≡ Some (view seat)) (sym it.whole)
+      (find-split it.before it.after one seat it.first has)
+
+pub without-absent : (number : ℕ) (places : List Place) → absent number places ≡ true
+    → without number (view_places places) ≡ (view_places places, [])
+without-absent _ [] _ = refl
+without-absent number (first ∷ rest) is = by first.seat refl (without-absent number rest (grind only is))
+  where
+    by : (seat : Option Seat) → first.seat ≡ seat → without number (view_places rest) ≡ (view_places rest, [])
+        → without number (view_places (first ∷ rest)) ≡ (view_places (first ∷ rest), [])
+    by None none more = grind only (none, more)
+    by (Some seat) some more = grind only (some, more, is)
+
+without-split : (before after : List Place) (one : Place) (seat : Seat) → absent one.number before ≡ true
+    → one.seat ≡ Some seat
+    → without one.number (view_places (before ++ (one ∷ after)))
+      ≡ ( view_places before ++ view_places after,
+          Act.Close one.number ∷ cancel_after (number_in (view seat).stage) )
+without-split [] after one seat _ has = grind only (has, eqb-same one.number)
+without-split (first ∷ before) after one seat is has =
+    by first.seat refl (without-split before after one seat (grind only is) has)
+  where
+    acts : List Act
+    acts = Act.Close one.number ∷ cancel_after (number_in (view seat).stage)
+    by : (own : Option Seat) → first.seat ≡ own
+        → without one.number (view_places (before ++ (one ∷ after))) ≡ (view_places before ++ view_places after, acts)
+        → without one.number (view_places (first ∷ (before ++ (one ∷ after))))
+          ≡ (view_places (first ∷ before) ++ view_places after, acts)
+    by None none more = grind only (none, more)
+    by (Some own) some more = grind only (some, more, is)
+
+pub without-there : (at : ℕ) (places : List Place) (one : Place) (seat : Seat) → Split one.number at places one
+    → one.seat ≡ Some seat
+    → without one.number (view_places places)
+      ≡ (view_places (out_of at places), Act.Close one.number ∷ cancel_after (number_in (view seat).stage))
+without-there at places one seat it has =
+    let split = without-split it.before it.after one seat it.first has in
+    let there = out-there one.number at places one it in
+    let views = view-more it.before it.after in
+    subst (λ all. without one.number (view_places all)
+        ≡ (view_places (out_of at places), Act.Close one.number ∷ cancel_after (number_in (view seat).stage)))
+      (sym it.whole) (grind only (split, there, views))
+
+moved-split : (before after : List Place) (one : Place) (seat : Seat) (to : Seated → Seated)
+    → absent one.number before ≡ true → one.seat ≡ Some seat
+    → moved one.number to (view_places (before ++ (one ∷ after)))
+      ≡ view_places before ++ (record { number = one.number; place = to (view seat); } ∷ view_places after)
+moved-split [] after one seat _ _ has = grind only (has, eqb-same one.number)
+moved-split (first ∷ before) after one seat to is has =
+    by first.seat refl (moved-split before after one seat to (grind only is) has)
+  where
+    all : List Spot
+    all = record { number = one.number; place = to (view seat); } ∷ view_places after
+    by : (own : Option Seat) → first.seat ≡ own
+        → moved one.number to (view_places (before ++ (one ∷ after))) ≡ view_places before ++ all
+        → moved one.number to (view_places (first ∷ (before ++ (one ∷ after)))) ≡ view_places (first ∷ before) ++ all
+    by None none more = grind only (none, more)
+    by (Some own) some more = grind only (some, more, is)
+
+pub moved-there : (at : ℕ) (places : List Place) (one : Place) (seat next : Seat) (to : Seated → Seated)
+    → Split one.number at places one → one.seat ≡ Some seat → view next ≡ to (view seat)
+    → moved one.number to (view_places places) ≡ view_places (put at one.number next places)
+moved-there at places one seat next to it has is =
+    let split = moved-split it.before it.after one seat to it.first has in
+    let there = put-there one.number at places one next it in
+    let views = view-more it.before (record { number = one.number; seat = Some next; } ∷ it.after) in
+    subst (λ all. moved one.number to (view_places all) ≡ view_places (put at one.number next places)) (sym it.whole)
+      (grind only (split, there, views, is))
+
+-- ## The first request that is there
+
+abbrev pub none_whole : List Place → Bool
+none_whole [] = true
+none_whole (one ∷ rest) = not (whole_seat one.seat) && none_whole rest
+
+pub whole-none : (places : List Place) → none_whole places ≡ true → first_whole (view_places places) ≡ None
+whole-none [] _ = refl
+whole-none (first ∷ rest) is = by first.seat refl (whole-none rest (grind only is))
+  where
+    by : (seat : Option Seat) → first.seat ≡ seat → first_whole (view_places rest) ≡ None
+        → first_whole (view_places (first ∷ rest)) ≡ None
+    by None none more = grind only (none, more)
+    by (Some seat) some more = grind only (some, more, is)
+
+pub none-is : (places : List Place) → whole_one places ≡ None → none_whole places ≡ true
+none-is [] _ = refl
+none-is (first ∷ rest) is = by (true_or_not (whole_seat first.seat)) (whole_one rest) refl (none-is rest)
+  where
+    by : (whole_seat first.seat ≡ true) ⊎ (whole_seat first.seat ≡ false)
+        → (found : Option ℕ) → whole_one rest ≡ found
+        → (whole_one rest ≡ None → none_whole rest ≡ true) → none_whole (first ∷ rest) ≡ true
+    by (inl here) _ _ _ = absurd (grind only (is, here))
+    by (inr other) None found more = grind only (other, more found)
+    by (inr other) (Some _) found _ = absurd (grind only (is, other, found))
+
+-- Numbers get larger, so none before a place has its number.
+above-all : (from next : ℕ) (before after : List Place) (one : Place) (seat : Seat)
+    → rising from next (view_places (before ++ (one ∷ after))) ≡ true → one.seat ≡ Some seat
+    → from ≤ one.number
+above-all from next [] after one seat is has = grind only (is, has)
+above-all from next (first ∷ before) after one seat is has =
+    by first.seat refl (λ from is. above-all from next before after one seat is has)
+  where
+    by : (own : Option Seat) → first.seat ≡ own
+        → ((from : ℕ) → rising from next (view_places (before ++ (one ∷ after))) ≡ true → from ≤ one.number)
+        → from ≤ one.number
+    by None none more = more from (grind only (is, none))
+    by (Some own) some more =
+        let above = more (suc first.number) (grind only (is, some)) in grind only (is, some, above)
+
+pub nobody-before : (from next : ℕ) (before after : List Place) (one : Place) (seat : Seat)
+    → rising from next (view_places (before ++ (one ∷ after))) ≡ true → one.seat ≡ Some seat
+    → all_seated before ≡ true → absent one.number before ≡ true
+nobody-before _ _ [] _ _ _ _ _ _ = refl
+nobody-before from next (first ∷ before) after one seat is has seated =
+    by first.seat refl (λ from is. nobody-before from next before after one seat is has (grind only seated))
+  where
+    by : (own : Option Seat) → first.seat ≡ own
+        → ((from : ℕ) → rising from next (view_places (before ++ (one ∷ after))) ≡ true
+            → absent one.number before ≡ true)
+        → absent one.number (first ∷ before) ≡ true
+    by None none _ = absurd (grind only (none, seated))
+    by (Some own) some more =
+        let later : rising (suc first.number) next (view_places (before ++ (one ∷ after))) ≡ true =
+              grind only (is, some)
+        in
+        let above = above-all (suc first.number) next before after one seat later has in
+        grind only (above, more (suc first.number) later)
+
+pub record FirstWhole (at : ℕ) (places : List Place) (one : Place) : Type 0 where
+  pub before : List Place
+  pub after : List Place
+  pub whole : places ≡ before ++ (one ∷ after)
+  pub place : at ≡ length before
+  pub first : none_whole before ≡ true
+
+pub whole-at : (places : List Place) (one : Place) (at : ℕ) → whole_one places ≡ Some at
+    → get_elem? places at ≡ Some one → FirstWhole at places one
+whole-at [] _ _ is _ = absurd (grind only is)
+whole-at (first ∷ rest) one at is there =
+    by (whole-at rest one) (true_or_not (whole_seat first.seat)) (whole_one rest) refl
+  where
+    by : ((at : ℕ) → whole_one rest ≡ Some at → get_elem? rest at ≡ Some one → FirstWhole at rest one)
+        → (whole_seat first.seat ≡ true) ⊎ (whole_seat first.seat ≡ false)
+        → (found : Option ℕ) → whole_one rest ≡ found → FirstWhole at (first ∷ rest) one
+    by _ (inl here) _ _ =
+        let zero-there : at ≡ 0 = grind only (is, here) in
+        record { before = []; after = rest; whole = grind only (zero-there, there); place = zero-there; first = refl; }
+    by _ (inr other) None found = absurd (grind only (is, other, found))
+    by more (inr other) (Some before) found =
+        let next : at ≡ suc before = grind only (is, other, found) in
+        let it = more before found (grind only (next, there)) in
+        record {
+          before = first ∷ it.before;
+          after = it.after;
+          whole = ap (first ∷◌) it.whole;
+          place = grind only (next, it.place);
+          first = grind only (other, it.first);
+        }
+
+whole-split : (before after : List Place) (one : Place) (seat : Seat) → none_whole before ≡ true
+    → one.seat ≡ Some seat → is_whole (view seat).stage ≡ true
+    → first_whole (view_places (before ++ (one ∷ after))) ≡ Some (record { number = one.number; place = view seat; })
+whole-split [] after one seat _ has is = grind only (has, is)
+whole-split (first ∷ before) after one seat none has is =
+    by first.seat refl (whole-split before after one seat (grind only none) has is)
+  where
+    by : (own : Option Seat) → first.seat ≡ own
+        → first_whole (view_places (before ++ (one ∷ after)))
+          ≡ Some (record { number = one.number; place = view seat; })
+        → first_whole (view_places (first ∷ (before ++ (one ∷ after))))
+          ≡ Some (record { number = one.number; place = view seat; })
+    by None empty more = grind only (empty, more)
+    by (Some own) some more = grind only (some, more, none)
+
+pub whole-there : (at : ℕ) (places : List Place) (one : Place) (seat : Seat) → FirstWhole at places one
+    → one.seat ≡ Some seat → is_whole (view seat).stage ≡ true
+    → first_whole (view_places places) ≡ Some (record { number = one.number; place = view seat; })
+whole-there at places one seat it has is =
+    subst (λ all. first_whole (view_places all) ≡ Some (record { number = one.number; place = view seat; }))
+      (sym it.whole) (whole-split it.before it.after one seat it.first has is)
+
+-- ## Every place has a seat
+
+seated-split : (before after : List Place) (one : Place) → all_seated (before ++ (one ∷ after)) ≡ true
+    → (all_seated before ≡ true) × (has_seat one ≡ true) × (all_seated after ≡ true)
+seated-split before after one is =
+    let both = seated-more before (one ∷ after) in
+    (grind only (is, both), grind only (is, both), grind only (is, both))
+
+pub seated-there : (number at : ℕ) (places : List Place) (one : Place) → Split number at places one
+    → all_seated places ≡ true → has_seat one ≡ true
+seated-there number at places one it is =
+    (seated-split it.before it.after one (subst (λ all. all_seated all ≡ true) it.whole is)).1
+
+pub seated-put : (number at : ℕ) (places : List Place) (one : Place) (seat : Seat) → Split number at places one
+    → all_seated places ≡ true → all_seated (put at one.number seat places) ≡ true
+seated-put number at places one seat it is =
+    let all = seated-split it.before it.after one (subst (λ all. all_seated all ≡ true) it.whole is) in
+    let both = seated-more it.before (record { number = one.number; seat = Some seat; } ∷ it.after) in
+    grind only (all.0, all.2, both, put-there number at places one seat it)
+
+pub seated-out : (number at : ℕ) (places : List Place) (one : Place) → Split number at places one
+    → all_seated places ≡ true
+    → (all_seated (out_of at places) ≡ true) × (all_seated (out_of at (bare at one.number places)) ≡ true)
+seated-out number at places one it is =
+    let all = seated-split it.before it.after one (subst (λ all. all_seated all ≡ true) it.whole is) in
+    let both = seated-more it.before it.after in
+    ( grind only (all.0, all.2, both, out-there number at places one it),
+      grind only (all.0, all.2, both, bare-there number at places one it) )

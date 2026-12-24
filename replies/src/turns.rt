@@ -1,0 +1,194 @@
+//! The turns of all conversations, the newest first. Each knows the one before it, so two answers to the same turn
+//! share all that came before.
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
+ghost { from Rattle.replies.specs use are_few, bare, chain, chain_size, free, history, kept, moved, reaches, store };
+ghost { from Rattle.replies.specs use stored_size };
+
+use std::vec::Vec;
+
+/// What a turn takes beside its items, and what an item takes beside its text.
+const TURN: u64 = 64;
+const ITEM: u64 = 24;
+
+/// What one response adds to its conversation: `Segment`. The items are JSON texts.
+#[derive(Drop)]
+pub struct Turn {
+    key: u64,
+    before: Option<u64>,
+    items: Vec<Vec<u8>>,
+    size: u64,
+    /// How many stored responses end here, and how many stored turns come right after it: `store_refs`.
+    uses: u64,
+}
+
+impl Turn {
+    #[total]
+    pub fn new(key: u64, before: Option<u64>, items: Vec<Vec<u8>>, size: u64) -> Turn
+        ensures { result ≡ record { key = key; before = before; items = items; size = size; uses = 0 } }
+    {
+        Turn { key, before, items, size, uses: 0 }
+    }
+}
+
+#[total]
+fn is_at(end: Option<u64>, key: u64) -> bool
+    ensures { result ≡ specs.is_at end key }
+{
+    match end {
+        None => false,
+        Some(end) => end == key,
+    }
+}
+
+/// `Segment::retain`: a stored response ends here now, or a stored turn comes after this one. Also gives the bytes of
+/// the turns that weren't stored before.
+#[total]
+pub fn store(turns: Vec<Turn>, end: Option<u64>) -> (Vec<Turn>, u64)
+    requires { (are_few turns ≡ true) × (chain_size turns end ≤ 2 ^ 62) }
+    ensures { result ≡ store end turns }
+{
+    let (mut done, mut added, mut end) = (Vec::new(), 0, end);
+    for mut turn in turns {
+        if is_at(end, turn.key) {
+            end = None;
+            if turn.uses == 0 {
+                added += turn.size;
+                end = turn.before;
+            }
+            turn.uses += 1;
+        }
+        done.push(turn);
+    }
+    (done, added)
+}
+
+/// `Segment::release`: one of those is gone. Also gives the bytes of the turns that aren't stored any more.
+#[total]
+pub fn free(turns: Vec<Turn>, end: Option<u64>) -> (Vec<Turn>, u64)
+    requires { stored_size turns ≤ 2 ^ 62 }
+    ensures { result ≡ free end turns }
+{
+    let (mut done, mut freed, mut end) = (Vec::new(), 0, end);
+    for mut turn in turns {
+        if is_at(end, turn.key) {
+            end = None;
+            if turn.uses == 1 {
+                freed += turn.size;
+                end = turn.before;
+            }
+            turn.uses = turn.uses.saturating_sub(1);
+        }
+        done.push(turn);
+    }
+    (done, freed)
+}
+
+#[total]
+fn reaches(ends: &[Option<u64>], key: u64) -> bool
+    ensures { result ≡ reaches key ends.now }
+{
+    for end in ends {
+        if is_at(*end, key) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What is at this turn goes on to the one before it.
+#[total]
+fn moved(ends: Vec<Option<u64>>, key: u64, before: Option<u64>) -> Vec<Option<u64>>
+    ensures { result ≡ moved key before ends }
+{
+    let mut all = Vec::new();
+    for end in ends {
+        all.push(if is_at(end, key) { before } else { end });
+    }
+    all
+}
+
+/// Drops the turns that no stored response and no running request needs: `Segment::drop`.
+#[total]
+pub fn kept(turns: Vec<Turn>, held: &[Option<u64>]) -> Vec<Turn>
+    ensures { result ≡ kept held.now turns }
+{
+    let (mut left, mut wanted) = (Vec::new(), Vec::new());
+    wanted.extend_from_copies(held);
+    for turn in turns {
+        let reached = reaches(wanted.as_slice(), turn.key);
+        if reached {
+            wanted = moved(wanted, turn.key, turn.before);
+        }
+        if turn.uses > 0 || reached {
+            left.push(turn);
+        }
+    }
+    left
+}
+
+/// The turns of a conversation, the newest first: `History::segments`.
+#[total]
+fn chain(turns: &[Turn], end: Option<u64>) -> Vec<&Turn>
+    ensures { specs.seen result ≡ chain turns.now end }
+{
+    let (mut found, mut end) = (Vec::new(), end);
+    for turn in turns {
+        if is_at(end, turn.key) {
+            end = turn.before;
+            found.push(turn);
+        }
+    }
+    found
+}
+
+/// The items of a conversation, the oldest first: `History::items`.
+#[total]
+pub fn history(turns: &[Turn], end: Option<u64>) -> Vec<&[u8]>
+    ensures { specs.texts result ≡ history turns.now end }
+{
+    let (mut chain, mut found) = (chain(turns, end), Vec::new());
+    while let Some(turn) = chain.pop() {
+        for item in turn.items.as_slice() {
+            found.push(item.as_slice());
+        }
+    }
+    found
+}
+
+/// What is left of `room` after a conversation, or `None` if it is larger.
+#[total]
+pub fn room_after(turns: &[Turn], end: Option<u64>, room: u64) -> Option<u64>
+    ensures { result ≡ specs.room_after room (chain_size turns.now end) }
+{
+    let (mut left, mut end) = (room, end);
+    for turn in turns {
+        if is_at(end, turn.key) {
+            if left < turn.size {
+                return None;
+            }
+            left -= turn.size;
+            end = turn.before;
+        }
+    }
+    Some(left)
+}
+
+/// The bytes that a turn with these items takes, or `None` if it is more than `room`.
+#[total]
+pub fn size_of(items: &[Vec<u8>], room: u64) -> Option<u64>
+    ensures { result ≡ specs.if_within room (specs.size_of items.now) }
+{
+    if room < TURN {
+        return None;
+    }
+    let mut left = room - TURN;
+    for item in items {
+        let size = item.len() as u64;
+        if left < ITEM || left - ITEM < size {
+            return None;
+        }
+        left -= ITEM + size;
+    }
+    Some(room - left)
+}

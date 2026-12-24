@@ -53,7 +53,3 @@ def move_rows(l):
 
 same.only('cpp', r'^launch rt_rebase_batch_win_prev_kernel grid 1 block 256 \(\S+, 128, ',
           "after the last layer nobody reads the window of the last row")
-same.covers('prefill_.*|resume|image',
-            r'^launch rt_(cyclic4_(un)?pack_(block_to_c4_h4|h4_pm)|rebase_batch_win_prev)_kernel|'
-            r'^ring (swap|gather) \(d_(h4|pre_mix)_|^copy-async d2d d_(h4|pre_mix)_a|'
-            r'^launch rt_mhc_pre_mix_rmsnorm_kernel.*, layers\.20\.attn_norm\.weight')

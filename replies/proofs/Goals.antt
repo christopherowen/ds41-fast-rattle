@@ -1,0 +1,723 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.replies.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.replies.crate.proofs.Entries use
+    bodies-append, bytes-are, count-append, ends-append, find-has, gone, length-more, one-less, touched-bodies,
+    touched-count, touched-length
+from Rattle.replies.crate.proofs.Keeping use
+    add-young, below-append, ends-more, evicted-young, found-below, fresh-sound, fresh-young, grown-history,
+    grown-others, insert-all, kept-more, kept-whole, known-stays, none-new, Sound, touched-sound, touched-young,
+    with-fits, without-one-below, without-sound, without-young
+from Rattle.replies.crate.proofs.Turns use
+    bare-store, chain-none, counted-few, kept-counted, kept-length, kept-size, moved-none, same-count, same-length,
+    store-counted, store-none, store-size, store-within, stored-is
+from Rattle.replies.specs use
+    bodies, bytes_of, chain, count, end_with, ends, ends_below, find, free, fresh, has, is_counted, is_empty, is_some,
+    kept, reached, Right, seen, store, stored_size, texts, told, touched, turn_size, turns_with, without, without_one
+from Rattle.replies.types use shelf-Entry as Entry, turns-Turn as Turn
+from RattleGenerated.Prelude use None, Option, Some, cond
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Turns
+
+pub turns-store-loop-turn-preserved : goal.turns-store-loop-turn-preserved-goal
+turns-store-loop-turn-preserved it =
+    let turn = record it.in-Some.field-0 { uses = it.if-is_at.turn-uses } in
+    grind (store-none it.borrow-next.new, chain-none it.borrow-next.new,
+        append_assoc it.loop-turn.done [ turn ] (store it.if-is_at.end it.borrow-next.new).0)
+
+pub turns-kept-loop-turn-preserved : goal.turns-kept-loop-turn-preserved-goal
+turns-kept-loop-turn-preserved it =
+    let turn = it.in-Some.field-0 in
+    grind (moved-none turn.key turn.before it.loop-turn.wanted,
+        append_assoc it.loop-turn.left [ turn ] (kept it.if-reached.wanted it.borrow-next.new))
+
+seen-append : (one other : List (RefValue Turn)) → seen (one ++ other) ≡ seen one ++ seen other
+seen-append [] _ = refl
+seen-append (_ ∷ rest) other = grind (seen-append rest other)
+
+texts-append : (one other : List (RefValue (List ℕ))) → texts (one ++ other) ≡ texts one ++ texts other
+texts-append [] _ = refl
+texts-append (_ ∷ rest) other = grind (texts-append rest other)
+
+pub turns-chain-loop-turn-preserved : goal.turns-chain-loop-turn-preserved-goal
+turns-chain-loop-turn-preserved it =
+    let turn = it.in-Some.field-0 in
+    grind (seen-append it.loop-turn.found [ turn ],
+        append_assoc (seen it.loop-turn.found) [ turn.now ] (chain it.borrow-next.new it.if-is_at.end))
+
+popped : {A : Type 0} (all : List A) (one : A) → get_elem? all (length all - 1) ≡ Some one
+    → all ≡ take (length all - 1) all ++ [ one ]
+popped [] _ never = absurd (grind only never)
+popped (_ ∷ []) _ is = grind (is)
+popped (a ∷ (b ∷ rest)) one is = grind (is, popped (b ∷ rest) one)
+
+told-last : (before : List Turn) (turn : Turn) → told (before ++ [ turn ]) ≡ turn.items ++ told before
+told-last [] turn = sym (append-nil turn.items)
+told-last (one ∷ before) turn =
+    ap (◌++ one.items) (told-last before turn) ∙ append_assoc turn.items (told before) one.items
+
+pub turns-history-loop-item-init : goal.turns-history-loop-item-init-goal
+turns-history-loop-item-init it =
+    let turn = it.in-Some.field-0 in
+    let all : it.loop-chain.chain ≡ it.borrow-pop.new ++ [ turn ] =
+          popped it.loop-chain.chain turn (sym it.pop.ensures.last ∙ it.in-Some.is)
+            ∙ ap (◌++ [ turn ]) (sym it.pop.ensures.rest) in
+    grind (all, seen-append it.borrow-pop.new [ turn ], told-last (seen it.borrow-pop.new) turn.now)
+
+pub turns-history-loop-item-preserved : goal.turns-history-loop-item-preserved-goal
+turns-history-loop-item-preserved it =
+    let item = it.as_slice-in-Some.result in
+    grind (texts-append it.loop-item.found [ item ],
+        append_assoc (texts it.loop-item.found) [ item.now ] (it.borrow-next.new ++ told (seen it.borrow-pop.new)))
+
+-- ## Stored responses
+
+step-less : (before turns : List Turn) (left all : List Entry) (entry : Entry) (rest : List Entry) (bytes : ℕ)
+    → Right before turns (left ++ all) bytes → all ≡ entry ∷ rest
+    → let (after, freed) = free entry.end turns in
+      ((freed + length entry.body) ≤ bytes) × Right before after (left ++ rest) (bytes - (freed + length entry.body))
+step-less before turns left all entry rest bytes right is =
+    one-less before turns left entry rest bytes (subst (λ it. Right before turns (left ++ it) bytes) is right)
+
+pub shelf-impl-Shelf-fresh-overflow_add-bytes : goal.shelf-impl-Shelf-fresh-overflow_add-bytes-goal
+shelf-impl-Shelf-fresh-overflow_add-bytes it =
+    let now = it.loop-entry in
+    let (_, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-fresh-overflow_sub-bytes : goal.shelf-impl-Shelf-fresh-overflow_sub-bytes-goal
+shelf-impl-Shelf-fresh-overflow_sub-bytes it =
+    let now = it.loop-entry in
+    let (_, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-fresh-loop-entry-preserved-2 : goal.shelf-impl-Shelf-fresh-loop-entry-preserved-2-goal
+shelf-impl-Shelf-fresh-loop-entry-preserved-2 it =
+    let now = it.loop-entry in
+    let (_, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-fresh-invariant_of-result : goal.shelf-impl-Shelf-fresh-invariant_of-result-goal
+shelf-impl-Shelf-fresh-invariant_of-result it =
+    let now = it.loop-entry in
+    let (_, _, right) = now.invariant in
+    let long = same-length now.turns it.args.self.turns right.0 in
+    let small = it.ranges.self-invariant.small in
+    let done : now.entry-iterator ≡ [] = grind in
+    let all = append-nil now.left in
+    record {
+      counted = grind only (right.1, all, done);
+      right = grind only (right.2, all, done);
+      small = grind only (right.3, right.4, all, done, long, small);
+    }
+
+pub shelf-impl-Shelf-without-overflow_add-bytes : goal.shelf-impl-Shelf-without-overflow_add-bytes-goal
+shelf-impl-Shelf-without-overflow_add-bytes it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-without-overflow_sub-bytes : goal.shelf-impl-Shelf-without-overflow_sub-bytes-goal
+shelf-impl-Shelf-without-overflow_sub-bytes it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-without-loop-entry-preserved-2 : goal.shelf-impl-Shelf-without-loop-entry-preserved-2-goal
+shelf-impl-Shelf-without-loop-entry-preserved-2 it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-without-invariant_of-result : goal.shelf-impl-Shelf-without-invariant_of-result-goal
+shelf-impl-Shelf-without-invariant_of-result it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    let long = same-length now.turns it.args.self.turns right.0 in
+    let small = it.ranges.self-invariant.small in
+    let done : now.entry-iterator ≡ [] = grind in
+    let all = append-nil now.left in
+    record {
+      counted = grind only (right.1, all, done);
+      right = grind only (right.2, all, done);
+      small = grind only (right.3, right.4, all, done, long, small);
+    }
+
+pub shelf-impl-Shelf-evicted-overflow_add-bytes : goal.shelf-impl-Shelf-evicted-overflow_add-bytes-goal
+shelf-impl-Shelf-evicted-overflow_add-bytes it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-evicted-overflow_sub-bytes : goal.shelf-impl-Shelf-evicted-overflow_sub-bytes-goal
+shelf-impl-Shelf-evicted-overflow_sub-bytes it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind)
+
+pub shelf-impl-Shelf-evicted-loop-entry-preserved-2 : goal.shelf-impl-Shelf-evicted-loop-entry-preserved-2-goal
+shelf-impl-Shelf-evicted-loop-entry-preserved-2 it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (step-less it.args.self.turns now.turns now.left now.entry-iterator it.in-Some.field-0 it.borrow-next.new
+        now.bytes right grind, bytes-are it.args.self.turns now.turns (now.left ++ now.entry-iterator) now.bytes right)
+
+pub shelf-impl-Shelf-evicted-invariant_of-result : goal.shelf-impl-Shelf-evicted-invariant_of-result-goal
+shelf-impl-Shelf-evicted-invariant_of-result it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    let long = same-length now.turns it.args.self.turns right.0 in
+    let small = it.ranges.self-invariant.small in
+    let done : now.entry-iterator ≡ [] = grind in
+    let all = append-nil now.left in
+    record {
+      counted = grind only (right.1, all, done);
+      right = grind only (right.2, all, done);
+      small = grind only (right.3, right.4, all, done, long, small);
+    }
+
+pub shelf-impl-Shelf-evicted-loop-entry-preserved : goal.shelf-impl-Shelf-evicted-loop-entry-preserved-goal
+shelf-impl-Shelf-evicted-loop-entry-preserved it =
+    let now = it.loop-entry in
+    let (_, _, _, right) = now.invariant in
+    grind (bytes-are it.args.self.turns now.turns (now.left ++ now.entry-iterator) now.bytes right,
+        length-more now.left [ it.in-Some.field-0 ], append_assoc now.left [ it.in-Some.field-0 ] it.borrow-next.new)
+
+reached-none : (turns : List Turn) → reached [] turns ≡ []
+reached-none [] = refl
+reached-none (_ ∷ rest) = grind (reached-none rest)
+
+pub shelf-impl-Shelf-evicted-returns-clause-within : goal.shelf-impl-Shelf-evicted-returns-clause-within-goal
+shelf-impl-Shelf-evicted-returns-clause-within it =
+    let now = it.loop-entry in
+    let (_, count, within, right) = now.invariant in
+    let bytes = bytes-are it.args.self.turns now.turns (now.left ++ now.entry-iterator) now.bytes right in
+    by now.left refl count within bytes
+  where
+    done : it.loop-entry.entry-iterator ≡ []
+    done = grind
+    by : (left : List Entry) → it.loop-entry.left ≡ left
+        → it.loop-entry.count ≡ length it.loop-entry.left + length it.loop-entry.entry-iterator
+        → (is_empty it.loop-entry.left ≡ false
+            → (it.loop-entry.count ≤ it.args.most) × (it.loop-entry.bytes ≤ it.args.room))
+        → it.loop-entry.bytes ≡ bytes_of it.args.self.turns (it.loop-entry.left ++ it.loop-entry.entry-iterator)
+        → (length it.loop-entry.left ≤ it.args.most) × (it.loop-entry.bytes ≤ it.args.room)
+    by [] none _ _ bytes = grind (none, done, bytes, reached-none it.args.self.turns)
+    by (_ ∷ _) some count within _ = grind (some, done, count, within (grind (some)))
+
+pub shelf-impl-Shelf-touched-invariant_of-result : goal.shelf-impl-Shelf-touched-invariant_of-result-goal
+shelf-impl-Shelf-touched-invariant_of-result it =
+    let own = it.args.self in
+    let id = it.args.id.now in
+    let was = it.ranges.self-invariant in
+    let is : it.after-match-found.left ≡ touched id it.args.now own.entries =
+          grind (append-nil it.loop-entry.left) in
+    record {
+      counted =
+        ap (λ it. is_counted (ends it) own.turns) is
+          ∙ same-count own.turns (ends (touched id it.args.now own.entries)) (ends own.entries)
+            (touched-count id it.args.now own.entries)
+          ∙ was.counted;
+      right =
+        was.right
+          ∙ ap (stored_size own.turns +◌) (sym (ap bodies is ∙ touched-bodies id it.args.now own.entries));
+      small = grind only (was.small, is, touched-length id it.args.now own.entries);
+    }
+
+ends-length : (all : List Entry) → length (ends all) ≡ length all
+ends-length [] = refl
+ends-length (_ ∷ rest) = grind (ends-length rest)
+
+pub shelf-impl-Shelf-with-store-turns-requires : goal.shelf-impl-Shelf-with-store-turns-requires-goal
+shelf-impl-Shelf-with-store-turns-requires it =
+    let own = it.args.self in
+    let was = it.ranges.self-invariant in
+    (counted-few own.turns (ends own.entries) was.counted (grind only (ends-length own.entries, was.small)),
+      omega only it.requires.0)
+
+pub shelf-impl-Shelf-with-overflow_add-bytes : goal.shelf-impl-Shelf-with-overflow_add-bytes-goal
+shelf-impl-Shelf-with-overflow_add-bytes it = grind (store-within it.args.self.turns it.args.end)
+
+pub shelf-impl-Shelf-with-overflow_add-bytes-2 : goal.shelf-impl-Shelf-with-overflow_add-bytes-2-goal
+shelf-impl-Shelf-with-overflow_add-bytes-2 it = grind (store-within it.args.self.turns it.args.end)
+
+pub shelf-impl-Shelf-with-returns-clause-turns : goal.shelf-impl-Shelf-with-returns-clause-turns-goal
+shelf-impl-Shelf-with-returns-clause-turns it = grind (bare-store it.args.self.turns it.args.end)
+
+pub shelf-impl-Shelf-with-invariant_of-result : goal.shelf-impl-Shelf-with-invariant_of-result-goal
+shelf-impl-Shelf-with-invariant_of-result it =
+    let own = it.args.self in
+    let end = it.args.end in
+    let was = it.ranges.self-invariant in
+    let new : Entry = record { id = it.args.id; body = it.args.body; end = end; used = it.args.now } in
+    let turns : it.store-turns.result.0 ≡ (store end own.turns).0 = grind in
+    let long = same-length (store end own.turns).0 own.turns (bare-store own.turns end) in
+    let all : it.borrow-push.new ≡ own.entries ++ [ new ] = grind in
+    let same : (key : ℕ) → count key (ends (own.entries ++ [ new ])) ≡ count key (end ∷ ends own.entries)
+          = λ key. grind (ends-append own.entries [ new ], count-append key (ends own.entries) [ end ]) in
+    record {
+      counted =
+        ap (λ it'. is_counted (ends it') it.store-turns.result.0) all
+          ∙ ap (is_counted (ends (own.entries ++ [ new ]))) turns
+          ∙ (same-count (store end own.turns).0 (ends (own.entries ++ [ new ])) (end ∷ ends own.entries) same
+            ∙ store-counted own.turns end (ends own.entries) was.counted);
+      right = grind (was.right, turns, all, store-size own.turns end, bodies-append own.entries [ new ]);
+      small = grind (was.small, turns, all, long, length-more own.entries [ new ], store-within own.turns end);
+    }
+
+pub shelf-impl-Shelf-kept-invariant_of-result : goal.shelf-impl-Shelf-kept-invariant_of-result-goal
+shelf-impl-Shelf-kept-invariant_of-result it =
+    let own = it.args.self in
+    let held = it.args.held.now in
+    let was = it.ranges.self-invariant in
+    let is : it.kept.result ≡ kept held own.turns = grind in
+    record {
+      counted = ap (is_counted (ends own.entries)) is ∙ kept-counted own.turns held (ends own.entries) was.counted;
+      right = was.right ∙ ap (◌+ bodies own.entries) (sym (ap stored_size is ∙ kept-size own.turns held));
+      small = grind only (was.small, is, kept-length own.turns held);
+    }
+
+-- ## All together
+
+pub impl-Replies-bytes-returns : goal.impl-Replies-bytes-returns-goal
+impl-Replies-bytes-returns it =
+    let own = it.args.self.now.shelf in
+    let was = it.ranges.self-shelf-invariant in
+    was.right ∙ ap (◌+ bodies own.entries) (stored-is own.turns (ends own.entries) was.counted)
+
+pub impl-Replies-start-invariant_of-self : goal.impl-Replies-start-invariant_of-self-goal
+impl-Replies-start-invariant_of-self it =
+    let old = it.args.self.old in
+    let was = it.ranges.self-invariant in
+    record {
+      within = was.within;
+      needed = grind (kept-more old.held old.shelf.turns, was.needed);
+      distinct = was.distinct;
+      below = grind (was.below, below-append old.next old.held [ None ]);
+      few = was.few;
+    }
+
+pub impl-Replies-open-invariant_of-self : goal.impl-Replies-open-invariant_of-self-goal
+impl-Replies-open-invariant_of-self it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let behind = touched-sound limits next it.fresh.result it.touched-shelf.result.0 it.args.id.now it.args.now freshly
+          it.touched-shelf.ensures.entries it.touched-shelf.ensures.turns it.touched-shelf.ensures.bytes in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits next old.held it.touched-shelf.result.0 it.kept-shelf.result
+            behind was.below.1.1 grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-open-invariant_of-self-2 : goal.impl-Replies-open-invariant_of-self-2-goal
+impl-Replies-open-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let behind = touched-sound limits next it.fresh.result it.touched-shelf.result.0 it.args.id.now it.args.now freshly
+          it.touched-shelf.ensures.entries it.touched-shelf.ensures.turns it.touched-shelf.ensures.bytes in
+    let end = it.in-Some.field-0 in
+    let found = found-below next it.args.id.now it.fresh.result.entries end freshly.4 grind in
+    let helds : ends_below next it.borrow-push.new ≡ true =
+          grind (below-append next old.held [ end ], found, was.below) in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits next it.borrow-push.new it.touched-shelf.result.0 it.kept-shelf-2.result
+            behind helds grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-close-invariant_of-self : goal.impl-Replies-close-invariant_of-self-goal
+impl-Replies-close-invariant_of-self it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let helds : ends_below next it.given_back-held.result ≡ true =
+          grind (without-one-below next it.args.talk.end old.held was.below.1.1) in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits next it.given_back-held.result it.replace-shelf.result it.kept-shelf.result
+            begun helds grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-get-invariant_of-self : goal.impl-Replies-get-invariant_of-self-goal
+impl-Replies-get-invariant_of-self it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace.result it.fresh-shelf.result old.limits.idle it.args.now begun
+          it.fresh-shelf.ensures.entries it.fresh-shelf.ensures.turns it.fresh-shelf.ensures.less in
+    let behind = touched-sound limits next it.fresh-shelf.result it.touched.result.0 it.args.id.now it.args.now freshly
+          it.touched.ensures.entries it.touched.ensures.turns it.touched.ensures.bytes in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits next old.held it.touched.result.0 it.kept-shelf.result
+            behind was.below.1.1 grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-delete-invariant_of-self : goal.impl-Replies-delete-invariant_of-self-goal
+impl-Replies-delete-invariant_of-self it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id.now freshly
+          (grind only (it.without-shelf.ensures.entries))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits next old.held it.without-shelf.result.0 it.kept-shelf.result
+            less was.below.1.1 grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-sweep-invariant_of-self : goal.impl-Replies-sweep-invariant_of-self-goal
+impl-Replies-sweep-invariant_of-self it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits next old.held it.fresh.result it.kept-shelf.result
+            freshly was.below.1.1 grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-open-returns-else-end-clause-histories : goal.impl-Replies-open-returns-else-end-clause-histories-goal
+impl-Replies-open-returns-else-end-clause-histories it =
+    λ end known.
+        let old = it.args.self.old in
+        let shelf = it.touched-shelf.result.0 in
+        let stays = known-stays old.shelf.turns shelf old.held end grind
+              it.touched-shelf.range-field-0-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)) in
+        grind only (stays, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)
+
+pub impl-Replies-open-returns-clause-histories : goal.impl-Replies-open-returns-clause-histories-goal
+impl-Replies-open-returns-clause-histories it =
+    λ end known.
+        let old = it.args.self.old in
+        let shelf = it.touched-shelf.result.0 in
+        let stays = known-stays old.shelf.turns shelf it.borrow-push.new end grind
+              it.touched-shelf.range-field-0-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf-2.ensures.value, it.as_slice-2.ensures.value)) in
+        grind only (stays, it.end-self, it.kept-shelf-2.ensures.value, it.as_slice-2.ensures.value)
+
+pub impl-Replies-close-returns-clause-histories : goal.impl-Replies-close-returns-clause-histories-goal
+impl-Replies-close-returns-clause-histories it =
+    λ end known.
+        let old = it.args.self.old in
+        let shelf = it.replace-shelf.result in
+        let stays = known-stays old.shelf.turns shelf it.given_back-held.result end grind
+              it.replace-shelf.range-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)) in
+        grind only (stays, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)
+
+pub impl-Replies-get-returns-clause-histories : goal.impl-Replies-get-returns-clause-histories-goal
+impl-Replies-get-returns-clause-histories it =
+    λ end known.
+        let old = it.args.self.old in
+        let shelf = it.touched.result.0 in
+        let stays = known-stays old.shelf.turns shelf old.held end grind
+              it.touched.range-field-0-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)) in
+        grind only (stays, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)
+
+pub impl-Replies-delete-returns-clause-histories : goal.impl-Replies-delete-returns-clause-histories-goal
+impl-Replies-delete-returns-clause-histories it =
+    λ end known.
+        let old = it.args.self.old in
+        let shelf = it.without-shelf.result.0 in
+        let stays = known-stays old.shelf.turns shelf old.held end grind
+              it.without-shelf.range-field-0-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)) in
+        grind only (stays, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)
+
+pub impl-Replies-sweep-returns-clause-histories : goal.impl-Replies-sweep-returns-clause-histories-goal
+impl-Replies-sweep-returns-clause-histories it =
+    λ end known.
+        let old = it.args.self.old in
+        let shelf = it.fresh.result in
+        let stays = known-stays old.shelf.turns shelf old.held end grind
+              it.fresh.range-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)) in
+        grind only (stays, it.end-self, it.kept-shelf.ensures.value, it.as_slice.ensures.value)
+
+pub impl-Replies-get-returns-clause-found : goal.impl-Replies-get-returns-clause-found-goal
+impl-Replies-get-returns-clause-found it =
+    let all = it.fresh-shelf.result.entries in
+    let has-is = find-has it.args.id.now all in
+    by (find it.args.id.now all) refl has-is
+  where
+    by : (found : Option Entry) → find it.args.id.now it.fresh-shelf.result.entries ≡ found
+        → is_some (find it.args.id.now it.fresh-shelf.result.entries) ≡ has it.args.id.now it.fresh-shelf.result.entries
+        → it.after-match-body.found
+          ≡ has it.args.id.now (fresh it.args.self.old.limits.idle it.args.now it.args.self.old.shelf.entries)
+    by None none is = grind (none, is)
+    by (Some _) some is = grind (some, is)
+
+pub impl-Replies-delete-returns-clause-gone : goal.impl-Replies-delete-returns-clause-gone-goal
+impl-Replies-delete-returns-clause-gone it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let absent = gone it.args.id.now it.fresh.result.entries freshly.2 in
+    grind (absent)
+
+-- ## A new response
+
+pub impl-Replies-insert-grown-shelf-requires : goal.impl-Replies-insert-grown-shelf-requires-goal
+impl-Replies-insert-grown-shelf-requires it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    (none-new next (ends it.without-shelf.result.0.entries) less.4, omega only less.5)
+
+pub impl-Replies-insert-with-requires : goal.impl-Replies-insert-with-requires-goal
+impl-Replies-insert-with-requires it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let (one, other, many) =
+          with-fits old it.args.talk.end it.grown-shelf.result.1 it.args.items (length it.args.body) it.in-Some.field-0
+            it.without-shelf.result.0 it.grown-shelf.result.0 less grind grind it.grown-shelf.ensures.shelf
+            it.grown-shelf.ensures.end in
+    grind only (one, other, many, it.ranges.self-limits-invariant.sane)
+
+pub impl-Replies-insert-invariant_of-self : goal.impl-Replies-insert-invariant_of-self-goal
+impl-Replies-insert-invariant_of-self it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let absent : has it.args.id it.without-shelf.result.0.entries ≡ false =
+          grind (gone it.args.id it.fresh.result.entries freshly.2) in
+    let (sound, entries, stays, known-new, turns) =
+          insert-all old it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body it.args.items it.args.now
+            it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0 it.with.result it.evicted-shelf.result
+            less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
+            it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
+    let helds : ends_below (next + 1) it.given_back-held.result ≡ true =
+          grind (ends-more next (without_one it.args.talk.end old.held)
+            (without-one-below next it.args.talk.end old.held was.below.1.1)) in
+    let (within, needed, distinct, below, few) =
+          kept-whole limits (next + 1) it.given_back-held.result it.evicted-shelf.result it.kept-shelf.result
+            sound helds grind in
+    record { within = within; needed = needed; distinct = distinct; below = below; few = few }
+
+pub impl-Replies-insert-returns-clause-entries : goal.impl-Replies-insert-returns-clause-entries-goal
+impl-Replies-insert-returns-clause-entries it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let absent : has it.args.id it.without-shelf.result.0.entries ≡ false =
+          grind (gone it.args.id it.fresh.result.entries freshly.2) in
+    let (sound, entries, stays, known-new, turns) =
+          insert-all old it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body it.args.items it.args.now
+            it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0 it.with.result it.evicted-shelf.result
+            less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
+            it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
+    grind only (entries, it.end-self, it.kept-shelf.ensures.value)
+
+pub impl-Replies-insert-returns-clause-stays : goal.impl-Replies-insert-returns-clause-stays-goal
+impl-Replies-insert-returns-clause-stays it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let absent : has it.args.id it.without-shelf.result.0.entries ≡ false =
+          grind (gone it.args.id it.fresh.result.entries freshly.2) in
+    let (sound, entries, stays, known-new, turns) =
+          insert-all old it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body it.args.items it.args.now
+            it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0 it.with.result it.evicted-shelf.result
+            less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
+            it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
+    grind only (stays, it.end-self, it.kept-shelf.ensures.value)
+
+pub impl-Replies-insert-returns-clause-whole : goal.impl-Replies-insert-returns-clause-whole-goal
+impl-Replies-insert-returns-clause-whole it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let absent : has it.args.id it.without-shelf.result.0.entries ≡ false =
+          grind (gone it.args.id it.fresh.result.entries freshly.2) in
+    let (sound, entries, stays, known-new, turns) =
+          insert-all old it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body it.args.items it.args.now
+            it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0 it.with.result it.evicted-shelf.result
+            less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
+            it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
+    let shelf = it.evicted-shelf.result in
+    let all = turns_with old it.args.talk.end it.args.items in
+    let stay = known-stays all shelf it.given_back-held.result it.grown-shelf.result.1 turns
+          it.evicted-shelf.range-invariant.counted (grind only (known-new)) in
+    let whole = grown-history next it.args.talk.end it.args.items (turn_size it.args.items) old.shelf.turns in
+    grind only (stay, whole, it.end-self, it.kept-shelf.ensures.value, it.as_slice-3.ensures.value,
+        it.grown-shelf.ensures.end)
+
+pub impl-Replies-insert-returns-clause-histories : goal.impl-Replies-insert-returns-clause-histories-goal
+impl-Replies-insert-returns-clause-histories it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let next = old.next in
+    let was = it.ranges.self-invariant in
+    let begun = subst (Sound limits next) (sym it.replace-shelf.ensures.value)
+          (was.within.0, was.within.1, was.distinct, was.below.0, was.below.1.0, was.few) in
+    let freshly = fresh-sound limits next it.replace-shelf.result it.fresh.result old.limits.idle it.args.now begun
+          it.fresh.ensures.entries it.fresh.ensures.turns it.fresh.ensures.less in
+    let less = without-sound limits next it.fresh.result it.without-shelf.result.0 it.args.id freshly
+          (grind only (it.without-shelf.ensures.entries, it.as_slice-2.ensures.value))
+          it.without-shelf.ensures.turns it.without-shelf.ensures.less in
+    let absent : has it.args.id it.without-shelf.result.0.entries ≡ false =
+          grind (gone it.args.id it.fresh.result.entries freshly.2) in
+    let (sound, entries, stays, known-new, turns) =
+          insert-all old it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body it.args.items it.args.now
+            it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0 it.with.result it.evicted-shelf.result
+            less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
+            it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
+    λ end known other.
+        let shelf = it.evicted-shelf.result in
+        let all = turns_with old it.args.talk.end it.args.items in
+        let stay = known-stays all shelf it.given_back-held.result end turns it.evicted-shelf.range-invariant.counted
+              (grind only (known, it.end-self, it.kept-shelf.ensures.value)) in
+        let same =
+              grown-others next it.args.talk.end it.args.items (turn_size it.args.items) old.shelf.turns end other in
+        grind only (stay, same, it.end-self, it.kept-shelf.ensures.value, it.as_slice-3.ensures.value)
+
+pub impl-Replies-open-returns-clause-young : goal.impl-Replies-open-returns-clause-young-goal
+impl-Replies-open-returns-clause-young it =
+    let limits = it.args.self.old.limits in
+    let left = fresh limits.idle it.args.now it.args.self.old.shelf.entries in
+    let young = fresh-young limits.idle it.args.now it.args.self.old.shelf.entries in
+    grind (touched-young limits.idle it.args.now it.args.id.now left young it.ranges.self-limits-invariant.lasting)
+
+pub impl-Replies-open-returns-else-end-clause-young : goal.impl-Replies-open-returns-else-end-clause-young-goal
+impl-Replies-open-returns-else-end-clause-young it =
+    let limits = it.args.self.old.limits in
+    let left = fresh limits.idle it.args.now it.args.self.old.shelf.entries in
+    let young = fresh-young limits.idle it.args.now it.args.self.old.shelf.entries in
+    grind (touched-young limits.idle it.args.now it.args.id.now left young it.ranges.self-limits-invariant.lasting)
+
+pub impl-Replies-get-returns-clause-young : goal.impl-Replies-get-returns-clause-young-goal
+impl-Replies-get-returns-clause-young it =
+    let limits = it.args.self.old.limits in
+    let left = fresh limits.idle it.args.now it.args.self.old.shelf.entries in
+    let young = fresh-young limits.idle it.args.now it.args.self.old.shelf.entries in
+    grind (touched-young limits.idle it.args.now it.args.id.now left young it.ranges.self-limits-invariant.lasting)
+
+pub impl-Replies-delete-returns-clause-young : goal.impl-Replies-delete-returns-clause-young-goal
+impl-Replies-delete-returns-clause-young it =
+    let limits = it.args.self.old.limits in
+    let left = fresh limits.idle it.args.now it.args.self.old.shelf.entries in
+    let young = fresh-young limits.idle it.args.now it.args.self.old.shelf.entries in
+    grind (without-young limits.idle it.args.now it.args.id.now left young)
+
+pub impl-Replies-sweep-returns-clause-young : goal.impl-Replies-sweep-returns-clause-young-goal
+impl-Replies-sweep-returns-clause-young it =
+    let limits = it.args.self.old.limits in
+    let left = fresh limits.idle it.args.now it.args.self.old.shelf.entries in
+    let young = fresh-young limits.idle it.args.now it.args.self.old.shelf.entries in
+    grind (young)
+
+pub impl-Replies-insert-returns-clause-young : goal.impl-Replies-insert-returns-clause-young-goal
+impl-Replies-insert-returns-clause-young it =
+    let old = it.args.self.old in
+    let limits = old.limits in
+    let now = it.args.now in
+    let left = without it.args.id (fresh limits.idle now old.shelf.entries) in
+    let young =
+          without-young limits.idle now it.args.id (fresh limits.idle now old.shelf.entries)
+            (fresh-young limits.idle now old.shelf.entries) in
+    let last = end_with old it.args.talk.end it.args.items in
+    let new : Entry = record { id = it.args.id; body = it.args.body; end = last; used = now } in
+    let all = add-young limits.idle now left new young it.ranges.self-limits-invariant.lasting refl in
+    let turns = turns_with old it.args.talk.end it.args.items in
+    grind (impl-Replies-insert-returns-clause-entries it,
+        evicted-young limits.idle now limits.most limits.bytes turns (left ++ [ new ]) all)

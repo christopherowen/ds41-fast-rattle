@@ -1,0 +1,94 @@
+-- What rank 0 asks about the logits is the same again after it is written and read.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
+from Rattle.wire.crate.proofs.Parts use are_bytes, cut, packed_long, read_packed_again, whole, wides_again
+from Rattle.wire.specs use has, packed, read_packed
+from Rattle.wire.specs.Logits use
+    continuation_words, count_of, drafted_fits, drafted_words, flag_bytes, gathered_fits, gathered_words, masks_fit,
+    masks_words, read_continuation, read_drafted, read_flags, read_gathered, read_masks, read_scored, scored_flags
+from Rattle.wire.specs.Parts use read_wides, wides_words
+from Rattle.wire.types use
+    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Masks as Masks,
+    logits-Scored as Scored
+from RattleGenerated.Prelude use min
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub drafted_again : (drafted : Drafted) (rest : List ℕ)
+    → drafted_fits drafted ≡ true → read_drafted (length drafted.rows) (drafted_words drafted ++ rest) ≡ drafted
+drafted_again drafted rest fits =
+    let count = length drafted.rows in
+    let few : min count 64 ≡ count = grind only fits in
+    let temperatures : length drafted.temperatures ≡ count = grind only fits in
+    let after_tokens = wides_words drafted.temperatures ++ rest in
+    let after_rows = drafted.tokens ++ after_tokens in
+    let opened : drafted_words drafted ++ rest ≡ drafted.rows ++ after_rows = simp append_assoc in
+    let rows = cut count drafted.rows after_rows refl in
+    let tokens = cut count drafted.tokens after_tokens (grind only fits) in
+    let wides : read_wides count after_tokens ≡ drafted.temperatures =
+      rw (← temperatures) (wides_again drafted.temperatures rest) in
+    grind only (few, opened, rows, tokens, wides)
+
+pub gathered_again : (gathered : Gathered) (rest : List ℕ)
+    → gathered_fits gathered ≡ true
+    → read_gathered (length gathered.drafted) (gathered_words gathered ++ rest) ≡ gathered
+gathered_again gathered rest fits =
+    let count = length gathered.drafted in
+    let after_checked = gathered.tokens ++ rest in
+    let after_drafted = gathered.checked ++ after_checked in
+    let opened : gathered_words gathered ++ rest ≡ gathered.drafted ++ after_drafted = simp append_assoc in
+    let drafted = cut count gathered.drafted after_drafted refl in
+    let checked = cut count gathered.checked after_checked (grind only fits) in
+    let tokens = cut count gathered.tokens rest (grind only fits) in
+    grind only (opened, drafted, checked, tokens)
+
+pub continuation_again : (continuation : Continuation) (rest : List ℕ)
+    → read_continuation (continuation_words continuation ++ rest) ≡ continuation
+continuation_again continuation rest = grind (whole continuation.sample.seed)
+
+pub scored_again : (scored : Scored) (rest : List ℕ)
+    → read_scored (length scored.targets) (scored_flags scored) scored.slot (scored.targets ++ rest) ≡ scored
+scored_again record { samples_last = false; scores_last = false; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+scored_again record { samples_last = false; scores_last = true; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+scored_again record { samples_last = true; scores_last = false; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+scored_again record { samples_last = true; scores_last = true; targets = targets; .. } rest =
+    grind only (cut (length targets) targets rest refl)
+
+-- ## A grammar's masks
+
+flags_again : (flags : List Bool) → read_flags (flag_bytes flags) ≡ flags
+flags_again [] = refl
+flags_again (true ∷ flags) = ap (true ∷◌) (flags_again flags)
+flags_again (false ∷ flags) = ap (false ∷◌) (flags_again flags)
+
+flags_long : (flags : List Bool) → length (flag_bytes flags) ≡ length flags
+flags_long [] = refl
+flags_long (_ ∷ flags) = omega (flags_long flags)
+
+flags_small : (flags : List Bool) → are_bytes (flag_bytes flags) ≡ true
+flags_small [] = refl
+flags_small (true ∷ flags) = flags_small flags
+flags_small (false ∷ flags) = flags_small flags
+
+pub masks_again : (masks : Masks) (rest : List ℕ)
+    → masks_fit masks ≡ true
+    → read_masks (length masks.rows) masks.width (count_of masks.rows) (masks_words masks ++ rest) ≡ masks
+masks_again masks rest fits =
+    let count = length masks.rows in
+    let size = (count + 3) / 4 in
+    let few : min count 512 ≡ count = grind only fits in
+    let flags = flag_bytes masks.rows in
+    let after_rows = masks.masks ++ rest in
+    let opened : masks_words masks ++ rest ≡ packed size flags ++ after_rows = simp append_assoc in
+    let packs = cut size (packed size flags) after_rows (packed_long size flags) in
+    let long = flags_long masks.rows in
+    let again : read_packed count (packed size flags ++ after_rows) ≡ flags =
+      subst (λ those. read_packed those (packed size flags ++ after_rows) ≡ flags) long
+        (read_packed_again size flags after_rows (omega only long) (flags_small masks.rows)) in
+    let numbers = cut (masks.width * count_of masks.rows) masks.masks rest (grind only fits) in
+    grind only (few, opened, packs, again, numbers, flags_again masks.rows)

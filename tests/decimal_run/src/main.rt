@@ -2,12 +2,17 @@
 //!
 //! Each frame of the input is a text. The answer is four times a 1 and a value in eight bytes, or a 0: the bits of the
 //! `f64` and of the `f32`, and the whole number as a `u64` and as an `i64`.
+//!
+//! A frame that begins with a byte 0 has two numbers of eight bytes. The answer is the bits of their quotient as
+//! `f64`s, and a frame with its text with six digits behind the point. After a byte 1 the first number has the bits
+//! themselves.
 
 #![targets("x86_64-linux")]
 
+use decimal::fixed::{push_double, quotient};
 use decimal::float::{double_of, single_of};
 use decimal::integer::{integer_in, natural_in};
-use frames::{put_number, write_output, Input};
+use frames::{put_frame, put_number, write_output, Input};
 use std::vec::Vec;
 
 fn put(output: &mut Vec<u8>, value: Option<u64>) {
@@ -20,6 +25,31 @@ fn put(output: &mut Vec<u8>, value: Option<u64>) {
     }
 }
 
+const INFINITE: u64 = 9_218_868_437_227_405_312;
+
+fn number(text: &[u8], at: usize) -> u64 {
+    let (mut value, mut left) = (0, 8);
+    while left > 0 {
+        left -= 1;
+        value = value % 72_057_594_037_927_936 * 256;
+        if at < text.len() && left < text.len() - at {
+            value += text[at + left] as u64;
+        }
+    }
+    value
+}
+
+fn put_six(output: &mut Vec<u8>, frame: &[u8], is_fraction: bool) {
+    let (first, second) = (number(frame, 1), number(frame, 9));
+    let bits = if is_fraction && second > 0 { quotient(first, second) } else { first };
+    let mut text = Vec::new();
+    if bits < INFINITE {
+        push_double(&mut text, bits);
+    }
+    output.extend_from_copies(&bits.to_le_bytes());
+    put_frame(output, &text);
+}
+
 #[unconfined]
 fn main() -> u8 {
     let Some(mut input) = Input::read() else {
@@ -28,6 +58,10 @@ fn main() -> u8 {
     let mut output = Vec::new();
     while !input.is_over() {
         let text = input.frame();
+        if text.len() > 0 && text[0] < 2 {
+            put_six(&mut output, &text, text[0] == 0);
+            continue;
+        }
         put(&mut output, double_of(&text));
         put(&mut output, match single_of(&text) {
             Some(bits) => Some(bits as u64),

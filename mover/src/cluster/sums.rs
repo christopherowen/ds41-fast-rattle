@@ -156,7 +156,7 @@ impl Cluster {
         check!((9..=64).contains(&rows), "{rows} rows in two waves");
         let (Parts { control, state, .. }, nothing) = (self.parts()?, on.nothing()?);
         let [first, second, _] = parts_of(hints, &nothing);
-        if rows > EARLY && hints.go_on() {
+        if rows > EARLY && hints.go_on() && self.ahead.has_place() {
             let noted = self.ahead.noting(on, hints, |first, second, cursor| {
                 launch!(self, on, 1 x 256, wait_for_two_waves_and_fetch.prepare_wait_for_two_waves_and_fetch,
                     wait_for_two_waves_and_fetch(&control, &state, first, second, cursor, 0, LOOKS));

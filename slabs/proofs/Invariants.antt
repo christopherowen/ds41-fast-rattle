@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.slabs.crate.given use choose-given, counts-given, spare-given
+from Rattle.slabs.specs use choose as chosen_from, empty_slabs, mapped_slabs, spare_slabs
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+from native.List use drop, length
+from std.List use ◌++◌
+
+abbrev pub choose {𝓁} : choose-given {𝓁, _}
+choose = record {
+  loop-rest = λ now.
+      let backing = now.args.backing.now in
+      (now.chosen ++ chosen_from backing.slab now.args.pages now.rest.now now.slab now.left now.extra
+        ≡ chosen_from backing.slab now.args.pages backing.mapped 0 now.args.lacks now.args.more)
+      × (now.slab + length now.rest.now ≡ length backing.mapped);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub counts {𝓁} : counts-given {𝓁, _}
+counts = record {
+  loop-at = λ now.
+      (now.all + mapped_slabs (drop now.at now.mapped.now) ≡ mapped_slabs now.mapped.now)
+      × (now.empty + empty_slabs (drop now.at now.mapped.now) (drop now.at now.used.now) ≡ empty_slabs now.mapped.now now.used.now)
+      × (now.empty ≤ now.all) × (now.all ≤ now.at) × (now.at ≤ length now.mapped.now);
+  loop-at-measure = λ now. length now.mapped - now.at;
+}
+
+abbrev pub spare {𝓁} : spare-given {𝓁, _}
+spare = record {
+  loop-at = λ now.
+      (now.spare ++ spare_slabs (drop now.at now.mapped.now) (drop now.at now.used.now) now.at now.stay
+        ≡ spare_slabs now.mapped.now now.used.now 0 now.args.stay)
+      × (now.at ≤ length now.mapped.now);
+  loop-at-measure = λ now. length now.mapped - now.at;
+}

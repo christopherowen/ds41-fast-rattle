@@ -1,6 +1,8 @@
 pub mod Chat
 pub mod ChatStream
 pub mod Frames
+pub mod Hearing
+pub mod Input
 pub mod MessageStream
 pub mod Messages
 pub mod Reason
@@ -9,6 +11,7 @@ pub mod Responses
 pub mod Seen
 pub mod Stream
 pub mod Text
+pub mod Tidy
 pub mod Tools
 pub mod Usage
 pub mod Write
@@ -22,6 +25,7 @@ pub from Responses use *
 pub from Seen use *
 pub from Stream use *
 pub from Text use *
+pub from Tidy use *
 pub from Tools use *
 pub from Usage use *
 pub from Write use *

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# `crew` for tests/crew_check.cpp, which plays the movers and the links. The engine doesn't have it.
+rattle_binary(
+    name = "crew_run",
+    deps = [
+        "//crew",
+        "//orders",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

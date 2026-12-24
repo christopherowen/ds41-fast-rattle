@@ -1,0 +1,215 @@
+//! The stored responses, and the turns behind them.
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use length };
+ghost {
+    from Rattle.replies.specs use
+        bare, bodies, chain_size, count, ends, evicted, fresh, has, is_counted, kept, last_of, stored_size, with_turn,
+        without
+};
+
+use crate::turns::{self, Turn};
+use std::vec::Vec;
+
+/// A stored response: `Entry`.
+#[derive(Drop)]
+pub struct Entry {
+    id: Vec<u8>,
+    body: Vec<u8>,
+    /// Its last turn. An empty conversation has none.
+    end: Option<u64>,
+    /// When it was last asked for.
+    used: u64,
+}
+
+/// `Inner`: the responses, the one that wasn't asked for longest first, and the turns, the newest first.
+#[derive(Drop)]
+pub struct Shelf {
+    pub turns: Vec<Turn>,
+    pub entries: Vec<Entry>,
+    pub bytes: u64,
+    ghost counted: { is_counted (ends entries) turns ≡ true },
+    ghost right: { bytes ≡ stored_size turns + bodies entries },
+    ghost small: { (bytes ≤ 2 ^ 62) × (length entries ≤ 2 ^ 33) × (length turns ≤ 2 ^ 33) },
+}
+
+#[total]
+fn is_same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.is_same one.now other.now }
+{
+    let (mut one, mut other) = (one, other);
+    while let ([a, rest_of_one @ ..], [b, rest_of_other @ ..]) = (one, other) {
+        if *a != *b {
+            return false;
+        }
+        (one, other) = (rest_of_one, rest_of_other);
+    }
+    one.len() == 0 && other.len() == 0
+}
+
+impl Shelf {
+    #[total]
+    pub fn new() -> Shelf
+        ensures { result ≡ record { turns = []; entries = []; bytes = 0 } }
+    {
+        Shelf { turns: Vec::new(), entries: Vec::new(), bytes: 0 }
+    }
+
+    /// `ResponseStore::expire`: drops what nobody has asked for since the idle time.
+    #[total]
+    pub fn fresh(self, idle: Option<u64>, now: u64) -> Shelf
+        ensures entries { result.entries ≡ fresh idle now self.entries }
+        ensures turns { bare result.turns ≡ bare self.turns }
+        ensures less { result.bytes ≤ self.bytes }
+    {
+        let Shelf { turns, entries, bytes } = self;
+        let (mut turns, mut bytes, mut left) = (turns, bytes, Vec::new());
+        for entry in entries {
+            if is_fresh(idle, now, entry.used) {
+                left.push(entry);
+                continue;
+            }
+            let (next, freed) = turns::free(turns, entry.end);
+            turns = next;
+            bytes -= freed + entry.body.len() as u64;
+        }
+        Shelf { turns, entries: left, bytes }
+    }
+
+    /// `Inner::remove`.
+    #[total]
+    pub fn without(self, id: &[u8]) -> (Shelf, bool)
+        ensures entries { result.0.entries ≡ without id.now self.entries }
+        ensures turns { bare result.0.turns ≡ bare self.turns }
+        ensures found { result.1 ≡ has id.now self.entries }
+        ensures less { result.0.bytes ≤ self.bytes }
+    {
+        let Shelf { turns, entries, bytes } = self;
+        let (mut turns, mut bytes, mut left, mut found) = (turns, bytes, Vec::new(), false);
+        for entry in entries {
+            if found || !is_same(entry.id.as_slice(), id) {
+                left.push(entry);
+                continue;
+            }
+            found = true;
+            let (next, freed) = turns::free(turns, entry.end);
+            turns = next;
+            bytes -= freed + entry.body.len() as u64;
+        }
+        (Shelf { turns, entries: left, bytes }, found)
+    }
+
+    /// `Inner::touch`: puts this response behind all others. Gives its last turn.
+    #[total]
+    pub fn touched(self, id: &[u8], now: u64) -> (Shelf, Option<Option<u64>>)
+        ensures entries { result.0.entries ≡ specs.touched id.now now self.entries }
+        ensures turns { result.0.turns ≡ self.turns }
+        ensures bytes { result.0.bytes ≡ self.bytes }
+        ensures end { result.1 ≡ specs.end_of (specs.find id.now self.entries) }
+    {
+        let Shelf { turns, entries, bytes } = self;
+        let (mut left, mut found) = (Vec::new(), None);
+        for entry in entries {
+            if found.is_none() && is_same(entry.id.as_slice(), id) {
+                found = Some(entry);
+            } else {
+                left.push(entry);
+            }
+        }
+        let mut end = None;
+        if let Some(entry) = found {
+            end = Some(entry.end);
+            left.push(Entry { id: entry.id, body: entry.body, end: entry.end, used: now });
+        }
+        (Shelf { turns, entries: left, bytes }, end)
+    }
+
+    /// A new turn, which nothing uses yet, and where its conversation ends. Without items there is none.
+    #[total]
+    pub fn grown(self, key: u64, before: Option<u64>, items: Vec<Vec<u8>>, size: u64) -> (Shelf, Option<u64>)
+        requires { (count key (ends self.entries) ≡ 0) × (length self.turns < 2 ^ 33) }
+        ensures shelf { result.0 ≡ record self { turns = with_turn key before items size self.turns } }
+        ensures end { result.1 ≡ last_of key before items }
+    {
+        if items.len() == 0 {
+            return (self, before);
+        }
+        let Shelf { turns, entries, bytes } = self;
+        let mut turns = turns;
+        turns.insert(0, Turn::new(key, before, items, size));
+        (Shelf { turns, entries, bytes }, Some(key))
+    }
+
+    /// Stores a response behind all others.
+    #[total]
+    pub fn with(self, id: Vec<u8>, body: Vec<u8>, end: Option<u64>, now: u64) -> Shelf
+        requires {
+            (self.bytes + chain_size self.turns end + length body ≤ 2 ^ 62) × (length self.entries < 2 ^ 33)
+        }
+        ensures entries {
+            result.entries ≡ self.entries ++ [ record { id = id; body = body; end = end; used = now } ]
+        }
+        ensures turns { bare result.turns ≡ bare self.turns }
+    {
+        let Shelf { turns, entries, bytes } = self;
+        let (turns, added) = turns::store(turns, end);
+        let bytes = bytes + added + body.len() as u64;
+        let mut entries = entries;
+        entries.push(Entry { id, body, end, used: now });
+        Shelf { turns, entries, bytes }
+    }
+
+    /// Drops the responses that weren't asked for longest until there are at most `most`, with at most `room` bytes.
+    #[total]
+    pub fn evicted(self, most: u64, room: u64) -> Shelf
+        ensures entries { result.entries ≡ evicted most room self.turns self.entries }
+        ensures turns { bare result.turns ≡ bare self.turns }
+        ensures within { (length result.entries ≤ most) × (result.bytes ≤ room) }
+    {
+        let Shelf { turns, entries, bytes } = self;
+        let (mut turns, mut bytes, mut left, mut count) = (turns, bytes, Vec::new(), entries.len() as u64);
+        for entry in entries {
+            if count <= most && bytes <= room {
+                left.push(entry);
+                continue;
+            }
+            let (next, freed) = turns::free(turns, entry.end);
+            turns = next;
+            bytes -= freed + entry.body.len() as u64;
+            count -= 1;
+        }
+        Shelf { turns, entries: left, bytes }
+    }
+
+    /// Drops the turns that nobody needs.
+    #[total]
+    pub fn kept(self, held: &[Option<u64>]) -> Shelf
+        ensures { result ≡ record self { turns = kept held.now self.turns } }
+    {
+        let Shelf { turns, entries, bytes } = self;
+        Shelf { turns: turns::kept(turns, held), entries, bytes }
+    }
+
+    /// The body of a response.
+    #[total]
+    pub fn body(&self, id: &[u8]) -> Option<&[u8]>
+        ensures { specs.text_of result ≡ specs.body_of (specs.find id.now self.now.entries) }
+    {
+        for entry in self.entries.as_slice() {
+            if is_same(entry.id.as_slice(), id) {
+                return Some(entry.body.as_slice());
+            }
+        }
+        None
+    }
+}
+
+#[total]
+fn is_fresh(idle: Option<u64>, now: u64, used: u64) -> bool
+    ensures { result ≡ specs.is_fresh idle now used }
+{
+    match idle {
+        None => true,
+        Some(idle) => now.saturating_sub(used) < idle,
+    }
+}

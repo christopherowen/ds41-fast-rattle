@@ -1,0 +1,254 @@
+-- A character is read as `Character` says.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Chars use
+    after_digit, after_second, bytes_of, lead, lead_of, quiet, step_char, step_escaped, step_hex, step_lead
+from Rattle.grammar.specs.Texts use
+    Byte, Character, Escape, Hex, Lang, Meant, Raw, RawFrom, SecondHalf, Unit16, add_all, escaped, first_byte, hex_digit,
+    is_high, is_low, joined, utf8
+from Rattle.grammar.types use chars-Char as Char, chars-Lead as Lead, chars-Means as Means, chars-Read as Read
+from RattleGenerated.Prelude use leb, ⊤
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What is known of the digits so far. What they begin can still become a character.
+abbrev pub First : (left value : ℕ) → Type 0
+First left value =
+    ((left ≡ 4) × (value ≡ 0)) ⊎ ((left ≡ 3) × (value < 16)) ⊎ ((left ≡ 2) × (value < 256) × (value / 4 ≢ 55))
+      ⊎ ((left ≡ 1) × (value < 4096) × (value / 64 ≢ 55))
+
+abbrev pub Second : (left value : ℕ) → Type 0
+Second left value =
+    ((left ≡ 4) × (value ≡ 0)) ⊎ ((left ≡ 3) × (value ≡ 13)) ⊎ ((left ≡ 2) × (value / 4 ≡ 55))
+      ⊎ ((left ≡ 1) × (value / 64 ≡ 55))
+
+abbrev pub FineChar : Char → Type 0
+FineChar (Char.Raw left low high) = (0 < left) × (low ≤ high)
+FineChar (Char.Hex left value) = First left value
+FineChar (Char.PairHex _ left value) = Second left value
+FineChar _ = ⊤
+
+pub digit-small : (c digit : ℕ) → hex_digit c ≡ some digit → digit < 16
+digit-small c digit is = grind_qf
+
+less : (n : ℕ) → suc (suc n) - 1 ≡ suc n
+less n = omega
+
+mod _ {A : Type 0} (add : A → ℕ → A) where
+  -- What may come after a part of a character.
+  abbrev pub Inside : Char → A → (A → Lang) → Lang
+  Inside Char.Between so_far K = K so_far
+  Inside (Char.Raw left low high) so_far K = Raw add left low high so_far K
+  Inside Char.Escape so_far K = Escape add so_far K
+  Inside (Char.Hex left value) so_far K = Hex left value (Unit16 add so_far K)
+  Inside (Char.Pair high) so_far K = Byte 92 (Byte 117 (Hex 4 0 (SecondHalf add so_far K high)))
+  Inside (Char.PairEscape high) so_far K = Byte 117 (Hex 4 0 (SecondHalf add so_far K high))
+  Inside (Char.PairHex high left value) so_far K = Hex left value (SecondHalf add so_far K high)
+
+  abbrev pub FromHere : Char → A → (A → Lang) → Lang
+  FromHere Char.Between so_far K = Character add so_far K
+  FromHere at so_far K = Inside at so_far K
+
+  abbrev pub Goes : Option Read → A → (A → Lang) → Lang
+  Goes none _ _ _ = ⊥
+  Goes (some read) so_far K text = Inside read.next (add_all add so_far (bytes_of read.means)) K text
+
+  lead-same : (c : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ)
+      → Goes (step_lead c (lead c)) so_far K rest ↔ RawFrom add (first_byte c) (add so_far c) K rest
+  lead-same c so_far K rest = grind_qf
+
+  only-digit : (found : Option ℕ) (P : ℕ → Type 0) (digit : ℕ) → found ≡ some digit
+      → P digit ↔ ((it : ℕ) × (found ≡ some it) × P it)
+  only-digit found P digit is = (λ p. (digit, is, p), λ (it, also, p). subst P (grind_qf only (is, also)) p)
+
+  -- The second half of a pair can't come first.
+  no-low : (value : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ) → value / 4 ≡ 55 → Hex 2 value (Unit16 add so_far K) rest → ⊥
+  no-low value so_far K [] _ never = never
+  no-low value so_far K (_ ∷ []) _ (_, _, never) = never
+  no-low value so_far K (c ∷ d ∷ rest) low (one, first, (two, second, it)) =
+      let small = digit-small c one first in
+      let also = digit-small d two second in
+      let is : (16 * (16 * value + one) + two) / 1024 ≡ 55 = omega only (low, small, also) in
+      grind_qf only (is, it)
+
+  after-first : (left value : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ) → (left ≡ 0 → value / 1024 ≢ 55)
+      → Goes (after_digit (suc left) (some value)) so_far K rest ↔ Hex left value (Unit16 add so_far K) rest
+  after-first zero value so_far K rest fine = grind_qf (fine refl)
+  after-first (suc zero) value so_far K rest _ = grind_qf
+  after-first (suc (suc zero)) value so_far K rest _ = grind_qf (no-low value so_far K rest)
+  after-first (suc (suc (suc left))) value so_far K rest _ = rw (less (suc (suc left))) grind_qf
+
+  reads-first : (left value c : ℕ) (found : Option ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ)
+      → found ≡ hex_digit c → First (suc left) value
+      → Goes (after_digit (suc left) (elim found [ none ↦ none | some digit ↦ some (value % 4096 * 16 + digit) ])) so_far K rest
+        ↔ ((digit : ℕ) × (found ≡ some digit) × Hex left (16 * value + digit) (Unit16 add so_far K) rest)
+  reads-first left value c none so_far K rest _ _ = (λ never. absurd never, λ it. absurd (grind_qf only (it.1)))
+  reads-first left value c (some digit) so_far K rest is fine =
+      let small = digit-small c digit (sym is) in
+      let same : value % 4096 * 16 + digit ≡ 16 * value + digit = omega only fine in
+      let next = after-first left (16 * value + digit) so_far K rest (omega only (fine, small)) in
+      let both = only-digit (some digit) (λ it. Hex left (16 * value + it) (Unit16 add so_far K) rest) digit refl in
+      rw same (λ it. both.0 (next.0 it), λ it. next.1 (both.1 it))
+
+  no-second-two : (value high : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ) → value / 4 ≢ 55 → Hex 2 value (SecondHalf add so_far K high) rest → ⊥
+  no-second-two value high so_far K [] _ never = never
+  no-second-two value high so_far K (_ ∷ []) _ (_, _, never) = never
+  no-second-two value high so_far K (c ∷ d ∷ rest) not_low (one, first, (two, second, it)) =
+      let small = digit-small c one first in
+      let also = digit-small d two second in
+      let is_low : (16 * (16 * value + one) + two) / 1024 ≡ 55 = grind_qf only it in
+      not_low (omega only (is_low, small, also))
+
+  no-second-three : (value high : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ) → value ≢ 13 → Hex 3 value (SecondHalf add so_far K high) rest → ⊥
+  no-second-three value high so_far K [] _ never = never
+  no-second-three value high so_far K (c ∷ rest) not_low (one, first, it) =
+      let small = digit-small c one first in
+      no-second-two (16 * value + one) high so_far K rest (λ is. not_low (omega only (is, small))) it
+
+  after-one : (left value high : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ) → left < 4
+      → Goes (after_second high (suc left) (some value)) so_far K rest ↔ Hex left value (SecondHalf add so_far K high) rest
+  after-one zero value high so_far K rest _ = grind_qf
+  after-one (suc zero) value high so_far K rest _ = grind_qf
+  after-one (suc (suc zero)) value high so_far K rest _ = grind_qf (no-second-two value high so_far K rest)
+  after-one (suc (suc (suc zero))) value high so_far K rest _ = grind_qf (no-second-three value high so_far K rest)
+  after-one (suc (suc (suc (suc _)))) _ _ _ _ _ never = absurd (omega only never)
+
+  reads-second : (left value high c : ℕ) (found : Option ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ)
+      → found ≡ hex_digit c → Second (suc left) value
+      → Goes (after_second high (suc left) (elim found [ none ↦ none | some digit ↦ some (value % 4096 * 16 + digit) ])) so_far K rest
+        ↔ ((digit : ℕ) × (found ≡ some digit) × Hex left (16 * value + digit) (SecondHalf add so_far K high) rest)
+  reads-second left value high c none so_far K rest _ _ = (λ never. absurd never, λ it. absurd (grind_qf only (it.1)))
+  reads-second left value high c (some digit) so_far K rest is fine =
+      let small = digit-small c digit (sym is) in
+      let same : value % 4096 * 16 + digit ≡ 16 * value + digit = omega only fine in
+      let next = after-one left (16 * value + digit) high so_far K rest (omega only fine) in
+      let both = only-digit (some digit) (λ it. Hex left (16 * value + it) (SecondHalf add so_far K high) rest) digit refl in
+      rw same (λ it. both.0 (next.0 it), λ it. next.1 (both.1 it))
+
+  pub reads : (at : Char) (c : ℕ) (so_far : A) (K : A → Lang) (rest : List ℕ) → FineChar at
+      → Goes (step_char at c) so_far K rest ↔ FromHere at so_far K (c ∷ rest)
+  reads Char.Between c so_far K rest _ = grind_qf (lead-same c so_far K rest)
+  reads (Char.Raw zero low high) c so_far K rest fine = absurd (omega only fine)
+  reads (Char.Raw (suc zero) low high) c so_far K rest fine = grind_qf
+  reads (Char.Raw (suc (suc left)) low high) c so_far K rest fine = rw (less left) grind_qf
+  reads Char.Escape c so_far K rest _ = grind_qf
+  reads (Char.Hex zero value) c so_far K rest fine = absurd (omega only fine)
+  reads (Char.Hex (suc left) value) c so_far K rest fine = reads-first left value c (hex_digit c) so_far K rest refl fine
+  reads (Char.Pair high) c so_far K rest _ = grind_qf
+  reads (Char.PairEscape high) c so_far K rest _ = grind_qf
+  reads (Char.PairHex high zero value) c so_far K rest fine = absurd (omega only fine)
+  reads (Char.PairHex high (suc left) value) c so_far K rest fine =
+      reads-second left value high c (hex_digit c) so_far K rest refl fine
+
+-- What is read of a character can still become one.
+abbrev pub FineRead : Option Read → Type 0
+FineRead none = ⊤
+FineRead (some read) = FineChar read.next
+
+first-stays : (left value c : ℕ) (found : Option ℕ) → found ≡ hex_digit c → First left value
+    → FineRead (after_digit left (elim found [ none ↦ none | some digit ↦ some (value % 4096 * 16 + digit) ]))
+first-stays left value c none _ _ = tt
+first-stays left value c (some digit) is fine = grind_qf (digit-small c digit (sym is))
+
+second-stays : (left high value c : ℕ) (found : Option ℕ) → found ≡ hex_digit c → Second left value
+    → FineRead (after_second high left (elim found [ none ↦ none | some digit ↦ some (value % 4096 * 16 + digit) ]))
+second-stays left high value c none _ _ = tt
+second-stays left high value c (some digit) is fine = grind_qf (digit-small c digit (sym is))
+
+lead-stays : (c : ℕ) → FineRead (step_lead c (lead c))
+lead-stays c = grind_qf
+
+pub stays : (at : Char) (c : ℕ) → FineChar at → FineRead (step_char at c)
+stays Char.Between c _ = grind_qf (lead-stays c)
+stays (Char.Raw left low high) c fine = grind_qf
+stays Char.Escape c _ = grind_qf
+stays (Char.Hex left value) c fine = first-stays left value c (hex_digit c) refl fine
+stays (Char.Pair high) c _ = grind_qf
+stays (Char.PairEscape high) c _ = grind_qf
+stays (Char.PairHex high left value) c fine = second-stays left high value c (hex_digit c) refl fine
+
+-- ## Any part of a character can be ended
+
+abbrev pub Ends : Lang → Type 0
+Ends K = (text : List ℕ) × K text
+
+zero-ends : (left value : ℕ) (K : ℕ → Lang) → Ends (Hex left (16 * value) K) → Ends (Hex (suc left) value K)
+zero-ends left value K (text, it) =
+    let same : 16 * value ≡ 16 * value + 0 = omega in
+    (48 ∷ text, (0, refl, subst (λ v. Hex left v K text) same it))
+
+mod _ {A : Type 0} (add : A → ℕ → A) where
+  raw-ends : (left low high : ℕ) (so_far : A) (K : A → Lang) → low ≤ high → ((it : A) → Ends (K it)) → Ends (Raw add left low high so_far K)
+  raw-ends zero _ _ so_far K _ more = more so_far
+  raw-ends (suc left) low high so_far K fits more =
+      let after = raw-ends left 128 191 (add so_far low) K omega more in (low ∷ after.0, ((omega, fits), after.1))
+
+  second-ends : (value high : ℕ) (so_far : A) (K : A → Lang) → value / 1024 ≡ 55 → ((it : A) → Ends (K it)) → Ends (SecondHalf add so_far K high value)
+  second-ends value high so_far K low more = let after = more (add_all add so_far (utf8 (joined high value))) in (after.0, (grind_qf only low, after.1))
+
+  second-digits : (left value high : ℕ) (so_far : A) (K : A → Lang) → Second left value → ((it : A) → Ends (K it))
+      → Ends (Hex left value (SecondHalf add so_far K high))
+  second-digits zero value high so_far K fine more = absurd (omega only fine)
+  second-digits (suc zero) value high so_far K fine more =
+      zero-ends 0 value (SecondHalf add so_far K high) (second-ends (16 * value) high so_far K (omega only fine) more)
+  second-digits (suc (suc zero)) value high so_far K fine more =
+      zero-ends 1 value (SecondHalf add so_far K high) (zero-ends 0 (16 * value) (SecondHalf add so_far K high)
+        (second-ends (16 * (16 * value)) high so_far K (omega only fine) more))
+  second-digits (suc (suc (suc zero))) value high so_far K fine more =
+      let after = second-ends 56320 high so_far K refl more in
+      let is : value ≡ 13 = omega only fine in
+      (67 ∷ 48 ∷ 48 ∷ after.0, subst (λ v. Hex 3 v (SecondHalf add so_far K high) (67 ∷ 48 ∷ 48 ∷ after.0)) (sym is)
+        ((12, refl, (0, refl, (0, refl, after.1)))))
+  second-digits (suc (suc (suc (suc zero)))) value high so_far K fine more =
+      let after = second-ends 56320 high so_far K refl more in
+      let is : value ≡ 0 = omega only fine in
+      (68 ∷ 67 ∷ 48 ∷ 48 ∷ after.0, subst (λ v. Hex 4 v (SecondHalf add so_far K high) (68 ∷ 67 ∷ 48 ∷ 48 ∷ after.0)) (sym is)
+        ((13, refl, (12, refl, (0, refl, (0, refl, after.1))))))
+  second-digits (suc (suc (suc (suc (suc _))))) value high so_far K fine more = absurd (omega only fine)
+
+  pair-ends : (high : ℕ) (so_far : A) (K : A → Lang) → ((it : A) → Ends (K it))
+      → Ends (Byte 92 (Byte 117 (Hex 4 0 (SecondHalf add so_far K high))))
+  pair-ends high so_far K more =
+      let after = second-digits 4 0 high so_far K (inl (refl, refl)) more in (92 ∷ 117 ∷ after.0, (refl, (refl, after.1)))
+
+  unit-ends : (unit : ℕ) (so_far : A) (K : A → Lang) → is_low unit ≡ false → ((it : A) → Ends (K it)) → Ends (Unit16 add so_far K unit)
+  unit-ends unit so_far K fine more = go (is_high unit) refl
+    where
+      go : (is : Bool) → is ≡ is_high unit → Ends (Unit16 add so_far K unit)
+      go true is = let after = pair-ends unit so_far K more in (after.0, rw (← is) (after.1))
+      go false is = let after = more (add_all add so_far (utf8 unit)) in (after.0, rw (← is) (fine, after.1))
+
+  digits-end : (left value : ℕ) (so_far : A) (K : A → Lang) → First left value → ((it : A) → Ends (K it))
+      → Ends (Hex left value (Unit16 add so_far K))
+  digits-end zero value so_far K fine more = absurd (omega only fine)
+  digits-end (suc zero) value so_far K fine more =
+      let high : (16 * value) / 1024 ≢ 55 = omega only fine in
+      zero-ends 0 value (Unit16 add so_far K) (unit-ends (16 * value) so_far K (grind_qf only high) more)
+  digits-end (suc (suc zero)) value so_far K fine more =
+      let high : (16 * (16 * value)) / 1024 ≢ 55 = omega only fine in
+      zero-ends 1 value (Unit16 add so_far K) (zero-ends 0 (16 * value) (Unit16 add so_far K)
+        (unit-ends (16 * (16 * value)) so_far K (grind_qf only high) more))
+  digits-end (suc (suc (suc zero))) value so_far K fine more =
+      let high : (16 * (16 * (16 * value))) / 1024 ≢ 55 = omega only fine in
+      zero-ends 2 value (Unit16 add so_far K) (zero-ends 1 (16 * value) (Unit16 add so_far K)
+        (zero-ends 0 (16 * (16 * value)) (Unit16 add so_far K) (unit-ends (16 * (16 * (16 * value))) so_far K (grind_qf only high) more)))
+  digits-end (suc (suc (suc (suc zero)))) value so_far K fine more =
+      let is : value ≡ 0 = omega only fine in
+      let after = unit-ends 0 so_far K refl more in
+      (48 ∷ 48 ∷ 48 ∷ 48 ∷ after.0, subst (λ v. Hex 4 v (Unit16 add so_far K) (48 ∷ 48 ∷ 48 ∷ 48 ∷ after.0)) (sym is)
+        ((0, refl, (0, refl, (0, refl, (0, refl, after.1))))))
+  digits-end (suc (suc (suc (suc (suc _))))) value so_far K fine more = absurd (omega only fine)
+
+  pub ends : (at : Char) (so_far : A) (K : A → Lang) → FineChar at → ((it : A) → Ends (K it)) → Ends (Inside add at so_far K)
+  ends Char.Between so_far K _ more = more so_far
+  ends (Char.Raw left low high) so_far K fine more = raw-ends left low high so_far K (fine.1) more
+  ends Char.Escape so_far K _ more = let after = more (add so_far 34) in (34 ∷ after.0, after.1)
+  ends (Char.Hex left value) so_far K fine more = digits-end left value so_far K fine more
+  ends (Char.Pair high) so_far K _ more = pair-ends high so_far K more
+  ends (Char.PairEscape high) so_far K _ more =
+      let after = second-digits 4 0 high so_far K (inl (refl, refl)) more in (117 ∷ after.0, (refl, after.1))
+  ends (Char.PairHex high left value) so_far K fine more = second-digits left value high so_far K fine more
