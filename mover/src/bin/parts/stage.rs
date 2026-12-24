@@ -97,8 +97,9 @@ struct Seen {
     /// The chunk that has stopped: its slot, first position, rows, layer, kind and prompt.
     half: Option<[u32; 6]>,
     forked: Option<Forked>,
-    /// For how many rows `Experts` may ask.
+    /// For how many rows `Experts` may ask, and for how many drafts `Follow`.
     routed: u32,
+    drafted: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -137,7 +138,8 @@ impl Seen {
             _ => None,
         };
         let points = points.chunks_exact(2).map(|of| (of[0], of[1])).collect();
-        Ok(Self { slots, mapped, points, half: half.try_into().ok(), forked, routed: take(2)?[0] })
+        let [routed, drafted] = [take(1)?[0], take(1)?[0]];
+        Ok(Self { slots, mapped, points, half: half.try_into().ok(), forked, routed, drafted })
     }
 
     fn slot(&self, slot: u32) -> Slot {
@@ -490,6 +492,11 @@ impl Run<'_> {
         }
         if self.seen.routed > 0 && self.random.one_in(8) {
             return Order::Experts.into();
+        }
+        if self.seen.drafted > 1 && self.random.one_in(2) {
+            let before = self.random.below(self.seen.drafted - 1);
+            let wanted = 1 + self.random.below((self.seen.drafted - 1 - before).min(2));
+            return Order::Follow { before, token: token(self.random.below(99)), wanted }.into();
         }
         if self.half.is_some() && self.random.one_in(4) {
             return self.rest();
