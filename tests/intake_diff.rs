@@ -148,8 +148,8 @@ mod compares {
             return None;
         };
         let has = items.iter().any(|item| matches!(item, JsonVal::Num(number) if number.to_string() == "129264"));
-        let message = r#"{"error":{"message":"Token ID 129264 is reserved for images","type":"invalid_request_error","#;
-        let body = &format!("{message}{}", r#""param":"prompt","code":"invalid_parameter"}}"#);
+        let kind = r#"{"error":{"type":"invalid_request_error","param":"prompt","code":"invalid_parameter","#;
+        let body = &format!("{kind}{}", r#""message":"Token ID 129264 is reserved for images"}}"#);
         let mut ours = Vec::new();
         put(&mut ours, 0);
         put_text(&mut ours, http_json_error("400 Bad Request", body).as_bytes());
