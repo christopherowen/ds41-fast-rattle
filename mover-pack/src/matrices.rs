@@ -46,12 +46,12 @@ as_in!("layers/attention/few.rs":
     "index::fits(queries)?;"
     r#"let out = Packed::of_columns(device, on, &format!("{name}.wo_b"), out, JOINED, which.clone())?;"#);
 as_in!("layers/attention/index.rs":
-    "const TIDE_ROOMS: [usize; 3] = [264, 456, 648];"
-    "check!(packed.most + 8 <= TIDE_ROOMS[2],");
+    "const TIDE_ROOMS: [usize; 4] = [264, 456, 648, 1288];"
+    "check!(packed.most + 8 <= TIDE_ROOMS[3],");
 as_in!("layers/experts/few.rs":
-    "const TIDE_ROOMS: [usize; 2] = [232, 328];"
+    "const TIDE_ROOMS: [usize; 3] = [232, 328, 584];"
     r#"shared: Packed::new(device, on, &format!("{name}.shared_experts.w2"), &forward.shared.w2, INNER)?,"#
-    "check!(most + 8 <= TIDE_ROOMS[1],");
+    "check!(most + 8 <= TIDE_ROOMS[2],");
 as_in!("drafter/products.rs":
     "pub const QUERY: usize = 1280;"
     "pub const OWN_HEADS: usize = 8192;"
@@ -59,7 +59,7 @@ as_in!("drafter/products.rs":
     "pub const OWN_JOINED: usize = 2048;"
     "pub const GROUPS: usize = 2;"
     "pub const GROUP: usize = OWN_HEADS / GROUPS;"
-    "const TIDE_ROOMS: [usize; 3] = [264, 456, 648];"
+    "const TIDE_ROOMS: [usize; 4] = [264, 456, 648, 1288];"
     "const CODES_ROOMS: [usize; 3] = [648, 1288, 1608];"
     "let up = own_rows(&attention.up, rank * OWN_HEADS..(rank + 1) * OWN_HEADS, QUERY)?;"
     "let join = own_rows(&attention.join, rank * OWN_JOINED..(rank + 1) * OWN_JOINED, GROUP)?;"
@@ -68,7 +68,7 @@ as_in!("drafter/products.rs":
     r#"join: Packed::new(device, on, &of("attn.wo_a"), &join, GROUP)?,"#
     r#"out: Packed::of_columns(device, on, &of("attn.wo_b"), &attention.out, JOINED, own)?,"#
     r#"shared: Packed::new(device, on, &of("ffn.shared_experts.w2"), &layer.forward.shared.w2, INNER)?,"#
-    "check!(packs.up.most + 8 <= TIDE_ROOMS[2],"
+    "check!(packs.up.most + 8 <= TIDE_ROOMS[3],"
     "check!(packs.join.most + 8 <= CODES_ROOMS[2],"
     "let scales = rows.start / SCALED * columns / SCALED..rows.end / SCALED * columns / SCALED;"
     "let weight = of.weight.part(of.weight.name(), rows.start * columns..rows.end * columns)?;");
@@ -79,11 +79,10 @@ const OWN_JOINED: usize = 2048;
 const GROUP: usize = OWN_HEADS / 2;
 
 /// The most words of extra exponents that eight rows may have: the largest place for them, without the eight words that
-/// the kernels leave free.
-const INDEX: usize = 648 - 8;
-const SHARED: usize = 328 - 8;
-const DRAFT_UP: usize = 648 - 8;
+/// the kernels leave free. Only this matrix has a limit. The other places are large enough for any matrix, since a word
+/// has eight exponents, and so eight rows can't need more words than a row has numbers.
 const DRAFT_JOIN: usize = 1608 - 8;
+const _: () = assert!(QUERY + 8 <= 1288 && INNER + 8 <= 584 && GROUP > DRAFT_JOIN);
 
 /// How a matrix does.
 pub struct Judged {
@@ -173,15 +172,15 @@ pub fn judge(device: &Device, kernels: &Kernels, weights: &Weights) -> Result<Ve
     let own = rank * OWN_JOINED..(rank + 1) * OWN_JOINED;
     for (at, layer) in weights.layers.iter().enumerate() {
         if let Some(chooser) = &layer.chooser {
-            judge.add(format!("layers.{at}.attn.indexer.wq_b"), &chooser.queries, QUERY, 0..QUERY, Some(INDEX))?;
+            judge.add(format!("layers.{at}.attn.indexer.wq_b"), &chooser.queries, QUERY, 0..QUERY, None)?;
         }
         judge.add(format!("layers.{at}.attn.wo_b"), &layer.attention.out, JOINED, own.clone(), None)?;
         let shared = &layer.forward.shared.w2;
-        judge.add(format!("layers.{at}.ffn.shared_experts.w2"), shared, INNER, 0..INNER, Some(SHARED))?;
+        judge.add(format!("layers.{at}.ffn.shared_experts.w2"), shared, INNER, 0..INNER, None)?;
     }
     for (at, layer) in weights.draft.layers.iter().enumerate() {
         let up = own_rows(&layer.attention.up, rank * OWN_HEADS..(rank + 1) * OWN_HEADS, QUERY)?;
-        judge.add(format!("mtp.{at}.attn.wq_b"), &up, QUERY, 0..QUERY, Some(DRAFT_UP))?;
+        judge.add(format!("mtp.{at}.attn.wq_b"), &up, QUERY, 0..QUERY, None)?;
         let join = own_rows(&layer.attention.join, rank * OWN_JOINED..(rank + 1) * OWN_JOINED, GROUP)?;
         judge.add(format!("mtp.{at}.attn.wo_a"), &join, GROUP, 0..GROUP, Some(DRAFT_JOIN))?;
         judge.add(format!("mtp.{at}.attn.wo_b"), &layer.attention.out, JOINED, own.clone(), None)?;
@@ -208,6 +207,8 @@ mod tests {
     fn the_mover_packs_nothing_else() {
         fn count(folder: &Path) -> usize {
             let entries = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+            // The programs beside the mover have packed matrices of their own.
+            let entries = entries.filter(|path| !path.ends_with("bin"));
             let of = |path: std::path::PathBuf| match path.is_dir() {
                 true => count(&path),
                 false => {

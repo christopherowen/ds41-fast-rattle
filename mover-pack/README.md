@@ -12,11 +12,11 @@ Why it is needed: when it starts, the mover packs 100 matrices once more, so tha
 things about the weights decide whether that works, and no pack made up for a test can tell how they are in the real ones:
 
 - A packed matrix must have less than 96 % of its bytes.
-- Three exponents of a matrix have short codes. The others go into words of eight, and for some matrices there is only
-  room for so many of these words in eight rows: 320 for the shared experts' `w2`, 640 for the index's `wq_b`, and 640 and
-  1600 for the drafter's `wq_b` and `wo_a`. For the others the kernels go around in the room that there is.
+- Three exponents of a matrix have short codes. The others go into words of eight, and for the drafter's `wo_a` there is
+  only room for 1600 of these words in eight rows. For all others there is room for as many as there can be, or the
+  kernels go around in the room that they have.
 
-ds41-fast goes on with such a matrix as it was, and says so only in a count on rank 0. The mover refuses to start.
+ds41-fast goes on with such a matrix as it was, and says so only in a count on rank 0, or not at all. The mover refuses to start.
 
 For each matrix there is a line with the share of its bytes that is left, the most words that eight of its rows need, and
 its limit. All 100 are looked at, also if one doesn't fit, and at the end stand those that come closest to a limit.
@@ -39,7 +39,7 @@ they are. `src/pack.rs` here only lets it go on after the gates. `device.rs`, `m
 the three kernels that these files launch, two do their work on the CPU. One counts the inexact products, and the other
 unpacks each matrix and compares it.
 
-The list of the matrices and the four limits stand between launches in the mover, so `matrices.rs` has them again. It
+The list of the matrices and that limit stand between launches in the mover, so `matrices.rs` has them again. It
 names the mover's lines, and doesn't compile if one of them has changed. A test counts the places where the mover packs.
 
 ## How it was checked

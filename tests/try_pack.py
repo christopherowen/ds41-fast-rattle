@@ -88,27 +88,27 @@ RANK = 2
 OWN, HEADS = range(RANK * 2048, RANK * 2048 + 2048), range(RANK * 8192, RANK * 8192 + 8192)
 
 def limits(over):
-    """A matrix at each limit, or one number over it. The last ones have no limit for eight rows."""
+    """A matrix at each limit, or one number over it. Those without a limit have as many extra exponents as there can be."""
     pack = made(); pack.zeros()
-    pack.matrix('layers.2.attn.indexer.wq_b', {7: (640, over)})
-    pack.matrix('layers.5.ffn.shared_experts.w2', {0: (320, over)})
+    pack.matrix('layers.2.attn.indexer.wq_b', {7: (1280, 0)})
+    pack.matrix('layers.5.ffn.shared_experts.w2', {0: (576, 0)})
     # 5120 x 576 numbers with 2880 scales. Packed they have 2,225,664 bytes and the extra exponents, whose words go up
     # to a multiple of 256 bytes. With 152,000 words these are 95.99 %, and with one more just 96.
     pack.matrix('layers.6.ffn.shared_experts.w2', {tile: (237 + (tile < 320), over and tile == 639) for tile in range(640)})
-    pack.matrix('mtp.0.attn.wq_b', {1023: (640, over)}, rows=HEADS, others=True)
+    pack.matrix('mtp.0.attn.wq_b', {1023: (1280, 0)}, rows=HEADS, others=True)
     pack.matrix('mtp.1.attn.wo_a', {255: (1600, over)}, rows=OWN, others=True)
     pack.matrix('layers.9.attn.wo_b', {100: (2048, 0)}, columns=OWN, others=True)
     pack.matrix('mtp.1.ffn.shared_experts.w2', {639: (576, 0)})
     pack.file.close()
     said, lines = tried(FOLDER)
     found, want = matrices(lines), {
-        'layers.2.attn.indexer.wq_b': (640 + over, '640'), 'layers.5.ffn.shared_experts.w2': (320 + over, '320'),
-        'layers.6.ffn.shared_experts.w2': (238, '320'), 'mtp.0.attn.wq_b': (640 + over, '640'),
+        'layers.2.attn.indexer.wq_b': (1280, 'any'), 'layers.5.ffn.shared_experts.w2': (576, 'any'),
+        'layers.6.ffn.shared_experts.w2': (238, 'any'), 'mtp.0.attn.wq_b': (1280, 'any'),
         'mtp.1.attn.wo_a': (1600 + over, '1600'), 'layers.9.attn.wo_b': (2048, 'any'),
         'mtp.1.ffn.shared_experts.w2': (576, 'any')}
     for name, (words, limit) in want.items(): assert found[name][1:3] == (words, limit), (name, found[name])
     wrong = {name for name, it in found.items() if it[3] != 'fits'}
-    assert wrong == (set(list(want)[:5]) if over else set()), wrong
+    assert wrong == ({'layers.6.ffn.shared_experts.w2', 'mtp.1.attn.wo_a'} if over else set()), wrong
     assert len(found) == 2 * 40 + 8 + 3 * 4 and said == ('NO' if over else 'YES') and 'all checksums are right' in lines[0]
     assert all(it[1:] == (0, limit, 'fits') for name, it in found.items() if name not in want for limit in [it[2]])
     share = 'packed it still has 2833920' if over else 'fits'
@@ -158,11 +158,11 @@ def gates_of_a_real_pack(over=0):
     pack = made(); gates = [name for name in pack.table if name.endswith('.wgate.weight')]
     for name in gates:
         for at, value in (144, 512), (184, 512 * 10240), (192, 512 * 10240): pack.field(name, at, '<Q', value)
-    pack.matrix('layers.2.attn.indexer.wq_b', {7: (640, over)}); pack.file.close()
+    pack.matrix('mtp.1.attn.wo_a', {255: (1600, over)}, rows=OWN, others=True); pack.file.close()
     said, lines = tried('--no-sums', FOLDER)
     why = [line for line in lines if "is Bf16 of [512, 5120], and the mover wants [1, 5120]" in line]
     assert said == 'NO' and len(gates) == len(why) == 3 and len(matrices(lines)) == 100, lines[-5:]
-    assert any(line.startswith('closest to their limit of words: layers.2.attn.indexer.wq_b') for line in lines), lines[-5:]
+    assert any(line.startswith('closest to their limit of words: mtp.1.attn.wo_a') for line in lines), lines[-5:]
     assert ('and' if over else 'only') + ' the 3 gates keep' in lines[-3], lines[-5:]
     return lines[-3]
 
