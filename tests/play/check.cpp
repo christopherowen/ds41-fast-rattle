@@ -274,7 +274,15 @@ private:
             words.insert(words.end(), one.sample.begin(), one.sample.end());
         }
         const List got = obey(message(kDraft, words), kDrafts);
-        fail_unless(got[2] == all.size() * depth && got.size() == 4 + 2 * got[2], "drafts of another number");
+        fail_unless(got[2] == all.size() * depth, "drafts of another number");
+        // Five lists. The last two are only for a slot that is alone, and have two words for each choice.
+        u32 at = 2;
+        std::vector<u32> sizes;
+        for (int list = 0; list < 5 && at < got.size(); ++list) { sizes.push_back(got[at]); at += 1 + got[at]; }
+        const u32 others = all.size() == 1 ? 4 * depth : 0, after = others && got[2 + 3 * (1 + got[2]) + 1] != kAbsent
+            ? 2 * std::min(depth - 1, 2u) : 0;
+        fail_unless(at == got.size() && sizes == std::vector<u32>{got[2], got[2], got[2], others, after},
+            "lists of drafts that don't fit");
         return List(got.begin() + 3, got.begin() + 3 + got[2]);
     }
     void ask_experts(u32 rows) {
