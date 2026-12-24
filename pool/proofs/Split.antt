@@ -14,7 +14,7 @@ from native.Bool use eqb, ltb
 from native.List use get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, set
 from native.Nat use div-eq_of_lt, div-mul-le_self, lt-div-mul-add, mul-le-mul_right
 from std.Bool use Bool, false, not, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append_assoc, reverse, reverse-cons, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -43,6 +43,100 @@ length-parts size slab (one ∷ rest) = on (eqb (slab_of one size) slab) (length
         + length (cond test (other_slabs size slab rest) (one ∷ other_slabs size slab rest)) ≡ suc (length rest)
     on true rest-parts = omega only rest-parts
     on false rest-parts = omega only rest-parts
+
+-- ### From the end
+
+pub in-more : (size slab : ℕ) (some more : List ℕ)
+    → in_slab size slab (some ++ more) ≡ in_slab size slab some ++ in_slab size slab more
+in-more _ _ [] _ = refl
+in-more size slab (one ∷ rest) more = on (eqb (slab_of one size) slab) (in-more size slab rest more)
+  where
+    on : (test : Bool) → in_slab size slab (rest ++ more) ≡ in_slab size slab rest ++ in_slab size slab more
+        → cond test (one ∷ in_slab size slab (rest ++ more)) (in_slab size slab (rest ++ more))
+          ≡ cond test (one ∷ in_slab size slab rest) (in_slab size slab rest) ++ in_slab size slab more
+    on true later = ap (one ∷◌) later
+    on false later = later
+
+pub others-more : (size slab : ℕ) (some more : List ℕ)
+    → other_slabs size slab (some ++ more) ≡ other_slabs size slab some ++ other_slabs size slab more
+others-more _ _ [] _ = refl
+others-more size slab (one ∷ rest) more = on (eqb (slab_of one size) slab) (others-more size slab rest more)
+  where
+    on : (test : Bool) → other_slabs size slab (rest ++ more) ≡ other_slabs size slab rest ++ other_slabs size slab more
+        → cond test (other_slabs size slab (rest ++ more)) (one ∷ other_slabs size slab (rest ++ more))
+          ≡ cond test (other_slabs size slab rest) (one ∷ other_slabs size slab rest) ++ other_slabs size slab more
+    on true later = later
+    on false later = ap (one ∷◌) later
+
+-- If none is in the slab, all are others.
+pub all-others : (size slab : ℕ) (list : List ℕ) → length (in_slab size slab list) ≡ 0
+    → (in_slab size slab list ≡ []) × (other_slabs size slab list ≡ list)
+all-others _ _ [] = λ _. (refl, refl)
+all-others size slab (one ∷ rest) = on (eqb (slab_of one size) slab) (all-others size slab rest)
+  where
+    on : (test : Bool)
+        → (length (in_slab size slab rest) ≡ 0 → (in_slab size slab rest ≡ []) × (other_slabs size slab rest ≡ rest))
+        → length (cond test (one ∷ in_slab size slab rest) (in_slab size slab rest)) ≡ 0
+        → (cond test (one ∷ in_slab size slab rest) (in_slab size slab rest) ≡ [])
+          × (cond test (other_slabs size slab rest) (one ∷ other_slabs size slab rest) ≡ one ∷ rest)
+    on true _ never = absurd (omega only never)
+    on false later none = let (first, others) = later none in (first, ap (one ∷◌) others)
+
+pub turned : (list : List ℕ) (one : ℕ) → reverse (list ++ [ one ]) ≡ one ∷ reverse list
+turned [] _ = refl
+turned (first ∷ rest) one =
+    reverse-cons first (rest ++ [ one ]) ∙ ap (◌++ [ first ]) (turned rest one)
+      ∙ ap (one ∷◌) (sym (reverse-cons first rest))
+
+-- What was seen of a list from its end: the pages of the slab and the others, the last one first, and how many are left.
+abbrev pub SeenSome : (size slab : ℕ) → (all : List ℕ) → (count : ℕ) → (unseen found others : List ℕ) → (left : ℕ)
+    → Type 0
+SeenSome size slab all count unseen found others left =
+    (seen : List ℕ) × (unseen ++ seen ≡ all)
+    × (reverse found ≡ in_slab size slab seen) × (reverse others ≡ other_slabs size slab seen)
+    × (left + length (in_slab size slab seen) ≡ count)
+
+mod _ (size slab : ℕ) {all : List ℕ} {count : ℕ} {unseen found others : List ℕ} {left : ℕ} where
+  abbrev inside-if : (page : ℕ) → (seen : List ℕ) → Bool → List ℕ
+  inside-if page seen test = cond test (page ∷ in_slab size slab seen) (in_slab size slab seen)
+
+  abbrev outside-if : (page : ℕ) → (seen : List ℕ) → Bool → List ℕ
+  outside-if page seen test = cond test (other_slabs size slab seen) (page ∷ other_slabs size slab seen)
+
+  -- One more is seen.
+  pub sees : {unseen' found' others' : List ℕ} {left' : ℕ} (page : ℕ) (test : Bool) → eqb (slab_of page size) slab ≡ test
+      → unseen ≡ unseen' ++ [ page ]
+      → found' ≡ cond test (found ++ [ page ]) found → others' ≡ cond test others (others ++ [ page ])
+      → left' + cond test 1 0 ≡ left
+      → SeenSome size slab all count unseen found others left
+      → SeenSome size slab all count unseen' found' others' left'
+  sees {unseen'} {left'} page true is last found_is others_is left_is (seen, whole, inside, outside, size_is) =
+      (page ∷ seen, sym (append_assoc unseen' [ page ] seen) ∙ ap (◌++ seen) (sym last) ∙ whole,
+        ap reverse found_is ∙ turned found page ∙ ap (page ∷◌) inside ∙ ap (inside-if page seen) (sym is),
+        ap reverse others_is ∙ outside ∙ ap (outside-if page seen) (sym is),
+        ap (λ test. left' + length (inside-if page seen test)) is ∙ omega only (left_is, size_is))
+  sees {unseen'} {left'} page false is last found_is others_is left_is (seen, whole, inside, outside, size_is) =
+      (page ∷ seen, sym (append_assoc unseen' [ page ] seen) ∙ ap (◌++ seen) (sym last) ∙ whole,
+        ap reverse found_is ∙ inside ∙ ap (inside-if page seen) (sym is),
+        ap reverse others_is ∙ turned others page ∙ ap (page ∷◌) outside ∙ ap (outside-if page seen) (sym is),
+        ap (λ test. left' + length (inside-if page seen test)) is ∙ omega only (left_is, size_is))
+
+  -- When all of the slab were seen, the rest are others.
+  pub seen-all : length (in_slab size slab all) ≡ count → (left ≡ 0) ⊎ (unseen ≡ [])
+      → SeenSome size slab all count unseen found others left
+      → (reverse found ≡ in_slab size slab all) × (unseen ++ reverse others ≡ other_slabs size slab all)
+  seen-all total over (seen, whole, inside, outside, size_is) =
+      let parts : in_slab size slab all ≡ in_slab size slab unseen ++ in_slab size slab seen =
+        ap (in_slab size slab) (sym whole) ∙ in-more size slab unseen seen in
+      let none : length (in_slab size slab unseen) ≡ 0 = elim over [
+        | inl over ↦ omega only (over, total, size_is, ap length parts,
+            length-append (in_slab size slab unseen) (in_slab size slab seen))
+        | inr empty ↦ ap (λ list. length (in_slab size slab list)) empty
+      ] in
+      let (no_more, rest) = all-others size slab unseen none in
+      (inside ∙ sym (ap (◌++ in_slab size slab seen) no_more) ∙ sym parts,
+        ap (unseen ++◌) outside ∙ ap (◌++ other_slabs size slab seen) (sym rest) ∙ sym (others-more size slab unseen seen)
+          ∙ ap (other_slabs size slab) whole)
 
 below-or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
 below-or _ zero = inr omega

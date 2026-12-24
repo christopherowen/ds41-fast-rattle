@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.pool.crate.given use
     impl-Pool-grow-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given,
-    slabs-impl-Pool-bare-given, slabs-impl-Pool-in_use-given, slabs-split-given,
+    slabs-impl-Pool-bare-given, slabs-impl-Pool-in_use-given, slabs-split-given, slabs-take_out-given,
     slots-fork_pages-given, slots-impl-Slots-advance-given, slots-impl-Slots-fork-given, slots-impl-Slots-lacks-given, slots-no_entries-given,
     slots-impl-Slots-reserve-given,
     slots-impl-Slots-reset-given, slots-impl-Slots-shared_from-given, slots-impl-Slots-table_shared_from-given,
@@ -10,13 +10,14 @@ from Rattle.pool.crate.given use
 from Rattle.pool.crate.proofs.Clean use SoFar
 from Rattle.pool.crate.proofs.Four use Done
 from Rattle.pool.crate.proofs.Shared use Grown
+from Rattle.pool.crate.proofs.Split use SeenSome
 from Rattle.pool.specs.Slots use
     Lone, Moves, Unshared, beyond_of, entries_of, fork_takes_of, lacks_of, pages, sum, table_of, zeros
 from Rattle.pool.crate.proofs.Counts use Growing, IsFilled
 from Rattle.pool.specs use all_away, count, empties, in_slab, lone, other_slabs, slabs_of, uses
 from RattleGenerated.Prelude use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌, ◌≡◌
 from native.List use drop, get_or, length, set, take
-from std.List use [], ◌++◌
+from std.List use [], reverse, ◌++◌
 from std.Logic use ◌⊎◌
 
 abbrev pub impl-Pool-new {𝓁} : impl-Pool-new-given {𝓁, _}
@@ -77,6 +78,19 @@ slabs-impl-Pool-in_use = record {
       (now.start ≤ now.page) × (now.page ≤ now.start + now.size)
       × ((page : ℕ) → now.start ≤ page → page < now.page → get_or now.self.now.holders page 0 ≡ 0);
   loop-page-measure = λ now. now.start + now.size - now.page;
+}
+
+abbrev pub slabs-take_out {𝓁} : slabs-take_out-given {𝓁, _}
+slabs-take_out = record {
+  loop-left = λ now.
+      SeenSome now.args.size now.args.slab now.args.pages.old now.args.count now.pages.old now.found now.others now.left;
+  loop-left-measure = λ now. now.left + length now.pages;
+  loop-others = λ now.
+      (reverse now.found ≡ in_slab now.args.size now.args.slab now.args.pages.old)
+      × (now.pages.old ++ reverse now.others ≡ other_slabs now.args.size now.args.slab now.args.pages.old);
+  loop-others-measure = λ now. length now.others;
+  loop-found = λ now. now.inside ++ reverse now.found ≡ in_slab now.args.size now.args.slab now.args.pages.old;
+  loop-found-measure = λ now. length now.found;
 }
 
 abbrev pub slabs-split {𝓁} : slabs-split-given {𝓁, _}

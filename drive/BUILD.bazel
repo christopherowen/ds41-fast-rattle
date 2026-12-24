@@ -11,6 +11,7 @@ rattle_library(
         "//lead",
         "//order",
         "//orders",
+        "//pool",
         "//resume",
         "//serve",
         "//share",

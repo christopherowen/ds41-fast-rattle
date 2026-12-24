@@ -2,9 +2,13 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.begin.specs use way_at };
-ghost { from Rattle.drive.specs use Blamed, CanRun, cached_by, origin_by };
+ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, cached_by, origin_by };
 ghost { from Rattle.orders.specs use tokens_fit };
+ghost { from Rattle.slabs.specs use spare_in };
+ghost { from native.Bool use eqb };
 ghost { from native.List use length };
+ghost { from std.Bool use Bool };
+ghost { from std.List use List };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -259,14 +263,21 @@ impl Books {
         }
     }
 
-    /// The slabs that nobody needs now.
+    /// The slabs that nobody needs now. The pool looks at all pages of a slab to say that no slot has one, so it is only asked
+    /// for slabs with memory. No slot has a page of the others.
     #[total]
-    fn spare(&self, engine: &Engine) -> Vec<u32> {
+    fn spare(&self, engine: &Engine) -> Vec<u32>
+        ensures {
+            (used : List Bool) × Tells used engine.now.memory.slots.pool
+                × (result ≡ spare_in self.now.slabs engine.now.memory.slots.pool.backing used
+                    (eqb (length engine.now.memory.active) 0) self.now.now.free (self.now.now.time / 1000))
+        }
+    {
         let memory = engine.memory();
         let backing = memory.backing();
         let (mut used, mut slab) = (Vec::new(), 0);
         while (slab as usize) < backing.mapped.len() {
-            used.push(memory.in_use(slab));
+            used.push(!backing.mapped[slab as usize] || memory.in_use(slab));
             slab += 1;
         }
         self.slabs.spare(backing, used.as_slice(), memory.active().len() == 0, self.now.free, self.now.time / 1000)

@@ -21,6 +21,7 @@ use orders::{Answer, Order};
 use ranks::guide::{Gave, Guide, Now};
 use ranks::start::SLAB_BYTES;
 use settings::Settings;
+use std::mem;
 use std::vec::Vec;
 use step::Times;
 use tokens::vocabulary::Vocabulary;
@@ -78,11 +79,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     };
     let door = Door::new(listener, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
     say(&[b"ready"]);
-    let Some((guide, end)) = serve(settings, guide, drive, door) else {
-        return 1;
-    };
-    let mut guide = guide;
-    if closes(&mut guide, end) { 0 } else { 1 }
+    if serve(settings, guide, drive, door) { 0 } else { 1 }
 }
 
 /// Gives the last order. `end` is when the time of the clients was over, also if none was left before that.
@@ -292,9 +289,9 @@ fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
     }
 }
 
-/// Serves the clients until somebody tells the engine to stop, and says when their time is over. Nothing if it can't go on.
-/// Who still waits for an answer then gets an error.
-fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<(Guide, u64)>
+/// Serves the clients until somebody tells the engine to stop, and gives the last order then. False if something went wrong.
+/// Who still waits for an answer gets an error. After this the engine ends.
+fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> bool
     always io { ⊤ }
 {
     let mut door = door;
@@ -302,11 +299,20 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
     if let Some(now) = clock::now() {
         door.breaks(now);
     }
-    served
+    // Nobody frees these two, since Linux does it anyway when the engine ends. The vocabulary is in many small pieces, and an
+    // emulated computer took more than 13 seconds for them, while the other ranks waited for their last order.
+    mem::forget(door);
+    let Some((guide, drive, end)) = served else {
+        return false;
+    };
+    mem::forget(drive);
+    let mut guide = guide;
+    closes(&mut guide, end)
 }
 
-/// The same, but for the errors. If it gives the ranks back, they have done all orders.
-fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door) -> Option<(Guide, u64)>
+/// The same, but for the errors and the last order. If it gives the ranks back, they have done all others. Then it also says
+/// when the time of the clients is over.
+fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door) -> Option<(Guide, Drive, u64)>
     always io { ⊤ }
 {
     let (mut guide, mut drive) = (guide, drive);
@@ -326,7 +332,7 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
         }
         if !out {
             match end {
-                Some(end) if door.is_empty() || end <= now => return Some((guide, end)),
+                Some(end) if door.is_empty() || end <= now => return Some((guide, drive, end)),
                 _ => (),
             }
             let slack = match door.slack(now) {

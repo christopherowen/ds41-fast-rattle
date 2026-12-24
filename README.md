@@ -181,7 +181,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 38 of 38 | |
+| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
 | `admit` | 95 of 95 | |
 | `resume` | 55 of 55 | |
 | `begin` | 50 of 50 | |
@@ -194,7 +194,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
-| `drive` | 18 of 18 | |
+| `drive` | 21 of 21 | In one of these the first error is only that a proof no longer fits the code |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
 | `stage` | 64 of 64 | |
@@ -335,6 +335,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
 - The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
   of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
+  The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
+  one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
+  others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.

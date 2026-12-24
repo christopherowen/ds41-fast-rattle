@@ -192,3 +192,29 @@ self.pool.fork(to, from, whole, held)
             copies.push(Copied { from: first, to: last });
         }
         Some(copies)
+----
+    let left = if pages < start { 0 } else { pages - start };
+=>
+    let left = pages;
+----
+    while left > 0 {
+        let Some(page) = pages.pop() else {
+=>
+    while left > 1 {
+        let Some(page) = pages.pop() else {
+----
+            left -= 1;
+        } else {
+            others.push(page);
+=>
+            left -= 1;
+        } else {
+            found.push(page);
+----
+        pages.push(page);
+=>
+        pages.insert(0, page);
+----
+        inside.push(page);
+=>
+        inside.insert(0, page);
