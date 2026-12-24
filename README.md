@@ -252,11 +252,47 @@ all ranks got the same orders, but for those of a `Map` without memory.
   too slow or silent, or had other settings, another build, network cards that don't work, or too little memory. All
   movers got the same orders, rank 0 named the one that failed, and no process was left over. The same went for 100 more
   where some are connected by cables instead of a switch, and for 25 where ranks 1 to 3 were the ARM64 program in QEMU.
-- `tests/whole.py` starts the whole engine with `launch/start.sh` and is its client over HTTP. The movers are stand-ins that
-  compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away, bad
-  requests, calls of tools, killed processes and ordinary stops. The 16 tests that were there first pass, and so does the
-  one with calls, but all 17 haven't run together. Each answer is the text that the toy gives when it is
-  computed one token at a time.
+- `tests/whole.py` starts the whole engine with `launch/start.sh` and is its client over HTTP. The movers are stand-ins
+  that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
+  bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
+  `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
+  computed one token at a time. The 16 tests that were there first pass, and so do those with calls and with other
+  marks, but all of them haven't run together on x86-64.
+- The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
+  of 18 tests passed. That was on a busy computer.
+  - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
+    run, and in 7 of 37 runs of this test alone, only while other runs were going too. Rank 0 had prepared one long
+    request for more than 30 seconds without looking at its sockets, because it got almost no CPU. After that,
+    `links::wait::ready` didn't look either, since its deadline was over. So rank 0 called ranks late whose answers it
+    hadn't read, or it sent away clients whose requests it hadn't read. Two runs have a trace of rank 0's system calls
+    that shows it, one of each kind.
+  - Once, an ordinary stop ended with an error: rank 0 found all ranks late, also itself. An order has only 3 seconds
+    then. The same gap is the likely cause: a rank 0 that is held for 5 seconds right after the last order ends like
+    that each time (4 of 4, x86-64).
+  - 361b1e2 closes the gap only if `ready` still gets to look. Since ff84b21 it always does. The runs below show the
+    difference.
+  - A client whose request rank 0 hadn't read yet got a reset when a mover was killed. The test was wrong there: it now
+    waits until the request is read.
+- Three tests bring rank 0 to that gap on purpose. "Before" is a program without ff84b21, "after" one with it. No look
+  was skipped in any run after it.
+
+  | Rank 0 | Program | Before | After |
+  |---|---|---|---|
+  | is held for 35 seconds in a turn, while three answers are on their way | x86-64 | 4 of 4 failed | 6 of 6 passed |
+  | is held for 5 seconds right after the last order | x86-64 | 4 of 4 failed | 6 of 6 passed |
+  | gets hardly any CPU until an answer has lain there for 35 seconds | ARM64 in QEMU | 3 of 3 failed | 3 of 3 passed |
+
+  - The program after it is ea193583… for x86-64 and 39c5199d… for ARM64. With the latter, the tests with a stop while
+    requests are open and with a killed mover also passed, 3 times of 3 each. The other tests haven't run with it.
+  - The two holds are tests of their own, which need strace and an engine that runs natively. As such they passed once
+    with 684645f8… and failed once with the program before. The third one runs only in QEMU.
+  - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
+    that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
+    before it, so it was no good and is gone.
+- The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
+  its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
+- A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
+  were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
