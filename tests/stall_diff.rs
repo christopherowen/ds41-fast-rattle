@@ -82,7 +82,7 @@ mod compares {
             }
             steps.extend([words(&[4, 0]), words(&[2, 0, 1, 1 << 30])]);
         }
-        let game = [words(&[1 << 30, 256, 0, steps.len() as u32]), steps.concat()].concat();
+        let game = [words(&[1 << 30, 256, 0, 512, 256, steps.len() as u32]), steps.concat()].concat();
         let before = used_by_ended();
         let mut child = Command::new(program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
@@ -144,9 +144,20 @@ mod compares {
             (Ok(("POST", "/v1/messages")), Ok(root)) => {
                 serve_parsed_anthropic_messages_live(&engine, tokenizer, root, None, &mut out, &gone)
             }
+            (Ok(("POST", "/v1/responses")), _) => {
+                let limits = response_store::StoreLimits { max_responses: 512, max_bytes: 1 << 30, ttl: None };
+                let store = response_store::ResponseStore::new(limits);
+                let before = used(0);
+                responses::serve(&engine, tokenizer, &store, false, request.to_string(), &mut out, &gone);
+                // It has read the JSON itself.
+                return answer_of(engine, out, used(0) - before);
+            }
             _ => out = handle_http_with_backend(&engine, tokenizer, false, request, &gone).into_bytes(),
         }
-        let time = used(0) - before;
+        answer_of(engine, out, used(0) - before)
+    }
+
+    fn answer_of(engine: Notes, out: Vec<u8>, time: f64) -> (Answer, f64) {
         let answer = match engine.0.lock().unwrap().take() {
             Some(prompt) => (1, prompt.iter().flat_map(|token| token.to_le_bytes()).collect()),
             None => (0, out),
@@ -217,6 +228,26 @@ mod compares {
 
     fn with_field(field: &str) -> String {
         post("/v1/chat/completions", &format!("{{\"messages\":[{{\"role\":\"user\",\"content\":\"Hi\"}}],{field}}}"))
+    }
+
+    fn response(input: &str, more: &str) -> String {
+        post("/v1/responses", &format!("{{\"input\":[{input}]{more}}}"))
+    }
+
+    fn call_item(id: usize) -> String {
+        format!("{{\"type\":\"function_call\",\"call_id\":\"call_{id:06}\",\"name\":\"f\",\"arguments\":\"{{}}\"}}")
+    }
+
+    fn output_item(id: usize) -> String {
+        format!("{{\"type\":\"function_call_output\",\"call_id\":\"call_{id:06}\",\"output\":\"ok\"}}")
+    }
+
+    // Calls of a response's input, and then something else for each of them.
+    fn call_items(size: usize, id: impl Fn(usize) -> usize, after: impl Fn(usize, usize) -> String) -> String {
+        let n = count(size, call_item(0).len() + after(0, 1).len() + 2);
+        let calls = (0..n).map(|at| call_item(id(at)));
+        let all: Vec<_> = calls.chain((0..n).map(|at| after(at, n))).collect();
+        response(&format!("{},{USER}", all.join(",")), "")
     }
 
     const USER: &str = "{\"role\":\"user\",\"content\":\"Hi\"}";
@@ -494,6 +525,83 @@ mod compares {
             let lines = "a\\n".repeat(size / 3);
             let body = format!("{{\"max_tokens\":9,\"system\":\"{lines}\",\"messages\":[{USER}]}}");
             post("/v1/messages/count_tokens", &body)
+        }));
+
+        // Responses.
+        add("a response to a long text", Box::new(|size| {
+            post("/v1/responses", &format!("{{\"input\":\"{}\"}}", "The quick brown fox. ".repeat(size / 21)))
+        }));
+        add("long instructions of a response", Box::new(|size| {
+            response(USER, &format!(",\"instructions\":\"{}\"", "The quick brown fox. ".repeat(size / 21)))
+        }));
+        add("messages of a response", Box::new(|size| response(&many(size, |_| USER.into()), "")));
+        add("messages of a response by turns", Box::new(|size| {
+            let said = "{\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"}]}";
+            response(&many(size, |at| if at % 2 == 0 { USER.into() } else { said.into() }), "")
+        }));
+        add("parts of a message of a response", Box::new(|size| {
+            let parts = many(size, |_| "{\"type\":\"input_text\",\"text\":\"a\"}".into());
+            response(&format!("{{\"role\":\"user\",\"content\":[{parts}]}}"), "")
+        }));
+        add("thoughts of a response", Box::new(|size| {
+            let text = "{\"type\":\"reasoning_text\",\"text\":\"a\"}";
+            let one = format!("{{\"type\":\"reasoning\",\"summary\":[],\"content\":[{text}]}}");
+            response(&format!("{},{USER}", many(size, |_| one.clone())), "")
+        }));
+        add("calls of a response with their answers", Box::new(|size| {
+            call_items(size, |at| at, |at, _| output_item(at))
+        }));
+        add("calls of a response, answered the other way round", Box::new(|size| {
+            call_items(size, |at| at, |at, n| output_item(n - 1 - at))
+        }));
+        add("calls of a response with one name", Box::new(|size| call_items(size, |_| 0, |_, _| output_item(0))));
+        add("calls of a response, one of them never made", Box::new(|size| {
+            call_items(size, |at| at, |at, n| output_item(if at + 1 == n { 999_999 } else { at }))
+        }));
+        add("calls of a response, each answered at once", Box::new(|size| {
+            let both = |at: usize| format!("{},{}", call_item(at), output_item(at));
+            response(&format!("{},{USER}", many(size, both)), "")
+        }));
+        add("tools of a response", Box::new(|size| {
+            let one = |at| format!("{{\"type\":\"function\",\"name\":\"f{at}\",\"parameters\":{{\"a\":1}}}}");
+            response(USER, &format!(",\"tools\":[{}]", many(size, one)))
+        }));
+        add("tools of a response, the last one twice", Box::new(|size| {
+            let n = count(size, 60);
+            let one = |at| format!("{{\"type\":\"function\",\"name\":\"f{at:07}\",\"parameters\":null}}");
+            let tools: Vec<_> = (0..n).map(|at| one(at.min(n - 2))).collect();
+            response(USER, &format!(",\"tools\":[{}]", tools.join(",")))
+        }));
+        add("custom tools of a response", Box::new(|size| {
+            let one = |at| format!("{{\"type\":\"custom\",\"name\":\"f{at}\",\"description\":\"a\"}}");
+            response(USER, &format!(",\"tools\":[{}]", many(size, one)))
+        }));
+        add("things that a response includes", Box::new(|size| {
+            let names = many(size, |_| "\"reasoning.encrypted_content\"".into());
+            response(USER, &format!(",\"include\":[{names}]"))
+        }));
+        add("fields that a response doesn't know", Box::new(|size| {
+            response(USER, &format!(",{}", many(size, |at| format!("\"x{at}\":1"))))
+        }));
+        add("fields of the reasoning of a response", Box::new(|size| {
+            let fields = many(size, |at| format!("\"x{at}\":1"));
+            response(USER, &format!(",\"reasoning\":{{{fields}}}"))
+        }));
+        add("metadata of a response", Box::new(|size| {
+            let pairs = many(size, |at| format!("\"x{at}\":\"a\""));
+            response(USER, &format!(",\"metadata\":{{{pairs}}}"))
+        }));
+        add("one large value in the metadata of a response", Box::new(|size| {
+            response(USER, &format!(",\"metadata\":{{\"a\":\"{}\"}}", "a".repeat(size)))
+        }));
+        add("a schema for a response", Box::new(|size| {
+            let fields = many(size, |at| format!("\"x{at}\":{{\"type\":\"string\"}}"));
+            let schema = format!("{{\"type\":\"object\",\"properties\":{{{fields}}}}}");
+            let format = format!("{{\"type\":\"json_schema\",\"name\":\"a\",\"schema\":{schema}}}");
+            response(USER, &format!(",\"text\":{{\"format\":{format}}}"))
+        }));
+        add("a long name of an earlier response", Box::new(|size| {
+            response(USER, &format!(",\"previous_response_id\":\"resp_{}\"", "a".repeat(size)))
         }));
         all
     }

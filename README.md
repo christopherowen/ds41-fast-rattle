@@ -7,8 +7,7 @@ function states what it does, and the build fails unless a proof shows that it d
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-haven't run together. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the requests of
-`/v1/responses`. What there is:
+haven't run together. What isn't there: the engine's drafts, its pictures, and answers by a grammar. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -60,12 +59,12 @@ haven't run together. What isn't there: the engine's drafts, its pictures, answe
 | `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved |
 | `respond` | What the client of a response gets for the engine's tokens, whole or as a stream of events, and what is stored of it. A stream's events have numbers without a gap, each item is opened and closed once, and what the last event has is what the others said. Only a response that is over without an error is stored, with the items that its client got | Proved |
 | `talks` | The conversations of `/v1/responses`: which stored response a request goes on from, and what a client gets that fetches, deletes or cancels one. While a request runs, the conversation that it goes on with stays as the model saw it, whatever others delete. A response that is stored can be fetched at once, if there is room for it at all | Proved |
-| `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. So a response is stored before its client hears of the end | Proved, if `door` calls it before it writes |
+| `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. A conversation is only kept for a connection that is there: when that goes, so does its conversation, whatever the clients do | Proved |
 | `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. Grammars and the pixels of pictures aren't there yet |
 | `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
 | `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
 | `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
-| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, and no number overflows. Not proved: that a socket gets the bytes that `desk` has for it |
+| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, no number overflows, a response is stored before its client hears of the end, and no conversation stays for a client that is gone. Not proved: that a socket gets the bytes that `desk` has for it |
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
@@ -201,6 +200,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
+| `desk` | 66 of 66 | |
 | `links` | 61 of 61 | |
 | `rounds` | 42 of 42 | |
 | `pace` | 30 of 30 | |

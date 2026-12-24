@@ -1,0 +1,106 @@
+        self.acts(now);
+        let mut at = 0;
+        while at < self.lines.len() {
+            self.writes(
+=>
+        let mut at = 0;
+        while at < self.lines.len() {
+            self.writes(
+----
+        if !self.desk.has_acts() {
+            return;
+        }
+
+=>
+        if self.desk.has_acts() {
+            return;
+        }
+
+----
+        if !self.desk.has_acts() {
+            return;
+        }
+
+=>
+        if self.lines.len() == 0 {
+            return;
+        }
+
+----
+                Act::Close(number) => self.leave(number),
+=>
+                Act::Close(number) => {
+                    self.leave(number);
+                    self.desk.closed(number, now);
+                }
+----
+            Went::Nothing => {}
+            Went::Gone => self.desk.closed(line.number, now),
+        }
+    }
+
+    #[partial]
+    #[never_panics]
+    fn writes_all
+=>
+            Went::Nothing => self.desk.tick(now),
+            Went::Gone => self.desk.closed(line.number, now),
+        }
+    }
+
+    #[partial]
+    #[never_panics]
+    fn writes_all
+----
+            Went::Some(count) => self.desk.took(line.number, count, now),
+=>
+            Went::Some(count) => {
+                self.desk.took(line.number, count, now);
+                self.desk.prepare(now, 0, 0);
+            }
+----
+        while at < self.lines.len() {
+            self.writes(self.lines[at], now);
+=>
+        while at <= self.lines.len() {
+            self.writes(self.lines[at], now);
+----
+        while left > 0 && self.lines.len() < MOST {
+=>
+        while left > 0 && self.lines.len() <= MOST {
+----
+        while left > 0 && self.lines.len() < MOST {
+=>
+        while self.lines.len() < MOST {
+----
+const MOST: usize = 8192;
+=>
+const MOST: usize = 8193;
+----
+        if all.len() >= MOST {
+            return all;
+        }
+
+=>
+
+----
+                if count <= 65536 {
+                    self.desk.came(line.number, buffer.split_at(count).0, now);
+                }
+=>
+                self.desk.came(line.number, buffer.split_at(count).0, now);
+----
+    at < there.len() && there[at]
+=>
+    there[at]
+----
+        requires { hall.limits.request ≤ endless }
+
+=>
+
+----
+            if self.lines[at].number == number {
+                let line = self.lines.remove(at);
+=>
+            if self.lines[at].number == number {
+                let line = self.lines.remove(at + 1);

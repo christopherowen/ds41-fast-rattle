@@ -2,7 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.door.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌/◌
+from Rattle.clerk.specs use are_plain
 from Rattle.clerk.specs.Kept use IsKept
+from Rattle.clerk.specs.Plain use closed-plain, tell-plain
 from Rattle.desk.specs.State use view_desk
 from Rattle.desk.types use Desk
 from Rattle.door.crate.proofs.Kept use
@@ -12,9 +14,10 @@ from Rattle.door.types use Door
 from Rattle.seat.specs use Moment
 from Rattle.talks.types use Talks
 from native.List use length-append
+from std.Bool use true
 from std.List use [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use subst, sym, ◌∙◌
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
 pub impl-Door-tells-invariant_of-self : goal.impl-Door-tells-invariant_of-self-goal
 impl-Door-tells-invariant_of-self it = record {
@@ -132,3 +135,26 @@ impl-Door-turns-invariant_of-self it = record {
     ]
     ticked : IsKept (view_desk desk) old.talks
     ticked = tick-kept it.if-has_whole.self-desk desk old.talks it.now.result it.tick.ensures.value prepared
+
+-- A client that takes something, or goes, gives `talks` nothing to do.
+pub impl-Door-writes-returns : goal.impl-Door-writes-returns-goal
+impl-Door-writes-returns it = record {
+  plain = record {
+    plain = subst (λ door. are_plain (view_desk door.desk).acts ≡ true) (sym it.end-self) (elim it.match-went.branch [
+      | inl way ↦ subst (λ desk. are_plain (view_desk desk).acts ≡ true) (sym way.self-desk-is)
+          (subst (λ state. are_plain state.acts ≡ true) (sym way.took.ensures.value)
+            (tell-plain it.args.line.number (Moment.Took way.in-Some.field-0 it.args.now) it.args.now (view_desk old)
+              was))
+      | inr (inl way) ↦ subst (λ desk. are_plain (view_desk desk).acts ≡ true) (sym way.self-desk-is) was
+      | inr (inr way) ↦ subst (λ desk. are_plain (view_desk desk).acts ≡ true) (sym way.self-desk-is)
+          (subst (λ state. are_plain state.acts ≡ true) (sym way.closed.ensures.value)
+            (closed-plain it.args.line.number it.args.now (view_desk old) was))
+    ]);
+  };
+  io = tt;
+}
+  where
+    old : Desk
+    old = it.args.self.old.desk
+    was : are_plain (view_desk old).acts ≡ true
+    was = it.requires.plain

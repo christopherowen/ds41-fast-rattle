@@ -9,7 +9,7 @@
 
 use frames::{put_frame, put_number, write_output};
 use http::Reader;
-use intake::{read, Asking, Task};
+use intake::{read, Asking, Fresh, Task};
 use json::read::parse_json;
 use lists::read::read as read_lists;
 use std::io;
@@ -59,7 +59,15 @@ fn one(vocabulary: &Vocabulary, until: usize, piece: usize, most: usize, request
         return none(if parse_json(&request.body).is_ok() { 11 } else { 12 }, output);
     }
     let most = if most < 4_294_967_295 { most as u32 } else { 4_294_967_295 };
-    let mut task = read(&request, vocabulary, most, true, false);
+    let mut task = read(&request, vocabulary, most, true, true, false);
+    if let Task::Talk(talk) = task {
+        // It goes on with nothing, and there is room to store its answer.
+        let fresh = Fresh { id: Vec::new(), seed: Vec::new(), created: 0 };
+        task = match talk.draft(Vec::new(), 1 << 40, fresh, true) {
+            Ok(draft) => Task::Look(draft),
+            Err(said) => Task::Say(said),
+        };
+    }
     if until == WITHOUT_TOKENS {
         return none(13, output);
     }

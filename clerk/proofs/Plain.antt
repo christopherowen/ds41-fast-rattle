@@ -2,6 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.clerk.specs use One, Round, Starts, are_plain, fresh_for, is_plain, next_chance, taken
+from Rattle.clerk.specs.Plain use plain-append, tell-plain
 from Rattle.clerk.types use Chance
 from Rattle.desk.specs.Plan use planned, salt_of
 from Rattle.desk.specs.State use Spot, State
@@ -22,33 +23,6 @@ from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use refl, subst, sym, ◌≡◌
-
-pub plain-append : (one other : List Act) → are_plain one ≡ true → are_plain other ≡ true
-    → are_plain (one ++ other) ≡ true
-plain-append [] _ _ more = more
-plain-append (_ ∷ rest) other plain more = grind (plain, plain-append rest other (grind only plain) more)
-
--- ## What one connection does
-
-after-plain : (number : ℕ) (after : Option Seated) (cancel : Option ℕ)
-    → are_plain (close_after number after ++ cancel_after cancel) ≡ true
-after-plain _ None None = refl
-after-plain _ None (Some _) = refl
-after-plain _ (Some _) None = refl
-after-plain _ (Some _) (Some _) = refl
-
-told-plain : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
-    → are_plain (told vocabulary limits number event spots).1 ≡ true
-told-plain _ _ _ _ [] = refl
-told-plain vocabulary limits number event (spot ∷ rest) =
-    let after = step vocabulary limits spot.place event in
-    grind (after-plain spot.number after.0 after.1, told-plain vocabulary limits number event rest)
-
-pub tell-plain : (number : ℕ) (event : Moment) (now : ℕ) (state : State) → are_plain state.acts ≡ true
-    → are_plain (tell number event now state).acts ≡ true
-tell-plain number event now state plain =
-    plain-append state.acts (told state.vocabulary state.hall.limits number event state.spots).1 plain
-      (told-plain state.vocabulary state.hall.limits number event state.spots)
 
 -- ## What a new response does
 

@@ -7,17 +7,18 @@
 //! A step is short: it takes at most 64 KiB from each client, and reads the JSON of one request at most.
 //!
 //! What isn't proved here: that the bytes for a client are all that is written into its socket. `desk` says which they
-//! are. Nor that `acts` runs before anything is written, so that a response is stored before its client hears of the
-//! end.
+//! are.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
 ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from native.List use length };
+ghost { from Rattle.clerk.specs use are_plain };
 ghost { from Rattle.clerk.specs.Kept use IsKept };
 ghost { from Rattle.desk.specs.State use view_desk };
 ghost { from Rattle.http.specs use endless };
+ghost { from std.Bool use true };
 
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
@@ -246,6 +247,7 @@ impl Door {
     #[partial]
     #[never_panics]
     fn acts(&mut self, now: u64)
+        ensures done { (view_desk self.new.desk).acts ≡ [] }
         always io { ⊤ }
     {
         if !self.desk.has_acts() {
@@ -269,6 +271,7 @@ impl Door {
     #[partial]
     #[never_panics]
     fn leave(&mut self, number: u64)
+        ensures same { self.new.desk ≡ self.old.desk }
         always io { ⊤ }
     {
         let mut at = 0;
@@ -323,9 +326,13 @@ impl Door {
     }
 
     /// Gives a client what waits for it, as far as its socket takes it.
+    ///
+    /// There may be nothing left for `talks` to do. So what is over is stored before its client can hear of it.
     #[partial]
     #[never_panics]
     fn writes(&mut self, line: Line, now: u64)
+        requires { are_plain (view_desk self.old.desk).acts ≡ true }
+        ensures plain { are_plain (view_desk self.new.desk).acts ≡ true }
         always io { ⊤ }
     {
         let waiting = self.desk.waiting(line.number);
@@ -344,7 +351,6 @@ impl Door {
     fn writes_all(&mut self, now: u64)
         always io { ⊤ }
     {
-        // First of all, what is over is stored.
         self.acts(now);
         let mut at = 0;
         while at < self.lines.len() {

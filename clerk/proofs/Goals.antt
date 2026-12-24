@@ -1,9 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.clerk.crate.needs {𝓁} as goal
-from Rattle.clerk.crate.proofs.Plain use plain-append, round-plain, round-same
+from Rattle.clerk.crate.proofs.Plain use round-plain, round-same
 from Rattle.clerk.specs use Round, are_plain, taken
 from Rattle.clerk.specs.Kept use all-kept
+from Rattle.clerk.specs.Plain use plain-append
 from Rattle.desk.specs.State use view_desk
 from Rattle.desk.types use Act
 from std.Bool use true
