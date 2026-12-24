@@ -8,9 +8,9 @@ from Rattle.tree.crate.proofs.Best use get-before, get-last, length-more, true_o
 from Rattle.tree.specs use
     Real, best_line, best_tree, better, branch_brings, branch_costs, branch_of, brings, chance_of, costs, decided,
     eight, gain, hit_at, instead, kept, likely, line_plan, lines, longer, margin, one, or_eight, other_at, others_to,
-    pays, planned, price, prices, reach, side, tokens, top, tree_at
+    planned, price, prices, side, tokens, top, tree_at
 from Rattle.tree.types use Plan, Tree
-from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌

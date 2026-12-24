@@ -124,6 +124,8 @@ Not in it yet:
   other up to rounding, the two may choose differently.
 - **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then. A float only gets there by
   rounding.
+- **`tree`, a hopeless second token.** One with a chance below 2^-30 is none. The C++ counts it like one with a
+  chance of 0.00001.
 - **`tree`, `earns` and `branch`, what they leave out.** All settings of `TreeCostV2Config`, `routing::Config` and
   `kOptTreeWeights` have their default here. So there is at most one branch, and prices are never measured.
 - **`tree` and `branch`, the pages of a branch.** They only say which one is worth it, and that it is no longer than the

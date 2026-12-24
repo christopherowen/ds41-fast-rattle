@@ -3,13 +3,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod Rows ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.routes.specs use
-    Below, Places, differs, expert, goes, is_expert, is_row, is_same, new_to, number, put_row, right_at, rows_right,
-    used
+    Below, Places, differs, expert, goes, is_expert, is_row, is_same, number, right_at, rows_right, used
 from Rattle.routes.types use Routes
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_or, length, length-set, set
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
@@ -153,6 +152,11 @@ right-next row at expert before found is few end other all =
 
 -- ## Rows that go to an expert
 
+pub goes-more : (routes : Routes) (place wanted count more : ℕ) → goes routes place wanted count ≡ true
+    → goes routes place wanted (count + more) ≡ true
+goes-more routes place wanted count zero is = grind only is
+goes-more routes place wanted count (suc more) is = grind only (goes-more routes place wanted count more is)
+
 pub goes-all : (routes : Routes) (place wanted at : ℕ) → at < 24 → expert routes place at ≡ wanted
     → goes routes place wanted 24 ≡ true
 goes-all routes place wanted at inside is =
@@ -165,11 +169,6 @@ goes-all routes place wanted at inside is =
     any : (b : Bool) → (b || true) ≡ true
     any true = refl
     any false = refl
-
-pub goes-more : (routes : Routes) (place wanted count more : ℕ) → goes routes place wanted count ≡ true
-    → goes routes place wanted (count + more) ≡ true
-goes-more routes place wanted count zero is = grind only is
-goes-more routes place wanted count (suc more) is = grind only (goes-more routes place wanted count more is)
 
 pub used-both : (routes : Routes) (rows more : List (Option ℕ)) (wanted : ℕ)
     → used routes (rows ++ more) wanted ≡ (used routes rows wanted || used routes more wanted)

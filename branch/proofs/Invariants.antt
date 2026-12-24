@@ -4,9 +4,9 @@ use Rattle.branch.crate.given as given
 use Rattle.branch.specs as specs
 use Rattle.routes.specs as routes
 use Rattle.tree.specs as tree
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use None
-from native.List use drop, get_or, length
+from native.List use drop, length
 from std.Bool use false
 from std.List use ◌++◌, ◌∷◌
 from std.Path use ◌≡◌

@@ -17,12 +17,12 @@ use tree::{eight, price};
 
 ghost { from Rattle.misses.specs use Each_within };
 ghost { from Rattle.routes.specs use Marks, Places, Right as Known, find, fresh, spread };
-ghost { from Rattle.tree.specs use Chances, eight, lesser, tokens };
+ghost { from Rattle.tree.specs use Chances, chance_of, eight, lesser, tokens };
 ghost {
     from Rattle.branch.specs use
-        Fits, No_better, Right, are_same, ask, beside_plan, besides, best, better, chance_of, chances_of, count,
-        followed, follows, found, gain, is_other, known, later, line_plan, line_rows, longer_plan, longers, most_of,
-        or_eight, other_row, plain_time, read_drafts, row_of, time_of, tried
+        Fits, No_better, Right, are_same, ask, beside_plan, besides, best, better, chances_of, count, followed,
+        follows, found, gain, is_other, known, later, line_plan, line_rows, longer_plan, longers, most_of, or_eight,
+        other_row, plain_time, read_drafts, row_of, time_of, tried
 };
 ghost { from native.List use get_or, length };
 ghost { from std.List use ◌∷◌ };

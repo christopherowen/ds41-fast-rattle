@@ -6,7 +6,7 @@ from Rattle.guess.types use Entry, Guess, Place
 from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, replicate, set
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 

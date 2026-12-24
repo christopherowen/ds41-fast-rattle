@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.guess.crate.given as given
 use Rattle.guess.specs as specs
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use drop, get_or, length, replicate
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length, replicate
 from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌

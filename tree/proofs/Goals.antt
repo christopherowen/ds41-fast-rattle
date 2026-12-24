@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.tree.crate.needs {𝓁} as goal
 from Rattle.tree.crate.proofs.Best use
     all-best, chance-at, chances-more, kept-allowed, kept-useful, length-more, more-times
@@ -12,13 +12,13 @@ from Rattle.tree.specs use
     hit, hit_at, hits_to, kept, known, known_to, likely, lines, margin, other_at, others_to, planned, price, reach,
     side, sures_to, tokens, top, tree_at
 from Rattle.tree.types use Tree
-from RattleGenerated.Prelude use None, Some, cond, leb
+from RattleGenerated.Prelude use None, Some, leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, false, not, ◌||◌
+from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Path use ap, subst, sym, ◌≡◌, ◌∙◌
 
 pub price-returns-clause-is : goal.price-returns-clause-is-goal
 price-returns-clause-is it =

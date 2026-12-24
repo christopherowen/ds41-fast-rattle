@@ -11,12 +11,11 @@
 use chances::{lean, read, sigmoid};
 use std::vec::Vec;
 
-ghost { from native.List use get_or, length };
+ghost { from native.List use length };
 ghost {
     from Rattle.tree.specs use
-        Allowed, Branch_allowed, Chances, No_better, Real, Useful, best_line, best_tree, better, branch_of, chance_of,
-        eight, gain, greedy, hit, hit_at, hits_to, instead, kept, known, known_to, lines, margin, other_at, others_to,
-        pays, planned, price, reach, side, sures_to, tokens, tree_at
+        Allowed, Branch_allowed, Chances, No_better, Real, Useful, best_line, best_tree, chance_of, eight, gain, greedy,
+        hit, instead, known, planned, price, reach, tokens
 };
 
 /// A chance is a part of this.

@@ -1,7 +1,7 @@
 -- Which experts the rows of tokens went to. An expert is a number below 1536: 384 for each of four layers. A row of a
 -- pass has six of each layer, and comes as 24 numbers below 384.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.routes.types use Routes, Union
 from RattleGenerated.Prelude use None, Option, Some, ⊤, cond
 from native.Bool use eqb, ltb

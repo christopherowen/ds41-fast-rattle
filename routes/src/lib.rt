@@ -12,7 +12,7 @@ ghost {
     from Rattle.routes.specs use
         Marks, Places, Right, empty, expert, find, fresh, is_row, learned, used
 };
-ghost { from native.List use get_or, length };
+ghost { from native.List use length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
 
 /// So many tokens are remembered, one for each remainder.

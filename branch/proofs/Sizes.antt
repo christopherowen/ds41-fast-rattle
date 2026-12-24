@@ -1,7 +1,7 @@
 -- How large the numbers can be, and what holds for lists of chances and rows.
 from RattleGenerated.Prelude use ThisTarget
 mod Sizes ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from Rattle.branch.crate.proofs.Best use true_or_not
 from Rattle.branch.specs use all_hit, count, gain, grown, hits, known, known_more, line_rows, other
 from Rattle.branch.types use Drafted
@@ -9,11 +9,11 @@ from Rattle.routes.specs use Places, expert, fresh, new_to, spread, used
 from Rattle.routes.types use Routes
 from Rattle.tree.specs use Chances, one, reach, tokens
 from RattleGenerated.Prelude use None, Option, Some, cond
-from native.List use drop, get_elem?, get_or, length, take
+from native.List use get_elem?, get_or, take
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Path use ◌≡◌
 
 -- ## Chances
 

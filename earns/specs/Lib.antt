@@ -1,11 +1,11 @@
 -- What a microsecond is worth to a request. Tokens are in parts of 2^30, the means of times in parts of 2^20 of a
 -- microsecond, and what a microsecond is worth in parts of 2^40 of a token.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from Rattle.earns.types use Earned
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use Bool, ◌||◌
 
 abbrev pub between : (value low high : ℕ) → ℕ
 between value low high = cond (ltb value low) low (cond (ltb high value) high value)

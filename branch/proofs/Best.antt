@@ -3,19 +3,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod Best ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.branch.specs use
-    Branch_fits, Fits, No_better, all_hit, asked_at, asked_ready, asks, beside_plan, besides, best, better, certain,
-    chosen, follows, gain, hoped, kept, later, line_kept, line_plan, longer_plan, longers, most_of, other, there, tried,
-    unknown, wanted
-from Rattle.branch.types use Branch, Drafted, Plan, Tree
+    Fits, No_better, asked_at, asked_ready, asks, beside_plan, besides, better, certain, chosen, follows, gain, hoped,
+    kept, later, line_kept, line_plan, longer_plan, longers, most_of, other, there, tried, unknown, wanted
+from Rattle.branch.types use Drafted, Plan
 from Rattle.routes.types use Routes
 from Rattle.tree.specs use lesser, reach
-from RattleGenerated.Prelude use None, Option, Some, ⊤, cond
+from RattleGenerated.Prelude use Option, cond
 from native.Bool use eqb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
 true_or_not true = inl refl

@@ -7,10 +7,10 @@ from Rattle.misses.types use Guess
 from Rattle.routes.specs use Places, find, fresh, spread
 from Rattle.routes.types use Routes
 from Rattle.tree.specs use Chances, chance_of, lesser, one, price, reach, tokens
-from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond
 from native.Bool use eqb, ltb
 from native.List use get_or, length, take
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -47,12 +47,12 @@ unfoldable pub shared : List ℕ
 shared =
     1129634812 ∷ 1917056725 ∷ 2564492520 ∷ 3141935256 ∷ 3666883198 ∷ 4104339816 ∷ 4541796434 ∷ 4979253052 ∷ []
 
-abbrev pub plain_time : Tree → (extra : ℕ) → ℕ
-plain_time tree extra = price tree.depth extra + of_branch tree.branch
-
 abbrev pub of_branch : Option Branch → ℕ
 of_branch None = 0
 of_branch (Some branch) = 1780 + branch.after * 1890
+
+abbrev pub plain_time : Tree → (extra : ℕ) → ℕ
+plain_time tree extra = price tree.depth extra + of_branch tree.branch
 
 -- If the experts of two or more rows are known, a quarter of what they differ from the usual counts. `beside` says that
 -- the first row of the branch is one of them. It has a price of its own, a quarter of 1780.

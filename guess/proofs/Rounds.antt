@@ -1,7 +1,7 @@
 -- What the parts of a step do together.
 from RattleGenerated.Prelude use ThisTarget
 mod Rounds ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌
 from Rattle.guess.specs use
     add, aged, best, best_from, better_of, entry_at, first_empty, first_unused, is_weak, learned, longest, places_of,
     says, taught, taught_from, taught_long

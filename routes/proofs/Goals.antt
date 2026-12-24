@@ -3,18 +3,17 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.routes.crate.needs {𝓁} as goal
 from Rattle.routes.crate.proofs.Rows use
-    all-experts, below-at, below-set, counted, differs-more, drop-end, drop-found, goes-all, mark-found, marked,
-    not-expert, or-found, place-at, right-next, row-found, twice, used-both
+    all-experts, below-at, below-set, counted, differs-more, drop-found, goes-all, mark-found, marked, not-expert,
+    or-found, place-at, right-next, row-found, twice, used-both
 from Rattle.routes.specs use
-    Below, Marks, Places, Right, differs, empty, expert, find, fresh, goes, is_expert, is_row, is_same, learned,
-    new_to, number, put_row, right_at, rows_right, used
-from Rattle.routes.types use Routes, Union
-from RattleGenerated.Prelude use None, Option, Some, cond
+    Below, Places, differs, expert, fresh, goes, is_expert, is_row, is_same, new_to, number, put_row, rows_right, used
+from Rattle.routes.types use Routes
+from RattleGenerated.Prelude use None, Option, Some
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, length-set, replicate, set
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 -- ## Nothing is known yet

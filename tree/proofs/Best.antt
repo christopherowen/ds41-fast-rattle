@@ -4,15 +4,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod Best ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.tree.specs use
-    Allowed, Branch_allowed, Chances, No_better, Useful, better, branch_brings, branch_costs, branch_of, brings, costs,
-    gain, kept, one, pays, price, prices, reach, side, tokens, tree_at
-from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
-from native.Bool use eqb, ltb
+    Branch_allowed, Chances, No_better, Useful, better, branch_brings, branch_costs, branch_of, brings, costs, gain,
+    kept, one, pays, price, prices, reach, side, tokens, tree_at
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use ltb
 from native.List use get_or, length
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
 
 pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
 true_or_not true = inl refl

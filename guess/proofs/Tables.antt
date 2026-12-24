@@ -1,16 +1,15 @@
 -- Lists of entries and of places.
 from RattleGenerated.Prelude use ThisTarget
 mod Tables ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.guess.specs use
-    All_right, Inside, Right, added, aged, chain, empty, entry_at, first_empty, first_unused, is_own, less_from,
-    less_used, longest, lengths, next, nowhere, older, one_aged, place_of, places_of, places_to, put, put_second,
-    reached, then_more
+    All_right, Inside, chain, empty, entry_at, is_own, less_from, less_used, longest, lengths, next, nowhere, place_of,
+    places_of, places_to, put, reached, then_more
 from Rattle.guess.types use Entry, Guess, Place
-from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from RattleGenerated.Prelude use None, Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, length-set, set
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
