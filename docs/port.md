@@ -396,18 +396,21 @@ five times each, and the least counts:
 - **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
   times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
   for a long prompt, and 5 times for a stream, where much of the time is Linux's. These are the ARM64 engine's instructions
-  for one step of plain decoding (eac73b8c…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
+  for one step of plain decoding (d6003fcb…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
 
-  | Streams at once | 1 | 8 | 16 |
-  |---|---|---|---|
-  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.8 | 6.1 |
-  | Rank 0, the rest: text, JSON and sockets. That runs beside the pass | 0.2 | 1.5 | 3.0 |
-  | Rank 1, from the order's arrival to its mover having it | 0.18 | | 0.91 |
+  | Streams at once, with this `max_tokens` | 1, 1,500 | 8, 1,500 | 16, 1,500 | 16, 8,192 | 32, 1,500 | 32, 8,192 |
+  |---|---|---|---|---|---|---|
+  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.7 | 6.1 | 8.1 | 10.8 | 17.0 |
+  | More, if another rank's answer comes later than rank 0's own | 0.2 | 0.7 | 1.4 | 1.4 | 2.9 | 2.9 |
+  | Rank 0 after the order: text, JSON and sockets | 0.2 | 1.5 | 3.0 | 3.0 | 6.9 | 6.9 |
 
-  Nobody has measured on a Spark how long that takes. At 3.9 GHz and 1 to 3 instructions per cycle, 6.1 million would be 0.5 to
-  1.6 milliseconds. More than half of it is `drive` choosing what comes next, and a quarter is writing the order, once for
-  each rank. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens
-  took 1,250 million instructions, 0.1 to 0.3 seconds, in which no other stream gets on.
+  A request without `max_tokens` counts as one with 8,192. Rank 1 needs 0.2 million instructions with one stream and 0.9 with
+  16, from the order's arrival to its mover having it. Twice a second the look at the slabs adds 3.2 million on rank 0.
+
+  Nobody has measured on a Spark how long that takes. If one of its cores does 2.6 to 11.7 billion instructions in a second,
+  17.0 million would be 1.5 to 6.5 milliseconds. Most of it is `drive` choosing what comes next, and up to a quarter is
+  writing the order, once for each rank. No text for a client is made before the order is out. But a new prompt is read in
+  one go: 95,000 tokens took 1,250 million instructions, 0.1 to 0.5 seconds, in which no other stream gets on.
 
 ## Rules
 
