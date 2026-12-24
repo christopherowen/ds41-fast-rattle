@@ -283,7 +283,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gallery` | 64 of 64, older rule | |
 | `gauges` | 26 of 26, older rule | |
 | `digest` | 24 of 24, older rule | |
-| `tokens` | 27 of 27 | |
+| `tokens` | 30 of 30 | |
 | `chat` | 23 of 23 | |
 | `shelf` | 30 of 30, older rule | |
 | `label` | 26 of 26, older rule | |
