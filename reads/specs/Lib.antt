@@ -9,6 +9,13 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
+-- One tag, then either the scales or a base and the changes from it packed into bytes.
+abbrev pub scale_row : (mode columns room : ℕ) → Option ℕ
+scale_row mode columns room =
+    let len = cond (eqb mode 0) (1 + columns)
+        (cond (eqb mode 1) (2 + (columns + 7) / 8) (2 + (columns + 3) / 4)) in
+    cond (ltb mode 3 && leb len room) (some len) none
+
 abbrev pub covering : (start bytes end : ℕ) → Option (ℕ × ℕ)
 covering start bytes end =
     let first = start / 65536 * 65536 in
