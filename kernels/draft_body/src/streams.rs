@@ -474,7 +474,7 @@ macro_rules! update {
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 streams.len() == 640 * after.len(), before.len() == after.len(), matrix.len() == 4 * after.len(),
-                codes.len() == 8 * code_scales.len(), after.len() <= 4 * grid.x,
+                codes.len() == 8 * code_scales.len(), normed.len() <= 1280 * grid.x,
             ))]
             pub fn $name(
                 $($more: &[$type],)* streams: &[u128], after: &[f32], matrix: &[f32], before: &[f32], wide: &[f32],

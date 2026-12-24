@@ -28,11 +28,11 @@ def three(it): return (tuple(it) + (1, 1))[:3] if hasattr(it, '__len__') else (i
 def values(module, call, names, buffers):
     """The numbers that a contract may name, as the launch gives them: the lengths of slices, and the scalars."""
     params = iter(module.params(call.name)); found = {}; args = list(call.args)
-    while len(args) > len(names):  # some tests give an empty slice as its two numbers
-        at = next(at for at, it in enumerate(args) if it is None and args[at + 1] == 0); args[at:at + 2] = [Ellipsis]
+    while len(args) > len(names):  # some tests give a slice as its two numbers: an address or nothing, and a length
+        at = next(at for at, it in enumerate(args) if it is None and args[at + 1] == 0 or isinstance(it, ptx.At)); args[at:at + 2] = [(args[at + 1],)]
     for arg, name in zip(args, names, strict=True):
         p = next(params)
-        if arg is Ellipsis: next(params); found[name] = 0; continue
+        if isinstance(arg, tuple): next(params); found[name] = arg[0]; continue
         if isinstance(arg, ptx.Slice):
             size = p[4] if p[4] > 1 else arg.size; next(params)
             found[name] = (buffers[arg.name].nbytes - arg.offset) // size if arg.length is None else arg.length
@@ -157,6 +157,7 @@ def main(crate, *only):
         if only and name not in answers: continue
         # Lean proves of `writes_all_elems` that as many blocks as the launcher asks for are enough.
         if name not in answers and all('BLOCK' in it for it in relations) and relations: answers[name] = dict(x='contract')
+        if name in free: answers.setdefault(name, dict(x='up to the launch'))
         none = [axis for axis, it in answers.get(name, {'any': None}).items() if it is None]
         if 'round' in answers.get(name, {}).values() and name not in rounds: bad += 1; print(f'BAD {name}: it goes round until all is done, and no comment `// Any grid: ...` before its contract says so')
         if name in rounds and 'round' not in answers.get(name, {'any': None}).values(): bad += 1; print(f'BAD {name}: a comment says that any grid is enough, and no test shows it')

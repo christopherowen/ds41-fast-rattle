@@ -30,6 +30,7 @@ pub mod kernels {
     /// `rt_dspark_compact_mtp2_h4_meta_kernel` (:704): the streams, their norms and the positions.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all of it is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         kept > 0, kept <= length, positions.len() == norms.len(), kept_streams.len() == 2560 * kept_norms.len(),
         kept_positions.len() == kept_norms.len(), streams.len() == 2560 * norms.len(), kept_norms.len() <= grid.y,
@@ -56,6 +57,7 @@ pub mod kernels {
     /// `rt_dspark_compact_mtp2_rows_bf16_kernel` (:733): rows of `width` times 16 bytes.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all of it is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         kept > 0, kept <= length, rows.len() == length * drafts * width, kept_rows.len() == kept * drafts * width,
         drafts * kept <= grid.y,
@@ -77,6 +79,7 @@ pub mod kernels {
     /// `rt_dspark_compact_mtp2_act_fp8_kernel` (:754): the codes of the states and their scales.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all of it is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         kept > 0, kept <= length, scales.len() == 160 * length * drafts, kept_scales.len() == 160 * kept * drafts,
         2 * codes.len() == 4 * scales.len(), 2 * kept_codes.len() == 4 * kept_scales.len(), drafts * kept <= grid.y,
