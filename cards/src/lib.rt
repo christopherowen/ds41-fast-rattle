@@ -18,8 +18,9 @@ ghost { from Rattle.cards.types use Front, Phase, Step };
 ghost { from Rattle.wire.specs use AreWords, bytes };
 ghost {
     from Rattle.cards.specs use
-        IsFrame, all_yes, connect_words, count_of, failures, hears, is_mark, meets, misfits, name_fits, open_words,
-        part, rails_fit, same, start_words, suits, tells, unless, went, yes_to, zeros
+        IsFrame, all_yes, cables_words, connect_words, count_of, failures, hears, is_mark, meets, misfits, name_fits,
+        offer_of, open_order, open_words, part, path_fits, rails_fit, same, start_words, suits, tells, unless, went,
+        yes_to, zeros
 };
 ghost { from native.List use drop, length };
 
@@ -28,8 +29,10 @@ use std::vec::Vec;
 use wire::words::{after, at, copy, from_bytes, starts_with, word};
 
 pub const RANKS: u32 = 4;
-/// How many words a mover says of its cards and its slab.
+/// How many words a mover says of its cards and its slab, and how many if cables connect the ranks. Then the library
+/// SparkNet has some of its own among them.
 pub const OFFER: usize = 105;
+pub const CABLES: usize = 207;
 /// No answer has more words. The longest are reasons of a failure.
 const MOST: u32 = 262_144;
 
@@ -42,11 +45,21 @@ pub struct Rails {
     pub index: u8,
 }
 
+/// How the ranks reach each other. All have to give the same kind.
+#[derive(Drop)]
+pub enum Net {
+    /// Each reaches every other one through a switch.
+    Switch(Rails),
+    /// Cables go from rank 0 to 1, to 2, to 3 and back to 0. A file on each Spark says which card leads where:
+    /// `DS41_SPARKNET_MAP`.
+    Cables(Vec<u8>),
+}
+
 /// The order that the mover has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// To open its cards. It answers with their addresses.
-    Open,
+    Open { cables: bool },
     /// To connect with all other ranks. It answers to which of them messages can go.
     Connect,
     /// To start the ring. It answers when it has heard from all others.
@@ -103,9 +116,51 @@ pub enum Front {
     Wrong,
 }
 
-/// The first order for the mover, or nothing if no cards have such names.
+/// The first order for the mover, or nothing if no cards have such names, or no file such a path.
 #[total]
-pub fn open(rails: &Rails) -> Option<Vec<u32>>
+pub fn open(net: &Net) -> Option<Vec<u32>>
+    ensures { result ≡ open_order net.now }
+{
+    match net {
+        Net::Switch(rails) => open_rails(rails),
+        Net::Cables(map) => open_map(map.as_slice()),
+    }
+}
+
+#[total]
+fn open_map(map: &[u8]) -> Option<Vec<u32>>
+    ensures { result ≡ cond (path_fits map.now) (Some (cables_words map.now)) None }
+{
+    if !path_fits(map) {
+        return None;
+    }
+    let mut body = Vec::new();
+    push_text(&mut body, map);
+    let mut words = Vec::new();
+    words.push(36);
+    words.push(body.len() as u32);
+    words.extend_from_copies(body.as_slice());
+    Some(words)
+}
+
+/// From 1 to 4095 bytes, and none of them ends a path for Linux.
+#[total]
+fn path_fits(path: &[u8]) -> bool
+    ensures { result ≡ path_fits path.now }
+{
+    if path.len() == 0 || path.len() >= 4096 {
+        return false;
+    }
+    for &byte in path {
+        if byte == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn open_rails(rails: &Rails) -> Option<Vec<u32>>
     ensures { result ≡ cond (rails_fit rails.now) (Some (open_words rails.now)) None }
 {
     let (first, second) = (rails.first.as_slice(), rails.second.as_slice());
@@ -204,12 +259,12 @@ pub fn front(from: &[u8]) -> Front
 }
 
 impl Meeting {
-    /// For a rank whose mover gets the order of `open` now.
+    /// For a rank whose mover gets the order of `open` now. `cables` says whether that was for cables.
     #[total]
-    pub fn new(cpu: Option<u32>) -> Meeting
-        ensures { result ≡ record { cpu = cpu; phase = Phase.Open } }
+    pub fn new(cpu: Option<u32>, cables: bool) -> Meeting
+        ensures { result ≡ record { cpu = cpu; phase = Phase.Open cables } }
     {
-        Meeting { cpu, phase: Phase::Open }
+        Meeting { cpu, phase: Phase::Open { cables } }
     }
 
     /// What all ranks have to know of the answer that the mover gave, with its first two words. Each rank tells as many
@@ -246,13 +301,14 @@ impl Meeting {
             return Step::Stop(failures);
         }
         match phase {
-            Phase::Open => {
-                let misfits = misfits(all);
+            Phase::Open { cables } => {
+                let offer = offer_of(cables);
+                let misfits = misfits(all, offer);
                 if misfits.len() > 0 {
                     return Step::Stop(misfits);
                 }
                 self.phase = Phase::Connect;
-                Step::Give(connect(all))
+                Step::Give(connect(all, offer))
             }
             Phase::Connect => {
                 let messages = all_yes(all);
@@ -265,14 +321,22 @@ impl Meeting {
     }
 }
 
+#[total]
+fn offer_of(cables: bool) -> usize
+    ensures { result ≡ offer_of cables }
+    ensures few { result ≤ 207 }
+{
+    if cables { CABLES } else { OFFER }
+}
+
 /// How many words an answer to this order has after the first two.
 #[total]
 fn count_of(phase: Phase) -> usize
     ensures { result ≡ count_of phase }
-    ensures few { result ≤ 105 }
+    ensures few { result ≤ 207 }
 {
     match phase {
-        Phase::Open => OFFER,
+        Phase::Open { cables } => offer_of(cables),
         Phase::Connect => 4,
         _ => 0,
     }
@@ -285,7 +349,7 @@ fn suits(phase: Phase, answer: &[u32]) -> bool
 {
     let count = count_of(phase);
     let kind = match phase {
-        Phase::Open => 33,
+        Phase::Open { cables } => if cables { 36 } else { 33 },
         Phase::Connect => 34,
         Phase::Start { .. } => 35,
         Phase::Ended => return false,
@@ -307,7 +371,7 @@ fn push_zeros(words: &mut Vec<u32>, count: usize)
 /// The words that this rank told after the first one, if each told so many.
 #[total]
 fn part(all: &[u32], count: usize, rank: usize) -> Vec<u32>
-    requires { (rank < 4) × (count ≤ 105) }
+    requires { (rank < 4) × (count ≤ 207) }
     ensures { result ≡ part all.now count rank }
 {
     copy(after(all, (1 + count) * rank + 1), count)
@@ -324,7 +388,7 @@ fn unless(troubles: &mut Vec<Trouble>, is_fine: bool, rank: u32, what: What)
 
 #[total]
 fn went(all: &[u32], count: usize, rank: usize) -> bool
-    requires { (rank < 4) × (count ≤ 105) }
+    requires { (rank < 4) × (count ≤ 207) }
     ensures { result ≡ went all.now count rank }
 {
     at(all, (1 + count) * rank) == 1
@@ -333,7 +397,7 @@ fn went(all: &[u32], count: usize, rank: usize) -> bool
 /// The ranks whose movers couldn't do it.
 #[total]
 fn failures(count: usize, all: &[u32]) -> Vec<Trouble>
-    requires { count ≤ 105 }
+    requires { count ≤ 207 }
     ensures { result ≡ failures count all.now }
 {
     let mut troubles = Vec::new();
@@ -356,11 +420,12 @@ fn meets(one: &[u32], other: &[u32]) -> bool
 /// What doesn't fit together. All ranks need the same layout of the slab, and have to cut what they send at the same
 /// places. The C++ takes the lowest limits of all then, or goes without RDMA, and only says so in its log.
 #[total]
-fn misfits(all: &[u32]) -> Vec<Trouble>
-    ensures { result ≡ misfits all.now }
+fn misfits(all: &[u32], offer: usize) -> Vec<Trouble>
+    requires { offer ≤ 207 }
+    ensures { result ≡ misfits offer all.now }
 {
-    let (zero, one) = (part(all, OFFER, 0), part(all, OFFER, 1));
-    let (two, three) = (part(all, OFFER, 2), part(all, OFFER, 3));
+    let (zero, one) = (part(all, offer, 0), part(all, offer, 1));
+    let (two, three) = (part(all, offer, 2), part(all, offer, 3));
     let (zero, one, two, three) = (zero.as_slice(), one.as_slice(), two.as_slice(), three.as_slice());
     let sizes = copy(after(zero, 1), 10);
     let sizes = sizes.as_slice();
@@ -380,15 +445,16 @@ fn misfits(all: &[u32]) -> Vec<Trouble>
 
 /// The order to connect: the offers of all ranks.
 #[total]
-fn connect(all: &[u32]) -> Vec<u32>
-    ensures { result ≡ connect_words all.now }
+fn connect(all: &[u32], offer: usize) -> Vec<u32>
+    requires { offer ≤ 207 }
+    ensures { result ≡ connect_words offer all.now }
 {
     let mut words = Vec::new();
-    words.extend_from_copies(&[34, 420]);
-    words.extend_from_copies(part(all, OFFER, 0).as_slice());
-    words.extend_from_copies(part(all, OFFER, 1).as_slice());
-    words.extend_from_copies(part(all, OFFER, 2).as_slice());
-    words.extend_from_copies(part(all, OFFER, 3).as_slice());
+    words.extend_from_copies(&[34, 4 * offer as u32]);
+    words.extend_from_copies(part(all, offer, 0).as_slice());
+    words.extend_from_copies(part(all, offer, 1).as_slice());
+    words.extend_from_copies(part(all, offer, 2).as_slice());
+    words.extend_from_copies(part(all, offer, 3).as_slice());
     words
 }
 

@@ -5,7 +5,7 @@ mod Together ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
 from Rattle.cards.crate.proofs.Again use back_of, front_of
 from Rattle.cards.specs use
-    all_yes, connect_words, count_of, failures, goes_on, has_ended, hears, misfits, part, went
+    all_yes, connect_words, count_of, failures, goes_on, has_ended, hears, misfits, offer_of, part, went
 from Rattle.cards.types use Meeting, Phase, Step, Trouble
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
@@ -69,22 +69,22 @@ told front (first ∷ mine) rest count rank before long =
       ∙ ap (λ size. take size (mine ++ rest)) (omega only long) ∙ front_of mine rest
 
 -- The order to connect has what each mover said, rank 0 first.
-pub all-offers : (none one two three : List ℕ)
-    → length none ≡ 106 → length one ≡ 106 → length two ≡ 106 → length three ≡ 106
-    → connect_words (none ++ (one ++ (two ++ three)))
-      ≡ 34 ∷ 420 ∷ (drop 1 none ++ (drop 1 one ++ (drop 1 two ++ drop 1 three)))
-all-offers none one two three none-long one-long two-long three-long =
-    let first : part (none ++ (one ++ (two ++ three))) 105 0 ≡ drop 1 none =
-      told [] none (one ++ (two ++ three)) 105 0 refl none-long in
-    let second : part (none ++ (one ++ (two ++ three))) 105 1 ≡ drop 1 one =
-      told none one (two ++ three) 105 1 none-long one-long in
-    let third : part (none ++ (one ++ (two ++ three))) 105 2 ≡ drop 1 two =
-      ap (λ all. part all 105 2) (sym (append_assoc none one (two ++ three)))
-        ∙ told (none ++ one) two three 105 2 (length-append none one ∙ omega only (none-long, one-long)) two-long in
-    let fourth : part (none ++ (one ++ (two ++ three))) 105 3 ≡ drop 1 three =
-      ap (λ all. part all 105 3) (sym (append_assoc none one (two ++ three))
+pub all-offers : (offer : ℕ) (none one two three : List ℕ)
+    → length none ≡ 1 + offer → length one ≡ 1 + offer → length two ≡ 1 + offer → length three ≡ 1 + offer
+    → connect_words offer (none ++ (one ++ (two ++ three)))
+      ≡ 34 ∷ 4 * offer ∷ (drop 1 none ++ (drop 1 one ++ (drop 1 two ++ drop 1 three)))
+all-offers offer none one two three none-long one-long two-long three-long =
+    let first : part (none ++ (one ++ (two ++ three))) offer 0 ≡ drop 1 none =
+      told [] none (one ++ (two ++ three)) offer 0 (omega only) none-long in
+    let second : part (none ++ (one ++ (two ++ three))) offer 1 ≡ drop 1 one =
+      told none one (two ++ three) offer 1 (omega only none-long) one-long in
+    let third : part (none ++ (one ++ (two ++ three))) offer 2 ≡ drop 1 two =
+      ap (λ all. part all offer 2) (sym (append_assoc none one (two ++ three)))
+        ∙ told (none ++ one) two three offer 2 (length-append none one ∙ omega only (none-long, one-long)) two-long in
+    let fourth : part (none ++ (one ++ (two ++ three))) offer 3 ≡ drop 1 three =
+      ap (λ all. part all offer 3) (sym (append_assoc none one (two ++ three))
         ∙ sym (append_assoc (none ++ one) two three) ∙ ap (λ last. ((none ++ one) ++ two) ++ last) (sym (append-nil three)))
-        ∙ told ((none ++ one) ++ two) three [] 105 3
+        ∙ told ((none ++ one) ++ two) three [] offer 3
           (length-append (none ++ one) two ∙ ap (◌+ length two) (length-append none one)
             ∙ omega only (none-long, one-long, two-long)) three-long in
     grind only (first, second, third, fourth)
@@ -107,8 +107,8 @@ reason (_ ∷ _) _ _ _ _ stops = λ none. grind only (stops, none)
 
 goes-why : (it : Meeting) (phase : Phase) (all : List ℕ) (why : List Trouble) → has_ended phase ≡ false
     → (goes_on it phase all).0 ≡ Step.Stop why → ¬ (length why ≡ 0)
-goes-why it Phase.Open all why _ stops =
-    reason (misfits all) (Step.Give (connect_words all), record it { phase = Phase.Connect })
+goes-why it (Phase.Open cables) all why _ stops =
+    reason (misfits (offer_of cables) all) (Step.Give (connect_words (offer_of cables) all), record it { phase = Phase.Connect })
       (record it { phase = Phase.Ended }) why (λ gives. absurd (grind only gives)) stops
 goes-why _ Phase.Connect _ _ _ stops = absurd (grind only stops)
 goes-why _ (Phase.Start _) _ _ _ stops = absurd (grind only stops)
