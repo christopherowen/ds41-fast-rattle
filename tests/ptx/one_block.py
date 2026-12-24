@@ -35,6 +35,8 @@ MAY_DIFFER = {
     'core': {
         'embed_tokens': ('80 <= grid.x', 'tokens.len() <= grid.y'),  # A block writes to one of the four streams, and in the C++ to all.
         'project': ('rows <= grid.x',),  # A block for each row, as in the C++, which has them in the second dimension.
+        # A row of blocks for each stream of a row, and in the C++ for each row of the image, which goes to all four streams.
+        'place_image': ('20 <= grid.x', '4 * sources.len() <= grid.y'),
         'snapshot_win_ring': ('40 * rows <= grid.x',),  # A block for each row of a layer. The C++ has two, in three dimensions.
         'restore_win_ring': ('40 * rows <= grid.x',),
     },
@@ -58,7 +60,7 @@ MAY_DIFFER = {
         **{f'attend_{n}_in_turn{fine}': (f'heads <= {n} * grid.x', 'positions.len() <= grid.y') for n in (4, 8) for fine in ('', '_fine')},
         # The C++ has the blocks of a product in two dimensions, columns and rows. This is too few if both numbers of blocks were rounded up. For
         # that the kernel would have to get them as arguments.
-        'project_groups': ('rows * columns <= 16384 * grid.x',), 'project_groups_once': ('rows * columns <= 16384 * grid.x',),
+        **{it: ('rows * columns <= 16384 * grid.x', 'all_columns <= group_columns * grid.y') for it in ('project_groups', 'project_groups_once')},
     },
     'draft_body': {
         # The C++ has the 24 products and their eight parts in two dimensions.
@@ -78,7 +80,7 @@ MAY_DIFFER = {
     'prefill': {
         'pool_pairs': ('pooled.len() <= 256 * grid.x',), 'pool_pairs of two ranks': ('pooled.len() <= 256 * grid.x',),  # A thread for each value. The C++ has pairs in the second dimension.
         # The C++ takes the rows of tiles from the grid, and ours get them as an argument. No argument says how many groups there are.
-        'dense_bf16': (OTHER,), 'dense_f32': (OTHER,), 'dense_codes': (OTHER,),
+        'dense_bf16': (OTHER,), 'dense_f32': (OTHER,), 'dense_codes': (OTHER,), 'send_middle': (OTHER,),
         'tile_scales': ('tiled.len() <= 256 * grid.x',),  # A thread for each word, as in the C++, but in another order.
         # A block for each row, as in the C++, which has them in the second dimension. At most 128 have work.
         'commit_window': ('128 <= grid.x',), 'keep_window': ('128 <= grid.x',),
@@ -214,25 +216,26 @@ def whole_ones(ends):
 
 class Seen:
     """What one block does in the cases of a test, or one row of blocks. If a case launches several kernels, then each of them gets one block in its turn,
-    and all others are the C++ ones. `leaves` and `differs` have what each dimension has shown."""
-    def __init__(self, cpp, rust, make, cases):
+    and all others are the C++ ones. If the C++ does the same in fewer launches or in more, then all of its launches get one, and of ours that of the kernel
+    that the test is named after, if there is one. `leaves` and `differs` have what each dimension has shown."""
+    def __init__(self, name, cpp, rust, make, cases):
         self.differs, self.leaves, apart, same = [None, None], [None, None], [None, None], [0, 0]; self.also = True; self.hangs = self.stops = False; self.rounds = [0, 0]; self.blocks = 1
         for sizes, buffers, theirs, ours, loose, links in cases_of(make, cases):
             self.blocks = max(self.blocks, *(max(three(it.grid)[:2]) for it in ours)); self.names = ', '.join(sorted({it.name for it in theirs}))
             theirs, ours = [(cpp, it) for it in theirs], [(rust, it) for it in ours]; whole, ran = run(ours, buffers, links); self.limit = 10 * ran + 1_000_000; went = [False, False]
             def differ(a, b): return next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
-            each = [[k] for k in range(len(ours))] if len(ours) == len(theirs) else [range(max(len(ours), len(theirs)))]
-            for axis, turns in [(axis, turns) for axis in (0, 1) for turns in each]:
-                if axis and all(three(ours[k][1].grid) == one_row(ours[k][1].grid) for k in turns if k < len(ours)): continue
-                def go(calls, limit, first=1): return run(calls, buffers, links, {} if axis else {k: first for k in turns}, limit=limit, rows=turns if axis else ())[0]
-                mixed = [mine if k in turns else other for k, (mine, other) in enumerate(zip(ours, theirs))] if len(ours) == len(theirs) else ours
+            one = len(ours) == len(theirs); each = [([k], [k]) for k in range(len(ours))] if one else [(range(len(theirs)), [k for k, (_, it) in enumerate(ours) if it.name == name] or range(len(ours)))]
+            for axis, (cut, turns) in [(axis, turns) for axis in (0, 1) for turns in each]:
+                if axis and all(three(ours[k][1].grid) == one_row(ours[k][1].grid) for k in turns): continue
+                def go(calls, limit, first=1): at = cut if calls is theirs else turns; return run(calls, buffers, links, {} if axis else {k: first for k in at}, limit=limit, rows=at if axis else ())[0]
+                mixed = [mine if k in turns else other for k, (mine, other) in enumerate(zip(ours, theirs))] if one else ours
                 ends = ends_of(go, theirs, mixed, self.limit)
                 if stops(ends[1]): self.stops = True; continue
                 if all(hangs(it) for it in ends): self.hangs = True; continue
                 a, b = whole_ones(ends)
                 leaves = not any(it.only for _, it in ours) and differ(whole, b); it = differ(a, b); self.leaves[axis] = self.leaves[axis] or leaves and f'{sizes}'
                 # The C++ often has groups in the third dimension that are behind each other in the second one here. That's the same order.
-                grids = [[[n for n in (x, y * z) if n > 1] for k in turns if k < len(calls) for x, y, z in [three(calls[k][1].grid)]] for calls in (theirs, ours)]
+                grids = [[(x, y * z) for k in at for x, y, z in [three(calls[k][1].grid)]] for calls, at in ((theirs, cut), (ours, turns))]
                 if grids[0] == grids[1]: self.also &= not leaves or differ(whole, a) is not None
                 if not it: same[axis] += bool(leaves)
                 elif grids[0] == grids[1]: self.differs[axis] = self.differs[axis] or f'case {sizes}: {it}: {ptx.differ(a[it], b[it], np.ascontiguousarray(buffers[it]))}'
@@ -328,12 +331,12 @@ def main():
         if part not in cpp: cpp[part] = ptx.Module(f'{os.environ["CPP"]}/{part}.ptx')
         n += 1; cases = how.get('cases', ({},)); said = name
         try:
-            seen = Seen(cpp[part], rust, make, cases); said = f'{name}: up to {seen.blocks} blocks, C++ goes round in {seen.rounds[0]} cases, Rust in {seen.rounds[1]}, of {len(cases)} ({seen.names})'
+            seen = Seen(name, cpp[part], rust, make, cases); said = f'{name}: up to {seen.blocks} blocks, C++ goes round in {seen.rounds[0]} cases, Rust in {seen.rounds[1]}, of {len(cases)} ({seen.names})'
             if name in may:
                 relations = tuple(it for it in may[name] if it not in (ROOM, OTHER))
                 if not any(leaves and (differs or OTHER not in may[name]) for leaves, differs in zip(seen.leaves, seen.differs)): raise ptx.Wrong('it may differ, and it doesn\'t need that any more')
                 for axis, letter in enumerate('xy'):
-                    if relations and seen.leaves[axis] and seen.differs[axis] and not any(f'grid.{letter}' in it for it in relations): raise ptx.Wrong(f'nothing says how many blocks grid.{letter} needs, as in the case {seen.leaves[axis]}')
+                    if relations and seen.leaves[axis] and not any(f'grid.{letter}' in it for it in relations): raise ptx.Wrong(f'nothing says how many blocks grid.{letter} needs, as in the case {seen.leaves[axis]}')
                 if OTHER not in may[name]: keeps_to(crate, name, relations, rust, make, cases, ROOM in may[name])
                 elif not seen.also: raise ptx.Wrong('the C++ does all its work in a case in which ours doesn\'t')
                 said += ', may differ'
