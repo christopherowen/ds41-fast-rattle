@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+use Rattle.known.crate.needs {𝓁} as goal
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Job
+from Rattle.share.specs use four_of
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?-eq-get_or, get_or, length, take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub are_known-loop-slot-preserved : goal.are_known-loop-slot-preserved-goal
+are_known-loop-slot-preserved it =
+    let (count, _, before) = it.loop-slot.invariant in
+    (count, omega only (it.slot.is, it.loop-slot-test.is), λ slot one inside marked job.
+      elim (same_or_not slot it.loop-slot.slot) [
+        | inr other ↦ before slot one (omega only (inside, it.slot.is, other)) marked job
+        | inl same ↦ elim it.not-then-deref.branch [
+            | inl way ↦ absurd (grind (way.if-deref.is, it.element-value.is, it.deref.ensures.value, marked, same, get_elem?-eq-get_or))
+            | inr (inl way) ↦ absurd (grind only (way.if-is_some.is, way.is_some.ensures.value, way.job.ensures.is, job, same))
+            | inr (inr way) ↦ grind only (way.has_same.ensures.value way.if-not-has_same.is, same)
+          ]
+      ])
+
+put-back : (n : ℕ) (list : List ℕ) → list ≡ take n list ++ drop n list
+put-back zero _ = refl
+put-back (suc _) [] = refl
+put-back (suc n) (one ∷ list) = ap (one ∷◌) (put-back n list)
+
+pub begins-returns : goal.begins-returns-goal
+begins-returns it is =
+    let (table, start) : List ℕ × List ℕ = (it.args.table.now, it.args.start.now) in
+    let same : take (length start) table ≡ start = elim it.after-if-len-len.branch [
+        | inl way ↦ ap (λ n. take n table) (sym way.len-then-len-len.ensures.value) ∙ sym way.front.ensures.value
+            ∙ way.is_same.ensures.value way.if-is_same.is
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ] in
+    (drop (length start) table, put-back (length start) table ∙ ap (λ list. list ++ drop (length start) table) same)

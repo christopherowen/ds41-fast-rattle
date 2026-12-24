@@ -3,14 +3,22 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from Rattle.lead.specs use all_rows, are_there, page_lists, picked, rows_of, rows_of_fork, with_forks, work_of };
-ghost { from Rattle.serve.specs.Forks use tables_of };
-ghost { from native.List use get_or, take };
-ghost { from Rattle.share.specs use after, empties, fits, work_words };
+ghost {
+    from Rattle.lead.specs use
+        Are_free, Knows, Lent, Sized, all_rows, are_there, fork_rows, front_after, message_of, not_owned_by, owned, picked, rows_of,
+        with_forks, work_of
+};
+ghost { from Rattle.share.specs use HaveTables, after, empties, four_of, part_fits, part_words, parts_fit };
+ghost { from native.List use get_or, length, set };
+ghost { from std.Bool use ◌&&◌ };
+ghost { from std.List use ◌++◌ };
 
-use pool::{full_pages, Copied};
+pub mod branches;
+
+use crate::branches::{owned, Front};
+use pool::Copied;
 use serve::{Engine, Fork, Part};
-use share::{Rows, Tables, Work};
+use share::{head_words, push_list, push_same, push_table, short, table_of, Rows, Tables, Work};
 use std::vec::Vec;
 use wire::words::front;
 
@@ -25,127 +33,270 @@ pub struct Span {
 /// What rank 0 knows of the others.
 #[derive(Drop)]
 pub struct Others {
-    tables: Tables,
+    /// The tables that each slot had in its last pass.
+    pub tables: Tables,
+    /// The slots whose tables have stayed as they were since then. A request keeps its tables from its first pass to its
+    /// last one, so only the first one has to look at the pages.
+    pub known: Vec<bool>,
     /// The pages that have to be copied before the next pass.
     copies: Vec<Copied>,
+    /// What the last branch had in common with the slot that it belonged to.
+    pub front: Option<Front>,
 }
 
 impl Others {
     #[total]
     pub fn new(slots: u32) -> Others
-        ensures { (result.tables.lists ≡ empties (4 * slots)) × (result.copies ≡ []) }
+        ensures empty { (result.tables.lists ≡ empties (4 * slots)) × (result.copies ≡ []) }
+        ensures size { Sized result slots }
+        ensures knows { (engine : _) → Knows result engine }
     {
-        Others { tables: Tables::new(slots), copies: Vec::new() }
+        let (mut known, mut left) = (Vec::new(), slots);
+        while left > 0 {
+            known.push(false);
+            left -= 1;
+        }
+        Others { tables: Tables::new(slots), known, copies: Vec::new(), front: None }
     }
 
-    /// A request came in, and its slot needs these copies.
+    /// A request came in, and its slot has other tables now. Before its first pass these pages have to be copied.
     #[total]
-    pub fn copy(&mut self, copies: &[Copied])
-        ensures { (self.new.tables ≡ self.old.tables) × (self.new.copies ≡ self.old.copies ++ copies.now) }
+    pub fn begins(&mut self, slot: u32, copies: &[Copied])
+        ensures same { (self.new.tables ≡ self.old.tables) × (length self.new.known ≡ length self.old.known) }
+        ensures copies { self.new.copies ≡ self.old.copies ++ copies.now }
+        ensures marks { self.new.known ≡ set self.old.known slot false }
+        ensures front { self.new.front ≡ not_owned_by slot self.old.front }
     {
+        if let Some(front) = self.front && front.owner == slot {
+            self.front = None;
+        }
+        if (slot as usize) < self.known.len() {
+            self.known[slot as usize] = false;
+        }
         self.copies.extend_from_copies(copies);
     }
 
-    /// All that a rank needs to run some of these parts. Nothing if there is no such part, or no such slot.
+    /// The message that says what the ranks need to run some of these parts and the branches of `owner`, with the copies.
+    /// Nothing if there is no such part or no such slot, or if it is too long.
     #[total]
-    pub fn work(&self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Work>
-        ensures {
-            result ≡ cond (are_there engine.now.memory.count parts.now which.now)
-                (Some (work_of self.now.copies engine.now span.now (picked parts.now which.now))) None
-        }
+    pub fn message(
+        &self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], owner: &Part, forks: &[Fork],
+    ) -> Option<Vec<u32>>
+        requires knows { Knows self.now engine.now }
+        requires size { Sized self.now engine.now.memory.count }
+        ensures { result ≡ message_of self.now engine.now span.now parts.now which.now owner.now forks.now }
     {
-        let mut rows = Vec::new();
+        let copies = self.copies_with(forks);
+        if !(short(copies.len()) && short(which.len()) && short(forks.len()) && short(which.len() + forks.len())) {
+            return None;
+        }
+        if !owned(engine.memory().count(), owner, forks) {
+            return None;
+        }
+        let mut words = head_words(span.kind, span.from, span.to, copies.as_slice(), which.len() + forks.len());
         for &at in which {
-            if at >= parts.len() || parts[at].slot >= engine.memory().count() {
+            if at >= parts.len() || parts[at].slot >= engine.memory().count() || !fits(engine, &parts[at]) {
                 return None;
             }
-            rows.push(rows_of(engine, &parts[at]));
+            self.push_part(&mut words, engine, &parts[at]);
         }
-        let mut copies = Vec::new();
-        copies.extend_from_copies(self.copies.as_slice());
+        for fork in forks {
+            if !self.push_fork(&mut words, engine, owner, fork) {
+                return None;
+            }
+        }
+        Some(words)
+    }
+
+    #[total]
+    fn push_part(&self, words: &mut Vec<u32>, engine: &Engine, part: &Part)
+        requires knows { Knows self.now engine.now }
+        requires size { Sized self.now engine.now.memory.count }
+        requires there { part.now.slot < engine.now.memory.count }
+        requires fits { part_fits self.now.tables.lists (rows_of engine.now part.now) ≡ true }
+        ensures { words.new ≡ words.old ++ part_words self.now.tables.lists (rows_of engine.now part.now) }
+    {
+        words.push(part.slot);
+        words.push(part.from);
+        push_list(words, part.tokens.as_slice());
+        push_list(words, part.drafts.as_slice());
+        let (slots, slot) = (engine.memory().slots(), part.slot as usize);
+        if self.has_stayed(engine, part.slot) {
+            push_same(words, slots.row(slot, 0));
+            push_same(words, slots.row(slot, 1));
+            push_same(words, slots.row(slot, 2));
+            push_same(words, slots.row(slot, 3));
+            return;
+        }
+        let lists = self.tables.lists.as_slice();
+        push_table(words, table_of(lists, 4 * slot), slots.row(slot, 0));
+        push_table(words, table_of(lists, 4 * slot + 1), slots.row(slot, 1));
+        push_table(words, table_of(lists, 4 * slot + 2), slots.row(slot, 2));
+        push_table(words, table_of(lists, 4 * slot + 3), slots.row(slot, 3));
+    }
+
+    /// Whether the others know the tables that a slot has now.
+    #[total]
+    fn has_stayed(&self, engine: &Engine, slot: u32) -> bool
+        requires knows { Knows self.now engine.now }
+        requires there { slot < engine.now.memory.count }
+        ensures same {
+            result ≡ true
+            → four_of self.now.tables.lists slot ≡ four_of engine.now.memory.slots.pool.tables slot
+        }
+    {
+        match engine.job(slot) {
+            Some(_) => (slot as usize) < self.known.len() && self.known[slot as usize],
+            None => false,
+        }
+    }
+
+    /// The same as work. The tables that the others know go out of here with it, so `sent` has to bring it back.
+    #[total]
+    pub fn work(
+        &mut self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], owner: &Part, forks: &[Fork],
+    ) -> Option<Work>
+        requires knows { Knows self.old engine.now }
+        requires size { Sized self.old engine.now.memory.count }
+        ensures is {
+            result ≡ cond (are_there engine.now.memory.count parts.now which.now && owned engine.now.memory.count owner.now forks.now)
+                (Some (with_forks engine.now.memory.slots.pool.tables owner.now
+                  (work_of self.old.copies engine.now span.now (picked parts.now which.now)) forks.now)) None
+        }
+        ensures none { result ≡ None → self.new ≡ self.old }
+        ensures lent { (work : _) → result ≡ Some work → Lent work.parts self.old self.new }
+        ensures fits {
+            (work : _) → result ≡ Some work → parts_fit self.new.tables.lists work.parts ≡ parts_fit self.old.tables.lists work.parts
+        }
+        ensures held {
+            (work : _) → result ≡ Some work
+            → Are_free engine.now.memory.slots.pool.free forks.now
+            → HaveTables engine.now.memory.slots.pool.tables engine.now.memory.slots.pool.free work.parts
+        }
+    {
+        if !(are_there(engine.memory().count(), parts, which) && owned(engine.memory().count(), owner, forks)) {
+            return None;
+        }
+        let mut rows = Vec::new();
+        for &at in which {
+            rows.push(self.rows_of(engine, &parts[at]));
+        }
+        for fork in forks {
+            rows.push(self.rows_of_fork(engine, owner, fork));
+        }
+        let copies = self.copies_with(forks);
         Some(Work { copies, kind: span.kind, from: span.from, to: span.to, parts: rows })
     }
 
-    /// The message that says this work, which has the copies now. Nothing if it is too long.
     #[total]
-    pub fn tell(&mut self, work: &Work) -> Option<Vec<u32>>
-        ensures says {
-            result ≡ cond (fits self.old.tables.lists work.now) (Some (work_words self.old.tables.lists work.now)) None
-        }
-        ensures then {
-            (words : _) → result ≡ Some words
-            → (self.new.tables.lists ≡ after self.old.tables.lists work.now.parts) × (self.new.copies ≡ [])
-        }
-        ensures not_then { result ≡ None → self.new ≡ self.old }
+    fn rows_of(&mut self, engine: &Engine, part: &Part) -> Rows
+        requires knows { Knows self.old engine.now }
+        requires size { Sized self.old engine.now.memory.count }
+        requires there { part.now.slot < engine.now.memory.count }
+        ensures is { result ≡ rows_of engine.now part.now }
+        ensures lent { Lent [ result ] self.old self.new }
+        ensures knows { Knows self.new engine.now }
     {
-        let words = self.tables.tell(work)?;
+        let tables = if self.has_stayed(engine, part.slot) {
+            self.lend(part.slot)
+        } else {
+            four_of(engine, part.slot)
+        };
+        Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
+    }
+
+    /// The tables that the others have of this slot. Until `sent` brings them back, nothing is known of them.
+    #[total]
+    fn lend(&mut self, slot: u32) -> Vec<Vec<u32>>
+        requires { (4 * slot + 4 ≤ length self.old.tables.lists) × (slot < length self.old.known) }
+        ensures gives { result ≡ four_of self.old.tables.lists slot }
+        ensures lent { (rows : _) → rows.slot ≡ slot → Lent [ rows ] self.old self.new }
+        ensures knows { (engine : _) → Knows self.old engine → Knows self.new engine }
+    {
+        self.known[slot as usize] = false;
+        if let Some(front) = self.front && front.branch == slot {
+            self.front = None;
+        }
+        self.tables.lend(slot)
+    }
+
+    /// The other ranks have the message with this work, so they know its tables. Its last parts are these branches of
+    /// `owner`.
+    #[total]
+    pub fn sent(&mut self, work: Work, owner: &Part, forks: &[Fork])
+        requires fits { parts_fit self.old.tables.lists work.parts ≡ true }
+        ensures then {
+            (before : _) → Lent work.parts before self.old → self.new.tables.lists ≡ after before.tables.lists work.parts
+        }
+        ensures copies { self.new.copies ≡ [] }
+        ensures size { (slots : ℕ) → Sized self.old slots → Sized self.new slots }
+        ensures knows {
+            (before : _) (engine : _) (parts : _) → Lent work.parts before self.old → Knows before engine
+            → work.parts ≡ all_rows engine parts ++ fork_rows engine.memory.slots.pool.tables owner.now forks.now
+            → Sized before engine.memory.count → Knows self.new engine
+        }
+    {
+        for part in work.parts {
+            let Rows { slot, from: _, tokens: _, drafts: _, tables } = part;
+            if let Some(front) = self.front && front.branch == slot {
+                self.front = None;
+            }
+            if (slot as usize) < self.known.len() {
+                self.known[slot as usize] = true;
+            }
+            self.tables.put(slot, tables);
+        }
+        for fork in forks {
+            let slot = fork.part.slot;
+            if (slot as usize) < self.known.len() {
+                self.known[slot as usize] = false;
+            }
+            self.front = Some(Front { branch: slot, owner: owner.slot, from: owner.from });
+        }
         self.copies = Vec::new();
-        Some(words)
     }
 }
 
-/// Adds the branches of `part`, the only one, to its work. For the GPU each is one more part, in a slot of its own. Its
-/// pages are copied after all others, and before anything runs.
+/// Whether there are all of these parts, and their slots.
 #[total]
-pub fn add_branches(work: &mut Work, engine: &Engine, part: &Part, forks: &[Fork])
-    requires { part.now.slot < engine.now.memory.count }
-    ensures { work.new ≡ with_forks engine.now.memory.slots.pool.tables part.now work.old forks.now }
+fn are_there(count: u32, parts: &[Part], which: &[usize]) -> bool
+    ensures { result ≡ are_there count parts.now which.now }
 {
-    for fork in forks {
-        work.copies.extend_from_copies(fork.copies.as_slice());
-        work.parts.push(rows_of_fork(engine, part, fork));
+    for &at in which {
+        if at >= parts.len() || parts[at].slot >= count {
+            return false;
+        }
     }
+    true
 }
 
-/// The four tables of a branch of this part. The whole pages before its first token are the part's own.
+/// Whether a message can say this part.
 #[total]
-pub fn tables_of(engine: &Engine, part: &Part, fork: &Fork) -> Vec<Vec<u32>>
+fn fits(engine: &Engine, part: &Part) -> bool
     requires { part.now.slot < engine.now.memory.count }
-    ensures { result ≡ tables_of engine.now.memory.slots.pool.tables part.now fork.now }
-{
-    let (slots, slot, pages) = (engine.memory().slots(), part.slot as usize, fork.pages.as_slice());
-    let mut tables = Vec::new();
-    tables.push(joined(slots.row(slot, 0), full_pages(part.from, 0), pages, 0));
-    tables.push(joined(slots.row(slot, 1), full_pages(part.from, 1), pages, 1));
-    tables.push(joined(slots.row(slot, 2), full_pages(part.from, 2), pages, 2));
-    tables.push(joined(slots.row(slot, 3), full_pages(part.from, 3), pages, 3));
-    tables
-}
-
-/// The first pages of a table, and then those that are at this place.
-#[total]
-fn joined(table: &[u32], whole: usize, pages: &[Vec<u32>], source: usize) -> Vec<u32>
-    ensures { result ≡ take whole table.now ++ get_or pages.now source [] }
-{
-    let mut all = copy(front(table, whole));
-    if source < pages.len() {
-        all.extend_from_copies(pages[source].as_slice());
+    ensures {
+        (tables : _) → length tables ≡ 4 * engine.now.memory.count
+        → result ≡ part_fits tables (rows_of engine.now part.now)
     }
-    all
-}
-
-#[total]
-fn rows_of_fork(engine: &Engine, part: &Part, fork: &Fork) -> Rows
-    requires { part.now.slot < engine.now.memory.count }
-    ensures { result ≡ rows_of_fork engine.now.memory.slots.pool.tables part.now fork.now }
-{
-    let tables = tables_of(engine, part, fork);
-    let part = &fork.part;
-    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
-}
-
-#[total]
-fn rows_of(engine: &Engine, part: &Part) -> Rows
-    requires { part.now.slot < engine.now.memory.count }
-    ensures { result ≡ rows_of engine.now part.now }
 {
     let (slots, slot) = (engine.memory().slots(), part.slot as usize);
+    short(part.tokens.len()) && short(part.drafts.len()) && short(slots.row(slot, 0).len()) && short(slots.row(slot, 1).len())
+        && short(slots.row(slot, 2).len()) && short(slots.row(slot, 3).len())
+}
+
+/// Copies of a slot's four tables.
+#[total]
+fn four_of(engine: &Engine, slot: u32) -> Vec<Vec<u32>>
+    requires { slot < engine.now.memory.count }
+    ensures { result ≡ four_of engine.now.memory.slots.pool.tables slot }
+{
+    let (slots, slot) = (engine.memory().slots(), slot as usize);
     let mut tables = Vec::new();
     tables.push(copy(slots.row(slot, 0)));
     tables.push(copy(slots.row(slot, 1)));
     tables.push(copy(slots.row(slot, 2)));
     tables.push(copy(slots.row(slot, 3)));
-    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
+    tables
 }
 
 #[total]

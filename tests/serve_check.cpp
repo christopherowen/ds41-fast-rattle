@@ -20,8 +20,7 @@
 //
 // Some schedules mostly have one request at a time, and try branches with it: other tokens in place of its drafts. A branch
 // finds the text before the pass through its own tables, and the rows since then in its slot, and writes only to its own
-// pages. If it wins, its rows are copied to its slot. The messages to the other ranks don't have branches yet. All ranks
-// take them from what rank 0 says.
+// pages. If it wins, its rows are copied to its slot. The other ranks have the branches from the message, as the last parts.
 //
 // The last argument breaks something now and then, to see that this notices: it leaves a copy out, changes an entry that
 // a slot has, takes a draft that the model wouldn't give for the model's token, changes an entry that a chunk wrote

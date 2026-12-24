@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.known.crate.given as given
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.lead.specs use Begins
+from Rattle.pool.specs.Slots use entries_of
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Job
+from Rattle.share.specs use four_of
+from RattleGenerated.Prelude use Some
+from native.List use get_or, take
+from std.Bool use false, true
+from std.List use []
+from std.Path use ◌≡◌
+
+abbrev pub is_same {𝓁} : given.is_same-given {𝓁, _}
+is_same = record { loop-one = λ now. now.one.now ≡ now.other.now → now.args.one.now ≡ now.args.other.now; }
+
+abbrev pub are_known {𝓁} : given.are_known-given {𝓁, _}
+are_known = record {
+  loop-slot = λ now.
+      let engine = now.engine.now in
+      (now.count ≡ engine.memory.count) × (now.slot ≤ now.count)
+        × ((slot : ℕ) (one : Job) → slot < now.slot → get_or now.others.now.known slot false ≡ true
+          → job_of slot engine ≡ Some one
+          → four_of now.others.now.tables.lists slot ≡ four_of engine.memory.slots.pool.tables slot);
+}
+
+abbrev pub has_front {𝓁} : given.has_front-given {𝓁, _}
+has_front = record {
+  loop-source = λ now.
+      let front = now.front.now in
+      (front.owner < now.engine.now.memory.count) × (now.source ≤ 4)
+        × ((source : ℕ) → source < now.source
+          → Begins (take (entries_of front.from source / 64)
+              (get_or now.engine.now.memory.slots.pool.tables (4 * front.owner + source) []))
+            (get_or now.others.now.tables.lists (4 * front.branch + source) []));
+}

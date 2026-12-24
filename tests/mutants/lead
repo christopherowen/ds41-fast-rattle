@@ -3,14 +3,13 @@
         self.copies = Vec::new();
         self.copies.extend_from_copies(copies);
 ----
-parts[at].slot >= engine.memory().count()
+            if at >= parts.len() || parts[at].slot >= engine.memory().count()
 =>
-parts[at].slot > engine.memory().count()
+            if at >= parts.len() || parts[at].slot > engine.memory().count()
 ----
-            rows.push(rows_of(engine, &parts[at]));
-
+            rows.push(self.rows_of(engine, &parts[at]));
 =>
-
+            let _ = self.rows_of(engine, &parts[at]);
 ----
         copies.extend_from_copies(self.copies.as_slice());
 
@@ -26,9 +25,9 @@ from: span.to, to: span.from,
 =>
 
 ----
-    tables.push(copy(slots.row(slot, 1)));
+        push_table(words, table_of(lists, 4 * slot + 1), slots.row(slot, 1));
 =>
-    tables.push(copy(slots.row(slot, 0)));
+        push_table(words, table_of(lists, 4 * slot + 1), slots.row(slot, 0));
 ----
     tables.push(copy(slots.row(slot, 3)));
 
@@ -44,56 +43,40 @@ from: span.to, to: span.from,
     tables.push(copy(slots.row(slot, 3)));
     Rows { slot: part.slot, from: part.from, tokens
 =>
-    tables.push(copy(slots.row(slot, 3)));
-    Rows { slot: part.slot, from: 0, tokens
+from: 0, tokens
 ----
-        work.copies.extend_from_copies(fork.copies.as_slice());
-
+            self.known[slot as usize] = false;
+        }
+        self.copies
 =>
-
+            self.known[slot as usize] = true;
+        }
+        self.copies
 ----
-        work.parts.push(rows_of_fork(engine, part, fork));
-
+            self.known[part.slot as usize] = false;
 =>
-
+            self.known[part.slot as usize] = true;
 ----
-        work.copies.extend_from_copies(fork.copies.as_slice());
-        work.parts.push(rows_of_fork(engine, part, fork));
+            None => false,
 =>
-        let mut copies = Vec::new();
-        copies.extend_from_copies(fork.copies.as_slice());
-        copies.extend_from_copies(work.copies.as_slice());
-        work.copies = copies;
-        work.parts.push(rows_of_fork(engine, part, fork));
+            None => (slot as usize) < self.known.len() && self.known[slot as usize],
 ----
-full_pages(part.from, 3)
+            push_same(words, slots.row(slot, 2));
 =>
-full_pages(fork.part.from, 3)
+            push_same(words, slots.row(slot, 1));
 ----
-    if source < pages.len() {
-        all
+            self.tables.put(slot, tables);
 =>
-    if source < 3 && source < pages.len() {
-        all
+            self.tables.put(0, tables);
 ----
-joined(slots.row(slot, 2), full_pages(part.from, 2), pages, 2)
+        if at >= parts.len() || parts[at].slot >= count {
 =>
-joined(slots.row(slot, 2), full_pages(part.from, 2), pages, 1)
+        if at >= parts.len() || parts[at].slot > count {
 ----
-    let part = &fork.part;
-    Rows { slot: part.slot, from: part.from,
+ || !fits(engine, &parts[at]) {
 =>
-    let part = &fork.part;
-    Rows { slot: part.slot, from: fork.depth,
+ {
 ----
-    let part = &fork.part;
-    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
+    tables.push(copy(slots.row(slot, 0)));
 =>
-    let part = &fork.part;
-    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: Vec::new(), tables }
-----
-    let part = &fork.part;
-    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice())
-=>
-    let part = &fork.part;
-    Rows { slot: part.slot, from: part.from, tokens: copy(part.drafts.as_slice())
+    tables.push(copy(slots.row(slot, 1)));

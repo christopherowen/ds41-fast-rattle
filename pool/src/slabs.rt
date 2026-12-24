@@ -50,6 +50,10 @@ impl Pool {
         ensures free_have_memory {
             (page : _) → 0 < count page self.now.free → has_memory page self.now.backing ≡ true
         }
+        ensures inside {
+            (page table : _) → 0 < count page (get_or self.now.tables table []) → page < length self.now.holders
+        }
+        ensures free_inside { (page : _) → 0 < count page self.now.free → page < length self.now.holders }
     {
         &self.backing
     }

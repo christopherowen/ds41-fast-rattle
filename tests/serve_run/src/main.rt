@@ -42,7 +42,7 @@
 //! After an answer with parts or a chunk's part comes one more message, which is for the other ranks. They run this
 //! program too: 2 for who decides, and then only the count of slots matters. It gets those messages, and answers with 1,
 //! the kind of pass, its first layer and the one it stops before, the pages to copy, and the parts, or with 0 if it can't
-//! read the message. Branches aren't in it yet.
+//! read the message. The branches are the last parts.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -54,9 +54,10 @@ ghost { from native.List use length };
 use accept::Reason;
 use admit::{Admitted, Start};
 use cut::Config;
-use lead::{add_branches, tables_of, Others, Span};
+use known::say;
+use lead::{Others, Span};
 use order::{Order, Shape};
-use pool::Copied;
+use pool::{full_pages, Copied};
 use serve::{Answer, Engine, Fork, Part, Try, Want, Won};
 use share::{Rows, Tables};
 use std::io;
@@ -64,6 +65,7 @@ use std::vec::Vec;
 use step::{Kind, Next, Stepper, Times};
 use turn::Hold;
 use weave::Loop;
+use wire::words::front;
 
 #[derive(Drop)]
 enum Machine {
@@ -126,7 +128,7 @@ fn main() -> u8
                     write_parts(&mut answer, step.engine(), step.parts());
                     let forks = step.branch(tries.as_slice());
                     write_forks(&mut answer, step.engine(), step.parts(), forks.as_slice());
-                    let Some(told) = say(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts(), forks.as_slice()) else {
+                    let Some(told) = say_all(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts(), forks.as_slice()) else {
                         return 5;
                     };
                     if !write_message(&answer) || !write_message(&told) {
@@ -195,7 +197,7 @@ fn main() -> u8
                             write_parts(&mut answer, run.engine(), run.parts());
                             let forks = run.branch(tries.as_slice());
                             write_forks(&mut answer, run.engine(), run.parts(), forks.as_slice());
-                            let Some(told) = say(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts(), forks.as_slice()) else {
+                            let Some(told) = say_all(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts(), forks.as_slice()) else {
                                 return 5;
                             };
                             if !write_message(&answer) || !write_message(&told) {
@@ -272,22 +274,18 @@ fn write_rows(answer: &mut Vec<u32>, parts: &[Rows]) {
 }
 
 /// The message with all that a rank needs to run these parts.
-fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], forks: &[Fork]) -> Option<Vec<u32>> {
+fn say_all(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], forks: &[Fork]) -> Option<Vec<u32>> {
     let mut which = Vec::new();
     while which.len() < parts.len() {
         which.push(which.len());
     }
-    let mut work = others.work(engine, span, parts, which.as_slice())?;
-    if forks.len() > 0 && parts.len() > 0 && parts[0].slot < engine.memory().count() {
-        add_branches(&mut work, engine, &parts[0], forks);
-    }
-    others.tell(&work)
+    say(others, engine, span, parts, which.as_slice(), forks)
 }
 
 fn tell_part(others: &mut Others, engine: &Engine, span: &Span, part: Option<Part>) -> Option<Vec<u32>> {
     let mut parts = Vec::new();
     parts.push(part?);
-    say(others, engine, span, parts.as_slice(), &[])
+    say_all(others, engine, span, parts.as_slice(), &[])
 }
 
 // All but the passes. Gives what the other ranks have to know, if there is something.
@@ -491,7 +489,7 @@ fn write_admitted(answer: &mut Vec<u32>, others: &mut Others, got: &Option<Admit
     answer.push(1);
     answer.push(got.slot);
     answer.push(low(got.choice as u64));
-    others.copy(got.copies.as_slice());
+    others.begins(got.slot, got.copies.as_slice());
     write_copies(answer, got.copies.as_slice());
 }
 
@@ -531,9 +529,16 @@ fn write_forks(answer: &mut Vec<u32>, engine: &Engine, parts: &[Part], forks: &[
         write_list(answer, fork.part.tokens.as_slice());
         write_list(answer, fork.part.drafts.as_slice());
         if parts.len() > 0 && parts[0].slot < engine.memory().count() {
-            let tables = tables_of(engine, &parts[0], fork);
-            for table in tables.as_slice() {
+            let mut source = 0;
+            while source < 4 {
+                let row = engine.memory().slots().row(parts[0].slot as usize, source);
+                let mut table = Vec::new();
+                table.extend_from_copies(front(row, full_pages(parts[0].from, source)));
+                if source < fork.pages.len() {
+                    table.extend_from_copies(fork.pages[source].as_slice());
+                }
                 write_list(answer, table.as_slice());
+                source += 1;
             }
         }
         write_copies(answer, fork.copies.as_slice());

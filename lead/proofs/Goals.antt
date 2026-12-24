@@ -1,0 +1,460 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+use Rattle.lead.crate.needs {𝓁} as goal
+from Rattle.lead.crate.proofs.Fronts use
+    after-both, both-held, fit-append, fit-both, forks-held, four-stay, front-after-some, front-in-front, front-moved, last-is, last-known,
+    lent-knows, long-front, marked-both, marks-stay, none-both, put-back, taken-short, tables-stay, unmarked-some, words-both
+from Rattle.lead.crate.proofs.Tables use
+    NoneHas, NoneOf, equal, fits-long, known-after, long-after, long-marked, long-set, one-more-false, same-after, set-past
+from Rattle.lead.specs use
+    Are_free, Begins, Front_known, Knows, Lent, Sized, all_rows, are_there, fork_rows, front_after, last_front, marked, not_in, owned,
+    picked, rows_of, rows_of_fork, unmarked, with_forks, work_of
+from Rattle.lead.types use Others, branches-Front as Front
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use entries_of
+from Rattle.serve.specs use job_of
+from Rattle.serve.specs.Forks use copies_of, tables_of
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.share.specs use HaveTables, after, empties, four_of, head_words, is_other, parts_fit, parts_words, work_words
+from Rattle.share.types use Rows
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-eq_default, get_or-set_same, length, length-append,
+    length-set, set, drop, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Nothing is known at the start
+
+long-empties : (count : ℕ) → length (empties count) ≡ count
+long-empties zero = refl
+long-empties (suc count) = ap suc (long-empties count)
+
+pub impl-Others-new-loop-left-preserved : goal.impl-Others-new-loop-left-preserved-goal
+impl-Others-new-loop-left-preserved it =
+    let old = it.loop-left.known in
+    let next = it.push.ensures.value in
+    (omega only (it.loop-left.invariant.0, ap length next, length-append old [ false ], it.left.is, it.loop-left-test.is),
+      λ slot. ap (λ those. get_or those slot false) next ∙ one-more-false old it.loop-left.invariant.1 slot)
+
+pub impl-Others-new-returns-clause-size : goal.impl-Others-new-returns-clause-size-goal
+impl-Others-new-returns-clause-size it =
+    (ap length it.new-2.ensures.value ∙ long-empties (4 * it.args.slots), omega only (it.loop-left.invariant.0, it.loop-left-test.is))
+
+pub impl-Others-begins-returns-clause-marks : goal.impl-Others-begins-returns-clause-marks-goal
+impl-Others-begins-returns-clause-marks it = grind (set-past)
+
+-- ## The message
+
+long-rows : (engine : Engine) (parts : List Part) (which : List ℕ) → length (all_rows engine (picked parts which)) ≡ length which
+long-rows _ _ [] = refl
+long-rows engine parts (_ ∷ rest) = ap suc (long-rows engine parts rest)
+
+long-forks : (tables : List (List ℕ)) (owner : Part) (forks : List Fork) → length (fork_rows tables owner forks) ≡ length forks
+long-forks _ _ [] = refl
+long-forks tables owner (_ ∷ rest) = ap suc (long-forks tables owner rest)
+
+-- How many parts the pass has.
+long-pass : (engine : Engine) (parts : List Part) (which : List ℕ) (owner : Part) (forks : List Fork)
+    → length (all_rows engine (picked parts which) ++ fork_rows engine.memory.slots.pool.tables owner forks) ≡ length which + length forks
+long-pass engine parts which owner forks =
+    let tables = engine.memory.slots.pool.tables in
+    omega only (length-append (all_rows engine (picked parts which)) (fork_rows tables owner forks), long-rows engine parts which,
+      long-forks tables owner forks)
+
+pub impl-Others-message-returns-else-short : goal.impl-Others-message-returns-else-short-goal
+impl-Others-message-returns-else-short it =
+    grind (long-pass it.args.engine.now it.args.parts.now it.args.which.now it.args.owner.now it.args.forks.now)
+
+-- ## Tables that are lent
+
+no-part : (part : ℕ) {rows : Rows} → get_elem? [] part ≡ Some rows → ⊥
+no-part part never = grind only never
+
+-- What isn't lent stays, whatever goes next.
+more-lent : {rows : List Rows} {next : Rows} {before between now : Others} → Lent rows before between → Lent [ next ] between now
+    → Lent (rows ++ [ next ]) before now
+more-lent {rows} {next} first then_ = record {
+  size = (then_.size.0 ∙ first.size.0, then_.size.1 ∙ first.size.1);
+  others = λ at none.
+      then_.others at (λ part one is. none (length rows + part) one (sym (behind rows part) ∙ is))
+        ∙ first.others at (λ part one is. none part one (in-front rows part is));
+  marks = λ slot none.
+      then_.marks slot (λ part one is. none (length rows + part) one (sym (behind rows part) ∙ is))
+        ∙ first.marks slot (λ part one is. none part one (in-front rows part is));
+  copies = then_.copies ∙ first.copies;
+  front = λ front is. first.front front (then_.front front is);
+} where
+  behind : (rows : List Rows) (part : ℕ) → get_elem? [ next ] part ≡ get_elem? (rows ++ [ next ]) (length rows + part)
+  behind [] part = ap (get_elem? [ next ]) (omega)
+  behind (one ∷ rows) part = behind rows part ∙ ap (get_elem? (one ∷ (rows ++ [ next ]))) {x = suc (length rows + part)} (omega)
+
+  in-front : (rows : List Rows) (part : ℕ) {one : Rows} → get_elem? rows part ≡ Some one → get_elem? (rows ++ [ next ]) part ≡ Some one
+  in-front [] part never = absurd (no-part part never)
+  in-front (_ ∷ _) zero is = is
+  in-front (_ ∷ rows) (suc part) is = in-front rows part is
+
+nothing-lent : (it : Others) (parts : List Rows) → Lent parts it it
+nothing-lent _ _ = record { size = (refl, refl); others = λ _ _. refl; marks = λ _ _. refl; copies = refl; front = λ _ is. is; }
+
+-- Each page of a table that this is a copy of is in that table.
+rows-held : (engine : Engine) (free : List ℕ) (parts : List Part)
+    → HaveTables engine.memory.slots.pool.tables free (all_rows engine parts)
+rows-held _ _ [] at _ _ _ _ never _ _ = absurd (no-part at never)
+rows-held engine free (part ∷ rest) (suc at) place page rows table is that there =
+    rows-held engine free rest at place page rows table is that there
+rows-held engine _ (part ∷ _) zero place page rows table is that there =
+    let tables = engine.memory.slots.pool.tables in
+    let found : get_elem? (four_of tables part.slot) place ≡ Some table = grind only (is, that) in
+    inl (4 * part.slot + place, subst (λ those. 0 < count page those) (one-of tables part.slot place table found) there) where
+  one-of : (tables : List (List ℕ)) (slot place : ℕ) (table : List ℕ) → get_elem? (four_of tables slot) place ≡ Some table
+      → table ≡ get_or tables (4 * slot + place) []
+  one-of _ _ zero _ is = grind only is
+  one-of _ _ (suc zero) _ is = grind only is
+  one-of _ _ (suc (suc zero)) _ is = grind only is
+  one-of _ _ (suc (suc (suc zero))) _ is = grind only is
+  one-of _ _ (suc (suc (suc (suc _)))) _ never = absurd (grind only never)
+
+-- ## After a pass
+
+pub impl-Others-lend-returns-clause-knows : goal.impl-Others-lend-returns-clause-knows-goal
+impl-Others-lend-returns-clause-knows it =
+    λ engine.
+      let slot = it.args.slot in
+      let old = it.args.self.old in
+      let end = it.end-self in
+      let known : it.args.self.new.known ≡ set old.known slot false = grind in
+      let front : it.args.self.new.front ≡ not_in slot old.front = elim it.after-match-front.branch [
+          | inl way ↦ grind only (end, way.self-front-is, way.in-Some.is, way.if-branch-slot.is)
+          | inr way ↦ elim way.not-in-Some.branch [
+              | inl none ↦ grind only (end, way.self-front-is, none.in-None.is)
+              | inr other ↦ grind only (end, way.self-front-is, other.in-Some.is, other.if-branch-slot.is)
+            ]
+        ] in
+      let others : (at : ℕ) → is_other slot at → get_or it.args.self.new.tables.lists at [] ≡ get_or old.tables.lists at [] =
+        λ at away. ap (λ (it : Others). get_or it.tables.lists at []) end ∙ it.lend.ensures.others at away in
+      lent-knows it.requires.1 known front others
+
+pub impl-Others-lend-returns-clause-lent : goal.impl-Others-lend-returns-clause-lent-goal
+impl-Others-lend-returns-clause-lent it =
+    λ rows same.
+      let slot = it.args.slot in
+      let old = it.args.self.old in
+      let end = it.end-self in
+      let known : it.args.self.new.known ≡ set old.known slot false = grind in
+      let lists = ap (λ (it : Others). it.tables.lists) end in
+      record {
+        size = (ap length lists ∙ it.lend.ensures.size, ap length known ∙ length-set old.known slot false);
+        others = λ at none. ap (λ lists. get_or lists at []) lists ∙ it.lend.ensures.others at (subst (λ slot. is_other slot at) same (none 0 _ refl));
+        marks = λ other none.
+            ap (λ those. get_or those other false) known
+              ∙ get_or-set-ne old.known slot other false false (λ is. none 0 _ refl (same ∙ is));
+        copies = ap (λ (it : Others). it.copies) end;
+        front = λ front is. elim it.after-match-front.branch [
+            | inl way ↦ absurd (grind only (end, is, way.self-front-is))
+            | inr way ↦ sym way.self-front-is ∙ sym (ap (λ (it : Others). it.front) end) ∙ is
+          ];
+      }
+
+pub impl-Others-rows_of-returns-clause-lent : goal.impl-Others-rows_of-returns-clause-lent-goal
+impl-Others-rows_of-returns-clause-lent it = elim it.if-has_stayed.branch [
+    | inl way ↦ way.lend-tables.ensures.lent _ refl
+    | inr way ↦ subst (Lent _ it.args.self.old) (sym way.end-self) (nothing-lent it.args.self.old _)
+  ]
+
+pub impl-Others-rows_of-returns-clause-knows : goal.impl-Others-rows_of-returns-clause-knows-goal
+impl-Others-rows_of-returns-clause-knows it =
+    let engine = it.args.engine.now in
+    elim it.if-has_stayed.branch [
+      | inl way ↦ way.lend-tables.ensures.knows engine it.requires.knows
+      | inr way ↦ subst (λ those. Knows those engine) (sym way.end-self) it.requires.knows
+    ]
+
+pub impl-Others-work-loop-at-preserved : goal.impl-Others-work-loop-at-preserved-goal
+impl-Others-work-loop-at-preserved it =
+    let (rows, there, lent, _, sized) = it.loop-at.invariant in
+    let now = it.rows_of.ensures in
+    let next = more-lent lent now.lent in
+    (grind (rows, now.is, append_assoc, get_elem?-eq-get_or), grind (there),
+      subst (λ rows. Lent rows it.args.self.old it.borrow-rows_of.new) (sym it.push.ensures.value) next,
+      now.knows, (now.lent.size.0 ∙ sized.0, now.lent.size.1 ∙ sized.1))
+
+pub impl-Others-work-loop-fork-preserved : goal.impl-Others-work-loop-fork-preserved-goal
+impl-Others-work-loop-fork-preserved it =
+    let (rows, there, lent, _, sized) = it.loop-fork.invariant in
+    let now = it.rows_of_fork.ensures in
+    let next = more-lent lent now.lent in
+    (grind (rows, now.is, append_assoc), grind (there),
+      subst (λ rows. Lent rows it.args.self.old it.borrow-rows_of_fork.new) (sym it.push-2.ensures.value) next,
+      now.knows, (now.lent.size.0 ∙ sized.0, now.lent.size.1 ∙ sized.1))
+
+pub impl-Others-work-returns-clause-held : goal.impl-Others-work-returns-clause-held-goal
+impl-Others-work-returns-clause-held it =
+    λ work is are-free.
+      let engine = it.args.engine.now in
+      let (tables, free) : List (List ℕ) × List ℕ = (engine.memory.slots.pool.tables, engine.memory.slots.pool.free) in
+      let parts = picked it.args.parts.now it.args.which.now in
+      let (owner, forks) : Part × List Fork = (it.args.owner.now, it.args.forks.now) in
+      let done : it.loop-fork.fork-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
+      let rows = it.loop-fork.rows in
+      let all : rows ≡ all_rows engine parts ++ fork_rows tables owner forks =
+        sym (append-nil rows) ∙ ap (λ rest. rows ++ fork_rows tables owner rest) (sym done) ∙ it.loop-fork.invariant.0 in
+      let same : all_rows engine parts ++ fork_rows tables owner forks ≡ work.parts = sym all ∙ (grind only is) in
+      subst (HaveTables tables free) same
+        (both-held tables free (all_rows engine parts) (fork_rows tables owner forks) (rows-held engine free parts)
+          (forks-held tables owner free forks are-free))
+
+pub impl-Others-work-returns-clause-fits : goal.impl-Others-work-returns-clause-fits-goal
+impl-Others-work-returns-clause-fits it =
+    λ work _.
+      let (_, _, lent, _, _) = it.loop-fork.invariant in
+      let long = lent.size.0 in
+      fits-long it.args.self.new.tables.lists it.args.self.old.tables.lists (grind only (long, it.end-self)) work.parts
+
+-- ## After a pass
+
+pub impl-Others-sent-loop-part-preserved : goal.impl-Others-sent-loop-part-preserved-goal
+impl-Others-sent-loop-part-preserved it =
+    let part = it.in-Some.field-0 in
+    let old = it.loop-part.self-tables.lists in
+    let long = long-set old (4 * part.slot) part.tables in
+    let fit = fits-long (after old [ part ]) old long in
+    grind (it.loop-part.invariant, long, fit, set-past, length-set)
+
+pub impl-Others-sent-loop-fork-preserved : goal.impl-Others-sent-loop-fork-preserved-goal
+impl-Others-sent-loop-fork-preserved it = grind (it.loop-fork.invariant, set-past, length-set)
+
+pub impl-Others-sent-returns-clause-then : goal.impl-Others-sent-returns-clause-then-goal
+impl-Others-sent-returns-clause-then it =
+    λ before lent.
+      let old = it.args.self.old in
+      let same = same-after it.args.work.parts old.tables.lists before.tables.lists lent.size.0 it.requires.fits lent.others in
+      grind (it.loop-part.invariant, same)
+
+rows-from : (engine : Engine) (parts : List Part) (at : ℕ) (rows : Rows) → get_elem? (all_rows engine parts) at ≡ Some rows
+    → rows.tables ≡ four_of engine.memory.slots.pool.tables rows.slot
+rows-from _ [] at _ never = absurd (no-part at never)
+rows-from _ (_ ∷ _) zero _ is = grind only is
+rows-from engine (_ ∷ rest) (suc at) rows is = rows-from engine rest at rows is
+
+-- What is known of a front after the pass. Without branches it is the old one, if no part has the slot of the branch now.
+new-front : {parts : List Part} {old before : Others} {engine : Engine} {work : List Rows} {lists : List (List ℕ)}
+    → (owner : Part) (forks : List Fork) (front : Front) (one : Job) → last_front owner (front_after old.front work) forks ≡ Some front
+    → job_of front.owner engine ≡ Some one → lists ≡ after old.tables.lists work
+    → ((at : ℕ) → NoneHas work at → get_or old.tables.lists at [] ≡ get_or before.tables.lists at [])
+    → Knows before engine → Lent work before old
+    → work ≡ all_rows engine parts ++ fork_rows engine.memory.slots.pool.tables owner forks
+    → parts_fit old.tables.lists work ≡ true → Front_known lists engine front
+new-front {old} {before} {engine} {work} owner [] front one that job lists away knows lent _ fit =
+    let (was, none) = front-after-some work old.front that in
+    let known = knows.front front one (lent.front front was) job in
+    front-moved {lists = before.tables.lists} {engine = engine} (λ source below.
+      let none-has : NoneHas work (4 * front.branch + source) = λ part rows is.
+        let differs = none part rows is in
+        let either : (front.branch < rows.slot) ⊎ (rows.slot < front.branch) = omega only differs in
+        omega only (either, below) in
+      ap (λ lists. get_or lists (4 * front.branch + source) []) lists
+        ∙ tables-stay work old.tables.lists (4 * front.branch + source) fit none-has ∙ away (4 * front.branch + source) none-has) known
+new-front {parts} {old} {engine} {work} owner (fork ∷ rest) front _ that _ lists _ _ _ is fit =
+    let pool = engine.memory.slots.pool.tables in
+    let (first, last, rows, same) = last-is pool owner fork rest (front_after old.front work) that in
+    let all : work ≡ (all_rows engine parts ++ first) ++ [ rows_of_fork pool owner last ] =
+      is ∙ ap (λ list. all_rows engine parts ++ list) rows ∙ sym (append_assoc (all_rows engine parts) first [ rows_of_fork pool owner last ]) in
+    subst (Front_known _ engine) (sym same)
+      (subst (λ lists. Front_known lists engine _) (sym (lists ∙ ap (after old.tables.lists) all))
+        (last-known old.tables.lists engine owner (all_rows engine parts ++ first) last
+          (ap (parts_fit old.tables.lists) (sym all) ∙ fit)))
+
+pub impl-Others-sent-returns-clause-knows : goal.impl-Others-sent-returns-clause-knows-goal
+impl-Others-sent-returns-clause-knows it =
+    λ before engine parts lent knows is _.
+      let (old, new) : Others × Others = (it.args.self.old, it.args.self.new) in
+      let pool = engine.memory.slots.pool.tables in
+      let work = it.args.work.parts in
+      let (owner, forks) : Part × List Fork = (it.args.owner.now, it.args.forks.now) in
+      let (own, others) : List Rows × List Rows = (all_rows engine parts, fork_rows pool owner forks) in
+      let fits-all : parts_fit old.tables.lists (own ++ others) ≡ true = ap (parts_fit old.tables.lists) (sym is) ∙ it.requires.fits in
+      let (fits-own, fits-others) = fit-both old.tables.lists own others fits-all in
+      let next = after old.tables.lists own in
+      let fits-next : parts_fit next others ≡ true =
+        fits-long next old.tables.lists (long-after old.tables.lists own) others ∙ fits-others in
+      let done : it.loop-part.part-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None-next.is) in
+      let done-too : it.loop-fork.fork-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next-2.is) in
+      let lists-work : new.tables.lists ≡ after old.tables.lists work =
+        ap (λ (it : Others). it.tables.lists) it.end-self
+          ∙ ap (after it.loop-part.self-tables.lists) (sym done) ∙ it.loop-part.invariant.0 in
+      let lists : new.tables.lists ≡ after next others =
+        lists-work ∙ ap (after old.tables.lists) is ∙ after-both old.tables.lists own others in
+      let away-work : (at : ℕ) → NoneHas work at → get_or old.tables.lists at [] ≡ get_or before.tables.lists at [] = lent.others in
+      let marks : new.known ≡ unmarked (marked (marked old.known own) others) forks =
+        ap (λ (it : Others). it.known) it.end-self
+          ∙ ap (unmarked it.loop-fork.self-known) (sym done-too) ∙ it.loop-fork.invariant.0
+          ∙ ap (λ parts. unmarked (marked old.known parts) forks) is
+          ∙ ap (λ known. unmarked known forks) (marked-both old.known own others) in
+      let fronts : new.front ≡ last_front owner (front_after old.front work) forks =
+        ap (λ (it : Others). it.front) it.end-self
+          ∙ ap (last_front owner it.loop-fork.self-front) (sym done-too) ∙ it.loop-fork.invariant.2 in
+      let away : (at : ℕ) → NoneHas (own ++ others) at → get_or old.tables.lists at [] ≡ get_or before.tables.lists at [] =
+        λ at none. lent.others at (subst (λ parts. NoneHas parts at) (sym is) none) in
+      record {
+        tables = λ slot one marked-now job.
+            let (was, no-fork) = unmarked-some pool owner forks (marked (marked old.known own) others) slot
+              (ap (λ known. get_or known slot false) (sym marks) ∙ marked-now) in
+            let Counts : ℕ → Type 0 = λ slot. ((one : Job) × (job_of slot engine ≡ Some one)) × NoneOf others slot in
+            let before-that : (slot : ℕ) → NoneOf own slot → get_or old.known slot false ≡ true → Counts slot
+                → four_of old.tables.lists slot ≡ four_of pool slot = λ slot none mark ((one, job), no-fork).
+              let none-at-all = none-both none no-fork in
+              let same : (source : ℕ) → source < 4
+                  → get_or old.tables.lists (4 * slot + source) [] ≡ get_or before.tables.lists (4 * slot + source) [] =
+                λ source below. away (4 * slot + source) (λ part rows that.
+                  let differs = none-at-all part rows that in
+                  let either : (slot < rows.slot) ⊎ (rows.slot < slot) = omega only differs in
+                  omega only (either, below)) in
+              let mark-before = sym (lent.marks slot (subst (λ parts. NoneOf parts slot) (sym is) none-at-all)) ∙ mark in
+              (grind only (same 0 omega, same 1 omega, same 2 omega, same 3 omega)) ∙ knows.tables slot one mark-before job in
+            let mine = known-after pool {Counts = Counts} own old.tables.lists old.known fits-own (rows-from engine parts) before-that slot
+              (sym (marks-stay others (marked old.known own) slot no-fork) ∙ was) ((one, job), no-fork) in
+            ap (λ lists. four_of lists slot) lists ∙ four-stay others next slot fits-next no-fork ∙ mine;
+        front = λ front one that job.
+            new-front {parts = parts} owner forks front one (sym fronts ∙ that) job lists-work away-work knows lent is it.requires.fits;
+      }
+
+-- ## The fronts of branches
+
+pub branches-impl-Others-rows_of_fork-returns-clause-lent : goal.branches-impl-Others-rows_of_fork-returns-clause-lent-goal
+branches-impl-Others-rows_of_fork-returns-clause-lent it = it.lend-tables.ensures.lent _ refl
+
+pub branches-impl-Others-known_front-returns-in-Some : goal.branches-impl-Others-known_front-returns-in-Some-goal
+branches-impl-Others-known_front-returns-in-Some it =
+    let front = it.in-Some.field-0 in
+    let owner = it.if-owner-owner.is in
+    let same : front ≡ record { branch = it.args.branch; owner = it.args.owner; from = front.from; } = grind only (it.if-branch-branch.is, owner) in
+    let job : job_of front.owner it.args.engine.now ≡ Some it.in-Some-job.field-0 =
+      ap (λ slot. job_of slot it.args.engine.now) owner ∙ sym it.job.ensures.is ∙ it.in-Some-job.is in
+    subst (Front_known it.args.self.now.tables.lists it.args.engine.now) same
+      (it.requires.knows.front front it.in-Some-job.field-0 it.in-Some.is job)
+
+pub branches-impl-Others-known_front-returns : goal.branches-impl-Others-known_front-returns-goal
+branches-impl-Others-known_front-returns it zero _ = (get_or it.args.self.now.tables.lists (4 * it.args.branch + 0) [], refl)
+branches-impl-Others-known_front-returns it (suc zero) _ = (get_or it.args.self.now.tables.lists (4 * it.args.branch + 1) [], refl)
+branches-impl-Others-known_front-returns it (suc (suc zero)) _ = (get_or it.args.self.now.tables.lists (4 * it.args.branch + 2) [], refl)
+branches-impl-Others-known_front-returns it (suc (suc (suc zero))) _ = (get_or it.args.self.now.tables.lists (4 * it.args.branch + 3) [], refl)
+branches-impl-Others-known_front-returns _ (suc (suc (suc (suc _)))) never = absurd (omega only never)
+
+table-at : (tables : List (List ℕ)) (owner : Part) (fork : Fork) (source : ℕ) → source < 4
+    → get_or (tables_of tables owner fork) source []
+      ≡ take (entries_of owner.from source / 64) (get_or tables (4 * owner.slot + source) []) ++ get_or fork.pages source []
+table-at _ _ _ zero _ = refl
+table-at _ _ _ (suc zero) _ = refl
+table-at _ _ _ (suc (suc zero)) _ = refl
+table-at _ _ _ (suc (suc (suc zero))) _ = refl
+table-at _ _ _ (suc (suc (suc (suc _)))) never = absurd (omega only never)
+
+pub branches-impl-Others-grown-returns : goal.branches-impl-Others-grown-returns-goal
+branches-impl-Others-grown-returns it =
+    let (owner, fork, source) : Part × Fork × ℕ = (it.args.owner.now, it.args.fork.now, it.args.source) in
+    let pool = it.args.engine.now.memory.slots.pool.tables in
+    let own = get_or pool (4 * owner.slot + source) [] in
+    let whole = entries_of owner.from source / 64 in
+    let same = it.if-known-len.same in
+    let old = get_or it.args.self.now.tables.lists (4 * fork.part.slot + source) [] in
+    let row : it.row.result.now ≡ own = grind only (it.row.ensures.value, it.slots.ensures.is, it.memory.ensures.value) in
+    let mine : it.front-own.result.now ≡ take whole own =
+      it.front-own.ensures.value ∙ ap (λ n. take n it.row.result.now) it.full_pages.ensures.value ∙ ap (take whole) row in
+    let known = entries_of it.known_front.result source / 64 in
+    let (rest, begins) = it.known_front.ensures.value source it.requires.there.1 in
+    let long : it.len.result ≡ length (take whole own) = it.len.ensures.value ∙ ap length mine in
+    let (less, short) : (same ≤ known) × (same ≤ length (take whole own)) = elim it.if-known-len.branch [
+        | inl way ↦ (omega only (way.same-is, it.full_pages-known.ensures.value),
+            omega only (way.same-is, way.if-known-len.is, long))
+        | inr way ↦
+            let len = way.len-same.ensures.value ∙ ap length mine in
+            (omega only (way.same-is, way.if-known-len.is, long, len, it.full_pages-known.ensures.value), omega only (way.same-is, len))
+      ] in
+    let (few, inside) = taken-short whole own in
+    let both : take same old ≡ take same (take whole own) =
+      ap (take same) begins ∙ front-in-front same known own rest less (omega only (short, inside))
+        ∙ sym (front-in-front same whole own [] (omega only (short, few)) (omega only (short, inside)))
+        ∙ ap (take same) (append-nil (take whole own)) in
+    let left : it.copy-rest.result ≡ drop same (take whole own) = it.copy-rest.ensures.value ∙ it.after.ensures.value ∙ ap (drop same) mine in
+    let last : it.if-source-len.rest ≡ drop same (take whole own) ++ get_or fork.pages source [] = elim it.if-source-len.branch [
+        | inl way ↦
+            let there : way.element-value.value ≡ get_or fork.pages source [] =
+              grind (get_elem?-eq-get_or, way.deref.ensures.value, way.element-value.is) in
+            way.rest-is ∙ way.extend_from_copies.ensures.value ∙ ap (λ list. list ++ way.as_slice.result.now) left
+              ∙ ap (λ list. drop same (take whole own) ++ list) (way.as_slice.ensures.value ∙ there)
+        | inr way ↦
+            let none : get_or fork.pages source [] ≡ [] = get_or-eq_default fork.pages [] (omega only (way.if-source-len.is, it.len-2.ensures.value)) in
+            way.rest-is ∙ left ∙ sym (append-nil (drop same (take whole own))) ∙ ap (λ list. drop same (take whole own) ++ list) (sym none)
+      ] in
+    record {
+      inside = subst (λ list. same ≤ length list) (sym begins)
+        (long-front known own rest same less (omega only (short, inside)));
+      all = table-at pool owner fork source it.requires.there.1
+        ∙ ap (λ list. list ++ get_or fork.pages source []) (sym (put-back same (take whole own)))
+        ∙ append_assoc (take same (take whole own)) (drop same (take whole own)) (get_or fork.pages source [])
+        ∙ ap (λ list. list ++ (drop same (take whole own) ++ get_or fork.pages source [])) (sym both)
+        ∙ ap (λ list. take same old ++ list) (sym last);
+    }
+
+-- ## The message
+
+pub impl-Others-message-returns : goal.impl-Others-message-returns-goal
+impl-Others-message-returns it =
+    let engine = it.args.engine.now in
+    let parts = it.args.parts.now in
+    let which = it.args.which.now in
+    let (owner, forks) : Part × List Fork = (it.args.owner.now, it.args.forks.now) in
+    let copies = it.args.self.now.copies ++ copies_of forks in
+    let span = it.args.span.now in
+    let tables = it.args.self.now.tables.lists in
+    let pool = engine.memory.slots.pool.tables in
+    let own = all_rows engine (picked parts which) in
+    let others = fork_rows pool owner forks in
+    let (so-far, there, fit) = it.loop-at.invariant in
+    let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let (so-far-too, _, fit-too) = it.loop-fork.invariant in
+    let done-too : it.loop-fork.fork-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
+    let long = long-pass engine parts which owner forks in
+    let words = it.loop-fork.words in
+    let is : words ≡ work_words tables (with_forks pool owner (work_of it.args.self.now.copies engine span (picked parts which)) forks) =
+      sym (append-nil words) ∙ ap (λ rest. words ++ parts_words tables (fork_rows pool owner rest)) (sym done-too) ∙ so-far-too
+        ∙ ap (λ copies. head_words span.kind span.from span.to copies (length which + length forks)
+            ++ (parts_words tables own ++ parts_words tables others)) it.copies_with-copies.ensures.value
+        ∙ ap (λ count. head_words span.kind span.from span.to copies count ++ (parts_words tables own ++ parts_words tables others)) (sym long)
+        ∙ ap (λ words. head_words span.kind span.from span.to copies (length (own ++ others)) ++ words) (sym (words-both tables own others)) in
+    let all : are_there engine.memory.count parts which ≡ true =
+      sym there ∙ ap (are_there engine.memory.count parts) done in
+    let fits-own : parts_fit tables own ≡ true = sym fit ∙ ap (λ rest. parts_fit tables (all_rows engine (picked parts rest))) done in
+    let fits-others : parts_fit tables others ≡ true = sym fit-too ∙ ap (λ rest. parts_fit tables (fork_rows pool owner rest)) done-too in
+    let fits-all : parts_fit tables (own ++ others) ≡ true =
+      fit-append tables own others ∙ ap (λ test. test && parts_fit tables others) fits-own ∙ fits-others in
+    grind (is, all, fits-all, long)
+
+pub impl-Others-message-returns-then-not-fits : goal.impl-Others-message-returns-then-not-fits-goal
+impl-Others-message-returns-then-not-fits it =
+    let engine = it.args.engine.now in
+    let tables = it.args.self.now.tables.lists in
+    let own = all_rows engine (picked it.args.parts.now it.args.which.now) in
+    let others = fork_rows engine.memory.slots.pool.tables it.args.owner.now it.args.forks.now in
+    let (parts, count) : List Part × ℕ = (it.args.parts.now, engine.memory.count) in
+    let (_, there, fit) = it.loop-at.invariant in
+    let head : it.loop-at.at-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let there-too : are_there count parts (it.in-Some.field-0.now ∷ it.borrow-next.new) ≡ are_there count parts it.args.which.now =
+      ap (are_there count parts) (sym head) ∙ there in
+    let fit-too : parts_fit tables (all_rows engine (picked parts (it.in-Some.field-0.now ∷ it.borrow-next.new))) ≡ parts_fit tables own =
+      ap (λ rest. parts_fit tables (all_rows engine (picked parts rest))) (sym head) ∙ fit in
+    let bad : (are_there count parts it.args.which.now ≡ false) ⊎ (parts_fit tables own ≡ false) = grind (there-too, fit-too, get_elem?-eq-get_or) in
+    grind only (fit-append tables own others, bad)
+
+pub impl-Others-message-returns-then-not-push_fork : goal.impl-Others-message-returns-then-not-push_fork-goal
+impl-Others-message-returns-then-not-push_fork it =
+    let engine = it.args.engine.now in
+    let tables = it.args.self.now.tables.lists in
+    let own = all_rows engine (picked it.args.parts.now it.args.which.now) in
+    let others = fork_rows engine.memory.slots.pool.tables it.args.owner.now it.args.forks.now in
+    let bad : parts_fit tables others ≡ false = sym it.loop-fork.invariant.2 ∙ (grind) in
+    grind only (fit-append tables own others, bad)

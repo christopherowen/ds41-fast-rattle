@@ -1,20 +1,22 @@
 -- The work of a pass, as `serve` planned it.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
-from Rattle.lead.types use Span
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use entries_of
+from Rattle.lead.types use Others, Span, branches-Front as Front, branches-Grown as Grown
 from Rattle.pool.types use Copied
 from Rattle.serve.specs.Forks use copies_of, tables_of
-from Rattle.serve.types use Engine, Fork, Part
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.serve.specs use job_of
+from Rattle.share.specs use fits, four_of, is_other, work_words
 from Rattle.share.types use Rows, Work
-from native.Bool use ltb
-from native.List use get_or, length
-from std.Bool use Bool, true, ◌&&◌
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-
-abbrev pub page_lists : (tables : List (List ℕ)) → (slot : ℕ) → List (List ℕ)
-page_lists tables slot =
-    [ get_or tables (4 * slot + 0) [], get_or tables (4 * slot + 1) [], get_or tables (4 * slot + 2) [],
-      get_or tables (4 * slot + 3) [] ]
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
 
 abbrev pub rows_of : Engine → Part → Rows
 rows_of engine part = record {
@@ -22,7 +24,7 @@ rows_of engine part = record {
   from = part.from;
   tokens = part.tokens;
   drafts = part.drafts;
-  tables = page_lists engine.memory.slots.pool.tables part.slot;
+  tables = four_of engine.memory.slots.pool.tables part.slot;
 }
 
 abbrev pub all_rows : Engine → List Part → List Rows
@@ -51,26 +53,111 @@ work_of copies engine span parts = record {
   parts = all_rows engine parts;
 }
 
+-- ## The branches
+
 -- A branch is one more part, with a slot and pages of its own.
 abbrev pub rows_of_fork : (tables : List (List ℕ)) → Part → Fork → Rows
-rows_of_fork tables part fork = record {
+rows_of_fork tables owner fork = record {
   slot = fork.part.slot;
   from = fork.part.from;
   tokens = fork.part.tokens;
   drafts = fork.part.drafts;
-  tables = tables_of tables part fork;
+  tables = tables_of tables owner fork;
 }
 
 abbrev pub fork_rows : (tables : List (List ℕ)) → Part → List Fork → List Rows
 fork_rows _ _ [] = []
-fork_rows tables part (fork ∷ rest) = rows_of_fork tables part fork ∷ fork_rows tables part rest
+fork_rows tables owner (fork ∷ rest) = rows_of_fork tables owner fork ∷ fork_rows tables owner rest
 
--- `tables` are those of all slots, and `part` is the one that has these branches.
+-- `tables` are those of all slots, and `owner` is the part that has these branches.
 abbrev pub with_forks : (tables : List (List ℕ)) → Part → Work → List Fork → Work
-with_forks tables part work forks = record {
+with_forks tables owner work forks = record {
   copies = work.copies ++ copies_of forks;
   kind = work.kind;
   from = work.from;
   to = work.to;
-  parts = work.parts ++ fork_rows tables part forks;
+  parts = work.parts ++ fork_rows tables owner forks;
 }
+
+-- Each page that these branches have to themselves is a free one.
+abbrev pub Are_free : (free : List ℕ) → List Fork → Type 0
+Are_free free forks = (at place page : ℕ) (fork : Fork) (pages : List ℕ) → get_elem? forks at ≡ Some fork
+    → get_elem? fork.pages place ≡ Some pages → 0 < count page pages → 0 < count page free
+
+-- There are the slots of `owner` and of its branches.
+abbrev pub owned : (count : ℕ) → Part → List Fork → Bool
+owned _ _ [] = true
+owned count owner (fork ∷ rest) = (ltb owner.slot count && ltb fork.part.slot count) && owned count owner rest
+
+-- The message for these parts and branches. Nothing if one of them isn't there, or if it would be too long.
+abbrev pub message_of : Others → Engine → Span → List Part → (which : List ℕ) → (owner : Part) → List Fork → Option (List ℕ)
+message_of others engine span parts which owner forks =
+    let work = with_forks engine.memory.slots.pool.tables owner (work_of others.copies engine span (picked parts which)) forks in
+    cond ((are_there engine.memory.count parts which && owned engine.memory.count owner forks) && fits others.tables.lists work)
+      (Some (work_words others.tables.lists work)) None
+
+-- ## What stays from pass to pass
+
+abbrev pub Begins : (front list : List ℕ) → Type 0
+Begins front list = (rest : List ℕ) × (list ≡ front ++ rest)
+
+-- The table of `branch` that the others have begins with the whole pages that `owner` has up to `from`.
+abbrev pub Front_known : (lists : List (List ℕ)) → Engine → Front → Type 0
+Front_known lists engine front = (source : ℕ) → source < 4
+    → Begins (take (entries_of front.from source / 64) (get_or engine.memory.slots.pool.tables (4 * front.owner + source) []))
+        (get_or lists (4 * front.branch + source) [])
+
+-- What the other ranks know, so that nobody has to look at these pages. If a slot is marked, and has a request, then they
+-- know the tables that it has now. And they know the front of a branch if the request is still there that had the branch.
+pub record Knows (others : Others) (engine : Engine) : Type 0 where
+  pub tables : (slot : ℕ) (one : Job) → get_or others.known slot false ≡ true → job_of slot engine ≡ Some one
+      → four_of others.tables.lists slot ≡ four_of engine.memory.slots.pool.tables slot
+  pub front : (front : Front) (one : Job) → others.front ≡ Some front → job_of front.owner engine ≡ Some one
+      → Front_known others.tables.lists engine front
+
+-- The front after a request began in this slot, or after other tables came to it.
+abbrev pub not_owned_by : (slot : ℕ) → Option Front → Option Front
+not_owned_by _ None = None
+not_owned_by slot (Some front) = cond (eqb front.owner slot) None (Some front)
+
+abbrev pub not_in : (slot : ℕ) → Option Front → Option Front
+not_in _ None = None
+not_in slot (Some front) = cond (eqb front.branch slot) None (Some front)
+
+abbrev pub front_after : Option Front → List Rows → Option Front
+front_after front [] = front
+front_after front (part ∷ rest) = front_after (not_in part.slot front) rest
+
+abbrev pub last_front : Part → Option Front → List Fork → Option Front
+last_front _ front [] = front
+last_front owner _ (fork ∷ rest) =
+    last_front owner (Some (record { branch = fork.part.slot; owner = owner.slot; from = owner.from })) rest
+
+-- The slots of these branches aren't marked.
+abbrev pub unmarked : (known : List Bool) → List Fork → List Bool
+unmarked known [] = known
+unmarked known (fork ∷ rest) = unmarked (set known fork.part.slot false) rest
+
+-- `table` begins with that many pages of `old`.
+pub record Grows (old table : List ℕ) (grown : Grown) : Type 0 where
+  pub inside : grown.same ≤ length old
+  pub all : table ≡ take grown.same old ++ grown.rest
+
+-- There are as many tables and marks as slots.
+abbrev pub Sized : Others → (slots : ℕ) → Type 0
+Sized others slots = (length others.tables.lists ≡ 4 * slots) × (length others.known ≡ slots)
+
+-- The slots of these parts are marked.
+abbrev pub marked : (known : List Bool) → List Rows → List Bool
+marked known [] = known
+marked known (part ∷ rest) = marked (set known part.slot true) rest
+
+-- Some tables of these parts' slots aren't there. All others are.
+pub record Lent (parts : List Rows) (before after : Others) : Type 0 where
+  pub size : (length after.tables.lists ≡ length before.tables.lists) × (length after.known ≡ length before.known)
+  pub others : (at : ℕ) → ((part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → is_other rows.slot at)
+      → get_or after.tables.lists at [] ≡ get_or before.tables.lists at []
+  pub marks : (slot : ℕ) → ((part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → rows.slot ≢ slot)
+      → get_or after.known slot false ≡ get_or before.known slot false
+  pub copies : after.copies ≡ before.copies
+  pub front : (front : Front) → after.front ≡ Some front → before.front ≡ Some front

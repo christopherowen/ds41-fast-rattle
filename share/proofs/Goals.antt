@@ -3,15 +3,15 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 use Rattle.share.crate.needs {𝓁} as goal
 from Rattle.share.crate.proofs.Again use work_again
-from Rattle.share.specs use after, fits, part_fits, parts_fit, read_work, same_front, set_tables, work_words
+from Rattle.share.specs use after, fits, list_words, part_fits, parts_fit, read_work, same_front, set_tables, work_words
 from Rattle.share.types use Rows, Work
 from Rattle.wire.specs use starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, set
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, length, length-set, set, take
 from std.Bool use Bool, false, true
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Lists
@@ -70,6 +70,64 @@ same_front-returns-clause-is it =
       ] in
     grind (stops, it.loop-same.invariant)
 
+-- A table that has stayed has nothing new.
+all-same : (table : List ℕ) → same_front table table ≡ length table
+all-same [] = refl
+all-same (_ ∷ rest) = grind (all-same rest)
+
+pub push_same-returns : goal.push_same-returns-goal
+push_same-returns it =
+    grind (all-same it.args.table.now, no-more it.args.table.now {at = length it.args.table.now} (omega), append_assoc)
+
+is-there : (tables : List (List ℕ)) (place : ℕ) {table : List ℕ} → get_elem? tables place ≡ Some table → get_or tables place [] ≡ table
+is-there [] _ never = absurd (grind only never)
+is-there (_ ∷ _) zero is = grind only is
+is-there (_ ∷ rest) (suc place) is = is-there rest place is
+
+-- Four places that lie side by side are emptied, one after the other.
+mod _ {before one two three all : List (List ℕ)} {a b c d : List ℕ} (at : ℕ)
+    (is-a : get_elem? before at ≡ Some a) (then-one : one ≡ set before at [])
+    (is-b : get_elem? one (at + 1) ≡ Some b) (then-two : two ≡ set one (at + 1) [])
+    (is-c : get_elem? two (at + 2) ≡ Some c) (then-three : three ≡ set two (at + 2) [])
+    (is-d : get_elem? three (at + 3) ≡ Some d) (then-all : all ≡ set three (at + 3) []) where
+  in-one : (place : ℕ) → at ≢ place → get_or one place [] ≡ get_or before place []
+  in-one place differs = rw then-one (get_or-set-ne before at place [] [] differs)
+
+  in-two : (place : ℕ) → at ≢ place → at + 1 ≢ place → get_or two place [] ≡ get_or before place []
+  in-two place differs differs-2 = rw then-two (get_or-set-ne one (at + 1) place [] [] differs-2 ∙ in-one place differs)
+
+  in-three : (place : ℕ) → at ≢ place → at + 1 ≢ place → at + 2 ≢ place → get_or three place [] ≡ get_or before place []
+  in-three place differs differs-2 differs-3 =
+      rw then-three (get_or-set-ne two (at + 2) place [] [] differs-3 ∙ in-two place differs differs-2)
+
+  four-taken : (a ≡ get_or before (at + 0) []) × (b ≡ get_or before (at + 1) []) × (c ≡ get_or before (at + 2) [])
+      × (d ≡ get_or before (at + 3) [])
+  four-taken =
+      (sym (is-there before at is-a) ∙ ap (λ place. get_or before place []) {x = at} {y = at + 0} omega, sym (is-there one (at + 1) is-b) ∙ in-one (at + 1) (λ same. omega only same),
+        sym (is-there two (at + 2) is-c) ∙ in-two (at + 2) (λ same. omega only same) (λ same. omega only same),
+        sym (is-there three (at + 3) is-d)
+          ∙ in-three (at + 3) (λ same. omega only same) (λ same. omega only same) (λ same. omega only same))
+
+  elsewhere : (place : ℕ) → (place < at) ⊎ (at + 4 ≤ place) → get_or all place [] ≡ get_or before place []
+  elsewhere place other =
+      rw then-all (get_or-set-ne three (at + 3) place [] [] (λ same. omega only (same, other))
+        ∙ in-three place (λ same. omega only (same, other)) (λ same. omega only (same, other)) (λ same. omega only (same, other)))
+
+pub impl-Tables-lend-returns-clause-gives : goal.impl-Tables-lend-returns-clause-gives-goal
+impl-Tables-lend-returns-clause-gives it =
+    let four = four-taken {before = it.args.self.old.lists} {one = it.borrow-deref_mut.new} {two = it.borrow-deref_mut-2.new}
+      {three = it.borrow-deref_mut-3.new} {all = it.borrow-deref_mut-4.new} {a = it.element-value.value}
+      {b = it.element-value-2.value} {c = it.element-value-3.value} {d = it.element-value-4.value} (4 * it.args.slot)
+      (grind) (grind) (grind) (grind) (grind) (grind) (grind) (grind) in
+    grind (four)
+
+pub impl-Tables-lend-returns-clause-others : goal.impl-Tables-lend-returns-clause-others-goal
+impl-Tables-lend-returns-clause-others it =
+    λ place other. ap (λ (lists : List (List ℕ)). get_or lists place []) (grind) ∙ elsewhere {before = it.args.self.old.lists} {one = it.borrow-deref_mut.new} {two = it.borrow-deref_mut-2.new}
+      {three = it.borrow-deref_mut-3.new} {all = it.borrow-deref_mut-4.new} {a = it.element-value.value}
+      {b = it.element-value-2.value} {c = it.element-value-3.value} {d = it.element-value-4.value} (4 * it.args.slot)
+      (grind) (grind) (grind) (grind) (grind) (grind) (grind) (grind) place other
+
 pub table_of-returns : goal.table_of-returns-goal
 table_of-returns it =
     elim it.if-at-len.branch [
@@ -115,3 +173,32 @@ impl-Tables-follow-returns-clause-all_of_these it =
 
 pub impl-Tables-follow-returns-clause-only_these : goal.impl-Tables-follow-returns-clause-only_these-goal
 impl-Tables-follow-returns-clause-only_these it = grind (whole it.args.words.now it.work_words-again.result)
+
+-- ## A table that is known to begin like the old one
+
+pub front-known : (same : ℕ) (old rest : List ℕ) → same ≤ length old
+    → (same_front old (take same old ++ rest) ≡ same + same_front (drop same old) rest)
+      × ((more : ℕ) → drop (same + more) (take same old ++ rest) ≡ drop more rest)
+front-known zero old rest _ = (omega, λ more. ap (λ n. drop n rest) {x = 0 + more} {y = more} omega)
+front-known (suc _) [] _ never = absurd (omega only never)
+front-known (suc same) (first ∷ old) rest few =
+    let (front, later) = front-known same old rest (omega only few) in
+    let is-same : eqb first first ≡ true = grind only in
+    (ap (λ test. cond test (suc (same_front old (take same old ++ rest))) 0) is-same ∙ ap suc front ∙ omega,
+      λ more. ap (λ n. drop n (first ∷ (take same old ++ rest))) {x = suc same + more} {y = suc (same + more)} omega ∙ later more)
+
+pub push_grown-returns : goal.push_grown-returns-goal
+push_grown-returns it =
+    let (old, rest, same) : List ℕ × List ℕ × ℕ = (it.args.old.now, it.args.rest.now, it.args.same) in
+    let (front, later) = front-known same old rest it.requires.0 in
+    let new = take same old ++ rest in
+    let more : it.same_front-more.result ≡ same_front (drop same old) rest =
+      it.same_front-more.ensures.is ∙ ap (λ list. same_front list rest) it.after.ensures.value in
+    let count : same + it.same_front-more.result ≡ same_front old new = ap (λ n. same + n) more ∙ sym front in
+    let fresh : it.after-2.result.now ≡ drop (same_front old new) new =
+      it.after-2.ensures.value ∙ sym (later it.same_front-more.result) ∙ ap (λ n. drop n new) count in
+    it.push_list.ensures.value
+      ∙ ap (λ words. words ++ list_words it.after-2.result.now) it.push.ensures.value
+      ∙ append_assoc it.args.words.old [ same + it.same_front-more.result ] (list_words it.after-2.result.now)
+      ∙ ap (λ n. it.args.words.old ++ (n ∷ list_words it.after-2.result.now)) count
+      ∙ ap (λ list. it.args.words.old ++ (same_front old new ∷ list_words list)) fresh

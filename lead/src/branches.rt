@@ -1,0 +1,173 @@
+//! The branches of a pass. For the GPU each is one more part, in a slot of its own. Its tables begin with the whole pages
+//! of the slot that it belongs to.
+//!
+//! Those can be many, and they are the same in each pass. So they are looked at once: `Front` says which of them the
+//! others have in the table of the branch's slot already.
+
+ghost { from Rattle.lead.specs use Front_known, Grows, Knows, Lent, Sized, owned, rows_of_fork };
+ghost { from Rattle.serve.specs.Forks use copies_of, tables_of };
+ghost { from Rattle.share.specs use part_fits, part_words, short };
+ghost { from native.List use get_or, length, set, take };
+ghost { from std.List use [], ◌++◌ };
+
+use crate::{copy, Others};
+use pool::{full_pages, Copied};
+use serve::{Engine, Fork, Part};
+use share::{push_grown, push_list, short, table_of, Rows};
+use std::vec::Vec;
+use wire::words::{after, front};
+
+/// The others' tables of the slot `branch` begin with the whole pages that the request in `owner` has up to `from`.
+#[derive(Copy, Clone)]
+pub struct Front {
+    pub branch: u32,
+    pub owner: u32,
+    pub from: u32,
+}
+
+/// A table that begins with so many pages of an older one.
+#[derive(Drop)]
+struct Grown {
+    same: usize,
+    rest: Vec<u32>,
+}
+
+impl Grown {
+    #[total]
+    fn is_short(&self) -> bool
+        ensures { result ≡ short (self.now.same + length self.now.rest) }
+    {
+        self.same < 4_294_967_296 && short(self.same + self.rest.len())
+    }
+}
+
+impl Others {
+    /// The copies that are left to make, and those of these branches.
+    #[total]
+    pub(crate) fn copies_with(&self, forks: &[Fork]) -> Vec<Copied>
+        ensures { result ≡ self.now.copies ++ copies_of forks.now }
+    {
+        let mut copies = Vec::new();
+        copies.extend_from_copies(self.copies.as_slice());
+        for fork in forks {
+            copies.extend_from_copies(fork.copies.as_slice());
+        }
+        copies
+    }
+
+    /// Adds the words of a branch of `owner`. They are the same as if it compared the whole tables. If they would be too
+    /// long, it says no.
+    #[total]
+    pub(crate) fn push_fork(&self, words: &mut Vec<u32>, engine: &Engine, owner: &Part, fork: &Fork) -> bool
+        requires knows { Knows self.now engine.now }
+        requires there { (owner.now.slot < engine.now.memory.count) × (4 * fork.now.part.slot + 4 ≤ length self.now.tables.lists) }
+        ensures fits {
+            result ≡ part_fits self.now.tables.lists (rows_of_fork engine.now.memory.slots.pool.tables owner.now fork.now)
+        }
+        ensures says {
+            result ≡ true → words.new
+            ≡ words.old ++ part_words self.now.tables.lists (rows_of_fork engine.now.memory.slots.pool.tables owner.now fork.now)
+        }
+    {
+        let first = self.grown(engine, owner, fork, 0);
+        let second = self.grown(engine, owner, fork, 1);
+        let third = self.grown(engine, owner, fork, 2);
+        let last = self.grown(engine, owner, fork, 3);
+        let part = &fork.part;
+        if !(short(part.tokens.len()) && short(part.drafts.len()) && first.is_short() && second.is_short() && third.is_short()
+            && last.is_short())
+        {
+            return false;
+        }
+        words.push(part.slot);
+        words.push(part.from);
+        push_list(words, part.tokens.as_slice());
+        push_list(words, part.drafts.as_slice());
+        let (lists, slot) = (self.tables.lists.as_slice(), part.slot as usize);
+        push_grown(words, table_of(lists, 4 * slot), first.same, first.rest.as_slice());
+        push_grown(words, table_of(lists, 4 * slot + 1), second.same, second.rest.as_slice());
+        push_grown(words, table_of(lists, 4 * slot + 2), third.same, third.rest.as_slice());
+        push_grown(words, table_of(lists, 4 * slot + 3), last.same, last.rest.as_slice());
+        true
+    }
+
+    /// The branch as a part. The tables that the others have of its slot go out of here with it.
+    #[total]
+    pub(crate) fn rows_of_fork(&mut self, engine: &Engine, owner: &Part, fork: &Fork) -> Rows
+        requires knows { Knows self.old engine.now }
+        requires size { Sized self.old engine.now.memory.count }
+        requires there { (owner.now.slot < engine.now.memory.count) × (fork.now.part.slot < engine.now.memory.count) }
+        ensures is { result ≡ rows_of_fork engine.now.memory.slots.pool.tables owner.now fork.now }
+        ensures lent { Lent [ result ] self.old self.new }
+        ensures knows { Knows self.new engine.now }
+    {
+        let first = self.grown(engine, owner, fork, 0);
+        let second = self.grown(engine, owner, fork, 1);
+        let third = self.grown(engine, owner, fork, 2);
+        let last = self.grown(engine, owner, fork, 3);
+        let part = &fork.part;
+        let mut tables = self.lend(part.slot);
+        grow(&mut tables, 0, &first);
+        grow(&mut tables, 1, &second);
+        grow(&mut tables, 2, &third);
+        grow(&mut tables, 3, &last);
+        Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
+    }
+
+    /// One of the tables of a branch, as what it has in common with the one that the others have of its slot. It looks at
+    /// no page that `Front` speaks of.
+    #[total]
+    fn grown(&self, engine: &Engine, owner: &Part, fork: &Fork, source: usize) -> Grown
+        requires knows { Knows self.now engine.now }
+        requires there { (owner.now.slot < engine.now.memory.count) × (source < 4) }
+        ensures {
+            Grows (get_or self.now.tables.lists (4 * fork.now.part.slot + source) [])
+                (get_or (tables_of engine.now.memory.slots.pool.tables owner.now fork.now) source []) result
+        }
+    {
+        let own = front(engine.memory().slots().row(owner.slot as usize, source), full_pages(owner.from, source));
+        let known = full_pages(self.known_front(engine, owner.slot, fork.part.slot), source);
+        let same = if known < own.len() { known } else { own.len() };
+        let mut rest = copy(after(own, same));
+        if source < fork.pages.len() {
+            rest.extend_from_copies(fork.pages[source].as_slice());
+        }
+        Grown { same, rest }
+    }
+
+    /// Up to which position the others' tables of `branch` begin with the pages of `owner`.
+    #[total]
+    fn known_front(&self, engine: &Engine, owner: u32, branch: u32) -> u32
+        requires knows { Knows self.now engine.now }
+        requires there { owner < engine.now.memory.count }
+        ensures { Front_known self.now.tables.lists engine.now (record { branch = branch; owner = owner; from = result }) }
+    {
+        if let Some(front) = self.front && front.branch == branch && front.owner == owner && let Some(_) = engine.job(owner) {
+            return front.from;
+        }
+        0
+    }
+}
+
+/// Whether there are the slots of a request and its branches.
+#[total]
+pub(crate) fn owned(count: u32, owner: &Part, forks: &[Fork]) -> bool
+    ensures { result ≡ owned count owner.now forks.now }
+{
+    for fork in forks {
+        if owner.slot >= count || fork.part.slot >= count {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn grow(tables: &mut Vec<Vec<u32>>, at: usize, grown: &Grown)
+    requires { at < length tables.old }
+    ensures { tables.new ≡ set tables.old at (take grown.now.same (get_or tables.old at []) ++ grown.now.rest) }
+{
+    let table = &mut tables[at];
+    table.truncate(grown.same);
+    table.extend_from_copies(grown.rest.as_slice());
+}

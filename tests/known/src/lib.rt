@@ -1,0 +1,107 @@
+//! Tells the other ranks of a pass, as `drive` does it.
+//!
+//! `drive` proves that the tables of a marked slot are those that the others know. The programs that use this don't, so
+//! it is looked at here, and a mark that is wrong is an error of the program. So is a wrong front of a branch.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Rattle.lead.specs use Begins, Front_known, Knows, Sized };
+ghost { from Rattle.serve.specs use job_of };
+ghost { from Rattle.share.specs use four_of };
+ghost { from native.List use length };
+
+use lead::branches::Front;
+use lead::{Others, Span};
+use pool::full_pages;
+use serve::{Engine, Fork, Part};
+use share::table_of;
+use std::vec::Vec;
+use wire::words::front as first;
+
+/// The message with all that a rank needs to run these parts, and the branches of the first of all parts.
+pub fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], forks: &[Fork]) -> Option<Vec<u32>> {
+    if !are_known(others, engine) {
+        return None;
+    }
+    let nobody = Part { slot: 0, from: 0, tokens: Vec::new(), drafts: Vec::new() };
+    let owner = if parts.len() > 0 { &parts[0] } else { &nobody };
+    let words = others.message(engine, span, parts, which, owner, forks)?;
+    let work = others.work(engine, span, parts, which, owner, forks)?;
+    others.sent(work, owner, forks);
+    Some(words)
+}
+
+fn are_known(others: &Others, engine: &Engine) -> bool
+    ensures knows { result ≡ true → Knows others.now engine.now }
+    ensures size { result ≡ true → Sized others.now engine.now.memory.count }
+{
+    let count = engine.memory().count();
+    if others.tables.lists.len() != 4 * count as usize || others.known.len() != count as usize {
+        return false;
+    }
+    let mut slot = 0;
+    while slot < count {
+        if others.known[slot as usize] && engine.job(slot).is_some() && !has_same(others, engine, slot) {
+            return false;
+        }
+        slot += 1;
+    }
+    match others.front {
+        Some(front) => front.owner < count && (engine.job(front.owner).is_none() || has_front(others, engine, &front)),
+        None => true,
+    }
+}
+
+fn has_front(others: &Others, engine: &Engine, front: &Front) -> bool
+    requires { front.now.owner < engine.now.memory.count }
+    ensures { result ≡ true → Front_known others.now.tables.lists engine.now front.now }
+{
+    let mut source = 0;
+    while source < 4 {
+        let own = engine.memory().slots().row(front.owner as usize, source);
+        let table = table_of(others.tables.lists.as_slice(), 4 * front.branch as usize + source);
+        if !begins(table, first(own, full_pages(front.from, source))) {
+            return false;
+        }
+        source += 1;
+    }
+    true
+}
+
+fn begins(table: &[u32], start: &[u32]) -> bool
+    ensures { result ≡ true → Begins start.now table.now }
+{
+    table.len() >= start.len() && is_same(first(table, start.len()), start)
+}
+
+fn has_same(others: &Others, engine: &Engine, slot: u32) -> bool
+    requires { slot < engine.now.memory.count }
+    ensures {
+        result ≡ true
+        → four_of others.now.tables.lists slot ≡ four_of engine.now.memory.slots.pool.tables slot
+    }
+{
+    let (slots, slot, lists) = (engine.memory().slots(), slot as usize, others.tables.lists.as_slice());
+    is_same(table_of(lists, 4 * slot), slots.row(slot, 0)) && is_same(table_of(lists, 4 * slot + 1), slots.row(slot, 1))
+        && is_same(table_of(lists, 4 * slot + 2), slots.row(slot, 2)) && is_same(table_of(lists, 4 * slot + 3), slots.row(slot, 3))
+}
+
+fn is_same(one: &[u32], other: &[u32]) -> bool
+    ensures { result ≡ true → one.now ≡ other.now }
+{
+    let (mut one, mut other) = (one, other);
+    loop {
+        match (one, other) {
+            ([], []) => return true,
+            ([a, ones @ ..], [b, others @ ..]) => {
+                if *a != *b {
+                    return false;
+                }
+                one = ones;
+                other = others;
+            }
+            _ => return false,
+        }
+    }
+}

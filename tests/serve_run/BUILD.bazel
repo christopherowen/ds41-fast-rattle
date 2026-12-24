@@ -13,8 +13,10 @@ rattle_binary(
         "//serve",
         "//share",
         "//step",
+        "//tests/known",
         "//turn",
         "//weave",
+        "//wire",
         "@rattle//library/std",
     ],
 )

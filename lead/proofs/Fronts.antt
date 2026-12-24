@@ -1,0 +1,293 @@
+-- What the others have of a branch's tables, and the parts of a pass that has branches.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Fronts ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.lead.crate.proofs.Tables use NoneHas, NoneOf, long-set, others-set, place-set
+from Rattle.lead.specs use
+    Are_free, Begins, Front_known, Knows, fork_rows, front_after, last_front, marked, not_in, owned, rows_of_fork, unmarked
+from Rattle.lead.types use Others, branches-Front as Front
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use entries_of
+from Rattle.serve.specs use job_of
+from Rattle.serve.specs.Forks use tables_of
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.share.specs use HaveTables, after, four_of, is_other, parts_fit, parts_words, set_tables
+from Rattle.share.types use Rows
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, get_or-set-ne, length, length-set, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Fronts of lists
+
+pub front-in-front : (same n : ℕ) (list rest : List ℕ) → same ≤ n → same ≤ length list
+    → take same (take n list ++ rest) ≡ take same list
+front-in-front zero _ _ _ _ _ = refl
+front-in-front (suc _) zero _ _ never _ = absurd (omega only never)
+front-in-front (suc _) (suc _) [] _ _ never = absurd (omega only never)
+front-in-front (suc same) (suc n) (one ∷ list) rest less long =
+    ap (one ∷◌) (front-in-front same n list rest (omega only less) (omega only long))
+
+pub long-front : (n : ℕ) (list rest : List ℕ) (same : ℕ) → same ≤ n → same ≤ length list → same ≤ length (take n list ++ rest)
+long-front _ _ _ zero _ _ = omega
+long-front zero _ _ (suc _) never _ = absurd (omega only never)
+long-front (suc _) [] _ (suc _) _ never = absurd (omega only never)
+long-front (suc n) (_ ∷ list) rest (suc same) less long =
+    let later = long-front n list rest same (omega only less) (omega only long) in omega only later
+
+pub put-back : (n : ℕ) (list : List ℕ) → take n list ++ drop n list ≡ list
+put-back zero _ = refl
+put-back (suc _) [] = refl
+put-back (suc n) (one ∷ list) = ap (one ∷◌) (put-back n list)
+
+pub taken-short : (n : ℕ) (list : List ℕ) → (length (take n list) ≤ n) × (length (take n list) ≤ length list)
+taken-short zero _ = (omega, omega)
+taken-short (suc _) [] = (omega, omega)
+taken-short (suc n) (_ ∷ list) = let (one, other) = taken-short n list in (omega only one, omega only other)
+
+-- ## Pages that a table has
+
+count-both : (page : ℕ) (one other : List ℕ) → count page (one ++ other) ≡ count page one + count page other
+count-both _ [] _ = omega
+count-both page (first ∷ one) other = let later = count-both page one other in omega only later
+
+count-front : (page n : ℕ) (list : List ℕ) → count page (take n list) ≤ count page list
+count-front _ zero _ = omega
+count-front _ (suc _) [] = omega
+count-front page (suc n) (first ∷ list) = let later = count-front page n list in omega only later
+
+is-there : (page place : ℕ) (lists : List (List ℕ)) → 0 < count page (get_or lists place [])
+    → get_elem? lists place ≡ Some (get_or lists place [])
+is-there _ _ [] never = absurd (omega only never)
+is-there _ zero (_ ∷ _) _ = refl
+is-there page (suc place) (_ ∷ lists) there = is-there page place lists there
+
+mod _ (tables : List (List ℕ)) (owner : Part) (free : List ℕ) where
+  one-held : (fork : Fork) (source : ℕ) (table : List ℕ) (page : ℕ) → source < 4
+      → table ≡ take (entries_of owner.from source / 64) (get_or tables (4 * owner.slot + source) []) ++ get_or fork.pages source []
+      → ((place : ℕ) (pages : List ℕ) → get_elem? fork.pages place ≡ Some pages → 0 < count page pages → 0 < count page free)
+      → 0 < count page table → ((which : ℕ) × (0 < count page (get_or tables which []))) ⊎ (0 < count page free)
+  one-held fork source table page _ is are-free there =
+      let whole = entries_of owner.from source / 64 in
+      let own = get_or tables (4 * owner.slot + source) [] in
+      let all = subst (λ list. 0 < count page list) is there in
+      let either : (0 < count page (take whole own)) ⊎ (0 < count page (get_or fork.pages source [])) =
+        omega only (all, count-both page (take whole own) (get_or fork.pages source [])) in
+      elim either [
+        | inl here ↦ inl (4 * owner.slot + source, (let less = count-front page whole own in omega only (here, less)))
+        | inr later ↦ inr (are-free source (get_or fork.pages source []) (is-there page source fork.pages later) later)
+      ]
+
+  pub forks-held : (forks : List Fork) → Are_free free forks → HaveTables tables free (fork_rows tables owner forks)
+  forks-held [] _ at _ _ _ _ never _ _ = absurd (grind only never)
+  forks-held (fork ∷ forks) are-free (suc at) place page part table is that there =
+      forks-held forks (λ at. are-free (suc at)) at place page part table is that there
+  forks-held (fork ∷ _) are-free zero place page part table is that there =
+      let found : get_elem? (tables_of tables owner fork) place ≡ Some table =
+        ap (λ those. get_elem? those place) (some-tables is) ∙ that in
+      pick place found
+    where
+      some-tables : Some (rows_of_fork tables owner fork) ≡ Some part → tables_of tables owner fork ≡ part.tables
+      some-tables is = grind only is
+      one : (source : ℕ) → source < 4 → get_elem? (tables_of tables owner fork) source ≡ Some table
+          → table ≡ take (entries_of owner.from source / 64) (get_or tables (4 * owner.slot + source) []) ++ get_or fork.pages source []
+          → ((which : ℕ) × (0 < count page (get_or tables which []))) ⊎ (0 < count page free)
+      one source below _ same = one-held fork source table page below same (λ place pages. are-free 0 place page fork pages refl) there
+      pick : (place : ℕ) → get_elem? (tables_of tables owner fork) place ≡ Some table
+          → ((which : ℕ) × (0 < count page (get_or tables which []))) ⊎ (0 < count page free)
+      pick zero is = one 0 omega is (grind only is)
+      pick (suc zero) is = one 1 omega is (grind only is)
+      pick (suc (suc zero)) is = one 2 omega is (grind only is)
+      pick (suc (suc (suc zero))) is = one 3 omega is (grind only is)
+      pick (suc (suc (suc (suc _)))) never = absurd (grind only never)
+
+pub both-held : (tables : List (List ℕ)) (free : List ℕ) (one other : List Rows) → HaveTables tables free one → HaveTables tables free other
+    → HaveTables tables free (one ++ other)
+both-held _ _ [] _ _ held at = held at
+both-held _ _ (_ ∷ _) _ held _ zero = held 0
+both-held tables free (_ ∷ one) other held held' (suc at) = both-held tables free one other (λ at. held (suc at)) held' at
+
+-- ## Parts one after the other
+
+pub after-both : (tables : List (List ℕ)) (one other : List Rows) → after tables (one ++ other) ≡ after (after tables one) other
+after-both _ [] _ = refl
+after-both tables (part ∷ one) other = after-both (set_tables tables (4 * part.slot) part.tables) one other
+
+pub marked-both : (known : List Bool) (one other : List Rows) → marked known (one ++ other) ≡ marked (marked known one) other
+marked-both _ [] _ = refl
+marked-both known (part ∷ one) other = marked-both (set known part.slot true) one other
+
+pub words-both : (tables : List (List ℕ)) (one other : List Rows)
+    → parts_words tables (one ++ other) ≡ parts_words tables one ++ parts_words tables other
+words-both _ [] _ = refl
+words-both tables (part ∷ one) other = grind (words-both tables one other, append_assoc)
+
+pub fit-append : (tables : List (List ℕ)) (one other : List Rows)
+    → parts_fit tables (one ++ other) ≡ (parts_fit tables one && parts_fit tables other)
+fit-append _ [] _ = refl
+fit-append tables (part ∷ one) other = grind (fit-append tables one other)
+
+pub fit-both : (tables : List (List ℕ)) (one other : List Rows) → parts_fit tables (one ++ other) ≡ true
+    → (parts_fit tables one ≡ true) × (parts_fit tables other ≡ true)
+fit-both _ [] _ fit = (refl, fit)
+fit-both tables (part ∷ one) other fit =
+    let (first, later) = fit-both tables one other (grind only fit) in (grind only (fit, first), later)
+
+-- What the parts don't have stays.
+pub tables-stay : (parts : List Rows) (tables : List (List ℕ)) (at : ℕ) → parts_fit tables parts ≡ true → NoneHas parts at
+    → get_or (after tables parts) at [] ≡ get_or tables at []
+tables-stay [] _ _ _ _ = refl
+tables-stay (part ∷ rest) tables at fit none =
+    let next = set_tables tables (4 * part.slot) part.tables in
+    let four : length part.tables ≡ 4 = grind only fit in
+    let later : parts_fit next rest ≡ true =
+      long-fit next tables (long-set tables (4 * part.slot) part.tables) rest ∙ (grind only fit) in
+    let away : (at < 4 * part.slot) ⊎ (4 * part.slot + length part.tables ≤ at) = omega only (none 0 part refl, four) in
+    tables-stay rest next at later (λ number. none (suc number)) ∙ others-set tables (4 * part.slot) part.tables at away
+  where
+    long-fit : (one other : List (List ℕ)) → length one ≡ length other → (parts : List Rows) → parts_fit one parts ≡ parts_fit other parts
+    long-fit _ _ _ [] = refl
+    long-fit one other long (part ∷ parts) = grind (long-fit one other long parts, long)
+
+pub marks-stay : (parts : List Rows) (known : List Bool) (slot : ℕ) → NoneOf parts slot
+    → get_or (marked known parts) slot false ≡ get_or known slot false
+marks-stay [] _ _ _ = refl
+marks-stay (part ∷ rest) known slot none =
+    marks-stay rest (set known part.slot true) slot (λ number. none (suc number))
+      ∙ get_or-set-ne known part.slot slot true false (none 0 part refl)
+
+none-has : {parts : List Rows} {slot : ℕ} → NoneOf parts slot → (source : ℕ) → source < 4 → NoneHas parts (4 * slot + source)
+none-has {slot} none source below part rows is =
+    let differs = none part rows is in
+    let either : (slot < rows.slot) ⊎ (rows.slot < slot) = omega only differs in
+    omega only (either, below)
+
+pub four-stay : (parts : List Rows) (tables : List (List ℕ)) (slot : ℕ) → parts_fit tables parts ≡ true → NoneOf parts slot
+    → four_of (after tables parts) slot ≡ four_of tables slot
+four-stay parts tables slot fit none =
+    let one : (source : ℕ) → source < 4 → get_or (after tables parts) (4 * slot + source) [] ≡ get_or tables (4 * slot + source) [] =
+      λ source below. tables-stay parts tables (4 * slot + source) fit (none-has none source below) in
+    grind only (one 0 omega, one 1 omega, one 2 omega, one 3 omega)
+
+pub none-both : {one other : List Rows} {slot : ℕ} → NoneOf one slot → NoneOf other slot → NoneOf (one ++ other) slot
+none-both {one = []} _ none part = none part
+none-both {one = _ ∷ _} none _ zero = none 0
+none-both {one = _ ∷ _} none none' (suc part) = none-both (λ part. none (suc part)) none' part
+
+-- ## Marks and fronts
+
+some-same : {one other : Rows} → Some one ≡ Some other → one ≡ other
+some-same is = grind only is
+
+cleared : (known : List Bool) (at : ℕ) → get_or (set known at false) at false ≡ false
+cleared [] _ = refl
+cleared (_ ∷ _) zero = refl
+cleared (_ ∷ known) (suc at) = cleared known at
+
+-- A slot that is still marked had the mark before, and is no branch.
+pub unmarked-some : (tables : List (List ℕ)) (owner : Part) (forks : List Fork) (known : List Bool) (slot : ℕ)
+    → get_or (unmarked known forks) slot false ≡ true
+    → (get_or known slot false ≡ true) × NoneOf (fork_rows tables owner forks) slot
+unmarked-some _ _ [] _ _ is = (is, λ _ _ never. absurd (grind only never))
+unmarked-some tables owner (fork ∷ forks) known slot is =
+    let (was, none) = unmarked-some tables owner forks (set known fork.part.slot false) slot is in
+    let differs : fork.part.slot ≢ slot = λ same.
+      let now = ap (λ at. get_or (set known at false) slot false) same ∙ cleared known slot in absurd (grind only (now, was)) in
+    (sym (get_or-set-ne known fork.part.slot slot false false differs) ∙ was, more {rows = rows_of_fork tables owner fork} differs none)
+  where
+    more : {rows : Rows} {rest : List Rows} → rows.slot ≢ slot → NoneOf rest slot → NoneOf (rows ∷ rest) slot
+    more differs _ zero _ is same = differs (ap (λ (one : Rows). one.slot) (some-same is) ∙ same)
+    more _ none (suc number) rows is same = none number rows is same
+
+pub not-in-some : (slot : ℕ) (front : Option Front) {one : Front} → not_in slot front ≡ Some one → (front ≡ Some one) × (one.branch ≢ slot)
+not-in-some _ None never = absurd (grind only never)
+not-in-some slot (Some front) {one} is = pick (eqb front.branch slot) refl
+  where
+    pick : (test : Bool) → eqb front.branch slot ≡ test → (Some front ≡ Some one) × (one.branch ≢ slot)
+    pick true gone = absurd (grind only (is, gone))
+    pick false other =
+        let same : Some front ≡ Some one = grind only (is, other) in (same, λ equal. absurd (grind only (same, other, equal)))
+
+pub front-after-some : (parts : List Rows) (front : Option Front) {one : Front} → front_after front parts ≡ Some one
+    → (front ≡ Some one) × NoneOf parts one.branch
+front-after-some [] _ is = (is, λ _ _ never. absurd (grind only never))
+front-after-some (part ∷ rest) front {one} is =
+    let (now, none) = front-after-some rest (not_in part.slot front) is in
+    let (was, differs) = not-in-some part.slot front now in
+    (was, more (λ same. differs (sym same)) none)
+  where
+    more : part.slot ≢ one.branch → NoneOf rest one.branch → NoneOf (part ∷ rest) one.branch
+    more differs _ zero _ is same = differs (ap (λ (one : Rows). one.slot) (some-same is) ∙ same)
+    more _ none (suc number) rows is same = none number rows is same
+
+-- The last branch.
+pub last-is : (tables : List (List ℕ)) (owner : Part) (fork : Fork) (forks : List Fork) (front : Option Front) {one : Front}
+    → last_front owner front (fork ∷ forks) ≡ Some one
+    → (before : List Rows) × (last : Fork) × (fork_rows tables owner (fork ∷ forks) ≡ before ++ [ rows_of_fork tables owner last ])
+      × (one ≡ record { branch = last.part.slot; owner = owner.slot; from = owner.from; })
+last-is _ _ fork [] _ is = ([], fork, refl, grind only is)
+last-is tables owner fork (next ∷ forks) _ is =
+    let (before, last, rows, same) = last-is tables owner next forks (Some (record { branch = fork.part.slot; owner = owner.slot; from = owner.from; })) is in
+    (rows_of_fork tables owner fork ∷ before, last, ap (rows_of_fork tables owner fork ∷◌) rows, same)
+
+-- The others know the front of the last branch.
+pub last-known : (lists : List (List ℕ)) (engine : Engine) (owner : Part) (before : List Rows) (last : Fork)
+    → parts_fit lists (before ++ [ rows_of_fork engine.memory.slots.pool.tables owner last ]) ≡ true
+    → Front_known (after lists (before ++ [ rows_of_fork engine.memory.slots.pool.tables owner last ])) engine
+        (record { branch = last.part.slot; owner = owner.slot; from = owner.from; })
+last-known lists engine owner before last fit source below =
+    let tables = engine.memory.slots.pool.tables in
+    let row = rows_of_fork tables owner last in
+    let first = after lists before in
+    let room : 4 * last.part.slot + 4 ≤ length lists = let one = (fit-both lists before [ row ] fit).1 in grind only one in
+    let there : get_or (after lists (before ++ [ row ])) (4 * last.part.slot + source) [] ≡ get_or row.tables source [] =
+      ap (λ those. get_or those (4 * last.part.slot + source) []) (after-both lists before [ row ])
+        ∙ place-set first (4 * last.part.slot) row.tables source (omega only (room, long before lists)) (omega only below) in
+    (get_or last.pages source [], there ∙ which source below)
+  where
+    long : (parts : List Rows) (lists : List (List ℕ)) → length (after lists parts) ≡ length lists
+    long [] _ = refl
+    long (part ∷ rest) lists = long rest (set_tables lists (4 * part.slot) part.tables) ∙ long-set lists (4 * part.slot) part.tables
+    which : (source : ℕ) → source < 4 → get_or (tables_of engine.memory.slots.pool.tables owner last) source []
+        ≡ take (entries_of owner.from source / 64) (get_or engine.memory.slots.pool.tables (4 * owner.slot + source) [])
+          ++ get_or last.pages source []
+    which zero _ = refl
+    which (suc zero) _ = refl
+    which (suc (suc zero)) _ = refl
+    which (suc (suc (suc zero))) _ = refl
+    which (suc (suc (suc (suc _)))) never = absurd (omega only never)
+
+-- A front is known as long as nobody changes the branch's tables.
+pub front-moved : {lists lists' : List (List ℕ)} {engine : Engine} {front : Front}
+    → ((source : ℕ) → source < 4 → get_or lists' (4 * front.branch + source) [] ≡ get_or lists (4 * front.branch + source) [])
+    → Front_known lists engine front → Front_known lists' engine front
+front-moved same known source below = let (rest, is) = known source below in (rest, same source below ∙ is)
+
+-- The tables of one slot are lent.
+pub lent-knows : {slot : ℕ} {before now : Others} {engine : Engine} → slot < length before.known
+    → now.known ≡ set before.known slot false → now.front ≡ not_in slot before.front
+    → ((at : ℕ) → is_other slot at → get_or now.tables.lists at [] ≡ get_or before.tables.lists at [])
+    → Knows before engine → Knows now engine
+lent-knows {slot} {before} {now} {engine} inside marks fronts others knows = record {
+  tables = λ other one marked job.
+      let marked-now : get_or (set before.known slot false) other false ≡ true = ap (λ those. get_or those other false) (sym marks) ∙ marked in
+      let differs : slot ≢ other = λ same.
+        let none = ap (λ at. get_or (set before.known at false) other false) same ∙ cleared before.known other in
+        absurd (grind only (none, marked-now)) in
+      let was = sym (get_or-set-ne before.known slot other false false differs) ∙ marked-now in
+      let same = still other differs in
+      (grind only (same 0 omega, same 1 omega, same 2 omega, same 3 omega)) ∙ knows.tables other one was job;
+  front = λ front one is job.
+      let (was, differs) = not-in-some slot before.front (sym fronts ∙ is) in
+      front-moved {engine = engine} (still front.branch (λ same. differs (sym same))) (knows.front front one was job);
+} where
+  still : (other : ℕ) → slot ≢ other → (source : ℕ) → source < 4
+      → get_or now.tables.lists (4 * other + source) [] ≡ get_or before.tables.lists (4 * other + source) []
+  still other differs source below =
+      let either : (other < slot) ⊎ (slot < other) = omega only differs in
+      others (4 * other + source) (omega only (either, below))

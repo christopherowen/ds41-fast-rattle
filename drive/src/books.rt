@@ -2,13 +2,14 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.begin.specs use way_at };
-ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, cached_by, origin_by };
+ghost { from Rattle.drive.specs use Blamed, CanRun, Tells, Told, cached_by, origin_by };
 ghost { from Rattle.guesses.specs use Right };
+ghost { from Rattle.lead.specs use Are_free, Knows, Sized, picked, with_forks, work_of };
 ghost { from Rattle.orders.specs use tokens_fit };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.slabs.specs use spare_in };
 ghost { from native.Bool use eqb };
-ghost { from native.List use length };
+ghost { from native.List use get_elem?, length };
 ghost { from std.Bool use Bool };
 ghost { from std.List use List, [] };
 
@@ -22,7 +23,7 @@ use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
 use drafts::Limits as Room;
 use forwards::flight::Flight;
 use guesses::{Branch, Guesses};
-use lead::{add_branches, Others, Span};
+use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
 use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
@@ -104,6 +105,7 @@ pub struct Books {
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
     ghost some: { 0 < settings.slab },
     ghost right: { Right guesses },
+    ghost known: { Sized others settings.slots },
 }
 
 impl Books {
@@ -113,6 +115,7 @@ impl Books {
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires some { 0 < settings.slab }
         ensures same { result.settings ≡ settings }
+        ensures knows { (engine : _) → Knows result.others engine }
     {
         let (mut limits, mut left) = (Vec::new(), settings.slots);
         while left > 0 {
@@ -164,6 +167,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures runs { (id : ℕ) → result ≡ Some id → CanRun self.old.settings request }
         ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
+        ensures others { self.new.others ≡ self.old.others }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
@@ -185,6 +189,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, id);
@@ -207,6 +213,7 @@ impl Books {
     #[total]
     fn map(&mut self, slabs: Vec<u32>)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         self.mapping = copy(slabs.as_slice());
         self.orders.push(Order::Map { slabs });
@@ -216,6 +223,7 @@ impl Books {
     #[total]
     pub fn open(&mut self, stepper: &Stepper)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         let backing = stepper.engine().memory().backing();
         self.pages = number(backing.away.len());
@@ -232,6 +240,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         for &slab in self.mapping.as_slice() {
             stepper.add_slab(slab);
@@ -244,6 +254,7 @@ impl Books {
     #[total]
     pub fn refused(&mut self) -> Vec<u32>
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         let mut slabs = Vec::new();
         slabs.append(&mut self.mapping);
@@ -257,6 +268,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         if let Some(_) = stepper.part() {
             return;
@@ -327,6 +340,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         let mut at = 0;
         while at < self.waiting.len() {
@@ -377,6 +392,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         let bad = self.pasts.spoiled(stepper.engine());
         for &slot in bad.as_slice() {
@@ -399,6 +416,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         let Some(job) = stepper.engine().job(slot) else {
             return;
@@ -411,7 +430,7 @@ impl Books {
         let Some(got) = stepper.restart(slot, starts(ways.as_slice()).as_slice()) else {
             return;
         };
-        self.others.copy(got.copies.as_slice());
+        self.others.begins(got.slot, got.copies.as_slice());
         let had = cached(ways.as_slice(), got.choice);
         note(&mut self.lines, job.id, had);
         if let Some(origin) = origin(ways.as_slice(), got.choice) {
@@ -433,6 +452,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         while self.waiting.len() > 0 {
             let one = &self.waiting[0];
@@ -488,7 +509,7 @@ impl Books {
             }
             lines.push(Line { id, sample, salt, cached });
             self.lines = lines;
-            self.others.copy(got.copies.as_slice());
+            self.others.begins(got.slot, got.copies.as_slice());
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
             let (mut orders, hold) = (begun.orders, begun.hold);
             self.orders.append(&mut orders);
@@ -503,6 +524,7 @@ impl Books {
     #[total]
     pub fn first(&mut self, token: Option<u32>)
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures others { self.new.others ≡ self.old.others }
     {
         if self.waiting.len() == 0 {
             return;
@@ -534,11 +556,13 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
     {
         if self.guessed {
             return None;
         }
-        let held = self.open(stepper.engine());
+        let held = self.held(stepper.engine());
         let order = {
             let writers = writers(stepper.engine(), self.lines.as_slice(), stage);
             if writers.len() == 0 {
@@ -559,7 +583,7 @@ impl Books {
 
     /// How many requests are open, with those that wait. `engine->reqs`.
     #[total]
-    fn open(&self, engine: &Engine) -> u32 {
+    fn held(&self, engine: &Engine) -> u32 {
         number(engine.memory().active().len()).saturating_add(number(self.waiting.len()))
     }
 
@@ -583,36 +607,37 @@ impl Books {
         self.guesses.ready(writers(engine, self.lines.as_slice(), stage).as_slice())
     }
 
-    /// The order for a pass with some of these parts, and what the mover has after it. Nothing if it wouldn't take it.
-    /// `forks` are the branches of the only part.
+    /// The order for a pass with some of these parts, and what the mover has after it. If the mover wouldn't take it, no order
+    /// goes out. Then nobody gets the books back, which say what the other ranks have. `forks` are the branches of the only
+    /// part.
     #[total]
     pub fn pass(
-        &mut self,
-        engine: &Engine,
-        span: &Span,
-        as_many: bool,
-        parts: &[Part],
-        which: &[usize],
-        forks: &[Fork],
-        stage: Stage,
-    ) -> Option<(Stage, Order)>
-        ensures same { self.new.settings ≡ self.old.settings }
-    {
-        let mut asked = asked_for(engine, self.lines.as_slice(), span.kind, parts, which)?;
-        let mut work = self.others.work(engine, span, parts, which)?;
-        if forks.len() > 0 {
-            let [part] = parts else {
-                return None;
-            };
-            if part.slot >= engine.memory().count() {
-                return None;
-            }
-            ask_too(&mut asked, forks);
-            add_branches(&mut work, engine, part, forks);
+        self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], forks: &[Fork], stage: Stage,
+    ) -> Option<(Books, Stage, Order)>
+        requires size { engine.now.memory.count ≡ self.settings.slots }
+        requires knows { Knows self.others engine.now }
+        requires free { Are_free engine.now.memory.slots.pool.free forks.now }
+        ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
+        ensures knows { (sent : _) → result ≡ Some sent → Knows sent.0.others engine.now }
+        ensures told {
+            (sent : _) → result ≡ Some sent
+            → (owner : _) × (get_elem? parts.now 0 ≡ Some owner) × Told self.others sent.0.others
+                (with_forks engine.now.memory.slots.pool.tables owner
+                  (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) sent.2
         }
-        let stage = stage.run(asked.as_slice(), &work)?;
-        let words = self.others.tell(&work)?;
-        Some((stage, Order::Run { as_many, asked, work: words }))
+    {
+        if parts.len() == 0 {
+            return None;
+        }
+        let owner = &parts[0];
+        let mut books = self;
+        let mut asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which)?;
+        ask_too(&mut asked, forks);
+        let words = books.others.message(engine, span, parts, which, owner, forks)?;
+        let work = books.others.work(engine, span, parts, which, owner, forks)?;
+        let stage = stage.run_held(asked.as_slice(), &work, engine.memory().slots())?;
+        books.others.sent(work, owner, forks);
+        Some((books, stage, Order::Run { as_many, asked, work: words }))
     }
 
     /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in
@@ -624,6 +649,7 @@ impl Books {
         ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
         ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
+        ensures others { self.new.others ≡ self.old.others }
     {
         let mut at = 0;
         while at < parts.len() && at < answers.len() {
@@ -646,6 +672,8 @@ impl Books {
         requires all { length forked.now ≡ length forks.now }
         ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others run.step.pass.engine }
+        ensures knows { (it : _) → result ≡ Some it → Knows self.new.others it.inner.engine }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
