@@ -178,6 +178,11 @@ def compare_unpacked(l):
 MATRIX = r'(layers|mtp)\.\d+\.(attn\.(wq_b|wo_a|wo_b|indexer\.wq_b)|ffn\.shared_experts\.w2)'
 same.only('rust', rf'^copy d2h host <- {MATRIX}\.(weight|scale) ', "ds41-fast copies a matrix that it packs too, "
           "but on the stream", 'start')
+# The drafter's `wq_b` and `wo_a` are whole in the pack, and each rank packs its quarter.
+for quarter in (10485760, 8388608, 10240, 8192) if same.rank else ():
+    part = rf'mtp\.\d\.attn\.(wq_b|wo_a)\.(weight|scale)\+{same.rank * quarter} {quarter} '
+    same.only('rust', f'^copy d2h host <- {part}', "ds41-fast copies the part of a matrix that it packs too, but on "
+              "the stream", 'start')
 same.only('rust', rf'^((allocate|free) device|fill|copy d2h host <-) {MATRIX}\.wrong\b', "ds41-fast counts what the "
           "packed matrix has wrong in a buffer without a name", 'start')
 same.only('rust', rf'^((allocate|free) device|copy h2d) {MATRIX}\.columns(_scale)?\b', "ds41-fast copies these columns "

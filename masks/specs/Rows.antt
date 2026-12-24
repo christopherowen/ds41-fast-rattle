@@ -1,0 +1,35 @@
+-- Rows of bits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌*◌
+from Rattle.grammar.specs use bit
+from native.Bool use eqb, ltb
+from native.List use get_or, length, replicate
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub width_of : ℕ → ℕ
+width_of tokens = cond (eqb (tokens % 32) 0) (tokens / 32) (tokens / 32 + 1)
+
+-- Whether a row with this many words has a bit for the token.
+abbrev pub inside : (width token : ℕ) → Bool
+inside width token = ltb (token / 32) width
+
+abbrev pub allows : List ℕ → (token : ℕ) → Bool
+allows row token = cond (inside (length row) token) (bit (get_or row (token / 32) 0) (token % 32)) false
+
+abbrev pub zeros : ℕ → List ℕ
+zeros width = replicate width 0
+
+-- Whether it is so for one of the tokens below `count`.
+abbrev pub some_below : (count : ℕ) → (ℕ → Bool) → Bool
+some_below zero _ = false
+some_below (suc count) may = may count || some_below count may
+
+-- What a row of this width is if these tokens may come. There is none if none of them has a bit in it.
+abbrev pub RowFor : (may : ℕ → Bool) → (width : ℕ) → Option (List ℕ) → Type 0
+RowFor may width none = some_below (32 * width) may ≡ false
+RowFor may width (some row) =
+    (some_below (32 * width) may ≡ true) × (length row ≡ width)
+      × ((token : ℕ) → allows row token ≡ (inside width token && may token))

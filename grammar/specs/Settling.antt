@@ -1,0 +1,27 @@
+-- States that differ only in a count that doesn't matter yet.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.grammar.types use state-Place as Place, state-State as State
+from RattleGenerated.Prelude use leb
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.Option use Option, none, some
+
+abbrev pub fits : (least : ℕ) → (most : Option ℕ) → Bool
+fits _ none = true
+fits least (some most) = leb least most
+
+-- If so many more characters fit, the count may be the least one. If they aren't enough, it may be one from which they are
+-- just enough.
+abbrev pub settled_count : (least : ℕ) → (most : Option ℕ) → (count longest : ℕ) → ℕ
+settled_count least most count longest =
+    cond (leb count least && (leb longest (least - count) && fits least most)) (least - longest) (elim most [
+      | none ↦ count
+      | some most ↦ cond (leb least count && (leb count most && leb longest (most - count))) least count
+    ])
+
+abbrev pub settled_place : Place → (longest : ℕ) → Place
+settled_place (Place.Text least most count char) longest = Place.Text least most (settled_count least most count longest) char
+settled_place place _ = place
+
+abbrev pub settled : State → (longest : ℕ) → State
+settled state longest = record { stack = state.stack; place = settled_place state.place longest; gap = state.gap; }

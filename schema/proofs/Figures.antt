@@ -1,0 +1,147 @@
+-- Numbers.
+from RattleGenerated.Prelude use ThisTarget
+mod Figures {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.schema.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs use is_digit
+from Rattle.schema.specs use after_digits, all_zero, digits_of, power_of, size_of, zeros_after, zeros_at_end
+from Rattle.schema.specs.Lemmas.Numbers use few-zeros, grows, is-small, no-digit, not-less, one-digit, too-large
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, take, take_of_length-le
+from native.Nat use pow-suc
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+shifted : (a b : ℕ) → a * (b * 10) ≡ (10 * a) * b
+shifted a b = grind
+
+suc-is : (i : ℕ) {next : ℕ} → next ≡ i + 1 → next ≡ suc i
+suc-is i is = omega only is
+
+pub number-split_digits-loop-at-preserved : goal.number-split_digits-loop-at-preserved-goal
+number-split_digits-loop-at-preserved known =
+    let text = known.args.text.now in
+    let (below, front, rest) = known.loop-at.invariant in
+    let next = suc-is known.loop-at.at known.at.is in
+    let digit : is_digit known.element-text.value ≡ true = grind_qf only (known.if-text.is, known.if-text-le57.is) in
+    let (one, two) = one-digit text known.loop-at.at known.element-text.value known.element-text.is digit front rest in
+    (omega only (known.if-at-len.is, known.len.ensures.value, known.at.is),
+      subst (λ at. digits_of text ≡ take at text ++ digits_of (drop at text)) (sym next) one,
+      subst (λ at. after_digits text ≡ after_digits (drop at text)) (sym next) two)
+
+over : (text : List ℕ) (at : ℕ) → length text ≤ at → (digits_of (drop at text) ≡ []) × (after_digits (drop at text) ≡ drop at text)
+over text at long = let none_left = drop_of_length-le text long in rw (none_left) (refl, refl)
+
+pub number-split_digits-returns-clause-front : goal.number-split_digits-returns-clause-front-goal
+number-split_digits-returns-clause-front known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let (below, front, rest) = known.loop-at.invariant in
+    let ends : digits_of (drop at text) ≡ [] =
+        elim known.not-then-at-len.branch [
+          | inl way ↦ (over text at (omega only (way.if-at-len.is, known.len.ensures.value))).0
+          | inr (inl way) ↦ (no-digit text at way.element-text.value way.element-text.is (grind_qf only way.if-text.is)).0
+          | inr (inr way) ↦ (no-digit text at way.element-text.value way.element-text.is (grind_qf only way.if-text-le57.is)).0
+        ] in
+    known.split_at.ensures.front ∙ sym (append-nil (take at text)) ∙ ap (take at text ++◌) (sym ends) ∙ sym front
+
+pub number-split_digits-returns-clause-after : goal.number-split_digits-returns-clause-after-goal
+number-split_digits-returns-clause-after known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let (below, front, rest) = known.loop-at.invariant in
+    let ends : after_digits (drop at text) ≡ drop at text =
+        elim known.not-then-at-len.branch [
+          | inl way ↦ (over text at (omega only (way.if-at-len.is, known.len.ensures.value))).1
+          | inr (inl way) ↦ (no-digit text at way.element-text.value way.element-text.is (grind_qf only way.if-text.is)).1
+          | inr (inr way) ↦ (no-digit text at way.element-text.value way.element-text.is (grind_qf only way.if-text-le57.is)).1
+        ] in
+    known.split_at.ensures.rest ∙ sym ends ∙ sym rest
+
+pub number-power_of-returns-then-power-gt1000000 : goal.number-power_of-returns-then-power-gt1000000-goal
+number-power_of-returns-then-power-gt1000000 known =
+    let digits = known.args.digits.now in
+    let rest = known.borrow-next.new in
+    let all : value_after known.power.result rest ≡ value_after 0 digits =
+        grind only (known.next.ensures.value, known.in-Some.is, known.loop-digit.invariant, known.power.is, known.saturating_sub.ensures.value) in
+    let more = grows known.power.result rest in
+    let large : leb (value_after 0 digits) 1000000 ≡ false =
+        let it : 1000000 < value_after 0 digits = omega only (all, more, known.if-power-gt1000000.is) in grind_qf only it in
+    rw (large) refl
+
+pub number-zeros_at_end-loop-at-preserved : goal.number-zeros_at_end-loop-at-preserved-goal
+number-zeros_at_end-loop-at-preserved known =
+    let digits = known.args.digits.now in
+    let at = known.loop-at.at in
+    let (below, few, same) = known.loop-at.invariant in
+    let next = suc-is at known.at.is in
+    let split = ap (zeros_after known.loop-at.count) (drop_at digits at known.element-digits.is) in
+    let count : (known.if-digits-eq48.value ≤ at + 1)
+        × (known.if-digits-eq48.value ≡ cond (eqb known.element-digits.value 48) (known.loop-at.count + 1) 0) =
+      elim known.if-digits-eq48.branch [
+        | inl way ↦ (omega only (way.value-is, few), grind_qf only (way.value-is, way.if-digits-eq48.is))
+        | inr way ↦ (omega only way.value-is, grind_qf only (way.value-is, way.if-digits-eq48.is))
+      ] in
+    (omega only (known.loop-at-test.is, known.len.ensures.value, known.at.is), omega only (count.0, known.at.is),
+      ap (λ at. zeros_after known.if-digits-eq48.value (drop at digits)) next ∙ ap (λ count. zeros_after count (drop (suc at) digits)) (count.1)
+        ∙ sym split ∙ same)
+
+can-drop : (none_there whole negative : Bool) (part free above : ℕ) → (none_there || leb part (free + above)) ≡ true → none_there ≡ false
+    → part ≤ free + above
+can-drop true _ _ _ _ _ _ never = absurd (grind_qf only never)
+can-drop false _ _ part free above is _ = grind_qf only is
+
+fits-in : {digits : List ℕ} {part below above count over up : ℕ} → (is_zero whole : Bool)
+    → whole ≡ (all_zero digits || leb (part + below) (zeros_at_end digits + above)) → whole ≡ true → is_zero ≡ all_zero digits → is_zero ≡ false
+    → over ≡ part + below → up ≡ above → count ≡ length digits → over - up ≤ count
+fits-in {digits} {part} {below} {above} {count} {over} {up} is_zero whole is so same isnt a b c =
+    let fits = can-drop (all_zero digits) true true (part + below) (zeros_at_end digits) above (sym is ∙ so) (sym same ∙ isnt) in
+    let few = few-zeros 0 digits in
+    omega only (fits, few, a, b, c)
+
+pub number-impl-Number-natural-cast-dropped : goal.number-impl-Number-natural-cast-dropped-goal
+number-impl-Number-natural-cast-dropped known =
+    let it = known.args.self.now in
+    let few = fits-in {digits = it.digits} known.is_zero.result known.is_whole.result known.is_whole.ensures.value known.if-not-is_whole.is
+        known.is_zero.ensures.value known.if-is_zero.is known.over.is known.above.is
+        (known.len-count.ensures.value ∙ ap length known.as_slice-digits.ensures.value) in
+    omega only (few, known.len-count.range)
+
+pub number-impl-Number-natural-overflow_sub-result : goal.number-impl-Number-natural-overflow_sub-result-goal
+number-impl-Number-natural-overflow_sub-result known =
+    let it = known.args.self.now in
+    let few = fits-in {digits = it.digits} known.is_zero.result known.is_whole.result known.is_whole.ensures.value known.if-not-is_whole.is
+        known.is_zero.ensures.value known.if-is_zero.is known.over.is known.above.is
+        (known.len-count.ensures.value ∙ ap length known.as_slice-digits.ensures.value) in
+    elim known.if-over-above.branch [
+      | inl way ↦ omega only (few, way.dropped-is, way.dropped.is)
+      | inr way ↦ omega only way.dropped-is
+    ]
+
+pub number-size_of-returns-then-size : goal.number-size_of-returns-then-size-goal
+number-size_of-returns-then-size known =
+    let digits = known.args.digits.now in
+    let rest = known.borrow-next.new in
+    let all : value_after known.size.result rest ≡ value_after 0 digits =
+        grind only (known.next.ensures.value, known.in-Some.is, known.loop-digit.invariant, known.size.is, known.saturating_sub.ensures.value) in
+    let more = grows known.size.result rest in
+    let larger = not-less (value_after 0 digits) known.args.zeros in
+    too-large (value_after 0 digits * 10 ^ known.args.zeros) (omega only (all, more, larger, known.if-size.is))
+
+pub number-size_of-returns-then-size-2 : goal.number-size_of-returns-then-size-2-goal
+number-size_of-returns-then-size-2 known =
+    let digits = known.args.digits.now in
+    let left = known.loop-left.left in
+    let one : left ≡ suc (left - 1) = omega only known.loop-left-test.is in
+    let power : 10 ^ left ≡ 10 ^ (left - 1) * 10 = ap (10 ^◌) one ∙ pow-suc 10 (left - 1) in
+    let all : known.loop-left.size * (10 ^ (left - 1) * 10) ≡ value_after 0 digits * 10 ^ known.args.zeros =
+        ap (known.loop-left.size *◌) (sym power) ∙ known.loop-left.invariant.1 in
+    let moved : known.loop-left.size * (10 ^ (left - 1) * 10) ≡ (10 * known.loop-left.size) * 10 ^ (left - 1) = shifted known.loop-left.size (10 ^ (left - 1)) in
+    let larger = not-less (10 * known.loop-left.size) (left - 1) in
+    too-large (value_after 0 digits * 10 ^ known.args.zeros) (omega only (all, moved, larger, known.size.is, known.if-size-2.is))

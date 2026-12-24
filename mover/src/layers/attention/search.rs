@@ -341,6 +341,8 @@ impl Search {
                 self.score(on, asking, scan, slots, rows, to, SEEDS, true, false)?;
                 self.find_cutoffs(on, asking, scan, 0, longest, None, rows)?;
             }
+            // It only says how many blocks have a part of the pages each. ds41-fast goes by entries, and records a graph
+            // with the count of its first pass. So where two tokens have one entry, it has 48 up to token 32,767.
             let parts = if some_far { 96 } else { 48 };
             self.score(on, asking, scan, slots, rows, to, parts, false, screens)?;
             return self.take(on, asking, scan, rows, to, (48 / m).clamp(1, 8));

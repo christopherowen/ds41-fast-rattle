@@ -210,7 +210,8 @@ impl Attention {
         if shares_mixes {
             stream.wait_for(&self.few.shared)?;
         }
-        let ahead = (m <= WAITS).then(|| stream.read(&own.up.weight, ..WAITS_BYTES)).transpose()?;
+        let from = rank * (own.up.weight.len() / RANKS);
+        let ahead = (m <= WAITS).then(|| stream.read(&own.up.weight, from..from + WAITS_BYTES)).transpose()?;
         ring.wait_placed(stream, count, ahead.as_ref())?;
         if shares_mixes {
             rows.balance_sent(on, mix, half.starts, m, &self.few)?;

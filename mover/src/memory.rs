@@ -217,7 +217,8 @@ impl<T> Deref for Fixed<T> {
 }
 
 impl<T: Plain> Fixed<T> {
-    /// Some of its bytes, as other elements and with a name of their own.
+    /// Some of its bytes, as other elements and with a name of their own. If that is the name of the whole, the trace
+    /// says where in it they are.
     pub fn part<U: Plain>(&self, name: &str, bytes: Range<usize>) -> Result<Fixed<U>> {
         let all = self.len * size_of::<T>();
         check!(bytes.start <= bytes.end && bytes.end <= all, "`{name}` isn't inside of `{}`", self.name);
@@ -226,7 +227,7 @@ impl<T: Plain> Fixed<T> {
         check!(bytes.len().is_multiple_of(size_of::<U>()), "`{name}` ends inside of an element");
         check!(address.is_multiple_of(align_of::<U>() as u64), "`{name}` isn't aligned for its elements");
         // An empty part may start where something else does.
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && name != self.name() {
             self.memory.device.name(Named::Bytes(address), name);
         }
         Ok(Fixed(Buffer { memory: Rc::clone(&self.memory), name: name.into(), start, len, kind: PhantomData }))

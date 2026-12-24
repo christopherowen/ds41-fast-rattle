@@ -1,0 +1,125 @@
+-- Numbers as they are written.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs use is_digit
+from Rattle.schema.types use number-Number as Number
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub is_empty : {A : Type 0} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub starts_with : (byte : ℕ) → List ℕ → Bool
+starts_with _ [] = false
+starts_with byte (c ∷ _) = eqb c byte
+
+-- Without the first byte.
+abbrev pub later : List ℕ → List ℕ
+later [] = []
+later (_ ∷ rest) = rest
+
+abbrev pub digits_of : List ℕ → List ℕ
+digits_of [] = []
+digits_of (c ∷ rest) = cond (is_digit c) (c ∷ digits_of rest) []
+
+abbrev pub after_digits : List ℕ → List ℕ
+after_digits [] = []
+after_digits (c ∷ rest) = cond (is_digit c) (after_digits rest) (c ∷ rest)
+
+abbrev pub all_zero : List ℕ → Bool
+all_zero [] = true
+all_zero (c ∷ rest) = eqb c 48 && all_zero rest
+
+-- ## Reading
+
+-- The digits after the point, and the rest. There has to be a digit after a point.
+abbrev pub open_fraction : List ℕ → Option (List ℕ × List ℕ)
+open_fraction text =
+    cond (starts_with 46 text)
+      (cond (is_empty (digits_of (later text))) none (some (digits_of (later text), after_digits (later text))))
+      (some ([], text))
+
+abbrev pub is_sign : List ℕ → Bool
+is_sign text = starts_with 45 text || starts_with 43 text
+
+abbrev pub after_sign : List ℕ → List ℕ
+after_sign text = cond (is_sign text) (later text) text
+
+-- What comes after the `e`: whether there is a minus, and the digits up to the end of the text.
+abbrev pub after_e : List ℕ → Option (Bool × List ℕ)
+after_e text =
+    cond (is_empty (digits_of (after_sign text)) || not (is_empty (after_digits (after_sign text)))) none
+      (some (starts_with 45 text, digits_of (after_sign text)))
+
+abbrev pub open_power : List ℕ → Option (Bool × List ℕ)
+open_power [] = some (false, [])
+open_power (c ∷ rest) = cond (eqb c 101 || eqb c 69) (after_e rest) none
+
+-- At most a million.
+abbrev pub power_of : List ℕ → Option ℕ
+power_of digits = cond (leb (value_after 0 digits) 1000000) (some (value_after 0 digits)) none
+
+abbrev pub number_with : (negative : Bool) (front part : List ℕ) (is_below : Bool) → Option ℕ → Option Number
+number_with _ _ _ _ none = none
+number_with negative front part is_below (some power) = some (record {
+  negative = negative;
+  digits = front ++ part;
+  part = length part;
+  above = cond is_below 0 power;
+  below = cond is_below power 0;
+})
+
+abbrev pub read_power : (negative : Bool) (front part : List ℕ) → Option (Bool × List ℕ) → Option Number
+read_power _ _ _ none = none
+read_power negative front part (some (is_below, digits)) =
+    number_with negative front part is_below (cond (all_zero (front ++ part)) (some 0) (power_of digits))
+
+abbrev pub read_part : (negative : Bool) (front : List ℕ) → Option (List ℕ × List ℕ) → Option Number
+read_part _ _ none = none
+read_part negative front (some (part, rest)) = read_power negative front part (open_power rest)
+
+-- Zero has no more digits before the point.
+abbrev pub is_front : List ℕ → Bool
+is_front front = not (is_empty front) && not (starts_with 48 front && ltb 1 (length front))
+
+abbrev pub read_size : (negative : Bool) → List ℕ → Option Number
+read_size negative text = cond (is_front (digits_of text)) (read_part negative (digits_of text) (open_fraction (after_digits text))) none
+
+abbrev pub read_number : List ℕ → Option Number
+read_number text = cond (starts_with 45 text) (read_size true (later text)) (read_size false text)
+
+-- ## Whole numbers
+
+-- How many zeros stand at the end, `count` of them so far.
+abbrev pub zeros_after : (count : ℕ) → List ℕ → ℕ
+zeros_after count [] = count
+zeros_after count (c ∷ rest) = zeros_after (cond (eqb c 48) (count + 1) 0) rest
+
+abbrev pub zeros_at_end : List ℕ → ℕ
+zeros_at_end = zeros_after 0
+
+-- Whether only zeros stand after the point, once it was moved.
+abbrev pub is_whole : Number → Bool
+is_whole number =
+    all_zero number.digits || leb (number.part + number.below) (zeros_at_end number.digits + number.above)
+
+abbrev pub if_small : ℕ → Option ℕ
+if_small size = cond (ltb size (2 ^ 64)) (some size) none
+
+abbrev pub size_of : (digits : List ℕ) (zeros : ℕ) → Option ℕ
+size_of digits zeros = if_small (value_after 0 digits * 10 ^ zeros)
+
+-- The digits before the point, once it was moved, and the zeros that this adds.
+abbrev pub moved : Number → List ℕ
+moved number = take (length number.digits - (number.part + number.below - number.above)) number.digits
+
+abbrev pub natural_of : Number → Option ℕ
+natural_of number =
+    cond (all_zero number.digits) (some 0)
+      (cond (number.negative || not (is_whole number)) none (size_of (moved number) (number.above - (number.part + number.below))))

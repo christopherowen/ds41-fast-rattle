@@ -148,7 +148,7 @@ def tile_scales_of_rows(l): return tile_scales(l, 1)
 @same.launch('sb_swizzle_sfb_blk32_kernel')
 def tile_scales_of_a_matrix(l): return tile_scales(l, 32)
 
-same.only('cpp', r'^launch sb_swizzle_sfb_blk32_kernel .*\.(attn\.w\w+|shared_experts\.w\d)\.scale, ',
+same.only('cpp', r'^launch sb_swizzle_sfb_blk32_kernel .*\.(attn\.w\w+|shared_experts\.w\d)\.scale(\+\d+)?, ',
           "cuBLASLt never multiplies with these, since prompts of so many rows have other kernels", 'start')
 for side, ours in ('cpp', 'sb_swizzle_sfa_kernel'), ('rust', r'tile_scales .*\(d_act_scale'):
     same.only(side, f'^(multiply |launch {ours})',
@@ -289,10 +289,15 @@ def pair_tokens(l):
 
 CARRY, WAITING = 64 * 3 * 512, 64 * 3
 
+# The number of `prefill_sliced` in ds41-fast, which depends on how many passes come before it.
+SLICED = 16
+
 def number_of(number):
-    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there."""
+    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`. That can't blame a wrong
+    slot: each slot has its own word for the last pass that wrote something bad, and one for the last pass that doesn't
+    count any more. Both come from the mover's own count, which only grows (`faults.rs`)."""
     number = int(number)
-    return '~' if number == 16 else number + 2 * (number > 16)
+    return '~' if number == SLICED else number + 2 * (number > SLICED)
 
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):
@@ -621,7 +626,13 @@ def project_queries(l):
     word = 8 if is_wide else 1
     assert (for_queries, for_keys, width, zero) == ('320', '128', '5120', '0')
     # The drafter gives the kernel only this rank's rows of its matrices.
-    parts = 1 if q.startswith('mtp.') else 4
+    parts = 4
+    if q.startswith('mtp.'):
+        at = lambda name, bytes: f'{name}+{bytes}' if bytes else name
+        q_row, k_row = map(int, starts)
+        q, q_scale = at(q, q_row * 5120), at(q_scale, q_row * 5)
+        k, k_scale = at(k, k_row * 5120), at(k_scale, k_row * 5)
+        parts, starts = 1, (0, 0)
     # The ring's memory gets the numbers, and nobody reads the buffer that ds41-fast names too.
     return f'project_queries_{room}' + '_wide' * is_wide + '_early' * (early == 'true'), [
         x, 320 * m, scales, 160 * m // word, q, parts * 320 * 320, q_scale, parts * 320 * 5 // word, k,

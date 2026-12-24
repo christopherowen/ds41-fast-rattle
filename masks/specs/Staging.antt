@@ -1,0 +1,73 @@
+-- The rows of a batch, and their message.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.masks.specs.Rows use zeros
+from Rattle.masks.types use staged-Head as Head, staged-Message as Message, staged-Staged as Staged
+from Rattle.wire.specs use AreWords, bytes
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub count_known : List (Option (List ℕ)) → ℕ
+count_known [] = 0
+count_known (none ∷ rows) = count_known rows
+count_known (some _ ∷ rows) = suc (count_known rows)
+
+abbrev pub are_wide : (width : ℕ) → List (Option (List ℕ)) → Bool
+are_wide _ [] = true
+are_wide width (none ∷ rows) = are_wide width rows
+are_wide width (some row ∷ rows) = eqb (length row) width && are_wide width rows
+
+abbrev pub staged_fits : Staged → Bool
+staged_fits staged =
+    are_wide staged.width staged.rows && ltb 0 (length staged.rows) && ltb (length staged.rows) 513 && ltb 0 staged.width
+      && ltb staged.width 4105
+
+-- What comes after the header: a byte for each row, 1 if it is known, and then the words of the known rows.
+abbrev pub flags_of : List (Option (List ℕ)) → List ℕ
+flags_of [] = []
+flags_of (none ∷ rows) = 0 ∷ flags_of rows
+flags_of (some _ ∷ rows) = 1 ∷ flags_of rows
+
+abbrev pub words_of : List (Option (List ℕ)) → List ℕ
+words_of [] = []
+words_of (none ∷ rows) = words_of rows
+words_of (some row ∷ rows) = row ++ words_of rows
+
+abbrev pub message : Staged → Message
+message staged = record {
+  head = record { rows = length staged.rows; width = staged.width; known = count_known staged.rows; };
+  payload = flags_of staged.rows ++ bytes (words_of staged.rows);
+}
+
+abbrev pub AreRows : Staged → Type 0
+AreRows staged = AreWords (words_of staged.rows)
+
+-- What the GPU gets.
+abbrev pub flat : (width : ℕ) → List (Option (List ℕ)) → List ℕ
+flat _ [] = []
+flat width (none ∷ rows) = zeros width ++ flat width rows
+flat width (some row ∷ rows) = row ++ flat width rows
+
+abbrev pub open_head : Head → Option ℕ
+open_head head =
+    cond (eqb head.rows 0 || ltb 512 head.rows || eqb head.width 0 || ltb 4104 head.width || ltb head.rows head.known) none
+      (some (head.rows + 4 * (head.known * head.width)))
+
+abbrev pub row_first : Option (List ℕ) → Option (List (Option (List ℕ))) → Option (List (Option (List ℕ)))
+row_first _ none = none
+row_first row (some rows) = some (row ∷ rows)
+
+abbrev pub rows_first : List (Option (List ℕ)) → Option (List (Option (List ℕ))) → Option (List (Option (List ℕ)))
+rows_first _ none = none
+rows_first known (some rows) = some (known ++ rows)
+
+abbrev pub unpack : (width : ℕ) → (flags words : List ℕ) → Option (List (Option (List ℕ)))
+unpack _ [] [] = some []
+unpack _ [] (_ ∷ _) = none
+unpack width (zero ∷ flags) words = row_first none (unpack width flags words)
+unpack width (suc zero ∷ flags) words =
+    cond (ltb (length words) width) none (row_first (some (take width words)) (unpack width flags (drop width words)))
+unpack _ (suc (suc _) ∷ _) _ = none

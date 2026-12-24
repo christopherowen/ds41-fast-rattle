@@ -1,0 +1,16 @@
+//! Which tokens may come next in an answer that has to follow a `Grammar`.
+//!
+//! A `Vocabulary` has the bytes of each token. A row has a bit for each token, and `Session::rows` makes the row for
+//! the next token and those for the tokens after a few drafts. `Session::advance` goes on with the token that was
+//! taken. `Seen` keeps rows that were made. `staged` has the rows of all slots and how they are sent to the other
+//! ranks.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod row;
+pub mod seen;
+pub mod session;
+pub mod staged;
+pub mod vocabulary;
+mod walk;

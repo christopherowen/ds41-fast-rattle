@@ -29,7 +29,7 @@ pub natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
 natural-one zero _ = refl
 natural-one (suc n) small = grind only (small)
 
-hex-back : (value : ℕ) → value < 16 → hex_value (hex_digit value) ≡ Some value
+pub hex-back : (value : ℕ) → value < 16 → hex_value (hex_digit value) ≡ Some value
 hex-back value small = grind only small
 
 one-back : (c : ℕ) (rest : List ℕ) → read_from Plain (escape c ++ rest) ≡ before [ c ] (read_from Plain rest)

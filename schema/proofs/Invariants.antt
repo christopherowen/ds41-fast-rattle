@@ -1,0 +1,196 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.schema.crate.given as given
+use Rattle.schema.specs as specs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.schema.types use
+    json-Entry as Entry, json-Entry-list-back, json-Json as Json, read-Kept as Kept, read-Types as Types, read-Words as Words,
+    tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
+from Rattle.grammar.types use node-Node as Node
+from Rattle.grammar.specs use names_from, reps
+from RattleOwnership.References use MutValue, RefValue
+from native.List use drop, length, take
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub json-Json-impl-Drop-drop-size {𝓁} : given.json-Json-impl-Drop-drop-size-type {𝓁}
+json-Json-impl-Drop-drop-size = specs.size
+abbrev pub json-Entry-impl-Drop-drop-size {𝓁} : given.json-Entry-impl-Drop-drop-size-type {𝓁}
+json-Entry-impl-Drop-drop-size = specs.size_entry
+abbrev pub tree-Schema-impl-Drop-drop-size {𝓁} : given.tree-Schema-impl-Drop-drop-size-type {𝓁}
+tree-Schema-impl-Drop-drop-size = specs.size_schema
+abbrev pub tree-Property-impl-Drop-drop-size {𝓁} : given.tree-Property-impl-Drop-drop-size-type {𝓁}
+tree-Property-impl-Drop-drop-size = specs.size_property
+
+abbrev pub number-split_digits {𝓁} : given.number-split_digits-given {𝓁, _}
+number-split_digits = record {
+  loop-at = λ now. (now.at ≤ length now.text.now)
+      × (specs.digits_of now.text.now ≡ take now.at now.text.now ++ specs.digits_of (drop now.at now.text.now))
+      × (specs.after_digits now.text.now ≡ specs.after_digits (drop now.at now.text.now));
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub number-all_zero {𝓁} : given.number-all_zero-given {𝓁, _}
+number-all_zero = record {
+  loop-digit = λ now. specs.all_zero now.digit-iterator ≡ specs.all_zero now.digits.now;
+}
+
+abbrev pub number-power_of {𝓁} : given.number-power_of-given {𝓁, _}
+number-power_of = record {
+  loop-digit = λ now. (now.power ≤ 1000000) × (value_after now.power now.digit-iterator ≡ value_after 0 now.digits.now);
+}
+
+abbrev pub number-zeros_at_end {𝓁} : given.number-zeros_at_end-given {𝓁, _}
+number-zeros_at_end = record {
+  loop-at = λ now. (now.at ≤ length now.digits.now) × (now.count ≤ now.at)
+      × (specs.zeros_after now.count (drop now.at now.digits.now) ≡ specs.zeros_at_end now.digits.now);
+  loop-at-measure = λ now. length now.digits - now.at;
+}
+
+abbrev pub number-size_of {𝓁} : given.number-size_of-given {𝓁, _}
+number-size_of = record {
+  loop-digit = λ now. (now.size < 18446744073709551616) × (value_after now.size now.digit-iterator ≡ value_after 0 now.digits.now);
+  loop-left = λ now. (now.size < 18446744073709551616) × (now.size * 10 ^ now.left ≡ value_after 0 now.digits.now * 10 ^ now.zeros);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub words-characters {𝓁} : given.words-characters-given {𝓁, _}
+words-characters = record {
+  loop-at = λ now. (now.at ≤ length now.text.now) × (now.count ≤ now.at)
+      × (specs.characters_after now.count (drop now.at now.text.now) ≡ specs.characters now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub words-written {𝓁} : given.words-written-given {𝓁, _}
+words-written = record {
+  loop-c = λ now. now.out ++ specs.escapes now.c-iterator ≡ specs.escapes now.text.now;
+}
+
+abbrev pub read-find {𝓁} : given.read-find-given {𝓁, _}
+read-find = record { loop-entry = λ now. specs.find now.name.now now.entry-iterator ≡ specs.find now.name.now now.entries.now; }
+
+abbrev pub read-has_key {𝓁} : given.read-has_key-given {𝓁, _}
+read-has_key = record { loop-entry = λ now. specs.has_key now.name.now now.entry-iterator ≡ specs.has_key now.name.now now.entries.now; }
+
+abbrev pub read-types_of {𝓁} : given.read-types_of-given {𝓁, _}
+read-types_of = record {
+  loop-item = λ now. specs.add_types (some now.types) now.item-iterator ≡ specs.add_types (some specs.no_types) now.items.now;
+}
+
+abbrev pub read-keys_fine {𝓁} : given.read-keys_fine-given {𝓁, _}
+read-keys_fine = record {
+  loop-at = λ now. (now.at ≤ length now.entries.now)
+      × (specs.keys_fine now.types.now (take now.at now.entries.now) (drop now.at now.entries.now) ≡ specs.keys_fine now.types.now [] now.entries.now);
+  loop-at-measure = λ now. length now.entries - now.at;
+}
+
+abbrev pub read-names_fine {𝓁} : given.read-names_fine-given {𝓁, _}
+read-names_fine = record {
+  loop-at = λ now. (now.at ≤ length now.entries.now)
+      × (specs.names_fine (take now.at now.entries.now) (drop now.at now.entries.now) ≡ specs.names_fine [] now.entries.now);
+  loop-at-measure = λ now. length now.entries - now.at;
+}
+
+abbrev pub read-among {𝓁} : given.read-among-given {𝓁, _}
+read-among = record { loop-other = λ now. specs.among now.name.now now.other-iterator ≡ specs.among now.name.now now.names.now; }
+
+abbrev pub read-required_in {𝓁} : given.read-required_in-given {𝓁, _}
+read-required_in = record { loop-item = λ now. specs.required now.names now.item-iterator ≡ specs.required [] now.items.now; }
+
+abbrev pub read-place_of {𝓁} : given.read-place_of-given {𝓁, _}
+read-place_of = record {
+  loop-at = λ now. (now.at ≤ length now.names.now)
+      × (specs.place_from now.at now.name.now (drop now.at now.names.now) ≡ specs.place_of now.name.now now.names.now);
+  loop-at-measure = λ now. length now.names - now.at;
+}
+
+abbrev pub read-names_part {𝓁} : given.read-names_part-given {𝓁, _}
+read-names_part = record {
+  loop-name = λ now. specs.need_all now.room now.more (some now.kept) now.name-iterator
+      ≡ specs.need_all now.room now.more (some (record { names = now.args.names; missing = false; })) now.required;
+}
+
+abbrev pub read-words_in {𝓁} : given.read-words_in-given {𝓁, _}
+read-words_in = record {
+  loop-item = λ now. specs.take_words now.types now.least now.most now.limits.now (some now.words) now.item-iterator
+      ≡ specs.take_words now.types now.least now.most now.limits.now (some specs.no_words) now.items.now;
+}
+
+abbrev pub read-read-size : (schema : RefValue Json) (room : ℕ) → ℕ
+read-read-size schema _ = specs.size schema.now
+abbrev pub read-properties-size : (value : RefValue Json) (room : ℕ) → ℕ
+read-properties-size value _ = specs.size value.now
+
+abbrev pub read-properties {𝓁} : given.read-properties-given {𝓁, _}
+read-properties = record {
+  loop-entry = λ now.
+      (specs.joined now.names (specs.each (json-Entry-list-back now.entry-iterator) now.room) ≡ specs.each (json-Entry-list-back now.entries.now) now.room)
+      × (specs.size_entries (json-Entry-list-back now.entry-iterator) ≤ specs.size_entries (json-Entry-list-back now.entries.now));
+}
+
+abbrev pub table-names_from {𝓁} : given.table-names_from-given {𝓁, _}
+table-names_from = record {
+  loop-at = λ now. (now.at ≤ length now.names.now) × (now.worst ≡ names_from now.nodes.now (drop now.at now.names.now));
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub table-add-size : (nodes : MutValue (List Node)) (schema : Schema) → ℕ
+table-add-size _ schema = specs.size_schema schema
+abbrev pub table-add_all-size : (nodes : MutValue (List Node)) (names : List Property) → ℕ
+table-add_all-size _ names = specs.size_properties (tree-Property-list-back names)
+
+abbrev pub table-add_all {𝓁} : given.table-add_all-given {𝓁, _}
+table-add_all = record {
+  loop-property = λ now.
+      let old = now.args.nodes.old in
+      let left = tree-Property-list-back now.property-iterator in
+      let all = tree-Property-list-back now.args.names in
+      (done : List Property) × (now.args.names ≡ done ++ now.property-iterator)
+        × specs.GoodTable now.nodes.old × (length now.nodes.old ≤ 1024) × specs.AreLinked now.nodes.old now.made (tree-Property-list-back done)
+        × specs.AreProper left × (added : List Node) × (now.nodes.old ≡ old ++ added)
+        × (length now.nodes.old + specs.count_values left ≡ length old + specs.count_values all)
+        × (specs.size_properties left ≤ specs.size_properties all);
+}
+
+abbrev pub format-find_last {𝓁} : given.format-find_last-given {𝓁, _}
+format-find_last = record {
+  loop-at = λ now. (now.at ≤ length now.entries.now) × (specs.find_last now.name.now (drop now.at now.entries.now) ≡ none);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub format-only {𝓁} : given.format-only-given {𝓁, _}
+format-only = record { loop-entry = λ now. specs.only now.with_schema now.entry-iterator ≡ specs.only now.with_schema now.entries.now; }
+
+abbrev pub format-fields_fine {𝓁} : given.format-fields_fine-given {𝓁, _}
+format-fields_fine = record { loop-entry = λ now. specs.fields_fine now.inline now.entry-iterator ≡ specs.fields_fine now.inline now.entries.now; }
+
+-- ## Bounds
+
+abbrev pub bounds-strip {𝓁} : given.bounds-strip-given {𝓁, _}
+bounds-strip = record {
+  loop-at = λ now. (now.at ≤ length now.digits.now) × (specs.strip now.digits.now ≡ specs.strip (drop now.at now.digits.now));
+  loop-at-measure = λ now. length now.digits - now.at;
+}
+
+abbrev pub bounds-less_digits {𝓁} : given.bounds-less_digits-given {𝓁, _}
+bounds-less_digits = record {
+  loop-at = λ now.
+      (now.at ≤ length now.one.now) × (now.at ≤ length now.other.now)
+      × (specs.less_digits now.one.now now.other.now ≡ specs.less_digits (drop now.at now.one.now) (drop now.at now.other.now));
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+abbrev pub bounds-add_zeros {𝓁} : given.bounds-add_zeros-given {𝓁, _}
+bounds-add_zeros = record {
+  loop-left = λ now. now.all-initial ++ reps now.count 48 ≡ now.all ++ reps now.left 48;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub bounds-nines {𝓁} : given.bounds-nines-given {𝓁, _}
+bounds-nines = record {
+  loop-left = λ now. reps 95 57 ≡ now.edge ++ reps now.left 57;
+  loop-left-measure = λ now. now.left;
+}

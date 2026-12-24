@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about schemas for tests/schema_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "schema_run",
+    deps = [
+        "//grammar",
+        "//masks",
+        "//schema",
+        "@rattle//library/std",
+    ],
+)
