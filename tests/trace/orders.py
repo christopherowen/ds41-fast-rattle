@@ -67,7 +67,8 @@ def copied(page, to):
     """What the copy of a page has to be: its entries and its keys."""
     return [rf'^copy-async d2d range\d+\+{to * size} <- range\d+\+{page * size} {size} '
             for size in (64 * 288, 64 * 68)]
-# What it is given, which call fails, the status, the kinds of the answers, and lines that its trace has in this order.
+# What it is given, which call fails, the status, the kinds of the answers, and maybe lines that its trace has in this
+# order, and what it says last.
 cases = [
     ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 9),
     ('stop before anything', stop, '', 0, [DONE]),
@@ -78,10 +79,6 @@ cases = [
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
      + branch(3, 100, (5, 7, 1)) + message(JOIN, 3, NONE, 0) + message(RESET, 1, 3) + message(REPLAY, 3, 256, 384)
      + stop, '', 0, [DONE] * 11),
-    # Between a draft and what follows it, slabs may come and go.
-    ('drafts, and guesses after another token', shares + draft(3, (3, 7, 128, 3)) + work[0] + follow(0, 9, 2)
-     + follow(1, 9, 1) + message(REPLAY, 4, 128, 256) + draft(5, (3, 7, 128, 5), (4, 8, 128, 2)) + stop, '', 0,
-     [DONE] * 3 + [DRAFTS, DONE, DRAFTS, DRAFTS, DONE, DRAFTS, DONE]),
     ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 7 + [FULL, DONE]),
 ]
 for what, data, answers in [
@@ -132,42 +129,41 @@ for what, data, answers in [
         ('a branch starts over', splits + message(RESET, 1, 5) + stop, 4),
         ('a slot goes back to more', shares + message(CUT, 1, 3, 129, 0) + stop, 3),
         ('rows stay that did not run', shares + message(CUT, 1, 3, 128, 1) + stop, 3),
-        ('drafts for no slot', load() + draft(5) + stop, 1),
-        ('nine guesses', shares + draft(9, (3, 7, 128, 9)) + stop, 3),
-        ('a slot that wants more than all', shares + draft(3, (3, 7, 128, 4)) + stop, 3),
-        ('two drafts for a slot', shares + draft(3, (3, 7, 128, 3), (3, 8, 128, 3)) + stop, 3),
-        ('a draft after no token', shares + draft(3, (3, 129280, 128, 3)) + stop, 3),
-        ('a draft in the middle of a slot', shares + draft(3, (3, 7, 127, 3)) + stop, 3),
-        ('guesses that follow no draft', load() + follow(0, 9, 1) + stop, 1),
-        ('three more guesses', load() + follow(0, 9, 3) + stop, 1),
         ('no such slot to start over', load() + message(RESET, 1, 64) + stop, 1),
         ('a slot with tokens gets others', shares + message(REPLAY, 3, 128, 256) + stop, 3),
         ('it runs again from the middle of a page', load() + message(REPLAY, 3, 64, 256) + stop, 1),
         ('it runs nothing again', load() + message(REPLAY, 3, 256, 256) + stop, 1)]:
     cases.append((what, data, '', 1, [DONE] * answers + [FAILED]))
-# What may not follow a draft.
-one, two = draft(3, (3, 7, 128, 3)), draft(3, (3, 7, 128, 3), (4, 7, 128, 3))
-for what, orders in [('a guess past the last one', [one, follow(2, 9, 1)]),
-                     ('guesses after a draft for two slots', [message(REPLAY, 4, 128, 256), two, follow(0, 9, 1)]),
-                     ('guesses after a slot has started over', [one, message(RESET, 1, 4), follow(0, 9, 1)])]:
-    answers = [DRAFTS if order in (one, two) else DONE for order in orders[:-1]]
-    cases.append((what, shares + b''.join(orders) + stop, '', 1, [DONE] * 3 + answers + [FAILED]))
+# The same for the drafter, and why. One mover alone has no ring, so no draft ends well here. `traced` has orders that
+# may not follow one.
+for what, data, answers, why in [
+        ('drafts for no slot', load() + draft(5), 1, 'an order for no slot'),
+        ('nine guesses', shares + draft(9, (3, 7, 128, 9)), 3, '9 drafts'),
+        ('a slot that wants more than all', shares + draft(3, (3, 7, 128, 4)), 3, "slot 3 can't draft so"),
+        ('two drafts for a slot', shares + draft(3, (3, 7, 128, 3), (3, 8, 128, 3)), 3, 'slot 3 twice'),
+        ('a draft after no token', shares + draft(3, (3, 129280, 128, 3)), 3, "token 129280 isn't one"),
+        ('a draft in the middle of a slot', shares + draft(3, (3, 7, 127, 3)), 3, "slot 3 doesn't end at 127"),
+        ('a draft without a ring', shares + draft(3, (3, 7, 128, 3)), 3, "the ring isn't open yet"),
+        ('guesses that follow no draft', load() + follow(0, 9, 1), 1, "the last order wasn't a draft for one slot"),
+        ('three more guesses', load() + follow(0, 9, 3), 1, '3 guesses after place 0')]:
+    cases.append((what, data + stop, '', 1, [DONE] * answers + [FAILED], [], why))
 # Two slots share a page, and one of them writes into it.
 cases.append(('shared pages are copied', load() + work[0] + run_12(0, (5, 4095), (4095, 6)) + stop, '', 1,
               [DONE, DONE, FAILED], copied(5, 4095) + copied(4095, 6) + [r'^copy-async h2d device\d+ <- pinned\d+ 4 ']))
 
 def check(case):
-    what, data, fail, status, answers, *lines = case
+    what, data, fail, status, answers, *more = case
+    left, why = [*more, *([], '')[len(more):]]
     mine = f'{out}.{what.replace(" ", "_")}'
     got, all_answers, said = give(data, fail, mine)
-    left = lines[0] if lines else []
     for line in open(mine) if left else []:
         if left and re.search(left[0], line): left = left[1:]
     for path in (mine, mine + '.calls'):
         if os.path.exists(path): os.remove(path)
     kinds = [kind for kind, _ in all_answers]
-    return (got, kinds, left) == (status, answers, []), (f'{what}: status {got}, answers {kinds}'
-        + (f', {said!r}' if got else '') + (f', and nothing like {left[0]!r}' if left else ''))
+    return (got, kinds, left, said) == (status, answers, [], f'mover: {why}' if why else said), (
+        f'{what}: status {got}, answers {kinds}' + (f', {said!r}' if got else '')
+        + (f', and nothing like {left[0]!r}' if left else '') + (f', and not {why!r}' if why not in said else ''))
 
 wrong = 0
 with ThreadPoolExecutor(4) as pool:
