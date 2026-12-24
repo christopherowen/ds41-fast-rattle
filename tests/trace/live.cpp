@@ -1,9 +1,15 @@
 // Lets the kernels of some modules really run, on the CPU: `tests/ptx/interpret.cpp` carries out their PTX. With this
 // in the stand-in for the driver, four movers on one machine can exchange something over the ring.
 //
-// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. Of the others,
-// some send to the other ranks: `sends.cpp` does that part of them. A launch ends when its kernel has, so whatever a
-// kernel waits for has to come from another process or thread.
+// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. `*` stands for all
+// modules, and `-` before a name leaves out that kernel. Of the others, some send to the other ranks: `sends.cpp` does
+// that part of them. A launch ends when its kernel has, so whatever a kernel waits for has to come from another process
+// or thread.
+//
+// TRACE_COPY=1 makes all copies real, also big ones. They are if TRACE_LIVE starts with `*`.
+//
+// TRACE_CHANGE=FILE makes a mistake in one kernel, to see who notices. The file has the kernel's name in the first line,
+// and in the next two some text of its PTX, and what takes the place of the last such text in that kernel.
 //
 // TRACE_RAN=FILE gets a line when such a kernel starts, and one when it has ended: the time in seconds, and its name.
 #include "recorder.hpp"
@@ -13,8 +19,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -67,14 +75,38 @@ std::vector<std::string> symbols(const std::string& text) {
 
 namespace trace {
 
+// Makes the mistake that TRACE_CHANGE asks for, if the kernel is in this module.
+static void change(std::string& text) {
+    static const char* const path = std::getenv("TRACE_CHANGE");
+    if (!path) return;
+    std::ifstream file(path);
+    std::string name, from, to;
+    if (!std::getline(file, name) || !std::getline(file, from) || from.empty()) stop("TRACE_CHANGE has no change");
+    std::getline(file, to);
+    const size_t start = text.find(".entry " + name + "(");
+    if (start == std::string::npos) return;
+    const size_t end = text.find("\n}", start), at = text.rfind(from, end);
+    if (at == std::string::npos || at < start) stop(name + " has nothing like `" + from + "`");
+    text.replace(at, from.size(), to);
+    std::fprintf(stderr, "live: %s has a mistake now\n", name.c_str());
+}
+
 void read_code(const char* code, size_t length) {
-    static const std::string wanted = [] { const char* it = std::getenv("TRACE_LIVE"); return std::string(it ? it : ""); }();
-    const std::string text(code, length);
+    static const std::string wanted = [] {
+        const char* it = std::getenv("TRACE_LIVE");
+        // If all kernels run, the weights count too.
+        if ((it && *it == '*') || std::getenv("TRACE_COPY")) copy_too([](size_t) { return true; });
+        return std::string(it ? it : "");
+    }();
+    std::string text(code, length);
+    change(text);
     const auto all = symbols(text);
     std::istringstream names(wanted);
+    std::set<std::string> left_out;
     bool is_wanted = false;
     for (std::string name; std::getline(names, name, ',');) {
-        is_wanted |= std::any_of(all.begin(), all.end(), [&](const std::string& symbol) { return symbol == name; });
+        if (name[0] == '-') left_out.insert(name.substr(1));
+        is_wanted |= name == "*" || std::any_of(all.begin(), all.end(), [&](const std::string& symbol) { return symbol == name; });
     }
     if (!is_wanted) return;
     // The interpreter reads a file.
@@ -85,7 +117,9 @@ void read_code(const char* code, size_t length) {
     void* module = px_open(path);
     unlink(path);
     if (!module) stop(px_error());
-    for (const auto& symbol : all) modules[symbol] = module;
+    for (const auto& symbol : all) {
+        if (!left_out.count(symbol)) modules[symbol] = module;
+    }
 }
 
 std::function<void()> ran(const Launch& l) {

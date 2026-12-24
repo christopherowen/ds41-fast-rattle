@@ -101,6 +101,8 @@ struct Arguments {
         }
         return {values[at], values[at + 2]};
     }
+    // Some kernels can also leave their results elsewhere. Then these slices are empty.
+    bool has_ring(size_t at) const { return values[at + 1] != 0 || values[at + 3] != 0; }
     uint32_t operator[](size_t at) const { return static_cast<uint32_t>(values[at]); }
 };
 
@@ -113,12 +115,13 @@ const std::map<std::string, Sends>& all() {
     static const Sends at_once = [](const Arguments& it) { it.ring(33).order(it[41], it[42], it[43], 0); };
     // Its rows go at once, or in four waves of a collective that has begun.
     static const Sends packed = [](const Arguments& it) {
+        if (!it.has_ring(29)) return;
         if (it[40] & 1) it.ring(29).order(it[38], it[39], it[21], 0); else it.ring(29).waves(4);
     };
     static const std::map<std::string, Sends> those = {
-        {"last_16_waves", began}, {"up_early", begins}, {"down_early_8", at_once}, {"down_early_16", both},
-        {"down_early_32", both}, {"few_8_early", packed}, {"many_16_early", packed}, {"many_32", packed},
-        {"many_48", packed},
+        {"last_16_waves", began}, {"last_32_waves", began}, {"up_early", begins}, {"down_early_8", at_once},
+        {"down_early_16", both}, {"down_early_32", both}, {"few_8_early", packed}, {"many_16_early", packed},
+        {"many_32", packed}, {"many_48", packed},
     };
     return those;
 }
