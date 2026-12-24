@@ -528,7 +528,7 @@ not shown:
 
 | What | Why it wasn't seen | State |
 | :--- | :--- | :--- |
-| In a pass with two batches that began at an odd position, rows of the second batch took a wrong partner for their entry. The numbers were wrong, without an error | No prompt of the test began at an odd position | Repaired, not tested yet |
+| In a pass with two batches that began at an odd position, rows of the second batch took a wrong partner for their entry. The numbers were wrong, without an error | No prompt of the test began at an odd position | Repaired. Nine such chunks, with up to 16,384 rows, ask for the same as in ds41-fast on all four ranks |
 | The second step of the experts took 16 rows of an expert at once in prompts of more than 48 rows, where ds41-fast takes 32, and had the wrong grid for fewer | The rule had the same wrong name | Repaired on a branch, being tested |
 | In prompts of up to 128 rows the mixes of a layer begin after the wait for the other ranks, and in ds41-fast before it. That only costs time | The stand-in for the ring writes one line for both | Open |
 
