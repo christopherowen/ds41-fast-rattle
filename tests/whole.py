@@ -400,6 +400,7 @@ class Whole(unittest.TestCase):
         # Rank 0 stops the others too, so one may have ended before its own signal. None has to be killed.
         ends = said.count('has ended') + said.count('had ended already')
         self.assertEqual((status, ends), (0, 4), said + self.logs())
+        self.assertNotIn('with an error', said, self.logs())
         for rank in range(4): self.assertIn('the mover ended with 0, the engine with 0', self.log(rank), self.logs())
         self.nothing_runs()
 
@@ -613,6 +614,9 @@ class Whole(unittest.TestCase):
             self.assertIn(b'event: error', answer.bytes)
             self.assertLess(gone[0], 10, self.logs())
             self.assertEqual((status, said.count('has ended')), (0, 4), said + self.logs())
+            # Rank 0 is the one that says so, and it ends with an error too.
+            wrong = [int(line.split()[1]) for line in said.splitlines() if 'has ended, with an error: see ' in line]
+            self.assertEqual(wrong, sorted({0, rank}), said + self.logs())
             seconds = '1[01]' if rank == 0 else '[89]'
             self.assertRegex(self.log(0), f"rank {rank} doesn't answer\nengine: it had {seconds} s to close its network ")
             self.nothing_runs()

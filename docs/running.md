@@ -402,6 +402,9 @@ gone.
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
 
+`stop.sh` ends with 0 as soon as nothing runs any more. If a rank ended with an error, its line says `has ended, with an error: see`
+and the name of its log. If that log only has the lines about the network cards from above, there is nothing to do.
+
 If `start.sh` ends with `it runs, but had no token within 10 seconds`, all have loaded, but each pass of the model takes longer
 than that. The engine answers `/health_generate` with 503 then, as the original does. On a Spark that would be far too slow: look
 for another program on a GPU, and at the clock of each (`nvidia-smi`).

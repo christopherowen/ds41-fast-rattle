@@ -196,6 +196,7 @@ class Launch(unittest.TestCase):
         self.assertTrue(all(map(runs, keepers)))
         status, said = self.call('stop.sh')
         self.assertEqual((status, said.count('has ended')), (0, 4), said)
+        self.assertNotIn('with an error', said)
         self.nothing_runs()
         for rank in range(4):
             self.assertIn('the mover ended with 0, the engine with 0', self.log(rank))
@@ -241,6 +242,8 @@ class Launch(unittest.TestCase):
         self.assertIn('the mover ended with 0, the engine with 137', self.log(2))
         status, said = self.call('stop.sh')
         self.assertEqual((status, said.count('had ended already'), said.count('has ended')), (0, 2, 2), said)
+        wrong = [int(line.split()[1]) for line in said.splitlines() if ', with an error: see ' in line]
+        self.assertEqual(wrong, [1, 2], said)
         self.nothing_runs()
 
     def test_a_mover_that_hangs_is_killed(self):
