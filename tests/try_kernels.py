@@ -7,6 +7,7 @@ The mover loads its kernels first, and then the pack. Here it is told to load a 
 are fine if it complains about that file, and any other end is a failure. It takes seconds and little memory, but it uses
 the GPU: nothing else may be measured there meanwhile."""
 
+import os
 import struct
 import subprocess
 import sys
@@ -23,8 +24,9 @@ def main():
     words = [0, 8192, 1, 1, 0, len(text), *struct.unpack(f'<{(len(text) + 3) // 4}I', text.ljust((len(text) + 3) // 4 * 4, b'\0'))]
     began = time.monotonic()
     try:
+        # The driver only gives the mover a number. With this it says itself what it doesn't like.
         done = subprocess.run(sys.argv[1:], input=struct.pack(f'<{len(words) + 2}I', LOAD, len(words), *words),
-                              capture_output=True, timeout=MOST)
+                              capture_output=True, timeout=MOST, env={'CUDA_LOG_FILE': 'stderr', **os.environ})
     except subprocess.TimeoutExpired:
         sys.exit(f'FAIL: the mover says nothing in {MOST} seconds')
     said = done.stderr.decode(errors='replace').strip()

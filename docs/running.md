@@ -44,6 +44,12 @@ seconds, but it uses the GPU, so nothing else may be measured there meanwhile:
 python3 tests/try_kernels.py ~/ds41-run/mover
 ```
 
+NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Nobody has a record of driver 580 doing so
+with machine code of 13.5: ds41-fast ran its own on driver 595. If 580 refuses, NVIDIA's package `cuda-compat-13-5` has a
+newer `libcuda.so.1` for the same kernel module. `DS41_CUDA_LIB_DIR` can name its folder and that of `libcublasLt.so.13`,
+whole paths with a `:` between. That library is known to report imported memory as memory of the CPU, so the ring has to be
+watched with it.
+
 ## 3. How the Sparks are connected
 
 - **With a switch**: `DS41_PEERS` has their addresses, `DS41_VERBS` both network cards.
