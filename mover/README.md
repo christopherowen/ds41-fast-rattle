@@ -232,8 +232,8 @@ without a difference on 24 December.
 ### Sends that no run on a GPU has shown yet
 
 Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, the
-ring's thread waits 5 s, and all four ranks end with "another rank didn't send in time", also the one whose own GPU is
-at fault.
+ring's thread waits 5 s, and all four ranks end. The rank at fault says "this rank's own GPU didn't put its numbers in
+place in time", and the others that nothing came from it.
 
 | Kernels | For | What each launch has to leave |
 | :--- | :--- | :--- |

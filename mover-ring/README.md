@@ -199,7 +199,9 @@ delivers writes in any order that RDMA allows, late, or not at all. `run.py` the
 - compares what this ring and ds41-fast's post, queue pair by queue pair;
 - lets a call fail in one rank, or pulls a cable, and looks at how all four end, and at what is left of the card's
   objects. All have to stop, except when a queue pair could be made with less room, or the one for messages is missing;
-- looks whether two ranks ever send something long to the same one at once, in operations that go in phases.
+- looks whether two ranks ever send something long to the same one at once, in operations that go in phases;
+- lets a whole rank stand still for 25 s, or one of SparkNet's threads for good (`late`), and looks whether the others
+  name that rank and its cable. And whenever a ring of the other tests has ended well, nothing in it may count as late.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 
