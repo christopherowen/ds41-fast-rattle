@@ -149,9 +149,11 @@ told.extend_from_copies(&name);
             places.insert(words(id), count);
             count += 1;
 =>
-            if places.get(id).is_none() {
-                places.insert(words(id), count);
-            }
+            let at = match places.get(id) {
+                Some(&at) => at,
+                None => count,
+            };
+            places.insert(words(id), at);
             count += 1;
 ----
             places.insert(words(id), count);
