@@ -743,7 +743,7 @@ for tile in (8, 16, 32):
         rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 8, 1, True, rows, columns, blocks, **how)
         return b, cpp, Call(f'turned{tile}', grid, cpp.block, [*port, Slice('positions'), Slice('frequencies'), Slice('out', rows * columns // 2), rows, columns, blocks, wide])
 
-    @test(f'grouped{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=32, groups=3), dict(rows=tile + 5 if tile == 32 else 2, blocks=32)])
+    @test(f'grouped{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=32, groups=3), dict(rows=tile + 5, blocks=32), dict(rows=2, blocks=32)])
     def _(rng, tile=tile, rows=None, columns=64, blocks=16, groups=2, **how):
         rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 16 if tile < 32 else 8, 3, True, rows, columns, blocks, groups=groups, **how); b['a'][0, :blocks * 32] = 0
         return b, cpp, Call(f'grouped{tile}', (grid[0] * grid[2], grid[1]), cpp.block, [*port, Slice('codes', rows * columns * groups // 4), Slice('code_scales'), rows, columns, blocks, wide, groups])

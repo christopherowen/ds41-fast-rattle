@@ -901,7 +901,7 @@ def _(rng, step, chosen=1, head=64, heads=4, key_heads=2, passes=2, most=8, draf
 
 
 def best_token(name, most, cpp):
-    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
+    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), dict(drafts=most + 1), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
     def _(rng, drafts, rank=96, words=1000, parts=3, coupling=1.0, step=2, warm=False):
         # If `warm`, all drafts have a race among numbers.
         w, ws = e2m1(rng, words, rank, 'codes'); heats = np.where((np.arange(drafts) % 4 == 3) & (not warm), rng.choice([0, np.nan, -1], drafts), 0.7 + 0.1 * np.arange(drafts)).astype(np.float32); heats[0] = 0.8 if warm else rng.choice([0.8, 0])
