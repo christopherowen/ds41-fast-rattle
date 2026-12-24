@@ -13,10 +13,10 @@ ghost { from Rattle.orders.specs use message_fits };
 ghost { from Rattle.orders.types use Order as OrderOf };
 ghost {
     from Rattle.guesses.specs use
-        All_served, Asked_right, Each_inside, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of, counted_of,
-        drafting_of, ends_same, first_source, fits, guessed, heard_of, known, lesser, matching, of_one, place_of,
-        plain, plan_of, planned, ready_from, rows_after, rows_free, settled, slots_fit, slots_of, sources_of, stay,
-        tail_from, use_of
+        All_served, Asked_right, Each_inside, Empty, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of,
+        counted_of, drafting_of, ends_same, first_source, fits, guessed, heard_of, known, lesser, matching, of_one,
+        place_of, plain, plan_of, planned, ready_from, rows_after, rows_free, settled, slots_fit, slots_of,
+        sources_of, stay, tail_from, use_of
 };
 ghost { from native.List use drop, length, take };
 
@@ -632,7 +632,7 @@ impl Guesses {
     #[total]
     pub fn new(limits: Limits) -> Guesses
         ensures right { Right result }
-        ensures limits { result.limits ≡ limits }
+        ensures is { Empty limits result }
     {
         let (mut requests, mut beside, mut slot) = (Vec::new(), Vec::new(), 0);
         while slot < SLOTS {
