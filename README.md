@@ -8,7 +8,16 @@ function states what it does, and the build fails unless a proof shows that it d
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`. What there is:
+the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+
+**Known fault, 2026-12-24:** prompts of more than 192 rows in a pass can get wrong results. In the layers that search the
+entries, `unpack_best` (`kernels/prefill/src/cyclic.rs`) is launched with at most 96 blocks, as in ds41-fast, and does two
+rows in each. The kernel of ds41-fast goes round until all rows are done, and ours doesn't, so the rows after that keep what
+an earlier pass has left there. Nothing reports it. `pack_best` has the same limit, but its launch is refused, and the mover
+stops. Random orders found it. The traces compare launches, and these are the same. It is being repaired, along with a
+search for other kernels like it.
+
+What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
