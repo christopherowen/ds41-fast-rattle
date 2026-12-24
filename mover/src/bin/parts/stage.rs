@@ -793,12 +793,12 @@ pub fn run(recorder: Recorder, pack: &str, out: &str, program: &str, runs: u64, 
     leave_out_what_is_missing();
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
-        move |device: &Device, _: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+        move |device: &Device, _: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             let told = Rc::new(Told::new(recorder, rank, device)?);
             Ok((told.clone(), told))
         },
     );
-    let mut mover = Mover::new(None, connect);
+    let mut mover = Mover::new(None, Ok(connect));
     for order in first(rank, pack) {
         check!(mover.obey(order)? == Answer::Done, "no memory");
     }
