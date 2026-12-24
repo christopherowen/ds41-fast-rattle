@@ -11,6 +11,7 @@ pub mod Part
 pub mod Pass
 pub mod Restart
 pub mod Sizes
+pub mod Slabs
 pub mod Plan
 pub mod State
 pub mod Steps

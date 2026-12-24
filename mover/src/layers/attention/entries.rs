@@ -184,12 +184,13 @@ impl<'a> Making<'a> {
         Ok(Self { on, compressor, layer: number, source: source_of(number)?, rows, speeds })
     }
 
-    /// Makes the keys of some rows, counted from the first one here, and the weights if there are any.
+    /// Makes the keys of some rows, counted from the first one here, and the weights if there are any. Just these rows
+    /// are in `rows.input`, from `input` on.
     fn multiply(&self, input: usize, own: Range<usize>, few: bool, rows: &mut Rows) -> Result<()> {
         let (on, places) = (self.on, Places::of(rows));
         let stream = on.stream;
-        let x = |own: &Range<usize>| (input + own.start) * HIDDEN..(input + own.end) * HIDDEN;
-        let keys = stream.read(&rows.input, x(&own))?;
+        let x = input * HIDDEN..(input + own.len()) * HIDDEN;
+        let keys = stream.read(&rows.input, x.clone())?;
         let Some(gate) = &self.compressor.gate else {
             let to = stream.write(&mut rows.shared, places.pooled(own))?;
             return if few {
@@ -204,7 +205,7 @@ impl<'a> Making<'a> {
         } else {
             products::plain(on, &mut rows.large, keys, &self.compressor.keys, to)?;
         }
-        let x = stream.read(&rows.input, x(&own))?;
+        let x = stream.read(&rows.input, x)?;
         products::plain(on, &mut rows.large, x, gate, stream.write(&mut rows.shared, places.weights(own))?)
     }
 
@@ -217,9 +218,11 @@ impl<'a> Making<'a> {
             return self.norm(slots, pass, rows, pooled, Some(self.rows.clone()));
         }
         if pass.alike().is_err() {
-            pair(self.on, pass)?;
+            pair(self.on, pass, self.rows.clone())?;
         }
         let part = |part| pass.read_rows(stream, part, self.rows.clone());
+        // Partners are counted from the first row here on, and stand at the front. A decode pass has all its rows here.
+        let partners = |part| pass.read_rows(stream, part, 0..m);
         let (keys, weights) = (places.keys(0..m), places.weights(0..m));
         let blocks = [2, m];
         let program = &kernels.attention.pool_with_carry;
@@ -233,7 +236,7 @@ impl<'a> Making<'a> {
                 &*weights.of()?,
                 &*part(Part::Slots)?,
                 &*part(Part::Positions)?.of()?,
-                &*part(Part::First)?,
+                &*partners(Part::First)?,
                 &*stream.read(&slots.carry, ..)?,
                 &*stream.read(&slots.carry_weight, ..)?,
                 &mut *stream.write(&mut slots.carry_at, ..)?,
@@ -272,7 +275,7 @@ impl<'a> Making<'a> {
                 &*weights,
                 &*part(Part::Slots)?,
                 &*part(Part::Positions)?.of()?,
-                &*part(Part::Waits)?,
+                &*partners(Part::Waits)?,
                 &mut *stream.write(&mut slots.carry, ..)?,
                 &mut *stream.write(&mut slots.carry_weight, ..)?,
                 &mut *stream.write(&mut slots.carry_at, ..)?,
@@ -675,13 +678,14 @@ impl<'a> Making<'a> {
     }
 }
 
-/// Finds for each row of a prompt the one before it that it shares an entry with, and which rows wait for the next
-/// one. A decode pass has got both from the host.
-fn pair(on: On<'_>, pass: &mut Pass) -> Result<()> {
+/// Finds for each of these rows of a prompt the one before it that it shares an entry with, and which rows wait for the
+/// next one. A long pass goes in two batches, and each is on its own here: a row whose other one is in the batch before
+/// finds it where rows wait. A decode pass has got both from the host.
+fn pair(on: On<'_>, pass: &mut Pass, rows: Range<usize>) -> Result<()> {
     let On { kernels, stream, .. } = on;
-    let (program, blocks) = (&kernels.attention.pair_tokens, pass.rows().div_ceil(256));
+    let (program, blocks) = (&kernels.attention.pair_tokens, rows.len().div_ceil(256));
     let ([slots, positions], [first, waits]) =
-        pass.parts(stream, [Part::Slots, Part::Positions], [Part::First, Part::Waits])?;
+        pass.parts(stream, [Part::Slots, Part::Positions], rows, [Part::First, Part::Waits])?;
     program.pair_tokens(
         stream,
         &*kernels.one(blocks, 256, |shape| program.prepare_pair_tokens(shape))?,

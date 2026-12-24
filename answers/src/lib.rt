@@ -19,6 +19,7 @@ pub mod seen;
 pub mod stream;
 pub mod text;
 pub mod text_stream;
+pub mod tidy;
 pub mod tools;
 pub mod usage;
 pub mod write;

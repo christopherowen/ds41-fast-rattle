@@ -1,0 +1,158 @@
+-- A request that the engine works on, from its first token to its last.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌, ◌^◌
+from Rattle.answers.specs use frames, http, join_all, seen_all, sse_head, tell_all, tidy
+from Rattle.answers.types use
+    Head, message_stream-Kind as KindOf, seen-Seen as Seen, stream-Delta as Delta, usage-Counts as Counts
+from Rattle.calls.specs use gather, means, state_for, steps
+from Rattle.calls.types use Event, Letter, Reader
+from Rattle.job.specs.Fault use fault_said
+from Rattle.job.specs.Shape use all_voiced, blocks_in, first_frames, last_frames, whole_body
+from Rattle.job.specs.Text use is_over, text_after
+from Rattle.job.types use
+    Fails, Goes, Job, Over, Then, Way, Whole, Wish, fault-Fault as Fault, shape-Kind as Kind, shape-Voice as Voice,
+    text-Text as Text
+from Rattle.stops.specs use run_for
+from Rattle.stops.types use End, Run
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## The start
+
+abbrev pub reader_for : Kind → (thinks tools : Bool) → Option Reader
+reader_for Kind.Text _ _ = None
+reader_for _ thinks tools = Some (record { state = state_for thinks tools; held = [] })
+
+abbrev pub voice_for : Kind → Head → (usage : Bool) → Voice
+voice_for Kind.Chat head _ = Voice.Chat (record { head = head; begun = false })
+voice_for Kind.Message _ _ = Voice.Message (record { next = 0; kind = KindOf.Nothing })
+voice_for Kind.Text _ usage = Voice.Text usage
+
+abbrev pub way_for : Head → Wish → Way
+way_for head wish = cond wish.streams
+  (Way.Stream (record { started = 0; some = false; is_text = false; name = []; value = [] })
+    (voice_for wish.kind head wish.usage))
+  (Whole [])
+
+abbrev pub job_for : Head → Wish → (prompt : ℕ) → Job
+job_for head wish prompt = record {
+  head = head;
+  kind = wish.kind;
+  text = record { decoder = wish.decoder; run = run_for wish.thinks wish.stops };
+  reader = reader_for wish.kind wish.thinks wish.tools;
+  seen = record { calls = false; broken = false };
+  way = way_for head wish;
+  echo = wish.echo;
+  prompt = prompt;
+  cached = 0;
+  size = 0;
+}
+
+abbrev pub streams : Job → Bool
+streams job = elim job.way [ Whole _ ↦ false | Way.Stream _ _ ↦ true ]
+
+-- A whole answer has its HTTP header when its length is known.
+abbrev pub opened : Job → List ℕ
+opened job = cond (streams job) sse_head []
+
+-- What a client gets before all tokens.
+abbrev pub begun : Job → (cached : ℕ) → List ℕ × Job
+begun job cached =
+    ( elim job.way [
+        | Whole _ ↦ []
+        | Way.Stream _ voice ↦ frames (first_frames voice job.head job.prompt cached job.echo)
+      ],
+      record job { cached = cached } )
+
+-- ## A step
+
+abbrev pub all_said : List Letter → List Event
+all_said [] = []
+all_said (letter ∷ rest) = Event.Said letter.code ∷ all_said rest
+
+-- What the letters say. At the end of the answer nothing waits any more.
+abbrev pub found_by : Option Reader → List Letter → (ends : Bool) → List Event × Option Reader
+found_by None letters _ = (all_said letters, None)
+found_by (Some reader) letters ends =
+    let (events, state, held) = steps reader.state reader.held letters in
+    let next : Reader = record { state = state; held = held } in
+    cond ends (events ++ means next [], None) (events, Some next)
+
+-- What the client hears of the events of a step.
+abbrev pub told : Head → Way → List Event → List ℕ × Way
+told _ (Whole all) events = ([], Whole (all ++ events))
+told head (Way.Stream teller voice) events =
+    let (deltas, next) = tell_all tidy teller events in
+    let (said, later) = all_voiced head voice (join_all [] deltas) in
+    (frames said, Way.Stream next later)
+
+-- Only chats tell how much of the answer was thinking.
+abbrev pub thought_of : Kind → Run → Option ℕ
+thought_of Kind.Chat run = Some run.thought
+thought_of _ _ = None
+
+abbrev pub counts_of : Job → Counts
+counts_of job = record {
+  prompt = job.prompt;
+  cached = job.cached;
+  written = job.text.run.used;
+  thought = thought_of job.kind job.text.run;
+}
+
+abbrev pub ending : Job → End → List ℕ
+ending job end = elim job.way [
+  | Whole events ↦ http (whole_body job.kind job.head job.echo (gather events) end (counts_of job))
+  | Way.Stream _ voice ↦ frames (last_frames job.head voice end job.seen.broken job.seen.calls (counts_of job))
+]
+
+abbrev pub finished : Job → List ℕ
+finished job = elim job.text.run.end [ None ↦ [] | Some end ↦ ending job end ]
+
+abbrev pub failed : Job → Fault → List ℕ
+failed job fault = fault_said job.kind (streams job) fault
+
+-- ## Limits
+
+-- 2 ^ 60
+abbrev pub many : ℕ
+many = 1152921504606846976
+
+abbrev pub grown : (size by : ℕ) → ℕ × Bool
+grown size by = cond (ltb by many && ltb size many) (size + (3 * by + 1), true) (size, false)
+
+-- `size` is at least as large as all that counts up.
+abbrev pub counted : Text → Way → ℕ
+counted text (Whole _) = text.run.used
+counted text (Way.Stream teller voice) = text.run.used + teller.started + blocks_in voice
+
+abbrev pub Few : Text → Way → (prompt size : ℕ) → Type 0
+Few text way prompt size = (counted text way ≤ size) × (prompt ≤ 4294967295) × (size ≤ 4 * many)
+
+abbrev pub is_none : Option ℕ → Bool
+is_none None = true
+is_none (Some _) = false
+
+-- ## All of it
+
+abbrev pub ended : Job → List ℕ × Then
+ended job = cond (is_over job.text) (finished job, Over job.text.run.runs) ([], Goes job)
+
+abbrev pub answered : Job → (events : List Event) → (done : Option ℕ) → List ℕ × Then
+answered job events done =
+    let (size, fits) = grown job.size (length events) in
+    let (out, way) = told job.head job.way events in
+    let (more, then) = ended (record job { size = size; seen = seen_all job.seen events; way = way }) in
+    cond fits (out ++ more, then) (failed job Fault.Long, Fails (is_none done))
+
+-- What the client gets for the tokens of a step, and whether the answer goes on.
+abbrev pub taken : Vocabulary → Job → (tokens : List ℕ) → (done : Option ℕ) → List ℕ × Then
+taken vocabulary job tokens done =
+    let (size, fits) = grown job.size (length tokens) in
+    let (letters, text) = text_after vocabulary job.text tokens done in
+    let (events, reader) = found_by job.reader letters (is_over text) in
+    cond fits (answered (record job { size = size; text = text; reader = reader }) events done)
+      (failed job Fault.Long, Fails (is_none done))

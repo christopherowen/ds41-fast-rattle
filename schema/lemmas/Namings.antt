@@ -1,0 +1,286 @@
+-- What is written as the name says, and no written name begins another one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+from Rattle.grammar.specs use Character, Escape, Lang, Letters, Raw, RawFrom, Unit16, Written, first_byte, hex_digit as grammar_digit, is_high, is_low
+from Rattle.schema.specs.Words use escape, escapes, hex_digit, written
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Back from what is written
+
+abbrev un_hex : ℕ → ℕ
+un_hex c = cond (ltb c 58) (c - 48) (c - 87)
+
+abbrev un_escape : ℕ → ℕ
+un_escape c = cond (eqb c 98) 8 (cond (eqb c 102) 12 (cond (eqb c 110) 10 (cond (eqb c 114) 13 (cond (eqb c 116) 9 c))))
+
+abbrev two_digits : List ℕ → ℕ × List ℕ
+two_digits (_ ∷ _ ∷ high ∷ low ∷ rest) = (16 * un_hex high + un_hex low, rest)
+two_digits other = (0, other)
+
+abbrev first : List ℕ → ℕ × List ℕ
+first [] = (0, [])
+first (a ∷ []) = (a, [])
+first (a ∷ b ∷ rest) = cond (eqb a 92) (cond (eqb b 117) (two_digits rest) (un_escape b, rest)) (a, b ∷ rest)
+
+un-hexed : (n : ℕ) → n < 16 → un_hex (hex_digit n) ≡ n
+un-hexed n small = go (ltb n 10) refl
+  where
+    go : (is : Bool) → ltb n 10 ≡ is → un_hex (hex_digit n) ≡ n
+    go true is = grind_qf only (is)
+    go false is = grind_qf only (is, small)
+
+plain-first : (c : ℕ) (rest : List ℕ) → eqb c 92 ≡ false → first (c ∷ rest) ≡ (c, rest)
+plain-first c [] _ = refl
+plain-first c (_ ∷ _) isnt = rw (isnt) refl
+
+-- What a byte becomes.
+pub data Way : ℕ → Type 0 where
+  quote : Way 34
+  slash : Way 92
+  back : Way 8
+  feed : Way 12
+  line : Way 10
+  return : Way 13
+  tab : Way 9
+  other : (c : ℕ) → c < 32 → escape c ≡ [ 92, 117, 48, 48, hex_digit (c / 16), hex_digit (c % 16) ] → Way c
+  itself : (c : ℕ) → 31 < c → eqb c 34 ≡ false → eqb c 92 ≡ false → escape c ≡ [ c ] → Way c
+
+pub way : (c : ℕ) → Way c
+way c = go (eqb c 34) refl (eqb c 92) refl (ltb c 32) refl (eqb c 8) refl (eqb c 12) refl (eqb c 10) refl (eqb c 13) refl (eqb c 9) refl
+  where
+    at : {n : ℕ} → eqb c n ≡ true → Way n → Way c
+    at {n = n} is it = subst Way (let same : n ≡ c = grind_qf only is in same) it
+    go : (a : Bool) → eqb c 34 ≡ a → (b : Bool) → eqb c 92 ≡ b → (d : Bool) → ltb c 32 ≡ d → (e : Bool) → eqb c 8 ≡ e → (f : Bool) → eqb c 12 ≡ f
+        → (g : Bool) → eqb c 10 ≡ g → (h : Bool) → eqb c 13 ≡ h → (i : Bool) → eqb c 9 ≡ i → Way c
+    go true is _ _ _ _ _ _ _ _ _ _ _ _ _ _ = at is quote
+    go false _ true is _ _ _ _ _ _ _ _ _ _ _ _ = at is slash
+    go false a false b false d _ _ _ _ _ _ _ _ _ _ = itself c (grind_qf only d) a b (rw (a, b, d) refl)
+    go false _ false _ true _ true is _ _ _ _ _ _ _ _ = at is back
+    go false _ false _ true _ false _ true is _ _ _ _ _ _ = at is feed
+    go false _ false _ true _ false _ false _ true is _ _ _ _ = at is line
+    go false _ false _ true _ false _ false _ false _ true is _ _ = at is return
+    go false _ false _ true _ false _ false _ false _ false _ true is = at is tab
+    go false a false b true d false e false f false g false h false i = other c (grind_qf only d) (rw (a, b, d, e, f, g, h, i) refl)
+
+escape-first : (c : ℕ) (rest : List ℕ) → first (escape c ++ rest) ≡ (c, rest)
+escape-first c rest = go c (way c)
+  where
+    go : (c : ℕ) → Way c → first (escape c ++ rest) ≡ (c, rest)
+    go _ quote = refl
+    go _ slash = refl
+    go _ back = refl
+    go _ feed = refl
+    go _ line = refl
+    go _ return = refl
+    go _ tab = refl
+    go _ (other c small is) =
+        ap (λ it. first (it ++ rest)) is
+          ∙ ap (λ it. (it, rest)) (let high = un-hexed (c / 16) omega in let low = un-hexed (c % 16) omega in omega only (high, low, small))
+    go _ (itself c _ _ isnt is) = ap (λ it. first (it ++ rest)) is ∙ plain-first c rest isnt
+
+not-quote : (c : ℕ) (rest more : List ℕ) → escape c ++ rest ≡ 34 ∷ more → ⊥
+not-quote c rest more = go c (way c)
+  where
+    go : (c : ℕ) → Way c → escape c ++ rest ≡ 34 ∷ more → ⊥
+    go _ quote never = grind_qf only never
+    go _ slash never = grind_qf only never
+    go _ back never = grind_qf only never
+    go _ feed never = grind_qf only never
+    go _ line never = grind_qf only never
+    go _ return never = grind_qf only never
+    go _ tab never = grind_qf only never
+    go _ (other c _ is) never = let it = sym (ap (◌++ rest) is) ∙ never in grind_qf only it
+    go _ (itself c _ isnt _ is) never = let it = sym (ap (◌++ rest) is) ∙ never in grind_qf only (it, isnt)
+
+-- Of two written texts, one begins the other only if they are the same.
+pub same-text : (a b more : List ℕ) → written a ++ more ≡ written b → (a ≡ b) × (more ≡ [])
+same-text [] [] more is = (refl, grind_qf only is)
+same-text [] (d ∷ b) more is = absurd (not-quote d (escapes b ++ [ 34 ]) more (sym (append_assoc (escape d) (escapes b) [ 34 ]) ∙ sym is))
+same-text (c ∷ a) [] more is =
+    absurd (not-quote c (escapes a ++ [ 34 ] ++ more) [] (moved c a more ∙ is))
+  where
+    moved : (c : ℕ) (a more : List ℕ) → escape c ++ (escapes a ++ [ 34 ] ++ more) ≡ written (c ∷ a) ++ more
+    moved c a more = grind (append_assoc)
+same-text (c ∷ a) (d ∷ b) more is =
+    let whole : escape c ++ (written a ++ more) ≡ escape d ++ written b = grind (append_assoc) in
+    let both : first (escape c ++ (written a ++ more)) ≡ first (escape d ++ written b) = ap first whole in
+    let here = sym (escape-first c (written a ++ more)) ∙ both ∙ escape-first d (written b) in
+    let (rest, end) = same-text a b more (ap (λ it. it.1) here) in
+    (let one : c ≡ d = ap (λ it. it.0) here in rw (one, rest) refl, end)
+
+-- ## What a written name is read as
+
+abbrev add : List ℕ → ℕ → List ℕ
+add typed c = typed ++ [ c ]
+
+digit : (n : ℕ) → n < 16 → grammar_digit (hex_digit n) ≡ some n
+digit n small = go (ltb n 10) refl
+  where
+    go : (is : Bool) → ltb n 10 ≡ is → grammar_digit (hex_digit n) ≡ some n
+    go true is = grind_qf only (is)
+    go false is = grind_qf only (is, small)
+
+abbrev AllHigh : List ℕ → Type 0
+AllHigh [] = Unit {0}
+AllHigh (c ∷ rest) = (127 < c) × AllHigh rest
+
+itself-all : (bytes : List ℕ) → AllHigh bytes → escapes bytes ≡ bytes
+itself-all [] _ = refl
+itself-all (c ∷ bytes) (high, all) =
+    let one : escape c ≡ [ c ] = grind_qf only (high) in rw (one, itself-all bytes all) refl
+
+-- What a lead byte says of the next one.
+abbrev Leads : (lead next left : ℕ) → Type 0
+Leads lead next left = (low high : ℕ) × (first_byte lead ≡ some (left, low, high)) × (low ≤ next × next ≤ high)
+
+mod _ (so_far : List ℕ) (K : List ℕ → Lang) (rest : List ℕ) where
+  raw : (lead : ℕ) (left low high : ℕ) (more : List ℕ) → first_byte lead ≡ some (left, low, high) → eqb lead 92 ≡ false
+      → Raw add left low high (so_far ++ [ lead ]) K (more ++ rest) → Character add so_far K (lead ∷ more ++ rest)
+  raw lead left low high more is isnt it =
+      subst (λ slash. cond slash (Escape add so_far K (more ++ rest)) (RawFrom add (first_byte lead) (so_far ++ [ lead ]) K (more ++ rest)))
+        (sym isnt) (subst (λ it. RawFrom add it (so_far ++ [ lead ]) K (more ++ rest)) (sym is) it)
+
+  short-character : (c : ℕ) → c < 128 → K (so_far ++ [ c ]) rest → Character add so_far K (escape c ++ rest)
+  short-character c small k = go c (way c) small k
+    where
+      go : (c : ℕ) → Way c → c < 128 → K (so_far ++ [ c ]) rest → Character add so_far K (escape c ++ rest)
+      go _ quote _ k = k
+      go _ slash _ k = k
+      go _ back _ k = k
+      go _ feed _ k = k
+      go _ line _ k = k
+      go _ return _ k = k
+      go _ tab _ k = k
+      go c (other _ small is) _ k = subst (λ it. Character add so_far K (it ++ rest)) (sym is) (by_four c small k)
+        where
+          by_four : (c : ℕ) → c < 32 → K (so_far ++ [ c ]) rest
+              → Character add so_far K (92 ∷ 117 ∷ 48 ∷ 48 ∷ hex_digit (c / 16) ∷ hex_digit (c % 16) ∷ rest)
+          by_four c small k =
+              (0, refl, (0, refl, (c / 16, digit (c / 16) omega, (c % 16, digit (c % 16) omega,
+                subst (λ it. Unit16 add so_far K it rest) (let whole : c ≡ 16 * (16 * (16 * (16 * 0 + 0) + 0) + c / 16) + c % 16 = omega in whole)
+                  (rw (let high : is_high c ≡ false = grind_qf only (small) in high) (let low : is_low c ≡ false = grind_qf only (small) in low,
+                    rw (let one : ltb c 128 ≡ true = grind_qf only (small) in one) k))))))
+      go c (itself _ large a b is) small k =
+          subst (λ it. Character add so_far K (it ++ rest)) (sym is)
+            (raw c 0 0 0 [] (grind_qf only (a, b, large, small)) b k)
+
+  one-more : (so_far : List ℕ) (a b : ℕ) (more : List ℕ) → K (so_far ++ (a ∷ b ∷ more)) rest → K ((so_far ++ [ a ]) ++ (b ∷ more)) rest
+  one-more so_far a b more = subst (λ it. K it rest) (sym (append_assoc so_far [ a ] (b ∷ more)))
+
+  of-two : (a b : ℕ) → eqb a 92 ≡ false → Leads a b 1 → K (so_far ++ (a ∷ b ∷ [])) rest → Character add so_far K (a ∷ b ∷ rest)
+  of-two a b isnt (low, high, is, fits) k = raw a 1 low high [ b ] is isnt (fits, one-more so_far a b [] k)
+
+  of-three : (a b c : ℕ) → eqb a 92 ≡ false → Leads a b 2 → (128 ≤ c × c ≤ 191) → K (so_far ++ (a ∷ b ∷ c ∷ [])) rest
+      → Character add so_far K (a ∷ b ∷ c ∷ rest)
+  of-three a b c isnt (low, high, is, fits) third k =
+      raw a 2 low high (b ∷ c ∷ []) is isnt (fits, (third, one-more (so_far ++ [ a ]) b c [] (one-more so_far a b (c ∷ []) k)))
+
+  of-four : (a b c d : ℕ) → eqb a 92 ≡ false → Leads a b 3 → (128 ≤ c × c ≤ 191) → (128 ≤ d × d ≤ 191)
+      → K (so_far ++ (a ∷ b ∷ c ∷ d ∷ [])) rest → Character add so_far K (a ∷ b ∷ c ∷ d ∷ rest)
+  of-four a b c d isnt (low, high, is, fits) third fourth k =
+      raw a 3 low high (b ∷ c ∷ d ∷ []) is isnt
+        (fits, (third, (fourth, one-more ((so_far ++ [ a ]) ++ [ b ]) c d [] (one-more (so_far ++ [ a ]) b c (d ∷ []) (one-more so_far a b (c ∷ d ∷ []) k)))))
+
+leads-two : (lead next : ℕ) → 193 < lead → lead < 224 → (128 ≤ next × next ≤ 191) → Leads lead next 1
+leads-two lead next high low fits = (128, 191, grind_qf only (high, low), fits)
+
+leads-three : (lead next : ℕ) → 223 < lead → lead < 240 → (128 ≤ next × next ≤ 191) → (lead ≡ 224 → 160 ≤ next) → (lead ≡ 237 → next ≤ 159)
+    → Leads lead next 2
+leads-three lead next high low fits first last = go (eqb lead 224) refl (eqb lead 237) refl
+  where
+    go : (a : Bool) → eqb lead 224 ≡ a → (b : Bool) → eqb lead 237 ≡ b → Leads lead next 2
+    go true a _ _ = (160, 191, grind_qf only (a), (first (grind_qf only (a)), fits.1))
+    go false a true b = (128, 159, grind_qf only (b), (fits.0, last (grind_qf only (b))))
+    go false a false b = (128, 191, grind_qf only (a, b, high, low), fits)
+
+leads-four : (lead next : ℕ) → 239 < lead → lead < 245 → (128 ≤ next × next ≤ 191) → (lead ≡ 240 → 144 ≤ next) → (lead ≡ 244 → next ≤ 143)
+    → Leads lead next 3
+leads-four lead next high low fits first last = go (eqb lead 240) refl (eqb lead 244) refl
+  where
+    go : (a : Bool) → eqb lead 240 ≡ a → (b : Bool) → eqb lead 244 ≡ b → Leads lead next 3
+    go true a _ _ = (144, 191, grind_qf only (a), (first (grind_qf only (a)), fits.1))
+    go false a true b = (128, 143, grind_qf only (b), (fits.0, last (grind_qf only (b))))
+    go false a false b = (128, 191, grind_qf only (a, b, high, low), fits)
+
+not-slash : (lead : ℕ) → 127 < lead → eqb lead 92 ≡ false
+not-slash lead high = grind_qf only (high)
+
+-- Every character that is written stands for itself.
+one-character : (so_far : List ℕ) (K : List ℕ → Lang) (rest : List ℕ) (c : ℕ) → IsScalar c → K (so_far ++ encode c) rest
+    → Character add so_far K (escapes (encode c) ++ rest)
+one-character so_far K rest c scalar = go (ltb c 128) refl (ltb c 2048) refl (ltb c 65536) refl
+  where
+    small-enough : c < 1114112
+    small-enough = elim scalar [ inl it ↦ omega only it | inr it ↦ it.1 ]
+    no-half : c / 4096 ≡ 13 → c / 64 % 64 < 32
+    no-half is = elim scalar [ inl it ↦ omega only (it, is) | inr it ↦ omega only (it.0, is) ]
+    go : (a : Bool) → ltb c 128 ≡ a → (b : Bool) → ltb c 2048 ≡ b → (d : Bool) → ltb c 65536 ≡ d → K (so_far ++ encode c) rest
+        → Character add so_far K (escapes (encode c) ++ rest)
+    go true a _ _ _ _ k =
+        let is : encode c ≡ [ c ] = rw (a) refl in
+        subst (λ it. Character add so_far K (escapes it ++ rest)) (sym is)
+          (subst (λ it. Character add so_far K (it ++ rest)) (sym (append-nil (escape c)))
+            (short-character so_far K rest c (grind_qf only a) (subst (λ it. K (so_far ++ it) rest) is k)))
+    go false a true b _ _ k =
+        let is : encode c ≡ (192 + c / 64) ∷ (128 + c % 64) ∷ [] = rw (a, b) refl in
+        let large : 127 < c = grind_qf only a in
+        let small : c < 2048 = grind_qf only b in
+        subst (λ it. Character add so_far K (it ++ rest))
+          (sym (ap escapes is ∙ itself-all ((192 + c / 64) ∷ (128 + c % 64) ∷ []) (omega, (omega, tt))))
+          (of-two so_far K rest (192 + c / 64) (128 + c % 64) (not-slash (192 + c / 64) omega)
+            (leads-two (192 + c / 64) (128 + c % 64) (omega only large) (omega only small) (omega, omega))
+            (subst (λ it. K (so_far ++ it) rest) is k))
+    go false a false b true d k =
+        let is : encode c ≡ (224 + c / 4096) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [] = rw (a, b, d) refl in
+        let large : 2047 < c = grind_qf only b in
+        let small : c < 65536 = grind_qf only d in
+        subst (λ it. Character add so_far K (it ++ rest))
+          (sym (ap escapes is ∙ itself-all ((224 + c / 4096) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ []) (omega, (omega, (omega, tt)))))
+          (of-three so_far K rest (224 + c / 4096) (128 + c / 64 % 64) (128 + c % 64) (not-slash (224 + c / 4096) omega)
+            (leads-three (224 + c / 4096) (128 + c / 64 % 64) omega (omega only small) (omega, omega) (λ is. omega only (is, large))
+              (λ is. let less = no-half (omega only is) in omega only less))
+            (omega, omega) (subst (λ it. K (so_far ++ it) rest) is k))
+    go false a false b false d k =
+        let is : encode c ≡ (240 + c / 262144) ∷ (128 + c / 4096 % 64) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [] = rw (a, b, d) refl in
+        let large : 65535 < c = grind_qf only d in
+        subst (λ it. Character add so_far K (it ++ rest))
+          (sym (ap escapes is ∙ itself-all ((240 + c / 262144) ∷ (128 + c / 4096 % 64) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])
+            (omega, (omega, (omega, (omega, tt))))))
+          (of-four so_far K rest (240 + c / 262144) (128 + c / 4096 % 64) (128 + c / 64 % 64) (128 + c % 64) (not-slash (240 + c / 262144) omega)
+            (leads-four (240 + c / 262144) (128 + c / 4096 % 64) omega (omega only small-enough) (omega, omega) (λ is. omega only (is, large))
+              (λ is. omega only (is, small-enough)))
+            (omega, omega) (omega, omega) (subst (λ it. K (so_far ++ it) rest) is k))
+
+escapes-both : (a b : List ℕ) → escapes (a ++ b) ≡ escapes a ++ escapes b
+escapes-both [] _ = refl
+escapes-both (c ∷ a) b = ap (escape c ++◌) (escapes-both a b) ∙ sym (append_assoc (escape c) (escapes a) (escapes b))
+
+all-characters : (so_far : List ℕ) (K : List ℕ → Lang) (after characters : List ℕ) → AreScalars characters
+    → K (so_far ++ encode_all characters) after
+    → Letters add (length characters) so_far K (escapes (encode_all characters) ++ (34 ∷ after))
+all-characters so_far K after [] _ k = (refl, subst (λ it. K it after) (append-nil so_far) k)
+all-characters so_far K after (c ∷ rest) (scalar, scalars) k =
+    subst (Character add so_far (λ it. Letters add (length rest) it K))
+      (sym (append_assoc (escapes (encode c)) (escapes (encode_all rest)) (34 ∷ after)) ∙ ap (◌++ (34 ∷ after)) (sym (escapes-both (encode c) (encode_all rest))))
+      (one-character so_far (λ it. Letters add (length rest) it K) (escapes (encode_all rest) ++ (34 ∷ after)) c scalar
+        (all-characters (so_far ++ encode c) K after rest scalars
+          (subst (λ it. K it after) (sym (append_assoc so_far (encode c) (encode_all rest))) k)))
+
+-- What is written as a name is read as the name.
+pub reads-back : (name : List ℕ) → is_utf8 name ≡ true → Written name (written name)
+reads-back name good after =
+    let (characters, scalars, is) = test_out name good in
+    (length characters,
+      subst (Letters add (length characters) [] (λ typed rest. (typed ≡ name) × (rest ≡ after)))
+        (ap (λ it. escapes it ++ (34 ∷ after)) (sym is) ∙ sym (append_assoc (escapes name) [ 34 ] after))
+        (all-characters [] (λ typed rest. (typed ≡ name) × (rest ≡ after)) after characters scalars (sym is, refl)))

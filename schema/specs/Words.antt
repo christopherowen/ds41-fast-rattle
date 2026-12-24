@@ -1,0 +1,40 @@
+-- Texts and how they are written.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌
+from Prim.Native.String use String
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The bytes of a text in ASCII.
+abbrev pub ascii : String → List ℕ
+ascii Prim.Native.String.[] = []
+ascii (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ ascii rest
+
+-- Each character of a text in UTF-8 has one byte that isn't from 128 to 191.
+abbrev pub characters_after : (count : ℕ) → List ℕ → ℕ
+characters_after count [] = count
+characters_after count (c ∷ rest) = characters_after (cond (ltb c 128 || ltb 191 c) (count + 1) count) rest
+
+abbrev pub characters : List ℕ → ℕ
+characters = characters_after 0
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit value = cond (ltb value 10) (48 + value) (87 + value)
+
+-- As few characters as possible get a backslash.
+abbrev pub escape : ℕ → List ℕ
+escape c =
+    cond (eqb c 34) [ 92, 34 ] (cond (eqb c 92) [ 92, 92 ] (cond (ltb c 32)
+      (cond (eqb c 8) [ 92, 98 ] (cond (eqb c 12) [ 92, 102 ] (cond (eqb c 10) [ 92, 110 ] (cond (eqb c 13) [ 92, 114 ]
+        (cond (eqb c 9) [ 92, 116 ] [ 92, 117, 48, 48, hex_digit (c / 16), hex_digit (c % 16) ])))))
+      [ c ]))
+
+abbrev pub escapes : List ℕ → List ℕ
+escapes [] = []
+escapes (c ∷ rest) = escape c ++ escapes rest
+
+-- With the last quote, and without the first one.
+abbrev pub written : List ℕ → List ℕ
+written text = escapes text ++ [ 34 ]

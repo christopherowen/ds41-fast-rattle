@@ -1,0 +1,151 @@
+        Some(Done::Stop) => Some(1),
+        Some(Done::Length) => Some(2),
+=>
+        Some(Done::Stop) => Some(2),
+        Some(Done::Length) => Some(1),
+----
+            if tokens.len() == 0 {
+                return broken
+=>
+            if tokens.len() <= 1 {
+                return broken
+----
+            return broken(made_of(then, out), fault);
+=>
+            return made_of(then, out);
+----
+    job.begin(cached, &mut all);
+
+=>
+
+----
+    job.begin(cached, &mut all);
+=>
+    job.begin(0, &mut all);
+----
+    if tokens.len() > 0 {
+        return Made { out: well(), work: None };
+=>
+    if tokens.len() > 0 || done.is_some() {
+        return Made { out: well(), work: None };
+----
+        Work::Answer(job) => too_long(job),
+=>
+        Work::Answer(_) => unwell(),
+----
+if job.streams() { limits.stream } else { limits.whole }
+=>
+if job.streams() { limits.whole } else { limits.stream }
+----
+Some(if a < b { a } else { b })
+=>
+Some(if a < b { b } else { a })
+----
+    comment(matches!(job.kind(), Kind::Message))
+=>
+    comment(!matches!(job.kind(), Kind::Message))
+----
+    if !job.streams() {
+        return Vec::new();
+    }
+
+=>
+
+----
+        return After { seat: None, cancel };
+    }
+    After { seat: Some(Seat { stage: Stage::Ends
+=>
+        return After { seat: None, cancel: None };
+    }
+    After { seat: Some(Seat { stage: Stage::Ends
+----
+            Stage::Runs(_, _) => Some(self.until),
+=>
+            Stage::Runs(_, _) => None,
+----
+            return sooner(ends, Some(self.line.patience));
+=>
+            return ends;
+----
+{ ends } else { sooner(ends, Some(self.line.alive)) }
+=>
+{ ends } else { Some(self.line.alive) }
+----
+        let tells = !told && reader.waits();
+=>
+        let tells = reader.waits();
+----
+        stay(Stage::Reads(reader, told || tells), line, until)
+=>
+        stay(Stage::Reads(reader, tells), line, until)
+----
+            return After { seat: None, cancel: number_in(&stage) };
+=>
+            return After { seat: None, cancel: None };
+----
+return end(line, too_late(work), Some(id), now, limits)
+=>
+return end(line, too_late(work), None, now, limits)
+----
+        if line.is_empty() && line.alive <= now {
+=>
+        if line.alive <= now {
+----
+        if until <= now {
+=>
+        if until < now {
+----
+!self.is_empty() && self.patience <= now
+=>
+self.patience <= now
+----
+if count < left { count } else { left }
+=>
+count
+----
+            self.patience = later(now, write);
+
+=>
+
+----
+        self.alive = later(now, alive);
+=>
+        self.alive = later(now, write);
+----
+        rest.extend_from_copies(self.left());
+        self.bytes = rest;
+        self.sent = 0;
+=>
+        rest.extend_from_copies(self.left());
+        self.bytes = rest;
+----
+        Why::TooLarge => Status::PayloadTooLarge,
+        _ => Status::BadRequest,
+=>
+        _ => Status::BadRequest,
+----
+    failure(Status::Timeout, b
+=>
+    failure(Status::BadRequest, b
+----
+            Stage::Looks(_) => end(line, answer, None, now, limits),
+=>
+            Stage::Looks(_) => stay(Stage::Open, line, until),
+----
+        if line.left().len() > limits.waits {
+            return After { seat: None, cancel: wanted };
+        }
+=>
+
+----
+            line.add(out, now, limits.write, limits.alive);
+        }
+        Seat {
+=>
+        }
+        Seat {
+----
+            return end(line, out, wanted, now, limits);
+=>
+            return end(line, out, None, now, limits);

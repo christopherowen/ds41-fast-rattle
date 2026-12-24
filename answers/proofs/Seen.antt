@@ -3,42 +3,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Seen {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.answers.crate.needs {𝓁} as goal
-from Rattle.answers.specs use seen_all, seen_of, seen_one
+from Rattle.answers.specs use seen_all
+from Rattle.answers.specs.Hearing use seen-after
 from Rattle.answers.specs.Tools use has_calls
-from Rattle.answers.types use seen-Seen as Seen
-from Rattle.calls.specs use gather, gather_all, gather_one, no_call
-from Rattle.calls.types use Answer, Event, Open
-from native.List use length-append
-from std.Bool use false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.calls.specs use no_call
+from std.Bool use false
+from std.List use []
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
-
-one-more : (answer : Answer) (open_one : Open) (event : Event)
-    → seen_one (seen_of answer) event ≡ seen_of (gather_one answer open_one event).0
-unfolding has_calls
-one-more _ _ (Event.Thought _) = refl
-one-more _ _ (Event.Said _) = refl
-one-more _ _ Event.Nameless = refl
-one-more _ _ (Event.Called _) = refl
-one-more _ _ (Event.Given _ _) = refl
-one-more _ _ (Event.Part _) = refl
-one-more _ _ Event.Whole = refl
-one-more answer open_one (Event.Ended true) = grind (length-append answer.calls [ open_one.call ])
-one-more _ _ (Event.Ended false) = refl
-
-all-more : (answer : Answer) (open_one : Open) (events : List Event)
-    → seen_all (seen_of answer) events ≡ seen_of (gather_all answer open_one events)
-all-more _ _ [] = refl
-all-more answer open_one (event ∷ rest) =
-    ap (λ seen. seen_all seen rest) (one-more answer open_one event)
-      ∙ all-more (gather_one answer open_one event).0 (gather_one answer open_one event).1 rest
-
-after : (answer : Answer) (open_one : Open) (before events : List Event)
-    → seen_all (seen_of (gather_all answer open_one before)) events
-      ≡ seen_of (gather_all answer open_one (before ++ events))
-after answer open_one [] events = all-more answer open_one events
-after answer open_one (event ∷ before) events =
-    after (gather_one answer open_one event).0 (gather_one answer open_one event).1 before events
 
 pub seen-impl-Seen-new-returns-clause-fits : goal.seen-impl-Seen-new-returns-clause-fits-goal
 unfolding has_calls
@@ -48,5 +19,5 @@ pub seen-impl-Seen-see-returns-clause-fits : goal.seen-impl-Seen-see-returns-cla
 seen-impl-Seen-see-returns-clause-fits it before same =
     let then : it.args.self.new ≡ seen_all it.args.self.old it.args.events.now = grind in
     then ∙ ap (λ seen. seen_all seen it.args.events.now) same
-      ∙ after (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) before
+      ∙ seen-after (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) before
         it.args.events.now

@@ -99,21 +99,27 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
 =>
         let pages = (entries + 63) / 64;
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        if self.refuses(end) {
+            return None;
+        }
 =>
-        if self.promised() + end as u64 > self.capacity as u64 {
+
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() >= self.count as usize {
+        self.promised() + end as u64 > self.capacity as u64
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64 {
+        self.active.len() >= self.count as usize
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64
+----
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
+=>
+        self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 ----
 victim(self.parked.as_slice(), self.keep(choices, choice))
 =>

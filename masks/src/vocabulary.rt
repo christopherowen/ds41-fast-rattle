@@ -1,0 +1,243 @@
+//! The tokens and their bytes.
+
+ghost {
+    from Rattle.masks.specs use
+        Collected, GoodOrder, RowFor, RowRight, SeenRight, allows, entries, is_free, may_come, may_follow, size_of,
+        some_below, word_of
+};
+
+use super::row::{allow, resized, width_of, zeros};
+use super::seen::Seen;
+use super::walk::{common, word, Walk};
+use grammar::node::Grammar;
+use grammar::state::State;
+use std::vec::Vec;
+
+/// A token in the order of the bytes.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub token: usize,
+    /// It shares so many bytes with the one before it.
+    pub keep: usize,
+}
+
+/// `VocabTrie` in the original.
+#[derive(Drop)]
+pub struct Vocabulary {
+    /// The bytes of each token. Special tokens have none.
+    words: Vec<Vec<u8>>,
+    /// The token that ends an answer.
+    end: u32,
+    order: Vec<Entry>,
+    /// All tokens but the end.
+    free: Vec<u32>,
+    /// No token has more bytes.
+    longest: usize,
+    ghost good: { GoodOrder words end order },
+    ghost all: { (token : ℕ) → allows free token ≡ is_free words end token },
+    ghost short: { (token : ℕ) → length (word_of words token) ≤ longest },
+}
+
+impl Vocabulary {
+    /// The bytes of each token, from token 0 on. Special tokens have none, and then only `end` may ever come. Whatever
+    /// bytes `end` has don't matter.
+    #[total]
+    pub fn new(words: Vec<Vec<u8>>, end: u32) -> Vocabulary
+        ensures { (result.words ≡ words) × (result.end ≡ end) }
+    {
+        let order = in_order(words.as_slice(), end);
+        let free = free_tokens(words.as_slice(), end);
+        let longest = longest(words.as_slice());
+        Vocabulary { words, end, order, free, longest }
+    }
+
+    #[total]
+    #[inline]
+    pub fn end(&self) -> u32
+        ensures { result ≡ self.now.end }
+    {
+        self.end
+    }
+
+    /// The token's bytes. There are none if there is no such token.
+    #[total]
+    pub fn word(&self, token: usize) -> &[u8]
+        ensures { result.now ≡ word_of self.now.words token }
+    {
+        word(self.words.as_slice(), token)
+    }
+
+    /// How many tokens there are. The end is one of them.
+    #[total]
+    pub fn size(&self) -> usize
+        ensures { result ≡ size_of self.now.words self.now.end }
+    {
+        if (self.end as usize) < self.words.len() { self.words.len() } else { self.end as usize + 1 }
+    }
+
+    /// The row of the tokens that may come, with this many words. There is none if none of them has a bit in it.
+    /// `state` is that of the text so far, or nothing if the text hasn't begun.
+    #[total]
+    pub fn row(&self, grammar: &Grammar, state: &Option<State>, width: usize) -> Option<Vec<u32>>
+        ensures { RowFor (may_come grammar.now self.now.words self.now.end state.now) width result }
+        ensures right { RowRight grammar.now self.now.words self.now.end width state.now result }
+    {
+        self.row_at(grammar, state, width)
+    }
+
+    /// The same row, if `seen` is of this vocabulary and this grammar. It is kept there.
+    #[total]
+    pub fn row_seen(&self, grammar: &Grammar, seen: &mut Seen, state: &Option<State>, width: usize) -> Option<Vec<u32>>
+        requires { SeenRight grammar.now self.now.words self.now.end seen.old }
+        ensures { RowFor (may_come grammar.now self.now.words self.now.end state.now) width result }
+        ensures seen { SeenRight grammar.now self.now.words self.now.end seen.new }
+    {
+        let Some(state) = state else { return self.free_row(width) };
+        self.settled_row(grammar, seen, &state.settled(self.longest), width)
+    }
+
+    #[total]
+    fn settled_row(&self, grammar: &Grammar, seen: &mut Seen, state: &State, width: usize) -> Option<Vec<u32>>
+        requires { SeenRight grammar.now self.now.words self.now.end seen.old }
+        ensures { RowFor (may_follow grammar.now self.now.words self.now.end state.now) width result }
+        ensures seen { SeenRight grammar.now self.now.words self.now.end seen.new }
+    {
+        if !state.is_wide() {
+            return self.next_row(grammar, state, width);
+        }
+        if let Some(row) = seen.find(state, width) {
+            return Some(row);
+        }
+        let row = self.next_row(grammar, state, width)?;
+        seen.keep(state, &row, width);
+        Some(row)
+    }
+
+    #[total]
+    #[inline]
+    fn row_at(&self, grammar: &Grammar, state: &Option<State>, width: usize) -> Option<Vec<u32>>
+        ensures { RowFor (may_come grammar.now self.now.words self.now.end state.now) width result }
+    {
+        match state {
+            None => self.free_row(width),
+            Some(state) => self.next_row(grammar, state, width),
+        }
+    }
+
+    #[total]
+    fn free_row(&self, width: usize) -> Option<Vec<u32>>
+        ensures { RowFor (is_free self.now.words self.now.end) width result }
+    {
+        let first = if self.end == 0 { 1 } else { 0 };
+        if width == 0 || first >= self.size() {
+            return None;
+        }
+        Some(resized(self.free.as_slice(), width))
+    }
+
+    #[total]
+    fn next_row(&self, grammar: &Grammar, state: &State, width: usize) -> Option<Vec<u32>>
+        ensures { RowFor (may_follow grammar.now self.now.words self.now.end state.now) width result }
+    {
+        let end = self.end as usize;
+        let mut row = zeros(width);
+        let mut any = grammar.complete(state) && allow(row.as_mut_slice(), end);
+        let mut walk = Walk::new(state);
+        while let Some(token) = walk.next(grammar, self.words.as_slice(), self.order.as_slice()) {
+            if allow(row.as_mut_slice(), token) {
+                any = true;
+            }
+        }
+        if any { Some(row) } else { None }
+    }
+
+    /// Whether any token may come.
+    #[total]
+    pub fn goes_on(&self, grammar: &Grammar, state: &State) -> bool
+        ensures {
+            result ≡ some_below (size_of self.now.words self.now.end)
+              (may_follow grammar.now self.now.words self.now.end state.now)
+        }
+    {
+        if grammar.complete(state) {
+            return true;
+        }
+        let mut walk = Walk::new(state);
+        walk.next(grammar, self.words.as_slice(), self.order.as_slice()).is_some()
+    }
+}
+
+/// How many bytes the longest token has.
+#[total]
+fn longest(words: &[Vec<u8>]) -> usize
+    ensures { (token : ℕ) → length (word_of words.now token) ≤ result }
+{
+    let mut longest = 0;
+    let mut i = 0;
+    while i < words.len() {
+        if words[i].len() > longest {
+            longest = words[i].len();
+        }
+        i += 1;
+    }
+    longest
+}
+
+/// All tokens but the end.
+#[total]
+fn free_tokens(words: &[Vec<u8>], end: u32) -> Vec<u32>
+    ensures { (token : ℕ) → allows result token ≡ is_free words.now end token }
+{
+    let size = if (end as usize) < words.len() { words.len() } else { end as usize + 1 };
+    let mut free = zeros(width_of(size));
+    let mut token = 0;
+    while token < size {
+        if token != end as usize {
+            allow(free.as_mut_slice(), token);
+        }
+        token += 1;
+    }
+    free
+}
+
+/// The tokens that have bytes, in the order of the bytes.
+#[total]
+fn in_order(words: &[Vec<u8>], end: u32) -> Vec<Entry>
+    ensures { GoodOrder words.now end result }
+{
+    let mut all = with_bytes(words, end);
+    all.as_mut_slice().sort_unstable();
+    linked(all.as_slice())
+}
+
+#[total]
+fn with_bytes<'a>(words: &'a [Vec<u8>], end: u32) -> Vec<(&'a [u8], usize)>
+    ensures { Collected words.now end (length words.now) result }
+{
+    let mut all = Vec::new();
+    let mut token = 0;
+    while token < words.len() {
+        let word = words[token].as_slice();
+        if word.len() > 0 && token != end as usize {
+            all.push((word, token));
+        }
+        token += 1;
+    }
+    all
+}
+
+#[total]
+fn linked(all: &[(&[u8], usize)]) -> Vec<Entry>
+    ensures { result ≡ entries [] all.now }
+{
+    let mut order = Vec::new();
+    let mut before: &[u8] = &[];
+    let mut i = 0;
+    while i < all.len() {
+        let (word, token) = all[i];
+        order.push(Entry { token, keep: common(before, word) });
+        before = word;
+        i += 1;
+    }
+    order
+}

@@ -35,8 +35,11 @@ pub fn units_of(format: Format, bits: u64, den: &[u32]) -> Vec<u32>
 }
 
 /// The bits of the float that is nearest to `num / den`, and the even ones in the middle of two.
+///
+/// The result doesn't depend on `guess`. But if the fraction is between the float with these bits and the next one, it
+/// takes 2 steps, and otherwise up to 65.
 #[total]
-pub fn nearest(format: Format, num: &[u32], den: &[u32]) -> u64
+pub fn nearest(format: Format, num: &[u32], den: &[u32], guess: u64) -> u64
     requires {
         0 < format.hidden × format.hidden ≤ 2 ^ 62 × 0 < format.ones × format.ones ≤ 2047
           × format.ones * format.hidden < 2 ^ 63
@@ -47,6 +50,16 @@ pub fn nearest(format: Format, num: &[u32], den: &[u32]) -> u64
     let value = shifted(num, format.low);
     let mut low = 0;
     let mut high = format.ones * format.hidden;
+    if guess < high - 1 {
+        if !at_most(&units_of(format, guess, den), &value) {
+            high = guess;
+        } else {
+            low = guess;
+            if !at_most(&units_of(format, guess + 1, den), &value) {
+                high = guess + 1;
+            }
+        }
+    }
     while high - low > 1 {
         let middle = low + (high - low) / 2;
         if at_most(&units_of(format, middle, den), &value) {

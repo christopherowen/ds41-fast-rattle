@@ -1,0 +1,70 @@
+//! `exchange_and_verify_startup_agreement`. Here each rank gets what all others have, and checks it itself.
+
+ghost { from Rattle.links.specs.Talk use Timely };
+ghost { from Rattle.links.specs.Votes use Agrees, Each, agreements_words };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+
+use crate::star::Links;
+use std::vec::Vec;
+use wire::agreement::{self, Agreement, Problem};
+use wire::words;
+
+/// What the message is for.
+const AGREEMENT: u32 = 1;
+
+#[derive(Drop)]
+pub enum Agreed {
+    /// All ranks run the same program with the same settings, and it can run with them.
+    Yes,
+    /// This is wrong. Every rank gets the same list, and all links are closed.
+    Differ(Vec<Problem>),
+    /// Some rank can't be reached, or it sent something else. All links are closed.
+    Broken,
+}
+
+/// The agreements of all ranks, or nothing if these words aren't such.
+#[total]
+fn read_all(all: &[u32]) -> Option<Vec<Agreement>>
+    requires { length all.now % 16 ≡ 0 }
+    ensures only_these {
+        (those : _) → result ≡ Some those → (all.now ≡ agreements_words those) × (length those * 16 ≡ length all.now)
+    }
+    ensures all_of_these { (those : _) → Each those → all.now ≡ agreements_words those → result ≡ Some those }
+{
+    let mut found = Vec::new();
+    let mut rest = all;
+    while rest.len() >= 16 {
+        found.push(agreement::decode(words::front(rest, 16))?);
+        rest = words::after(rest, 16);
+    }
+    Some(found)
+}
+
+impl Links {
+    /// Compares what all ranks run. The links go on only if there is nothing wrong.
+    #[partial]
+    #[never_panics]
+    pub(crate) fn agree(&mut self, own: &Agreement, deadline: u64) -> Agreed
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Agrees deadline own.now self.old self.new io.old io.new result }
+    {
+        let Some(all) = self.gather_as(AGREEMENT, agreement::encode(own).as_slice(), deadline) else {
+            return Agreed::Broken;
+        };
+        let Some(those) = read_all(all.as_slice()) else {
+            self.close();
+            return Agreed::Broken;
+        };
+        let Some(problems) = agreement::problems(those.as_slice()) else {
+            // There are always from 2 to 64 ranks.
+            self.close();
+            return Agreed::Broken;
+        };
+        if problems.len() == 0 {
+            return Agreed::Yes;
+        }
+        self.close();
+        Agreed::Differ(problems)
+    }
+}

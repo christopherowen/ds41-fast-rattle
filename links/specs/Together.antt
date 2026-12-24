@@ -1,0 +1,135 @@
+-- Several ranks in the same round, each with its own calls. A TCP connection joins rank 0 and each worker.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.links.specs.Round use Closes, Fits, Passed, Talks, next, part
+from Rattle.links.specs.Frame use frame_bytes
+from Rattle.links.specs.Votes use verdict_of, vote_word
+from Rattle.links.types use meet-Home as Home, star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## What passed over one socket
+
+abbrev pub went_over : (socket : ℕ) → List Passed → List ℕ
+went_over _ [] = []
+went_over socket (one ∷ rest) = cond (eqb one.socket socket) one.went [] ++ went_over socket rest
+
+abbrev pub came_over : (socket : ℕ) → List Passed → List ℕ
+came_over _ [] = []
+came_over socket (one ∷ rest) = cond (eqb one.socket socket) one.came [] ++ came_over socket rest
+
+-- Linux gives each open socket another number.
+abbrev pub Lacks : (socket : ℕ) → List ℕ → Type 0
+Lacks _ [] = Unit {0}
+Lacks socket (one ∷ rest) = (eqb one socket ≡ false) × (eqb socket one ≡ false) × Lacks socket rest
+
+abbrev pub AreDistinct : List ℕ → Type 0
+AreDistinct [] = Unit {0}
+AreDistinct (one ∷ rest) = Lacks one rest × AreDistinct rest
+
+-- What went or came over one of a rank's links, the first of which has place 0. Nothing if they are broken.
+abbrev pub over : (side : (socket : ℕ) → List Passed → List ℕ) → Links → (place : ℕ) → List Passed → List ℕ
+over side links place passed = elim (get_elem? links.sockets place) [ some socket ↦ side socket passed | none ↦ [] ]
+
+-- ## One rank in a round
+
+-- What each rank brings to a round. All numbers are `u32`s in the program.
+pub record Ready (ranks rank kind : ℕ) (own : List ℕ) (links : Links) : Type 0 where
+  pub is_rank : links.rank ≡ rank
+  pub are_ranks : links.ranks ≡ ranks
+  pub fits : Fits rank ranks links.sockets
+  pub distinct : AreDistinct links.sockets
+  pub turn_small : links.turn < 2 ^ 32
+  pub kind_small : kind < 2 ^ 32
+  pub words : AreWords own
+  pub short : length own ≤ 65536
+
+abbrev pub is_none : Option (List ℕ) → Bool
+is_none none = true
+is_none (some _) = false
+
+-- What a rank's calls in a round show. Afterwards it may have closed its links.
+abbrev pub Shows : (deadline : ℕ) → Links → (passed : List Passed) → (before after : List Exchange) → Type 0
+Shows deadline links passed before after =
+    (middle : List Exchange) × Talks deadline before passed middle
+    × ((middle ≡ after) ⊎ Closes links.sockets middle after)
+
+-- A message went out, or the beginning of one if the round didn't get further.
+abbrev pub Sends : (stopped : Bool) (went whole : List ℕ) → Type 0
+Sends stopped went whole = (left : List ℕ) × (went ++ left ≡ whole) × (stopped ≡ false → left ≡ [])
+
+-- What passed over the links of rank 0. `words` is what it told the others, or began to tell.
+pub record RootPassed (ranks kind : ℕ) (own : List ℕ) (links : Links) (result : Option (List ℕ)) (passed : List Passed)
+    : Type 0 where
+  pub words : Option (List ℕ)
+  pub gives : (all : List ℕ) → result ≡ some all → words ≡ some all
+  pub silent : words ≡ none → (place : ℕ) → over went_over links place passed ≡ []
+  pub right : (all : List ℕ) → words ≡ some all
+      → (length all ≡ ranks * length own) × AreWords all × (part (length own) 0 all ≡ own)
+  pub tells : (all : List ℕ) → words ≡ some all → (place : ℕ) → suc place < ranks
+      → (over came_over links place passed ≡ frame_bytes links.turn kind (part (length own) (suc place) all))
+      × Sends (is_none result) (over went_over links place passed) (frame_bytes (next links.turn) kind all)
+
+-- What passed over the link of a worker.
+pub record WorkerPassed (ranks kind : ℕ) (own : List ℕ) (links : Links) (result : Option (List ℕ))
+    (passed : List Passed)
+    : Type 0 where
+  pub asks : Sends (is_none result) (over went_over links 0 passed) (frame_bytes links.turn kind own)
+  pub hears : (all : List ℕ) → result ≡ some all
+      → (length all ≡ ranks * length own) × AreWords all
+      × (over came_over links 0 passed ≡ frame_bytes (next links.turn) kind all)
+
+-- ## All ranks in a round
+
+-- What TCP promises: all that one side of a link has got since the round began is the beginning of what the other side
+-- has sent since. A rank that stopped in this round has closed its links, and sends nothing later.
+pub record Arrives (stopped : Bool) (sent got : List ℕ) : Type 0 where
+  pub sent_later : List ℕ
+  pub got_later : List ℕ
+  pub on_the_way : List ℕ
+  pub in_order : (got ++ got_later) ++ on_the_way ≡ sent ++ sent_later
+  pub no_more : stopped ≡ true → sent_later ≡ []
+
+-- Each function gives something for each rank. The ranks need not agree on the kind of round, or on its turn.
+pub record Round (ranks : ℕ) (kind : ℕ → ℕ) (own : ℕ → List ℕ) (links : ℕ → Links) (result : ℕ → Option (List ℕ))
+    (passed : ℕ → List Passed) : Type 0 where
+  pub ready : (rank : ℕ) → rank < ranks → Ready ranks rank (kind rank) (own rank) (links rank)
+  pub root : RootPassed ranks (kind 0) (own 0) (links 0) (result 0) (passed 0)
+  pub workers : (place : ℕ) → suc place < ranks
+      → WorkerPassed ranks (kind (suc place)) (own (suc place)) (links (suc place)) (result (suc place))
+        (passed (suc place))
+  pub up : (place : ℕ) → suc place < ranks
+      → Arrives (is_none (result (suc place))) (over went_over (links (suc place)) 0 (passed (suc place)))
+        (over came_over (links 0) place (passed 0))
+  pub down : (place : ℕ) → suc place < ranks
+      → Arrives (is_none (result 0)) (over went_over (links 0) place (passed 0))
+        (over came_over (links (suc place)) 0 (passed (suc place)))
+
+-- ## Votes
+
+-- What a rank concludes is what the votes that it got at the end say, unless its links broke.
+abbrev pub Concludes : Verdict → Option (List ℕ) → Type 0
+Concludes verdict result =
+    (verdict ≡ Verdict.Broken → ⊥) → (votes : List ℕ) × (result ≡ some votes) × (verdict_of votes ≡ verdict)
+
+pub record Voting (ranks : ℕ) (kind : ℕ → ℕ) (vote : ℕ → Vote) (links : ℕ → Links) (verdict : ℕ → Verdict)
+    (passed : ℕ → List Passed) : Type 0 where
+  pub result : ℕ → Option (List ℕ)
+  pub round : Round ranks kind (λ rank. [ vote_word (vote rank) ]) links result passed
+  pub concludes : (rank : ℕ) → rank < ranks → Concludes (verdict rank) (result rank)
+
+-- ## The start
+
+-- All numbers are `u32`s in the program, and the job is a `u64`.
+abbrev pub IsHome : Home → Type 0
+IsHome home =
+    (home.job < 2 ^ 64) × (home.greeting.rank < 2 ^ 32) × (home.greeting.ranks < 2 ^ 32)
+    × (home.greeting.layers < 2 ^ 32)

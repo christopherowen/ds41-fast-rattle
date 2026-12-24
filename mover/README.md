@@ -102,19 +102,19 @@ it has the compiler check a launch of every kernel, those that the mover doesn't
 
 `tests/trace` has stand-ins for `libcuda.so.1` that write down each call. `original.cu` runs ds41-fast's `Tp4Runtime`
 with them, and `bin/traced.rs` runs the mover: it gives it the orders that an engine would give for the same
-phases. `compare.py` compares the two traces line by line, with all arguments.
+phases. `compare.py` compares the two traces line by line, with all arguments. All of this is done as each of the four
+ranks: `{rank}` in an argument stands for the rank.
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`, with the tree of ds41-fast in ORIG.
-R="tests/trace/run.sh OUT OBJ rank0.ds41"               # makes the pack too if there is none; the file is sparse
+R="tests/trace/run.sh OUT OBJ rank{rank}.ds41"          # makes the packs too if there are none; the files are sparse
 tests/trace/build.sh ORIG OBJ OUT                       # stand-ins and the traced original, 8 minutes the first time
-$R cpp.txt                                              # ds41-fast, about a minute
+python3 tests/trace/ranks.py $R cpp.{rank}.txt          # ds41-fast, about a minute
 (cd mover && cargo oxide build --arch sm_121a)
-$R rust.txt mover/target/release/traced
-python3 tests/trace/compare.py cpp.txt rust.txt         # --phase REGEX for some phases
-RANK=3 tests/trace/run.sh OUT OBJ rank3.ds41 cpp3.txt   # and so on for another rank, with a pack of its own
-python3 tests/trace/failures.py failures.txt $R OUT mover/target/release/traced
-python3 tests/trace/orders.py orders.txt rank0.ds41 $R /dev/null mover/target/release/mover
+python3 tests/trace/ranks.py $R rust.{rank}.txt mover/target/release/traced
+python3 tests/trace/compare.py cpp.{rank}.txt rust.{rank}.txt    # --phase REGEX for some phases
+python3 tests/trace/failures.py failures.{rank}.txt $R OUT mover/target/release/traced
+python3 tests/trace/orders.py orders.{rank}.txt rank{rank}.ds41 $R /dev/null mover/target/release/mover
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
@@ -153,9 +153,11 @@ only its place in the buffer counts. The tables here have slices, where those of
 of a table are equally long, the digest is that of the addresses, and the length comes after it (`each 92160`). What
 kernels compute isn't compared: `tests/ptx` does that for each kernel.
 
-The traces are of rank 0. With `RANK=3` both programs are another rank, which shows what a rank takes from the wrong
-place. The rules know rank 0 best: those of the head expect its first token to be 0, and `deal_streams` gets the rows of
-this rank alone here, but the whole block there.
+Only all four ranks together are a PASS. Where a rank's part begins is 0 as rank 0, so a trace of rank 0 doesn't show a
+part that is taken from the wrong place. Until 2026-12-24 only that one was compared, and three errors were hidden: rows
+that made entries of the KV cache came from the wrong place, a decode pass read ahead another rank's weights, and the
+drafter's ranks sent twelve tokens each, instead of 12, 2, 1 and 1. With RANK set, a check runs as one rank only and
+says so. A rule that is only for one rank asks for `same.rank`, and says why.
 
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
@@ -169,7 +171,8 @@ rows.
 `bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:
 
 ```sh
-tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR    # fills the folder FOUR
+tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLES    # small tables of the Engram
+tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
@@ -465,6 +468,9 @@ to do for it has the package's number:
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
 - **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
+  `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
+  then, on this rank alone.
 - **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
   one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
   different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
@@ -529,17 +535,16 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
-Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
-much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
-yet.
+Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
+how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
 Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the check of whole blocks
 (`verify_dspark_block_distributed`), `GLP`, `SAM_SOFT_PRIOR` and `PROPOSAL_CALIBRATE` are off in ds41-fast, and not
 here.
 
-They compare: 1 its launches in all `prefill_*` and `decode_*`, 2 the same for the experts and the ends of layers, 3
-whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 `prefill_9000`
-to `prefill_40000`.
+As each of the four ranks, what is ported asks CUDA for the same as ds41-fast, in all phases that both programs have, but
+for what `tests/trace/same` gives a reason for. `compare.py` names the phases that only one of them has: it can't compare
+those. Which bytes the kernels then make isn't in a trace, and neither is what the other ranks really send.
 
 Notes for them:
 
@@ -598,6 +603,8 @@ Notes for them:
   when rows stay.
 - The rows that a draft leaves in `Rows::shared` and its scores are what `Follow` reads. `Drafter::moves_on` forgets
   them, and `mover.rs` calls it before each order that may write there.
+- A draft for up to 32 slots writes each token into `Batch::mail` as soon as it is chosen. Nobody reads that yet. In
+  ds41-fast the Engram does, and prefetches the rows of the guesses for the next pass.
 - The products of packed matrices have their rules in `tests/trace/same/products.py`, for the experts, the Engram, the
   drafter and attention. A buffer that has another name only in some phases gets it by `same.name(..., phases=...)`.
 - `Slots` has the states after the rows of a pass, `pass_last` and `pass_taps`, which the end of a pass fills (3).

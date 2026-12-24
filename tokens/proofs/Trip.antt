@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Trip {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
+from Rattle.calls.types use Letter
 from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
 from Rattle.tokens.crate.proofs.Decode {𝓁} use said-append
 from Rattle.tokens.crate.proofs.Spells {𝓁} use IsWhole, Spells, encode_all-append, spells-text
@@ -16,7 +17,7 @@ from Rattle.tokens.specs.Trip use AreTexts, codes, letters, part_letters, texts
 from Rattle.tokens.specs.Utf8 use ended, nothing, read, read_from
 from Rattle.tokens.specs.Vocabulary use find, known
 from Rattle.tokens.specs.Words use Vocabulary, text_tokens
-from Rattle.tokens.types use Special, Text, decode-Letter as Letter, prompt-Part as Part, utf8-Started as Started
+from Rattle.tokens.types use Special, Text, prompt-Part as Part, utf8-Started as Started
 from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌

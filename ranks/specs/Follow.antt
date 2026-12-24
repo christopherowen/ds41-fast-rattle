@@ -1,0 +1,191 @@
+-- What the mover of a rank other than 0 is given, in the bytes of its pipe.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crew.specs.Follower use Follows, answers_in, takes_in
+from Rattle.crew.specs.History use Met, history, meets, took
+from Rattle.crew.types use follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step
+from Rattle.links.specs.Silent use Silent
+from Rattle.orders.specs use message_fits, message_words
+from Rattle.orders.types use Answer, Order
+from Rattle.ranks.specs.Then use bytes_joined, list_assoc, wrote
+from Rattle.ranks.types use follow-End as End
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing
+from Rattle.std.specs.System.Io use Exchange, WritesOn, bytes_out, joined
+from Rattle.wire.specs use bytes
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The rank met these, one after another, and went from the old state to the new one. What its mover was given by that has
+-- gone into the pipe, but for the end of the last order.
+pub record Goes (file : ℕ) (old new : Follower) (before now : List Exchange) (left : List ℕ) : Type 0 where
+  pub mets : List Met
+  pub written : bytes_out file now ++ left ≡ bytes_out file before ++ joined (map bytes (history old old.phase mets).1)
+  pub stands : new ≡ record old { phase = (history old old.phase mets).2 }
+
+-- At each moment, the mover has a front of exactly those orders that `crew` gives it for something that can happen.
+abbrev pub Passed : (file : ℕ) (me : Follower) (before now : List Exchange) → Type 0
+Passed file me before now = (then : Follower) × (left : List ℕ) × Goes file me then before now left
+
+abbrev pub is_loaded : End → Bool
+is_loaded End.Loaded = true
+is_loaded _ = false
+
+abbrev pub ends_loaded : Option End → Bool
+ends_loaded none = false
+ends_loaded (some end) = is_loaded end
+
+-- ## What can happen, one after another
+
+-- Only the phase of a rank changes, and `history` has that beside the rank.
+same_step : (me : Follower) (phase now : Phase) (met : Met) → meets (record me { phase = now }) phase met ≡ meets me phase met
+same_step me Phase.New now (Met.Comes order available) = grind
+same_step me Phase.Idle now (Met.Comes order available) = grind
+same_step _ (Phase.Busy _) _ (Met.Comes _ _) = refl
+same_step _ (Phase.Refused _) _ (Met.Comes _ _) = refl
+same_step _ Phase.Ended _ (Met.Comes _ _) = refl
+same_step _ _ _ Met.Nonsense = refl
+same_step _ _ _ (Met.Answers _) = refl
+
+-- One step more, and then the rest.
+abbrev Steps : Type 0
+Steps = List Order × List (List ℕ) × Phase
+
+abbrev and_rest : Steps → Steps → Steps
+and_rest step rest = (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
+
+same_history : (me : Follower) (phase now : Phase) (mets : List Met)
+    → history (record me { phase = now }) phase mets ≡ history me phase mets
+same_history _ _ _ [] = refl
+same_history me phase now (met ∷ later) =
+    ap (λ (step : Steps). and_rest step (history (record me { phase = now }) step.2 later)) (same_step me phase now met)
+      ∙ ap (and_rest (meets me phase met)) (same_history me (meets me phase met).2 now later)
+
+history_joins : (me : Follower) (phase : Phase) (first later : List Met)
+    → history me phase (first ++ later) ≡ and_rest (history me phase first) (history me (history me phase first).2 later)
+history_joins _ _ [] _ = refl
+history_joins me phase (met ∷ first) later =
+    let step = meets me phase met in
+    let front = history me step.2 first in
+    let back = history me front.2 later in
+    ap (and_rest step) (history_joins me step.2 first later)
+      ∙ (λ i. (sym (list_assoc step.0 front.0 back.0) i, sym (list_assoc step.1 front.1 back.1) i, back.2))
+
+mod _ {file : ℕ} where
+  pub goes_then : {one two three : Follower} {before middle now : List Exchange} {left : List ℕ}
+      → Goes file one two before middle [] → Goes file two three middle now left → Goes file one three before now left
+  goes_then {one} {three = three} {before} {middle} {now} {left} first second =
+      let front = history one one.phase first.mets in
+      let from_there = subst (λ two. Goes file two three middle now left) first.stands second in
+      let same = same_history one front.2 front.2 from_there.mets in
+      let back = history one front.2 from_there.mets in
+      let whole : history one one.phase (first.mets ++ from_there.mets) ≡ and_rest front back =
+        history_joins one one.phase first.mets from_there.mets in
+      let last : (history (record one { phase = front.2 }) front.2 from_there.mets).2 ≡ (history one one.phase (first.mets ++ from_there.mets)).2 =
+        ap (λ (steps : Steps). steps.2) same ∙ sym (ap (λ (steps : Steps). steps.2) whole) in
+      record {
+        mets = first.mets ++ from_there.mets;
+        written = from_there.written
+          ∙ ap (λ (steps : Steps). bytes_out file middle ++ joined (map bytes steps.1)) same
+          ∙ ap (◌++ joined (map bytes back.1)) (sym (append_nothing _) ∙ first.written)
+          ∙ append_assoc (bytes_out file before) _ _
+          ∙ ap (bytes_out file before ++◌) (sym (bytes_joined front.1 back.1))
+          ∙ ap (λ (steps : Steps). bytes_out file before ++ joined (map bytes steps.1)) (sym whole);
+        stands = from_there.stands ∙ ap (λ phase. record one { phase = phase }) last;
+      }
+
+  pub passed_then : {one two : Follower} {before middle now : List Exchange}
+      → Goes file one two before middle [] → Passed file two middle now → Passed file one before now
+  passed_then first (later, left, it) = (later, left, goes_then first it)
+
+  pub nothing_met : (me : Follower) {before now : List Exchange} → Silent before now → Goes file me me before now []
+  nothing_met me quiet = record {
+    mets = [];
+    written = append_nothing _ ∙ quiet.same file ∙ sym (append_nothing _);
+    stands = refl;
+  }
+
+  pub then_silent : {one two : Follower} {before middle now : List Exchange} {left : List ℕ}
+      → Goes file one two before middle left → Silent middle now → Goes file one two before now left
+  then_silent {left = left} it quiet = record {
+    mets = it.mets;
+    written = ap (◌++ left) (quiet.same file) ∙ it.written;
+    stands = it.stands;
+  }
+
+  pub still_passed : (me : Follower) {before now : List Exchange} → Silent before now → Passed file me before now
+  still_passed me quiet = (me, [], nothing_met me quiet)
+
+-- ## One thing that happens
+
+-- What the mover gets.
+abbrev pub given_by : Step → List (List ℕ)
+given_by (Step.Give words) = [ words ]
+given_by _ = []
+
+took_gives : (order : Order) (step : Step) (next : Phase)
+    → ((took order (step, next)).1 ≡ given_by step) × ((took order (step, next)).2 ≡ next)
+took_gives _ (Step.Give _) _ = (refl, refl)
+took_gives _ (Step.Say _) _ = (refl, refl)
+took_gives _ Step.Wrong _ = (refl, refl)
+
+abbrev pub Meets : (old new : Follower) (step : Step) → Type 0
+Meets old new step =
+    (met : Met) × ((meets old old.phase met).1 ≡ given_by step) × (new ≡ record old { phase = (meets old old.phase met).2 })
+
+-- What `Follower::take` says of any words.
+abbrev pub Takes : (words : List ℕ) (available : Option ℕ) (old new : Follower) → Step → Type 0
+Takes words available old new step =
+    ((order : Order) × (message_fits order ≡ true) × (words ≡ message_words order)
+      × Follows (takes_in old old.phase order available) old new step)
+    ⊎ ((step ≡ Step.Wrong) × (new ≡ record old { phase = Phase.Ended }))
+
+pub takes_meets : {words : List ℕ} {available : Option ℕ} {old new : Follower} (step : Step)
+    → Takes words available old new step → Meets old new step
+takes_meets {available = available} {old} {new} step (inl (order, _, _, (result, stands))) =
+    let outcome = takes_in old old.phase order available in
+    let same = ap (λ step. took order (step, outcome.1)) (sym result) in
+    let (gives, next) = took_gives order step outcome.1 in
+    (Met.Comes order available, ap (λ (steps : Steps). steps.1) same ∙ gives,
+      stands ∙ ap (λ phase. record old { phase = phase }) (sym next ∙ sym (ap (λ (steps : Steps). steps.2) same)))
+takes_meets _ (inr (is, stands)) = (Met.Nonsense, ap given_by (sym is), stands)
+
+mod _ {file : ℕ} {old new : Follower} {before middle now : List Exchange} where
+  -- The mover got these words, or a front of them.
+  pub gave : (step : Step) {left : List ℕ} → Meets old new step → Silent before middle
+      → bytes_out file now ++ left ≡ bytes_out file middle ++ joined (map bytes (given_by step)) → Goes file old new before now left
+  gave step (met, gives, stands) quiet out = record {
+    mets = [ met ];
+    written = out ∙ ap (◌++ joined (map bytes (given_by step))) (quiet.same file)
+      ∙ ap (λ words. bytes_out file before ++ joined (map bytes words)) (sym gives ∙ sym (append-nil _));
+    stands = stands;
+  }
+
+mod _ {file : ℕ} {old new : Follower} {before now : List Exchange} where
+  -- Nothing happened to the rank.
+  pub unmoved : new ≡ old → Silent before now → Goes file old new before now []
+  unmoved is quiet = subst (λ new. Goes file old new before now []) (sym is) (nothing_met old quiet)
+
+  -- The mover didn't hear of it.
+  pub gave_nothing : (step : Step) → given_by step ≡ [] → Meets old new step → Silent before now → Goes file old new before now []
+  gave_nothing step nothing meets quiet =
+      gave step meets quiet (ap (λ words. bytes_out file now ++ joined (map bytes words)) (sym nothing))
+
+-- The words that a step gives, as they are written.
+pub handed : {file : ℕ} (step : Step) {words those : List ℕ} {before now : List Exchange} {left : List ℕ}
+    → step ≡ Step.Give words → those ≡ words → WritesOn file (bytes those) before now left
+    → bytes_out file now ++ left ≡ bytes_out file before ++ joined (map bytes (given_by step))
+handed {file} step {words} {before = before} is same it =
+    wrote it ∙ ap (λ those. bytes_out file before ++ bytes those) same
+      ∙ ap (bytes_out file before ++◌) (sym (append_nothing (bytes words)))
+      ∙ ap (λ step. bytes_out file before ++ joined (map bytes (given_by step))) (sym is)
+
+pub was_answered : {file : ℕ} {old new : Follower} {before now : List Exchange} (answer : Answer)
+    → new ≡ record old { phase = (answers_in old.phase answer).1 } → Silent before now → Goes file old new before now []
+was_answered {file} answer stands quiet = record {
+  mets = [ Met.Answers answer ];
+  written = append_nothing _ ∙ quiet.same file ∙ sym (append_nothing _);
+  stands = stands;
+}

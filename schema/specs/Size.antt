@@ -1,0 +1,37 @@
+-- How large a tree is, so that what goes through it comes to an end.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.schema.types use
+    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Json as Json,
+    json-Json-list as Values, json-Json-list-cons, json-Json-list-nil, tree-Property as Property,
+    tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
+    tree-Schema as Schema
+
+abbrev mutual
+  pub size : Json → ℕ
+  size (Json.Arr items) = suc (size_items items)
+  size (Json.Obj entries) = suc (size_entries entries)
+  size _ = 1
+
+  pub size_items : Values → ℕ
+  size_items json-Json-list-nil = 0
+  size_items (json-Json-list-cons first rest) = suc (size first + size_items rest)
+
+  pub size_entry : Entry → ℕ
+  size_entry (Entry.make _ value) = suc (size value)
+
+  pub size_entries : Entries → ℕ
+  size_entries json-Entry-list-nil = 0
+  size_entries (json-Entry-list-cons first rest) = suc (size_entry first + size_entries rest)
+
+abbrev mutual
+  pub size_schema : Schema → ℕ
+  size_schema Schema.Any = 1
+  size_schema (Schema.Of _ _ names _ _ items _ _) = suc (size_properties names + size_schema items)
+
+  pub size_property : Property → ℕ
+  size_property (Property.make _ _ value) = suc (size_schema value)
+
+  pub size_properties : Properties → ℕ
+  size_properties tree-Property-list-nil = 0
+  size_properties (tree-Property-list-cons first rest) = suc (size_property first + size_properties rest)

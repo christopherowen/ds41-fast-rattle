@@ -1,0 +1,180 @@
+-- The message of a batch's rows gives exactly these rows.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.masks.specs.Staging use are_wide, count_known, flags_of, message, open_head, row_first, staged_fits, unpack, words_of
+from Rattle.masks.types use staged-Head as Head, staged-Message as Message, staged-Staged as Staged
+from Rattle.wire.specs use bytes
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-append, length-take_of_le, take, take-append-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub take-front : {A : Type 0} (a b : List A) → take (length a) (a ++ b) ≡ a
+take-front [] _ = refl
+take-front (x ∷ a) b = ap (x ∷◌) (take-front a b)
+
+pub drop-front : {A : Type 0} (a b : List A) → drop (length a) (a ++ b) ≡ b
+drop-front [] _ = refl
+drop-front (_ ∷ a) b = drop-front a b
+
+pub few-known : (rows : List (Option (List ℕ))) → count_known rows ≤ length rows
+few-known [] = omega
+few-known (none ∷ rows) = omega only (few-known rows)
+few-known (some _ ∷ rows) = omega only (few-known rows)
+
+pub length-flags : (rows : List (Option (List ℕ))) → length (flags_of rows) ≡ length rows
+length-flags [] = refl
+length-flags (none ∷ rows) = ap suc (length-flags rows)
+length-flags (some _ ∷ rows) = ap suc (length-flags rows)
+
+all-fit : (staged : Staged) → staged_fits staged ≡ true
+    → (are_wide staged.width staged.rows ≡ true) × (0 < length staged.rows) × (length staged.rows ≤ 512) × (0 < staged.width)
+      × (staged.width ≤ 4104)
+all-fit staged fits =
+    go (are_wide staged.width staged.rows) (ltb 0 (length staged.rows)) (ltb (length staged.rows) 513) (ltb 0 staged.width)
+      (ltb staged.width 4105) refl refl refl refl refl fits
+  where
+    go : (a b c d e : Bool) → a ≡ are_wide staged.width staged.rows → b ≡ ltb 0 (length staged.rows) → c ≡ ltb (length staged.rows) 513
+        → d ≡ ltb 0 staged.width → e ≡ ltb staged.width 4105 → (a && b && c && d && e) ≡ true
+        → (are_wide staged.width staged.rows ≡ true) × (0 < length staged.rows) × (length staged.rows ≤ 512) × (0 < staged.width)
+          × (staged.width ≤ 4104)
+    go true true true true true a b c d e _ =
+        (sym a, grind_qf only b, (let it : length staged.rows < 513 = grind_qf only c in omega only it), grind_qf only d,
+          (let it : staged.width < 4105 = grind_qf only e in omega only it))
+    go false _ _ _ _ _ _ _ _ _ never = absurd (grind_qf only never)
+    go true false _ _ _ _ _ _ _ _ never = absurd (grind_qf only never)
+    go true true false _ _ _ _ _ _ _ never = absurd (grind_qf only never)
+    go true true true false _ _ _ _ _ _ never = absurd (grind_qf only never)
+    go true true true true false _ _ _ _ _ never = absurd (grind_qf only never)
+
+pub few-rows : (staged : Staged) → staged_fits staged ≡ true → length staged.rows ≤ 512
+few-rows staged fits = (all-fit staged fits).2
+
+pub head-opens : (sent : Message) (staged : Staged) → staged_fits staged ≡ true → sent ≡ message staged
+    → (size : ℕ) × (open_head sent.head ≡ some size)
+head-opens sent staged fits same =
+    let (_, some_row, few, wide, small) = all-fit staged fits in
+    let known = few-known staged.rows in
+    let size = length staged.rows + 4 * (count_known staged.rows * staged.width) in
+    let a : eqb (length staged.rows) 0 ≡ false = grind_qf only some_row in
+    let b : ltb 512 (length staged.rows) ≡ false = grind_qf only few in
+    let c : eqb staged.width 0 ≡ false = grind_qf only wide in
+    let d : ltb 4104 staged.width ≡ false = grind_qf only small in
+    let e : ltb (length staged.rows) (count_known staged.rows) ≡ false = grind_qf only known in
+    (size, ap (λ it. open_head it.head) same ∙ rw (a, b, c, d, e) refl)
+
+pub split-up : (sent : Message) (staged : Staged) → sent ≡ message staged
+    → (take sent.head.rows sent.payload ≡ flags_of staged.rows) × (drop sent.head.rows sent.payload ≡ bytes (words_of staged.rows))
+split-up sent staged same =
+    let count : length staged.rows ≡ length (flags_of staged.rows) = sym (length-flags staged.rows) in
+    (ap (λ it. take it.head.rows it.payload) same ∙ ap (λ n. take n (flags_of staged.rows ++ bytes (words_of staged.rows))) count
+        ∙ take-front (flags_of staged.rows) (bytes (words_of staged.rows)),
+      ap (λ it. drop it.head.rows it.payload) same ∙ ap (λ n. drop n (flags_of staged.rows ++ bytes (words_of staged.rows))) count
+        ∙ drop-front (flags_of staged.rows) (bytes (words_of staged.rows)))
+
+pub long-enough : (sent : Message) (staged : Staged) → sent ≡ message staged → sent.head.rows ≤ length sent.payload
+long-enough sent staged same =
+    let there = length-append (flags_of staged.rows) (bytes (words_of staged.rows)) in
+    omega only (ap (λ it. it.head.rows) same, ap (λ it. length it.payload) same, there, length-flags staged.rows)
+
+pub unpack-all : (width : ℕ) (rows : List (Option (List ℕ))) → are_wide width rows ≡ true
+    → unpack width (flags_of rows) (words_of rows) ≡ some rows
+unpack-all _ [] _ = refl
+unpack-all width (none ∷ rows) wide = ap (row_first none) (unpack-all width rows wide)
+unpack-all width (some row ∷ rows) wide = go (eqb (length row) width) refl wide (unpack-all width rows)
+  where
+    go : (is : Bool) → is ≡ eqb (length row) width → (is && are_wide width rows) ≡ true
+        → (are_wide width rows ≡ true → unpack width (flags_of rows) (words_of rows) ≡ some rows)
+        → unpack width (1 ∷ flags_of rows) (row ++ words_of rows) ≡ some (some row ∷ rows)
+    go false _ never _ = absurd (grind_qf only never)
+    go true is rest all =
+        let long : length row ≡ width = grind_qf only is in
+        let enough : ltb (length (row ++ words_of rows)) width ≡ false =
+            let sum = length-append row (words_of rows) in let it : width ≤ length (row ++ words_of rows) = omega only (sum, long) in grind_qf only it in
+        let first : take width (row ++ words_of rows) ≡ row = ap (λ n. take n (row ++ words_of rows)) (sym long) ∙ take-front row (words_of rows) in
+        let later : drop width (row ++ words_of rows) ≡ words_of rows =
+            ap (λ n. drop n (row ++ words_of rows)) (sym long) ∙ drop-front row (words_of rows) in
+        rw (enough, first, later, all rest) refl
+
+pub unpack-only : (width : ℕ) (flags words : List ℕ) (rows : List (Option (List ℕ))) → unpack width flags words ≡ some rows
+    → (flags ≡ flags_of rows) × (words ≡ words_of rows) × (are_wide width rows ≡ true)
+unpack-only _ [] [] rows is = subst (λ rows. ([] ≡ flags_of rows) × ([] ≡ words_of rows) × (are_wide _ rows ≡ true)) (inside is) (refl, refl, refl)
+  where
+    inside : {a b : List (Option (List ℕ))} → some a ≡ some b → a ≡ b
+    inside it = grind_qf only it
+unpack-only _ [] (_ ∷ _) _ never = absurd (grind_qf only never)
+unpack-only width (zero ∷ flags) words rows is = go (unpack width flags words) (unpack-only width flags words) is
+  where
+    Out : List (Option (List ℕ)) → Type 0
+    Out rows = (0 ∷ flags ≡ flags_of rows) × (words ≡ words_of rows) × (are_wide width rows ≡ true)
+    go : (it : Option (List (Option (List ℕ))))
+        → ((rows : List (Option (List ℕ))) → it ≡ some rows → (flags ≡ flags_of rows) × (words ≡ words_of rows) × (are_wide width rows ≡ true))
+        → row_first none it ≡ some rows → Out rows
+    go none _ never = absurd (grind_qf only never)
+    go (some later) all same =
+        let (a, b, c) = all later refl in
+        let is : none ∷ later ≡ rows = grind_qf only same in
+        subst Out is (ap (0 ∷◌) a, b, c)
+unpack-only width (suc zero ∷ flags) words rows is =
+    enough (unpack-only width flags (drop width words)) (ltb (length words) width) refl is
+  where
+    Out : List (Option (List ℕ)) → Type 0
+    Out rows = (1 ∷ flags ≡ flags_of rows) × (words ≡ words_of rows) × (are_wide width rows ≡ true)
+    go : width ≤ length words → (it : Option (List (Option (List ℕ))))
+        → ((rows : List (Option (List ℕ))) → it ≡ some rows
+            → (flags ≡ flags_of rows) × (drop width words ≡ words_of rows) × (are_wide width rows ≡ true))
+        → row_first (some (take width words)) it ≡ some rows → Out rows
+    go _ none _ never = absurd (grind_qf only never)
+    go long (some later) all same =
+        let (a, b, c) = all later refl in
+        let is : some (take width words) ∷ later ≡ rows = grind_qf only same in
+        let whole : words ≡ take width words ++ words_of later = sym (take-append-drop width words) ∙ ap (take width words ++◌) b in
+        let wide : eqb (length (take width words)) width ≡ true = grind_qf only (length-take_of_le width words long) in
+        subst Out is (ap (1 ∷◌) a, whole, rw (wide, c) refl)
+    enough : ((rows : List (Option (List ℕ))) → unpack width flags (drop width words) ≡ some rows
+            → (flags ≡ flags_of rows) × (drop width words ≡ words_of rows) × (are_wide width rows ≡ true))
+        → (short : Bool) → short ≡ ltb (length words) width
+        → cond short none (row_first (some (take width words)) (unpack width flags (drop width words))) ≡ some rows → Out rows
+    enough _ true _ never = absurd (grind_qf only never)
+    enough all false long there =
+        go (grind_qf only long) (unpack width flags (drop width words)) all there
+unpack-only _ (suc (suc _) ∷ _) _ _ never = absurd (grind_qf only never)
+
+-- What is read is what was sent.
+pub is-message : (sent : Message) (width : ℕ) (words : List ℕ) (rows : List (Option (List ℕ))) (size : ℕ)
+    → open_head sent.head ≡ some size → sent.head.rows ≤ length sent.payload → width ≡ sent.head.width
+    → drop sent.head.rows sent.payload ≡ bytes words → unpack width (take sent.head.rows sent.payload) words ≡ some rows
+    → count_known rows ≡ sent.head.known
+    → (staged_fits (record { width = width; rows = rows; }) ≡ true) × (sent ≡ message (record { width = width; rows = rows; }))
+is-message sent width words rows size opens long width-is rest is known =
+    let (flags-are, words-are, wide) = unpack-only width (take sent.head.rows sent.payload) words rows is in
+    let count : length rows ≡ sent.head.rows =
+        sym (length-flags rows) ∙ ap length (sym flags-are) ∙ length-take_of_le sent.head.rows sent.payload long in
+    let (a, b, c, d) = small (eqb sent.head.rows 0) (ltb 512 sent.head.rows) (eqb sent.head.width 0) (ltb 4104 sent.head.width)
+        (ltb sent.head.rows sent.head.known) refl refl refl refl opens in
+    let some_row : ltb 0 (length rows) ≡ true = let it : 0 < length rows = omega only (a, count) in grind_qf only it in
+    let few : ltb (length rows) 513 ≡ true = let it : length rows < 513 = omega only (b, count) in grind_qf only it in
+    let some_word : ltb 0 width ≡ true = let it : 0 < width = omega only (c, width-is) in grind_qf only it in
+    let short : ltb width 4105 ≡ true = let it : width < 4105 = omega only (d, width-is) in grind_qf only it in
+    let payload : sent.payload ≡ flags_of rows ++ bytes (words_of rows) =
+        sym (take-append-drop sent.head.rows sent.payload) ∙ ap (◌++ drop sent.head.rows sent.payload) flags-are
+          ∙ ap (flags_of rows ++◌) (rest ∙ ap bytes words-are) in
+    (rw (wide, some_row, few, some_word, short) refl, whole (sym count) (sym width-is) (sym known) payload)
+  where
+    small : (a b c d e : Bool) → a ≡ eqb sent.head.rows 0 → b ≡ ltb 512 sent.head.rows → c ≡ eqb sent.head.width 0
+        → d ≡ ltb 4104 sent.head.width
+        → cond (a || b || c || d || e) none (some (sent.head.rows + 4 * (sent.head.known * sent.head.width))) ≡ some size
+        → (0 < sent.head.rows) × (sent.head.rows ≤ 512) × (0 < sent.head.width) × (sent.head.width ≤ 4104)
+    small false false false false _ a b c d _ = (grind_qf only a, grind_qf only b, grind_qf only c, grind_qf only d)
+    small true _ _ _ _ _ _ _ _ never = absurd (grind_qf only never)
+    small false true _ _ _ _ _ _ _ never = absurd (grind_qf only never)
+    small false false true _ _ _ _ _ _ never = absurd (grind_qf only never)
+    small false false false true _ _ _ _ _ never = absurd (grind_qf only never)
+    whole : {r w k : ℕ} {payload : List ℕ} → sent.head.rows ≡ r → sent.head.width ≡ w → sent.head.known ≡ k → sent.payload ≡ payload
+        → sent ≡ record { head = record { rows = r; width = w; known = k; }; payload = payload; }
+    whole a b c d = cc only (a, b, c, d)
+
+pub is-wide : (staged : Staged) → staged_fits staged ≡ true → are_wide staged.width staged.rows ≡ true
+is-wide staged fits = (all-fit staged fits).0

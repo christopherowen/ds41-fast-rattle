@@ -1,0 +1,626 @@
+-- What a client hears is what the whole answer has.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.answers.specs use
+    arguments, calls_in, change, escape, escapes, hear, hear_all, is_over, join, join_all, join_two, joined, key,
+    laters, listed, more_args, nothing, param_field, param_fields, param_value, quoted, Same, seen_all, seen_of,
+    seen_one, tell, tell_all, whole_calls
+from Rattle.answers.specs.Tools use has_calls
+from Rattle.answers.types use
+    seen-Seen as Seen, stream-Delta as Delta, stream-Heard as Heard, stream-HeardCall as HeardCall,
+    stream-Teller as Teller
+from Rattle.calls.specs use Depth, follow, follows, gather, gather_all, gather_one, goes_on, InOrder, no_call
+from Rattle.calls.types use Answer, Call, Event, Open, Param
+from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Texts
+
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub escapes-append : (one other : List ℕ) → escapes (one ++ other) ≡ escapes one ++ escapes other
+escapes-append [] _ = refl
+escapes-append (c ∷ one) other =
+    ap (λ rest. escape c ++ rest) (escapes-append one other)
+        ∙ sym (append_assoc (escape c) (escapes one) (escapes other))
+
+pub laters-append : (one other : List (List ℕ)) → laters (one ++ other) ≡ laters one ++ laters other
+laters-append [] _ = refl
+laters-append (value ∷ one) other =
+    ap (λ rest. b',' ∷ (value ++ rest)) (laters-append one other)
+    ∙ ap (λ rest. b',' ∷ rest) (sym (append_assoc value (laters one) (laters other)))
+
+-- ## Joining deltas changes nothing for the client
+
+change-twice : (at : ℕ) (one more : List ℕ) (calls : List HeardCall)
+    → change at (more_args (one ++ more)) calls ≡ change at (more_args more) (change at (more_args one) calls)
+change-twice _ _ _ [] = refl
+change-twice zero one more (call ∷ _) = grind only (append_assoc call.arguments one more)
+change-twice (suc at) one more (call ∷ rest) = ap (λ after. call ∷ after) (change-twice at one more rest)
+
+two-heard : (heard : Heard) (one next : Delta) → hear_all heard (join_two one next) ≡ hear (hear heard one) next
+two-heard heard (Delta.Thought one) (Delta.Thought more) = grind only (append_assoc heard.thought one more)
+two-heard heard (Delta.Said one) (Delta.Said more) = grind only (append_assoc heard.said one more)
+two-heard heard (Delta.Args at one) (Delta.Args other more) = grind (change-twice at one more heard.calls)
+two-heard _ (Delta.Thought _) (Delta.Said _) = refl
+two-heard _ (Delta.Thought _) (Delta.Called _ _) = refl
+two-heard _ (Delta.Thought _) (Delta.Args _ _) = refl
+two-heard _ (Delta.Thought _) (Delta.Ended _ _) = refl
+two-heard _ (Delta.Said _) (Delta.Thought _) = refl
+two-heard _ (Delta.Said _) (Delta.Called _ _) = refl
+two-heard _ (Delta.Said _) (Delta.Args _ _) = refl
+two-heard _ (Delta.Said _) (Delta.Ended _ _) = refl
+two-heard _ (Delta.Args _ _) (Delta.Thought _) = refl
+two-heard _ (Delta.Args _ _) (Delta.Said _) = refl
+two-heard _ (Delta.Args _ _) (Delta.Called _ _) = refl
+two-heard _ (Delta.Args _ _) (Delta.Ended _ _) = refl
+two-heard _ (Delta.Called _ _) (Delta.Thought _) = refl
+two-heard _ (Delta.Called _ _) (Delta.Said _) = refl
+two-heard _ (Delta.Called _ _) (Delta.Called _ _) = refl
+two-heard _ (Delta.Called _ _) (Delta.Args _ _) = refl
+two-heard _ (Delta.Called _ _) (Delta.Ended _ _) = refl
+two-heard _ (Delta.Ended _ _) (Delta.Thought _) = refl
+two-heard _ (Delta.Ended _ _) (Delta.Said _) = refl
+two-heard _ (Delta.Ended _ _) (Delta.Called _ _) = refl
+two-heard _ (Delta.Ended _ _) (Delta.Args _ _) = refl
+two-heard _ (Delta.Ended _ _) (Delta.Ended _ _) = refl
+
+join-heard : (heard : Heard) (told : List Delta) (next : Delta)
+    → hear_all heard (join told next) ≡ hear (hear_all heard told) next
+join-heard _ [] _ = refl
+join-heard heard (one ∷ []) next = two-heard heard one next
+join-heard heard (one ∷ (two ∷ rest)) next = join-heard (hear heard one) (two ∷ rest) next
+
+pub all-heard : (heard : Heard) (told more : List Delta)
+    → hear_all heard (join_all told more) ≡ hear_all (hear_all heard told) more
+all-heard _ _ [] = refl
+all-heard heard told (next ∷ more) =
+    all-heard heard (join told next) more ∙ ap (λ now. hear_all now more) (join-heard heard told next)
+
+pub join-more : (told one more : List Delta) → join_all told (one ++ more) ≡ join_all (join_all told one) more
+join-more _ [] _ = refl
+join-more told (next ∷ one) more = join-more (join told next) one more
+
+pub hear-more : (heard : Heard) (one more : List Delta)
+    → hear_all heard (one ++ more) ≡ hear_all (hear_all heard one) more
+hear-more _ [] _ = refl
+hear-more heard (next ∷ one) more = hear-more (hear heard next) one more
+
+-- ## Lists
+
+change-last : (how : HeardCall → HeardCall) (done : List HeardCall) (call : HeardCall)
+    → change (length done) how (done ++ [ call ]) ≡ done ++ [ how call ]
+change-last _ [] _ = refl
+change-last how (one ∷ done) call = ap (λ after. one ∷ after) (change-last how done call)
+
+whole-last : (done : List HeardCall) (call : HeardCall)
+    → whole_calls (done ++ [ call ]) ≡ whole_calls done ++ cond call.whole [ call ] []
+whole-last [] call = grind
+whole-last (one ∷ done) call = grind (whole-last done call)
+
+calls-last : (tidied : List ℕ → List ℕ) (calls : List Call) (call : Call)
+    → calls_in tidied (calls ++ [ call ]) ≡ calls_in tidied calls ++ calls_in tidied [ call ]
+calls-last _ [] _ = refl
+calls-last tidied (one ∷ calls) call = ap (λ after. calls_in tidied [ one ] ++ after) (calls-last tidied calls call)
+
+fields-last : (tidied : List ℕ → List ℕ) (params : List Param) (param : Param)
+    → param_fields tidied (params ++ [ param ]) ≡ param_fields tidied params ++ [ param_field tidied param ]
+fields-last _ [] _ = refl
+fields-last tidied (one ∷ params) param = ap (λ after. param_field tidied one ∷ after) (fields-last tidied params param)
+
+abbrev is_some : {A : Type 0} → List A → Bool
+is_some [] = false
+is_some (_ ∷ _) = true
+
+listed-last : (items : List (List ℕ)) (item : List ℕ)
+    → listed (items ++ [ item ]) ≡ listed items ++ (cond (is_some items) [ b',' ] [] ++ item)
+listed-last [] item = append-nil item
+listed-last (one ∷ items) item =
+    grind only (laters-append items [ item ], append-nil item, append_assoc one (laters items) (b',' ∷ item))
+
+some-fields : (tidied : List ℕ → List ℕ) (params : List Param) → is_some (param_fields tidied params) ≡ is_some params
+some-fields _ [] = refl
+some-fields _ (_ ∷ _) = refl
+
+encode-last : (text : List ℕ) (code : ℕ) → encode_all (text ++ [ code ]) ≡ encode_all text ++ encode code
+encode-last [] code = append-nil (encode code)
+encode-last (one ∷ text) code =
+    ap (λ after. encode one ++ after) (encode-last text code)
+        ∙ sym (append_assoc (encode one) (encode_all text) (encode code))
+
+-- ## A client keeps up with `gather`
+
+-- What a client has of an open parameter.
+abbrev begun : (params : List Param) → Param → List ℕ
+begun params param =
+    cond param.is_text (key (is_some params) param.name ++ (b'"' ∷ escapes (encode_all param.value))) []
+
+abbrev open_args : (tidied : List ℕ → List ℕ) → Call → List ℕ
+open_args tidied call = b'{' ∷ listed (param_fields tidied call.params)
+
+abbrev open_call : (tidied : List ℕ → List ℕ) → Depth → Open → List HeardCall
+open_call _ Depth.NoCall _ = []
+open_call tidied Depth.InsideCall open_one =
+    [ record { name = open_one.call.name; arguments = open_args tidied open_one.call; whole = false } ]
+open_call tidied Depth.InsideValue open_one = [ record {
+  name = open_one.call.name;
+  arguments = open_args tidied open_one.call ++ begun open_one.call.params open_one.param;
+  whole = false;
+} ]
+
+abbrev is_open : Depth → ℕ
+is_open Depth.NoCall = 0
+is_open _ = 1
+
+abbrev Knows : Depth → Teller → Open → Type 0
+Knows Depth.NoCall _ _ = Unit {0}
+Knows Depth.InsideCall teller open_one = teller.some ≡ is_some open_one.call.params
+Knows Depth.InsideValue teller open_one =
+    (teller.some ≡ is_some open_one.call.params) × (teller.is_text ≡ open_one.param.is_text)
+    × (teller.name ≡ open_one.param.name) × (open_one.param.is_text ≡ false → teller.value ≡ open_one.param.value)
+
+pub record Keeps
+    (tidied : List ℕ → List ℕ) (depth : Depth) (heard : Heard) (answer : Answer) (open_one : Open) (teller : Teller)
+    : Type 0 where
+  done : List HeardCall
+  thought : heard.thought ≡ answer.thought
+  said : heard.said ≡ answer.said
+  whole : whole_calls done ≡ calls_in tidied answer.calls
+  calls : heard.calls ≡ done ++ open_call tidied depth open_one
+  number : teller.started ≡ length done + is_open depth
+  knows : Knows depth teller open_one
+
+abbrev Next : (tidied : List ℕ → List ℕ) → Option Depth → Heard → Answer → Open → Teller → Type 0
+Next _ None _ _ _ _ = Unit {0}
+Next tidied (Some depth) heard answer open_one teller = Keeps tidied depth heard answer open_one teller
+
+-- What a delta about the last call does.
+last-args : (heard : Heard) (done : List HeardCall) (call : HeardCall) (at : ℕ) (json : List ℕ)
+    → heard.calls ≡ done ++ [ call ] → at ≡ length done
+    → (hear heard (Delta.Args at json)).calls ≡ done ++ [ more_args json call ]
+last-args heard done call at json calls number =
+    ap (λ all. change at (more_args json) all) calls
+    ∙ ap (λ here. change here (more_args json) (done ++ [ call ])) number
+    ∙ change-last (more_args json) done call
+
+last-over : (heard : Heard) (done : List HeardCall) (call : HeardCall) (at : ℕ) (whole : Bool)
+    → heard.calls ≡ done ++ [ call ] → at ≡ length done
+    → (hear heard (Delta.Ended at whole)).calls ≡ done ++ [ is_over whole call ]
+last-over heard done call at whole calls number =
+    ap (λ all. change at (is_over whole) all) calls
+    ∙ ap (λ here. change here (is_over whole) (done ++ [ call ])) number
+    ∙ change-last (is_over whole) done call
+
+one-less : (at size : ℕ) → at ≡ size + 1 → at - 1 ≡ size
+one-less at size is = omega only is
+
+more-value : (params : List Param) (param : Param) (code : ℕ) → param.is_text ≡ true
+    → begun params (record param { value = param.value ++ [ code ] }) ≡ begun params param ++ escapes (encode code)
+more-value params param code is_text =
+    let text : escapes (encode_all (param.value ++ [ code ]))
+        ≡ escapes (encode_all param.value) ++ escapes (encode code) =
+          ap escapes (encode-last param.value code) ∙ escapes-append (encode_all param.value) (encode code) in
+    grind only (is_text, text,
+      append_assoc (key (is_some params) param.name) (b'"' ∷ escapes (encode_all param.value)) (escapes (encode code)))
+
+-- A value that is over makes the parameter whole.
+whole-text : (tidied : List ℕ → List ℕ) (params : List Param) (param : Param) → param.is_text ≡ true
+    → (listed (param_fields tidied params) ++ begun params param)
+        ++ [ b'"' ] ≡ listed (param_fields tidied (params ++ [ param ]))
+whole-text tidied params param is_text =
+    grind (is_text, fields-last tidied params param,
+        listed-last (param_fields tidied params) (param_field tidied param),
+      some-fields tidied params, append_assoc)
+
+whole-json : (tidied : List ℕ → List ℕ) (params : List Param) (param : Param) → param.is_text ≡ false
+    → listed (param_fields tidied params) ++ (key (is_some params) param.name ++ tidied param.value)
+      ≡ listed (param_fields tidied (params ++ [ param ]))
+whole-json tidied params param is_text =
+    grind (is_text, fields-last tidied params param,
+        listed-last (param_fields tidied params) (param_field tidied param),
+      some-fields tidied params, append_assoc)
+
+longer : (done : List HeardCall) (call : HeardCall) → length (done ++ [ call ]) + 0 ≡ length done + 1
+longer [] _ = refl
+longer (_ ∷ done) call = omega only (longer done call)
+
+-- A call that is broken stays with the client, and isn't whole.
+broken : (tidied : List ℕ → List ℕ)
+    (heard : Heard) (answer : Answer) (open_one : Open) (teller : Teller) (done : List HeardCall)
+    (call : HeardCall) → heard.thought ≡ answer.thought → heard.said ≡ answer.said
+    → whole_calls done ≡ calls_in tidied answer.calls → heard.calls ≡ done ++ [ call ] → call.whole ≡ false
+    → teller.started ≡ length done + 1
+    → Keeps tidied Depth.NoCall (hear heard (Delta.Ended (teller.started - 1) false))
+        (record answer { broken = true }) open_one teller
+broken tidied heard answer open_one teller done call thought said whole calls not_whole number = record {
+  done = done ++ [ is_over false call ];
+  thought = thought;
+  said = said;
+  whole = whole-last done (is_over false call) ∙ append-nil (whole_calls done) ∙ whole;
+  calls = last-over heard done call (teller.started - 1) false calls (one-less teller.started (length done) number)
+    ∙ sym (append-nil (done ++ [ is_over false call ]));
+  number = number ∙ sym (longer done (is_over false call));
+  knows = tt;
+}
+
+part : (tidied : List ℕ → List ℕ) (code : ℕ) (heard : Heard) (answer : Answer) (open_one : Open) (teller : Teller)
+    (keeps : Keeps tidied Depth.InsideValue heard answer open_one teller) (call : HeardCall)
+    → [ call ] ≡ open_call tidied Depth.InsideValue open_one → teller.started - 1 ≡ length keeps.done
+    → (open_one.param.is_text ≡ true) ⊎ (open_one.param.is_text ≡ false)
+    → Keeps tidied Depth.InsideValue (hear_all heard (tell tidied teller (Event.Part code)).0) answer
+        (record open_one { param.value = open_one.param.value ++ [ code ] }) (tell tidied teller (Event.Part code)).1
+part tidied code heard answer open_one teller keeps call is at (inl text) =
+    let known = keeps.knows in
+    let shown : teller.is_text ≡ true = known.1 ∙ text in
+    let calls = last-args heard keeps.done call (teller.started - 1) (escapes (encode code))
+        (keeps.calls ∙ ap (λ last. keeps.done ++ last) (sym is)) at in
+    record {
+      done = keeps.done;
+      thought = grind only (keeps.thought, shown);
+      said = grind only (keeps.said, shown);
+      whole = keeps.whole;
+      calls = grind only (shown, calls, is, more-value open_one.call.params open_one.param code text,
+        append_assoc (open_args tidied open_one.call) (begun open_one.call.params open_one.param)
+          (escapes (encode code)));
+      number = grind only (keeps.number, shown);
+      knows = grind only (known.0, known.1, known.2, shown, text);
+    }
+part tidied code heard answer open_one teller keeps call is at (inr json) =
+    let known = keeps.knows in
+    let shown : teller.is_text ≡ false = known.1 ∙ json in
+    record {
+      done = keeps.done;
+      thought = grind only (keeps.thought, shown);
+      said = grind only (keeps.said, shown);
+      whole = keeps.whole;
+      calls = grind only (keeps.calls, shown, json);
+      number = grind only (keeps.number, shown);
+      knows = grind only (known.0, known.1, known.2, known.3 json, shown, json);
+    }
+
+value-over : (tidied : List ℕ → List ℕ) (heard : Heard) (answer : Answer) (open_one : Open) (teller : Teller)
+    (keeps : Keeps tidied Depth.InsideValue heard answer open_one teller) → teller.started - 1 ≡ length keeps.done
+    → (open_one.param.is_text ≡ true) ⊎ (open_one.param.is_text ≡ false)
+    → Keeps tidied Depth.InsideCall (hear_all heard (tell tidied teller Event.Whole).0) answer
+        (gather_one answer open_one Event.Whole).1 (tell tidied teller Event.Whole).1
+value-over tidied heard answer open_one teller keeps at which =
+    let known = keeps.knows in
+    let params = open_one.call.params in
+    let param = open_one.param in
+    let call : HeardCall =
+          record { name = open_one.call.name; arguments = open_args tidied open_one.call ++ begun params param;
+              whole = false } in
+    let json = cond teller.is_text [ b'"' ] (key teller.some teller.name ++ tidied teller.value) in
+    let calls = last-args heard keeps.done call (teller.started - 1) json keeps.calls at in
+    let right : (open_args tidied open_one.call ++ begun params param) ++ json
+          ≡ b'{' ∷ listed (param_fields tidied (params ++ [ param ])) =
+        elim which [
+          | inl text ↦ grind only (known.1, text, whole-text tidied params param text)
+          | inr other ↦ grind only (known.0, known.1, known.2, known.3 other, other,
+              whole-json tidied params param other,
+              append-nil (open_args tidied open_one.call))
+        ] in
+    record {
+      done = keeps.done;
+      thought = keeps.thought;
+      said = keeps.said;
+      whole = keeps.whole;
+      calls = calls
+          ∙ ap (λ args. keeps.done ++ [ record { name = open_one.call.name; arguments = args; whole = false } ]) right;
+      number = keeps.number;
+      knows = grind (some-more params param);
+    }
+  where
+    some-more : (params : List Param) (param : Param) → is_some (params ++ [ param ]) ≡ true
+    some-more [] _ = refl
+    some-more (_ ∷ _) _ = refl
+
+-- What each event does. If the event can't come here, there is nothing to say.
+step : (tidied : List ℕ → List ℕ)
+    (depth : Depth) (event : Event) (heard : Heard) (answer : Answer) (open_one : Open) (teller : Teller)
+    → Keeps tidied depth heard answer open_one teller
+    → Next tidied (follow depth event) (hear_all heard (tell tidied teller event).0)
+        (gather_one answer open_one event).0
+        (gather_one answer open_one event).1 (tell tidied teller event).1
+step _ Depth.NoCall (Event.Thought code) _ _ _ _ keeps = record {
+  done = keeps.done;
+  thought = ap (λ text. text ++ [ code ]) keeps.thought;
+  said = keeps.said;
+  whole = keeps.whole;
+  calls = keeps.calls;
+  number = keeps.number;
+  knows = tt;
+}
+step _ Depth.NoCall (Event.Said code) _ _ _ _ keeps = record {
+  done = keeps.done;
+  thought = keeps.thought;
+  said = ap (λ text. text ++ [ code ]) keeps.said;
+  whole = keeps.whole;
+  calls = keeps.calls;
+  number = keeps.number;
+  knows = tt;
+}
+step _ Depth.NoCall Event.Nameless _ _ _ _ keeps = record {
+  done = keeps.done;
+  thought = keeps.thought;
+  said = keeps.said;
+  whole = keeps.whole;
+  calls = keeps.calls;
+  number = keeps.number;
+  knows = tt;
+}
+step tidied Depth.NoCall (Event.Called name) heard answer open_one teller keeps =
+    let new : HeardCall = record { name = name; arguments = []; whole = false } in
+    let all : heard.calls ≡ keeps.done = keeps.calls ∙ append-nil keeps.done in
+    let number : teller.started ≡ length keeps.done = omega only (keeps.number) in
+    let begun : (hear heard (Delta.Called teller.started name)).calls ≡ keeps.done ++ [ new ] =
+        grind only (all, number) in
+    record {
+      done = keeps.done;
+      thought = grind only (keeps.thought);
+      said = grind only (keeps.said);
+      whole = keeps.whole;
+      calls = last-args (hear heard (Delta.Called teller.started name)) keeps.done new teller.started
+        [ b'{' ] begun number;
+      number = ap (λ at. at + 1) number;
+      knows = refl;
+    }
+step tidied Depth.InsideCall (Event.Given name true) heard answer open_one teller keeps =
+    let call : HeardCall =
+        record { name = open_one.call.name; arguments = open_args tidied open_one.call; whole = false } in
+    let at : teller.started - 1 ≡ length keeps.done = one-less teller.started (length keeps.done) keeps.number in
+    record {
+      done = keeps.done;
+      thought = keeps.thought;
+      said = keeps.said;
+      whole = keeps.whole;
+      calls = last-args heard keeps.done call (teller.started - 1) (key teller.some name ++ [ b'"' ]) keeps.calls at
+        ∙ ap (λ some. keeps.done ++ [ more_args (key some name ++ [ b'"' ]) call ]) keeps.knows;
+      number = keeps.number;
+      knows = (keeps.knows, refl, refl, λ never. absurd (grind only never));
+    }
+step tidied Depth.InsideCall (Event.Given name false) heard answer open_one teller keeps = record {
+  done = keeps.done;
+  thought = keeps.thought;
+  said = keeps.said;
+  whole = keeps.whole;
+  calls = keeps.calls
+      ∙ ap (λ json. keeps.done ++ [ record { name = open_one.call.name; arguments = json; whole = false } ])
+    (sym (append-nil (open_args tidied open_one.call)));
+  number = keeps.number;
+  knows = (keeps.knows, refl, refl, λ _. refl);
+}
+step tidied Depth.InsideCall (Event.Ended true) heard answer open_one teller keeps =
+    let call : HeardCall =
+        record { name = open_one.call.name; arguments = open_args tidied open_one.call; whole = false } in
+    let at : teller.started - 1 ≡ length keeps.done = one-less teller.started (length keeps.done) keeps.number in
+    let first = last-args heard keeps.done call (teller.started - 1) [ b'}' ] keeps.calls at in
+    record {
+      done = keeps.done ++ [ is_over true (more_args [ b'}' ] call) ];
+      thought = keeps.thought;
+      said = keeps.said;
+      whole = whole-last keeps.done (is_over true (more_args [ b'}' ] call))
+        ∙ ap (λ front. front ++ [ is_over true (more_args [ b'}' ] call) ]) keeps.whole
+        ∙ sym (calls-last tidied answer.calls open_one.call);
+      calls = last-over (hear heard (Delta.Args (teller.started - 1) [ b'}' ])) keeps.done (more_args [ b'}' ] call)
+          (teller.started - 1) true first at
+        ∙ sym (append-nil (keeps.done ++ [ is_over true (more_args [ b'}' ] call) ]));
+      number = keeps.number ∙ sym (longer keeps.done (is_over true (more_args [ b'}' ] call)));
+      knows = tt;
+    }
+step tidied Depth.InsideCall (Event.Ended false) heard answer open_one teller keeps =
+    let call : HeardCall =
+        record { name = open_one.call.name; arguments = open_args tidied open_one.call; whole = false } in
+    broken tidied heard answer open_one teller keeps.done call keeps.thought keeps.said keeps.whole keeps.calls refl
+      keeps.number
+step tidied Depth.InsideValue (Event.Part code) heard answer open_one teller keeps =
+    let call : HeardCall = record {
+      name = open_one.call.name;
+      arguments = open_args tidied open_one.call ++ begun open_one.call.params open_one.param;
+      whole = false;
+    } in
+    let at : teller.started - 1 ≡ length keeps.done = one-less teller.started (length keeps.done) keeps.number in
+    part tidied code heard answer open_one teller keeps call refl at (true_or_not open_one.param.is_text)
+step tidied Depth.InsideValue Event.Whole heard answer open_one teller keeps =
+    let at : teller.started - 1 ≡ length keeps.done = one-less teller.started (length keeps.done) keeps.number in
+    value-over tidied heard answer open_one teller keeps at (true_or_not open_one.param.is_text)
+step tidied Depth.InsideValue (Event.Ended false) heard answer open_one teller keeps =
+    let call : HeardCall = record {
+      name = open_one.call.name;
+      arguments = open_args tidied open_one.call ++ begun open_one.call.params open_one.param;
+      whole = false;
+    } in
+    broken tidied heard answer open_one teller keeps.done call keeps.thought keeps.said keeps.whole keeps.calls refl
+      keeps.number
+step _ Depth.NoCall (Event.Given _ _) _ _ _ _ _ = tt
+step _ Depth.NoCall (Event.Part _) _ _ _ _ _ = tt
+step _ Depth.NoCall Event.Whole _ _ _ _ _ = tt
+step _ Depth.NoCall (Event.Ended _) _ _ _ _ _ = tt
+step _ Depth.InsideCall (Event.Thought _) _ _ _ _ _ = tt
+step _ Depth.InsideCall (Event.Said _) _ _ _ _ _ = tt
+step _ Depth.InsideCall Event.Nameless _ _ _ _ _ = tt
+step _ Depth.InsideCall (Event.Called _) _ _ _ _ _ = tt
+step _ Depth.InsideCall (Event.Part _) _ _ _ _ _ = tt
+step _ Depth.InsideCall Event.Whole _ _ _ _ _ = tt
+step _ Depth.InsideValue (Event.Thought _) _ _ _ _ _ = tt
+step _ Depth.InsideValue (Event.Said _) _ _ _ _ _ = tt
+step _ Depth.InsideValue Event.Nameless _ _ _ _ _ = tt
+step _ Depth.InsideValue (Event.Called _) _ _ _ _ _ = tt
+step _ Depth.InsideValue (Event.Given _ _) _ _ _ _ _ = tt
+step _ Depth.InsideValue (Event.Ended true) _ _ _ _ _ = tt
+
+-- `Same` after all events.
+pub in-the-end : (tidied : List ℕ → List ℕ) (events : List Event) (depth : Depth) (heard : Heard) (answer : Answer)
+    (open_one : Open) (teller : Teller)
+    → Keeps tidied depth heard answer open_one teller → follows depth events ≡ Some Depth.NoCall
+    → Same tidied (hear_all heard (tell_all tidied teller events).0) (gather_all answer open_one events)
+in-the-end tidied [] Depth.NoCall _ _ _ _ keeps _ =
+    (keeps.thought, keeps.said, ap whole_calls (keeps.calls ∙ append-nil keeps.done) ∙ keeps.whole)
+in-the-end _ [] Depth.InsideCall _ _ _ _ _ never = absurd (grind only never)
+in-the-end _ [] Depth.InsideValue _ _ _ _ _ never = absurd (grind only never)
+in-the-end tidied (event ∷ rest) depth heard answer open_one teller keeps right =
+    subst (λ now. Same tidied now (gather_all answer open_one (event ∷ rest)))
+      (sym (hear-more heard (tell tidied teller event).0 (tell_all tidied (tell tidied teller event).1 rest).0))
+      (by (follow depth event) (step tidied depth event heard answer open_one teller keeps) right
+        (λ next. in-the-end tidied rest next (hear_all heard (tell tidied teller event).0)
+          (gather_one answer open_one event).0
+          (gather_one answer open_one event).1 (tell tidied teller event).1))
+  where
+    After : Heard → Answer → Open → Teller → Type 0
+    After heard answer open_one teller =
+        Same tidied (hear_all heard (tell_all tidied teller rest).0) (gather_all answer open_one rest)
+
+    by : {heard : Heard} {answer : Answer} {open_one : Open} {teller : Teller} (next : Option Depth)
+        → Next tidied next heard answer open_one teller
+        → goes_on next (λ depth. follows depth rest) ≡ Some Depth.NoCall
+        → ((depth : Depth) → Keeps tidied depth heard answer open_one teller → follows depth rest ≡ Some Depth.NoCall
+          → After heard answer open_one teller)
+        → After heard answer open_one teller
+    by None _ never _ = absurd (grind only never)
+    by (Some depth) keeps right later = later depth keeps right
+
+-- Events in order, told by a new `Teller`, give a client what `gather` gives.
+pub told-right : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event) → teller.started ≡ 0
+    → InOrder events
+    → Same tidied (hear_all nothing (tell_all tidied teller events).0) (gather events)
+told-right tidied teller events none right =
+    in-the-end tidied events Depth.NoCall nothing
+      (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) teller start right
+  where
+    start : Keeps tidied Depth.NoCall nothing (record { thought = []; said = []; calls = []; segments = [];
+        broken = false })
+        (no_call []) teller
+    start = record { done = []; thought = refl; said = refl; whole = refl; calls = refl; number = none; knows = tt }
+
+tell-more : (tidied : List ℕ → List ℕ) (teller : Teller) (one rest : List Event)
+    → (tell_all tidied teller (one ++ rest)).0
+        ≡ (tell_all tidied teller one).0 ++ (tell_all tidied (tell_all tidied teller one).1 rest).0
+tell-more _ _ [] _ = refl
+tell-more tidied teller (event ∷ one) rest =
+    let first = tell tidied teller event in
+    ap (λ after. first.0 ++ after) (tell-more tidied first.1 one rest)
+    ∙ sym (append_assoc first.0 (tell_all tidied first.1 one).0
+      (tell_all tidied (tell_all tidied first.1 one).1 rest).0)
+
+-- Joining what is told in one step leaves what the client has.
+pub one-step : (tidied : List ℕ → List ℕ) (heard : Heard) (teller : Teller) (one rest : List Event)
+    → hear_all heard (tell_all tidied teller (one ++ rest)).0
+      ≡ hear_all (hear_all heard (join_all [] (tell_all tidied teller one).0))
+        (tell_all tidied (tell_all tidied teller one).1 rest).0
+one-step tidied heard teller one rest =
+    let told = (tell_all tidied teller one).0 in
+    let after = (tell_all tidied (tell_all tidied teller one).1 rest).0 in
+    ap (hear_all heard) (tell-more tidied teller one rest)
+    ∙ hear-more heard told after
+    ∙ ap (λ now. hear_all now after) (sym (all-heard heard [] told))
+
+-- An event makes at most two deltas, and joining makes no more of them.
+join-few : (told : List Delta) (next : Delta) → length (join told next) ≤ length told + 1
+join-few [] _ = omega only
+join-few (one ∷ []) next = two-few one next
+  where
+    two-few : (one next : Delta) → length (join_two one next) ≤ 2
+    two-few (Delta.Args at one) (Delta.Args other more) = elim (true_or_not (eqb at other)) [
+      | inl same ↦ rw same (omega only)
+      | inr differs ↦ rw differs (omega only)
+    ]
+    two-few (Delta.Args _ _) (Delta.Thought _) = omega only
+    two-few (Delta.Args _ _) (Delta.Said _) = omega only
+    two-few (Delta.Args _ _) (Delta.Called _ _) = omega only
+    two-few (Delta.Args _ _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Thought _) (Delta.Thought _) = omega only
+    two-few (Delta.Thought _) (Delta.Said _) = omega only
+    two-few (Delta.Thought _) (Delta.Args _ _) = omega only
+    two-few (Delta.Thought _) (Delta.Called _ _) = omega only
+    two-few (Delta.Thought _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Said _) (Delta.Thought _) = omega only
+    two-few (Delta.Said _) (Delta.Said _) = omega only
+    two-few (Delta.Said _) (Delta.Args _ _) = omega only
+    two-few (Delta.Said _) (Delta.Called _ _) = omega only
+    two-few (Delta.Said _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Called _ _) (Delta.Thought _) = omega only
+    two-few (Delta.Called _ _) (Delta.Said _) = omega only
+    two-few (Delta.Called _ _) (Delta.Args _ _) = omega only
+    two-few (Delta.Called _ _) (Delta.Called _ _) = omega only
+    two-few (Delta.Called _ _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Thought _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Said _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Args _ _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Called _ _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Ended _ _) = omega only
+join-few (one ∷ (two ∷ rest)) next = let then = join-few (two ∷ rest) next in omega only then
+
+all-few : (told more : List Delta) → length (join_all told more) ≤ length told + length more
+all-few _ [] = omega only
+all-few told (next ∷ more) = let then = all-few (join told next) more in omega only (then, join-few told next)
+
+tell-few : (tidied : List ℕ → List ℕ) (teller : Teller) (event : Event) → length (tell tidied teller event).0 ≤ 2
+tell-few _ _ (Event.Thought _) = omega only
+tell-few _ _ (Event.Said _) = omega only
+tell-few _ _ Event.Nameless = omega only
+tell-few _ _ (Event.Called _) = omega only
+tell-few _ _ (Event.Given _ true) = omega only
+tell-few _ _ (Event.Given _ false) = omega only
+tell-few _ teller (Event.Part _) = elim (true_or_not teller.is_text) [
+  | inl text ↦ rw text (omega only)
+  | inr other ↦ rw other (omega only)
+]
+tell-few _ _ Event.Whole = omega only
+tell-few _ _ (Event.Ended true) = omega only
+tell-few _ _ (Event.Ended false) = omega only
+
+many-few : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event)
+    → length (tell_all tidied teller events).0 ≤ 2 * length events
+many-few _ _ [] = omega only
+many-few tidied teller (event ∷ rest) =
+    let (one, next) = tell tidied teller event in
+    let then = many-few tidied next rest in
+    omega only (then, tell-few tidied teller event, length-append one (tell_all tidied next rest).0)
+
+pub told-few : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event)
+    → length (join_all [] (tell_all tidied teller events).0) ≤ 2 * length events
+told-few tidied teller events =
+    omega only (all-few [] (tell_all tidied teller events).0, many-few tidied teller events)
+
+-- ## The calls
+
+seen-one : (answer : Answer) (open_one : Open) (event : Event)
+    → seen_one (seen_of answer) event ≡ seen_of (gather_one answer open_one event).0
+unfolding has_calls
+seen-one _ _ (Event.Thought _) = refl
+seen-one _ _ (Event.Said _) = refl
+seen-one _ _ Event.Nameless = refl
+seen-one _ _ (Event.Called _) = refl
+seen-one _ _ (Event.Given _ _) = refl
+seen-one _ _ (Event.Part _) = refl
+seen-one _ _ Event.Whole = refl
+seen-one answer open_one (Event.Ended true) = grind (length-append answer.calls [ open_one.call ])
+seen-one _ _ (Event.Ended false) = refl
+
+seen-more : (answer : Answer) (open_one : Open) (events : List Event)
+    → seen_all (seen_of answer) events ≡ seen_of (gather_all answer open_one events)
+seen-more _ _ [] = refl
+seen-more answer open_one (event ∷ rest) =
+    ap (λ seen. seen_all seen rest) (seen-one answer open_one event)
+      ∙ seen-more (gather_one answer open_one event).0 (gather_one answer open_one event).1 rest
+
+pub seen-after : (answer : Answer) (open_one : Open) (before events : List Event)
+    → seen_all (seen_of (gather_all answer open_one before)) events
+      ≡ seen_of (gather_all answer open_one (before ++ events))
+seen-after answer open_one [] events = seen-more answer open_one events
+seen-after answer open_one (event ∷ before) events =
+    seen-after (gather_one answer open_one event).0 (gather_one answer open_one event).1 before events
+
+pub seen-gathered : (events : List Event)
+    → seen_all (record { calls = false; broken = false }) events ≡ seen_of (gather events)
+unfolding has_calls
+seen-gathered events =
+    seen-more (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) events

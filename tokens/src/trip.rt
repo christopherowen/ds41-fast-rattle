@@ -3,7 +3,8 @@
 ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
 ghost { from Rattle.tokens.specs.Trip use AreTexts, codes, letters, texts };
 
-use crate::decode::{decode, Letter};
+use calls::Letter;
+use crate::decode::decode;
 use crate::prompt::Part;
 use crate::vocabulary::Vocabulary;
 use std::vec::Vec;

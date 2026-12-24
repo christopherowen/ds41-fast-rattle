@@ -1,0 +1,169 @@
+-- The goals of pages that have no memory yet.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.admit.crate.needs {𝓁} as goal
+from Rattle.admit.crate.proofs.Changes use holds-own
+from Rattle.admit.crate.proofs.Goals use read
+from Rattle.admit.crate.proofs.Lists use drop-found
+from Rattle.admit.crate.proofs.Stays use below-or, few-in-use, never-short, takes-few, wanted-few
+from Rattle.admit.specs.Memory use HasAll, Sound, Usable, promised, start_at, wanted
+from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
+from Rattle.pool.specs use TakesSlab, pages_in
+from Rattle.pool.specs.Slots use fork_takes
+from Rattle.pool.types use Backing, slots-Slots as Slots
+from RattleGenerated.Prelude use Some, ⊤
+from native.List use drop, get_elem?, get_or, get_or-eq_default, length
+from std.Bool use false, true
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub memory-impl-Memory-bare-invariant_of-result : goal.memory-impl-Memory-bare-invariant_of-result-goal
+memory-impl-Memory-bare-invariant_of-result it = record {
+  kept = grind;
+  there = omega only (ap wanted it.new-2.ensures.value, it.bare.ensures.away, it.bare.ensures.has_pages);
+  bounded = it.requires.bounded;
+  sound = rw (it.new.ensures.value, it.new-2.ensures.value) (record {
+    size = it.bare.ensures.size;
+    few = it.requires.few;
+    apart = λ _. omega;
+    inside = λ _ never. absurd (omega only never);
+    unused = λ slot _ _. ((it.bare.ensures.empty slot).0, (it.bare.ensures.empty slot).1 3 omega);
+    holds = λ slot _. holds-own (it.bare.ensures.empty slot).1;
+    parked_hold = tt;
+    active_have = tt;
+    fits = omega;
+    enough = omega only (it.bare.ensures.has_pages, it.pages_for.ensures.value);
+  });
+}
+
+-- ## What a request can come to need
+
+-- The pages of all requests fit in a word by far.
+few-pages : {now : Memory} → Sound now.slots now.parked now.active now.count now.capacity → now.capacity < 2 ^ 31
+    → wanted now.active < 2 ^ 28
+few-pages {now} sound bounded =
+    omega only (wanted-few now.active, sound.fits, bounded, few-in-use sound, sound.few)
+
+few-for-one : (end : ℕ) → end < 2 ^ 32 → fork_takes 0 end < 2 ^ 28
+few-for-one end few = omega only (takes-few end, few)
+
+pub memory-impl-Memory-wanted-overflow_add-all : goal.memory-impl-Memory-wanted-overflow_add-all-goal
+memory-impl-Memory-wanted-overflow_add-all it =
+    let active = it.args.self.now.active in
+    let found : get_elem? active it.loop-at.at ≡ Some it.element-value.value =
+      subst (λ those. get_elem? those it.loop-at.at ≡ Some it.element-value.value) it.deref.ensures.value it.element-value.is in
+    omega only (it.fork_pages.ensures.value, it.loop-at.invariant, ap wanted (drop-found active it.loop-at.at found),
+      few-pages {now = it.args.self.now} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
+
+pub memory-impl-Memory-refuses-overflow_add-wanted : goal.memory-impl-Memory-refuses-overflow_add-wanted-goal
+memory-impl-Memory-refuses-overflow_add-wanted it =
+    omega only (it.wanted.ensures.value, it.fork_pages.ensures.value, few-for-one it.args.end it.ranges.end,
+      few-pages {now = it.args.self.now} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
+
+pub memory-slabs-impl-Memory-must-overflow_add-wanted : goal.memory-slabs-impl-Memory-must-overflow_add-wanted-goal
+memory-slabs-impl-Memory-must-overflow_add-wanted it =
+    omega only (it.wanted.ensures.value, it.fork_pages.ensures.value, few-for-one it.args.end it.ranges.end,
+      few-pages {now = it.args.self.now} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
+
+pub memory-slabs-impl-Memory-must-returns : goal.memory-slabs-impl-Memory-must-returns-goal
+memory-slabs-impl-Memory-must-returns it = elim it.if-wanted-there.branch [
+      | inl way ↦ omega only (way.value-is, way.if-wanted-there.is, it.wanted.ensures.value, it.fork_pages.ensures.value, it.pages.ensures.value)
+      | inr way ↦ omega only (way.value-is, way.if-wanted-there.is, it.wanted.ensures.value, it.fork_pages.ensures.value, it.pages.ensures.value)
+    ]
+
+pub memory-slabs-impl-Memory-lacks-overflow_add-wanted : goal.memory-slabs-impl-Memory-lacks-overflow_add-wanted-goal
+memory-slabs-impl-Memory-lacks-overflow_add-wanted it =
+    omega only (it.wanted.ensures.value, it.fork_pages.ensures.value, few-for-one it.args.end it.ranges.end,
+      few-pages {now = it.args.self.now} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)
+
+-- If all pages have memory, a request is refused for its slot or its tokens only.
+pub memory-impl-Memory-admit-returns-then-refuses-clause-all_there :
+    goal.memory-impl-Memory-admit-returns-then-refuses-clause-all_there-goal
+memory-impl-Memory-admit-returns-then-refuses-clause-all_there it _ all =
+    let now = it.args.self.old in
+    let end = it.args.end in
+    let sound = it.ranges.self-invariant.sound in
+    elim (it.refuses.ensures.refused it.if-refuses.is) [
+      | inl full ↦ inl full
+      | inr (inl much) ↦ inr much
+      | inr (inr short) ↦ elim (below-or (length now.active) now.count) [
+        | inr full ↦ inl (omega only (full, few-in-use sound))
+        | inl some ↦ elim (below-or now.capacity (promised now.active + end)) [
+          | inl much ↦ inr much
+          | inr fits ↦ absurd (omega only (short, ap length all, never-short end sound some fits))
+        ]
+      ]
+    ]
+
+-- ## The first choice that is possible
+
+starts : {choices : List Start} {at : ℕ} {start : Start} → get_elem? choices at ≡ Some start → at < length choices
+    → start ≡ start_at choices at
+starts found below = read {𝓁} Start.Cold below refl found
+
+pub memory-slabs-impl-Memory-lacks-loop-at-preserved : goal.memory-slabs-impl-Memory-lacks-loop-at-preserved-goal
+memory-slabs-impl-Memory-lacks-loop-at-preserved it =
+    let choices = it.args.choices.now in
+    let here : it.element-choices.value ≡ start_at choices it.loop-at.at =
+      starts {choices = choices} {at = it.loop-at.at} it.element-choices.is (omega only (it.if-at-len.is, it.len.ensures.value)) in
+    (omega only (it.at.is, it.if-at-len.is, it.len.ensures.value), λ other before can.
+      elim (below-or other it.loop-at.at) [
+        | inl less ↦ it.loop-at.invariant.1 other less can
+        | inr more ↦ it.usable.ensures.no it.if-not-usable.is
+            (subst (λ start. Usable start it.args.end it.args.self.now)
+              (ap (start_at choices) {x = other} {y = it.loop-at.at} (omega only (more, before, it.at.is)) ∙ sym here) can)
+      ])
+
+pub memory-slabs-impl-Memory-lacks-returns : goal.memory-slabs-impl-Memory-lacks-returns-goal
+memory-slabs-impl-Memory-lacks-returns it =
+    let choices = it.args.choices.now in
+    let now = it.args.self.now in
+    let start-is : it.if-at-len-2.start ≡ start_at choices it.loop-at.at =
+      elim it.if-at-len-2.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = choices} {at = it.loop-at.at} way.element-choices.is (omega only (way.if-at-len-2.is, it.len-2.ensures.value))
+        | inr way ↦ way.start-is ∙ sym (get_or-eq_default choices Start.Cold (omega only (way.if-at-len-2.is, it.len-2.ensures.value)))
+      ] in
+    let can : Usable (start_at choices it.loop-at.at) it.args.end now =
+      elim it.not-then-at-len.branch [
+        | inl way ↦ subst (λ start. Usable start it.args.end now)
+            (sym (get_or-eq_default choices Start.Cold (omega only (way.if-at-len.is, it.len.ensures.value)))) tt
+        | inr way ↦ subst (λ start. Usable start it.args.end now)
+            (starts {choices = choices} {at = it.loop-at.at} way.element-choices.is (omega only (way.if-at-len.is, it.len.ensures.value)))
+            (way.usable.ensures.yes way.if-not-usable.is)
+      ] in
+    let more : it.if-takes-free.more ≡ it.takes.result - it.free_pages.result =
+      elim it.if-takes-free.branch [
+        | inl way ↦ omega only (way.more-is, way.if-takes-free.is)
+        | inr way ↦ omega only (way.more-is, way.more.is)
+      ] in
+    let enough : it.if-wanted-there.enough ≡ it.wanted.result + it.fork_pages.result - it.pages.result =
+      elim it.if-wanted-there.branch [
+        | inl way ↦ omega only (way.enough-is, way.if-wanted-there.is)
+        | inr way ↦ omega only (way.enough-is, way.enough.is)
+      ] in
+    let takes-is = it.takes.ensures.value ∙ ap (λ start. Rattle.admit.specs.Memory.takes start it.args.end now) start-is in
+    (it.loop-at.at, record { usable = can; before = it.loop-at.invariant.1 },
+      elim it.if-more-enough.branch [
+        | inl way ↦ omega only (way.value-is, way.if-more-enough.is, more, enough, takes-is, it.free_pages.ensures.counts, it.wanted.ensures.value,
+            it.fork_pages.ensures.value, it.pages.ensures.value)
+        | inr way ↦ omega only (way.value-is, way.if-more-enough.is, more, enough, takes-is, it.free_pages.ensures.counts, it.wanted.ensures.value,
+            it.fork_pages.ensures.value, it.pages.ensures.value)
+      ])
+
+-- ## A slab that loses its memory
+
+-- What is left when nothing happened, or when the slab is gone.
+kept-there : {slots slots' : Slots} {active : List Active} (slab : ℕ)
+    → length slots.pool.backing.away + (wanted active + slots.pool.backing.slab) ≤ length slots.pool.holders
+    → TakesSlab slab slots.pool slots'.pool → HasAll slots' active
+kept-there {slots} slab enough took =
+    let few : pages_in slab slots.pool.backing.slab (length slots.pool.holders) ≤ slots.pool.backing.slab = grind in
+    omega only (enough, took.away, ap length took.same.holders, few)
+
+pub memory-slabs-impl-Memory-take_slab-overflow_add-wanted : goal.memory-slabs-impl-Memory-take_slab-overflow_add-wanted-goal
+memory-slabs-impl-Memory-take_slab-overflow_add-wanted it =
+    omega only (it.wanted.ensures.value, ap (λ (those : Backing). those.slab) it.backing.ensures.is, it.backing.range-slab,
+      few-pages {now = it.args.self.old} it.ranges.self-invariant.sound it.ranges.self-invariant.bounded, it.wide_words.address_space)

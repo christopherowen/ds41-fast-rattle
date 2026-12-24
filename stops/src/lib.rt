@@ -304,6 +304,7 @@ impl Run {
         requires { self.old.used + length tokens.now < 2 ^ 64 }
         requires { self.old.thought ≤ self.old.used }
         ensures then { self.new ≡ (takes self.old tokens.now).1 }
+        ensures found { out.new ≡ out.old ++ (takes self.old tokens.now).0 }
         ensures same {
             (rest : List Token)
               → out.old ++ tells self.old (tokens.now ++ rest) ≡ out.new ++ tells self.new rest

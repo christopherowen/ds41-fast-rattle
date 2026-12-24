@@ -1,0 +1,159 @@
+-- What a request does with its tokens.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.grammar.specs use Accepts, GoodGrammar, complete, run, run_from, start
+from Rattle.grammar.types use node-Grammar as Grammar, state-Open as Open, state-Place as Place, state-State as State
+from Rattle.masks.specs.Meaning use Covers, Fits, RowFits
+from Rattle.masks.specs.Rows use RowFor, some_below, width_of
+from Rattle.masks.specs.Tokens use is_empty, may_come, may_follow, size_of, word_of
+from Rattle.masks.types use session-Advance as Advance, session-Session as Session
+from native.Bool use eqb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## What is computed
+
+abbrev pub begin : Grammar → Option ℕ → Session
+begin g none = record { grammar = g; until = none; state = some (start g); }
+begin g (some until) = record { grammar = g; until = some until; state = none; }
+
+abbrev pub is_it : Option ℕ → ℕ → Bool
+is_it none _ = false
+is_it (some until) token = eqb until token
+
+abbrev pub is_token : ℕ → Bool
+is_token token = ltb token 2147483648
+
+abbrev pub is_after : Place → Bool
+is_after Place.After = true
+is_after _ = false
+
+abbrev pub is_over : State → Bool
+is_over state = is_after state.place && eqb (length state.stack) 0
+
+abbrev pub read_word : Grammar → State → List ℕ → Option State
+read_word g state word = cond (is_empty word) none (run_from g (some state) word)
+
+abbrev pub first_state : Session → (token : ℕ) → Option State
+first_state session token = cond (is_it session.until token) (some (start session.grammar)) none
+
+abbrev pub at : Session → Option State → Session
+at session state = record { grammar = session.grammar; until = session.until; state = state; }
+
+-- After a token whose bytes could be read.
+abbrev pub after_word : (words : List (List ℕ)) → (end : ℕ) → Session → Option State → Advance
+after_word _ _ _ none = Advance.DeadEnd
+after_word words end session (some next) =
+    cond (is_over next) Advance.Complete
+      (cond (some_below (size_of words end) (may_follow session.grammar words end next)) (Advance.Continue (at session (some next)))
+        Advance.DeadEnd)
+
+abbrev pub advanced_from : (words : List (List ℕ)) → (end : ℕ) → Session → Option State → (token : ℕ) → Advance
+advanced_from words end session none token =
+    cond (eqb token end) Advance.DeadEnd (Advance.Continue (at session (first_state session token)))
+advanced_from words end session (some state) token =
+    cond (eqb token end) (cond (complete session.grammar state) Advance.Complete Advance.DeadEnd)
+      (after_word words end session (read_word session.grammar state (word_of words token)))
+
+abbrev pub advanced : (words : List (List ℕ)) → (end : ℕ) → Session → (token : ℕ) → Advance
+advanced words end session token = cond (is_token token) (advanced_from words end session session.state token) Advance.DeadEnd
+
+abbrev pub not_over : Option State → Option (Option State)
+not_over none = none
+not_over (some next) = cond (is_over next) none (some (some next))
+
+abbrev pub drafted_from : (words : List (List ℕ)) → Session → Option State → (token : ℕ) → Option (Option State)
+drafted_from words session none token = some (first_state session token)
+drafted_from words session (some state) token = not_over (read_word session.grammar state (word_of words token))
+
+abbrev pub drafted : (words : List (List ℕ)) → (end : ℕ) → Session → Option State → (token : ℕ) → Option (Option State)
+drafted words end session state token = cond (is_token token && not (eqb token end)) (drafted_from words session state token) none
+
+-- Only if some token has a bit in the row.
+abbrev pub if_any : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → Option (Option State)
+if_any _ _ _ _ none = none
+if_any words end width session (some state) =
+    cond (some_below (32 * width) (may_come session.grammar words end state)) (some state) none
+
+-- The place after one more draft, and after all of these, if there is a row for what comes then.
+abbrev pub one_draft : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → (draft : ℕ) → Option (Option State)
+one_draft _ _ _ _ none _ = none
+one_draft words end width session (some state) draft = if_any words end width session (drafted words end session state draft)
+
+abbrev pub after_drafts : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → List ℕ → Option (Option State)
+after_drafts _ _ _ _ it [] = it
+after_drafts words end width session it (draft ∷ drafts) =
+    after_drafts words end width session (one_draft words end width session it draft) drafts
+
+abbrev pub RowIs : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → Option (List ℕ) → Type 0
+RowIs _ _ _ _ none row = row ≡ none
+RowIs words end width session (some state) row = RowFor (may_come session.grammar words end state) width row
+
+abbrev pub RowsAre : (words : List (List ℕ)) → (end : ℕ) → Session → (drafts : List ℕ) → (width : ℕ) → Option (List (Option (List ℕ)))
+    → Type 0
+RowsAre words end session drafts width none = some_below (32 * width) (may_come session.grammar words end session.state) ≡ false
+RowsAre words end session drafts width (some rows) =
+    (some_below (32 * width) (may_come session.grammar words end session.state) ≡ true) × (length rows ≡ length drafts + 1)
+      × ((r : ℕ) → r ≤ length drafts
+        → RowIs words end width session (after_drafts words end width session (some session.state) (take r drafts)) (get_or rows r none))
+
+-- ## What that means
+
+abbrev pub is_begun : Option State → Bool
+is_begun none = false
+is_begun (some _) = true
+
+-- The answer after some more tokens. It begins after the token `until`.
+abbrev pub answer : (words : List (List ℕ)) → (until : Option ℕ) → (begun : Bool) → (text : List ℕ) → (tokens : List ℕ) → List ℕ
+answer _ _ _ text [] = text
+answer words until true text (token ∷ tokens) = answer words until true (text ++ word_of words token) tokens
+answer words until false text (token ∷ tokens) = answer words until (is_it until token) text tokens
+
+-- That this is the state of the answer so far.
+abbrev pub IsAt : Grammar → Option State → (text : List ℕ) → Type 0
+IsAt _ none text = text ≡ []
+IsAt g (some state) text = run g text ≡ some state
+
+-- No token may come.
+abbrev pub IsStuck : Grammar → (words : List (List ℕ)) → (end : ℕ) → (text : List ℕ) → Type 0
+IsStuck g words end text = (token : ℕ) → ¬ (Fits g words end text token)
+
+abbrev pub Advances : (words : List (List ℕ)) → (end : ℕ) → Session → (token : ℕ) → (text : List ℕ) → Advance → Type 0
+Advances words end session token text (Advance.Continue next) =
+    let after = answer words session.until (is_begun session.state) text [ token ] in
+    (next.grammar ≡ session.grammar) × (next.until ≡ session.until) × (eqb token end ≡ false)
+      × (is_begun session.state ≡ true → Fits session.grammar words end text token) × IsAt session.grammar next.state after
+Advances words end session token text Advance.Complete =
+    (is_begun session.state ≡ true) × Fits session.grammar words end text token
+      × Accepts session.grammar (cond (eqb token end) text (text ++ word_of words token))
+Advances words end session token text Advance.DeadEnd =
+    is_token token ≡ true
+    → ((is_begun session.state ≡ false) × (eqb token end ≡ true))
+      ⊎ (((is_begun session.state ≡ true) × ¬ (Fits session.grammar words end text token))
+      ⊎ (IsStuck session.grammar words end (text ++ word_of words token) × ¬ (Covers session.grammar words end (width_of (size_of words end)))))
+
+-- If this is the answer so far, an answer that is complete is right. It goes on only with tokens that may come, and it is given
+-- up only if the token may not come, or if nothing may come after it. The latter needs a grammar with bytes that aren't tokens.
+abbrev pub AdvanceRight : (words : List (List ℕ)) → (end : ℕ) → Session → (token : ℕ) → Advance → Type 0
+AdvanceRight words end session token next =
+    GoodGrammar session.grammar → (text : List ℕ) → IsAt session.grammar session.state text → Advances words end session token text next
+
+-- The row after some drafts allows a token exactly if it may come after them.
+abbrev pub RowMeans : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → (text : List ℕ) → Option (List ℕ)
+    → Type 0
+RowMeans words end width session (some (some _)) text (some row) = RowFits session.grammar words end width text (some row)
+RowMeans _ _ _ _ _ _ _ = Unit {0}
+
+abbrev pub RowsRight : (words : List (List ℕ)) → (end : ℕ) → Session → (drafts : List ℕ) → (width : ℕ) → Option (List (Option (List ℕ)))
+    → Type 0
+RowsRight words end session drafts width none =
+    GoodGrammar session.grammar → (text : List ℕ) → IsAt session.grammar session.state text → is_begun session.state ≡ true
+    → ¬ (Covers session.grammar words end width)
+RowsRight words end session drafts width (some rows) =
+    GoodGrammar session.grammar → (text : List ℕ) → IsAt session.grammar session.state text → (r : ℕ) → r ≤ length drafts
+    → RowMeans words end width session (after_drafts words end width session (some session.state) (take r drafts))
+        (answer words session.until (is_begun session.state) text (take r drafts)) (get_or rows r none)

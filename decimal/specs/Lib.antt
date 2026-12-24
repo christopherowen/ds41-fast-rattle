@@ -8,3 +8,5 @@ pub from Nearest use *
 pub from Number use *
 pub from Float use *
 pub from Shortest use *
+pub mod Fixed
+pub from Fixed use *

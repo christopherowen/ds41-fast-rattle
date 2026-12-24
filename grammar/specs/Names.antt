@@ -1,0 +1,17 @@
+-- Which names of an object are there.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, bit_and, bit_or
+from Rattle.grammar.types use state-Used as Used
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+
+abbrev pub bit : ℕ → ℕ → Bool
+bit word i = eqb (bit_and (word / 2 ^ i) 1) 1
+
+abbrev pub has : Used → ℕ → Bool
+has used name = cond (ltb name 64) (bit used.low name) (cond (ltb name 128) (bit used.high (name - 64)) false)
+
+abbrev pub with : Used → ℕ → Used
+with used name =
+    cond (ltb name 64) (record { low = bit_or used.low (2 ^ name); high = used.high; })
+      (cond (ltb name 128) (record { low = used.low; high = bit_or used.high (2 ^ (name - 64)); }) used)

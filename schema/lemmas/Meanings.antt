@@ -1,0 +1,222 @@
+-- The table accepts what the schema accepts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Through use byte, mapped, plain
+from Rattle.grammar.specs use Byte, InList, InObject, Lang, ListOf, ObjectOf, Plain, Value, look
+from Rattle.grammar.types use node-List as Items, node-Name as Name, node-Node as Node, node-Object as Object
+from Rattle.schema.specs.Lemmas.Alike use Alike, AreAlike, Goes, list as lists-go, object as objects-go
+from Rattle.schema.specs.Lemmas.Tables use look-is, same-some
+from Rattle.schema.specs.Table use AreLinked, Links, any_node, list_node, node_of, object_node
+from Rattle.schema.specs.Tree use Follows, Simple, any_plain, item_in, list_in, numbered, object_in, object_of, plain_in, value_at, value_in
+from Rattle.schema.types use
+    tree-Plain as Plains, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
+    tree-Property-list-view, tree-Schema as Schema
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Names
+
+linked-alike : (nodes : List Node) (made : List Name) (names : Properties) (at : ℕ) → AreLinked nodes made names
+    → AreAlike made (numbered at (tree-Property-list-view names))
+linked-alike nodes made names at linked = (there made names at linked, back made names at linked)
+  where
+    there : (made : List Name) (names : Properties) (at : ℕ) → AreLinked nodes made names → (i : ℕ) (one : Name) → get_elem? made i ≡ some one
+        → (other : Name) × (get_elem? (numbered at (tree-Property-list-view names)) i ≡ some other) × Alike one other
+    there [] _ _ _ _ _ never = absurd (grind_qf only never)
+    there (_ ∷ _) tree-Property-list-nil _ never _ _ _ = absurd never
+    there (first ∷ _) (tree-Property-list-cons (Property.make _ _ _) _) at (is, _, _) zero one at-one =
+        let same = sym (same-some at-one) ∙ is in
+        (_, refl, (ap (λ (it : Name). it.name) same, ap (λ (it : Name). it.written) same, ap (λ (it : Name). it.required) same))
+    there (_ ∷ made) (tree-Property-list-cons (Property.make _ _ _) names) at (_, _, rest) (suc i) one at-one =
+        there made names (suc at) rest i one at-one
+    back : (made : List Name) (names : Properties) (at : ℕ) → AreLinked nodes made names → (i : ℕ) (other : Name)
+        → get_elem? (numbered at (tree-Property-list-view names)) i ≡ some other → (one : Name) × (get_elem? made i ≡ some one) × Alike one other
+    back [] tree-Property-list-nil _ _ _ _ never = absurd (grind_qf only never)
+    back [] (tree-Property-list-cons (Property.make _ _ _) _) _ never _ _ _ = absurd never
+    back (_ ∷ _) tree-Property-list-nil _ never _ _ _ = absurd never
+    back (first ∷ _) (tree-Property-list-cons (Property.make name required _) _) at (is, _, _) zero other at-other =
+        let same = is in let there = same-some at-other in
+        (first, refl, (ap (λ (it : Name). it.name) same ∙ ap (λ (it : Name). it.name) there,
+          ap (λ (it : Name). it.written) same ∙ ap (λ (it : Name). it.written) there,
+          ap (λ (it : Name). it.required) same ∙ ap (λ (it : Name). it.required) there))
+    back (_ ∷ made) (tree-Property-list-cons (Property.make _ _ _) names) at (_, _, rest) (suc i) other at-other =
+        back made names (suc at) rest i other at-other
+
+linked-values : (nodes : List Node) (made : List Name) (names : Properties) (at : ℕ) → AreLinked nodes made names → (i : ℕ) (one other : Name)
+    → get_elem? made i ≡ some one → get_elem? (numbered at (tree-Property-list-view names)) i ≡ some other
+    → (other.value ≡ at + i) × Links nodes one.value (value_at names i)
+linked-values nodes [] _ _ _ _ _ _ never _ = absurd (grind_qf only never)
+linked-values nodes (_ ∷ _) tree-Property-list-nil _ never _ _ _ _ _ = absurd never
+linked-values nodes (first ∷ _) (tree-Property-list-cons (Property.make _ _ value) _) at (_, link, _) zero one other at-one at-other =
+    let where-it-is : at ≡ other.value = ap (λ (it : Name). it.value) (same-some at-other) in
+    (omega only where-it-is, subst (λ (it : Name). Links nodes it.value value) (same-some at-one) link)
+linked-values nodes (_ ∷ made) (tree-Property-list-cons (Property.make _ _ _) names) at (_, _, rest) (suc i) one other at-one at-other =
+    let (is, link) = linked-values nodes made names (suc at) rest i one other at-one at-other in (omega only is, link)
+
+last-is-any : (names : Properties) → value_at names (length (tree-Property-list-view names)) ≡ Schema.Any
+last-is-any tree-Property-list-nil = refl
+last-is-any (tree-Property-list-cons (Property.make _ _ _) names) = last-is-any names
+
+-- ## A node and its schema
+
+mod _ (nodes : List Node) (any : get_elem? nodes 0 ≡ some any_node) where
+  abbrev ObjectShape : (made said : Option Object) → Schema → Type 0
+  ObjectShape made said schema =
+      ((made ≡ none) × (said ≡ none))
+        ⊎ ((names others : List Name) × (many : Bool) × (last from : ℕ)
+          × (made ≡ some (record { names = names; others = cond many (some 0) none; from = from; }))
+          × (said ≡ some (record { names = others; others = cond many (some last) none; from = 0; }))
+          × AreAlike names others
+          × ((i : ℕ) (one other : Name) → get_elem? names i ≡ some one → get_elem? others i ≡ some other
+              → Links nodes one.value (value_in schema other.value))
+          × Links nodes 0 (value_in schema last))
+
+  abbrev ListShape : (made said : Option Items) → Schema → Type 0
+  ListShape made said schema =
+      ((made ≡ none) × (said ≡ none))
+        ⊎ ((item least : ℕ) × (most : Option ℕ) × (from : ℕ)
+          × (made ≡ some (record { items = item; least = least; most = most; from = from; }))
+          × (said ≡ some (record { items = 0; least = least; most = most; from = 0; }))
+          × Links nodes item (item_in schema))
+
+  abbrev Shape : ℕ → Schema → Type 0
+  Shape which schema =
+      (object : Option Object) × (list : Option Items) × (look nodes which ≡ node_of (plain_in schema) object list)
+        × ObjectShape object (object_in schema) schema × ListShape list (list_in schema) schema
+
+  shape : (which : ℕ) (schema : Schema) → Links nodes which schema → Shape which schema
+  shape which Schema.Any is =
+      (_, _, look-is nodes which (ap (get_elem? nodes) is ∙ any),
+        inr ([], [], true, 0, 1, refl, refl,
+          ((λ _ _ never. absurd (grind_qf only never)), (λ _ _ never. absurd (grind_qf only never))),
+          (λ _ _ _ never. absurd (grind_qf only never)), refl),
+        inr (0, 0, none, 1, refl, refl, refl))
+  shape which (Schema.Of plain is_object names many is_list items least most) (made, item, is, linked, link) =
+      (_, _, look-is nodes which is, objects is_object, lists is_list)
+    where
+      objects : (is : Bool) → ObjectShape (cond is (some (object_node nodes made many)) none)
+          (cond is (some (object_of (tree-Property-list-view names) many)) none) (Schema.Of plain is_object names many is_list items least most)
+      objects false = inl (refl, refl)
+      objects true = inr (made, numbered 0 (tree-Property-list-view names), many, length (tree-Property-list-view names), _, refl, refl,
+        linked-alike nodes made names 0 linked,
+        (λ i one other at-one at-other. let (place, link) = linked-values nodes made names 0 linked i one other at-one at-other in
+          subst (λ at. Links nodes one.value (value_at names at)) (let same : i ≡ other.value = omega only place in same) link),
+        subst (Links nodes 0) (sym (last-is-any names)) refl)
+      lists : (is : Bool) → ListShape (cond is (some (list_node nodes item least most)) none)
+          (cond is (some (record { items = 0; least = least; most = most; from = 0; })) none)
+          (Schema.Of plain is_object names many is_list items least most)
+      lists false = inl (refl, refl)
+      lists true = inr (item, least, most, _, refl, refl, link)
+
+  -- ## Texts
+
+  abbrev Means : ℕ → Type 1
+  Means room = (which : ℕ) (schema : Schema) → Links nodes which schema → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → Value nodes room which K text → Follows room schema L text
+
+  abbrev IsMeant : ℕ → Type 1
+  IsMeant room = (which : ℕ) (schema : Schema) → Links nodes which schema → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → Follows room schema K text → Value nodes room which L text
+
+  simple : (which : ℕ) (schema : Schema) (object : Option Object) (list : Option Items) → look nodes which ≡ node_of (plain_in schema) object list
+      → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ) → Plain (look nodes which) K text → Simple (plain_in schema) L text
+  simple which schema object list is K L more text it =
+      subst (λ node. Plain node L text) is (mapped (Plain (look nodes which)) (plain (look nodes which)) more text it)
+
+  is-simple : (which : ℕ) (schema : Schema) (object : Option Object) (list : Option Items) → look nodes which ≡ node_of (plain_in schema) object list
+      → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ) → Simple (plain_in schema) K text → Plain (look nodes which) L text
+  is-simple which schema object list is K L more text it =
+      mapped (Plain (look nodes which)) (plain (look nodes which)) more text (subst (λ node. Plain node K text) (sym is) it)
+
+  objects-mean : (room : ℕ) → Means room → (schema : Schema) (made said : Option Object) → ObjectShape made said schema
+      → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → InObject made (λ it. ObjectOf (Value nodes room) it K) text → InObject said (λ it. ObjectOf (λ at. Follows room (value_in schema at)) it L) text
+  objects-mean room mean schema made said (inl (is, is')) K L more text it =
+      absurd (subst (λ made. InObject made (λ it. ObjectOf (Value nodes room) it K) text) is it)
+  objects-mean room mean schema made said (inr (names, others, many, last, from, is, is', alike, links, end)) K L more text it =
+      subst (λ said. InObject said (λ it. ObjectOf (λ at. Follows room (value_in schema at)) it L) text) (sym is')
+        (objects-go (Value nodes room) (λ at. Follows room (value_in schema at)) names others alike
+          (λ i one other at-one at-other. mean one.value (value_in schema other.value) (links i one other at-one at-other))
+          many 0 last from 0 (mean 0 (value_in schema last) end) K L more text
+          (subst (λ made. InObject made (λ it. ObjectOf (Value nodes room) it K) text) is it))
+
+  objects-meant : (room : ℕ) → IsMeant room → (schema : Schema) (made said : Option Object) → ObjectShape made said schema
+      → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → InObject said (λ it. ObjectOf (λ at. Follows room (value_in schema at)) it K) text → InObject made (λ it. ObjectOf (Value nodes room) it L) text
+  objects-meant room meant schema made said (inl (is, is')) K L more text it =
+      absurd (subst (λ said. InObject said (λ it. ObjectOf (λ at. Follows room (value_in schema at)) it K) text) is' it)
+  objects-meant room meant schema made said (inr (names, others, many, last, from, is, is', alike, links, end)) K L more text it =
+      subst (λ made. InObject made (λ it. ObjectOf (Value nodes room) it L) text) (sym is)
+        (objects-go (λ at. Follows room (value_in schema at)) (Value nodes room) others names (turn alike)
+          (λ i other one at-other at-one. meant one.value (value_in schema other.value) (links i one other at-one at-other))
+          many last 0 0 from (meant 0 (value_in schema last) end) K L more text
+          (subst (λ said. InObject said (λ it. ObjectOf (λ at. Follows room (value_in schema at)) it K) text) is' it))
+    where
+      turned : (one other : Name) → Alike one other → Alike other one
+      turned _ _ (a, b, c) = (sym a, sym b, sym c)
+      turn : AreAlike names others → AreAlike others names
+      turn (there, back) =
+          ((λ i other at. let (one, is, same) = back i other at in (one, is, turned one other same)),
+            (λ i one at. let (other, is, same) = there i one at in (other, is, turned one other same)))
+
+  lists-mean : (room : ℕ) → Means room → (schema : Schema) (made said : Option Items) → ListShape made said schema
+      → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → InList made (λ it. ListOf (Value nodes room) it K) text → InList said (λ it. ListOf (λ _. Follows room (item_in schema)) it L) text
+  lists-mean room mean schema made said (inl (is, _)) K L more text it =
+      absurd (subst (λ made. InList made (λ it. ListOf (Value nodes room) it K) text) is it)
+  lists-mean room mean schema made said (inr (item, least, most, from, is, is', link)) K L more text it =
+      subst (λ said. InList said (λ it. ListOf (λ _. Follows room (item_in schema)) it L) text) (sym is')
+        (lists-go (Value nodes room) (λ _. Follows room (item_in schema)) item 0 (mean item (item_in schema) link) least most from 0 K L more text
+          (subst (λ made. InList made (λ it. ListOf (Value nodes room) it K) text) is it))
+
+  lists-meant : (room : ℕ) → IsMeant room → (schema : Schema) (made said : Option Items) → ListShape made said schema
+      → (K L : Lang) → ((rest : List ℕ) → K rest → L rest) → (text : List ℕ)
+      → InList said (λ it. ListOf (λ _. Follows room (item_in schema)) it K) text → InList made (λ it. ListOf (Value nodes room) it L) text
+  lists-meant room meant schema made said (inl (_, is)) K L more text it =
+      absurd (subst (λ said. InList said (λ it. ListOf (λ _. Follows room (item_in schema)) it K) text) is it)
+  lists-meant room meant schema made said (inr (item, least, most, from, is, is', link)) K L more text it =
+      subst (λ made. InList made (λ it. ListOf (Value nodes room) it L) text) (sym is)
+        (lists-go (λ _. Follows room (item_in schema)) (Value nodes room) 0 item (meant item (item_in schema) link) least most 0 from K L more text
+          (subst (λ said. InList said (λ it. ListOf (λ _. Follows room (item_in schema)) it K) text) is' it))
+
+  pub means : (room : ℕ) → Means room
+  means zero which schema link K L more text it =
+      let (object, list, is, _, _) = shape which schema link in simple which schema object list is K L more text it
+  means (suc room) which schema link K L more text it =
+      let (object, list, is, by_object, by_list) = shape which schema link in
+      elim it [
+        | inl it ↦ inl (simple which schema object list is K L more text it)
+        | inr (inl it) ↦
+            let same = ap (λ (node : Node). node.object) is in
+            inr (inl (mapped (Byte 123) (byte 123)
+              (objects-mean room (means room) schema (look nodes which).object (object_in schema)
+                (subst (λ made. ObjectShape made (object_in schema) schema) (sym same) by_object) K L more) text it))
+        | inr (inr it) ↦
+            let same = ap (λ (node : Node). node.list) is in
+            inr (inr (mapped (Byte 91) (byte 91)
+              (lists-mean room (means room) schema (look nodes which).list (list_in schema)
+                (subst (λ made. ListShape made (list_in schema) schema) (sym same) by_list) K L more) text it))
+      ]
+
+  pub is-meant : (room : ℕ) → IsMeant room
+  is-meant zero which schema link K L more text it =
+      let (object, list, is, _, _) = shape which schema link in is-simple which schema object list is K L more text it
+  is-meant (suc room) which schema link K L more text it =
+      let (object, list, is, by_object, by_list) = shape which schema link in
+      elim it [
+        | inl it ↦ inl (is-simple which schema object list is K L more text it)
+        | inr (inl it) ↦
+            let same = ap (λ (node : Node). node.object) is in
+            inr (inl (mapped (Byte 123) (byte 123)
+              (objects-meant room (is-meant room) schema (look nodes which).object (object_in schema)
+                (subst (λ made. ObjectShape made (object_in schema) schema) (sym same) by_object) K L more) text it))
+        | inr (inr it) ↦
+            let same = ap (λ (node : Node). node.list) is in
+            inr (inr (mapped (Byte 91) (byte 91)
+              (lists-meant room (is-meant room) schema (look nodes which).list (list_in schema)
+                (subst (λ made. ListShape made (list_in schema) schema) (sym same) by_list) K L more) text it))
+      ]

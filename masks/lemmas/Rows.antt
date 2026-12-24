@@ -1,0 +1,147 @@
+-- What the functions on rows do.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, bit_or
+from Rattle.grammar.specs use bit
+from Rattle.masks.specs use RowFor, allows, inside, some_below, width_of, zeros
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from native.Bits use bit_and-one, test_bit, test_bit-div-two-pow, test_bit-bit_or, test_bit-two-pow, two-pow-lt-two-pow, zero-test_bit
+from native.Bool use eqb, ltb
+from native.List use
+    get_elem?, get_or, get_or-append, get_or-append_right, get_or-eq_default, get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take,
+    length, length-append, length-replicate, length-set, length-take, replicate, set, take
+from native.Nat use mod-eq_of_lt, one-mul
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Bits
+
+bit-is : (word i : ℕ) → bit word i ≡ test_bit word i
+bit-is word i =
+    let same : i + 0 ≡ i = omega in
+    let moved : test_bit (word / 2 ^ i) 0 ≡ test_bit word i = test_bit-div-two-pow i word 0 ∙ ap (test_bit word) same in
+    rw (bit_and-one (word / 2 ^ i), moved) (go (test_bit word i))
+  where
+    go : (it : Bool) → eqb (cond it 1 0) 1 ≡ it
+    go true = refl
+    go false = refl
+
+one-more : (word i j : ℕ) → bit (bit_or word (2 ^ j)) i ≡ (bit word i || eqb i j)
+one-more word i j =
+    bit-is (bit_or word (2 ^ j)) i ∙ test_bit-bit_or word (2 ^ j) i
+      ∙ ap (λ it. test_bit word i || it) (test_bit-two-pow j i) ∙ ap (λ it. it || eqb i j) (sym (bit-is word i))
+
+pub no-bit : (i : ℕ) → bit 0 i ≡ false
+no-bit i = bit-is 0 i ∙ zero-test_bit i
+
+pub in-word : (i : ℕ) → i < 32 → (1 * 2 ^ i) % 2 ^ 32 ≡ 2 ^ i
+in-word i small = ap (λ it. it % 2 ^ 32) (one-mul (2 ^ i)) ∙ mod-eq_of_lt (two-pow-lt-two-pow i 32 small)
+
+-- ## Rows
+
+pub is-at : {A : Type 0} (list : List A) (i : ℕ) (other : A) {x : A} → get_elem? list i ≡ some x → get_or list i other ≡ x
+is-at [] _ _ is = absurd (grind_qf only is)
+is-at (_ ∷ _) zero _ is = grind_qf only is
+is-at (_ ∷ rest) (suc i) other is = is-at rest i other is
+
+pub one-allowed : (row : List ℕ) (token : ℕ) {word : ℕ} → get_elem? row (token / 32) ≡ some word → token / 32 < length row
+    → allows row token ≡ bit word (token % 32)
+one-allowed row token there fits = grind_qf (is-at row (token / 32) 0 there, fits)
+
+pub outside : (row : List ℕ) (token : ℕ) → length row ≤ token / 32 → allows row token ≡ false
+outside row token over = grind_qf (over)
+
+pub adds : (row : List ℕ) (token : ℕ) {word : ℕ} → get_elem? row (token / 32) ≡ some word → token / 32 < length row
+    → (other : ℕ)
+    → allows (set row (token / 32) (bit_or word (2 ^ (token % 32)))) other
+      ≡ (allows row other || (inside (length row) other && eqb other token))
+adds row token {word} there fits other = go (same_or_not (other / 32) (token / 32))
+  where
+    more : ℕ
+    more = bit_or word (2 ^ (token % 32))
+    long : length (set row (token / 32) more) ≡ length row
+    long = length-set row (token / 32) more
+    go : (other / 32 ≡ token / 32) ⊎ ¬ (other / 32 ≡ token / 32)
+        → allows (set row (token / 32) more) other ≡ (allows row other || (inside (length row) other && eqb other token))
+    go (inl same) =
+        let at : get_or (set row (token / 32) more) (other / 32) 0 ≡ more =
+            ap (λ i. get_or (set row (token / 32) more) i 0) same ∙ get_or-set_same row (token / 32) more 0 fits in
+        let was : get_or row (other / 32) 0 ≡ word = ap (λ i. get_or row i 0) same ∙ is-at row (token / 32) 0 there in
+        let bits : eqb (other % 32) (token % 32) ≡ eqb other token = grind_qf (same) in
+        grind_qf (long, at, was, one-more word (other % 32) (token % 32), bits, same, fits)
+    go (inr differs) =
+        let at = get_or-set-ne row (token / 32) (other / 32) more 0 (λ is. differs (sym is)) in
+        let not_it : eqb other token ≡ false = grind_qf (differs) in
+        grind_qf (long, at, not_it)
+
+pub resized-same : (row copied : List ℕ) (count width : ℕ) → count ≤ length row → count ≤ width
+    → ((width ≤ length row) → count ≡ width) → ((length row ≤ width) → count ≡ length row)
+    → copied ≡ take count row ++ replicate (width - count) 0
+    → (token : ℕ) → allows copied token ≡ (inside width token && allows row token)
+resized-same row copied count width short fits one other is token = go (same_or_less (token / 32) count)
+  where
+    same_or_less : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    same_or_less a b = grind_qf
+    front : length (take count row) ≡ count
+    front = omega only (length-take count row, short)
+    long : length copied ≡ width
+    long =
+        let both : length (take count row) + length (replicate {A = ℕ} (width - count) 0) ≡ width =
+            omega only (front, length-replicate {A = ℕ} (width - count) 0, fits) in
+        ap length is ∙ length-append (take count row) (replicate (width - count) 0) ∙ both
+    go : (token / 32 < count) ⊎ (count ≤ token / 32) → allows copied token ≡ (inside width token && allows row token)
+    go (inl below) =
+        let at : get_or copied (token / 32) 0 ≡ get_or row (token / 32) 0 =
+            ap (λ it. get_or it (token / 32) 0) is
+              ∙ get_or-append (take count row) (replicate (width - count) 0) 0 (token / 32) (omega only (front, below))
+              ∙ get_or-take count row (token / 32) 0 below in
+        let inner : token / 32 < width = omega only (below, fits) in
+        let outer : token / 32 < length row = omega only (below, short) in
+        grind_qf (long, at, inner, outer)
+    go (inr over) = beyond (same_or_less (token / 32) width)
+      where
+        all_there : (length row < width) ⊎ (width ≤ length row) → token / 32 < width → length row ≤ token / 32
+        all_there (inl less) _ = let is = other (omega only less) in omega only (is, over)
+        all_there (inr more) within = let is = one more in absurd (omega only (is, over, within))
+        beyond : (token / 32 < width) ⊎ (width ≤ token / 32) → allows copied token ≡ (inside width token && allows row token)
+        beyond (inr out) = grind_qf (long, out)
+        beyond (inl within) =
+            let i = token / 32 - count in
+            let small : i < width - count = omega only (over, within) in
+            let moved : token / 32 - length (take count row) ≡ i = ap (λ it. token / 32 - it) front in
+            let at : get_or copied (token / 32) 0 ≡ 0 =
+                ap (λ it. get_or it (token / 32) 0) is
+                  ∙ get_or-append_right (take count row) (replicate (width - count) 0) 0 (token / 32) (omega only (front, over))
+                  ∙ ap (λ it. get_or (replicate (width - count) 0) it 0) moved
+                  ∙ get_or-replicate 0 0 (width - count) small in
+            let none_there : length row ≤ token / 32 = all_there (same_or_less (length row) width) within in
+            grind_qf (long, at, no-bit (token % 32), none_there, within)
+
+-- ## Whether there is a token at all
+
+pub some-token : (count : ℕ) (may : ℕ → Bool) (token : ℕ) → token < count → may token ≡ true → some_below count may ≡ true
+some-token zero _ _ never _ = absurd (omega only never)
+some-token (suc count) may token below fine = go (λ less. some-token count may token less fine) (same_or_not token count)
+  where
+    go : (token < count → some_below count may ≡ true) → (token ≡ count) ⊎ ¬ (token ≡ count) → some_below (suc count) may ≡ true
+    go _ (inl is) = grind_qf (subst (λ it. may it ≡ true) is fine)
+    go later (inr differs) = grind_qf (later (omega only (below, differs)))
+
+pub no-token : (count : ℕ) (may : ℕ → Bool) → ((token : ℕ) → token < count → may token ≡ false) → some_below count may ≡ false
+no-token zero _ _ = refl
+no-token (suc count) may none_fits =
+    rw (none_fits count omega, no-token count may λ token below. none_fits token (omega only below)) refl
+
+pub which-token : (count : ℕ) (may : ℕ → Bool) → some_below count may ≡ true → (token : ℕ) × (token < count) × (may token ≡ true)
+which-token zero _ never = absurd (grind_qf only never)
+which-token (suc count) may some_fits = go (which-token count may) (may count) refl some_fits
+  where
+    go : (some_below count may ≡ true → (token : ℕ) × (token < count) × (may token ≡ true)) → (it : Bool) → it ≡ may count
+        → (it || some_below count may) ≡ true → (token : ℕ) × (token < suc count) × (may token ≡ true)
+    go _ true is _ = (count, omega, sym is)
+    go before false _ later = let (token, below, fine) = before later in (token, omega only below, fine)
+
+pub in-row : (width token : ℕ) → token / 32 < width → token < 32 * width
+in-row width token below = omega only below
