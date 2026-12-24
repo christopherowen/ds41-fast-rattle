@@ -104,6 +104,20 @@ impl Order {
         known >= given
     }
 
+    /// Whether this work of some stream has ended for certain when the newest work of this one starts.
+    pub fn has_ended(&self, stream: usize, (other, count): (usize, u64)) -> bool {
+        knows(&self.0.borrow().lines[stream].known, other, count)
+    }
+
+    /// The same for what the host does next.
+    pub fn host_knows(&self, (other, count): (usize, u64)) -> bool {
+        knows(&self.0.borrow().host, other, count)
+    }
+
+    pub fn name(&self, stream: usize) -> &'static str {
+        self.0.borrow().lines[stream].name
+    }
+
     /// Fails if a stream hasn't waited for all that the others were given.
     pub fn has_waited(&self, stream: usize, others: &[usize]) -> Result<()> {
         for &other in others {
