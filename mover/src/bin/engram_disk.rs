@@ -25,6 +25,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Instant;
 
 /// The most rows of a pass in the scripts.
 const MOST: usize = 16_384;
@@ -99,6 +100,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
                 store.note(&mut clock, number)?;
                 done.during(format!("line {number}"))?;
                 to.finish()?;
+                let since = Instant::now();
                 let values = device.get_now(&looked, ..count * LOOKED)?;
                 let none = u16::from_le_bytes([UNTOUCHED; 2]);
                 let written: Vec<bool> =
@@ -114,6 +116,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
                     .flat_map(|value| value.to_le_bytes())
                     .collect();
                 out.write_all(&bytes).map_err(error)?;
+                clock.count(since);
                 fetched += tokens;
             }
             _ => return Err(Error(format!("a bad line: {line}"))),

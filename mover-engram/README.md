@@ -112,6 +112,10 @@ when the tables weren't in its memory: in all 3 of 3 runs a rank was 5.3 to 10.8
 that had arrived. With a limit of 60 s, 2 of 2 runs were right, with a rank up to 5.8 s late. A rank waits up to 40 s
 for its own disk, so a slow disk in one rank shows up in the others as this message.
 
+Once it also came in a run of whole movers, which `tests/trace/four.py` started for script 3 on the busy host. Then 10
+of 10 runs with clocks in them were right. In these the slowest rank came 1.96 s after the first one. So a rank that got
+no processor for some seconds may have been the reason, but no run has shown it.
+
 Not checked: real tables, a real disk with `io_uring`, a real network, and any speed. The kernel has its own test:
 
 ### The rows on one GPU
