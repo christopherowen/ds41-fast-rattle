@@ -94,6 +94,10 @@ impl Device {
         Stream { cuda: Arc::clone(&self.default), device: self.clone(), name: "default", id: DEFAULT }
     }
 
+    pub(crate) fn recording(&self) -> bool {
+        !self.recording.borrow().streams.is_empty()
+    }
+
     /// An event, without times, as all of the original's are that something waits for.
     pub fn event(&self, name: &str) -> Result<Event> {
         let cuda = self.context.new_event_with_flags(None).during(format_args!("make event {name}"))?;
