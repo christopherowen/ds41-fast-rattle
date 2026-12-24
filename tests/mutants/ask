@@ -146,25 +146,73 @@ push_escaped(&mut told, &name);
 =>
 told.extend_from_copies(&name);
 ----
-    let mut at = ids.len();
-    while at > 0 {
-        at -= 1;
-        if is_same(&ids[at], id) {
-            return at;
-        }
-    }
+            places.insert(words(id), count);
+            count += 1;
 =>
-    let mut at = 0;
-    while at < ids.len() {
-        if is_same(&ids[at], id) {
-            return at;
-        }
-        at += 1;
-    }
+            if places.get(id).is_none() {
+                places.insert(words(id), count);
+            }
+            count += 1;
 ----
-is_same(&message.role, b"user") && has_name(&ids)
+            places.insert(words(id), count);
+            count += 1;
 =>
-is_same(&message.role, b"user") && !ids.is_empty()
+            count += 1;
+            places.insert(words(id), count);
+----
+        if id.is_empty() {
+            return 0;
+        }
+        match self.places
+=>
+        match self.places
+----
+            Some(&at) => at,
+            None => 0,
+=>
+            Some(&at) => at,
+            None => self.count.saturating_sub(1),
+----
+    if count <= 1 {
+=>
+    if count <= 2 {
+----
+        if this.0 < from + half {
+=>
+        if this.0 <= from + half {
+----
+            low.push(this);
+        } else {
+            high.push(this);
+=>
+            high.push(this);
+        } else {
+            low.push(this);
+----
+    spread(from, half, low, out);
+    spread(from + half, count - half, high, out);
+=>
+    spread(from + half, count - half, high, out);
+    spread(from, half, low, out);
+----
+                found.push((at, block));
+                slots.push(None);
+=>
+                found.push((at, block));
+----
+            None => slots.push(Some(block)),
+=>
+            None => slots.insert(0, Some(block)),
+----
+is_same(&message.role, b"user") && names.is_named
+=>
+is_same(&message.role, b"user") && names.count > 0
+----
+            names = Names::new(&message.call_ids);
+=>
+            if !names.is_named {
+                names = Names::new(&message.call_ids);
+            }
 ----
 Block::Results(_, inner) => push_shown(out, inner),
 =>

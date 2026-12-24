@@ -98,10 +98,13 @@ pub mod fault {
     pub const NETWORK: u32 = 3;
     pub const SHUTDOWN: u32 = 4;
     pub const TOO_LATE: u32 = 5;
+    /// Only the CPU knows this one. For ds41-fast it is `TOO_LATE` too, and then each rank takes it for another's.
+    pub const SILENT_GPU: u32 = 8;
 
     /// The same in words. A kernel ORs its reason onto one that is there, so not every number is one of these.
     pub fn why(fault: u32) -> &'static str {
         match fault {
+            _ if fault & SILENT_GPU != 0 => "this rank's own GPU didn't put its numbers in place in time",
             NONE => "nothing is wrong",
             BAD_REQUEST => "a kernel asked for something that makes no sense",
             NETWORK => "the network failed",
@@ -138,8 +141,7 @@ pub const fn sums(slot: usize) -> usize {
 
 /// A number that differs if two ranks lay the slab out differently: `layout_checksum`.
 pub fn checksum() -> u64 {
-    let mut hash = 14695981039346656037_u64;
-    for value in [
+    let sizes = [
         size_of::<Control>(),
         size_of::<Slot>(),
         offset_of!(Slot, summed),
@@ -154,10 +156,14 @@ pub fn checksum() -> u64 {
         pages(AREA as usize),
         pages(SUMMED),
         SLAB,
-    ] {
-        for byte in (value as u64).to_le_bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
-        }
+    ];
+    checksum_of(14695981039346656037, &sizes.map(|size| size as u64))
+}
+
+/// Goes on with a checksum.
+pub fn checksum_of(mut hash: u64, values: &[u64]) -> u64 {
+    for byte in values.iter().flat_map(|value| value.to_le_bytes()) {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
     }
     hash
 }

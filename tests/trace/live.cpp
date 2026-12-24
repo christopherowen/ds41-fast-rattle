@@ -5,6 +5,10 @@
 // some send to the other ranks: `sends.cpp` does that part of them. A launch ends when its kernel has, so whatever a
 // kernel waits for has to come from another process or thread.
 //
+// With TRACE_NO_COPIES=1 the ring's kernels that only copy or add, and touch no flag, don't run, and of other modules
+// only the kernels in TRACE_LIVE do. `sends.cpp` has the rest. The interpreter takes seconds for a hundred rows of what
+// is left out then, and hours for a long prompt.
+//
 // TRACE_RAN=FILE gets a line when such a kernel starts, and one when it has ended: the time in seconds, and its name.
 #include "recorder.hpp"
 
@@ -15,6 +19,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -32,6 +37,7 @@ int px_run(void* module, const char* kernel, const int* grid, const int* block, 
 namespace {
 
 std::map<std::string, void*> modules;   // by the symbol of a kernel
+std::set<std::string> flags_only;       // the symbols that run with TRACE_NO_COPIES
 std::mutex one_at_a_time;               // the interpreter keeps its last error and other things for all
 
 [[noreturn]] void stop(const std::string& what) {
@@ -72,11 +78,19 @@ void read_code(const char* code, size_t length) {
     const std::string text(code, length);
     const auto all = symbols(text);
     std::istringstream names(wanted);
-    bool is_wanted = false;
+    bool is_wanted = false, is_ring = false;
     for (std::string name; std::getline(names, name, ',');) {
-        is_wanted |= std::any_of(all.begin(), all.end(), [&](const std::string& symbol) { return symbol == name; });
+        if (std::find(all.begin(), all.end(), name) == all.end()) continue;
+        is_wanted = true;
+        is_ring |= name == "wait_for_credit";
+        flags_only.insert(name);
     }
     if (!is_wanted) return;
+    for (const auto& symbol : all) {
+        const auto copies = {"stage_", "gather_", "take_", "add_", "widen_", "join_"};
+        const auto begins = [&](const char* with) { return symbol.rfind(with, 0) == 0; };
+        if (is_ring && std::none_of(copies.begin(), copies.end(), begins)) flags_only.insert(symbol);
+    }
     // The interpreter reads a file.
     char path[] = "/tmp/live-XXXXXX";
     const int file = mkstemp(path);
@@ -90,7 +104,9 @@ void read_code(const char* code, size_t length) {
 
 std::function<void()> ran(const Launch& l) {
     const auto found = modules.find(l.kernel->symbol);
-    if (found == modules.end()) {
+    if (modules.empty()) return {};
+    static const bool no_copies = std::getenv("TRACE_NO_COPIES") != nullptr;
+    if (found == modules.end() || (no_copies && flags_only.count(l.kernel->symbol) == 0)) {
         auto send = sent(l);
         if (!send) return {};
         return [send, symbol = l.kernel->symbol] {

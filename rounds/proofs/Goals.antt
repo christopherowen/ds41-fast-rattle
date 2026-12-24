@@ -4,10 +4,11 @@ from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌
 use Rattle.rounds.crate.needs {𝓁} as goal
 from Rattle.rounds.crate.proofs.Order use is-safe
 from Rattle.rounds.crate.proofs.Ranks use
-    alone, differ, each-once, held-once, hop-back, lands, partner-back, scattered-fits, scattered-once, source-there,
-      turn-from-me
+    alone, differ, each-once, halves-land, held-once, hop-back, lands, partner-back, scattered-fits, scattered-once,
+      source-there, turn-from-me
 from Rattle.rounds.crate.proofs.Shares use all-chunks, all-shares, first-fits, second-fits
-from Rattle.rounds.specs use Piece_fits, first, partner, hop, second, source, turn
+from Rattle.rounds.specs use Piece_fits, first, hop, landed, partner, piece, posts_of, second, source, span, turn
+from RattleGenerated.Prelude use Some, inl, inr
 from std.Bool use false, true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -26,23 +27,50 @@ impl-Job-second-returns-clause-lands it = lands (λ me to area. second it.args.s
 pub check-returns-clause-shared : goal.check-returns-clause-shared-goal
 check-returns-clause-shared _ job _ sum = all-shares job.work sum
 
-pub turn-returns-then-in_phases-clause-alone : goal.turn-returns-then-in_phases-clause-alone-goal
-turn-returns-then-in_phases-clause-alone it other there same =
-    alone it.args.in_phases it.args.step it.requires.inside.1 it.args.me it.requires.inside.0 other there
-      (same ∙ it.partner.ensures.value ∙ ap (λ phases. (turn phases it.args.me it.args.step).0)
-        (sym it.if-in_phases.is))
-
-pub turn-overflow_sub-result : goal.turn-overflow_sub-result-goal
-turn-overflow_sub-result it =
-    let (here, few) = it.requires.inside in
-    let is = it.to.is in
-    differ it.to.result (omega only is) it.args.me here (λ same. omega only (same, is, here, few))
-
 pub turn-returns-clause-from_me : goal.turn-returns-clause-from_me-goal
 turn-returns-clause-from_me it =
     let (here, few) = it.requires.inside in
-    subst (λ to. partner to (bit_xor to it.args.me - 1) ≡ it.args.me) (sym it.to.is)
-      (turn-from-me it.args.me here it.args.step few)
+    let is : turn it.args.way it.args.me it.args.step ≡ it.match-way.value = grind_qf in
+    subst (λ sent. partner sent.0 sent.1 ≡ it.args.me) is
+      (turn-from-me it.args.way it.args.me here it.args.step few)
+
+pub turn-returns-clause-alone : goal.turn-returns-clause-alone-goal
+turn-returns-clause-alone it other there same =
+    let (here, few) = it.requires.inside in
+    let is : turn it.args.way it.args.me it.args.step ≡ it.match-way.value = grind_qf in
+    alone it.args.way it.args.step few it.args.me here other there (same ∙ ap (λ sent. sent.0) (sym is))
+
+pub after-overflow_sub-result : goal.after-overflow_sub-result-goal
+after-overflow_sub-result it =
+    let inside = it.requires.inside in
+    let is = it.to.is in
+    differ it.to.result (omega only is) it.args.me inside.0 (λ same. omega only (same, is, inside))
+
+pub around-overflow_sub-result : goal.around-overflow_sub-result-goal
+around-overflow_sub-result it =
+    let inside = it.requires.inside in
+    let apart : (it.if-back.value-field-0 < 4) × (it.if-back.value-field-1 < 4)
+        × (¬ (it.if-back.value-field-0 ≡ it.if-back.value-field-1)) = elim it.if-back.branch [
+          inl way ↦
+            let to = way.value-field-0-is in
+            let from = way.value-field-1-is in
+            (omega only to, omega only from, λ same. omega only (same, to, from, inside))
+        | inr way ↦
+            let to = way.value-field-0-is in
+            let from = way.value-field-1-is in
+            (omega only to, omega only from, λ same. omega only (same, to, from, inside))
+        ] in
+    differ it.if-back.value-field-0 apart.0 it.if-back.value-field-1 apart.1 apart.2
+
+pub halves-returns-then-not-both-clause-all_of_it : goal.halves-returns-then-not-both-clause-all_of_it-goal
+halves-returns-then-not-both-clause-all_of_it it = halves-land 0 0 0 0 false it.args.piece.now
+
+pub halves-returns-clause-all_of_it : goal.halves-returns-clause-all_of_it-goal
+halves-returns-clause-all_of_it it =
+    subst (λ half. landed 0 0 (posts_of 0 0
+        (piece it.args.piece.now.from it.args.piece.now.at half,
+          Some (piece (it.args.piece.now.from + half) (it.args.piece.now.at + half) (it.args.piece.now.len - half))))
+        ≡ span it.args.piece.now) (sym it.half.is) (halves-land 0 0 0 0 true it.args.piece.now)
 
 pub source-overflow_sub-result : goal.source-overflow_sub-result-goal
 source-overflow_sub-result it = differ it.args.me it.requires.inside.0 it.args.rank it.requires.inside.1

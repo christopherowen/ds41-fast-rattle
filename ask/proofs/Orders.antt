@@ -1,103 +1,223 @@
--- Lists of lists, one for each call.
+-- The names of calls, and the answers in the order of the calls.
+from RattleGenerated.Prelude use ThisTarget
 mod Orders where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.ask.specs use all_answers, answers, is_answer, last_place
-from Rattle.ask.types use Block
+from Rattle.ask.crate.proofs.Talks use same-turned
+from Rattle.ask.specs use Within, all_answers, answers, blocks_at, in_one, last_place, place, placed, those
+from Rattle.ask.types use Block, Format, Image, Results, Text, Tools, Unsupported
+from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.http.specs use is_same
-from RattleGenerated.Prelude use None, Some
-from native.Bool use eqb
-from native.List use drop, get_elem?, length
-from std.Bool use Bool, cond, false, true
+from Rattle.json.specs use same
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, true
+from native.Bool use eqb, ltb
+from native.List use length
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
-abbrev pub empties : ℕ → List (List Block)
-empties zero = []
-empties (suc count) = [] ∷ empties count
-
-abbrev pub beside : (one other : List (List Block)) → List (List Block)
-beside [] _ = []
-beside (_ ∷ _) [] = []
-beside (a ∷ one) (b ∷ other) = (a ++ b) ∷ beside one other
-
--- One more in one of the lists.
-abbrev pub put : (at : ℕ) (block : Block) → List (List Block) → List (List Block)
-put _ _ [] = []
-put zero block (some ∷ rest) = (some ++ [ block ]) ∷ rest
-put (suc at) block (some ∷ rest) = some ∷ put at block rest
-
-pub empties-length : (count : ℕ) → length (empties count) ≡ count
-empties-length zero = refl
-empties-length (suc count) = omega (empties-length count)
-
-pub empties-end : (count : ℕ) → empties count ++ [ [] ] ≡ empties (suc count)
-empties-end zero = refl
-empties-end (suc count) = ap (λ list. [] ∷ list) (empties-end count)
-
-pub beside-empties : (ids : List (List ℕ)) (count at : ℕ) (blocks : List Block)
-  → beside (empties count) (all_answers ids count at blocks) ≡ all_answers ids count at blocks
-beside-empties _ zero _ _ = refl
-beside-empties ids (suc count) at blocks =
-    ap (λ list. answers ids at blocks ∷ list) (beside-empties ids count (suc at) blocks)
-
--- With no blocks left, the lists are complete.
-pub beside-done : (ids : List (List ℕ)) (some : List (List Block)) (count at : ℕ) → length some ≡ count
-  → beside some (all_answers ids count at []) ≡ some
-beside-done _ [] _ _ _ = refl
-beside-done _ (_ ∷ _) zero _ never = absurd (omega (never))
-beside-done ids (a ∷ some) (suc count) at is =
-    grind only (append-nil a, beside-done ids some count (suc at) (omega (is)))
-
-pub put-length : (at : ℕ) (block : Block) (some : List (List Block)) → length (put at block some) ≡ length some
-put-length _ _ [] = refl
-put-length zero _ (_ ∷ _) = refl
-put-length (suc at) block (_ ∷ some) = omega (put-length at block some)
-
--- A block that is no answer changes nothing.
-pub answers-other : (ids : List (List ℕ)) (block : Block) (count at : ℕ) (rest : List Block)
-  → ((at : ℕ) → is_answer ids at block ≡ false)
-    → all_answers ids count at (block ∷ rest) ≡ all_answers ids count at rest
-answers-other _ _ zero _ _ _ = refl
-answers-other ids block (suc count) at rest none =
-    grind only (none at, answers-other ids block count (suc at) rest none)
-
--- An answer to a call before those of the list changes nothing either.
-answers-before : (ids : List (List ℕ)) (block : Block) (from count at : ℕ) (rest : List Block)
-  → ((at : ℕ) → is_answer ids at block ≡ eqb from at) → from < at
-    → all_answers ids count at (block ∷ rest) ≡ all_answers ids count at rest
-answers-before _ _ _ zero _ _ _ _ = refl
-answers-before ids block from (suc count) at rest is small =
-    grind only (is at, small, answers-before ids block from count (suc at) rest is (omega (small)))
-
-pub answers-put : (ids : List (List ℕ)) (block : Block) (some : List (List Block)) (more count at : ℕ)
-  (rest : List Block)
-    → ((other : ℕ) → is_answer ids other block ≡ eqb (at + more) other) → more < count → length some ≡ count
-    → beside (put more block some) (all_answers ids count at rest)
-      ≡ beside some (all_answers ids count at (block ∷ rest))
-answers-put _ _ [] _ _ _ _ _ _ _ = refl
-answers-put _ _ (_ ∷ _) _ zero _ _ _ never _ = absurd (omega (never))
-answers-put ids block (a ∷ some) zero (suc count) at rest is _ _ =
-    let here : is_answer ids at block ≡ true = grind only (is at) in
-    let later = answers-before ids block at count (suc at) rest (λ other. is other ∙ ap (λ at. eqb at other) (omega))
-      (omega) in
-    grind only (here, later, append_assoc a [ block ] (answers ids at rest))
-answers-put ids block (a ∷ some) (suc more) (suc count) at rest is small long =
-    let here : is_answer ids at block ≡ false = grind only (is at) in
-    grind only (here, answers-put ids block some more count (suc at) rest
-      (λ other. is other ∙ ap (λ at. eqb at other) (omega)) (omega (small)) (omega (long)))
+from std.Path use ap, refl, subst, sym, ◌≡◌
 
 -- ---- The last place of a name
 
-pub place-found : (id : List ℕ) (ids : List (List ℕ)) (at : ℕ) (one : List ℕ) → get_elem? ids at ≡ Some one
-  → is_same one id ≡ true
-    → last_place id (drop (suc at) ids) ≡ None → last_place id ids ≡ Some at
-place-found _ [] _ _ never _ _ = absurd (grind only (never))
-place-found id (_ ∷ ids) zero one here is none = grind only (here, is, none)
-place-found id (_ ∷ ids) (suc at) one here is none = grind only (place-found id ids at one here is none)
+last-small : (id : List ℕ) (ids : List (List ℕ)) (at : ℕ) → last_place id ids ≡ Some at → at < length ids
+last-small _ [] _ never = absurd (grind only (never))
+last-small id (one ∷ rest) at is = go (last_place id rest) refl (last-small id rest)
+  where
+    go : (later : Option ℕ) → last_place id rest ≡ later
+      → ((at : ℕ) → last_place id rest ≡ Some at → at < length rest) → at < suc (length rest)
+    go None none _ = go-here (is_same one id) refl
+      where
+        go-here : (here : Bool) → is_same one id ≡ here → at < suc (length rest)
+        go-here true here = let first : at ≡ 0 = grind only (none, here, is) in omega only (first)
+        go-here false here = absurd (grind only (none, here, is))
+    go (Some before) some small =
+        let next : at ≡ suc before = grind only (some, is) in omega only (next, small before some)
 
-pub place-none : (id : List ℕ) (ids : List (List ℕ)) (at : ℕ) (one : List ℕ) → get_elem? ids at ≡ Some one
-  → is_same one id ≡ false
-    → last_place id (drop (suc at) ids) ≡ None → last_place id (drop at ids) ≡ None
-place-none _ [] _ _ never _ _ = absurd (grind only (never))
-place-none id (_ ∷ ids) zero one here is none = grind only (here, is, none)
-place-none id (_ ∷ ids) (suc at) one here is none = place-none id ids at one here is none
+place-small : (ids : List (List ℕ)) (id : List ℕ) → 0 < length ids → place ids id < length ids
+place-small ids [] some = some
+place-small ids (c ∷ id) some = go (last_place (c ∷ id) ids) refl
+  where
+    go : (found : Option ℕ) → last_place (c ∷ id) ids ≡ found → place ids (c ∷ id) < length ids
+    go None is =
+        let here : place ids (c ∷ id) ≡ 0 = grind only (is) in subst (λ at. at < length ids) (sym here) some
+    go (Some at) is =
+        let here : place ids (c ∷ id) ≡ at = grind only (is) in
+        subst (λ at. at < length ids) (sym here) (last-small (c ∷ id) ids at is)
+
+-- What is known of a name when the calls before `count` are done, and the others are `rest`.
+abbrev pub Noted : (ids rest : List (List ℕ)) (count : ℕ) (places : List (List ℕ × ℕ)) → Type 0
+Noted ids rest count places =
+    (id : List ℕ)
+      → elim (last_place id rest) [ Some at ↦ Some (count + at) | None ↦ lookup (text_cmp id) places ]
+        ≡ last_place id ids
+
+pub noted-first : (ids : List (List ℕ)) → Noted ids ids 0 []
+noted-first ids id = go (last_place id ids) refl
+  where
+    go : (found : Option ℕ) → last_place id ids ≡ found
+      → elim (last_place id ids) [ Some at ↦ Some (0 + at) | None ↦ lookup (text_cmp id) [] ] ≡ last_place id ids
+    go None is = grind only (is)
+    go (Some at) is = grind only (is)
+
+pub noted-next : (ids rest : List (List ℕ)) (one : List ℕ) (count : ℕ) (places more : List (List ℕ × ℕ))
+  → Noted ids (one ∷ rest) count places
+    → ((id : List ℕ) → lookup (text_cmp id) more ≡ cond (same id one) (Some count) (lookup (text_cmp id) places))
+    → Noted ids rest (suc count) more
+noted-next ids rest one count places more noted added id =
+    go (last_place id rest) (is_same one id) refl refl (noted id) (added id) (same-turned id one)
+  where
+    go : (later : Option ℕ) (here : Bool) → last_place id rest ≡ later → is_same one id ≡ here
+      → elim (last_place id (one ∷ rest)) [ Some at ↦ Some (count + at) | None ↦ lookup (text_cmp id) places ]
+        ≡ last_place id ids
+      → lookup (text_cmp id) more ≡ cond (same id one) (Some count) (lookup (text_cmp id) places)
+      → same id one ≡ is_same one id
+      → elim (last_place id rest) [ Some at ↦ Some (suc count + at) | None ↦ lookup (text_cmp id) more ]
+        ≡ last_place id ids
+    go (Some at) _ some _ before _ _ =
+        let next : count + suc at ≡ suc count + at = omega only in grind only (some, before, next)
+    go None true none here before new turned =
+        let first : count + 0 ≡ count = omega only in grind only (none, here, before, new, turned, first)
+    go None false none here before new turned = grind only (none, here, before, new, turned)
+
+-- ---- The answers of a call
+
+pub answers-placed : (ids : List (List ℕ)) (at : ℕ) (blocks : List Block)
+  → answers ids at blocks ≡ blocks_at at (placed ids blocks)
+answers-placed _ _ [] = refl
+answers-placed ids at (Results id inner ∷ rest) = grind only (answers-placed ids at rest)
+answers-placed ids at (Text _ ∷ rest) = grind only (answers-placed ids at rest)
+answers-placed ids at (Tools _ _ ∷ rest) = grind only (answers-placed ids at rest)
+answers-placed ids at (Format _ ∷ rest) = grind only (answers-placed ids at rest)
+answers-placed ids at (Image _ ∷ rest) = grind only (answers-placed ids at rest)
+answers-placed ids at (Unsupported _ ∷ rest) = grind only (answers-placed ids at rest)
+
+pub all-placed : (ids : List (List ℕ)) (count at : ℕ) (blocks : List Block)
+  → all_answers ids count at blocks ≡ those at count (placed ids blocks)
+all-placed _ zero _ _ = refl
+all-placed ids (suc count) at blocks = grind only (answers-placed ids at blocks, all-placed ids count (suc at) blocks)
+
+-- ---- Each half gets its own
+
+abbrev pub bare : List (ℕ × Block) → List Block
+bare [] = []
+bare ((_, block) ∷ rest) = block ∷ bare rest
+
+abbrev pub lows : (mid : ℕ) → List (ℕ × Block) → List (ℕ × Block)
+lows _ [] = []
+lows mid ((at, block) ∷ rest) = cond (ltb at mid) ((at, block) ∷ lows mid rest) (lows mid rest)
+
+abbrev pub highs : (mid : ℕ) → List (ℕ × Block) → List (ℕ × Block)
+highs _ [] = []
+highs mid ((at, block) ∷ rest) = cond (ltb at mid) (highs mid rest) ((at, block) ∷ highs mid rest)
+
+pub those-none : (from count : ℕ) → in_one (those from count []) ≡ []
+those-none _ zero = refl
+those-none from (suc count) = grind only (those-none (suc from) count)
+
+at-one : (from : ℕ) (found : List (ℕ × Block)) → Within from 1 found → blocks_at from found ≡ bare found
+at-one _ [] _ = refl
+at-one from ((at, block) ∷ rest) (here, later) =
+    let is : at ≡ from = omega only (here.0, here.1) in grind only (is, at-one from rest later)
+
+-- All blocks have the one place that there is.
+pub those-few : (from count : ℕ) (found : List (ℕ × Block)) → count ≤ 1 → Within from count found
+  → in_one (those from count found) ≡ bare found
+those-few _ zero [] _ _ = refl
+those-few _ zero ((_, _) ∷ _) _ (here, _) = absurd (omega only (here.0, here.1))
+those-few from (suc zero) found _ within =
+    grind only (append-nil (blocks_at from found), at-one from found within)
+those-few _ (suc (suc _)) _ never _ = absurd (omega only (never))
+
+pub those-split : (from a b : ℕ) (found : List (ℕ × Block))
+  → in_one (those from (a + b) found) ≡ in_one (those from a found) ++ in_one (those (from + a) b found)
+those-split from zero b found = let same : from + 0 ≡ from = omega only in grind only (same)
+those-split from (suc a) b found =
+    let next : suc from + a ≡ from + suc a = omega only in
+    grind only (those-split (suc from) a b found, next,
+      append_assoc (blocks_at from found) (in_one (those (suc from) a found)) (in_one (those (from + suc a) b found)))
+
+low-at : (at mid : ℕ) (found : List (ℕ × Block)) → at < mid → blocks_at at (lows mid found) ≡ blocks_at at found
+low-at _ _ [] _ = refl
+low-at at mid ((place, block) ∷ rest) small = go (ltb place mid) refl (low-at at mid rest small)
+  where
+    go : (is : Bool) → ltb place mid ≡ is → blocks_at at (lows mid rest) ≡ blocks_at at rest
+      → blocks_at at (lows mid ((place, block) ∷ rest)) ≡ blocks_at at ((place, block) ∷ rest)
+    go true is later = grind only (is, later)
+    go false is later = let other : eqb place at ≡ false = grind only (is, small) in grind only (is, other, later)
+
+high-at : (at mid : ℕ) (found : List (ℕ × Block)) → mid ≤ at
+  → blocks_at at (highs mid found) ≡ blocks_at at found
+high-at _ _ [] _ = refl
+high-at at mid ((place, block) ∷ rest) large = go (ltb place mid) refl (high-at at mid rest large)
+  where
+    go : (is : Bool) → ltb place mid ≡ is → blocks_at at (highs mid rest) ≡ blocks_at at rest
+      → blocks_at at (highs mid ((place, block) ∷ rest)) ≡ blocks_at at ((place, block) ∷ rest)
+    go false is later = grind only (is, later)
+    go true is later = let other : eqb place at ≡ false = grind only (is, large) in grind only (is, other, later)
+
+pub those-low : (from count mid : ℕ) (found : List (ℕ × Block)) → from + count ≤ mid
+  → those from count (lows mid found) ≡ those from count found
+those-low _ zero _ _ _ = refl
+those-low from (suc count) mid found small =
+    grind only (low-at from mid found (omega only (small)), those-low (suc from) count mid found (omega only (small)))
+
+pub those-high : (from count mid : ℕ) (found : List (ℕ × Block)) → mid ≤ from
+  → those from count (highs mid found) ≡ those from count found
+those-high _ zero _ _ _ = refl
+those-high from (suc count) mid found large =
+    grind only (high-at from mid found large, those-high (suc from) count mid found (omega only (large)))
+
+pub low-within : (from count half : ℕ) (found : List (ℕ × Block)) → Within from count found
+  → Within from half (lows (from + half) found)
+low-within _ _ _ [] _ = tt
+low-within from count half ((at, block) ∷ rest) (here, later) =
+    go (ltb at (from + half)) refl (low-within from count half rest later)
+  where
+    go : (is : Bool) → ltb at (from + half) ≡ is → Within from half (lows (from + half) rest)
+      → Within from half (lows (from + half) ((at, block) ∷ rest))
+    go true is more =
+        let new : lows (from + half) ((at, block) ∷ rest) ≡ (at, block) ∷ lows (from + half) rest = grind only (is) in
+        let small : at < from + half = grind only (is) in subst (Within from half) (sym new) ((here.0, small), more)
+    go false is more =
+        let new : lows (from + half) ((at, block) ∷ rest) ≡ lows (from + half) rest = grind only (is) in
+        subst (Within from half) (sym new) more
+
+pub high-within : (from count half : ℕ) (found : List (ℕ × Block)) → half ≤ count → Within from count found
+  → Within (from + half) (count - half) (highs (from + half) found)
+high-within _ _ _ [] _ _ = tt
+high-within from count half ((at, block) ∷ rest) small (here, later) =
+    go (ltb at (from + half)) refl (high-within from count half rest small later)
+  where
+    go : (is : Bool) → ltb at (from + half) ≡ is → Within (from + half) (count - half) (highs (from + half) rest)
+      → Within (from + half) (count - half) (highs (from + half) ((at, block) ∷ rest))
+    go true is more =
+        let new : highs (from + half) ((at, block) ∷ rest) ≡ highs (from + half) rest = grind only (is) in
+        subst (Within (from + half) (count - half)) (sym new) more
+    go false is more =
+        let new : highs (from + half) ((at, block) ∷ rest) ≡ (at, block) ∷ highs (from + half) rest
+              = grind only (is) in
+        let large : from + half ≤ at = grind only (is) in
+        let below : at < from + half + (count - half) = omega only (here.1, small) in
+        subst (Within (from + half) (count - half)) (sym new) ((large, below), more)
+
+-- Both halves together are all.
+pub those-halves : (from count half : ℕ) (found : List (ℕ × Block)) → half ≤ count
+  → in_one (those from half (lows (from + half) found))
+      ++ in_one (those (from + half) (count - half) (highs (from + half) found))
+    ≡ in_one (those from count found)
+those-halves from count half found small =
+    let all : half + (count - half) ≡ count = omega only (small) in
+    let split = those-split from half (count - half) found in
+    let whole : in_one (those from (half + (count - half)) found) ≡ in_one (those from count found)
+          = ap (λ count. in_one (those from count found)) all in
+    grind only (split, whole, those-low from half (from + half) found (omega only),
+      those-high (from + half) (count - half) (from + half) found (omega only))
+
+pub placed-within : (ids : List (List ℕ)) (blocks : List Block) → 0 < length ids
+  → Within 0 (length ids) (placed ids blocks)
+placed-within _ [] _ = tt
+placed-within ids (Results id _ ∷ rest) some =
+    ((omega only, omega only (place-small ids id some)), placed-within ids rest some)
+placed-within ids (Text _ ∷ rest) some = placed-within ids rest some
+placed-within ids (Tools _ _ ∷ rest) some = placed-within ids rest some
+placed-within ids (Format _ ∷ rest) some = placed-within ids rest some
+placed-within ids (Image _ ∷ rest) some = placed-within ids rest some
+placed-within ids (Unsupported _ ∷ rest) some = placed-within ids rest some

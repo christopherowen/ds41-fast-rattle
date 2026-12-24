@@ -7,8 +7,8 @@ function states what it does, and the build fails unless a proof shows that it d
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-haven't run together. What isn't there: a ring of cables in the `mover`, the engine's drafts, its pictures, answers by a
-grammar, and the requests of `/v1/responses`. What there is:
+haven't run together. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the requests of
+`/v1/responses`. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -196,7 +196,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
-| `links` | 59 of 59 | |
+| `links` | 61 of 61 | |
 | `rounds` | 30 of 30 | |
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
@@ -213,7 +213,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `json` | 24 of 24 | |
 | `decimal` | 53 of 53 | |
 | `http` | 33 of 33 | |
-| `ask` | 43 of 43 | |
+| `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
 | `wire` | 53 of 53 | |
 | `schema` | 43 of 43 | |
 | `grammar` | 47 of 47 | |
@@ -272,7 +272,7 @@ python3 tests/mutants.py pool                                          # puts bu
 ```
 
 The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
-does both for some of those with the server. `tests/compare_all.py` does it for all, and says which program each one ran.
+does both for some of those with the server, `tests/*_diff.rs`. `tests/compare_all.py` does it for all, and says which program each one ran.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
 

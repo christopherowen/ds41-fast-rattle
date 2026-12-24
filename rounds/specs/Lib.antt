@@ -1,7 +1,7 @@
 -- What the ranks exchange, piece by piece.
 
 from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.rounds.types use Job, Piece, Work
+from Rattle.rounds.types use Job, Piece, Way, Work
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -100,10 +100,27 @@ Before one other = one.at + one.len ≤ other.at
 abbrev pub partner : (me area : ℕ) → ℕ
 partner me area = bit_xor me (area + 1)
 
+-- The rank that comes `far` places after `me`, and the area that it has for `me`.
+abbrev pub after : (me far : ℕ) → ℕ × ℕ
+after me far = ((me + far) % 4, bit_xor ((me + far) % 4) me - 1)
+
 -- To whom rank `me` sends in this step, and into which area.
-abbrev pub turn : (in_phases : Bool) → (me step : ℕ) → ℕ × ℕ
-turn in_phases me step = cond in_phases (partner me step, step)
-  ((me + step + 1) % 4, bit_xor ((me + step + 1) % 4) me - 1)
+abbrev pub turn : Way → (me step : ℕ) → ℕ × ℕ
+turn Way.Turns me step = after me (step + 1)
+turn Way.FarFirst me step = after me (cond (eqb step 0) 2 (cond (eqb step 1) 1 3))
+turn Way.Phases me step = (partner me step, step)
+turn Way.TwoPhases me step =
+    let area = cond (eqb step 0) 0 (cond (eqb step 1) 2 1) in
+    (partner me area, area)
+
+abbrev pub way : (op : ℕ) → (in_phases cables : Bool) → Way
+way op in_phases cables =
+    cond in_phases (cond cables Way.TwoPhases Way.Phases)
+      (cond (cables && not (eqb op 4 || (eqb op 6 || eqb op 8))) Way.FarFirst Way.Turns)
+
+-- In a ring of cables, a rank has one to the rank after it and one to the rank before it.
+abbrev pub are_neighbours : (one other : ℕ) → Bool
+are_neighbours one other = eqb ((one + 1) % 4) other || eqb ((other + 1) % 4) one
 
 -- The area in which `me` has what comes from `rank`. Its own is elsewhere.
 abbrev pub source : (me rank : ℕ) → Option ℕ
@@ -117,6 +134,33 @@ count one (other ∷ rest) = cond (eqb one other) 1 0 + count one rest
 abbrev pub sources : (me : ℕ) → List ℕ
 sources me = me ∷ partner me 0 ∷ partner me 1 ∷ partner me 2 ∷ []
 
+-- ## Around a ring of cables
+
+-- What `me` passes on in this step: to whom, into which area, and in which area it has it itself. In step 0 these are
+-- its own bytes, and then those of a rank further away each time.
+abbrev pub around : (back : Bool) → (me step : ℕ) → ℕ × ℕ × Option ℕ
+around back me step =
+    let to = cond back ((me + 3) % 4) ((me + 1) % 4) in
+    let from = cond back ((me + step) % 4) ((me + 4 - step) % 4) in
+    (to, bit_xor to from - 1, source me from)
+
+-- Whose bytes a rank passes on: its own, or those that it `has` in an area, whosever they are.
+abbrev pub whose : (has : ℕ → List ℕ) → (me : ℕ) → Option ℕ → List ℕ
+whose _ me None = me ∷ []
+whose has _ (Some here) = has here
+
+abbrev pub passes : (has : ℕ → ℕ → List ℕ) → (back : Bool) → (step there area me : ℕ) → List ℕ
+passes has back step there area me =
+    let (to, into, here) = around back me step in
+    cond (eqb to there && eqb into area) (whose (has me) me here) []
+
+-- Whose bytes get into an area of a rank in the first steps, each time that some do.
+abbrev pub passed : (back : Bool) → (steps there area : ℕ) → List ℕ
+passed _ zero _ _ = []
+passed back (suc step) there area =
+    let sent = passes (passed back step) back step there area in
+    passed back step there area ++ (sent 0 ++ (sent 1 ++ (sent 2 ++ sent 3)))
+
 -- ## Bytes on their way
 
 -- Each byte: where it is at the sender, and where it goes in the area.
@@ -127,8 +171,8 @@ run from at (suc count) = (from, at) ∷ run (suc from) (suc at) count
 abbrev pub span : Piece → List (ℕ × ℕ)
 span piece = run piece.from piece.at piece.len
 
-abbrev pub both_rails : (flags len : ℕ) → Bool
-both_rails flags len = eqb (flags % 2) 1 && leb 24576 len
+abbrev pub both_rails : (flags len : ℕ) → (cables : Bool) → Bool
+both_rails flags len cables = eqb (flags % 2) 1 && leb (cond cables 4096 24576) len
 
 -- What goes on the first rail and what goes on the second.
 abbrev pub halves : (both : Bool) → Piece → Piece × Option Piece
@@ -153,16 +197,15 @@ posts_of to area (one, Some other) =
 abbrev pub in_step : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → (turn : ℕ × ℕ) → List Post
 in_step piece both (to, area) = posts_of to area (halves (both (piece to area).len) (piece to area))
 
-abbrev pub from_one : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → (me : ℕ) → List Post
-from_one piece both in_phases me =
-    in_step piece both (turn in_phases me 0) ++ (in_step piece both (turn in_phases me 1)
-      ++ in_step piece both (turn in_phases me 2))
+abbrev pub from_one : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → Way → (me : ℕ) → List Post
+from_one piece both way me =
+    in_step piece both (turn way me 0) ++ (in_step piece both (turn way me 1) ++ in_step piece both (turn way me 2))
 
 -- All that four ranks send, if `piece` has the sender first.
-abbrev pub from_all : (piece : ℕ → ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → List Post
-from_all piece both in_phases =
-    from_one (piece 0) both in_phases 0 ++ (from_one (piece 1) both in_phases 1
-      ++ (from_one (piece 2) both in_phases 2 ++ from_one (piece 3) both in_phases 3))
+abbrev pub from_all : (piece : ℕ → ℕ → ℕ → Piece) → (both : ℕ → Bool) → Way → List Post
+from_all piece both way =
+    from_one (piece 0) both way 0 ++ (from_one (piece 1) both way 1
+      ++ (from_one (piece 2) both way 2 ++ from_one (piece 3) both way 3))
 
 abbrev pub is_for : (there area : ℕ) → Post → Bool
 is_for there area post = eqb post.to there && eqb post.area area
@@ -180,9 +223,9 @@ signals there area (post ∷ rest) = cond (is_for there area post) (post.rail �
 -- If all ranks send, then each area gets the piece of its own partner: each byte once, in its place, and nothing else.
 -- The flags that are set are those of the rails for a piece of this size, so the receiver knows which to wait for.
 abbrev pub Lands : (piece : ℕ → ℕ → ℕ → Piece) → Type 0
-Lands piece = (both : ℕ → Bool) (in_phases : Bool) (there area : ℕ) → there < 4 → area < 3 →
+Lands piece = (both : ℕ → Bool) (way : Way) (there area : ℕ) → there < 4 → area < 3 →
     let whole = piece (partner there area) there area in
-    let sent = from_all piece both in_phases in
+    let sent = from_all piece both way in
     (landed there area sent ≡ span whole) × (signals there area sent ≡ cond (both whole.len) (0 ∷ 1 ∷ []) (0 ∷ []))
 
 -- ## What is added up
