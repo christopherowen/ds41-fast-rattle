@@ -126,7 +126,7 @@ def main():
     ask = argparse.ArgumentParser(usage=__doc__)
     ask.add_argument('ds41', type=pathlib.Path); ask.add_argument('bin', type=pathlib.Path); ask.add_argument('names', nargs='*')
     ask.add_argument('--more', type=int, default=1); ask.add_argument('--seed', type=int, default=1); ask.add_argument('--jobs', type=int, default=2)
-    options = ask.parse_args()
+    options = ask.parse_intermixed_args()  # names may come after the options
     known = [*CPP, *CHECKS, *CU, *NAMED, *PUT, *LINKED, *ENDS, *OTHERS]
     # Each comparison has to be in one of the lists.
     files = {p.name.rsplit('_', 1)[0] for end in ('diff.cpp', 'check.cpp', 'diff.cu', 'diff.rs') for p in HERE.glob(f'*_{end}')}
