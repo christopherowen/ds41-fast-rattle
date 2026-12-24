@@ -30,13 +30,23 @@ and the processor.
 | `tables/engram_hash_meta_1214.bin`, `tables/engram_L1_rank0.bin`, `tables/engram_L14_rank0.bin` | ds41-fast's `pack/export_aux_tables_1214.py`, or made up by `tests/trace/engram/tables.sh` | 52 GB, or 430 MB |
 
 The made-up tables need the rows of 256 tokens or more (`tables.sh ROWS TABLES 256`). They are files with holes, and
-`tar -S` keeps these:
+`tar -S` keeps these. This copies the real ones too, with their checksums:
 
 ```sh
-tar -S -C TABLES -cf - engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin | ssh SPARK 'mkdir -p ds41-run/tables && tar -C ds41-run/tables -xf -'
+cd TABLES && sha256sum engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin >SHA256SUMS
+tar -S -cf - SHA256SUMS engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin | ssh SPARK 'mkdir -p ds41-run/tables && tar -C ds41-run/tables -xf -'
 ```
 
-Then on the Spark, in `~/ds41-run`:
+On the Spark this reads them back from the disk and compares. An ordinary `sha256sum -c` may read what the copy has left in
+memory, and `iflag=direct` doesn't. Nothing may read these tables before all three are right:
+
+```sh
+cd ~/ds41-run/tables && while read -r sum file; do
+  [ "$(dd if="$file" iflag=direct bs=16M status=none | sha256sum)" = "$sum  -" ] && echo "$file: right" || echo "$file: WRONG"
+done <SHA256SUMS
+```
+
+Then in `~/ds41-run`:
 
 ```sh
 sha256sum mover bells                                       # have to be those of the build
@@ -228,9 +238,16 @@ The one who wrote this test ran it on a GB10. This build of it hasn't run there 
 brought the right rows on an x86-64 computer, 308,112 and 703,584. In the emulated computer the first one did too. The
 second one took too long there, since its host was busy: the ranks waited 12 to 23 s for a processor.
 
-The tables are in memory for a reason. Their many small pieces all over large files were too much for the emulated
-computer's ext4: it reported errors, or programs crashed or hung, also when a few lines of Python wrote such files.
-Whether that comes from the emulation or from this kernel isn't known. So don't put them on a Spark's disk.
+The tables are in memory, so nothing of them stays on the Spark's disk. In the emulated computer they were also on its
+ext4 with a journal, and the rows were right: 692,016 of two scripts. For that an exchange had to be allowed 600 s instead
+of 5, since the host was busy.
+
+That was with the emulated processor `neoverse-n2`. The computer had `max` before, and there the same steps broke in three
+runs within 12 minutes: once ext4 reported errors, and twice Python or the shell crashed. A fourth run, with more
+processors and the disks in the host's memory, went on for 33 minutes without an error. With `neoverse-n2` nothing broke
+in 62 minutes of that, nor in 49 minutes of the steps that had broken. So the likely cause is the emulation of `max`,
+which has instructions that a Spark lacks, and not this kernel. No Spark has confirmed that yet. So read copied tables
+back from the disk as in [step 1](#1-the-files), and go no further if one is wrong.
 
 ## 6. Is the disk quick enough for the Engram?
 

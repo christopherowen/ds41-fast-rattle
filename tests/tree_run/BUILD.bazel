@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Plans trees for tests/tree_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "tree_run",
+    deps = [
+        "//tree",
+        "@rattle//library/std",
+    ],
+)

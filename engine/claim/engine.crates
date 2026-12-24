@@ -26,7 +26,9 @@ slabs ../../slabs
 lead ../../lead
 share ../../share
 guesses ../../guesses
+tree ../../tree
 misses ../../misses
+earns ../../earns
 alone ../../alone
 forwards ../../forwards
 drafts ../../drafts

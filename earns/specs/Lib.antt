@@ -1,0 +1,76 @@
+-- What a microsecond is worth to a request. Tokens are in parts of 2^30, the means of times in parts of 2^20 of a
+-- microsecond, and what a microsecond is worth in parts of 2^40 of a token.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.earns.types use Earned
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, ◌||◌
+
+abbrev pub between : (value low high : ℕ) → ℕ
+between value low high = cond (ltb value low) low (cond (ltb high value) high value)
+
+abbrev pub mean : (old new parts : ℕ) → ℕ
+mean old new parts = ((parts - 1) * old + new) / parts
+
+abbrev pub more : ℕ → ℕ
+more parts = cond (ltb parts 10) (parts + 1) 10
+
+-- 2.7 tokens in 30 milliseconds.
+abbrev pub start : Earned
+start = record {
+  parts = 7; tokens = 2899102925; time = 31457280000; guesses = 7; hoped = 0; came = 0;
+}
+
+-- What always holds: a pass brings 1 to 9 tokens, and takes 5 to 500 milliseconds.
+abbrev pub Right : Earned → Type 0
+Right earned =
+    ((7 ≤ earned.parts) × (earned.parts ≤ 10)) × ((1073741824 ≤ earned.tokens) × (earned.tokens ≤ 9663676416))
+      × ((5242880000 ≤ earned.time) × (earned.time ≤ 524288000000)) × ((7 ≤ earned.guesses) × (earned.guesses ≤ 10))
+      × (earned.hoped ≤ 8589934592) × (earned.came ≤ 8589934592)
+
+-- The rate, divided by how much of what plans promise comes true. That is `came` of `hoped`. If it is less than 11/20,
+-- it counts as that, and if it is more than 23/20, as that.
+abbrev pub fair : (rate hoped came : ℕ) → ℕ
+fair rate hoped came =
+    cond (ltb (came * 20) (hoped * 11)) (rate * 20 / 11)
+      (cond (ltb (hoped * 23) (came * 20)) (rate * 20 / 23) (rate * hoped / came))
+
+abbrev pub worth : Earned → ℕ
+worth earned =
+    between
+      (fair (between (earned.tokens * 1073741824 / earned.time) 0 227598907) (536870912 + earned.hoped)
+        (536870912 + earned.came))
+      21990233 197912092
+
+abbrev pub brought : (tokens : ℕ) → ℕ
+brought tokens = between (tokens * 1073741824) 0 9663676416
+
+abbrev pub measured : Earned → (tokens time : ℕ) → Earned
+measured earned tokens time =
+    record {
+      parts = more earned.parts;
+      tokens = mean earned.tokens (brought tokens) earned.parts;
+      time = mean earned.time (between time 5000 500000 * 1048576) earned.parts;
+      guesses = earned.guesses;
+      hoped = earned.hoped;
+      came = earned.came;
+    }
+
+-- A plan that promised no more than one token says nothing about promises.
+abbrev pub compared : Earned → (tokens : ℕ) → Option ℕ → Earned
+compared earned tokens None = earned
+compared earned tokens (Some hoped) =
+    cond (leb hoped 1073742897) earned
+      (record {
+        parts = earned.parts;
+        tokens = earned.tokens;
+        time = earned.time;
+        guesses = more earned.guesses;
+        hoped = mean earned.hoped (between hoped 0 9663676416 - 1073741824) earned.guesses;
+        came = mean earned.came (brought tokens - 1073741824) earned.guesses;
+      })
+
+abbrev pub after : Earned → (tokens time : ℕ) → Option ℕ → Earned
+after earned tokens time hoped =
+    cond (eqb tokens 0 || eqb time 0) earned (compared (measured earned tokens time) tokens hoped)

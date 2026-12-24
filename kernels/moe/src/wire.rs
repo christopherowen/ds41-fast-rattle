@@ -30,6 +30,7 @@ pub struct Waves {
     /// The tiles whose sums are complete, and which wave of the shared expert the last layer waits for.
     pub done: [DeviceAtomicU32; 4],
     pub shared_epoch: [DeviceAtomicU32; 4],
+    /// The blocks of the attention's output that have finished a wave.
     pub output_done: [DeviceAtomicU32; 4],
     pub direct_done: DeviceAtomicU32,
     pub qkv_done: DeviceAtomicU32,
@@ -435,8 +436,8 @@ impl<'a> Out<'a> {
             }
             fence::threadfence_system();
             thread::sync_threads();
-            if thread == 0 && waves.done[wave].fetch_add(1, AcqRel) + 1 == blocks {
-                waves.done[wave].store(0, Relaxed);
+            if thread == 0 && waves.output_done[wave].fetch_add(1, AcqRel) + 1 == blocks {
+                waves.output_done[wave].store(0, Relaxed);
                 fence::threadfence_system();
                 let slot = &self.control[0].slots[state.wave_slot.get() as usize];
                 slot.wave_ready[wave].0.store(state.wave_seq.get(), Release);
