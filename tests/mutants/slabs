@@ -40,22 +40,22 @@
             if at < used.len() && !used[at] {
                 empty += 1;
 ----
-        if must == 0 {
-            return true;
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
 =>
-        if must == 0 {
-            return false;
+        let least = if must == 0 { 2 } else { choose(backing, pages, must, 0).len() };
 ----
-        let least = choose(backing, pages, must, 0).len();
-        0 < least
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
 =>
         let least = choose(backing, pages, must, 0).len();
-        1 < least
 ----
-        0 < least && self.allows(least, free)
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
 =>
-        0 < least && self.allows(least + 1, free)
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 1).len() };
 ----
-        0 < least && self.allows(least, free)
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
 =>
-        self.allows(least, free) && self.config.more > 0 && 0 < least
+        choose(backing, pages, 1, 0).len() > 1 && self.allows(least, free)
+----
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
+=>
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least + 1, free)

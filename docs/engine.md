@@ -29,6 +29,9 @@ and decides alike, and much of its protocol checks that they still agree.
   for it. So rank 0's own mover has a deadline, 60 s for a pass. Once that answers, the others have 30 s.
 - The next order goes out only after all have answered this one. If any says `Failed`, or is silent, the engine ends.
   Without an order nobody can be late.
+- After each order, rank 0 looks once at its clients and at the word to stop, also if the answers are there already. The next
+  order needs a value that only this look makes (`engine/src/look.rt`). While it waits for the other ranks' answers, it does
+  nothing for clients who have sent nothing.
 - Rank 0 may be busy itself until after a deadline, with a long request for example. So it looks at the answers once more
   before it calls a rank late, and its wait always looks, even if its deadline is over already.
 - Before a rank gives a `Map` to its mover, it looks how much memory is available (`/proc/meminfo`). If less than the

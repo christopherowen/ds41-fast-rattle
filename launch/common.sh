@@ -29,6 +29,7 @@ load_config() {
       is_setting "$name" || die "$file:$n: the port has no setting '$name'"
       eval "$line"
     else
+      [[ "$line" != *"~"* ]] || die "$file:$n: expected DS41_NAME=value, and a path with a ~ in quotes"
       die "$file:$n: expected DS41_NAME=value or DS41_NAME=(word ...)"
     fi
   done <"$file"

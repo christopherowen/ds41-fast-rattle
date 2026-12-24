@@ -133,21 +133,18 @@ impl Slabs {
     }
 
     /// Whether it is of any use to ask `wanted` and `fewer` for a request that lacks at least `must` pages. It isn't if all
-    /// slabs have memory, or if so many as it needs were refused.
+    /// slabs have memory, or if as many as it needs were refused.
     #[total]
     pub fn may_get(&self, backing: &Backing, pages: u32, must: usize, free: u64) -> bool
-        ensures never {
+        ensures {
             result ≡ false
             → ((lacks : ℕ) → must ≤ lacks → wanted_in self.now backing.now pages lacks free ≡ [])
                 × (fewer_in self.now backing.now pages must free ≡ [])
         }
-        ensures lacks { result ≡ false → 0 < must }
     {
-        if must == 0 {
-            return true;
-        }
-        let least = choose(backing, pages, must, 0).len();
-        0 < least && self.allows(least, free)
+        // It may lack more than it must, and then at least one slab is needed.
+        let least = if must == 0 { 1 } else { choose(backing, pages, must, 0).len() };
+        choose(backing, pages, 1, 0).len() > 0 && self.allows(least, free)
     }
 
     /// Slabs have memory since now. `now` is in milliseconds.

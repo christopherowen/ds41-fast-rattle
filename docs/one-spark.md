@@ -50,7 +50,7 @@ Then in `~/ds41-run`:
 
 ```sh
 sha256sum mover bells                                       # have to be those of the build
-uname -r; getconf PAGESIZE                                  # 65536
+uname -r; getconf PAGESIZE                                  # 4096 or 65536
 nvidia-smi --query-gpu=driver_version --format=csv,noheader # 580 or newer
 ldd ./mover                                                 # libgcc_s, libm, libc, and none "not found"
 ldconfig -p | grep -E 'libcuda.so.1|libibverbs.so.1'        # both
@@ -62,6 +62,10 @@ ulimit -l                                                   # unlimited
 ```
 
 These only read, and take seconds.
+
+The size of the pages is up to the kernel: `7.0.0-1019-nvidia-64k` has pages of 64 KiB, and `7.0.0-1027-nvidia` has pages of
+4 KiB. The emulated computer had the first, and the Sparks that were looked at so far have the second. Nothing in the mover
+needs one of the two. Where it asks for memory or reads past the cache in steps of 64 KiB, that fits both.
 
 ## 2. Does the driver take the kernels?
 
@@ -162,30 +166,28 @@ python3 fake_pack.py rank0.ds41 0
 timeout 1000 python3 try_one.py ./mover tables/engram_hash_meta_1214.bin tables rank0.ds41
 ```
 
-It should print a line for each step, and `PASS` at the end. In the emulated computer, which had 12 GB of memory, it
-was:
+It should print a line for each step, and `PASS` at the end. On a Spark, with made-up tables, it was:
 
 ```
-kernel 7.0.0-1019-nvidia-64k, pages of 65536 bytes, 10.5 GiB free
-mover: 448 MiB of memory are for rows of the Engram, and 356 MiB for slabs are still free
-load the weights: done, after 117.2 s, 9.5 GiB free
-open the cards: done, after 2.1 s, 9.3 GiB free
-memory for two slabs: done, after 1.2 s, 9.2 GiB free
-a slot that starts at row 128: done, after 0.0 s, 9.2 GiB free
-keep a checkpoint: done, after 0.2 s, 9.2 GiB free
-restore it: done, after 0.2 s, 9.2 GiB free
-forget it: done, after 0.0 s, 9.2 GiB free
-take a slab back: done, after 0.0 s, 9.2 GiB free
-give it memory again: done, after 0.1 s, 9.2 GiB free
-read rows of the Engram: done, 2024 KiB, after 1.1 s, 9.2 GiB free
-stop: done, after 0.1 s, 9.2 GiB free
+kernel 7.0.0-1027-nvidia, pages of 4096 bytes, 116.8 GiB free
+mover: 24576 MiB of memory are for rows of the Engram, and 356 MiB for slabs are still free
+load the weights: done, after 14.5 s, 10.0 GiB free
+open the cards: done, after 0.1 s, 10.0 GiB free
+memory for two slabs: done, after 0.0 s, 9.9 GiB free
+a slot that starts at row 128: done, after 0.0 s, 9.9 GiB free
+keep a checkpoint: done, after 0.0 s, 9.9 GiB free
+restore it: done, after 0.0 s, 9.9 GiB free
+forget it: done, after 0.0 s, 9.9 GiB free
+take a slab back: done, after 0.0 s, 9.9 GiB free
+give it memory again: done, after 0.0 s, 9.9 GiB free
+read rows of the Engram: done, 6740 KiB, after 1.1 s, 9.9 GiB free
+stop: done, after 0.0 s, 9.9 GiB free
 PASS
 ```
 
-On the Spark the numbers for the memory are others: the mover fills what is free with rows of the Engram, up to 24 GiB,
-and leaves 13 GiB if there is less. How long loading takes there hasn't been measured. A few minutes would be no
-surprise, since 83 GB go through the CPU. All other steps should take less than a second or two. The test stops the
-mover after 15 minutes.
+The mover fills what is free with rows of the Engram, up to 24 GiB, and leaves 13 GiB if there is less. The pack was a file
+with holes, so its 83 GB didn't come from the disk. A real one takes longer to load, and that hasn't been measured. The test
+stops the mover after 15 minutes.
 
 | It fails at | What it means |
 | :--- | :--- |

@@ -88,7 +88,9 @@ over: false }
             self.acts.push(Act::Cancel(id));
         }
 =>
-
+        if let Some(id) = seat.number() {
+            self.acts.push(Act::Close(id));
+        }
 ----
         self.lets_in = false;
 
@@ -124,6 +126,9 @@ over: false }
             }
             return;
 =>
+            if let Some(id) = id {
+                self.acts.push(Act::Close(id));
+            }
             return;
 ----
             if !is_used(self.places.as_slice(), id) {
@@ -208,11 +213,13 @@ begun }
         self.tally.goes(number, asks, false, works_after(&after), Outcome::Failed, now);
 
 =>
+        self.tally.goes(number, false, false, works_after(&after), Outcome::Failed, now);
 
 ----
         self.tally.ends(number, Outcome::Cancelled, now);
 
 =>
+        self.tally.ends(number, Outcome::Cancelled, 0);
 
 ----
 if seat.is_stuck(now) { Outcome::Cancelled } else { Outcome::Failed }
@@ -243,11 +250,13 @@ Some(Done::Fails(Fault::Numbers))
         self.fails(now);
 
 =>
+        self.fails(0);
 
 ----
         self.passes(last.as_slice(), &[], now);
 
 =>
+        self.passes(&[], &[], now);
 
 ----
             self.tally.goes(number, false, false, works_after(&after), Outcome::Failed, now);
@@ -309,7 +318,7 @@ Some(Done::Fails(Fault::Numbers))
 ----
 room, sees, replies.is_on(), remote);
 =>
-room, sees, true, remote);
+room, sees, !replies.is_on(), remote);
 ----
         self.acts.len() > 0
 =>

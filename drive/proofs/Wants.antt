@@ -13,14 +13,14 @@ from native.List use length
 from std.List use List, []
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-nothing : {slabs : Slabs} {backing : Backing} {pages lacks free : ℕ} → 0 < lacks → wanted_in slabs backing pages lacks free ≡ []
+nothing : {slabs : Slabs} {backing : Backing} {pages lacks free : ℕ} → wanted_in slabs backing pages lacks free ≡ []
     → fewer_in slabs backing pages lacks free ≡ [] → [] ≡ wants_in slabs backing pages lacks lacks free
-nothing some wanted fewer = grind only (some, wanted, fewer)
+nothing wanted fewer = grind only (wanted, fewer)
 
 pub books-impl-Books-wants-returns-then-not-may_get-clause-slabs :
   goal.books-impl-Books-wants-returns-then-not-may_get-clause-slabs-goal
 books-impl-Books-wants-returns-then-not-may_get-clause-slabs it one rest waits =
-    let (wanted, fewer) = it.may_get.ensures.never it.if-not-may_get.is in
+    let (wanted, fewer) = it.may_get.ensures.value it.if-not-may_get.is in
     let slabs = it.args.self.now.slabs in
     let pages = it.args.self.now.pages in
     let free = it.args.self.now.now.free in
@@ -33,8 +33,7 @@ books-impl-Books-wants-returns-then-not-may_get-clause-slabs it one rest waits =
             ∙ ap (λ (one : Waiting). length one.request.prompt + one.request.most) first)
         ∙ ap (must (length one.request.prompt + one.request.most)) memory in
     let backing = it.backing.ensures.is ∙ ap (λ memory. memory.slots.pool.backing) memory in
-    let none = nothing {slabs = slabs} {backing = it.backing.result.now} {pages = pages} {free = free}
-      (it.may_get.ensures.lacks it.if-not-may_get.is) (wanted it.must.result omega) fewer in
+    let none = nothing {slabs = slabs} {backing = it.backing.result.now} {pages = pages} {free = free} (wanted it.must.result omega) fewer in
     subst (λ least. (lacks : ℕ) × (least ≤ lacks)
         × (it.new-then-not-may_get.result ≡ wants_in slabs it.args.engine.now.memory.slots.pool.backing pages lacks least free)) lacks
       (it.must.result, omega,
