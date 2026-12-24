@@ -360,12 +360,14 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 56 to 63 | the drafter |
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
-The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
-other time it is an error, which ends the mover. The answer is a list, so its first word is how many follow: twelve for
-each row of that pass. The rows are in the order in which the pass had them: all of its first part, then all of its
-second one, and so on. A row's twelve words are three for layer 8, three for layer 16, three for layer 24 and three for
-layer 36. Each word has two numbers of experts, the first one in the low half. The six of a layer are in the order of
-their numbers, and 65535 stands for none, if the row had numbers that aren't any.
+The order has no words. It comes after a decode pass of up to 64 rows and before the next `Run`. At any other time it is
+an error, which ends the mover. All ranks get it, as `crew` gives each order to all, but only rank 0 reads the experts
+from the GPU, as ds41-fast does. The others answer for as many rows with 65535 everywhere, and nobody uses that. The
+answer is a list, so its first word is how many follow: twelve for each row of that pass. The rows are in the order in
+which the pass had them: all of its first part, then all of its second one, and so on. A row's twelve words are three
+for layer 8, three for layer 16, three for layer 24 and three for layer 36. Each word has two numbers of experts, the
+first one in the low half. The six of a layer are in the order of their numbers, and 65535 stands for none, if the row
+had numbers that aren't any.
 
 `Open`, `Connect` and `Start` come in this order after `Load`, and before anything that needs the other ranks. The package
 `cards` of the engine makes them (`docs/engine.md`, "How the ranks connect"), and `cards.rs` reads them. An offer has:
