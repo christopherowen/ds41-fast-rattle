@@ -266,10 +266,26 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - Once, an ordinary stop ended with an error: rank 0 found all ranks late, also itself. An order has only 3 seconds
     then. The same gap is the likely cause: a rank 0 that is held for 5 seconds right after the last order ends like
     that each time (4 of 4, x86-64).
-  - 361b1e2 closes the gap only if `ready` still gets to look: held for 35 seconds inside a turn, 1 of 6 runs with it
-    failed. Since ff84b21, `ready` always looks. The tests haven't run with that yet.
+  - 361b1e2 closes the gap only if `ready` still gets to look. Since ff84b21 it always does. The runs below show the
+    difference.
   - A client whose request rank 0 hadn't read yet got a reset when a mover was killed. The test was wrong there: it now
     waits until the request is read.
+- Three tests bring rank 0 to that gap on purpose. "Before" is a program without ff84b21, "after" one with it. No look
+  was skipped in any run after it.
+
+  | Rank 0 | Program | Before | After |
+  |---|---|---|---|
+  | is held for 35 seconds in a turn, while three answers are on their way | x86-64 | 4 of 4 failed | 6 of 6 passed |
+  | is held for 5 seconds right after the last order | x86-64 | 4 of 4 failed | 6 of 6 passed |
+  | gets hardly any CPU until an answer has lain there for 35 seconds | ARM64 in QEMU | 3 of 3 failed | 3 of 3 passed |
+
+  - The program after it is ea193583… for x86-64 and 39c5199d… for ARM64. With the latter, the tests with a stop while
+    requests are open and with a killed mover also passed, 3 times of 3 each. The other tests haven't run with it.
+  - The two holds are tests of their own, which need strace and an engine that runs natively. As such they passed once
+    with 684645f8… and failed once with the program before. The third one runs only in QEMU.
+  - An easier hold of 35 seconds, without a slower `sendto`, failed 1 of 6 times before ff84b21: the 20 microseconds
+    that `ready` may wait were rarely over. A test that starved rank 0 without waiting for an answer passed 3 times of 3
+    before it, so it was no good and is gone.
 - The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
   its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
