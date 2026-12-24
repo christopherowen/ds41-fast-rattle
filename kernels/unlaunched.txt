@@ -53,7 +53,7 @@ setting: DS41_P41A_MHC_TERMS=1 (include/ds41_mhc_behind_ar.hpp:652)
   streams: project_8_in_40_by_terms
 
 setting: DS41_MHC_ONTHEFLY_FP32=0 (include/ds41_mhc_behind_ar.hpp:101)
-  streams: project_and_norm_split update_wide_and_norm_split update_and_norm_split update_twice_and_norm_split project_16_in_40_split
+  streams: project_and_norm_split update_wide_and_norm_split update_and_norm_split update_twice_and_norm_split split_mix_weights project_16_in_40_split
   streams: project_32_in_40_split project_64_in_40_split project_96_in_40_split project_128_in_40_split
 
 setting: DS41_PREFILL_MHC64=1 (include/ds41_prefill_mhc64.cuh:25)
@@ -143,8 +143,8 @@ setting: DS41_SPEC_VERIFY_MODE=token or block (include/ds41_block_verify.hpp:178
   attention: sum_part sum_parts draw_part draw_parts unpack weigh choose fork_part fork_parts resolve_fork
 
 setting: DS41_PB_CERT_BV=1 (src/runtime/02_env_flags.cuh:293)
-  head: split_rows bound_few_1 bound_few_4 bound_few_6 bound_few_8 bound_many_16 bound_many_32 bound_many_48 bound_many_64 sum_interval join_sums
-  head: draw_interval join_draws cut_rows list_likely refine_likely refine_failed weigh_interval certify
+  head: split_head split_rows bound_few_1 bound_few_4 bound_few_6 bound_few_8 bound_many_16 bound_many_32 bound_many_48 bound_many_64 sum_interval
+  head: join_sums draw_interval join_draws cut_rows list_likely refine_likely refine_failed weigh_interval certify
 
 setting: DS41_LMHEAD_G16=0 (include/ds41_lmhead_g16_rt.hpp:39)
   head: start_rows best_of_parts best_of_parts_chained keep_tokens_16 keep_tokens_64 keep_tokens_96 scan_int8_16 scan_int8_16_chained scan_int8_32
@@ -172,11 +172,16 @@ setting: DS41_HYBRID_TOPRACE=1 (include/ds41_gumbel_top8_switch.hpp:253)
 setting: DS41_GUMBEL_TOP8_SWITCH=0 (include/ds41_gumbel_top8_switch.hpp:234)
   draft_head: best_of_blocks best_draft_of_ranks best_of_rows top_token1_int8 top_token4_int8 top_token8_int8 top_token16_int8
 
-setting: DS41_DSPARK_B3_ADAPTER (include/ds41_dspark_b3_adapter.hpp:82)
-  draft_head: project1 project1_bf16 project4 project5 project8 project4_bf16 project5_bf16 project8_bf16 fuse1 gate1 update1 widen1 narrow1 query1 fuse4
-  draft_head: gate4 update4 widen4 narrow4 query4 fuse8 gate8 update8 widen8 narrow8 query8 fuse1_bf16 gate1_bf16 update1_bf16 widen1_bf16 narrow1_bf16
-  draft_head: query1_bf16 fuse4_bf16 gate4_bf16 update4_bf16 widen4_bf16 narrow4_bf16 query4_bf16 fuse8_bf16 gate8_bf16 update8_bf16 widen8_bf16
-  draft_head: narrow8_bf16 query8_bf16
+setting: DS41_DSPARK_OVERRIDE_PACK, a pack with a refiner (src/runtime/22_init_lifecycle.cuh:2128)
+  draft_head: shorten_rows shorten_rows_f32 project1 project1_bf16 project4 project5 project8 project4_bf16 project5_bf16 project8_bf16 fuse1 gate1
+  draft_head: update1 widen1 narrow1 query1 fuse4 gate4 update4 widen4 narrow4 query4 fuse8 gate8 update8 widen8 narrow8 query8 fuse1_bf16 gate1_bf16
+  draft_head: update1_bf16 widen1_bf16 narrow1_bf16 query1_bf16 fuse4_bf16 gate4_bf16 update4_bf16 widen4_bf16 narrow4_bf16 query4_bf16 fuse8_bf16
+  draft_head: gate8_bf16 update8_bf16 widen8_bf16 narrow8_bf16 query8_bf16
+
+setting: DS41_DSPARK_OVERRIDE_PACK or DS41_DSPARK_MARKOV_OVERRIDE, a pack whose table of the last token is wider than 256 (src/runtime/22_init_lifecycle.cuh:2128)
+  draft_body: best1_wide best1_wide_int8 best4_wide best4_wide_int8 best8_wide best8_wide_int8
+  draft_head: top_token1_wide top_token1_wide_int8 top_token4_wide top_token4_wide_int8 top_token8_wide top_token8_wide_int8 many1_wide many1_wide_int8
+  draft_head: many4_wide many4_wide_int8 few4_wide few4_wide_int8 few8_wide few8_wide_int8
 
 setting: DS41_DSPARK_B2_ADAPTER (include/ds41_dspark_b3_adapter.hpp:84)
   draft_head: context_of
@@ -364,11 +369,6 @@ part: the probabilities of a prompt's tokens (src/runtime/33_verify.cuh:767)
 never: no kernel of ds41-fast at all: a small one to try a step
   core: mxfp8_mxfp4_tile
 
-never: nothing in ds41-fast calls it
-  streams: split_mix_weights
-  draft_head: shorten_rows shorten_rows_f32
-  head: split_head
-
 never: the only way to it is a parameter that every caller leaves off (include/ds41_prefill_attn_opt.cuh:1875)
   attention: project_groups_once
 
@@ -396,8 +396,3 @@ never: for packed matrices of up to 2048 rows (include/ds41_z2b_mxfp8_cuda.cuh:2
 
 never: for shared experts of 1024 columns or more on a rank, and here they are 576 (include/ds41_prefill_tma.cuh:120)
   prefill: mapped_gate
-
-never: for a drafter whose table of the last token is wider than 256
-  draft_body: best1_wide best1_wide_int8 best4_wide best4_wide_int8 best8_wide best8_wide_int8
-  draft_head: top_token1_wide top_token1_wide_int8 top_token4_wide top_token4_wide_int8 top_token8_wide top_token8_wide_int8 many1_wide many1_wide_int8
-  draft_head: many4_wide many4_wide_int8 few4_wide few4_wide_int8 few8_wide few8_wide_int8
