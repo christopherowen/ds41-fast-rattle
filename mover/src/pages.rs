@@ -94,6 +94,12 @@ impl Pages {
         Ok(buffer)
     }
 
+    /// How many bytes have addresses, but no memory yet: `reserved_va_bytes` without `allocated_bytes`.
+    pub fn unmapped(&self) -> u64 {
+        let empty = |space: &Rc<Space>| space.granules.borrow().iter().filter(|one| one.mapped.is_none()).count();
+        self.spaces.iter().map(empty).sum::<usize>() as u64 * self.granule as u64
+    }
+
     pub fn slabs(&self) -> usize {
         self.mapped.len()
     }

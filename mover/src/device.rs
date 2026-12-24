@@ -44,6 +44,7 @@ type Uses = Vec<Box<dyn Fn(&Stream) -> Result<()>>>;
 
 impl Device {
     pub fn new(names: Option<Names>) -> Result<Self> {
+        crate::driver::is_whole()?;
         let context = CudaContext::new(0).during("open the GPU")?;
         let (order, recording) = Default::default();
         Ok(Self { default: context.default_stream(), context, order, names, recording })

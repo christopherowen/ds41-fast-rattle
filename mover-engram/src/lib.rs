@@ -2,6 +2,7 @@
 
 pub use mover_common::{check, error, memory};
 
+pub mod clock;
 pub mod files;
 pub mod layer;
 pub mod rules;

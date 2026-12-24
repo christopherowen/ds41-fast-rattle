@@ -148,14 +148,6 @@ def place_taps(l):
 same.line(r'^ring best \((\d+)\)', lambda found: f'ring gather_host ({16 * int(found[1])})',
           "each rank gets all candidates at once, and compares them itself")
 
-HEAD = (r'^([|>] )?(launch (rt_cert_int8_xnorm_init|g16_\w+|p17c_cert_filter_f32_m16|rt_lm_head_pack_arg_cands|'
-        r'rt_lm_head_reduce4_argmax|rt_capture_last_hidden|rt_capture_mhc_mean_tap|rt_sp_mhc_mean_tap_local|'
-        r'rt_sp_scatter_taps)_kernel|ring gather_small|ring gather \(d_o_local, d_o_local, \d+\) on stream$|ring best |'
-        r'copy-async (d2h h_lm_arg_out|h2d d_\S+ <- h_fwd_(seeds|spos|temps)))')
-same.covers('(prefill|decode|verify)_.*|fork.*|resume|image', HEAD)
-same.covers('prefill_.*|resume|image', r'^launch rt_mhc_pre_mix_rmsnorm_kernel.*, norm\.weight, ')
-
-same.covers('sample', '.*')
 same.host('(?<=<- )h_first_stream', "ds41-fast sends this from its stack")
 for part, there, size in ('seeds', 393664, 8), ('spos', 524864, 8), ('temps', 656064, 4):
     same.line(rf'^(copy-async h2d d_pass\+{there} <-) host {size} ', rf'\1 h_fwd_{part} {size} ',

@@ -5,8 +5,11 @@
 PROGRAM is run once as it is, and then with the first, the middle and the last call of each kind failing. `OUT` in its
 arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
 status 1 and to say what went wrong.
+
+It takes hours. TRIED=FOLDER goes on after a run of the same program that was stopped: `FOLDER/0.txt` has the lines that
+it wrote as rank 0, and what was fine there isn't tried again.
 """
-import os, re, subprocess, sys
+import os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import ranks
 
@@ -26,20 +29,48 @@ QUIET = {
 # These only ask whether memory may be freed. If that fails, it isn't, and the mover may end as if nothing had been.
 ASKING = ('cuStreamQuery', 'cuEventQuery')
 
+longest = 0
+
+def run_once(command, **how):
+    """Runs a program that is run again and again. If one takes ten times as long as the slowest before it, it hangs,
+    and nothing more is tried. So the first one has to read the whole pack, which most do. Others stop at once."""
+    global longest
+    start, limit = time.monotonic(), max(60, 10 * longest) if longest else 1800
+    try: done = subprocess.run(command, capture_output=True, timeout=limit, **how)
+    except subprocess.TimeoutExpired:
+        print(f'FAIL: still running after {limit:.0f} s, and the slowest one before took {longest:.0f} s: {command}, '
+              f'TRACE_FAIL={how["env"].get("TRACE_FAIL")!r}, TRACE_OUT={how["env"].get("TRACE_OUT")!r}', flush=True)
+        # The others may hang as well, so nobody waits for them.
+        os._exit(1)
+    longest = max(longest, time.monotonic() - start)
+    return done
+
 def calls_of(out):
     """How often each call was made that may fail."""
     return {name: int(count) for name, count in (line.split() for line in open(out + '.calls'))}
 
-def each_failure(out, run, before={}, apart=()):
+def fine_before():
+    """The failures that an earlier run has handled, as (name, at, count)."""
+    path = f'{os.environ.get("TRIED")}/{os.environ["RANK"]}.txt'
+    lines = open(path) if os.path.exists(path) else []
+    fine = (re.match(r'ok  (\w+):(\d+) of (\d+): ', line) for line in lines)
+    return {(it[1], int(it[2]), int(it[3])) for it in fine if it}
+
+def each_failure(out, run, before={}, apart=(), tried=()):
     """`run(fail, out)` runs the program and gives its status and what it said last. Tries only calls that come after
-    those in `before`, and leaves out those in `apart`. Returns how many failures it missed."""
+    those in `before`, and leaves out those in `apart` and `tried`. Returns how many failures it missed."""
     status, said = run('', out)
     assert status == 0, (status, said)
+    print(f'nothing fails: status 0, {longest:.0f} s for the slowest run so far')
     tries = []
     for name, count in sorted(calls_of(out).items()):
         if name in apart: continue
         first = before.get(name, 0) + 1
         tries += [(name, at, count) for at in sorted({first, (first + count) // 2, count}) if first <= count]
+    if tried:
+        left = [which for which in tries if which not in tried]
+        print(f'{len(tries) - len(left)} of {len(tries)} failures were handled in an earlier run')
+        tries = left
     def one(which):
         name, at, count = which
         mine = f'{out}.{name}.{at}'
@@ -70,9 +101,9 @@ def main():
     program = sys.argv[2:]
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
-        done = subprocess.run(command, env={**os.environ, 'TRACE_FAIL': fail}, capture_output=True, text=True)
+        done = run_once(command, env={**os.environ, 'TRACE_FAIL': fail}, text=True)
         return done.returncode, done.stderr.strip().split('\n')[-1][:160]
-    wrong = each_failure(sys.argv[1], run)
+    wrong = each_failure(sys.argv[1], run, tried=fine_before())
     ranks.end(wrong, f'{wrong} failures not handled')
 
 if __name__ == '__main__':

@@ -482,6 +482,13 @@ impl<T: Plain> Buffer<T> {
         self.len
     }
 
+    /// Takes the buffer out of what has it, so that a stream can write to it while the rest is in use. No elements stay
+    /// behind.
+    pub fn take(&mut self) -> Self {
+        let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
+        std::mem::replace(self, Self { memory, name, start: 0, len: 0, kind: PhantomData })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }

@@ -19,6 +19,7 @@ mod net;
 #[path = "../../../../mover-ring/src/bin/ring_rank/sockets.rs"]
 mod sockets;
 
+use mover_engram::clock::Clock;
 use mover_engram::error::{Error, Result};
 use mover_engram::files::{LAYERS, name};
 use mover_engram::store::{Fill, Staging, Store, TOKEN};
@@ -62,11 +63,23 @@ fn main() {
     }
 }
 
+/// For the test of the memory: what this process has written to and still holds.
+fn say_memory() -> Result<()> {
+    let text = std::fs::read_to_string("/proc/self/status").map_err(error)?;
+    let line = text.lines().find_map(|line| line.strip_prefix("RssAnon:")).unwrap_or("0 kB");
+    println!("holds {} KiB", line.trim().trim_end_matches(" kB"));
+    Ok(())
+}
+
 fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u64> {
     let me = me.parse::<u32>().map_err(error)?;
     let (mut mesh, sockets) = links::connect(me, port.parse().map_err(error)?)?;
     let mib = std::env::var("ENGRAM_MIB").map_or(Ok(16), |mib| mib.parse()).map_err(error)?;
-    let mut store = Store::open(&folder.join("engram_hash_meta_1214.bin"), folder, me, mib)?;
+    say_memory()?;
+    let mut store = Store::open(&folder.join("engram_hash_meta_1214.bin"), folder, me)?;
+    say_memory()?;
+    store.keep(mib)?;
+    say_memory()?;
     links::meet(&sockets)?;
     mesh.hosts(|hosts| store.agree(hosts))?;
     let bytes = std::fs::read(folder.join("fours")).map_err(error)?;
@@ -76,6 +89,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
         fours.get(from..from + count).ok_or_else(|| Error("the script asks for tokens that aren't there".into()))
     };
     let (mut here, mut fetched) = (Here::default(), 0);
+    let mut clock = Clock::new(std::env::var_os("ENGRAM_CLOCK"))?;
     let mut out = BufWriter::new(File::create(out).map_err(error)?);
     for (number, line) in (0u32..).zip(std::fs::read_to_string(script).map_err(error)?.lines()) {
         let mut words = line.split_whitespace();
@@ -89,7 +103,9 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
             ("end", []) => store.end()?,
             ("fetch", &[layer, from, count]) => {
                 let late = layer == LAYERS[1] as usize;
-                let found = mesh.hosts(|hosts| store.fetch(hosts, late, some(from, count)?, &mut here))?;
+                let found = mesh.hosts(|hosts| store.fetch(hosts, late, some(from, count)?, &mut here));
+                clock.note(number, &store)?;
+                let found = found?;
                 let tokens = found.tokens.len();
                 for word in [number, found.tokens.start as u32, tokens as u32] {
                     out.write_all(&word.to_le_bytes()).map_err(error)?;

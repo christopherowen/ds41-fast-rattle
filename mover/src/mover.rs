@@ -24,12 +24,16 @@ use std::path::Path;
 use std::rc::Rc;
 
 /// Connects the ranks. That needs the GPU, whose memory the network card reads and writes, and it comes after the
-/// weights are there. The number is that of this rank. The Engram's store brings its rows by way of the ring's memory.
-pub type Connect = Box<dyn FnOnce(&Device, &Rc<Kernels>, u32) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
+/// weights are there. The numbers are that of this rank and the most rows of a pass. The Engram's store brings its rows
+/// by way of the ring's memory.
+pub type Connect = Box<dyn FnOnce(&Device, &Rc<Kernels>, u32, usize) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
+
+/// How many MiB the Engram's store leaves for slabs, if so many are still without memory: `kDefaultEngramReserveMiB`.
+const FOR_SLABS: u64 = 4096;
 
 /// It waits for the first order with what that needs, or has done it.
 pub enum Mover {
-    Waits(Option<(Option<Names>, Connect)>),
+    Waits(Option<(Option<Names>, Result<Connect>)>),
     Has(Box<Loaded>),
 }
 
@@ -58,7 +62,8 @@ pub struct Loaded {
 }
 
 impl Mover {
-    pub fn new(names: Option<Names>, connect: Connect) -> Self {
+    /// If there is no way to connect, the answer to the first order says why, before the weights are read.
+    pub fn new(names: Option<Names>, connect: Result<Connect>) -> Self {
         Self::Waits(Some((names, connect)))
     }
 }
@@ -80,17 +85,18 @@ impl Loaded {
         let pack = Pack::load(&device, Path::new(&pack), checks)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
         let weights = Weights::bind(&pack, &kernels)?;
-        let (ring, store) = connect(&device, &kernels, rank)?;
+        let most = rows as usize;
+        let (ring, store) = connect(&device, &kernels, rank, most)?;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
-        let most = rows as usize;
         let pass = Pass::new(&device, most)?;
         let on = On { kernels: &kernels, stream: &stream, side: &side, ring: &*ring };
         let layers = Layers::new(&device, on, &weights, most)?;
-        let engram = Engram::new(&device, most, rank as usize, store)?;
+        let engram = Engram::new(&device, most, rank as usize, Rc::clone(&store))?;
         let passes = Passes::new(&device, &kernels, &weights)?;
         let drafter = Drafter::new(&device, on, &weights)?;
         device.settle()?;
+        store.keep(slots.pages.unmapped().div_ceil(1 << 20).min(FOR_SLABS))?;
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
         Ok(Self { gpu, weights, slots, tables, pass, layers, engram, passes, drafter })
@@ -106,7 +112,7 @@ impl Obey for Mover {
                 let Some((names, connect)) = with.take() else {
                     return Err(Error::new("it could not load, and only once can it try"));
                 };
-                *self = Self::Has(Box::new(Loaded::new(names, connect, order)?));
+                *self = Self::Has(Box::new(Loaded::new(names, connect?, order)?));
                 return Ok(Answer::Done);
             }
         };

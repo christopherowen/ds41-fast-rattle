@@ -16,6 +16,8 @@ use crate::weights::{self, Weights};
 use ds41_prefill::routes::Work;
 use std::ops::Range;
 
+/// Up to so many rows in blocks, the second step is that for few rows. `env_prefill_moe_p13c_max_m`.
+const WHOLE: usize = 768;
 /// Up to so many rows, experts with up to `FEW` of them have a kernel of their own. `use_p16h_hybrid_a4`.
 const HYBRID: usize = 2560;
 /// From so many rows on, the GPU copies the tiles of the first step by itself. `kW1W3P24dMinMAuto`.
@@ -55,6 +57,16 @@ impl Experts {
         side.comm.wait_for(&long.gathered)?;
         self.unpack(on, &half, rank, rows)?;
 
+        if half.form == Form::Blocks && count <= WHOLE {
+            self.list(on, count, 0, rows)?;
+            self.one_by_one(on, forward, count, None, false, rows)?;
+            let (own, all) = (each(&half) * HIDDEN, RANKS * each(&half) * HIDDEN);
+            if count * HIDDEN < all {
+                stream.fill(&mut rows.output, count * HIDDEN..all, 0)?;
+            }
+            let sums = stream.read(&rows.output, ..all)?;
+            return ring.sum_to_owners(stream, &sums, &mut stream.write(&mut rows.made, ..own)?);
+        }
         self.list(on, count, 128, rows)?;
         self.gate_shared(on, &forward.shared, count, rows)?;
         // Kernels that only prompts have run for the upper layers of a prompt that is alone, and for few rows.

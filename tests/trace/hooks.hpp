@@ -40,11 +40,21 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
         meanwhile = nullptr;
         return run(s);
     };
+    // The same after a line that says that a sum is on its way. The next one stands for the kernels that wait for it.
+    const auto until_taken = [=](Stream s) {
+        if (!meanwhile) return true;
+        const bool good = sent(s);
+        call(s, "sum_end");
+        return good;
+    };
     void* control = allocate("ring_control", 1 << 16);
     void* state = allocate("ring_state", 1 << 16);
     // The host reads what the ring has seen there, so nothing in it may say that the ring stopped.
-    h.allreduce_f32 = [=](float* d, size_t n, Stream s, uint32_t) { call(s, "sum", d, n); return sent(s); };
-    h.allreduce_f32_bf16ag = [=](float* d, size_t n, Stream s, uint32_t) { call(s, "sum_bf16", d, n); return sent(s); };
+    h.allreduce_f32 = [=](float* d, size_t n, Stream s, uint32_t) { call(s, "sum", d, n); return until_taken(s); };
+    h.allreduce_f32_bf16ag = [=](float* d, size_t n, Stream s, uint32_t) {
+        call(s, "sum_bf16", d, n);
+        return until_taken(s);
+    };
     h.allreduce_argmax = [](ds41::runtime::DistributedArgmaxCandidate* c, int m, uint32_t) {
         call(nullptr, "best", m);
         for (int i = 0; i < m; ++i) if (c[i].token_id < 0) c[i].token_id = 7;
@@ -92,7 +102,7 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
     };
     h.wormhole_finish_allreduce_f32 = [=](float* d, int m, bool rsag, Stream s) {
         call(s, "wave_sum", d, m, rsag);
-        return sent(s);
+        return until_taken(s);
     };
     // These three first run what is meant for meanwhile, and then launch the kernels that wait and mix.
     h.wormhole_finish_fused_mhc_epilogue = [=](MIXES, bool rsag, Stream s) {
@@ -112,7 +122,7 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
     };
     h.direct_mr_finish_allreduce_f32 = [=](float* d, size_t n, bool rsag, Stream s) {
         call(s, "placed_sum", d, n, rsag);
-        return sent(s);
+        return until_taken(s);
     };
     h.direct_mr_finish_fused_mhc_epilogue = [=](MIXES, bool rsag, Stream s) {
         const bool good = sent(s);
@@ -121,7 +131,7 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
     };
     h.wormhole_2wave_finish_allreduce_f32 = [=](float* d, int m, Stream s) {
         call(s, "two_waves_sum", d, m);
-        return sent(s);
+        return until_taken(s);
     };
     h.wormhole_2wave_finish_fused_mhc_epilogue = [=](MIXES, Stream s) {
         const bool good = sent(s);

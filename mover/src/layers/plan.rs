@@ -5,6 +5,7 @@
 //! each of them needs 127 rows less than the one below it, counted from the end of the prompt. Rows that no layer needs
 //! any more are left out, and in most chunks of a long prompt no layer from 20 on runs at all.
 
+use super::mixes::PARTED;
 use crate::check;
 use crate::error::Result;
 use crate::model::{ENGRAM_LAYERS, LAYERS, RANKS};
@@ -77,6 +78,12 @@ impl Halves {
     /// How many rows come out. `M_q`.
     pub fn kept(&self) -> usize {
         self.end - self.first
+    }
+
+    /// Whether other kernels find the mixes, in parts, while the ring adds up the output of each half. They do that for
+    /// a few rows of prompts, if all of them go on.
+    pub fn is_parted(&self) -> bool {
+        self.form == Form::Many && self.rows() <= PARTED && self.kept() == self.rows()
     }
 
     /// Whether `Passes` has compressed all rows for this layer already. `kv_source_already_written`.
