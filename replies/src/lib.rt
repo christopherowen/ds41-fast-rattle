@@ -17,6 +17,9 @@ pub mod turns;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
 ghost { from native.List use length };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.Bool use false };
+ghost { from std.List use List };
 ghost {
     from Rattle.replies.specs use
         are_below, are_distinct, are_fresh, body_of, bytes_of, end_of, end_with, ends, ends_below, find, fresh, has,
@@ -185,6 +188,26 @@ impl Replies {
         self.room(talk.end, items, body).is_some()
     }
 
+    /// How many bytes there are for a response that goes on with this conversation, if all others went. Nothing if none
+    /// can be kept. `has_room` then knows if one fits, also without this store.
+    #[total]
+    pub fn left(&self, talk: &Open) -> Option<u64>
+        ensures { result ≡ specs.left_for self.now talk.now.end }
+        ensures tells {
+            (items : List (List ℕ)) (body : ℕ)
+              → specs.fits self.now talk.now.end items body
+                ≡ elim result [ Some room ↦ specs.has_room room items body | None ↦ false ]
+        }
+    {
+        if !self.is_on() || !is_held(self.held.as_slice(), talk.end) {
+            return None;
+        }
+        if self.next == u64::MAX || self.shelf.turns.len() as u64 >= MANY {
+            return None;
+        }
+        turns::room_after(self.shelf.turns.as_slice(), talk.end, self.limits.bytes)
+    }
+
     /// The size of the turn with these items, or `None` if there is no room for all.
     #[total]
     fn room(&self, end: Option<u64>, items: &[Vec<u8>], body: u64) -> Option<u64>
@@ -308,6 +331,17 @@ impl Replies {
         let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
         self.shelf = shelf.fresh(self.limits.idle, now).kept(self.held.as_slice());
     }
+}
+
+/// Whether a response with these items has room in so many bytes: `Replies::fits`, for one who knows `Replies::left`.
+#[total]
+pub fn has_room(room: u64, items: &[Vec<u8>], body: u64) -> bool
+    ensures { result ≡ specs.has_room room items.now body }
+{
+    if room < body {
+        return false;
+    }
+    items.is_empty() || turns::size_of(items, room - body).is_some()
 }
 
 #[total]
