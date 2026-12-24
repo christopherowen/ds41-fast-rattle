@@ -12,9 +12,10 @@
 # each layer has its own numbers, and both programs get the same if they take the same rows at the same places. This
 # doesn't show that the numbers of a Spark will be the same.
 #
-# AS=cpp or AS=rust runs only one of the two, for one that has changed. SPOIL=214958080:8,90 changes a number after
-# layer 6 of the shortest prompt in both turns, see `spoils` in `recorder.cpp`. Then it has to say DIFFERS there.
+# AS=cpp or AS=rust runs only one of the two, for one that has changed. With it, SPOIL=214958080:8,90 changes a number
+# after layer 6 of the shortest prompt in both turns, see `spoils` in `recorder.cpp`. Then it has to say DIFFERS there.
 set -e
+[ -z "$SPOIL" ] || [ -n "$AS" ] || { echo "SPOIL needs AS: a number that changes on both sides shows nothing" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd); trace=$here/../trace
 built=$(realpath "$1"); obj=$(realpath "$2"); ptx=$(realpath "$3"); traced=$(realpath "$4"); folder=$(realpath -m "$5")
 lengths=${6:-4,48}
