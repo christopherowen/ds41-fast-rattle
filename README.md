@@ -10,12 +10,17 @@ on each of the four ranks, and [what differs](mover/README.md#what-the-compariso
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
 the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
 
-**Known fault, 2026-12-24:** prompts of more than 192 rows in a pass can get wrong results. In the layers that search the
-entries, `unpack_best` (`kernels/prefill/src/cyclic.rs`) is launched with at most 96 blocks, as in ds41-fast, and does two
-rows in each. The kernel of ds41-fast goes round until all rows are done, and ours doesn't, so the rows after that keep what
-an earlier pass has left there. Nothing reports it. `pack_best` has the same limit, but its launch is refused, and the mover
-stops. Random orders found it. The traces compare launches, and these are the same. It is being repaired, along with a
-search for other kernels like it.
+**Known fault, 2026-12-24:** long prompts can get wrong results, and nothing reports it. Four kernels in
+`kernels/prefill/src/cyclic.rs` are launched with at most 96 blocks, as in ds41-fast. Its kernels go round until all rows
+are done, and ours don't:
+
+- `unpack_best`: rows after the 192nd keep what an earlier pass left there.
+- `unpack_word_rows`: only for long texts. Of the blocks that layer 20 chooses, only the first 12 rows arrive.
+- `unpack_rows`: the same with the keys of the window, after 744 rows.
+- `pack_best`: refused with more than 190 rows on a rank, and the mover stops.
+
+Random orders found it. The traces compare launches, and these are the same. The repair is on the branch `mover-arm64`,
+and comes here when its tests are through.
 
 What there is:
 
