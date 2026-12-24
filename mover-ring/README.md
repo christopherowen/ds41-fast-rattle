@@ -213,6 +213,12 @@ checksum of the bytes that the CPUs exchange. `like` does that for the writes of
 `tests/trace/four.py` runs. It also plugs cables in wrongly, and looks at what the ranks say. `maps.py` compares
 `map.rs` with the C++ over random and broken maps.
 
+**`tests/trace/real.sh` failed in 4 of 8 runs with cables**, on a busy computer, with exchanges between the CPUs that
+took longer than 10 s. Shown: if one rank is held for 15 s while it reads its weights, the others end like that, and
+name it. The test let the ranks begin to exchange something before all had loaded. The engine waits for all of them,
+and now the test does too: it passes with a rank held there, and 7 of 7 times without one. Concluded, as those four
+logs name no rank: that it was the same there.
+
 The unit tests also passed as an ARM64 program, in an emulator.
 
 Not checked: a real card, a real cable, a whole ring on ARM64, and any speed.
