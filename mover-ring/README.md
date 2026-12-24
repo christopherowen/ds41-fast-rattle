@@ -37,6 +37,19 @@ For a ring of cables these are constants too: `DS41_SPARKNET_SINGLE_LANE_MAX_BYT
 ds41-fast without a switch). `libsparknet_roce.so` still reads variables of its own, among them
 `SPARKNET_ROCE_PROXY_CPU` and `SPARKNET_ROCE_QP_TIMEOUT`.
 
+## Two CPUs
+
+For two ranks, `hosts::Pair` takes one connected `link::Link` to the other rank. After both ends connect,
+call `Pair::start` on both. It checks the rank numbers. Then the two ranks make the same calls with the same sizes, in order.
+An error stops the pair.
+
+- `small` gathers up to 16 MiB per rank, rank 0 first. Four ranks exchange one block each and then whole pairs, so each
+  rank can contribute at most 8 MiB there.
+- `best` compares each candidate once. As in `hypercube_allreduce_argmax`, a tie goes to the lower token. If a score is
+  NaN, neither comparison succeeds and each side keeps its own candidate.
+
+This covers the two host exchanges only. The GPU ring, weight packs used by the mover and launcher still need four ranks.
+
 ## How a ring starts
 
 The library opens no sockets. A rank opens its cards (`Opened::new`) and has an `Offer` then: its queue pairs, addresses
