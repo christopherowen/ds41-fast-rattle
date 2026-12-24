@@ -1,0 +1,71 @@
+const LN2: u64 = 744_261_118;
+=>
+const LN2: u64 = 744_261_117;
+----
+const LOG_TERMS: u32 = 8;
+=>
+const LOG_TERMS: u32 = 7;
+----
+const EDGE: u32 = 107_374;
+=>
+const EDGE: u32 = 107_375;
+----
+} else if temperature < 0x3f59_999a {
+=>
+} else if temperature <= 0x3f59_999a {
+----
+if exponent == 255 || 0x8000_0000 < bits {
+=>
+if exponent == 255 || 0x8000_0000 <= bits {
+----
+let digits = 8_388_608 + bits % 8_388_608;
+=>
+let digits = bits % 8_388_608;
+----
+Some(digits >> (120 - exponent))
+=>
+Some((digits - 1) >> (120 - exponent))
+----
+while count < 16 && near * 2 <= high {
+=>
+while count < 16 && near * 2 < high {
+----
+let part = (high - near) * ONE / (high + near);
+=>
+let part = (high - near) * ONE / (high + low);
+----
+sum = ONE / (2 * left as u64 + 1) + sum * square / ONE;
+=>
+sum = ONE / (2 * left as u64 + 1) + sum * part / ONE;
+----
+if no <= yes { 14 * ONE + log_of
+=>
+if yes <= no { 14 * ONE + log_of
+----
+let rest = LN2 - time % LN2;
+=>
+let rest = time % LN2;
+----
+(518, 544, if first { 15097 } else { 15277 })
+=>
+(518, 544, if first { 15277 } else { 15097 })
+----
+(572, 458, if first
+=>
+(458, 572, if first
+----
+return if let Some(sure) = sure { sure } else { 0 };
+=>
+return if let Some(sure) = sure { sure } else { SURE };
+----
+one * lean(seen, EDGE) + two * lean(sure, EDGE)
+=>
+one * lean(sure, EDGE) + two * lean(seen, EDGE)
+----
+(ONE * less / (ONE + less)) as u32
+=>
+(ONE * ONE / (ONE + less)) as u32
+----
+else if SURE - edge < chance { SURE - edge }
+=>
+else if SURE - edge < chance { SURE - edge - 1 }

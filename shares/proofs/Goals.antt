@@ -1,0 +1,555 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.shares.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.shares.crate.contracts {𝓁} use PRICES-value
+from Rattle.shares.crate.proofs.Best use
+    more-times, offers-get, offers-length, plain, price-in, shares-best, shares-fine, winner-below, with-fair,
+    with-length,
+    with-total, zeros-fair, zeros-length, zeros-total
+from Rattle.shares.crate.proofs.Steps use
+    Given, Kept_on, counts-more, fair-few, given-end, given-next, given-start, length-more, offer-few, offers-more,
+    paid,
+    zeros-more
+from Rattle.shares.crate.proofs.Counts use below-at, one-few, take-next
+from Rattle.shares.specs use
+    Each_below, Fair, beats, between, counts, give_out, is_size, lesser, line_of, lowest, offer, offers_of, price,
+    prices,
+    share, sum_of, sure, turned, winner, wins, with_one, worth
+from RattleGenerated.Prelude use Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, replicate, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (_ ∷ _) zero found = grind only found
+or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value at ≡ Some one → get_or prices at 0 ≡ one
+unfolding prices
+found-price at found = or-found PRICES-value at found
+
+pub forward-returns-clause-is : goal.forward-returns-clause-is-goal
+forward-returns-clause-is it =
+    let one = found-price it.at.result it.element-value.is in
+    let two = found-price (it.at.result + 1) it.element-value-2.is in
+    grind only (one, two, it.at.is, it.between-column.ensures.is)
+
+pub price-returns-clause-inside : goal.price-returns-clause-inside-goal
+price-returns-clause-inside it =
+    let inside = price-in it.args.rows it.args.slots it.args.fixed it.requires.1 in
+    let is : ((it.table.result + it.tail.result) * 625) / 56 + it.lesser.result ≡ price it.args.rows it.args.slots
+        it.args.fixed =
+        grind only (it.table.is, it.tail.is, it.lesser.ensures.value, it.forward.ensures.is, it.forward-2.ensures.is,
+          it.lesser-some.ensures.value, it.line_of-line.ensures.is) in
+    grind only (inside, is)
+
+pub chance_of-returns-clause-is : goal.chance_of-returns-clause-is-goal
+chance_of-returns-clause-is it =
+    let one = or-found it.args.chances.now (8 * it.args.slot + it.args.taken) it.element-chances.is in
+    grind only (one, it.lesser.ensures.value, it.requires, it.if-taken-eq8.is)
+
+-- ## Whose row is next
+
+pub beats-returns : goal.beats-returns-goal
+beats-returns it =
+    let one = or-found it.args.offers.now it.args.best it.element-offers.is in
+    let two = or-found it.args.offers.now it.args.slot it.element-offers-2.is in
+    let few = or-found it.args.taken.now it.args.slot it.element-taken.is in
+    let many = or-found it.args.taken.now it.args.best it.element-taken-2.is in
+    elim it.after-if-old-new.branch [
+      | inl way ↦ elim way.after-if-old-new-2.branch [
+          | inl by ↦ grind only (one, two, way.value-is, by.if-old-new.is)
+          | inr by ↦ grind only (one, two, few, many, way.value-is, by.if-old-new-else-old-new.is, by.if-few-many.is)
+        ]
+      | inr way ↦ elim way.not-then-old-new.branch [
+          | inl by ↦ grind only (one, two, way.value-is, way.if-old-new.is, by.if-old-new-else-old-new.is)
+          | inr by ↦ grind only (one, two, few, many, way.value-is, by.if-old-new-else-old-new.is, by.if-few-many.is)
+        ]
+    ]
+
+-- ## The loop that gives rows out
+
+-- What a write into a list through a reference leaves.
+written : {old before after new : List ℕ} {slot value : ℕ} → before ≡ old → after ≡ set before slot value → after ≡ new
+    → new ≡ set old slot value
+written {slot} {value} one two three = sym three ∙ two ∙ ap (λ l. set l slot value) one
+
+pub share-loop-taken-preserved : goal.share-loop-taken-preserved-goal
+share-loop-taken-preserved it =
+    let (few, zeros, offers) = it.loop-taken.invariant in
+    let long = it.len-3.ensures.value in
+    let last = it.push-2.ensures.value in
+    let more : length it.borrow-push-2.new ≡ suc (length it.loop-taken.taken) =
+        ap length last ∙ length-more it.loop-taken.taken 0 in
+    let zeros-on : it.borrow-push-2.new ≡ replicate (length it.borrow-push-2.new) 0 =
+        last ∙ ap (λ l. l ++ (0 ∷ [])) zeros ∙ zeros-more (length it.loop-taken.taken)
+          ∙ ap (λ n. replicate n 0) (sym more) in
+    let offers-on : it.borrow-push.new ≡ offers_of it.args.chances.now 0 it.borrow-push-2.new =
+        it.push.ensures.value ∙ ap (λ l. l ++ (it.chance_of.result ∷ [])) offers
+          ∙ ap (λ n. offers_of it.args.chances.now 0 it.loop-taken.taken ++ (n ∷ []))
+            (it.chance_of.ensures.is ∙ ap (λ n. offer it.args.chances.now n 0)
+              (long ∙ sym (plain (length it.loop-taken.taken))))
+          ∙ sym (offers-more it.args.chances.now 0 it.loop-taken.taken 0)
+            ∙ ap (offers_of it.args.chances.now 0) (sym last) in
+    (grind only (more, it.loop-taken-test.is, it.len-2.ensures.value), zeros-on, offers-on)
+
+all-zeros : (taken : List ℕ) (slots : ℕ) → length taken ≤ slots → slots ≤ length taken
+    → taken ≡ replicate (length taken) 0 → taken ≡ replicate slots 0
+all-zeros taken slots few many zeros =
+    let same : length taken ≡ slots = omega only (few, many) in
+    zeros ∙ ap (λ n. replicate n 0) same
+
+pub share-returns-then-cap-slots-clause-fair : goal.share-returns-then-cap-slots-clause-fair-goal
+share-returns-then-cap-slots-clause-fair it =
+    subst (Fair it.args.chances.now 0) (sym it.loop-taken.invariant.1)
+      (zeros-fair it.args.chances.now 0 (length it.loop-taken.taken))
+
+pub share-returns-then-cap-slots-clause-fits : goal.share-returns-then-cap-slots-clause-fits-goal
+share-returns-then-cap-slots-clause-fits it some =
+    let none = ap sum_of it.loop-taken.invariant.1 ∙ zeros-total (length it.loop-taken.taken) in
+    absurd (omega only (none, some))
+
+pub share-returns-then-cap-slots-clause-size : goal.share-returns-then-cap-slots-clause-size-goal
+share-returns-then-cap-slots-clause-size it some =
+    let none = ap sum_of it.loop-taken.invariant.1 ∙ zeros-total (length it.loop-taken.taken) in
+    absurd (omega only (none, some))
+
+pub share-returns-then-cap-slots-clause-best : goal.share-returns-then-cap-slots-clause-best-goal
+share-returns-then-cap-slots-clause-best it other long some fair few size =
+    let chances = it.args.chances.now in
+    let slots = length it.loop-taken.taken in
+    let is : it.loop-taken.taken ≡ replicate slots 0 = it.loop-taken.invariant.1 in
+    let all : slots ≡ it.slots.result =
+        omega only (it.loop-taken.invariant.0, it.loop-taken-test.is, it.len-2.ensures.value) in
+    let full : lesser it.args.rows 192 ≤ slots = elim it.after-if-slots-eq0-2.branch [
+      | inl way ↦ absurd (omega only (way.if-slots-eq0.is, all, long, some))
+      | inr way ↦ grind only (way.if-cap-slots.is, all, it.cap.is, it.lesser.ensures.value)
+    ] in
+    let cap : lesser it.args.rows 192 ≤ 192 = grind only in
+    let one : slots + 0 ≤ 192 = omega only (full, few, long, cap) in
+    let none : sum_of other ≤ 0 = omega only (full, few, long) in
+    subst
+      (λ l. worth chances other * price (slots + sum_of l) slots it.args.fixed
+        ≤ worth chances l * price (length other + sum_of other) slots it.args.fixed)
+      (sym is) (shares-best chances it.args.fixed 0 0 slots other (omega only (long, some)) one long fair none size)
+
+pub share-loop-slots-init : goal.share-loop-slots-init-goal
+share-loop-slots-init it =
+    let chances = it.args.chances.now in
+    let slots = it.slots.result in
+    let taken : it.loop-taken.taken ≡ replicate slots 0 =
+        all-zeros it.loop-taken.taken slots it.loop-taken.invariant.0
+          (grind only (it.loop-taken-test.is, it.len-2.ensures.value)) it.loop-taken.invariant.1 in
+    let offers : it.loop-taken.offers ≡ offers_of chances 0 (replicate slots 0) =
+        it.loop-taken.invariant.2 ∙ ap (offers_of chances 0) taken in
+    let start = given-start chances it.cap.result it.args.fixed it.first.result slots (omega only it.if-cap-slots.is) in
+    let one = subst (λ l. Given chances it.cap.result it.args.fixed it.first.result slots l
+        (offers_of chances 0 (replicate slots 0)) [] 0 (slots * 1073741824) (slots * 1073741824)
+        (price slots slots it.args.fixed)) (sym taken) start in
+    let two = subst (λ l. Given chances it.cap.result it.args.fixed it.first.result slots it.loop-taken.taken l
+        [] 0 (slots * 1073741824) (slots * 1073741824) (price slots slots it.args.fixed)) (sym offers) one in
+    let three = subst (λ l. Given chances it.cap.result it.args.fixed it.first.result slots it.loop-taken.taken
+        it.loop-taken.offers l 0 (slots * 1073741824) (slots * 1073741824) (price slots slots it.args.fixed))
+        (sym it.new-3.ensures.value) two in
+    let four = subst (λ n. Given chances it.cap.result it.args.fixed it.first.result slots it.loop-taken.taken
+        it.loop-taken.offers it.new-3.result 0 (n * 1073741824) (n * 1073741824) (price n n it.args.fixed))
+        (sym it.base.is) three in
+    subst (λ n. Given chances it.cap.result it.args.fixed it.first.result slots it.loop-taken.taken
+        it.loop-taken.offers it.new-3.result 0 (it.base.result * 1073741824) (it.base.result * 1073741824) n)
+        (sym it.price-cost.ensures.is) four
+
+remains-below : (turn slots : ℕ) → 0 < slots → turn % slots < slots
+remains-below turn slots some = grind only some
+
+pub share-pick-slot-requires : goal.share-pick-slot-requires-goal
+share-pick-slot-requires it =
+    let given = it.loop-slots.invariant in
+    let one : length it.as_slice.result.now ≡ it.slots.result =
+        ap length (it.as_slice.ensures.value ∙ given.offers-are)
+            ∙ offers-length it.args.chances.now 0 it.loop-slots.taken
+          ∙ given.slots-are in
+    let two : length it.as_slice-2.result.now ≡ it.slots.result = ap length it.as_slice-2.ensures.value
+        ∙ given.slots-are in
+    let some : 0 < it.slots.result = omega only it.if-slots-eq0.is in
+    (grind only (one, it.first.is, remains-below it.args.turn it.slots.result some), two ∙ sym one)
+
+-- ## One more row
+
+-- The slot that is picked is the one that `give_out` takes.
+picked-slot : (chances offers taken seen counted : List ℕ) (first slot : ℕ) → seen ≡ offers → counted ≡ taken
+    → offers ≡ offers_of chances 0 taken → slot ≡ wins seen counted first (length seen - 1)
+      → slot ≡ winner chances taken first
+picked-slot chances offers taken seen counted first slot one two are is =
+    let all = offers_of chances 0 taken in
+    is ∙ ap (λ l. wins l counted first (length l - 1)) (one ∙ are) ∙ ap (λ l. wins all l first (length all - 1)) two
+      ∙ ap (λ n. wins all taken first (n - 1)) (offers-length chances 0 taken)
+
+picked-chance : (chances offers taken seen : List ℕ) (slot chance : ℕ) → seen ≡ offers
+    → offers ≡ offers_of chances 0 taken
+    → slot < length taken → get_elem? seen slot ≡ Some chance → chance ≡ offer chances slot (get_or taken slot 0)
+picked-chance chances offers taken seen slot chance one are below found =
+    sym (or-found seen slot found) ∙ ap (λ l. get_or l slot 0) (one ∙ are) ∙ offers-get chances 0 taken slot below
+        ∙ ap (λ n. offer chances n (get_or taken slot 0)) (plain slot)
+
+get-set : (list : List ℕ) (at value : ℕ) → at < length list → get_or (set list at value) at 0 ≡ value
+get-set [] _ _ never = absurd (omega only never)
+get-set (_ ∷ _) zero _ _ = grind only
+get-set (_ ∷ rest) (suc at) value inside = grind only (get-set rest at value (omega only inside))
+
+one-more : (taken new : List ℕ) (slot value : ℕ) → value ≡ get_or taken slot 0 → new ≡ set taken slot (value + 1)
+    → new ≡ with_one taken slot
+one-more taken new slot value is written =
+    let more : value + 1 ≡ suc (get_or taken slot 0) = omega only is in
+    written ∙ ap (set taken slot) more
+
+times-few : (a b most more : ℕ) → a ≤ most → b < more → a * b ≤ most * more
+times-few a b most more one two =
+    let first = more-times a most b one in
+    let second = more-times b more most (omega only two) in
+    grind only (first, second)
+
+pub share-in_bounds-value-2 : goal.share-in_bounds-value-2-goal
+share-in_bounds-value-2 it =
+    let given = it.loop-slots.invariant in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are)
+        ∙ offers-length it.args.chances.now 0 it.loop-slots.taken in
+    let two = ap length it.deref_mut.ensures.before in
+    grind only (one, two, it.pick-slot.ensures.inside)
+
+pub share-overflow_add-deref_mut : goal.share-overflow_add-deref_mut-goal
+share-overflow_add-deref_mut it =
+    let given = it.loop-slots.invariant in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are)
+        ∙ offers-length it.args.chances.now 0 it.loop-slots.taken in
+    let below : it.pick-slot.result < length it.loop-slots.taken = grind only (one, it.pick-slot.ensures.inside) in
+    let few = fair-few it.args.chances.now 0 it.loop-slots.taken it.pick-slot.result given.fair below in
+    let is = or-found it.deref_mut.result.old it.pick-slot.result it.element-value-2.is in
+    let same = ap (λ l. get_or l it.pick-slot.result 0) it.deref_mut.ensures.before in
+    grind only (few, is, same)
+
+pub share-in_bounds-value-3 : goal.share-in_bounds-value-3-goal
+share-in_bounds-value-3 it =
+    let given = it.loop-slots.invariant in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are)
+        ∙ offers-length it.args.chances.now 0 it.loop-slots.taken in
+    let new = written it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after in
+    let long = ap length (it.deref.ensures.value ∙ new)
+        ∙ with-length it.loop-slots.taken it.pick-slot.result (it.element-value-2.value + 1) in
+    grind only (one, long, it.pick-slot.ensures.inside)
+
+pub share-chance_of-deref_mut-requires : goal.share-chance_of-deref_mut-requires-goal
+share-chance_of-deref_mut-requires it =
+    let given = it.loop-slots.invariant in
+    let chances = it.args.chances.now in
+    let slot = it.pick-slot.result in
+    let taken = it.loop-slots.taken in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are) ∙ offers-length chances 0 taken in
+    let below : slot < length taken = grind only (one, it.pick-slot.ensures.inside) in
+    let is = or-found it.deref_mut.result.old slot it.element-value-2.is in
+    let same = ap (λ l. get_or l slot 0) it.deref_mut.ensures.before in
+    let new = written it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after in
+    let now : it.element-value-3.value ≡ suc (get_or taken slot 0) =
+        sym (or-found it.deref.result.now slot it.element-value-3.is)
+          ∙ ap (λ l. get_or l slot 0) (it.deref.ensures.value ∙ new)
+          ∙ get-set taken slot (it.element-value-2.value + 1) below ∙ (grind only (is, same)) in
+    let chance = picked-chance chances it.loop-slots.offers taken it.deref-chance.result.now slot it.element-value.value
+        it.deref-chance.ensures.value given.offers-are below it.element-value.is in
+    let some : 0 < offer chances slot (get_or taken slot 0) = grind only (chance, it.if-chance-eq0.is) in
+    let few = (offer-few chances slot (get_or taken slot 0)).1 some in
+    (grind only (below, given.slots-are, it.slots.is, it.len.ensures.value), omega only (few, now),
+      chance ∙ grind only few ∙ ap (lowest chances slot) (sym now))
+
+pub share-overflow_mul-kept : goal.share-overflow_mul-kept-goal
+share-overflow_mul-kept it =
+    let given = it.loop-slots.invariant in
+    let cap : it.cap.result ≤ 192 = grind only (it.cap.is, it.lesser.ensures.value) in
+    let few : it.loop-slots.kept ≤ 206158430208 =
+        omega only (given.kept-few, given.keep-few, given.rows-few, cap) in
+    omega only (times-few it.loop-slots.kept it.price-next.result 206158430208 33554432 few
+      it.price-next.ensures.inside.1)
+
+pub share-overflow_mul-value-then-is_size : goal.share-overflow_mul-value-then-is_size-goal
+share-overflow_mul-value-then-is_size it =
+    let given = it.loop-slots.invariant in
+    let chances = it.args.chances.now in
+    let taken = it.loop-slots.taken in
+    let slot = it.pick-slot.result in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are) ∙ offers-length chances 0 taken in
+    let below : slot < length taken = grind only (one, it.pick-slot.ensures.inside) in
+    let chance = picked-chance chances it.loop-slots.offers taken it.deref-chance.result.now slot it.element-value.value
+        it.deref-chance.ensures.value given.offers-are below it.element-value.is in
+    let most = (offer-few chances slot (get_or taken slot 0)).0 in
+    let cap : it.cap.result ≤ 192 = grind only (it.cap.is, it.lesser.ensures.value) in
+    let few : it.value.result ≤ 206158430208 =
+        omega only (it.value.is, given.value-few, chance, most, it.loop-slots-test.is, it.len-4.ensures.value, cap) in
+    let cheap = price-in (it.slots.result + it.loop-slots.keep) it.slots.result it.args.fixed
+        (omega only (given.keep-few, given.rows-few, cap)) in
+    let cost : it.loop-slots.cost < 33554432 = omega only (cheap, given.cost-is) in
+    omega only (times-few it.value.result it.loop-slots.cost 206158430208 33554432 few cost)
+
+given-same : {chances : List ℕ} {cap fixed first slots : ℕ} {taken taken' offers offers' order order' : List ℕ}
+    {keep value value' kept cost : ℕ} → taken ≡ taken' → offers ≡ offers' → order ≡ order' → value ≡ value'
+    → Given chances cap fixed first slots taken offers order keep value kept cost
+    → Given chances cap fixed first slots taken' offers' order' keep value' kept cost
+given-same {chances} {cap} {fixed} {first} {slots} {taken} {taken'} {offers} {offers'} {order} {order'} {keep} {value}
+    {value'}
+    {kept} {cost} one two three four given =
+    subst (λ n. Given chances cap fixed first slots taken' offers' order' keep n kept cost) four
+      (subst (λ l. Given chances cap fixed first slots taken' offers' l keep value kept cost) three
+        (subst (λ l. Given chances cap fixed first slots taken' l order keep value kept cost) two
+          (subst (λ l. Given chances cap fixed first slots l offers order keep value kept cost) one given)))
+
+pub share-loop-slots-preserved : goal.share-loop-slots-preserved-goal
+share-loop-slots-preserved it =
+    let given = it.loop-slots.invariant in
+    let chances = it.args.chances.now in
+    let slot = it.pick-slot.result in
+    let taken = it.loop-slots.taken in
+    let slots = it.slots.result in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are) ∙ offers-length chances 0 taken in
+    let below : slot < length taken = grind only (one, it.pick-slot.ensures.inside) in
+    let old : it.element-value-2.value ≡ get_or taken slot 0 =
+        sym (or-found it.deref_mut.result.old slot it.element-value-2.is)
+          ∙ ap (λ l. get_or l slot 0) it.deref_mut.ensures.before in
+    let written-taken = written it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after in
+    let new = one-more taken it.borrow-deref_mut.new slot it.element-value-2.value old written-taken in
+    let now : it.element-value-3.value ≡ suc (get_or taken slot 0) =
+        sym (or-found it.deref.result.now slot it.element-value-3.is)
+          ∙ ap (λ l. get_or l slot 0) (it.deref.ensures.value ∙ new)
+            ∙ get-set taken slot (suc (get_or taken slot 0)) below in
+    let chance = picked-chance chances it.loop-slots.offers taken it.deref-chance.result.now slot it.element-value.value
+        it.deref-chance.ensures.value given.offers-are below it.element-value.is in
+    let is = picked-slot chances it.loop-slots.offers taken it.as_slice.result.now it.as_slice-2.result.now
+        it.first.result
+        slot it.as_slice.ensures.value it.as_slice-2.ensures.value given.offers-are it.pick-slot.ensures.is in
+    let offers = written it.deref_mut-2.ensures.before it.end-value-2 it.deref_mut-2.ensures.after
+        ∙ ap (set it.loop-slots.offers slot) (it.chance_of-deref_mut.ensures.is ∙ ap (offer chances slot) now) in
+    let inside : it.first.result < slots =
+        subst (λ n. n < slots) (sym it.first.is)
+          (remains-below it.args.turn slots (omega only it.if-slots-eq0.is)) in
+    let more : slots + length it.loop-slots.order < it.cap.result =
+        omega only (it.loop-slots-test.is, it.len-4.ensures.value) in
+    let long : length it.borrow-push-3.new ≡ suc (length it.loop-slots.order) =
+        ap length it.push-3.ensures.value ∙ length-more it.loop-slots.order slot in
+    let rows : it.now.result ≡ slots + suc (length it.loop-slots.order) =
+        omega only (it.now.is, it.base.is, it.len-5.ensures.value, long) in
+    let on : Kept_on it.args.fixed slots (slots + suc (length it.loop-slots.order)) it.loop-slots.keep
+          (it.loop-slots.value + it.element-value.value) it.loop-slots.kept it.loop-slots.cost
+          it.if-is_size.keep it.if-is_size.kept it.if-is_size.cost =
+        elim it.if-is_size.branch [
+          | inl way ↦
+              let price-is : way.price-next.result ≡ price (slots + suc (length it.loop-slots.order)) slots
+                  it.args.fixed =
+                  way.price-next.ensures.is ∙ ap (λ n. price n it.base.result it.args.fixed) rows
+                    ∙ ap (λ n. price (slots + suc (length it.loop-slots.order)) n it.args.fixed) it.base.is in
+              let size : is_size (slots + suc (length it.loop-slots.order)) ≡ true =
+                  ap is_size (sym rows) ∙ sym it.is_size.ensures.value ∙ way.if-is_size.is in
+              elim way.if-kept-value.branch [
+                | inl by ↦ inl
+                    (grind only (size, by.if-kept-value.is, price-is, it.value.is),
+                      omega only (way.keep-is, by.keep-is, by.len-keep.ensures.value, long),
+                      way.kept-is ∙ by.kept-is ∙ it.value.is,
+                      way.cost-is ∙ by.cost-is ∙ price-is)
+                | inr by ↦ inr
+                    (grind only (size, by.if-kept-value.is, price-is, it.value.is),
+                      way.keep-is ∙ by.keep-is, way.kept-is ∙ by.kept-is, way.cost-is ∙ by.cost-is)
+              ]
+          | inr way ↦ inr
+              (grind only (ap is_size (sym rows) ∙ sym it.is_size.ensures.value ∙ way.if-is_size.is),
+                way.keep-is, way.kept-is, way.cost-is)
+        ] in
+    given-same (sym new) (sym offers) (sym it.push-3.ensures.value) (sym it.value.is)
+      (given-next chances it.cap.result it.args.fixed it.first.result slots taken it.loop-slots.offers
+        it.loop-slots.order
+        it.loop-slots.keep it.loop-slots.value it.loop-slots.kept it.loop-slots.cost given slot it.element-value.value
+        it.if-is_size.keep it.if-is_size.kept it.if-is_size.cost inside more is chance (omega only it.if-chance-eq0.is)
+            on)
+
+shares-give : (chances : List ℕ) (rows fixed turn slots : ℕ) → slots ≡ length chances / 8 → 0 < slots
+    → share chances rows fixed turn
+      ≡ give_out chances fixed (turn % slots) (lesser rows 192 - slots) (replicate slots 0) (replicate slots 0)
+shares-give chances rows fixed turn slots is some =
+    let isnt : eqb (length chances / 8) 0 ≡ false = grind only (is, some) in
+    ap (λ b. cond b [] (give_out chances fixed (turn % (length chances / 8)) (lesser rows 192 - length chances / 8)
+        (replicate (length chances / 8) 0) (replicate (length chances / 8) 0))) isnt
+      ∙ ap (λ n. give_out chances fixed (turn % n) (lesser rows 192 - n) (replicate n 0) (replicate n 0)) (sym is)
+
+pub share-returns-clause-is : goal.share-returns-clause-is-goal
+share-returns-clause-is it =
+    let given = it.loop-slots.invariant in
+    let chances = it.args.chances.now in
+    let slots = it.slots.result in
+    let taken = it.loop-slots.taken in
+    let some : 0 < slots = omega only it.if-slots-eq0.is in
+    let ends : (it.cap.result ≤ slots + length it.loop-slots.order)
+          ⊎ (offer chances (winner chances taken it.first.result)
+            (get_or taken (winner chances taken it.first.result) 0) ≡ 0) =
+        elim it.after-loop-slots.branch [
+          | inl way ↦
+              let slot = way.pick-slot.result in
+              let one = ap length (way.as_slice.ensures.value ∙ given.offers-are) ∙ offers-length chances 0 taken in
+              let below : slot < length taken = grind only (one, way.pick-slot.ensures.inside) in
+              let is = picked-slot chances it.loop-slots.offers taken way.as_slice.result.now way.as_slice-2.result.now
+                  it.first.result slot way.as_slice.ensures.value way.as_slice-2.ensures.value given.offers-are
+                  way.pick-slot.ensures.is in
+              let chance = picked-chance chances it.loop-slots.offers taken way.deref-chance.result.now slot
+                  way.element-value.value way.deref-chance.ensures.value given.offers-are below way.element-value.is in
+              inr (subst (λ n. offer chances n (get_or taken n 0) ≡ 0) is (sym chance ∙ way.if-chance-eq0.is))
+          | inr way ↦ inl (omega only (way.loop-slots-test.is, it.len-4.ensures.value))
+        ] in
+    let end = given-end chances it.cap.result it.args.fixed it.first.result slots taken it.loop-slots.offers
+        it.loop-slots.order
+        it.loop-slots.keep it.loop-slots.value it.loop-slots.kept it.loop-slots.cost given ends in
+    let cap : it.cap.result ≡ lesser it.args.rows 192 = it.cap.is ∙ it.lesser.ensures.value in
+    let zeros : List ℕ = replicate slots 0 in
+    it.count.ensures.is ∙ ap (λ l. counts zeros (take it.loop-slots.keep l)) it.as_slice-3.ensures.value ∙ end
+      ∙ ap (λ n. give_out chances it.args.fixed n (it.cap.result - slots) zeros zeros) it.first.is
+      ∙ ap (λ n. give_out chances it.args.fixed (it.args.turn % slots) (n - slots) zeros zeros) cap
+      ∙ sym (shares-give chances it.args.rows it.args.fixed it.args.turn slots
+          (it.slots.is ∙ ap (λ n. n / 8) it.len.ensures.value) some)
+
+pub share-returns-clause-fair : goal.share-returns-clause-fair-goal
+share-returns-clause-fair it =
+    let slots = it.slots.result in
+    let turn = it.args.turn in
+    let some : 0 < slots = omega only it.if-slots-eq0.is in
+    let given = shares-give it.args.chances.now it.args.rows it.args.fixed turn slots
+        (it.slots.is ∙ ap (λ n. n / 8) it.len.ensures.value) some in
+    let fine = shares-fine it.args.chances.now it.args.fixed (turn % slots) (lesser it.args.rows 192 - slots)
+        (lesser it.args.rows 192) slots (remains-below turn slots some) (λ more. omega only more) in
+    subst (Fair it.args.chances.now 0) (sym (share-returns-clause-is it ∙ given)) fine.1
+
+pub share-returns-clause-size : goal.share-returns-clause-size-goal
+share-returns-clause-size it =
+    let slots = it.slots.result in
+    let turn = it.args.turn in
+    let some : 0 < slots = omega only it.if-slots-eq0.is in
+    let given = shares-give it.args.chances.now it.args.rows it.args.fixed turn slots
+        (it.slots.is ∙ ap (λ n. n / 8) it.len.ensures.value) some in
+    let fine = shares-fine it.args.chances.now it.args.fixed (turn % slots) (lesser it.args.rows 192 - slots)
+        (lesser it.args.rows 192) slots (remains-below turn slots some) (λ more. omega only more) in
+    subst (λ l. 0 < sum_of l → is_size (length l + sum_of l) ≡ true) (sym (share-returns-clause-is it ∙ given))
+      (λ any. ap (λ n. is_size (n + sum_of (give_out it.args.chances.now it.args.fixed (turn % slots)
+          (lesser it.args.rows 192 - slots) (replicate slots 0) (replicate slots 0)))) fine.0 ∙ (fine.2 any).1)
+
+pub share-returns-clause-best : goal.share-returns-clause-best-goal
+share-returns-clause-best it other long any fair few size =
+    let slots = it.slots.result in
+    let turn = it.args.turn in
+    let chances = it.args.chances.now in
+    let left = lesser it.args.rows 192 - slots in
+    let zeros : List ℕ = replicate slots 0 in
+    let some : 0 < slots = omega only it.if-slots-eq0.is in
+    let given = share-returns-clause-is it ∙ shares-give chances it.args.rows it.args.fixed turn slots
+        (it.slots.is ∙ ap (λ n. n / 8) it.len.ensures.value) some in
+    let fine = shares-fine chances it.args.fixed (turn % slots) left (lesser it.args.rows 192) slots
+        (remains-below turn slots some) (λ more. omega only more) in
+    let same : length it.count.result ≡ slots = ap length given ∙ fine.0 in
+    let cap : slots < lesser it.args.rows 192 = grind only (it.if-cap-slots.is, it.cap.is, it.lesser.ensures.value) in
+    let most : lesser it.args.rows 192 ≤ 192 = grind only in
+    let by = shares-best chances it.args.fixed (turn % slots) left slots other (remains-below turn slots some)
+        (omega only (cap, most)) (long ∙ same) fair (omega only (few, long, same)) size in
+    subst (λ n. worth chances other * price (n + sum_of it.count.result) n it.args.fixed
+        ≤ worth chances it.count.result * price (length other + sum_of other) n it.args.fixed) (sym same)
+      (subst (λ l. worth chances other * price (slots + sum_of l) slots it.args.fixed
+          ≤ worth chances l * price (length other + sum_of other) slots it.args.fixed) (sym given) by)
+
+-- ## Counting
+
+pub count-loop-taken-preserved : goal.count-loop-taken-preserved-goal
+count-loop-taken-preserved it =
+    let (few, zeros) = it.loop-taken.invariant in
+    let last = it.push.ensures.value in
+    let more : length it.borrow-push.new ≡ suc (length it.loop-taken.taken) =
+        ap length last ∙ length-more it.loop-taken.taken 0 in
+    (grind only (more, it.loop-taken-test.is, it.len.ensures.value),
+      last ∙ ap (λ l. l ++ (0 ∷ [])) zeros ∙ zeros-more (length it.loop-taken.taken)
+          ∙ ap (λ n. replicate n 0) (sym more))
+
+pub count-loop-at-init : goal.count-loop-at-init-goal
+count-loop-at-init it =
+    let all = all-zeros it.loop-taken.taken it.args.slots it.loop-taken.invariant.0
+        (grind only (it.loop-taken-test.is, it.len.ensures.value)) it.loop-taken.invariant.1 in
+    (omega only, ap length all ∙ zeros-length it.args.slots, all,
+      omega only (ap sum_of all ∙ zeros-total it.args.slots))
+
+pub count-in_bounds-value : goal.count-in_bounds-value-goal
+count-in_bounds-value it =
+    let below = below-at it.args.slots it.args.order.now it.loop-at.at it.requires.2 it.element-order.is in
+    grind only (below, ap length it.deref_mut.ensures.before, it.loop-at.invariant.1)
+
+pub count-overflow_add-deref_mut : goal.count-overflow_add-deref_mut-goal
+count-overflow_add-deref_mut it =
+    let is = sym (or-found it.deref_mut.result.old it.element-order.value it.element-value.is)
+        ∙ ap (λ l. get_or l it.element-order.value 0) it.deref_mut.ensures.before in
+    let few = one-few it.loop-at.taken it.element-order.value in
+    let most : sum_of it.loop-at.taken ≤ 192 =
+        omega only (it.loop-at.invariant.3, it.loop-at-test.is, it.requires.0, it.requires.1) in
+    let end : it.element-value.value + 1 < 4294967296 = omega only (is, few, most) in
+    end
+
+pub count-loop-at-preserved : goal.count-loop-at-preserved-goal
+count-loop-at-preserved it =
+    let slot = it.element-order.value in
+    let taken = it.loop-at.taken in
+    let order = it.args.order.now in
+    let zeros : List ℕ = replicate it.args.slots 0 in
+    let (_, long, is, few) = it.loop-at.invariant in
+    let below : slot < length taken =
+        omega only (below-at it.args.slots order it.loop-at.at it.requires.2 it.element-order.is, long) in
+    let old : it.element-value.value ≡ get_or taken slot 0 =
+        sym (or-found it.deref_mut.result.old slot it.element-value.is)
+          ∙ ap (λ l. get_or l slot 0) it.deref_mut.ensures.before in
+    let new = one-more taken it.borrow-deref_mut.new slot it.element-value.value old
+        (written it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after) in
+    let next : it.at.result ≡ suc it.loop-at.at = omega only it.at.is in
+    (omega only (next, it.loop-at-test.is),
+      ap length new ∙ with-length taken slot (suc (get_or taken slot 0)) ∙ long,
+      new ∙ ap (λ l. with_one l slot) is ∙ sym (counts-more zeros (take it.loop-at.at order) slot)
+        ∙ ap (counts zeros) (sym (take-next order it.loop-at.at it.element-order.is))
+          ∙ ap (λ n. counts zeros (take n order)) (sym next),
+      omega only (ap sum_of new, with-total taken slot below, few, next))
+
+pub share-overflow_add-value : goal.share-overflow_add-value-goal
+share-overflow_add-value it =
+    let given = it.loop-slots.invariant in
+    let chances = it.args.chances.now in
+    let taken = it.loop-slots.taken in
+    let slot = it.pick-slot.result in
+    let one = ap length (it.as_slice.ensures.value ∙ given.offers-are) ∙ offers-length chances 0 taken in
+    let below : slot < length taken = grind only (one, it.pick-slot.ensures.inside) in
+    let chance = picked-chance chances it.loop-slots.offers taken it.deref-chance.result.now slot it.element-value.value
+        it.deref-chance.ensures.value given.offers-are below it.element-value.is in
+    let most = (offer-few chances slot (get_or taken slot 0)).0 in
+    let cap : it.cap.result ≤ 192 = grind only (it.cap.is, it.lesser.ensures.value) in
+    omega only (given.value-few, given.rows-few, chance, most, cap)
+
+pub share-count-requires : goal.share-count-requires-goal
+share-count-requires it =
+    let given = it.loop-slots.invariant in
+    let same = sym it.as_slice-3.ensures.value in
+    let cap : it.cap.result ≤ 192 = grind only (it.cap.is, it.lesser.ensures.value) in
+    (subst (λ l. it.loop-slots.keep ≤ length l) same given.keep-few,
+      subst (λ l. length l ≤ 192) same (omega only (given.rows-few, cap)),
+      subst (Each_below it.slots.result) same given.below)
+
+pub share-returns-clause-count : goal.share-returns-clause-count-goal
+share-returns-clause-count it =
+    let given = it.loop-slots.invariant in
+    let zeros : List ℕ = replicate it.slots.result 0 in
+    ap length (it.count.ensures.is ∙ ap (λ l. counts zeros (take it.loop-slots.keep l)) it.as_slice-3.ensures.value)
+      ∙ given.best-slots ∙ it.slots.is ∙ ap (λ n. n / 8) it.len.ensures.value
+
+pub share-returns-clause-fits : goal.share-returns-clause-fits-goal
+share-returns-clause-fits it _ =
+    let given = it.loop-slots.invariant in
+    let zeros : List ℕ = replicate it.slots.result 0 in
+    let is = it.count.ensures.is ∙ ap (λ l. counts zeros (take it.loop-slots.keep l)) it.as_slice-3.ensures.value in
+    let cap : it.cap.result ≡ lesser it.args.rows 192 = it.cap.is ∙ it.lesser.ensures.value in
+    omega only (ap length is, given.best-slots, ap sum_of is, given.best-rows, given.keep-few, given.rows-few, cap)

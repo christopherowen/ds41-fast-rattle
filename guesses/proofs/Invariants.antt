@@ -1,0 +1,157 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.guesses.crate.given as given
+use Rattle.guesses.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.drafts.specs as drafts-specs
+from Rattle.drafts.types use Request
+from Rattle.guesses.types use Beside, Guesses, Writer
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use ◌&&◌
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub place_of {𝓁} : given.place_of-given {𝓁, _}
+place_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.writers.now)
+        × (specs.place_of now.slot now.at (drop now.at now.writers.now) ≡ specs.place_of now.slot 0 now.writers.now);
+  loop-at-measure = λ now. length now.writers - now.at;
+}
+
+abbrev pub ends_same {𝓁} : given.ends_same-given {𝓁, _}
+ends_same = record {
+  loop-left = λ now.
+      (now.left ≤ length now.own.now) × (now.left ≤ length now.text.now)
+        × (specs.same_back now.own.now now.text.now now.left ≡ specs.ends_same now.own.now now.text.now);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub slots_fit {𝓁} : given.slots_fit-given {𝓁, _}
+slots_fit = record {
+  loop-writer = λ now. specs.all_fit now.writer-iterator ≡ specs.all_fit now.writers.now;
+}
+
+abbrev pub slots_of {𝓁} : given.slots_of-given {𝓁, _}
+slots_of = record {
+  loop-writer = λ now. now.slots ++ specs.slots_of now.writer-iterator ≡ specs.slots_of now.writers.now;
+}
+
+abbrev pub drafting_of {𝓁} : given.drafting_of-given {𝓁, _}
+drafting_of = record {
+  loop-index = λ now.
+      (now.index ≤ length now.sources.now)
+        × (now.slots ++ specs.drafting_of (drop now.index now.writers.now) (drop now.index now.sources.now)
+          ≡ specs.drafting_of now.writers.now now.sources.now);
+  loop-index-measure = λ now. length now.sources - now.index;
+}
+
+abbrev pub known {𝓁} : given.known-given {𝓁, _}
+known = record { loop-token = λ now. now.all ++ specs.known now.token-iterator ≡ specs.known now.tokens.now; }
+
+abbrev pub guessed {𝓁} : given.guessed-given {𝓁, _}
+guessed = record {
+  loop-token = λ now.
+      now.all ++ specs.guessed now.token-iterator now.seen.now now.others.now
+      ≡ specs.guessed now.drafts.now now.args.seen.now now.args.others.now;
+}
+
+abbrev pub numbers {𝓁} : given.numbers-given {𝓁, _}
+numbers = record {
+  loop-number = λ now.
+      (now.all ++ specs.numbers now.number-iterator ≡ specs.numbers now.list.now)
+        × (length now.all + length now.number-iterator ≡ length now.list.now);
+}
+
+abbrev pub raised {𝓁} : given.raised-given {𝓁, _}
+raised = record {
+  loop-index = λ now.
+      (now.index ≤ length now.seen.now) × (length now.all ≡ now.index)
+        × (now.all ++ specs.raised (drop now.index now.seen.now) (drop now.index now.guesses.now)
+          ≡ specs.raised now.seen.now now.guesses.now);
+  loop-index-measure = λ now. length now.seen - now.index;
+}
+
+abbrev pub rows_after {𝓁} : given.rows_after-given {𝓁, _}
+rows_after = record {
+  loop-count = λ now. specs.rows_after now.left now.count-iterator ≡ specs.rows_after now.rows now.counts.now;
+}
+
+abbrev pub impl-Asked-plans {𝓁} : given.impl-Asked-plans-given {𝓁, _}
+impl-Asked-plans = record {
+  loop-index = λ now.
+      let self = now.self.now in
+      let who = drop now.index self.who in
+      (now.index ≤ length self.who)
+        × (now.plans
+            ++ specs.plans_from now.limits (eqb self.held 1 && eqb (length self.who) 1) now.whole now.deep now.rows
+              (drafts-specs.picked now.requests.now who) who (drop now.index self.sources)
+              (drop now.index now.counts.now) now.chances.now now.heard.now
+          ≡ specs.planned self now.requests.now now.limits now.counts.now now.args.chances.now now.args.heard.now
+              now.whole);
+  loop-index-measure = λ now. length now.self.who - now.index;
+}
+
+abbrev pub matching {𝓁} : given.matching-given {𝓁, _}
+matching = record {
+  loop-right = λ now.
+      (now.right ≤ length now.drafts.now)
+        × (now.right + specs.matching (drop now.right now.drafts.now) (drop now.right now.chosen.now)
+          ≡ specs.matching now.drafts.now now.chosen.now);
+  loop-right-measure = λ now. length now.drafts - now.right;
+}
+
+abbrev pub drafters {𝓁} : given.drafters-given {𝓁, _}
+drafters = record {
+  loop-index = λ now.
+      (now.index ≤ length now.sources.now) × (now.count ≤ now.index)
+        × (now.count + drafts-specs.drafting (drop now.index now.sources.now) ≡ drafts-specs.drafting now.sources.now);
+  loop-index-measure = λ now. length now.sources - now.index;
+}
+
+abbrev pub plan_of {𝓁} : given.plan_of-given {𝓁, _}
+plan_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.plans.now)
+        × (specs.plan_of now.slot now.at (drop now.at now.plans.now) ≡ specs.plan_of now.slot 0 now.plans.now);
+  loop-at-measure = λ now. length now.plans - now.at;
+}
+
+abbrev pub impl-Guesses-new {𝓁} : given.impl-Guesses-new-given {𝓁, _}
+impl-Guesses-new = record {
+  loop-slot = λ now.
+      (now.slot ≤ 64) × (length now.requests ≡ now.slot) × (length now.beside ≡ now.slot)
+        × ((at : ℕ) → at < now.slot → drafts-specs.One_there (get_elem? now.requests at))
+        × ((at : ℕ) → at < now.slot → specs.Right_beside (get_elem? now.beside at));
+  loop-slot-measure = λ now. 64 - now.slot;
+}
+
+abbrev pub impl-Guesses-serve {𝓁} : given.impl-Guesses-serve-given {𝓁, _}
+impl-Guesses-serve = record {
+  loop-slot = λ now.
+      let (old, new) : Guesses × Guesses = (now.args.self.old, now.self.old) in
+      (now.slot ≤ 64) × specs.Right new
+        × ((at : ℕ) (old_request new_request : Request) (old_beside new_beside : Beside) → at < now.slot
+          → get_elem? old.requests at ≡ Some old_request → get_elem? new.requests at ≡ Some new_request
+          → get_elem? old.beside at ≡ Some old_beside → get_elem? new.beside at ≡ Some new_beside
+          → specs.Served_at (specs.writer_at at now.writers.now) old_request old_beside new_request new_beside)
+        × ((at : ℕ) → now.slot ≤ at
+          → (get_elem? new.requests at ≡ get_elem? old.requests at)
+            × (get_elem? new.beside at ≡ get_elem? old.beside at))
+        × (new.limits ≡ old.limits) × (new.turn ≡ old.turn) × (new.plans ≡ old.plans) × (new.asked ≡ old.asked);
+  loop-slot-measure = λ now. 64 - now.slot;
+}
+
+abbrev pub impl-Guesses-ready {𝓁} : given.impl-Guesses-ready-given {𝓁, _}
+impl-Guesses-ready = record {
+  loop-slot = λ now.
+      let (self, writers) : Guesses × List Writer = (now.self.now, now.writers.now) in
+      let free = specs.rows_free self.limits writers in
+      (now.slot ≤ 64) × (length now.all ≡ now.slot) × (specs.all_of now.all + now.rows ≤ free)
+        × (now.all ++ specs.ready_from self writers now.slot (64 - now.slot) now.rows
+          ≡ specs.ready_from self writers 0 64 free)
+        × specs.Each_inside self.limits.places writers 0 now.all;
+  loop-slot-measure = λ now. 64 - now.slot;
+}

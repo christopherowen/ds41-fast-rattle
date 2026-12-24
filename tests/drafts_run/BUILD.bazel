@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs whole passes of several slots for tests/drafts_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "drafts_run",
+    deps = [
+        "//chances",
+        "//drafts",
+        "@rattle//library/std",
+    ],
+)

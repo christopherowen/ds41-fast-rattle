@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs what requests learn for tests/habits_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "habits_run",
+    deps = [
+        "//habits",
+        "@rattle//library/std",
+    ],
+)
