@@ -4,6 +4,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
 pub mod Goals
+pub mod Input
 pub mod Items
 pub mod ResponseGoals
 pub mod Bodies

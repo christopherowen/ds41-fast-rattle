@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Makes and reads messages with masks for tests/masks_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "masks_run",
+    deps = [
+        "//masks",
+        "@rattle//library/std",
+    ],
+)

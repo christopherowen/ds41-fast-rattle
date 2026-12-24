@@ -111,8 +111,9 @@ same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these
           'resume|image|prefill_24x64')
 same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "
           "pages that it had there, and the GPU still has these in its table", 'image')
-same.only('rust', '^copy-async h2d d_page_tables', "ds41-fast sends these in two halves",
-          'prefill_(9000|13001|16384|40000|sliced)')
+for side in 'cpp', 'rust':
+    same.only(side, '^copy-async h2d d_page_tables', "ds41-fast sends the pages of each batch before it, and here those "
+              "of both go before the first layer", 'prefill_(9000|13001|16384|40000|sliced)')
 # The branches after the first ones: slots 40 and 41 start over, and get nearly the pages that they had.
 branch = f'({"|".join(str(4 * (slot * 4 + source) * 16384) for slot in (40, 41) for source in range(4))})'
 same.only('cpp', rf'^copy-async h2d d_page_tables\+{branch} <- h_page_tables\+\1 (284|568) ',

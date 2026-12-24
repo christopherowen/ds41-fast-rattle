@@ -1,0 +1,183 @@
+//! The rows of a batch, on their way to the other ranks and to the GPU.
+
+ghost {
+    from Rattle.masks.specs use
+        AreRows, count_known, flags_of, flat, message, open_head, staged_fits, unpack, words_of
+};
+
+use super::row::zeros;
+use std::vec::Vec;
+use wire::words::{from_bytes, to_bytes};
+
+/// `kMaxDecodeRows`. A message can't have more rows.
+const MOST_ROWS: usize = 512;
+
+/// Nor longer ones. That is the vocabulary, and 64 words more.
+const MOST_WORDS: usize = 4104;
+
+/// `StagedGrammarMasks`. Tokens are free in a batch's row that is `None`.
+#[derive(Drop)]
+pub struct Staged {
+    /// How many words a row has.
+    pub width: usize,
+    pub rows: Vec<Option<Vec<u32>>>,
+}
+
+/// What `StepCmdHeader` says of the rows: `count`, `flags` and `prompt_total_len`.
+#[derive(Drop)]
+pub struct Head {
+    pub rows: u32,
+    pub width: u32,
+    /// How many rows aren't `None`.
+    pub known: u32,
+}
+
+/// `CMD_GRAMMAR_MASK`, after the header's first two words.
+#[derive(Drop)]
+pub struct Message {
+    pub head: Head,
+    pub payload: Vec<u8>,
+}
+
+impl Staged {
+    /// `active_row_count`. If it is 0, the other ranks don't need a message.
+    #[total]
+    pub fn known(&self) -> usize
+        ensures { result ≡ count_known self.now.rows }
+    {
+        let mut count = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            if self.rows[i].is_some() {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    /// Whether a message can say it.
+    #[total]
+    pub fn fits(&self) -> bool
+        ensures { result ≡ staged_fits self.now }
+    {
+        for row in &self.rows {
+            if let Some(row) = row {
+                if row.len() != self.width {
+                    return false;
+                }
+            }
+        }
+        let count = self.rows.len();
+        0 < count && count <= MOST_ROWS && 0 < self.width && self.width <= MOST_WORDS
+    }
+
+    /// `row_active`: 1 for each row that is known, and 0 for the others.
+    #[total]
+    pub fn flags(&self) -> Vec<u8>
+        ensures { result ≡ flags_of self.now.rows }
+    {
+        let mut flags = Vec::new();
+        for row in &self.rows {
+            flags.push(if row.is_some() { 1 } else { 0 });
+        }
+        flags
+    }
+
+    /// `masks`: all rows one after another, with zeros for those that aren't known.
+    #[total]
+    pub fn flat(&self) -> Vec<u32>
+        ensures { result ≡ flat self.now.width self.now.rows }
+    {
+        let mut words = Vec::new();
+        for row in &self.rows {
+            match row {
+                Some(row) => words.extend_from_copies(row.as_slice()),
+                None => words.extend_from_copies(zeros(self.width).as_slice()),
+            }
+        }
+        words
+    }
+
+    /// `packed_wire_bytes` and `pack_wire_payload`. There is no message if there are no rows or too many, or if one of
+    /// them is too long or too short.
+    #[total]
+    pub fn message(&self) -> Option<Message>
+        ensures { result ≡ cond (staged_fits self.now) (Some (message self.now)) None }
+    {
+        if !self.fits() {
+            return None;
+        }
+        let head = Head { rows: self.rows.len() as u32, width: self.width as u32, known: self.known() as u32 };
+        let mut words = Vec::new();
+        for row in &self.rows {
+            if let Some(row) = row {
+                words.extend_from_copies(row.as_slice());
+            }
+        }
+        let mut payload = self.flags();
+        payload.extend_from_copies(to_bytes(words.as_slice()).as_slice());
+        Some(Message { head, payload })
+    }
+}
+
+impl Head {
+    /// How many bytes come after the header, if there is such a message. A rank that doesn't know can't read on.
+    #[total]
+    pub fn payload_size(&self) -> Option<usize>
+        ensures { result ≡ open_head self.now }
+    {
+        let rows = self.rows as usize;
+        let width = self.width as usize;
+        let known = self.known as usize;
+        if rows == 0 || rows > MOST_ROWS || width == 0 || width > MOST_WORDS || known > rows {
+            return None;
+        }
+        Some(rows + 4 * (known * width))
+    }
+}
+
+/// `unpack_wire_payload`. It gives exactly the rows that this is the message of.
+#[total]
+pub fn read(sent: &Message) -> Option<Staged>
+    ensures only { (staged : _) → result ≡ Some staged → (staged_fits staged ≡ true) × (sent.now ≡ message staged) }
+    ensures all {
+        (staged : _) → AreRows staged → staged_fits staged ≡ true → sent.now ≡ message staged → result ≡ Some staged
+    }
+{
+    sent.head.payload_size()?;
+    let count = sent.head.rows as usize;
+    let width = sent.head.width as usize;
+    if sent.payload.len() < count {
+        return None;
+    }
+    let (flags, bytes) = sent.payload.as_slice().split_at(count);
+    let words = from_bytes(bytes)?;
+    let rows = unpack(width, flags, words.as_slice())?;
+    let staged = Staged { width, rows };
+    if staged.known() == sent.head.known as usize { Some(staged) } else { None }
+}
+
+/// Takes a row's words for each flag that is 1. No words may be left.
+#[total]
+fn unpack(width: usize, flags: &[u8], words: &[u32]) -> Option<Vec<Option<Vec<u32>>>>
+    ensures { result ≡ unpack width flags.now words.now }
+{
+    let mut rows = Vec::new();
+    let mut rest = words;
+    for &flag in flags {
+        if flag > 1 || (flag == 1 && rest.len() < width) {
+            return None;
+        }
+        if flag == 1 {
+            let (row, later) = rest.split_at(width);
+            let mut copied = Vec::new();
+            copied.extend_from_copies(row);
+            rows.push(Some(copied));
+            rest = later;
+        } else {
+            rows.push(None);
+        }
+    }
+    if rest.is_empty() { Some(rows) } else { None }
+}

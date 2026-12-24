@@ -1,0 +1,76 @@
+-- The input of a custom tool: it is the text that the model wrote, however it was cut.
+
+mod Input where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.answers.crate.proofs.Lists use true_or_not
+from Rattle.answers.crate.proofs.Writing use hex-back
+from Rattle.answers.specs use escape, escapes
+from Rattle.answers.specs.Input use first_of, letter, read, read_one, start_text
+from Rattle.answers.specs.Write use is_pair_half
+from Rattle.answers.types use input-Input as Input
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop_of_length-le
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## One byte
+
+pub letter-far : (at : ℕ) → 9 ≤ at → letter at ≡ b'"'
+letter-far at far = elim (true_or_not (eqb at 9)) [
+  | inl is ↦ let same : at ≡ 9 = grind only (is) in ap letter same
+  | inr is ↦ ap first_of (drop_of_length-le start_text (grind only (far, is)))
+]
+
+scalar : (value : ℕ) → value < 65536 → is_pair_half value ≡ false → IsScalar value
+scalar value less whole = grind only (less, whole)
+
+no-scalar : (value : ℕ) → is_pair_half value ≡ true → IsScalar value → ⊥
+no-scalar value half is = grind only (half, is)
+
+-- Four digits are a character unless they are half of a pair.
+pub half-scalar : (value : ℕ) (found : Option ℕ) → value < 65536
+    → ((c : ℕ) → (found ≡ Some c) ↔ ((c ≡ value) × IsScalar value))
+    → found ≡ cond (is_pair_half value) None (Some value)
+half-scalar value None less is = elim (true_or_not (is_pair_half value)) [
+  | inl half ↦ grind only (half)
+  | inr whole ↦ grind only ((is value).1 (refl, scalar value less whole))
+]
+half-scalar value (Some c) less is = elim (true_or_not (is_pair_half value)) [
+  | inl half ↦ grind only (no-scalar value half ((is c).0 refl).1)
+  | inr whole ↦ grind only (whole, ((is c).0 refl).0)
+]
+
+-- ## All bytes
+
+abbrev pub and_more : List ℕ × Input → List ℕ → List ℕ × Input
+and_more before json = (before.0 ++ (read before.1 json).0, (read before.1 json).1)
+
+pub read-append : (input : Input) (one other : List ℕ) → read input (one ++ other) ≡ and_more (read input one) other
+read-append _ [] _ = refl
+read-append input (c ∷ one) other =
+    grind only (read-append (read_one input c).1 one other,
+      append_assoc (read_one input c).0 (read (read_one input c).1 one).0
+        (read (read (read_one input c).1 one).1 other).0)
+
+read-whole : (json : List ℕ) → read Input.Whole json ≡ ([], Input.Whole)
+read-whole [] = refl
+read-whole (_ ∷ rest) = grind only (read-whole rest)
+
+read-escape : (c : ℕ) (rest : List ℕ)
+    → read Input.Text (escape c ++ rest) ≡ (c ∷ (read Input.Text rest).0, (read Input.Text rest).1)
+read-escape c rest = grind (hex-back (c / 16), hex-back (c % 16))
+
+read-text : (text rest : List ℕ) → read Input.Text (escapes text ++ b'"' ∷ rest) ≡ (text, Input.Whole)
+read-text [] rest = grind (read-whole rest)
+read-text (c ∷ text) rest =
+    ap (read Input.Text) (append_assoc (escape c) (escapes text) (b'"' ∷ rest))
+    ∙ read-escape c (escapes text ++ b'"' ∷ rest)
+    ∙ ap (λ more. (c ∷ more.0, more.1)) (read-text text rest)
+
+pub read-input : (text rest : List ℕ)
+    → read (Input.Starts 0) (start_text ++ (escapes text ++ b'"' ∷ rest)) ≡ (text, Input.Whole)
+read-input text rest = grind (read-text text rest)

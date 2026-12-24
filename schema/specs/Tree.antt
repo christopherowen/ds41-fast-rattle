@@ -1,0 +1,115 @@
+-- Which texts a schema accepts.
+--
+-- `Right schema text` is the definition. A schema was read already, and is a tree. What a text, a number, an object and a
+-- list look like is in `grammar/specs/Meaning.antt`. This file says what the values inside of them are.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.grammar.specs use
+    AfterNumber, AtMost, Byte, End, Gap, GoodNumbers, GoodTexts, InList, InObject, Lang, ListOf, NumberOf, ObjectOf, TextOf, Word
+from Rattle.grammar.types use
+    node-List as Items, node-Name as Name, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts
+from Rattle.schema.specs.Words use written
+from Rattle.schema.types use
+    tree-Plain as Plain, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
+    tree-Property-list-view, tree-Schema as Schema
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## What a value may be
+
+abbrev pub any_plain : Plain
+any_plain = record { yes = true; no = true; null = true; text = Texts.Any 0 none; number = Numbers.Any true; }
+
+abbrev pub plain_in : Schema → Plain
+plain_in Schema.Any = any_plain
+plain_in (Schema.Of plain _ _ _ _ _ _ _) = plain
+
+-- The names of an object. The value of each has the number of its place.
+abbrev pub numbered : (at : ℕ) → List Property → List Name
+numbered _ [] = []
+numbered at (Property.make name required _ ∷ rest) =
+    record { name = name; written = written name; required = required; value = at; } ∷ numbered (suc at) rest
+
+-- Other names have the number after the last one.
+abbrev pub object_of : List Property → (more : Bool) → Object
+object_of names more = record { names = numbered 0 names; others = cond more (some (length names)) none; from = 0; }
+
+abbrev pub object_in : Schema → Option Object
+object_in Schema.Any = some (object_of [] true)
+object_in (Schema.Of _ object names more _ _ _ _) = cond object (some (object_of (tree-Property-list-view names) more)) none
+
+abbrev pub list_in : Schema → Option Items
+list_in Schema.Any = some (record { items = 0; least = 0; most = none; from = 0; })
+list_in (Schema.Of _ _ _ _ list _ least most) = cond list (some (record { items = 0; least = least; most = most; from = 0; })) none
+
+-- ## The values inside
+
+-- Any value, if no name has this number.
+abbrev pub value_at : Properties → ℕ → Schema
+value_at tree-Property-list-nil _ = Schema.Any
+value_at (tree-Property-list-cons (Property.make _ _ value) _) zero = value
+value_at (tree-Property-list-cons _ rest) (suc at) = value_at rest at
+
+abbrev pub value_in : Schema → ℕ → Schema
+value_in Schema.Any _ = Schema.Any
+value_in (Schema.Of _ _ names _ _ _ _ _) at = value_at names at
+
+abbrev pub item_in : Schema → Schema
+item_in Schema.Any = Schema.Any
+item_in (Schema.Of _ _ _ _ _ items _ _) = items
+
+-- ## Texts
+
+abbrev pub Simple : Plain → Lang → Lang
+Simple plain K text =
+    Word plain.yes [ 116, 114, 117, 101 ] K text ⊎ Word plain.no [ 102, 97, 108, 115, 101 ] K text
+      ⊎ Word plain.null [ 110, 117, 108, 108 ] K text ⊎ Byte 34 (TextOf plain.text K) text
+      ⊎ NumberOf plain.number (AfterNumber K) text
+
+-- A value of this schema, with at most `room` objects and lists inside of each other. `K` is what comes after it.
+abbrev pub Follows : (room : ℕ) → Schema → Lang → Lang
+Follows zero schema K text = Simple (plain_in schema) K text
+Follows (suc room) schema K text =
+    Simple (plain_in schema) K text
+      ⊎ Byte 123 (InObject (object_in schema) λ object. ObjectOf (λ at. Follows room (value_in schema at)) object K) text
+      ⊎ Byte 91 (InList (list_in schema) λ list. ListOf (λ _. Follows room (item_in schema)) list K) text
+
+abbrev pub Right : Schema → Lang
+Right schema = Gap 8 (Follows 12 schema End)
+
+-- ## What holds of each schema that is read
+
+abbrev pub IsNamed : List Property → ℕ → List ℕ → Type 0
+IsNamed names at name = (required : Bool) × (value : Schema) × (get_elem? names at ≡ some (Property.make name required value))
+
+-- Different names, all in UTF-8.
+abbrev pub GoodProperties : List Property → Type 0
+GoodProperties names =
+    (length names ≤ 128) × ((i j : ℕ) (name : List ℕ) → IsNamed names i name → IsNamed names j name → i ≡ j)
+      × ((i : ℕ) (name : List ℕ) → IsNamed names i name → is_utf8 name ≡ true)
+
+abbrev mutual
+  pub Proper : Schema → Type 0
+  Proper Schema.Any = Unit {0}
+  Proper (Schema.Of plain _ names _ list items least most) =
+      GoodTexts plain.text × GoodNumbers plain.number × GoodProperties (tree-Property-list-view names)
+        × (list ≡ true → AtMost most least) × AreProper names × Proper items
+
+  pub AreProper : Properties → Type 0
+  AreProper tree-Property-list-nil = Unit {0}
+  AreProper (tree-Property-list-cons (Property.make _ _ value) rest) = Proper value × AreProper rest
+
+-- How many schemas are in it, itself too. A value that may be anything doesn't count.
+abbrev mutual
+  pub count_schemas : Schema → ℕ
+  count_schemas Schema.Any = 0
+  count_schemas (Schema.Of _ _ names _ _ items _ _) = suc (count_values names + count_schemas items)
+
+  pub count_values : Properties → ℕ
+  count_values tree-Property-list-nil = 0
+  count_values (tree-Property-list-cons (Property.make _ _ value) rest) = count_schemas value + count_values rest

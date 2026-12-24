@@ -57,7 +57,8 @@ times-plain name help times plain line =
     let two = name-more name (ascii "_sum") plain refl refl in
     let three = name-more name (ascii "_count") plain refl refl in
     let last =
-          [ Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count, Millionths (name ++ ascii "_sum") (shown times.micros 1000000),
+          [ Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count,
+            Millionths (name ++ ascii "_sum") (shown times.micros 1000000),
             Count (name ++ ascii "_count") times.count ] in
     let ends : are_plain last ≡ true = grind only (one, two, three) in
     let all = both-plain (bucket_rows name times.buckets) last (buckets-plain name times.buckets plain) ends in

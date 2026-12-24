@@ -1,0 +1,151 @@
+-- Putting a schema into the table.
+from RattleGenerated.Prelude use ThisTarget
+mod Adding {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.schema.crate.needs {𝓁} as goal
+from Rattle.grammar.specs use from_of, names_from
+from Rattle.grammar.types use node-List as Items, node-Name as Name, node-Node as Node, node-Object as Object
+from Rattle.schema.specs use
+    AreLinked, AreProper, GoodTable, Links, Proper, count_schemas, count_values, list_node, node_of, object_node, size_properties, size_schema,
+    written
+from Rattle.schema.specs.Lemmas.Tables use
+    from-low, length-more, linked-more, linked-one, linked-there, links-more, links-there, names-low, node-new, node-same, there-more, at-end,
+    table-more
+from Rattle.schema.types use
+    tree-Property as Property, tree-Property-list-back, tree-Property-list-view, tree-Property-list-view-back, tree-Schema as Schema
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same-inside : {A : Type 0} {a b : A} → some a ≡ some b → a ≡ b
+same-inside is = grind_qf only is
+
+pub table-add_all-loop-property-preserved : goal.table-add_all-loop-property-preserved-goal
+table-add_all-loop-property-preserved known =
+    let (done, names, table, few, linked, proper, added, grown, counted, smaller) = known.loop-property.invariant in
+    let property = known.fields_of-property in
+    let left : known.loop-property.property-iterator ≡ Property.make property.name property.required property.value ∷ known.borrow-next.new =
+        grind only (known.next.ensures.value, known.in-Some.is, property.is) in
+    let proper' : AreProper (tree-Property-list-back (Property.make property.name property.required property.value ∷ known.borrow-next.new)) =
+        subst (λ it. AreProper (tree-Property-list-back it)) left proper in
+    let which = known.in_ok-value.field-0 in
+    let (more, nodes, count, table', link) = known.add-value.ensures.put which known.in_ok-value.is in
+    let linked' : AreLinked known.borrow-add.new known.loop-property.made (tree-Property-list-back done) =
+        subst (λ it. AreLinked it known.loop-property.made (tree-Property-list-back done)) (sym nodes)
+          (linked-more known.loop-property.nodes more table.0 known.loop-property.made (tree-Property-list-back done) linked) in
+    let one = linked-one known.borrow-add.new known.loop-property.made done property.name property.required which property.value linked' link in
+    let pushed : known.borrow-push.new ≡ known.loop-property.made
+          ++ [ record { name = property.name; written = written property.name; required = property.required; value = which; } ] =
+        grind only (known.push.ensures.value, known.written-written.ensures.value, known.deref.ensures.value) in
+    let sizes = ap (λ it. size_properties (tree-Property-list-back it)) left in
+    let counts = ap (λ it. count_values (tree-Property-list-back it)) left in
+    let longer = ap length nodes ∙ length-more known.loop-property.nodes more in
+    let fits : length known.loop-property.nodes + count_schemas property.value ≤ 1024 = grind only (known.add-value.ensures.few, known.in_ok-value.is) in
+    (done ++ [ Property.make property.name property.required property.value ],
+      names ∙ ap (done ++◌) left ∙ sym (append_assoc done [ Property.make property.name property.required property.value ] known.borrow-next.new),
+      table', omega only (longer, count, fits),
+      subst (λ it. AreLinked known.borrow-add.new it
+          (tree-Property-list-back (done ++ [ Property.make property.name property.required property.value ]))) (sym pushed) one,
+      proper'.1, added ++ more,
+      nodes ∙ ap (◌++ more) grown ∙ append_assoc known.args.nodes.old added more,
+      omega only (longer, count, counted, counts), omega only (sizes, smaller))
+
+pub table-add-add-items-requires : goal.table-add-add-items-requires-goal
+table-add-add-items-requires known =
+    let schema = known.in-Of in
+    let names = tree-Property-list-back schema.names in
+    let (added, first, count, table, _) = known.add_all-names.ensures.put known.in_ok-names.field-0 known.in_ok-names.is in
+    let few : length known.args.nodes.old + count_values names ≤ 1024 = grind only (known.add_all-names.ensures.few, known.in_ok-names.is) in
+    let long = ap length first ∙ length-append known.args.nodes.old added in
+    let proper : Proper (Schema.Of schema.plain schema.object names schema.more schema.list schema.items schema.least schema.most) =
+        subst Proper schema.is known.requires.2 in
+    let items-is : known.deref_move-items.result ≡ schema.items = known.deref_move-items.ensures.value in
+    (table, omega only (few, long, count), subst Proper (sym items-is) (proper.5))
+
+pub table-add-overflow_add-from : goal.table-add-overflow_add-from-goal
+table-add-overflow_add-from known =
+    let (added, nodes, count, table, linked) = known.add_all-names.ensures.put known.in_ok-names.field-0 known.in_ok-names.is in
+    let (more, nodes', count', table', link) = known.add-items.ensures.put known.in_ok-items.field-0 known.in_ok-items.is in
+    let linked' : AreLinked known.borrow-add.new known.in_ok-names.field-0 (tree-Property-list-back known.in-Of.names) =
+        subst (λ it. AreLinked it known.in_ok-names.field-0 (tree-Property-list-back known.in-Of.names)) (sym nodes')
+          (linked-more known.borrow-add_all.new more table.0 known.in_ok-names.field-0 (tree-Property-list-back known.in-Of.names) linked) in
+    let low = names-low known.borrow-add.new table' known.in_ok-names.field-0
+        (linked-there known.borrow-add.new known.in_ok-names.field-0 (tree-Property-list-back known.in-Of.names) table'.0 linked') in
+    let is : known.names_from.result ≡ names_from known.borrow-add.new known.in_ok-names.field-0 =
+        grind only (known.names_from.ensures.value, known.as_slice.ensures.value, known.as_slice-2.ensures.value) in
+    omega (low, is)
+
+pub table-add-returns-clause-put : goal.table-add-returns-clause-put-goal
+table-add-returns-clause-put known which which-is =
+    let schema = known.in-Of in
+    let old = known.args.nodes.old in
+    let nodes = known.borrow-add.new in
+    let made = known.in_ok-names.field-0 in
+    let item = known.in_ok-items.field-0 in
+    let names = tree-Property-list-back schema.names in
+    let (added, first, count, table, linked) = known.add_all-names.ensures.put made known.in_ok-names.is in
+    let (more, second, count', table', link') = known.add-items.ensures.put item known.in_ok-items.is in
+    let items-is : known.deref_move-items.result ≡ schema.items = known.deref_move-items.ensures.value in
+    let link : Links nodes item schema.items = subst (Links nodes item) items-is link' in
+    let linked' : AreLinked nodes made names =
+        subst (λ it. AreLinked it made names) (sym second) (linked-more known.borrow-add_all.new more table.0 made names linked) in
+    let proper : Proper (Schema.Of schema.plain schema.object names schema.more schema.list schema.items schema.least schema.most) =
+        subst Proper schema.is known.requires.2 in
+    let deep : known.from.result ≡ suc (names_from nodes made) =
+        let is : known.names_from.result ≡ names_from nodes made =
+            grind only (known.names_from.ensures.value, known.as_slice.ensures.value, known.as_slice-2.ensures.value) in
+        let from = known.from.is in
+        omega only (is, from) in
+    let object : known.if-object.object ≡ cond schema.object (some (object_node nodes made schema.more)) none =
+        elim known.if-object.branch [
+          | inl way ↦
+              elim way.if-more.branch [
+                | inl yes_more ↦ grind only (way.if-object.is, way.object-is, yes_more.if-more.is, yes_more.value-is, deep)
+                | inr no_more ↦ grind only (way.if-object.is, way.object-is, no_more.if-more.is, no_more.value-is, deep)
+              ]
+          | inr way ↦ grind only (way.if-object.is, way.object-is)
+        ] in
+    let low : known.if-least-eq0.from ≡ cond (eqb schema.least 0) 1 (suc (from_of nodes item)) =
+        elim known.if-least-eq0.branch [
+          | inl way ↦ grind only (way.if-least-eq0.is, way.from-is)
+          | inr way ↦
+              let is : way.from_of.result ≡ from_of nodes item = grind only (way.from_of.ensures.value, way.as_slice-else-least-eq0.ensures.value) in
+              let from : way.from-2.result ≡ suc (from_of nodes item) = let it = way.from-2.is in omega only (it, is) in
+              grind only (way.if-least-eq0.is, way.from-is, from)
+        ] in
+    let list : known.if-list.list ≡ cond schema.list (some (list_node nodes item schema.least schema.most)) none =
+        elim known.if-list.branch [
+          | inl way ↦ grind only (way.if-list.is, way.list-is, low)
+          | inr way ↦ grind only (way.if-list.is, way.list-is)
+        ] in
+    let node-is : known.node_of.result ≡ node_of schema.plain (cond schema.object (some (object_node nodes made schema.more)) none)
+          (cond schema.list (some (list_node nodes item schema.least schema.most)) none) =
+        known.node_of.ensures.value ∙ ap (λ it. node_of schema.plain it known.if-list.list) object
+          ∙ ap (node_of schema.plain (cond schema.object (some (object_node nodes made schema.more)) none)) list in
+    let (good, within, small) =
+        node-new nodes table' schema.plain schema.object names schema.more schema.list schema.items schema.least schema.most proper made linked' item link
+          known.node_of.result node-is in
+    let all : known.args.nodes.new ≡ nodes ++ [ known.node_of.result ] = known.push.ensures.value in
+    let place : which ≡ length nodes = sym (same-inside which-is) ∙ known.len-which.ensures.value in
+    let sizes = ap count_schemas schema.is in
+    let lengths = length-more more [ known.node_of.result ] in
+    let lengths' = length-more added (more ++ [ known.node_of.result ]) in
+    (added ++ (more ++ [ known.node_of.result ]),
+      all ∙ ap (◌++ [ known.node_of.result ]) (second ∙ ap (◌++ more) first)
+        ∙ (ap (◌++ [ known.node_of.result ]) (append_assoc old added more) ∙ append_assoc old (added ++ more) [ known.node_of.result ]
+            ∙ ap (old ++◌) (append_assoc added more [ known.node_of.result ])),
+      (let inner = ap count_schemas items-is in omega only (sizes, lengths, lengths', count, count', inner)),
+      subst GoodTable (sym all) (table-more nodes known.node_of.result table' good within small),
+      subst (λ it. Links it which known.args.schema) (sym all)
+        (subst (Links (nodes ++ [ known.node_of.result ]) which) (sym schema.is)
+          (made, item,
+            ap (get_elem? (nodes ++ [ known.node_of.result ])) place ∙ at-end nodes known.node_of.result
+              ∙ ap some (node-is
+                ∙ node-same nodes [ known.node_of.result ] table'.0 schema.plain schema.object names schema.more schema.list schema.items schema.least
+                    schema.most made linked' item link),
+            linked-more nodes [ known.node_of.result ] table'.0 made names linked',
+            links-more nodes [ known.node_of.result ] table'.0 item schema.items link)))

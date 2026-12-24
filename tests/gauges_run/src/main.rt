@@ -1,9 +1,9 @@
 //! Writes answers to `GET /metrics` for a comparison with the server's Rust.
 //!
-//! The input is words of four bytes, the lowest first. A number has two, the lower one first. A page in the input is the
-//! engine's 14 numbers, the 13 for the prompts, and a word that says whether there are images. If so, their 7 numbers
-//! come next. At the end is a count with that many events, each a word and a number. In the output each answer has its
-//! length before it.
+//! The input is words of four bytes, the lowest first. A number has two, the lower one first. A page in the input is
+//! the engine's 14 numbers, the 13 for the prompts, and a word that says whether there are images. If so, their 7
+//! numbers come next. At the end is a count with that many events, each a word and a number. In the output each answer
+//! has its length before it.
 
 #![targets("x86_64-linux")]
 

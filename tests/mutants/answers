@@ -147,19 +147,19 @@
         }
     }
 ----
-        self.item = Item::Call(self.names + 2, copy, Vec::new());
+            Item::Call(self.names + 2, copy, Vec::new())
 =>
-        self.item = Item::Call(self.names + 1, copy, Vec::new());
+            Item::Call(self.names + 1, copy, Vec::new())
 ----
                 push_more_said(out, self.sequence, id.as_slice(), index, text);
                 all.extend_from_copies(text);
 =>
                 push_more_said(out, self.sequence, id.as_slice(), index, text);
 ----
-        if !good {
+        } else {
             self.broken = true;
 =>
-        if !good {
+        } else {
             self.broken = whole;
 ----
         push_about(out, b"response.in_progress", self.sequence + 1, json.as_slice());
@@ -179,3 +179,88 @@
 =>
                     self.calls = true;
                     if *whole {
+----
+            } else if at < 9 {
+=>
+            } else if at < 8 {
+----
+            Input::Text => if c == b'"' {
+                Input::Whole
+=>
+            Input::Text => if c == b'"' {
+                Input::Text
+----
+                    return Input::Hex(3, 0);
+=>
+                    return Input::Hex(4, 0);
+----
+    } else if c == b'f' {
+        Some(12)
+=>
+    } else if c == b'f' {
+        Some(11)
+----
+                match char::from_u32(value as u32) {
+                    Some(is) => {
+                        out.extend
+=>
+                match char::from_u32(value as u32 % 128) {
+                    Some(is) => {
+                        out.extend
+----
+        if told.is_empty() { found(json) } else { Vec::new() }
+=>
+        found(json)
+----
+        if let Some(Json::Str(text)) = value.get(b"input") {
+=>
+        if let Some(Json::Str(text)) = value.get(b"text") {
+----
+    if text.is_empty() {
+        return 0;
+    }
+    push_more_input
+=>
+    push_more_input
+----
+                all.extend_from_copies(json);
+                told.append(&mut text);
+=>
+                all.extend_from_copies(json);
+----
+                told.append(&mut text);
+=>
+                all.append(&mut text);
+----
+                    text.extend_from_copies(told.as_slice());
+
+=>
+
+----
+        if *name == **one {
+            return true;
+        }
+=>
+        if name.len() == one.len() {
+            return true;
+        }
+----
+name_of(b"ctc", seed, names + 2)
+=>
+name_of(b"ctc", seed, names + 1)
+----
+        if !code.is_whitespace() {
+            out.append(&mut blanks);
+        }
+=>
+        out.append(&mut blanks);
+----
+    match parse_json(trimmed(text).as_slice()) {
+        Ok(value) => value,
+=>
+    match parse_json(trimmed(text).as_slice()) {
+        Ok(Json::Str(text)) => Json::Str(text),
+----
+    out.append(&mut to_json(&meant(text), false));
+=>
+    out.append(&mut to_json(&meant(text), true));

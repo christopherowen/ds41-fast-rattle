@@ -16,6 +16,8 @@ use tokens::vocabulary::Vocabulary;
 
 /// The engine's number for a connection.
 const FIRST: u64 = 5000;
+/// The latest time that `desk` takes.
+const LATEST: u64 = 4_611_686_018_427_387_904;
 
 #[derive(Drop)]
 struct Client {
@@ -62,7 +64,8 @@ fn play(vocabulary: Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
     let mut step = 0;
     while step < steps {
         let what = next(input, at);
-        game.now += next(input, at) as u64;
+        let later = game.now.saturating_add(next(input, at) as u64);
+        game.now = if later < LATEST { later } else { LATEST };
         one(&mut game, what, input, at);
         acts(&mut game);
         step += 1;
@@ -81,7 +84,7 @@ fn play(vocabulary: Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
 }
 
 fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
-    let now = game.now;
+    let now = if game.now < LATEST { game.now } else { LATEST };
     match what {
         0 => {
             let number = game.desk.open(now);
@@ -166,11 +169,11 @@ fn acts(game: &mut Game) {
             match act {
                 Act::Close(key) => {
                     if let Some(client) = client(game, key) {
-                        client.closed += 1;
+                        client.closed = client.closed.saturating_add(1);
                     }
                 }
                 Act::Enter(key, request) => {
-                    let mut id = Some(FIRST + key);
+                    let mut id = Some(FIRST.saturating_add(key));
                     if let Some(client) = client(game, key) {
                         if client.refused {
                             id = None;
@@ -182,7 +185,7 @@ fn acts(game: &mut Game) {
                 Act::Cancel(id) => {
                     if id > FIRST {
                         if let Some(client) = client(game, id - FIRST) {
-                            client.cancelled += 1;
+                            client.cancelled = client.cancelled.saturating_add(1);
                         }
                     }
                 }

@@ -1,0 +1,45 @@
+-- What the loops of `src/bounds.rt` have to know of texts of digits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.grammar.specs use reps
+from Rattle.schema.specs.Bounds use less_digits, strip
+from Rattle.schema.specs.Numbers use all_zero, is_empty
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub past-zero : (xs : List ℕ) (at c : ℕ) → get_elem? xs at ≡ some c → c ≡ 48 → strip (drop at xs) ≡ strip (drop (suc at) xs)
+past-zero xs at c there is = ap strip (drop_at xs at there) ∙ ap (λ it. cond it (strip (drop (suc at) xs)) (c ∷ drop (suc at) xs)) (let it : eqb c 48 ≡ true = grind_qf only is in it)
+
+pub at-first : (xs : List ℕ) (at c : ℕ) → get_elem? xs at ≡ some c → ¬ (c ≡ 48) → strip (drop at xs) ≡ drop at xs
+at-first xs at c there not_zero =
+    ap strip (drop_at xs at there) ∙ ap (λ it. cond it (strip (drop (suc at) xs)) (c ∷ drop (suc at) xs)) (let it : eqb c 48 ≡ false = grind_qf only not_zero in it)
+      ∙ sym (drop_at xs at there)
+
+pub none-first : (xs : List ℕ) (at : ℕ) → length xs ≤ at → strip (drop at xs) ≡ drop at xs
+none-first xs at over = let nothing = drop_of_length-le xs over in ap strip nothing ∙ sym nothing
+
+pub digits-next : (a b : List ℕ) (at c d : ℕ) → get_elem? a at ≡ some c → get_elem? b at ≡ some d
+    → less_digits (drop at a) (drop at b) ≡ cond (eqb c d) (less_digits (drop (suc at) a) (drop (suc at) b)) (ltb c d)
+digits-next a b at c d one other =
+    ap (λ it. less_digits it (drop at b)) (drop_at a at one) ∙ ap (less_digits (c ∷ drop (suc at) a)) (drop_at b at other)
+
+pub first-over : (a b : List ℕ) (at : ℕ) → length a ≤ at → less_digits (drop at a) (drop at b) ≡ not (all_zero (drop at b))
+first-over a b at over = ap (λ it. less_digits it (drop at b)) (drop_of_length-le a over)
+
+pub other-over : (a b : List ℕ) (at : ℕ) → length b ≤ at → less_digits (drop at a) (drop at b) ≡ false
+other-over a b at over = ap (less_digits (drop at a)) (drop_of_length-le b over) ∙ go (drop at a)
+  where
+    go : (xs : List ℕ) → less_digits xs [] ≡ false
+    go [] = refl
+    go (_ ∷ _) = refl
+
+pub one-rep : (xs : List ℕ) (left next c : ℕ) → left ≡ suc next → xs ++ reps left c ≡ (xs ++ [ c ]) ++ reps next c
+one-rep xs left next c is = ap (λ n. xs ++ reps n c) is ∙ sym (append_assoc xs [ c ] (reps next c))
+
+pub no-rep : (xs : List ℕ) (left c : ℕ) → left ≡ 0 → xs ++ reps left c ≡ xs
+no-rep xs left c is = ap (λ n. xs ++ reps n c) is ∙ append-nil xs

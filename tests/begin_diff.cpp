@@ -29,6 +29,7 @@
 #include <fcntl.h>
 #include <map>
 #include <random>
+#include <set>
 #include <signal.h>
 #include <string>
 #include <sys/wait.h>
@@ -37,6 +38,7 @@
 #include <vector>
 
 #include "ds41_prefix_image.hpp"
+#include "ds41_prefix_limits.hpp"
 #include "ds41_prefix_resume.hpp"
 #include "ds41_spec.hpp"
 
@@ -87,6 +89,7 @@ struct ActiveReq {
     Tokens text;       // the prompt and the answer
     u32 made = 0, most = 0, stop = 0;
     bool has_stop = false;
+    ds41::ParkedSlotPrefixManager::ShareLink share_link;
     int32_t again = 0; // where the rows begin that run again before the first chunk
     int32_t taken = 0; // meanwhile, the entries that it has from another slot
     bool reused = false, usual = true;
@@ -260,6 +263,11 @@ struct Reader {
     const List &all;
     size_t at = 0;
     u32 one() { if (at >= all.size()) { printf("a short answer\n"); exit(1); } return all[at++]; }
+    List list() {
+        List some;
+        for (u32 left = one(); left > 0; --left) some.push_back(one());
+        return some;
+    }
 };
 
 // ---- The mover and the pages
@@ -282,7 +290,10 @@ int main(int argc, char **argv) {
     Program program(argv[3]);
 
     static const int32_t chunks[] = {2688, 3072, 4096, 4096, 8192, 1024};
-    const u32 slots = 1 + below(8), chunk = chunks[below(6)], capacity = 9000 + below(12000) * slots;
+    // Some have long conversations, and room for them.
+    const bool talks = below(4) == 0;
+    const u32 slots = talks ? 4 + below(5) : 1 + below(8), chunk = chunks[below(6)],
+        capacity = talks ? 24000 * slots : 9000 + below(12000) * slots;
     ds41_engine_t engine;
     engine.max_prefill_chunk = chunk;
     pr::DispatchThresholds &limits = engine.tp4_runtime.limits;
@@ -294,7 +305,10 @@ int main(int argc, char **argv) {
     engine.slot_checkpoints.resize(slots);
     engine.tp4_runtime.pool.armed.resize(slots);
     engine.tp4_runtime.pool.held = engine.slot_history.data();
-    program.ask({slots, capacity, chunk, (u32)limits.sp_min_m, (u32)limits.pp_min_m, (u32)limits.kernel_min_m});
+    // Often as many as by default, and sometimes no limit, or one that is reached soon.
+    const u32 line_most = talks ? 1 + below(4) : below(3) ? 4 : below(5), points_most = below(3) ? 47 : below(6);
+    program.ask({slots, capacity, line_most, points_most, chunk, (u32)limits.sp_min_m, (u32)limits.pp_min_m,
+                 (u32)limits.kernel_min_m});
 
     std::vector<Tokens> state(slots);
     std::vector<std::vector<Entry>> entries(slots);
@@ -306,7 +320,11 @@ int main(int argc, char **argv) {
     long steps = 0, wrong = 0, made = 0, taken[5] = {}, wholes = 0, ended_first = 0, refused = 0, listed[4] = {},
         restarts = 0;
     long passes = 0, cancels = 0, evicts = 0, exact = 0, orders_seen[7] = {}, lists[4] = {}, restarted_to[5] = {},
-        few = 0;
+        few = 0, capped = 0, for_room = 0, faults = 0, spoiled = 0, marked = 0, further = 0;
+    // Which requests have computed any entries of each slot, and which of them may have computed something bad.
+    std::vector<std::set<u64>> sources(slots);
+    std::set<u64> suspects;
+    std::vector<int> donor(slots, -1);
     auto say = [&](const char *what, u64 id) {
         if (wrong++ < 8) printf("step %ld, request %lu: %s\n", steps, id, what);
     };
@@ -364,12 +382,61 @@ int main(int argc, char **argv) {
             }
         }
     };
+    auto is_bad = [&](u32 slot) {
+        for (u64 id : sources[slot]) if (suspects.count(id)) return true;
+        return false;
+    };
+    // The request in this slot had a fault, or the first token of its checkpoint isn't a number. Slots that still run
+    // serve nobody and won't be parked. The original does so with the one slot that the request had its pages from.
+    auto has_fault = [&](u32 slot) {
+        std::vector<bool> before;
+        for (u32 s = 0; s < slots; ++s) before.push_back(is_bad(s));
+        suspects.insert(sources[slot].begin(), sources[slot].end());
+        for (u32 s = 0; s < slots; ++s) {
+            if (s == slot || before[s] || !is_bad(s)) continue;
+            ++marked;
+            further += (int)s != donor[slot];
+            if (ActiveReq *one = slot_request(s)) one->resume_no_park = true;
+        }
+    };
     auto forget_slot = [&](u32 slot) {
+        sources[slot].clear();
+        donor[slot] = -1;
         engine.slot_resume_prov[slot].reset();
         engine.slot_history[slot].clear();
         engine.slot_checkpoints[slot] = {};
         engine.tp4_runtime.pool.armed[slot] = false;
         entries[slot].clear();
+    };
+    auto differs = [&](const List &gone, const List &theirs, u64 id) {
+        say("others go after a fault or for the limits", id);
+        if (wrong > 8) return;
+        printf("  C++:");
+        for (u32 slot : gone) printf(" %u", slot);
+        printf("\n  begin:");
+        for (u32 slot : theirs) printf(" %u", slot);
+        printf("\n");
+    };
+    auto leaves = [&](int32_t other, List &gone) {
+        engine.parked_mgr.evict_slot(other);
+        forget_slot(other);
+        gone.push_back(other);
+        return true;
+    };
+    // If several requests end with one pass, `begin` has all their slots parked at once. So marked ones among them go
+    // before the first of these requests is done with. `later` has those that are still to come. And the checkpoints of
+    // those with a fault are gone. `lost` has their slots.
+    std::set<u64> later;
+    std::set<u32> lost;
+    auto drop_bad = [&](List &gone) {
+        for (u32 slot = 0; slot < slots; ++slot) {
+            const ActiveReq *one = slot_request(slot);
+            const bool ends = one && later.count(one->id);
+            if (!is_bad(slot) || (!ends && !engine.parked_mgr.is_parked(slot))) continue;
+            if (ends) engine.reqs.erase(one->id);
+            leaves(slot, gone);
+            ++spoiled;
+        }
     };
     auto read_state = [&](Reader &reader, std::vector<std::pair<u32, u32>> &parked, List &active) {
         for (Past &past : pasts) {
@@ -450,7 +517,8 @@ int main(int argc, char **argv) {
     };
 
     // What became of a request that wanted a slot: reads the answer and does the same here.
-    auto begins = [&](Reader &reader, ActiveReq one, u64 id, const std::vector<Way> &ways, int whole, bool again) {
+    auto begins = [&](Reader &reader, ActiveReq one, u64 id, const std::vector<Way> &ways, int whole, bool again,
+                      bool fault) {
         std::vector<Way> theirs(reader.one());
         for (Way &way : theirs) way = {reader.one(), reader.one(), reader.one(), reader.one(), reader.one()};
         if (!(theirs == ways)) {
@@ -478,6 +546,14 @@ int main(int argc, char **argv) {
         const u32 went = reader.one();
         if (went != 1) {
             ++(went == 0 ? refused : ended_first);
+            if ((went == 3) != (whole >= 0 && fault)) say("a fault of the first token", id);
+            if (went == 3) {
+                List gone;
+                ++faults;
+                has_fault(whole);
+                drop_bad(gone);
+                if (gone != reader.list()) say("others go after a fault of the first token", id);
+            }
             if (again) say("a request that waited was refused", id);
             const size_t orders = reader.at;
             // The orders come before the state, and nothing in the state has to do with them here.
@@ -502,6 +578,11 @@ int main(int argc, char **argv) {
         ++(again ? restarted_to : taken)[way.kind];
         if (hold != (way.kind == 0)) say("a hold without a reason", id);
         const u32 P = one.prompt.size();
+        std::set<u64> from;
+        if (way.kind < 4) {
+            if (is_bad(way.slot)) say("goes on from a slot after a fault", id);
+            if (way.kind) from = sources[way.slot];
+        }
         // From here on as the original does with the slot that it got.
         if (way.kind == 3) {
             if (way.slot != slot) say("adopts another slot", id);
@@ -517,11 +598,16 @@ int main(int argc, char **argv) {
             forget_slot(slot);
             salts[slot] = 0;
         }
+        from.insert(id);
+        sources[slot] = from;
+        donor[slot] = way.kind == 1 || way.kind == 2 ? (int)way.slot : -1;
+        one.resume_no_park = false;
         one.slot_id = slot;
         one.admit_serial = ++last_serial;
         one.inflight_hold = {};
         one.again = one.resume_first_chunk = one.prefill_done = 0;
         one.resume_force_class = false;
+        one.share_link = {};
         u32 has = 0;
         if (way.kind == 0) {
             const ActiveReq *lead = nullptr;
@@ -554,6 +640,10 @@ int main(int argc, char **argv) {
             has = way.a;
         }
         if (way.kind == 1 || way.kind == 2) {
+            // Only a parked donor makes it one conversation with this one.
+            if (engine.parked_mgr.is_parked(way.slot))
+                one.share_link = {(int32_t)way.slot, engine.parked_mgr.parked_serial(way.slot),
+                                  pr::shared_prefix_tokens(has)};
             if (lent.size() < has) { say("shares more than there is", id); exit(1); }
             entries[slot].assign(lent.begin(), lent.begin() + has);
         }
@@ -580,26 +670,44 @@ int main(int argc, char **argv) {
     };
     auto some_limits = [&] {
         Tokens all;
-        for (u32 slot = 0; slot < slots; ++slot) all.push_back(below(12) ? 0x7fffffff : below(20000));
+        for (u32 slot = 0; slot < slots; ++slot) all.push_back(talks || below(12) ? 0x7fffffff : below(20000));
         if (below(40) == 0) all.resize(below(slots + 1));
         return all;
     };
-    auto finish = [&](u64 id, bool keep, const std::vector<std::pair<u32, u32>> &parked) {
+    // Ends a request, and then does as `enforce_parked_limits_locked`. Adds the slots that went after a fault, or for
+    // the limits.
+    auto finish = [&](u64 id, bool keep, bool fault, List &gone) {
         const ActiveReq one = engine.reqs[id];
-        const u32 slot = one.slot_id, held = pasts[slot].held;
+        // A slot with rows to run again has these entries from another one.
+        const u32 slot = one.slot_id, held = entries[slot].size();
         engine.reqs.erase(id);
-        bool there = false;
-        for (auto &other : parked) there |= other.first == slot;
-        if (there && !keep) say("parked, and shouldn't be", id);
-        if (!there || held == 0) { forget_slot(slot); return; }
-        // `held` counts the entries that a slot with rows to run again has from another one.
+        if (fault) has_fault(slot);
+        if (!keep || fault || held == 0) { forget_slot(slot); drop_bad(gone); return; }
         Tokens text(one.text.begin(), one.text.begin() + held);
         engine.slot_history[slot] = text;
         engine.tp4_runtime.pool.armed[slot] = false;
         std::vector<ds41::ParkedSlotPrefixManager::CheckpointEntry> list;
         if (engine.slot_checkpoints[slot][0].valid()) list.push_back({0, engine.slot_checkpoints[slot][0].seq_len});
-        if (!engine.parked_mgr.park_slot_in_namespace(slot, text, list, 0, one.cache_salt_id, true))
+        if (!engine.parked_mgr.park_slot_in_namespace(slot, text, list, 0, one.cache_salt_id, true, one.share_link))
             say("can't be parked", id);
+        if (one.resume_no_park != is_bad(slot)) say("the marks differ", id);
+        // `begin` parks it first, and then says that it goes.
+        drop_bad(gone);
+        if (!engine.parked_mgr.is_parked(slot)) return;
+        const size_t before = gone.size();
+        if (line_most > 0)
+            for (int32_t other : engine.parked_mgr.lineage_cap_victims(slot, line_most)) leaves(other, gone);
+        capped += gone.size() - before;
+        auto over = [&] {
+            u32 points = 0;
+            for (u32 s = 0; s < slots; ++s) points += engine.slot_checkpoints[s][0].valid() && !lost.count(s);
+            return points > points_most;
+        };
+        const size_t between = gone.size();
+        auto oldest = [&](int32_t stays) { return engine.parked_mgr.select_lru_evict_slot(stays); };
+        auto leave = [&](int32_t other) { return leaves(other, gone); };
+        ds41::prefix_limits::evict_while(over, oldest, leave, slot);
+        for_room += gone.size() - between;
     };
 
     while ((made < count || engine.reqs.size()) && wrong < 20) {
@@ -607,7 +715,9 @@ int main(int argc, char **argv) {
         // Often another request comes while a long prompt is read, and begins like it.
         const bool soon = seen.size() && seen.back().size() > 3000 && below(3) == 0;
         const u32 what = soon ? 0 : below(100);
-        if (made < count && (what < 30 || engine.reqs.empty())) {
+        // While each slot has a request, most new ones would be refused.
+        const bool room = engine.reqs.size() < slots || below(12) == 0;
+        if (made < count && ((what < 30 && room) || engine.reqs.empty())) {
             ActiveReq one;
             const u64 id = ++last_id;
             ++made;
@@ -621,21 +731,34 @@ int main(int argc, char **argv) {
                 if (way == 2) cut -= std::min<u32>(base.size() - 1, below(3000));
                 one.prompt.assign(base.begin(), base.begin() + cut);
             }
-            u32 more = one.prompt.empty() ? 1 + below(below(2) ? 900 : 12000) : 0;
+            u32 more = one.prompt.empty() ? 1 + below(below(2) ? 900 : talks ? 3000 : 12000) : 0;
             if (!one.prompt.empty() && below(4)) more = below(3) ? 1 + below(1200) : below(3) ? 1 + below(6000)
                 : 128 * (1 + below(60)) - one.prompt.size() % 128;
             if (below(5) == 0 && more > 0) more = more / 1024 * 1024 + below(3);
             for (; more; --more) one.prompt.push_back(below(1000));
+            // Or it goes on from a parked slot with a checkpoint, or has just the same prompt.
+            std::vector<u32> with_point;
+            for (u32 slot = 0; slot < slots; ++slot)
+                if (engine.parked_mgr.is_parked(slot) && engine.slot_checkpoints[slot][0].valid())
+                    with_point.push_back(slot);
+            int like = -1;
+            if (with_point.size() && below(10) < (talks ? 7 : 1)) {
+                like = with_point[below(with_point.size())];
+                const Tokens &history = engine.slot_history[like];
+                one.prompt.assign(history.begin(), history.begin() + engine.slot_checkpoints[like][0].seq_len);
+                for (more = below(3) ? 1 + below(3000) : 0; more; --more) one.prompt.push_back(below(1000));
+            }
             if (one.prompt.empty()) one.prompt.push_back(1);
             if (one.prompt.size() > 20000) one.prompt.resize(20000);
             one.text = one.prompt;
             one.most = 2 + below(below(3) ? 6 : 40);
             one.has_stop = below(2);
             one.stop = below(1000);
-            one.cache_salt_id = below(8) ? 0 : 1 + below(2);
+            one.cache_salt_id = like >= 0 ? salts[like] : below(8) ? 0 : 1 + below(2);
             one.id = id;
             const Tokens limits_ = some_limits();
-            const u32 token = one.has_stop && below(10) == 0 ? one.stop : below(1000);
+            const bool fault = below(40) == 0;
+            const u32 token = fault ? ~0u : one.has_stop && below(10) == 0 ? one.stop : below(1000);
             std::vector<Way> ways;
             int whole = -1;
             const List bounds(limits_.begin(), limits_.end());
@@ -654,8 +777,8 @@ int main(int argc, char **argv) {
             }
             seen.push_back(one.prompt);
             if (has) { ++wholes; one.text.push_back(token); one.made = 1; }
-            if (has && one.has_stop && token == one.stop) ways.clear();
-            begins(reader, one, id, ways, from, false);
+            if (has && (fault || (one.has_stop && token == one.stop))) ways.clear();
+            begins(reader, one, id, ways, from, false, fault);
         } else if (what < 90 && engine.reqs.size()) {
             // A pass, often for one slot alone, as the original runs long chunks.
             List message{1};
@@ -693,6 +816,7 @@ int main(int argc, char **argv) {
             if (many != asked) say("another count of parts", 0);
             List given{below(12) != 0, many};
             std::vector<u64> ids;
+            std::vector<bool> failed;
             for (u32 n = 0; n < many; ++n) {
                 const u32 slot = part.one(), from = part.one();
                 Tokens rows(part.one());
@@ -724,7 +848,15 @@ int main(int argc, char **argv) {
                     engine.tp4_runtime.pool.armed[slot] = false;
                 }
                 engine.slot_history[slot].assign(one->text.begin(), one->text.begin() + from + m);
+                // Now and then a row has numbers that aren't any. Then nothing of the slot may be used again.
                 const bool makes = from + m == one->text.size();
+                failed.push_back(below(talks ? 50 : 150) == 0);
+                if (failed.back()) {
+                    ++faults;
+                    given.push_back(1);
+                    given.push_back(~0u);
+                    continue;
+                }
                 const u32 token = one->has_stop && below(15) == 0 ? one->stop : below(1000);
                 given.push_back(1);
                 given.push_back(token);
@@ -745,17 +877,28 @@ int main(int argc, char **argv) {
             Reader reader{answer};
             std::vector<bool> ended;
             for (u32 n = 0; n < many; ++n) ended.push_back(reader.one());
+            const List theirs = reader.list();
+            List gone;
             obey(reader, nullptr, -1);
             std::vector<std::pair<u32, u32>> parked;
             List active;
             read_state(reader, parked, active);
             for (u32 n = 0; n < many; ++n) {
-                const ActiveReq &one = engine.reqs[ids[n]];
-                const bool ends = one.made > 0 &&
-                    ((one.has_stop && one.text.back() == (int)one.stop) || one.made >= one.most);
-                if (ends != ended[n]) say("ends, or doesn't", ids[n]);
-                if (ended[n]) { seen.push_back(one.text); finish(ids[n], given[0], parked); }
+                const u32 slot = engine.reqs[ids[n]].slot_id;
+                if (ended[n] && given[0] && !failed[n] && entries[slot].size()) later.insert(ids[n]);
+                if (failed[n]) lost.insert(slot);
             }
+            for (u32 n = 0; n < many; ++n) {
+                later.erase(ids[n]);
+                if (!engine.reqs.count(ids[n])) continue;
+                const ActiveReq &one = engine.reqs[ids[n]];
+                const bool ends = failed[n] || (one.made > 0 &&
+                    ((one.has_stop && one.text.back() == (int)one.stop) || one.made >= one.most));
+                if (ends != ended[n]) say("ends, or doesn't", ids[n]);
+                if (ended[n]) { seen.push_back(one.text); finish(ids[n], given[0], failed[n], gone); }
+            }
+            if (gone != theirs) differs(gone, theirs, passes);
+            lost.clear();
             leave_parked(parked, -1);
             compare(parked, active);
         } else if (what < 95 && engine.reqs.size()) {
@@ -767,11 +910,14 @@ int main(int argc, char **argv) {
             const List answer = program.ask({2, (u32)it->second.slot_id, keep});
             Reader reader{answer};
             if (!reader.one()) say("can't be cancelled", id);
+            const List theirs = reader.list();
             obey(reader, nullptr, -1);
             std::vector<std::pair<u32, u32>> parked;
             List active;
             read_state(reader, parked, active);
-            finish(id, keep, parked);
+            List gone;
+            finish(id, keep, false, gone);
+            if (gone != theirs) differs(gone, theirs, id);
             leave_parked(parked, -1);
             compare(parked, active);
         } else if (engine.parked_mgr.parked_count()) {
@@ -781,6 +927,7 @@ int main(int argc, char **argv) {
             const List answer = program.ask({3, slot});
             Reader reader{answer};
             if (!reader.one()) say("can't be emptied", slot);
+            if (reader.list().size()) say("others go for the limits", slot);
             obey(reader, nullptr, -1);
             std::vector<std::pair<u32, u32>> parked;
             List active;
@@ -819,7 +966,7 @@ int main(int argc, char **argv) {
                     ways.push_back({peek.one(), peek.one(), peek.one(), peek.one(), peek.one()});
                 ++lists[0];
             }
-            begins(reader, one, id, ways, -1, true);
+            begins(reader, one, id, ways, -1, true, false);
             if (engine.reqs.count(id) && engine.reqs[id].slot_id != (int)old &&
                 !engine.reqs[id].inflight_hold.active()) ++lists[1];
         }
@@ -840,6 +987,9 @@ int main(int argc, char **argv) {
     printf("on purpose: %ld whole prompts with small chunks, %ld with another first chunk, %ld only here, "
            "%ld a page shorter, %ld not here; %ld prompts have all kernels of one without reuse\n",
            small_chunks, other_first, more_first, shorter, dropped, exact);
+    printf("for the limits: %ld of a line, %ld for checkpoints; %ld rows without numbers\n", capped, for_room, faults);
+    printf("after a fault: %ld slots marked, %ld of them beyond the one with the pages; %ld parked slots went\n",
+           marked, further, spoiled);
     printf("%ld wrong\n", wrong);
     return wrong != 0;
 }
