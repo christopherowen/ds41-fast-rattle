@@ -433,7 +433,7 @@ def turns(rng, m):
 def dense(name, rows, across, step, stages, load='', head=512, early=(False, True), smaller=0):
     """A kernel for tiles of `rows` rows and `across` times eight columns. `load` is how the weights come. `smaller` are the groups of a last step that has fewer."""
     end = name.split('_')[0]; tall = blocks(rows, 16); threads = tall * across * 32
-    @test(name, seeds=2, flips=16, cases=[dict(early=it, m=m) for it, m in zip(early, (rows - 3, rows + (rows == 64 and not load)))])
+    @test(name, seeds=2, flips=16, cases=[dict(early=early[0], m=rows - 3), dict(early=early[-1], m=rows + 5)])
     def _(rng, early, m):
         groups = 2 if end == 'coded' else 1; k = 32 * (step * (stages + 1) + smaller); n = max(64, head) if end in ('turned', 'coarse') else 64; wide = 2 * k
         it = dict(x=fp8(rng, (m, groups * k)), xs=scales(rng, (m, groups * k // 32)), w=fp8(rng, (32 + groups * n, wide)), ws=scales(rng, (1 + groups * n // 32, wide // 32)))

@@ -196,7 +196,7 @@ macro_rules! project_in_8 {
             // Multiples of 8 along y: each group of rows has eight blocks. The contract can't ask for that.
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 5120 * rows, weights.len() == 122880, parts.len() == 192 * rows, scales.len() == rows,
-                24 <= $columns * grid.x, 8 * rows <= $rows * grid.y,
+                24 <= $columns * grid.x, 8 <= grid.y, 8 * rows <= $rows * grid.y,
             ))]
             pub fn $name(
                 streams: &[u64], weights: &[u128], scales: &[f32], mut parts: DisjointSlice<f32, Grid>, rows: u32,

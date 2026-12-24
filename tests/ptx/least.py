@@ -7,9 +7,11 @@ block has to do in it, and a second one must change nothing. With one block less
 leave something else in one of the cases, or the contract refuses more than it must. The test's own grid has to be one that the contract takes.
 
 The tests say how many blocks they launch, so without this a contract could be wrong or missing and nobody would see it.
-A kernel that asks for the number of blocks in a direction may go round until all is done. So it also has to do with one block, unless
-the contract names the direction. If a comment before the contract says why it has no grid, this leaves the direction as it is. CPP and
-RUST are as for ptx.py.
+A kernel that goes round until all is done has to do with one block, unless the contract names the direction, and a comment
+`// Any grid: ...` before the contract has to say so. After `// No grid in the contract: ...`, with the reason, this leaves the direction
+as it is. CPP and RUST are as for ptx.py.
+
+This can't see a contract that refuses what the mover launches.
 
 SHIFT=1 takes each contract as if it asked for one block less, and SHIFT=-1 for one more. Both have to be found, in at
 least one test of each kernel: that tries this program itself."""
@@ -56,7 +58,7 @@ def least(relations, known, grid, steps):
 
 def main(crate, *only):
     sys.argv = sys.argv[:1]; importlib.import_module(crate)
-    said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, *_) in kernels(crate).items()}; free = {name for name, it in kernels(crate).items() if it[2]}; bad = n = 0; few = set(); many = set()
+    said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, *_) in kernels(crate).items()}; why = {name: it[2] for name, it in kernels(crate).items() if it[2]}; rounds = {name for name, it in why.items() if it.startswith('Any grid')}; free = set(why) - rounds; bad = n = 0; few = set(); many = set()
     rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; answers = {}; code = {}
     def reads(name, what, axis):
         """Whether a kernel asks for its block's number (`ctaid`) in this direction, or for how many there are (`nctaid`)."""
@@ -92,7 +94,7 @@ def main(crate, *only):
                     if kernels(crate)[short][3].get(axis) == '0': mine[axis] = 'up to the launch'
                     elif any(f'grid.{axis}' in r for r in relations): smaller.append((at, k)); mine[axis] = 'contract'
                     elif short in free: mine[axis] = 'up to the launch'
-                    elif reads(it.name, 'nctaid', axis): it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'round'
+                    elif short in rounds and reads(it.name, 'ctaid', axis) or reads(it.name, 'nctaid', axis) or short in rounds and k == 0: it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'round'
                     elif not reads(it.name, 'ctaid', axis): mine[axis] = 'one block does it'
                     elif grid[k] > 1: it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'one block does it'
                     else: mine.setdefault(axis, None); wider.append((at, k))
@@ -128,6 +130,8 @@ def main(crate, *only):
         # Lean proves of `writes_all_elems` that as many blocks as the launcher asks for are enough.
         if name not in answers and all('BLOCK' in it for it in relations) and relations: answers[name] = dict(x='contract')
         none = [axis for axis, it in answers.get(name, {'any': None}).items() if it is None]
+        if 'round' in answers.get(name, {}).values() and name not in rounds: bad += 1; print(f'BAD {name}: it goes round until all is done, and no comment `// Any grid: ...` before its contract says so')
+        if name in rounds and 'round' not in answers.get(name, {'any': None}).values(): bad += 1; print(f'BAD {name}: a comment says that any grid is enough, and no test shows it')
         if none: bad += 1; print(f'BAD {name}: no test shows whether more than one block is needed along {", ".join(none)}')
         kind = next((it for it in ('contract', 'up to the launch', 'round') if it in answers.get(name, {}).values()), 'one block does it'); kinds[kind] = kinds.get(kind, 0) + 1
     print(f'{n} cases, {bad} bad. {", ".join(f"{it}: {count}" for it, count in sorted(kinds.items()))}'); return bad != 0

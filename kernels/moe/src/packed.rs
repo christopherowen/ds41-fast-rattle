@@ -1441,7 +1441,7 @@ pub mod packed {
     /// scales, that differ from what they were before. The original has a template for `paired`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (starts.len() <= 4 * grid.x + 1))]
     pub fn compare_unpacked(
         panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8], frequent: u32, k: u32, kind: u32,
         paired: bool, plain: &[u32], plain_scales: &[u8], wrong: &[DeviceAtomicU32],

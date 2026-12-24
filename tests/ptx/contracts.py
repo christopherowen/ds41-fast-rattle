@@ -4,7 +4,7 @@ outside of functions."""
 import functools, glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); CLOSES = {'(': ')', '[': ']', '{': '}'}
-TOKEN = re.compile(r'''\s+|/\*.*?\*/|//\ No\ grid\ in\ the\ contract[^:\n]*:\ (?P<free>[^\n]*)|//\ Multiples\ of\ (?P<step>\w+)\ along\ (?P<axis>[xyz]):[^\n]*|//\ One\ group\ along\ (?P<one>[xyz]):[^\n]*|//(?!/(?!/)|!)[^\n]*|(?P<doc>///[^\n]*|//![^\n]*)|(?P<text>[bc]?r(?P<marks>\#*)".*?"(?P=marks)|[bc]?"(?:\\.|[^"\\])*"|b?'(?:\\.[^']*|[^'\\])')
+TOKEN = re.compile(r'''\s+|/\*.*?\*/|//\ No\ grid\ in\ the\ contract[^:\n]*:\ (?P<free>[^\n]*)|//\ (?P<any>Any\ grid:\ [^\n]*)|//\ Multiples\ of\ (?P<step>\w+)\ along\ (?P<axis>[xyz]):[^\n]*|//\ One\ group\ along\ (?P<one>[xyz]):[^\n]*|//(?!/(?!/)|!)[^\n]*|(?P<doc>///[^\n]*|//![^\n]*)|(?P<text>[bc]?r(?P<marks>\#*)".*?"(?P=marks)|[bc]?"(?:\\.|[^"\\])*"|b?'(?:\\.[^']*|[^'\\])')
     |(?P<life>'\w+)|(?P<number>\d[\w]*(?:\.\d[\w]*)?(?:(?<=[eE])[+-]\d+)?)|(?P<name>[A-Za-z_]\w*)|(?P<sign>\.\.=|\.\.\.|<<=|>>=|=>|->|::|\.\.|&&|\|\||[<>=!+*/%&|^-]=|<<|.)''', re.S | re.X)
 
 class Group(tuple):
@@ -15,7 +15,7 @@ def trees(text):
     at, open_ = 0, [(None, [])]
     while at < len(text):
         it = TOKEN.match(text, at); at = it.end()
-        if it['free']: open_[-1][1].extend(['#', Group(('[', ['free', it['free']]))])
+        if it['free'] or it['any']: open_[-1][1].extend(['#', Group(('[', ['free', it['free'] or it['any']]))])
         if it['one']: open_[-1][1].extend(['#', Group(('[', ['step', it['one'], '0']))])
         if it['step']: open_[-1][1].extend(['#', Group(('[', ['step', it['axis'], it['step']]))])
         elif it['doc']:
@@ -110,7 +110,7 @@ def filled(body, known):
         elif it[0] == 'group': out.append(Group((it[1], filled(it[2], known))))
         elif it[0] == 'one':
             value = known.get(it[1]); assert not isinstance(value, tuple), f'${it[1]} is a list here'
-            out.extend(['$', it[1]] if value is None else value)
+            out.extend(['$', it[1]] if value is None else value); out.extend([':', it[2]] if it[2] else [])  # `$out: Type` is no pattern here
         else:
             lists = {name: known[name][1] for name in names(it[1]) if isinstance(known.get(name), tuple)}; assert lists, 'nothing to repeat'
             for turn in range(len(next(iter(lists.values())))):
@@ -187,7 +187,8 @@ def rules(some):
 @functools.cache
 def kernels(crate):
     """For each kernel of a crate the names of its parameters, the relations of its contract that name the grid, and why there are none,
-    if a comment `// No grid in the contract: ...` before the `launch_contract` says so. Last come the directions in which the launch gives
+    if a comment `// No grid in the contract: ...` before the `launch_contract` says so. `// Any grid: ...` says that one block is
+    enough in the directions that the contract doesn't name, because the kernel goes round. Last come the directions in which the launch gives
     only multiples of so many blocks, from comments like `// Multiples of 8 along y: ...`. A contract can't ask for that. After
     `// One group along y: ...` it is 0: the contract asks for the blocks of one group, and there may be more."""
     files, everywhere, found = {}, {}, {}

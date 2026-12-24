@@ -786,6 +786,7 @@ macro_rules! rescore {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
+            // No grid in the contract: the number of experts to score is on the GPU. 48 blocks are always enough.
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
                 m <= $most, x.len() == 640 * m, gate.len() == 245760, kept.len() == 12 * m, chosen.len() == 384,
                 choices.len() == 1, scores.len() == 384 * m, ids.len() == 6 * m, weights.len() == 6 * m,
