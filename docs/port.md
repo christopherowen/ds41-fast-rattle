@@ -340,6 +340,31 @@ Not in it yet:
   tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
+## What a request costs to read
+
+Rank 0 reads requests with the thread that also leads the engine, so a long one holds up all others. The time grows with
+the length of the request, for all kinds that were tried. These are nanoseconds of CPU for each byte of a body of 4 MB, from the
+first byte to the prompt in tokens, on a core of an x86-64 machine. They were measured with `tests/desk_run`, five times
+each, and the least counts:
+
+| Body | ns per byte |
+|---|---|
+| One call of a tool with many short arguments | 510 |
+| One tool with a large schema | 125 |
+| Text of one letter, of spaces only, or in Chinese | 105 to 110 |
+| Text with marks of the prompt's format | 86 |
+| Text in English words, in one message or in pieces of 64 bytes | 56 to 66 |
+| Many tools, many calls with answers that belong to none, names that nobody knows | 59 to 76 |
+| Many messages, many pieces of text in one message, a prompt in tokens | 28 to 49 |
+| Numbers, or JSON that ends too soon | 2 to 24 |
+
+- **The arguments of a call cost the most,** since each becomes a line of the prompt that is much longer than itself:
+  `"a1":1,` has seven bytes, and its line has a mark at both ends. 4 MB take 2.1 s, and 32 MB would take about 16 s.
+- **A body in chunks of one byte** costs 165 to 218 ns for each byte that it holds, measured once with 1 MB.
+- **Many calls with their answers** took time with the square of their number until `5946711`. Reading and ordering
+  32,768 of them now takes 0.12 s.
+- **An answer** costs 1.4 to 3.4 µs for each token, with 1,000 tokens as with 100,000.
+
 ## What a first start needs
 
 [running.md](running.md) has the steps.
