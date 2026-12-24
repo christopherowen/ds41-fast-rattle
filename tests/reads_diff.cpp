@@ -111,6 +111,46 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // Find the smallest admissible eviction count by trying all available counts.
+    for (uint32_t room = 0; room <= 4; ++room)
+        for (uint32_t used = 0; used <= 5; ++used)
+            for (uint32_t misses = 0; misses <= 5; ++misses)
+                for (uint32_t spare = 0; spare <= 5; ++spare) {
+                    in.insert(in.end(), {6, room, used, misses, spare});
+                    auto at = wanted.size();
+                    wanted.push_back(0);
+                    if (used <= room && spare <= used)
+                        for (uint32_t n = 0; n <= spare; ++n)
+                            if (used - n + misses <= room) {
+                                wanted[at] = 1;
+                                wanted.push_back(n);
+                                break;
+                            }
+                    ends.push_back(wanted.size());
+                }
+    // The order of misses and of possible victims. A protected key must never occur in the result.
+    const auto outside = [&](const Words& keys, const Words& keep) {
+        in.push_back(5);
+        for (const auto* list : {&keys, &keep}) {
+            in.push_back(list->size());
+            in.insert(in.end(), list->begin(), list->end());
+        }
+        const auto count = wanted.size();
+        wanted.push_back(0);
+        for (auto key : keys)
+            if (std::find(keep.begin(), keep.end(), key) == keep.end()) {
+                ++wanted[count];
+                wanted.push_back(key);
+            }
+        ends.push_back(wanted.size());
+    };
+    outside({}, {});
+    outside({}, {23});
+    outside({23, 25}, {});
+    outside({25, 23, 24, 23, 25}, {23, 23});
+    outside({0, 383, 384, 15359, ~uint32_t(0)}, {0, 384, ~uint32_t(0)});
+    outside({7, 9, 8}, {8, 7, 9});
+    outside({5, 6, 7}, {19, 7, 5});
     // The three scale row encodings. W2 has 18 columns on four ranks and 36 on two.
     const auto row = [&](uint32_t mode, uint32_t columns, uint64_t room, uint64_t len) {
         in.insert(in.end(), {4, mode, columns}); put(in, room);

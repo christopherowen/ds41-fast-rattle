@@ -139,3 +139,41 @@ else if mode >= 2
 if size > room
 =>
 if size >= room
+----
+used > room || spare > used
+=>
+used > room
+----
+let free = room - used;
+=>
+let free = room;
+----
+if take > spare
+=>
+if take >= spare
+----
+*key == wanted
+=>
+*key != wanted
+----
+*key == wanted
+=>
+*key < wanted
+----
+    false
+}
+
+/// In request order
+=>
+    true
+}
+
+/// In request order
+----
+if !holds(keep, *key)
+=>
+if holds(keep, *key)
+----
+found.push(*key);
+=>
+found.push(0);
