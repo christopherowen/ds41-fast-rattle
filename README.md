@@ -130,7 +130,7 @@ research preview that its authors say isn't maintained or audited.
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
 | `stops` | `decode_step_with_stop_filter` and `run_stream_to_completion_with_stops_and_pending` | 203,000 answers in 3.4 million steps. The same text, reason and count, but `stops` always names the shortest of two stop sequences at one place |
 | `answers` | `format_openai_chat_response_with_stop`, `format_anthropic_message_response_with_stop`, the code that writes in the three `serve_parsed_*_live`, and `Envelope`, `Output` and `generate` of `responses.rs` | 85,000 answers, each in 10 forms, with 1.9 GB of text, all the same byte for byte |
-| `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others | 29,516 questions. 24,869 of them need 844,140 pieces, and all are the same |
+| `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others, through a switch and over a ring of cables | 57,032 questions. 49,419 of them need 1,744,320 pieces, and all are the same |
 | `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
 | `replies` | `ResponseStore`, `History` and `Segment` of `response_store.rs`, with a clock that the test sets | 7,000 plays with 720,000 events, all the same: which answers are there, their bytes, what each one says, and all items of the conversations |
 | `gauges` | The lines of `main.rs` for `/metrics` and all that they call, with `FrontendMetrics` | 42,000 answers with 4.4 million lines, all the same |
@@ -199,7 +199,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
 | `links` | 61 of 61 | |
-| `rounds` | 30 of 30 | |
+| `rounds` | 42 of 42 | |
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
 | `images` | 54 of 54 | |
