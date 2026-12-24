@@ -71,6 +71,10 @@ MAY_DIFFER = {
         **{f'grouped{n}': ('columns * groups <= 32 * grid.x', f'rows <= {n} * grid.y') for n in (8, 16, 32)},
         'forget': ('weights.len() <= 256 * grid.x', 'biases.len() <= 256 * grid.x'),  # A thread for each 16 bytes. The C++ goes round.
     },
+    'moe': {
+        # The C++ takes the rows of tiles from the grid, and ours from the number of rows. No argument says how many groups there are.
+        **{f'coded_{n}x{n}{kind}': (OTHER,) for n in (64, 128) for kind in ('', '_bf16', '_codes')},
+    },
     'prefill': {
         'pool_pairs': ('pooled.len() <= 256 * grid.x',), 'pool_pairs of two ranks': ('pooled.len() <= 256 * grid.x',),  # A thread for each value. The C++ has pairs in the second dimension.
         # The C++ takes the rows of tiles from the grid, and ours get them as an argument. No argument says how many groups there are.
@@ -95,18 +99,19 @@ def three(it): it = tuple(it) if hasattr(it, '__len__') else (it,); return (it +
 
 
 def resized(grid, blocks, axis): grid = list(three(grid)); grid[axis] = blocks; return tuple(grid)
+def one_row(grid): return (three(grid)[0], 1, 1)
 
 
-def run(calls, buffers, links, first={}, without={}, limit=LIMIT, axis=0):
-    """What the launches of (module, call) leave, and how many instructions ran. `first` has the blocks in the dimension `axis`, for launches that get others
-    than the test says, and `without` a block that is left out."""
+def run(calls, buffers, links, first={}, without={}, limit=LIMIT, rows=()):
+    """What the launches of (module, call) leave, and how many instructions ran. `first` has the blocks in the first dimension, for launches that get others
+    than the test says, `without` a block that is left out, and `rows` has the launches that get a single row of blocks."""
     ran = 0; mine = ptx.linked({n: ptx.fresh(b) for n, b in buffers.items()}, links)
     for nth, (module, it) in enumerate(calls):
         for a in it.args:
             if isinstance(a, ptx.Slice): a.size = buffers[a.name].itemsize
         for a, n in it.aligned.items(): module.align(it.name, a, n)
-        x, y, z = grid = three(it.grid); few = first.get(nth); blocks = [k * few for k in range(y * z)] if few == MANY else None if few else [k for k in range(x * y * z) if k != without[nth]] if nth in without else it.only
-        ran += module.run(it.name, resized(grid, few, axis) if few else grid, it.block, it.args, mine, it.shared, only=blocks, sets=it.sets, jobs=it.jobs, limit=limit)
+        x, y, z = one_row(it.grid) if nth in rows else three(it.grid); few = first.get(nth); blocks = [k * few for k in range(y * z)] if few == MANY else None if few else [k for k in range(x * y * z) if k != without[nth]] if nth in without else it.only
+        ran += module.run(it.name, (few or x, y, z), it.block, it.args, mine, it.shared, only=blocks, sets=it.sets, jobs=it.jobs, limit=limit)
     return ptx.unlinked(mine, links), ran
 
 
@@ -218,17 +223,17 @@ class Seen:
             def differ(a, b): return next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
             each = [[k] for k in range(len(ours))] if len(ours) == len(theirs) else [range(max(len(ours), len(theirs)))]
             for axis, turns in [(axis, turns) for axis in (0, 1) for turns in each]:
-                if axis and all(three(ours[k][1].grid)[1] == 1 for k in turns if k < len(ours)): continue
-                def go(calls, limit, first=1): return run(calls, buffers, links, {k: first for k in turns}, limit=limit, axis=axis)[0]
+                if axis and all(three(ours[k][1].grid) == one_row(ours[k][1].grid) for k in turns if k < len(ours)): continue
+                def go(calls, limit, first=1): return run(calls, buffers, links, {} if axis else {k: first for k in turns}, limit=limit, rows=turns if axis else ())[0]
                 mixed = [mine if k in turns else other for k, (mine, other) in enumerate(zip(ours, theirs))] if len(ours) == len(theirs) else ours
                 ends = ends_of(go, theirs, mixed, self.limit)
                 if stops(ends[1]): self.stops = True; continue
                 if all(hangs(it) for it in ends): self.hangs = True; continue
                 a, b = whole_ones(ends)
                 leaves = not any(it.only for _, it in ours) and differ(whole, b); it = differ(a, b); self.leaves[axis] = self.leaves[axis] or leaves and f'{sizes}'
-                grids = [[[n for n in three(calls[k][1].grid) if n > 1] for k in turns if k < len(calls)] for calls in (theirs, ours)]
-                shape = [[three(calls[k][1].grid) for k in turns if k < len(calls)] for calls in (theirs, ours)]
-                if shape[0] == shape[1]: self.also &= not leaves or differ(whole, a) is not None
+                # The C++ often has groups in the third dimension that are behind each other in the second one here. That's the same order.
+                grids = [[[n for n in (x, y * z) if n > 1] for k in turns if k < len(calls) for x, y, z in [three(calls[k][1].grid)]] for calls in (theirs, ours)]
+                if grids[0] == grids[1]: self.also &= not leaves or differ(whole, a) is not None
                 if not it: same[axis] += bool(leaves)
                 elif grids[0] == grids[1]: self.differs[axis] = self.differs[axis] or f'case {sizes}: {it}: {ptx.differ(a[it], b[it], np.ascontiguousarray(buffers[it]))}'
                 elif leaves: apart[axis] = f'case {sizes}, where {grids[0]} blocks became {grids[1]}'
@@ -326,7 +331,7 @@ def main():
             seen = Seen(cpp[part], rust, make, cases); said = f'{name}: up to {seen.blocks} blocks, C++ goes round in {seen.rounds[0]} cases, Rust in {seen.rounds[1]}, of {len(cases)} ({seen.names})'
             if name in may:
                 relations = tuple(it for it in may[name] if it not in (ROOM, OTHER))
-                if not any(leaves and differs for leaves, differs in zip(seen.leaves, seen.differs)): raise ptx.Wrong('it may differ, and it doesn\'t need that any more')
+                if not any(leaves and (differs or OTHER not in may[name]) for leaves, differs in zip(seen.leaves, seen.differs)): raise ptx.Wrong('it may differ, and it doesn\'t need that any more')
                 for axis, letter in enumerate('xy'):
                     if relations and seen.leaves[axis] and seen.differs[axis] and not any(f'grid.{letter}' in it for it in relations): raise ptx.Wrong(f'nothing says how many blocks grid.{letter} needs, as in the case {seen.leaves[axis]}')
                 if OTHER not in may[name]: keeps_to(crate, name, relations, rust, make, cases, ROOM in may[name])

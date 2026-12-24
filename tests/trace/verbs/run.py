@@ -224,7 +224,11 @@ elif kind == "like":
     movers = [open(f"{left}/calls{rank}").read().splitlines() for rank in range(4)]
     asked = [[line.split(": ")[1] for line in trace if line.startswith("asked")] for trace in movers]
     if not asked[0] or any(one != asked[0] for one in asked): sys.exit("the movers asked for different operations")
-    said, codes, traces = ring(["original_cables"] * 4, [f"gpu {line} 0" for line in asked[0]], 1, trace=True)
+    # A long prompt asks for gigabytes. A ring that runs out of time says nothing about what it didn't get to.
+    wait = 240 + 5 * len(asked[0])
+    lines = [f"gpu {line} 0" for line in asked[0]]
+    said, codes, traces = ring(["original_cables"] * 4, lines, 1, trace=True, wait=wait)
+    if None in codes: sys.exit(f"ds41-fast's ring hasn't ended within {wait} s, so nothing was compared: {codes}")
     if codes != [0] * 4: failed(1, [], said, codes, "it should end well")
     count = 0
     for rank in range(4):
