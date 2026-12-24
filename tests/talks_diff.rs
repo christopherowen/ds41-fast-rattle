@@ -141,6 +141,21 @@ mod compares {
         steps.iter().map(batch).collect()
     }
 
+    // The original says these numbers as the nearest `f32`, and ours as the client has written them.
+    fn with_short_numbers(mut body: String) -> String {
+        for name in ["\"temperature\":", "\"top_p\":"] {
+            let mut from = 0;
+            while let Some(at) = body[from..].find(name) {
+                from += at + name.len();
+                let size = body[from..].find([',', '}']).unwrap_or(0);
+                if let Some(number) = body[from..from + size].parse::<f32>().ok().filter(|number| number.is_finite()) {
+                    body.replace_range(from..from + size, &number.to_string());
+                }
+            }
+        }
+        body
+    }
+
     // A request, and the clients whose names it has.
     fn request(r: &mut Random, clients: &[Client]) -> (String, Vec<usize>) {
         const HOST: &str = "HTTP/1.1\r\nHost: localhost\r\n";
@@ -171,13 +186,65 @@ mod compares {
             let all = names(text, "\"call_id\":\"", "");
             calls.extend(all.iter().enumerate().map(|(nth, name)| stand_in(1, *key, nth, name)));
         }
+        let known: Vec<String> = name.iter().chain(&calls).cloned().collect();
         let mut body = body(r, &mut calls, name.as_deref());
+        for _ in 0..r.pick(&[0, 8]) {
+            // Half of them are mostly right.
+            if parse_json(&body).is_ok_and(|root| parse_request(root, true).is_ok()) {
+                break;
+            }
+            body = crate::talks::body(r, &mut calls, name.as_deref());
+        }
+        if known.iter().fold(body.clone(), |rest, name| rest.replace(name, "")).contains('@') {
+            // The body is broken in the middle of a name.
+            body = body.replace('@', "x");
+        }
+        body = with_short_numbers(body);
         if let Some(rest) = body.strip_prefix("{\"") {
             if r.is() {
                 body = format!("{{\"stream\":true,\"{rest}");
             }
         }
         (format!("POST /v1/responses {HOST}Content-Length: {}\r\n\r\n{body}", body.len()), earlier)
+    }
+
+    // Ours has each name once in an object, with its last value. The original looks at all.
+    fn once(value: JsonVal) -> JsonVal {
+        match value {
+            JsonVal::Arr(items) => JsonVal::Arr(items.into_iter().map(once).collect()),
+            JsonVal::Obj(entries) => {
+                let mut out: Vec<(String, JsonVal)> = Vec::new();
+                for (name, value) in entries {
+                    match out.iter_mut().find(|(other, _)| *other == name) {
+                        Some((_, old)) => *old = once(value),
+                        None => out.push((name, once(value))),
+                    }
+                }
+                JsonVal::Obj(out)
+            }
+            other => other,
+        }
+    }
+    fn repeats(value: &JsonVal) -> bool {
+        match value {
+            JsonVal::Arr(items) => items.iter().any(repeats),
+            JsonVal::Obj(entries) => entries.iter().enumerate().any(|(at, (name, value))| {
+                entries[..at].iter().any(|(other, _)| other == name) || repeats(value)
+            }),
+            _ => false,
+        }
+    }
+    fn named_once(req: String) -> String {
+        let (head, body) = req.split_once("\r\n\r\n").unwrap();
+        let Ok(root) = parse_json(body) else {
+            return req;
+        };
+        if !repeats(&root) {
+            return req;
+        }
+        let body = once(root).to_json_string();
+        let first = head.split("Content-Length").next().unwrap();
+        format!("{first}Content-Length: {}\r\n\r\n{body}", body.len())
     }
 
     // The request with the names that the original has given.
@@ -207,6 +274,7 @@ mod compares {
         store: &ResponseStore,
         clients: &[Client],
         room: usize,
+        many: bool,
     ) -> Client {
         let key = clients.len() as u32 + 1;
         let (req, earlier) = request(r, clients);
@@ -221,13 +289,13 @@ mod compares {
         // The original counts steps, and not the time alone.
         crate::TEST_MAX_STEPS_OVERRIDE.with(|cell| cell.set(Some(1 << 20)));
         let mut expected = Vec::new();
-        let theirs = with_names(&req, clients);
+        let theirs = named_once(with_names(&req, clients));
         let other = serve(&engine, tokenizer, store, false, theirs.clone(), &mut expected, &|| false);
         assert!(other.is_none());
         let asked = engine.asked.lock().unwrap().take();
-        let leaves = asked.is_some() && !refused && r.rarely(12);
+        let leaves = asked.is_some() && !refused && many && r.rarely(12);
         if leaves {
-            // Nothing is stored for one that leaves before the end.
+            // Nothing is stored for one that leaves before the end. So nothing else may go for it either.
             response_of(&String::from_utf8_lossy(&expected)).map(|id| store.delete(&id));
         }
 
@@ -276,13 +344,13 @@ mod compares {
         }
     }
 
-    fn game(r: &mut Random, tokenizer: &BpeTokenizer1214, input: &mut Vec<u8>) -> Vec<Client> {
+    fn game(r: &mut Random, tokenizer: &BpeTokenizer1214, input: &mut Vec<u8>) -> (usize, Vec<Client>) {
         let room = r.pick(&[300usize, 9000, 1 << 20, 1 << 20]);
         let (kept, alone) = if r.is() { (512, r.rarely(3)) } else { (r.pick(&[0, 1, 2, 3, 5]), true) };
         let store = ResponseStore::new(StoreLimits { max_responses: kept, max_bytes: 1 << 30, ttl: None });
         let mut clients: Vec<Client> = Vec::new();
         for _ in 0..1 + r.below(14) {
-            let client = client(r, tokenizer, &store, &clients, room);
+            let client = client(r, tokenizer, &store, &clients, room, kept == 512);
             clients.push(client);
         }
         let mut steps: Vec<Vec<u32>> = Vec::new();
@@ -337,7 +405,7 @@ mod compares {
         put(input, 1024);
         put(input, steps.len() as u32);
         steps.iter().for_each(|step| play(step, input));
-        clients
+        (kept, clients)
     }
 
     fn next(rest: &mut &[u8]) -> u32 {
@@ -373,6 +441,13 @@ mod compares {
             (prompt, [next(rest), next(rest), next(rest), next(rest), next(rest), next(rest)])
         });
         Got { closed, text: text.to_vec(), asked }
+    }
+
+    // Both from a little before the first difference.
+    fn from_there(ours: &str, theirs: &str) -> (String, String) {
+        let same = ours.chars().zip(theirs.chars()).take_while(|(one, other)| one == other).count();
+        let part = |text: &str| text.chars().skip(same.saturating_sub(200)).take(600).collect();
+        (part(ours), part(theirs))
     }
 
     // What is wrong with what a client got, or nothing.
@@ -414,7 +489,7 @@ mod compares {
         let mut shown: Vec<String> = Vec::new();
         while done < count {
             let mut input = Vec::new();
-            let games: Vec<Vec<Client>> = (0..100).map(|_| game(&mut random, &tokenizer, &mut input)).collect();
+            let games: Vec<(usize, Vec<Client>)> = (0..100).map(|_| game(&mut random, &tokenizer, &mut input)).collect();
             let mut child = Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let mut stdin = child.stdin.take().unwrap();
             let writer = std::thread::spawn(move || stdin.write_all(&input).unwrap());
@@ -422,14 +497,19 @@ mod compares {
             writer.join().unwrap();
             assert!(output.status.success(), "the program ended with {}", output.status);
             let mut rest = &output.stdout[..];
-            for clients in &games {
+            for (kept, clients) in &games {
                 assert_eq!(next(&mut rest) as usize, clients.len());
                 let (mut our_names, mut their_names) = (Names::default(), Names::default());
                 // Ours has failed where the original has stored something. What goes on from there differs too.
                 let mut apart = false;
-                for client in clients {
+                for (key, client) in clients.iter().enumerate() {
                     let got = got(&mut rest);
-                    let (ours, theirs) = (our_names.plain(&got.text), their_names.plain(&client.expected));
+                    let (ours, theirs) = if client.leaves {
+                        // Nobody else has its names, and ours may not have come to all of them.
+                        (Names::default().plain(&got.text), Names::default().plain(&client.expected))
+                    } else {
+                        (our_names.plain(&got.text), their_names.plain(&client.expected))
+                    };
                     done += 1;
                     bytes += client.expected.len();
                     let mut count = |name: &'static str, is: bool| *kinds.entry(name).or_insert(0) += u64::from(is);
@@ -449,7 +529,16 @@ mod compares {
                     apart |= fails_sooner(&ours, &theirs) && ours != theirs;
                     if let Some(why) = wrong(client, &got, &ours, &theirs) {
                         differ += 1;
-                        shown.push(format!("{}\n{why}\nours:\n{ours}\ntheirs:\n{theirs}\n", client.said));
+                        let (ours, theirs) = from_there(&ours, &theirs);
+                        let mut said = format!("{kept} are kept\n");
+                        for one in &clients[..key] {
+                            let text = one.said.split("\nas ").nth(1).unwrap().replace("\r\n", " ");
+                            let short: String = text.chars().take(400).collect();
+                            let end = one.said.rsplit("\nrefused").next().unwrap();
+                            let got: String = String::from_utf8_lossy(&one.expected).chars().take(300).collect();
+                            said.push_str(&format!("{short}\n  refused{end}\n  {}\n", got.replace("\r\n", " ")));
+                        }
+                        shown.push(format!("{said}{}\n{why}\nours:\n{ours}\ntheirs:\n{theirs}\n", client.said));
                         // The three shortest ones are shown.
                         shown.sort_by_key(|said| said.len());
                         shown.truncate(3);

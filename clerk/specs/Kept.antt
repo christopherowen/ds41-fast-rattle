@@ -5,8 +5,8 @@ from Prim.Native.Nat use ℕ
 from Rattle.clerk.specs.Rounds use One, Round, Starts, next_chance, taken
 from Rattle.clerk.types use Chance
 from Rattle.desk.specs.State use State
-from Rattle.desk.specs.Stays use StaysHere, closes, go_on-stays, is_here, tell-stays
-from Rattle.desk.specs.Step use Said, find, go_on, is_there, opens_in, tell
+from Rattle.desk.specs.Stays use StaysHere, closes, go_on-stays, is_here, is_some, tell-stays
+from Rattle.desk.specs.Step use Said, find, go_on, opens_in, tell
 from Rattle.desk.types use Act
 from Rattle.intake.types use Talk-Type as Talk
 from Rattle.replies.specs use End
@@ -78,7 +78,7 @@ with-run other number end running is =
 
 -- ## One act
 
-there-opens : (place : Option Seated) → opens_in place ≡ true → is_there place ≡ true
+there-opens : (place : Option Seated) → opens_in place ≡ true → is_some place ≡ true
 there-opens None never = absurd (grind only never)
 there-opens (Some _) _ = refl
 
@@ -125,7 +125,7 @@ starts-kept true number talk chance now rest desk talks desk2 talks2 opens (task
         (go_on-stays number task now chance.created chance.seed desk) (λ _ is. is) begun.distinct begun)
   where
     or-new : (other : ℕ) (ran : Bool) → is_running other talks.running ≡ ran
-        → (is_running other talks.running || eqb number other) ≡ true → is_there (find number desk.spots) ≡ true
+        → (is_running other talks.running || eqb number other) ≡ true → is_some (find number desk.spots) ≡ true
         → (is_running other talks.running ≡ true → (is_here other desk || closes other rest) ≡ true)
         → (is_here other desk || closes other rest) ≡ true
     or-new _ true is _ _ was = was is
