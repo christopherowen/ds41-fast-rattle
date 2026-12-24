@@ -215,10 +215,9 @@ stand-in of the tests. The mover refuses any other version than 0.8.0.
 
 ### Trying the network before the engine
 
-**Not settled yet: a wrong sum over cables.** In one of 14 long runs of the ring's own test, two ranks got a wrong sum in an exchange
-("bands"), without an error at that moment. It had stand-ins for the cards, and a computer with far too much to do. Until the cause
-is known, don't trust an answer that came over a ring of cables. Nobody has seen this through a switch, but there it hasn't been
-run as often.
+**One rule that the ring doesn't check yet.** It has three slots, and takes them in turn. After a band whose sum is computed in a
+stream of its own, the third small exchange can overwrite the band before it has been added up. Then the sum is wrong, without an
+error, over cables and through a switch. The ring's own test did that. The recorded passes of the mover and of ds41-fast never do.
 
 The mover can't try the cables by itself. It makes the ring when it loads the weights, and the engine's processes carry the
 cards from one mover to the others. But `ring_rank` can. It has the mover's own ring, with the same library, the same map and
