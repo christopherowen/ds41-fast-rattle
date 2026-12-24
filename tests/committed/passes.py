@@ -26,10 +26,10 @@ def schema(t):
     return pack(5, len(t)) + b''.join(text(k) + schema(v) for k, v in t.items())
 
 
-def start(kind, count):
+def start(kind, count, route=False):
     spec = {1: {'type': 'number'}, 4: {'type': 'object', 'properties': {}, 'additionalProperties': False}}.get(
         kind, {'type': 'array', 'items': {'type': 'boolean'}, 'minItems': 1, 'maxItems': 1})
-    return schema(spec) + pack(100 if kind in (2, 5) else -1, 0, -1, count)
+    return schema(spec) + pack(100 if kind in (2, 5) else -1, int(route), -1, count)
 
 
 def numbers(s):
@@ -49,12 +49,17 @@ def answer(accepted, tokens, reason, mask=()):
     return pack(0, accepted, len(tokens), *tokens, reason) + (b'' if reason else pack(1, *mask))
 
 
-def record(c):
-    drafts = numbers(c['draft'])
+def winners(c):
     words = []
     for row in c['rows'].split(','):
         token, bits = map(int, row.split(':'))
         words.extend((token, bits & 0xffffffff, bits >> 32))
+    return words
+
+
+def record(c):
+    drafts = numbers(c['draft'])
+    words = winners(c)
     assert len(words) == 3*(1+len(drafts))
     budget = int(c['budget'])
     request = step(budget, drafts, words, int(c['prior']))
@@ -78,9 +83,9 @@ def generate(cases, cut):
     prefix = pack(128) + b''.join(text(keys.get(i,'')) for i in range(128)) + pack(1)
     data, expected, ids = bytearray(prefix), bytearray(), []
 
-    def add(name, kind, *steps):
+    def add(name, kind, *steps, route=False):
         ids.append((len(expected), name))
-        data.extend(start(kind, len(steps)))
+        data.extend(start(kind, len(steps), route))
         for request, result in steps:
             data.extend(request)
             expected.extend(result)
@@ -130,6 +135,15 @@ def generate(cases, cut):
         for i in range(4):
             result = answer(i, [31,64][:i], 3) if i < 3 else answer(2, [31,64,96], 1)
             add(f'inject {i}', 0, (step(3, [31,64], rows(31,64,96), inject=i), result))
+        # Put the second pass of two live C++ pairs behind an independently
+        # recorded failed row. Only the target's own winners may advance it.
+        neighbor = winners(cases[245])
+        assert neighbor == [-1, 0, 0x7ff00000]
+        for i in (263, 265):
+            c = cases[i]
+            assert c['before'] == '31' and c['budget'] == '2' and c['prior'] == '0'
+            request = step(2, numbers(c['draft']), neighbor + winners(c))
+            add(f'route {i}', 0, pair(i-1), (request, pair(i)[1]), route=True)
     return data, expected, ids, prefix
 
 
@@ -151,7 +165,7 @@ def main(program):
             for partial in [packet[:-i] for i in range(1,17)] + [packet[:-16] + pack(4) + packet[-12:]]:
                 assert subprocess.check_output([program], input=partial, timeout=10) == pack(7, 9)
     print('173 C++ comparisons, 2 with reconstructed prefixes, 94 input refusals, '
-          '7 retries, 6 other controls and 17 truncated frames matched')
+          '2 routed continuations, 7 retries, 6 other controls and 17 truncated frames matched')
 
 
 if __name__ == '__main__':

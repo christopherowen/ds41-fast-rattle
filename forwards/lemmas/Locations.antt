@@ -1,0 +1,47 @@
+-- A reordered pair with one replay, a draft and its bonus row.
+-- All four winners are arbitrary. Both addressing schemes must give each slot its own rows.
+from Prim.Native.Nat use ℕ
+from Rattle.forwards.specs use place
+from Rattle.forwards.specs.Scored use located
+from Rattle.serve.types use Part
+from native.List use take, drop
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌, refl
+
+abbrev pub ordered : List Part
+ordered = [ record { slot = 1; from = 2; tokens = [ 11, 12 ]; drafts = [ 31 ]; },
+            record { slot = 0; from = 1; tokens = [ 13 ]; drafts = []; } ]
+
+pub old_rows : located ordered [ 1, 0 ] 0 0 4 none ≡ some (2 , 2)
+old_rows = refl
+
+pub short_batch : located ordered [ 1, 0 ] 0 0 3 none ≡ none
+short_batch = refl
+
+pub extra_batch : located ordered [ 0, 1 ] 0 0 5 none ≡ none
+extra_batch = refl
+
+pub aliased : located ordered [ 1, 1 ] 1 0 2 none ≡ none
+aliased = refl
+
+abbrev picked : List (Option ℕ) → Option (ℕ × ℕ) → List (Option ℕ)
+picked _ none = []
+picked ts (some (start , count)) = take count (drop start ts)
+
+pub reordered : (a b c d : Option ℕ) →
+    place 2 ordered [ 1, 0 ] [ a, b, c, d ] [ [], [] ] ≡
+        some [ picked [ a, b, c, d ] (located ordered [ 1, 0 ] 0 0 4 none),
+               picked [ a, b, c, d ] (located ordered [ 1, 0 ] 1 0 4 none) ]
+reordered a b c d = refl
+
+pub in_order : (a b c d : Option ℕ) →
+    place 2 ordered [ 0, 1 ] [ a, b, c, d ] [ [], [] ] ≡
+        some [ picked [ a, b, c, d ] (located ordered [ 0, 1 ] 0 0 4 none),
+               picked [ a, b, c, d ] (located ordered [ 0, 1 ] 1 0 4 none) ]
+in_order a b c d = refl
+
+-- Protect the convention even if both sides start returning the replay.
+pub fresh_only : (a b c d : Option ℕ) →
+    place 2 ordered [ 1, 0 ] [ a, b, c, d ] [ [], [] ] ≡ some [ [ c, d ], [ a ] ]
+fresh_only a b c d = refl

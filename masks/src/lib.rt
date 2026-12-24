@@ -10,7 +10,7 @@
 
 pub mod fault;
 pub mod pass;
-mod reduced;
+pub mod reduced;
 pub mod row;
 pub mod seen;
 pub mod session;

@@ -4,9 +4,11 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "follow_run",
     deps = [
+        "//forwards",
         "//grammar",
         "//masks",
         "//schema",
+        "//serve",
         "@rattle//library/std",
     ],
 )

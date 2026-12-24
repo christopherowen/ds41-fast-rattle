@@ -1,3 +1,51 @@
+parts[*index].slot == slot
+=>
+false
+----
+if start == rows
+=>
+if start <= rows
+----
+count > UNSURE
+=>
+count > UNSURE + 1
+----
+start + old, count - old
+=>
+start, count - old
+----
+if *index == at
+=>
+if *index == 0
+----
+!valid_rows(words, rows, vocabulary.size())
+=>
+false
+----
+forward.kind != DECODE
+=>
+false
+----
+|| forward.as_many
+=>
+|| false
+----
+job.id != id
+=>
+false
+----
+part.from < job.prompt
+=>
+false
+----
+part.tokens.len() != known - part.from as usize
+=>
+false
+----
+job.end as usize - known, prior
+=>
+job.end as usize, prior
+----
         if shape.writes {
             writers.push(at);
         } else {

@@ -1,0 +1,121 @@
+//! Consume one grammar request's part of a scored decode answer.
+//! Use the widened parts of the flight, before Flight::heard discards physical row positions.
+
+ghost { from Rattle.forwards.specs.Scored use active, apart, consume, located, sound };
+ghost { from Rattle.masks.specs.Pass use retained };
+ghost { from native.List use length };
+
+use crate::{size_of, Forward, DECODE};
+use masks::fault::Fault;
+use masks::pass::{follow, Taken};
+use masks::reduced::checked;
+use masks::session::Session;
+use masks::vocabulary::Vocabulary;
+use crate::flight::Flight;
+use serve::{Engine, Part};
+use stage::{FEW, UNSURE};
+use wire::words::{after, front};
+
+/// Indices name parts, not slots. Two indices must never name the same request.
+#[total]
+fn distinct(parts: &[Part], which: &[usize], slot: u32) -> bool
+    ensures { result ≡ apart parts.now which.now slot }
+{
+    let [index, later @ ..] = which else { return true };
+    if *index >= parts.len() || parts[*index].slot == slot {
+        return false;
+    }
+    distinct(parts, later, slot)
+}
+
+/// Keep looking after finding the requested part. A short or extra answer has no interpretation.
+#[total]
+fn locate(
+    parts: &[Part], which: &[usize], at: usize, start: usize, rows: usize, found: Option<(usize, usize)>,
+) -> Option<(usize, usize)>
+    requires { start ≤ rows }
+    requires { rows ≤ 192 }
+    ensures { result ≡ located parts.now which.now at start rows found }
+{
+    let [index, later @ ..] = which else {
+        return if start == rows { found } else { None };
+    };
+    if *index >= parts.len() {
+        return None;
+    }
+    let part = &parts[*index];
+    let (old, count) = size_of(DECODE, part);
+    if count == 0 || count > UNSURE || count > rows - start || !distinct(parts, later, part.slot) {
+        return None;
+    }
+    let found = if *index == at { Some((start + old, count - old)) } else { found };
+    locate(parts, later, at, start + count, rows, found)
+}
+
+/// Reject malformed pairs anywhere. A well-formed fault only matters if its row is consumed.
+#[total]
+fn valid_rows(words: &[u32], rows: usize, size: usize) -> bool
+    requires { rows ≤ 192 }
+    ensures { result ≡ sound words.now rows size }
+{
+    if rows == 0 {
+        return words.len() == 0;
+    }
+    let Some((token, _)) = checked(words, rows, 0) else { return false };
+    if token != 4_294_967_295 && token as usize >= size {
+        return false;
+    }
+    valid_rows(after(words, 3), rows - 1, size)
+}
+
+/// For a checked order at the end of known text. The caller identifies the scored response
+/// kind, gets the session by slot and derives left from the request before this pass.
+#[total]
+pub fn route(
+    session: Session, vocabulary: &Vocabulary, forward: &Forward, parts: &[Part], at: usize, words: &[u32],
+    left: usize, prior: Fault, inject_at: Option<usize>,
+) -> Result<Taken, Session>
+    ensures { result ≡ retained session (consume vocabulary.now.words vocabulary.now.end session forward.now parts.now at words.now left prior inject_at) }
+{
+    if forward.kind != DECODE || forward.as_many || at >= parts.len() || forward.parts.len() > FEW as usize {
+        return Err(session);
+    }
+    let rows = words.len() / 3;
+    if rows > FEW as usize || !valid_rows(words, rows, vocabulary.size()) {
+        return Err(session);
+    }
+    let Some((start, count)) = locate(parts, forward.parts.as_slice(), at, 0, rows, None) else { return Err(session) };
+    if start > rows || count > rows - start {
+        return Err(session);
+    }
+    let own = front(after(words, 3 * start), 3 * count);
+    follow(session, vocabulary, parts[at].drafts.as_slice(), own, left, prior, inject_at)
+}
+
+/// Bind the session to the active request before interpreting the scored reply.
+/// A replay-only chunk has no grammar commit. The caller owns the session for id.
+#[total]
+pub fn current(
+    session: Session, vocabulary: &Vocabulary, engine: &Engine, flight: &Flight, at: usize, id: u64,
+    words: &[u32], prior: Fault, inject_at: Option<usize>,
+) -> Result<Taken, Session>
+    ensures { result ≡ retained session (active vocabulary.now.words vocabulary.now.end session engine.now flight.now at id words.now prior inject_at) }
+{
+    if at >= flight.parts.len() || flight.at >= flight.forwards.len() {
+        return Err(session);
+    }
+    let part = &flight.parts[at];
+    if part.slot >= engine.memory().count() {
+        return Err(session);
+    }
+    let Some(job) = engine.job(part.slot) else { return Err(session) };
+    let known = engine.text(part.slot).len();
+    if job.id != id || part.from < job.prompt || part.from as usize > known {
+        return Err(session);
+    }
+    if part.tokens.len() != known - part.from as usize || known >= job.end as usize {
+        return Err(session);
+    }
+    route(session, vocabulary, &flight.forwards[flight.at], flight.parts.as_slice(), at, words,
+        job.end as usize - known, prior, inject_at)
+}
