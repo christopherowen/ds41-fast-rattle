@@ -234,8 +234,7 @@ class Switch(whole.Whole):
         self.went('Keep', 'Restore')
 
     def test_drafts(self):
-        """Requests that write for longer, first alone and then two at once. An engine without drafts has nothing to show
-        here."""
+        """Requests that write for longer, first alone and then two at once. The engine has to order drafts for them."""
         self.start()
         self.ask('once upon a time', 24, 'alone')
         both = [Answer('/v1/completions', self.body(text, 12), limit=1500) for text in ('one', 'the other one')]
