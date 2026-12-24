@@ -5,7 +5,6 @@ use settings::Settings;
 use wire::agreement::{Agreement, HAS_WHOLE_EMBEDDING};
 use wire::handshake::{Greeting, Transport};
 
-pub const RANKS: u32 = 4;
 /// How many layers have their weights.
 const LAYERS: u32 = 40;
 /// The version of what the ranks say to each other.
@@ -22,11 +21,11 @@ pub const SLAB_BYTES: u64 = 2048 * 22_784 + 4 * 2_097_152;
 pub fn meet(settings: &Settings, deadline: u64) -> Started
     always io { ⊤ }
 {
-    let greeting = Greeting { transport: Transport::Roce, rank: settings.rank, ranks: RANKS, layers: LAYERS };
+    let greeting = Greeting { transport: Transport::Roce, rank: settings.rank, ranks: settings.ranks, layers: LAYERS };
     let home = Home { job: settings.job, greeting, address: settings.leader.address, port: settings.leader.port };
     let own = Agreement {
         version: VERSION,
-        ranks: 4,
+        ranks: (settings.ranks % 256) as u8,
         slots: (settings.slots % 256) as u8,
         rows: ROWS,
         context: settings.longest,

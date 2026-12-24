@@ -71,4 +71,11 @@ read-returns-clause-means it =
       floor = subst (Number args FLOOR) (sym it.floor.is) (it.number-7.ensures.value _ it.in_ok-number-7.is).0;
       chain = subst (Number args CHAIN) (sym it.chain.is) (it.number-8.ensures.value _ it.in_ok-number-8.is).0;
       checkpoints = subst (Number args CHECKPOINTS) (sym it.checkpoints.is) (it.number-9.ensures.value _ it.in_ok-number-9.is).0;
+      ranks = it.width-ranks.ensures.value;
     })
+
+pub read-returns-clause-fits : goal.read-returns-clause-fits-goal
+read-returns-clause-fits it = λ settings is. elim it.not-then-ranks-eq2.branch [
+  | inl way ↦ grind (is, way.if-ranks-eq2.is)
+  | inr way ↦ grind (is, way.if-ranks-eq2.is, way.is_some.ensures.value, way.if-is_some.is)
+]

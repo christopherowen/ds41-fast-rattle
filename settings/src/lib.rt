@@ -1,7 +1,7 @@
 //! What an engine is started with: `--name value` for each name, in any order, and each name once.
 //!
-//! The launcher gives all ranks the same, but for `--rank`. Nothing has a default here: the launcher has those. So an
-//! engine never starts with a value that nobody chose, and says which one is missing or wrong.
+//! The launcher gives all ranks the same arguments except for `--rank`. Older launchers omit `--ranks`
+//! and start four ranks. All other arguments are required.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -14,6 +14,7 @@ use links::peers::{self, Peer};
 use std::vec::Vec;
 
 pub const RANK: [u8; 6] = *b"--rank";
+pub const RANKS: [u8; 7] = *b"--ranks";
 pub const JOB: [u8; 5] = *b"--job";
 pub const BUILD: [u8; 7] = *b"--build";
 pub const WEIGHTS: [u8; 9] = *b"--weights";
@@ -37,6 +38,8 @@ pub const CHECKPOINTS: [u8; 17] = *b"--checkpoints-mib";
 #[derive(Drop)]
 pub struct Settings {
     pub rank: u32,
+    /// How many ranks there are: 2 or 4.
+    pub ranks: u32,
     /// All ranks of a cluster get the same number, and no other cluster has it.
     pub job: u64,
     /// The first 64 bits of the checksums of the programs, of the weights and of Engram's table. The ranks compare them.
@@ -115,9 +118,20 @@ pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
     let floor = number(args, &FLOOR, 3072, 4194304)? as u32;
     let chain = number(args, &CHAIN, 0, 4294967295)? as u32;
     let checkpoints = number(args, &CHECKPOINTS, 0, 4294967295)? as u32;
+    let ranks = width(args);
+    if ranks != 2 && ranks != 4 {
+        return Err(wrong(&RANKS, Why::Value));
+    }
+    if rank >= ranks {
+        return Err(wrong(&RANK, Why::Value));
+    }
+    // Only the four-rank ring supports a cable map. Fail before meeting or loading.
+    if ranks == 2 && map.is_some() {
+        return Err(wrong(&MAP, Why::Value));
+    }
     Ok(Settings {
         rank, job, build, weights, table, leader, card, other_card, index, map, cpu, pack, tokenizer, port, slots, tokens,
-        longest, floor, chain, checkpoints,
+        longest, floor, chain, checkpoints, ranks,
     })
 }
 
@@ -162,7 +176,7 @@ fn is_known(name: &[u8]) -> bool
     same(name, &RANK) || same(name, &JOB) || same(name, &BUILD) || same(name, &WEIGHTS) || same(name, &TABLE)
         || same(name, &LEADER) || same(name, &CARD) || same(name, &OTHER_CARD) || same(name, &INDEX) || same(name, &MAP) || same(name, &CPU)
         || same(name, &PACK) || same(name, &TOKENIZER) || same(name, &PORT) || same(name, &SLOTS) || same(name, &TOKENS) || same(name, &LONGEST)
-        || same(name, &FLOOR) || same(name, &CHAIN) || same(name, &CHECKPOINTS)
+        || same(name, &FLOOR) || same(name, &CHAIN) || same(name, &CHECKPOINTS) || same(name, &RANKS)
 }
 
 /// Whether each name is known, and has a value, and doesn't come again.
@@ -200,6 +214,20 @@ fn value_of(args: &[Vec<u8>], name: &[u8]) -> Option<Vec<u8>>
         rest = later;
     }
     None
+}
+
+/// Zero denotes a supplied but invalid width. Only omission selects the default.
+#[total]
+fn width(args: &[Vec<u8>]) -> u32
+    ensures { result ≡ specs.ranks_of args.now }
+{
+    let Some(value) = value_of(args, &RANKS) else {
+        return 4;
+    };
+    if same(value.as_slice(), b"2") {
+        return 2;
+    }
+    if same(value.as_slice(), b"4") { 4 } else { 0 }
 }
 
 /// The text with this name, which has to have some letters.

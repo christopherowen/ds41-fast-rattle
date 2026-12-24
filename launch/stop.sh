@@ -3,8 +3,8 @@
 #
 #   launch/stop.sh [--config FILE] [--only NAME] [--dry-run]
 #
-# Settings are those of `start.sh`: DS41_HOSTS, DS41_RUN_DIR, DS41_STOP_TIMEOUT and DS41_SSH. Rank 0 gives its clients 5
-# seconds to get the rest of their answers, and then stops all ranks. A rank that still runs after DS41_STOP_TIMEOUT
+# Settings are DS41_RANKS (2 only for --dry-run), DS41_HOSTS, DS41_RUN_DIR, DS41_STOP_TIMEOUT and DS41_SSH.
+# Rank 0 gives its clients 5 seconds to finish and then stops all ranks. A rank that still runs after DS41_STOP_TIMEOUT
 # seconds is killed. With --only, ranks of any other start stay as they are.
 
 set -euo pipefail
@@ -27,6 +27,7 @@ if [[ "$DRY" == 1 ]]; then
   for rank in $RANKS; do echo "$(label "$rank"): would stop the process that $DS41_RUN_DIR/rank$rank.pid names"; done
   exit 0
 fi
+require_supported
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ds41-stop.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 

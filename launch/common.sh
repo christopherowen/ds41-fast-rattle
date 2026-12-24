@@ -1,7 +1,6 @@
-# What `start.sh` and `stop.sh` have in common: the settings, and how to reach the four nodes.
+# The settings and nodes shared by start and stop.
 
-RANKS="0 1 2 3"
-SETTINGS="DS41_HOSTS DS41_PEERS DS41_VERBS DS41_SPARKNET_MAP DS41_SPARKNET_LIB_DIR DS41_SPARKNET_PROXY_CPU DS41_SPARKNET_QP_TIMEOUT DS41_ENGINE DS41_MOVER DS41_PICTURES DS41_PACK_DIR DS41_PACK_MANIFEST DS41_TOKENIZER
+SETTINGS="DS41_RANKS DS41_HOSTS DS41_PEERS DS41_VERBS DS41_SPARKNET_MAP DS41_SPARKNET_LIB_DIR DS41_SPARKNET_PROXY_CPU DS41_SPARKNET_QP_TIMEOUT DS41_ENGINE DS41_MOVER DS41_PICTURES DS41_PACK_DIR DS41_PACK_MANIFEST DS41_TOKENIZER
   DS41_MAX_SLOTS DS41_KV_TOKENS DS41_MAX_MODEL_LEN DS41_PORT DS41_MIN_FREE_MIB DS41_KV_FLOOR_MIB DS41_PIN_CPU
   DS41_PREFIX_CHAIN_MAX DS41_PREFIX_CKPT_HOST_MIB DS41_PREBOOT_COMPACT DS41_CUDA_LIB_DIR DS41_RUN_DIR
   DS41_HEALTH_TIMEOUT DS41_STOP_TIMEOUT DS41_SSH"
@@ -51,12 +50,22 @@ between() { is_number "${!1}" && ((${!1} >= $2 && ${!1} <= $3)) || die "$1 has t
 
 find_nodes() {
   local i j
+  case "$(declare -p DS41_RANKS 2>/dev/null || true)" in
+    "declare -a"*) die "DS41_RANKS has to be a single number" ;;
+  esac
+  DS41_RANKS="${DS41_RANKS-4}"
+  case "$DS41_RANKS" in
+    4) RANKS="0 1 2 3" ;;
+    2) RANKS="0 1"
+       [[ "${DS41_SPARKNET_MAP:-none}" == none ]] || die "DS41_SPARKNET_MAP requires four ranks" ;;
+    *) die "DS41_RANKS has to be 2 or 4" ;;
+  esac
   if ! declare -p DS41_HOSTS >/dev/null 2>&1; then DS41_HOSTS="spark-01 spark-02 spark-03 spark-04"; fi
   if ! declare -p DS41_SSH >/dev/null 2>&1; then DS41_SSH="ssh -o BatchMode=yes -o ConnectTimeout=10"; fi
   words_of DS41_HOSTS; HOSTS=(${WORDS[@]+"${WORDS[@]}"})
   words_of DS41_SSH; SSH=(${WORDS[@]+"${WORDS[@]}"})
   [[ ${#SSH[@]} -ge 1 ]] || die "DS41_SSH is empty"
-  [[ ${#HOSTS[@]} -eq 4 ]] || die "DS41_HOSTS has to name 4 nodes, not ${#HOSTS[@]}"
+  [[ ${#HOSTS[@]} -eq "$DS41_RANKS" ]] || die "DS41_HOSTS has to name $DS41_RANKS nodes, not ${#HOSTS[@]}"
   for i in $RANKS; do
     [[ "${HOSTS[$i]}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$ ]] || die "rank $i can't run on '${HOSTS[$i]}'"
     for ((j = 0; j < i; j++)); do
@@ -66,6 +75,11 @@ find_nodes() {
   DS41_RUN_DIR="${DS41_RUN_DIR:-~/.cache/ds41-rattle}"
   DS41_STOP_TIMEOUT="${DS41_STOP_TIMEOUT:-10}"
   between DS41_STOP_TIMEOUT 1 3600
+}
+
+# Until the deployed mover can confirm support, even a stop could hit ranks of a four-node run.
+require_supported() {
+  [[ "$DS41_RANKS" == 4 ]] || die "two ranks require mover support and are available only with --dry-run"
 }
 
 # Runs a script on a node, with these arguments.

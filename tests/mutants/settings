@@ -1,6 +1,6 @@
-    let rank = number(args, &RANK, 0, 3)? as u32;
+    if rank >= ranks {
 =>
-    let rank = number(args, &RANK, 0, 4)? as u32;
+    if rank == ranks {
 ----
     let slots = number(args, &SLOTS, 1, 64)? as u32;
 =>
@@ -61,3 +61,31 @@
     let map = path(args, &MAP)?;
 =>
     let map = path(args, &TOKENIZER)?;
+----
+    if rank >= ranks {
+=>
+    if rank > ranks {
+----
+    if same(value.as_slice(), b"4") { 4 } else { 0 }
+=>
+    if same(value.as_slice(), b"4") { 2 } else { 0 }
+----
+    let Some(value) = value_of(args, &RANKS) else {
+        return 4;
+=>
+    let Some(value) = value_of(args, &RANKS) else {
+        return 2;
+----
+    if same(value.as_slice(), b"2") {
+        return 2;
+=>
+    if same(value.as_slice(), b"2") {
+        return 4;
+----
+    if same(value.as_slice(), b"4") { 4 } else { 0 }
+=>
+    if same(value.as_slice(), b"4") { 4 } else { 2 }
+----
+    if ranks == 2 && map.is_some() {
+=>
+    if ranks == 4 && map.is_some() {

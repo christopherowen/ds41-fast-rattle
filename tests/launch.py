@@ -81,6 +81,81 @@ def runs(pid):
         return False
 
 
+class Preview(unittest.TestCase):
+    """No nodes or processes. Even an attempted connection fails this test."""
+    pair = dict(DS41_RANKS='2', DS41_HOSTS='alpha beta', DS41_PEERS='10.0.0.1:29610,10.0.0.2:29610')
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.ssh = self.root / 'ssh'
+        self.ssh.write_text('#!/bin/bash\ntouch "$TMPDIR/contacted"\nexit 79\n')
+        self.ssh.chmod(0o755)
+
+    def call(self, script, *args, status=0, **settings):
+        env = dict(PATH=f"{self.root}:{os.environ['PATH']}", TMPDIR=str(self.root), DS41_SSH=str(self.ssh))
+        done = subprocess.run(['bash', LAUNCH / script, *args], env={**env, **settings},
+                              capture_output=True, text=True, timeout=10)
+        said = done.stdout + done.stderr
+        self.assertFalse((self.root / 'contacted').exists(), said)
+        self.assertEqual(done.returncode, status, said)
+        return said
+
+    def test_four(self):
+        for opts in ({}, {'DS41_RANKS': '4'}):
+            said = self.call('start.sh', '--dry-run', **opts)
+            self.assertEqual(said.count('--rank '), 4)
+            self.assertNotIn('--ranks', said)
+            self.assertNotIn('check its pack table', said)
+            self.assertIn('ds41-pack-tp4/rank3.ds41', said)
+            self.assertEqual(self.call('stop.sh', '--dry-run', **opts).count('would stop'), 4)
+
+    def test_two(self):
+        opts = ('--dry-run', '--config', LAUNCH / 'pair.conf.example')
+        said = self.call('start.sh', *opts)
+        self.assertIn('check its pack table against ~/models/ds41-pack-tp2/pack_manifest.json', said)
+        lines = [line for line in said.splitlines() if line.startswith('rank ')]
+        self.assertEqual(len(lines), 2)
+        for i, line in enumerate(lines):
+            self.assertIn(f'rank {i} (spark-0{i+1})', line)
+            self.assertIn(f'--rank {i} --pack ~/models/ds41-pack-tp2/rank{i}.ds41', line)
+            self.assertEqual(line.count('--ranks 2'), 1)
+            self.assertIn('--leader 198.51.100.11:29610 ', line)
+            self.assertIn('--map none ', line)
+        self.assertEqual(self.call('stop.sh', *opts).count('would stop'), 2)
+        said = self.call('start.sh', '--dry-run', DS41_PACK_DIR='/custom', **self.pair)
+        self.assertIn('--pack /custom/rank1.ds41', said)
+        edge = dict(self.pair, DS41_PEERS='10.0.0.1:65371,10.0.0.2:65535')
+        self.assertIn('--leader 10.0.0.1:65371', self.call('start.sh', '--dry-run', **edge))
+
+    def test_refuse(self):
+        for script in ('start.sh', 'stop.sh'):
+            self.assertIn('only with --dry-run', self.call(script, status=1, **self.pair))
+        for key, value, why in [
+            ('DS41_RANKS', '4', 'name 4 nodes'), ('DS41_RANKS', '3', '2 or 4'),
+            ('DS41_RANKS', '02', '2 or 4'), ('DS41_RANKS', '', '2 or 4'),
+            ('DS41_HOSTS', 'a b c d', 'name 2 nodes'), ('DS41_HOSTS', 'a a', 'both on'),
+            ('DS41_PEERS', '10.0.0.1:1', '2 addresses'), ('DS41_PEERS', '10.0.0.1:1,10.0.0.1:1', 'repeats'),
+            ('DS41_PEERS', '10.0.0.1:1,10.0.0.2:1,', '2 addresses'),
+            ('DS41_PEERS', '256.0.0.1:1,10.0.0.2:1', 'invalid address'),
+            ('DS41_PEERS', '0.0.0.0:1,10.0.0.2:1', 'invalid address'),
+            ('DS41_PEERS', '10.0.00.1:1,10.0.0.2:1', 'invalid address'),
+            ('DS41_PEERS', '10.0.0.1:1,10.0.0.2:65536', 'invalid address'),
+            ('DS41_PEERS', '10.0.0.1:65372,10.0.0.2:1', 'at most 65371'),
+            ('DS41_SPARKNET_MAP', '/ring.json', 'requires four'),
+            ('DS41_VERBS', 'a:3,a:3', 'different cards'), ('DS41_VERBS', 'a:256,b:256', 'index from'),
+            ('DS41_VERBS', 'a' * 64 + ':3,b:3', '63 bytes'),
+        ]:
+            with self.subTest(key=key, value=value):
+                said = self.call('start.sh', '--dry-run', status=1, **{**self.pair, key: value})
+                self.assertIn(why, said)
+        self.assertIn('name 4 nodes', self.call('start.sh', '--dry-run', status=1, DS41_HOSTS='a b'))
+        conf = self.root / 'invalid.conf'
+        conf.write_text('DS41_RANKS=(2 4)\n')
+        self.assertIn('single number', self.call('start.sh', '--dry-run', '--config', conf, status=1, **self.pair))
+
+
 class Launch(unittest.TestCase):
     def setUp(self):
         self.nodes = Path(tempfile.mkdtemp(prefix='launch-'))
@@ -188,7 +263,7 @@ class Launch(unittest.TestCase):
         for name in ('--job', '--build', '--weights', '--table'):
             self.assertTrue(0 < int(seen[0][name]) < 2 ** 64)
         known = set(re.findall(r'\*b"(--[a-z-]+)"', (LAUNCH.parent / 'settings/src/lib.rt').read_text()))
-        self.assertEqual(set(seen[0]) | {'--rank', '--pack', '--tokenizer', '--map'}, known)
+        self.assertEqual(set(seen[0]) | {'--rank', '--pack', '--tokenizer', '--map'}, known - {'--ranks'})
         self.assertEqual((seen[0]['--slots'], seen[0]['--leader'], seen[0]['--gid']), ('32', '10.0.0.1:29610', '3'))
         status, said = self.call('start.sh')
         self.assertEqual(status, 1)

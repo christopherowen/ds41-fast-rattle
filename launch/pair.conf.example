@@ -1,0 +1,7 @@
+# Preview a two-rank cluster with launch/start.sh --dry-run --config launch/pair.conf.example.
+# A pair uses two network cards per host. The SparkNet ring map applies only to four ranks.
+# Only dry runs are available until the deployed mover supports two ranks.
+DS41_RANKS=2
+DS41_HOSTS=(spark-01 spark-02)
+DS41_PEERS=198.51.100.11:29610,198.51.100.12:29610
+DS41_VERBS=rocep1s0f0:3,roceP2p1s0f0:3

@@ -5,7 +5,7 @@ from Rattle.core.specs.Numbers.Decimal use ReadsAs
 from Rattle.links.specs.Peers use are_peers, peers_text
 from Rattle.links.types use peers-Peer as Peer
 from Rattle.settings.types use
-    BUILD, CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, JOB, LEADER, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SLOTS, Settings,
+    BUILD, CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, JOB, LEADER, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, RANKS, SLOTS, Settings,
     TABLE, TOKENIZER, TOKENS, WEIGHTS
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
@@ -27,6 +27,13 @@ value_of _ [] = none
 value_of _ [ _ ] = none
 value_of name (one ∷ value ∷ later) = cond (same one name) (some value) (value_of name later)
 
+-- An omitted width preserves the four-rank launch. Only the bytes for "2" and "4" are valid.
+abbrev pub ranks_of : List (List ℕ) → ℕ
+ranks_of args = elim (value_of RANKS args) [
+  | none ↦ 4
+  | some text ↦ cond (same text [ 50 ]) 2 (cond (same text [ 52 ]) 4 0)
+]
+
 abbrev pub has_name : (name : List ℕ) (args : List (List ℕ)) → Bool
 has_name name args = elim (value_of name args) [ none ↦ false | some _ ↦ true ]
 
@@ -38,7 +45,7 @@ abbrev pub is_known : (name : List ℕ) → Bool
 is_known name =
     is_one_of name
       [ RANK, JOB, BUILD, WEIGHTS, TABLE, LEADER, CARD, OTHER_CARD, INDEX, MAP, CPU, PACK, TOKENIZER, PORT, SLOTS,
-        TOKENS, LONGEST, FLOOR, CHAIN, CHECKPOINTS ]
+        TOKENS, LONGEST, FLOOR, CHAIN, CHECKPOINTS, RANKS ]
 
 -- Each name is known, has a value, and doesn't come again.
 abbrev pub all_fine : List (List ℕ) → Bool
@@ -88,10 +95,14 @@ pub record Means (args : List (List ℕ)) (it : Settings) : Type 0 where
   pub floor : Number args FLOOR it.floor
   pub chain : Number args CHAIN it.chain
   pub checkpoints : Number args CHECKPOINTS it.checkpoints
+  pub ranks : it.ranks ≡ ranks_of args
 
 -- What the parts below need of them.
 pub record Fits (it : Settings) : Type 0 where
   pub rank : it.rank ≤ 3
+  pub ranks : (2 ≤ it.ranks) × (it.ranks ≤ 4) × ¬ (it.ranks ≡ 3)
+  pub is_one : it.rank < it.ranks
+  pub switch_only : it.ranks ≡ 2 → (elim it.map [ some _ ↦ true | none ↦ false ]) ≡ false
   pub card : 0 < length it.card
   pub other_card : 0 < length it.other_card
   pub pack : 0 < length it.pack

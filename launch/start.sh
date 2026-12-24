@@ -8,7 +8,8 @@
 # Settings come from FILE or from the environment, and have the names of ds41-fast's launcher. So its cluster.conf works
 # here, but for DS41_ENV and what the port doesn't have: a setting that isn't known is an error. Quote paths with a `~`.
 #
-#   DS41_HOSTS           four SSH targets, rank 0 first          ("spark-01 spark-02 spark-03 spark-04")
+#   DS41_RANKS           4, or 2 with --dry-run and a switch    (4)
+#   DS41_HOSTS           one SSH target per rank, rank 0 first  ("spark-01 spark-02 spark-03 spark-04")
 #   DS41_PEERS           their IPv4:port, in the same order. Only rank 0's is used: the others connect to it
 #   DS41_VERBS           both network cards, with the same index (rocep1s0f0:3,roceP2p1s0f0:3)
 #   DS41_SPARKNET_MAP    if cables connect the Sparks in a ring, without a switch: the file on each node that says which
@@ -19,7 +20,7 @@
 #   DS41_SPARKNET_QP_TIMEOUT    how long a card waits, 2^n       (10)
 #   DS41_ENGINE          the engine on each node                 (~/ds41-run/engine)
 #   DS41_MOVER           the mover on each node                  (~/ds41-run/mover)
-#   DS41_PACK_DIR        has rank0.ds41 to rank3.ds41            (~/models/ds41-pack-tp4)
+#   DS41_PACK_DIR        one pack per rank                      (~/models/ds41-pack-tp4 or ~/models/ds41-pack-tp2)
 #   DS41_PACK_MANIFEST   what the packs were made of             (DS41_PACK_DIR/pack_manifest.json)
 #   DS41_TOKENIZER                                               (DS41_PACK_DIR/tokenizer.json)
 #   DS41_MAX_SLOTS       requests at a time, 1 to 64             (64)
@@ -59,6 +60,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -z "$CONFIG" ]] || load_config "$CONFIG"
+find_nodes
 
 DS41_PEERS="${DS41_PEERS:-198.51.100.11:29610,198.51.100.12:29610,198.51.100.13:29610,198.51.100.14:29610}"
 DS41_VERBS="${DS41_VERBS:-rocep1s0f0:3,roceP2p1s0f0:3}"
@@ -68,7 +70,7 @@ DS41_SPARKNET_PROXY_CPU="${DS41_SPARKNET_PROXY_CPU:-fast}"
 DS41_SPARKNET_QP_TIMEOUT="${DS41_SPARKNET_QP_TIMEOUT:-10}"
 DS41_ENGINE="${DS41_ENGINE:-~/ds41-run/engine}"
 DS41_MOVER="${DS41_MOVER:-~/ds41-run/mover}"
-DS41_PACK_DIR="${DS41_PACK_DIR:-~/models/ds41-pack-tp4}"
+DS41_PACK_DIR="${DS41_PACK_DIR:-~/models/ds41-pack-tp$DS41_RANKS}"
 DS41_PACK_MANIFEST="${DS41_PACK_MANIFEST:-$DS41_PACK_DIR/pack_manifest.json}"
 DS41_TOKENIZER="${TOKENS_OF:-${DS41_TOKENIZER:-$DS41_PACK_DIR/tokenizer.json}}"
 DS41_MAX_SLOTS="${SLOTS:-${DS41_MAX_SLOTS:-64}}"
@@ -84,7 +86,6 @@ DS41_PREBOOT_COMPACT="${DS41_PREBOOT_COMPACT:-1}"
 DS41_CUDA_LIB_DIR="${DS41_CUDA_LIB_DIR:-/usr/local/cuda/lib64}"
 DS41_HEALTH_TIMEOUT="${DS41_HEALTH_TIMEOUT:-900}"
 
-find_nodes
 between DS41_MAX_SLOTS 1 64
 between DS41_KV_TOKENS 1024 33554432
 between DS41_MAX_MODEL_LEN 1024 1048576
@@ -105,16 +106,38 @@ for name in DS41_SPARKNET_MAP DS41_SPARKNET_LIB_DIR DS41_ENGINE DS41_MOVER DS41_
   [[ "${!name}" != *$'\n'* ]] || die "$name has more than one line"
 done
 
+if [[ "$DS41_RANKS" == 2 ]]; then
+  CHECK_PACKS=1
+  [[ "$DS41_PEERS" != *$'\n'* && "$DS41_PEERS" != *, ]] || die "DS41_PEERS has to have 2 addresses"
+fi
 IFS=',' read -r -a PEERS <<<"$DS41_PEERS"
-[[ ${#PEERS[@]} -eq 4 ]] || die "DS41_PEERS has to have 4 addresses, not ${#PEERS[@]}"
+[[ ${#PEERS[@]} -eq "$DS41_RANKS" ]] || die "DS41_PEERS has to have $DS41_RANKS addresses, not ${#PEERS[@]}"
 for peer in "${PEERS[@]}"; do
   [[ "$peer" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[1-9][0-9]{0,4}$ ]] || die "'$peer' in DS41_PEERS isn't an address like 10.0.0.1:29610"
+  if [[ "$DS41_RANKS" == 2 ]]; then
+    IFS=.: read -r a b c d port <<<"$peer"
+    # Match the canonical form accepted by links::peers::parse.
+    for part in "$a" "$b" "$c" "$d"; do
+      is_number "$part" && ((part <= 255)) || die "invalid address $peer"
+    done
+    ((a + b + c + d > 0 && port <= 65535)) || die "invalid address $peer"
+  fi
 done
 LEADER="${PEERS[0]}"
+if [[ "$DS41_RANKS" == 2 ]]; then
+  # links::meet reserves the ports above the leader for the rank connections.
+  (( ${LEADER##*:} <= 65371 )) || die "the leader port must be at most 65371"
+fi
 [[ "$DS41_VERBS" =~ ^([A-Za-z0-9_]+):([0-9]{1,3}),([A-Za-z0-9_]+):([0-9]{1,3})$ ]] || die "DS41_VERBS has to be like rocep1s0f0:3,roceP2p1s0f0:3"
 CARD="${BASH_REMATCH[1]}" OTHER_CARD="${BASH_REMATCH[3]}" GID="${BASH_REMATCH[2]}"
 # The mover uses one index for both cards.
 [[ "$GID" == "${BASH_REMATCH[4]}" ]] || die "both cards in DS41_VERBS need the same index"
+if [[ "$DS41_RANKS" == 2 ]]; then
+  [[ "${PEERS[0]}" != "${PEERS[1]}" ]] || die "DS41_PEERS repeats an address"
+  [[ "$CARD" != "$OTHER_CARD" ]] || die "DS41_VERBS needs two different cards"
+  ((${#CARD} < 64 && ${#OTHER_CARD} < 64)) || die "DS41_VERBS names must fit in 63 bytes"
+  is_number "$GID" && ((GID <= 255)) || die "DS41_VERBS needs an index from 0 to 255"
+fi
 
 # The same for all ranks, but for --rank, --build, --weights and --table. Each node finds these out itself, and the ranks
 # compare them when they meet.
@@ -124,6 +147,7 @@ JOB="$(od -An -N8 -tu8 /dev/urandom | tr -d ' \n')"
 SAME=(--job "$JOB" --leader "$LEADER" --card "$CARD" --other-card "$OTHER_CARD" --gid "$GID" --cpu "$DS41_PIN_CPU"
   --port "$DS41_PORT" --slots "$DS41_MAX_SLOTS" --kv-tokens "$DS41_KV_TOKENS" --max-model-len "$DS41_MAX_MODEL_LEN"
   --floor-mib "$DS41_KV_FLOOR_MIB" --chain "$DS41_PREFIX_CHAIN_MAX" --checkpoints-mib "$DS41_PREFIX_CKPT_HOST_MIB")
+if [[ "$DS41_RANKS" == 2 ]]; then SAME+=(--ranks 2); fi
 
 WAY="through a switch"
 [[ "$DS41_SPARKNET_MAP" == none ]] || WAY="by cables in a ring"
@@ -137,6 +161,7 @@ if [[ "$DRY" == 1 ]]; then
   done
   exit 0
 fi
+require_supported
 for peer in "${PEERS[@]}"; do
   case "$peer" in 192.0.2.* | 198.51.100.* | 203.0.113.*) die "DS41_PEERS still has the example's address $peer" ;; esac
 done
@@ -304,7 +329,7 @@ give_up() {
   trap - INT TERM
   echo "start: $1. What was started is stopped again" >&2
   wait 2>/dev/null || true
-  DS41_HOSTS="${HOSTS[*]}" DS41_RUN_DIR="$DS41_RUN_DIR" DS41_STOP_TIMEOUT="$DS41_STOP_TIMEOUT" DS41_SSH="${SSH[*]}" \
+  DS41_RANKS="$DS41_RANKS" DS41_HOSTS="${HOSTS[*]}" DS41_RUN_DIR="$DS41_RUN_DIR" DS41_STOP_TIMEOUT="$DS41_STOP_TIMEOUT" DS41_SSH="${SSH[*]}" \
     "$HERE/stop.sh" --only "$NAME" >&2 || true
   exit 1
 }
