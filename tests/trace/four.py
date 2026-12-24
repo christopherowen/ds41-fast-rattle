@@ -272,8 +272,8 @@ elif kind == 'prompt':
     rows = int(sys.argv[3]) if len(sys.argv) > 3 else 100
     run = Slots().run
     ran = {rank: {'TRACE_RAN': f'{os.environ["RAN"]}/ran{rank}'} for rank in range(4)} if 'RAN' in os.environ else {}
-    result = four('mover', LIVE, ran, orders=[message(MAP, 2, 0, 1), run(1, [(0, 0, rows, 0)], rows),
-                                         run(2, [(0, rows, 1, 0)])])
+    result = four('mover', LIVE, ran, orders=[message(MAP, 2, 0, 1), message(WARM),
+                                         run(1, [(0, 0, rows, 0)], rows), run(2, [(0, rows, 1, 0)])])
     judge(f'a prompt of {rows} tokens, and one more (the sends of the experts\' kernels are stand-ins)',
           result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'tables':
