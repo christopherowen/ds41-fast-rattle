@@ -94,6 +94,7 @@ impl Digests {
     pub fn begin(&mut self, work: &Work) -> Result<()> {
         self.taken.clear();
         self.graphs = work.kind()? == Kind::Decode;
+        dump::pass(if self.graphs { 0 } else { work.rows() });
         if self.graphs {
             let rows = last(0..work.rows());
             let at = |place| Taken { place, first: rows.start, step: 1, count: rows.len() };
@@ -176,6 +177,68 @@ impl Rows {
     pub fn show_heads(&mut self, on: On<'_>, rows: Range<usize>) -> Result<()> {
         let Some(digests) = &mut self.digests else { return Ok(()) };
         digests.take(on, HEAD, &self.input, 0..rows.len(), rows.start, 1)
+    }
+}
+
+/// Whole buffers of some layers of one pass, as files, to see how far two programs are apart. The first line of
+/// `ds41-start/dump.txt` in the home folder has the number of rows of the pass, and then the layers. The files are
+/// `ds41-start/dump/ours/ROWS.LAYER.NAME.N`, and N counts those of a name in a layer. A pass of one that writes isn't
+/// among them. Only the program `digests` does this.
+pub mod dump {
+    use crate::device::Stream;
+    use crate::error::{During, Error, Result};
+    use cuda_core::{DeviceBuffer, IntoResult, sys};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::fs;
+
+    #[derive(Default)]
+    struct State {
+        folder: String,
+        rows: usize,
+        layers: Vec<usize>,
+        layer: usize,
+        counts: HashMap<String, usize>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<State> = RefCell::default();
+    }
+
+    pub(super) fn pass(rows: usize) {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let said = fs::read_to_string(format!("{home}/ds41-start/dump.txt")).unwrap_or_default();
+        let mut numbers = said.split_whitespace().filter_map(|word| word.parse::<usize>().ok());
+        let wanted = numbers.next() == Some(rows);
+        let layers = if wanted { numbers.collect() } else { Vec::new() };
+        let folder = format!("{home}/ds41-start/dump/ours");
+        STATE.set(State { folder, rows, layers, ..State::default() });
+    }
+
+    pub fn layer(number: usize) {
+        STATE.with_borrow_mut(|all| {
+            all.layer = number;
+            all.counts.clear();
+        });
+    }
+
+    pub fn dump<T>(on: &Stream, name: &str, from: &DeviceBuffer<T>) -> Result<()> {
+        let path = STATE.with_borrow_mut(|all| {
+            if from.num_bytes() == 0 || !all.layers.contains(&all.layer) {
+                return None;
+            }
+            let count = all.counts.entry(name.to_string()).or_default();
+            *count += 1;
+            Some(format!("{}/{}.{}.{name}.{}", all.folder, all.rows, all.layer, *count - 1))
+        });
+        let Some(path) = path else { return Ok(()) };
+        on.finish()?;
+        let mut bytes = vec![0u8; from.num_bytes()];
+        // SAFETY: both have room for these bytes, and the call returns when they have been written.
+        unsafe { sys::cuMemcpyDtoH_v2(bytes.as_mut_ptr().cast(), from.cu_deviceptr(), bytes.len()) }
+            .result()
+            .during("copy a dump")?;
+        fs::write(&path, bytes).map_err(|error| Error::new(format!("{path}: {error}")))
     }
 }
 

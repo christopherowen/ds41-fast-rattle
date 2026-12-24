@@ -6,6 +6,7 @@ use super::experts::PACKED;
 use super::experts::shared::{norms_later, packed};
 use super::{Form, Halves, Layers, Rows};
 use crate::check;
+use crate::digests::dump::dump;
 use crate::error::Result;
 use crate::kernels::On;
 pub use crate::long::mixes::Places;
@@ -68,9 +69,18 @@ impl Layers {
             long.split(on, &layer.attention_mix)?;
             long.start(on, rows, &layer.attention_mix, &to, whole(layer))?;
         }
+        let of = |range: &Range<usize>, each: usize| range.start * each..range.end * each;
+        let (stream, at) = (on.stream, places(rows, &half, rank, half.from)?);
+        dump(stream, "in-codes", &*stream.read(&rows.codes, at.codes.clone())?)?;
+        dump(stream, "in-scales", &*stream.read(&rows.scales, at.scales.clone())?)?;
+        dump(stream, "in-streams", &*stream.read(&rows.streams, of(&at.streams, 4 * HIDDEN))?)?;
+        dump(stream, "in-x", &*stream.read(&rows.input, of(&at.input, HIDDEN))?)?;
+        dump(stream, "in-post", &*stream.read(&rows.shares, of(&at.attention, 4))?)?;
+        dump(stream, "in-comb", &*stream.read(&rows.crossed, of(&at.attention, 16))?)?;
         attention.run(on, half, weights, slots, pass, rows)?;
 
         let at = places(rows, &half, rank, half.first)?;
+        dump(stream, "attended", &*stream.read(&rows.attended, of(&at.made, HIDDEN))?)?;
         long.split(on, &layer.forward_mix)?;
         if norms_later(&half, &at) {
             long.halfway(on, rows, &layer.forward_mix, &at)?;
@@ -78,7 +88,13 @@ impl Layers {
             let packed: Range<usize> = packed(&half, rank, &at);
             long.halfway_and_pack(on, rows, &layer.forward_mix, &at, (packed, PACKED), half.form == Form::Blocks)?;
         }
+        dump(stream, "mid-codes", &*stream.read(&rows.codes, at.codes.clone())?)?;
+        dump(stream, "mid-scales", &*stream.read(&rows.scales, at.scales.clone())?)?;
+        dump(stream, "mid-x", &*stream.read(&rows.input, of(&at.input, HIDDEN))?)?;
+        dump(stream, "mid-post", &*stream.read(&rows.shares, of(&at.forward, 4))?)?;
+        dump(stream, "mid-comb", &*stream.read(&rows.crossed, of(&at.forward, 16))?)?;
         experts.run_shared(on, half, weights, pass.images(), rows, long, &at)?;
+        dump(stream, "made", &*stream.read(&rows.made, of(&at.made, HIDDEN))?)?;
         if !half.goes_on {
             return long.end(on, rows, &at);
         }

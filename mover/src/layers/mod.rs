@@ -9,12 +9,13 @@ pub mod shared;
 
 use crate::device::{Device, Event};
 use crate::digests::Digests;
+use crate::digests::dump::dump;
 use crate::engram::{Engram, MADE};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::long::Long;
 use crate::memory::Buffer;
-use crate::model::{HIDDEN, RANKS};
+use crate::model::{HIDDEN, RANKS, SCALED};
 use crate::pass::Pass;
 use crate::products::Large;
 use crate::slots::Slots;
@@ -124,6 +125,22 @@ impl Scores {
 }
 
 impl Rows {
+    /// What goes into half a layer, and how its output goes into the streams.
+    pub fn dump_halfway(
+        &self, on: On<'_>, half: &str, (rows, kept): (usize, usize), [first, mixes]: [usize; 2],
+    ) -> Result<()> {
+        let (stream, all) = (on.stream, first..first + rows);
+        let of = |range: &Range<usize>, each: usize| range.start * each..range.end * each;
+        let mixes = mixes..mixes + kept;
+        dump(stream, &format!("{half}-codes"), &*stream.read(&self.codes, of(&all, HIDDEN))?)?;
+        dump(stream, &format!("{half}-scales"), &*stream.read(&self.scales, of(&all, HIDDEN / SCALED))?)?;
+        dump(stream, &format!("{half}-x"), &*stream.read(&self.input, of(&all, HIDDEN))?)?;
+        let streams = if half == "in" { &self.streams } else { &self.next };
+        dump(stream, &format!("{half}-streams"), &*stream.read(streams, of(&all, 4 * HIDDEN))?)?;
+        dump(stream, &format!("{half}-post"), &*stream.read(&self.shares, of(&mixes, 4))?)?;
+        dump(stream, &format!("{half}-comb"), &*stream.read(&self.crossed, of(&mixes, 16))?)
+    }
+
     /// For passes of up to `most` rows. The original adds up to three rows to some passes, so that each rank has as
     /// many, and has eight more in `d_h4_b`.
     pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
@@ -193,6 +210,7 @@ impl Layers {
         }
         let (number, count, kept) = (half.layer, half.rows(), half.kept());
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
+        crate::digests::dump::layer(number);
         if layer.engram.is_some() {
             engram.run(on, half, weights, pass.images(), rows)?;
         }
@@ -214,7 +232,9 @@ impl Layers {
         } else if !parted && kept > 0 {
             rows.share(on, &layer.attention_mix, count, kept)?;
         }
+        rows.dump_halfway(on, "in", (count, kept), [0, 0])?;
         self.attention.run(on, half, weights, slots, pass, rows)?;
+        dump(on.stream, "attended", &*on.stream.read(&rows.output, ..kept * HIDDEN)?)?;
         if kept == 0 {
             return Ok(());
         }
@@ -224,8 +244,10 @@ impl Layers {
         } else {
             rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
             rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;
+            rows.dump_halfway(on, "mid", (kept, kept), [0, half.first])?;
             self.experts.run(on, half, weights, pass.images(), rows)?;
         }
+        dump(on.stream, "made", &*on.stream.read(&rows.output, ..kept * HIDDEN)?)?;
         if !half.goes_on {
             return rows.update(on, half.first, kept);
         }

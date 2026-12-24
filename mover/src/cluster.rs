@@ -20,6 +20,7 @@ mod sums;
 
 use crate::cards::{Answer, Order};
 use crate::check;
+use crate::digests::dump::dump;
 use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::kernels::Kernels;
@@ -255,7 +256,9 @@ impl Ring for Cluster {
     }
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
-        self.together(|| self.add_up(on, values, meanwhile))
+        dump(on, "sum-in", values)?;
+        self.together(|| self.add_up(on, values, meanwhile))?;
+        dump(on, "sum-out", values)
     }
 
     fn sum_placed(
@@ -319,11 +322,14 @@ impl Ring for Cluster {
     }
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
-        self.together(|| self.gather_bytes(on, None, all))
+        self.together(|| self.gather_bytes(on, None, all))?;
+        dump(on, "gather-out", all)
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        self.together(|| self.gather_bytes(on, Some(own), all))
+        dump(on, "gather-in", own)?;
+        self.together(|| self.gather_bytes(on, Some(own), all))?;
+        dump(on, "gather-out", all)
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
@@ -344,7 +350,9 @@ impl Ring for Cluster {
     }
 
     fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
-        self.together(|| self.sum_quarters(on, values, own))
+        dump(on, "owners-in", values)?;
+        self.together(|| self.sum_quarters(on, values, own))?;
+        dump(on, "owners-out", own)
     }
 
     fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
