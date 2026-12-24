@@ -318,7 +318,9 @@ class Whole(unittest.TestCase):
     def stop(self):
         """All eight processes end well, and nothing is left over."""
         status, said = self.call('stop.sh')
-        self.assertEqual((status, said.count('has ended')), (0, 4), said + self.logs())
+        # Rank 0 stops the others too, so one may have ended before its own signal. None has to be killed.
+        ends = said.count('has ended') + said.count('had ended already')
+        self.assertEqual((status, ends), (0, 4), said + self.logs())
         for rank in range(4): self.assertIn('the mover ended with 0, the engine with 0', self.log(rank), self.logs())
         self.nothing_runs()
 
