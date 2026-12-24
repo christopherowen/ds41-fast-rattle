@@ -568,6 +568,18 @@ class Whole(unittest.TestCase):
 
     # ---- The tests
 
+    def test_a_start_a_stream_and_a_stop(self):
+        """The least that has to work, and how long each step took. On a slow computer this comes first."""
+        def at(what): print(f'{what} at {time.monotonic() - began:.0f} s', file=sys.stderr, flush=True)
+        began = time.monotonic()
+        self.start()
+        at('it runs')
+        self.ask(random.Random(11), 'text', True, prompt='one stream', most=40)
+        at('the stream was right')
+        self.stop()
+        at('it has stopped')
+        print(self.logs(), file=sys.stderr, flush=True)
+
     def test_pages(self):
         self.start()
         self.assertEqual(Answer('/health_generate').whole().status, 200)
@@ -830,6 +842,25 @@ class Whole(unittest.TestCase):
         self.assertEqual(resume, 'ds41_prefix_requests_total{outcome="resume"} 1')
         self.stop()
 
+    def test_the_first_question_of_the_guide(self):
+        """The command of `docs/running.md` that asks for the first answer. Without its `reasoning_effort` there are
+        only thoughts, as the guide says."""
+        guide = (HERE.parent / 'docs' / 'running.md').read_text().split('## 5. The start\n')[1]
+        command = next(block.split('```')[0] for block in guide.split('```sh\n') if block.startswith('curl '))
+        effort = '"reasoning_effort": 0, '
+        self.assertEqual((command.count(':8199/'), command.count(effort)), (1, 1))
+        self.start()
+        for command, there, missing in ((command, 'content', 'reasoning_content'),
+                                        (command.replace(effort, ''), 'reasoning_content', 'content')):
+            done = subprocess.run(['bash', '-c', command.replace(':8199/', f':{PORT}/')], capture_output=True,
+                                  text=True, timeout=100 * SLOWER)
+            print(done.stdout, file=sys.stderr, flush=True)
+            self.assertNotIn('\n', done.stdout.strip())
+            message = json.loads(done.stdout)['choices'][0]['message']
+            self.assertTrue(message.get(there), message)
+            self.assertFalse(message.get(missing), message)
+        self.stop()
+
     def test_stop_texts(self):
         self.start()
         dice = random.Random(4)
@@ -955,16 +986,17 @@ class Whole(unittest.TestCase):
     @unittest.skipUnless(STRACE, 'this needs strace')
     def test_held_at_the_last_order(self):
         """Rank 0 is held for 5 seconds after it told its own mover to stop. There are only 3 for that order, and all
-        have done it when rank 0 goes on. How many orders come before the last can differ, so it may take some tries."""
+        have done it when rank 0 goes on. Which one is the last is known from the start before. The request is always
+        the same, or some would take more passes than others. It may still take some tries."""
         self.hold()
         self.start()
-        self.works()
+        self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
         self.stop()
         for _ in range(6):
             orders = sum(line.startswith('write(') for line in self.calls())
             self.hold(f'write:delay_exit=5000000:when={orders}')
             self.start()
-            self.works()
+            self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
             self.stop()
             last = [line for line in self.calls() if line.startswith('write(3,')][-1]
             if 'DELAYED' in last: return
