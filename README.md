@@ -55,7 +55,7 @@ the engine's drafts, its pictures, answers by a grammar, and the requests of `/v
 | `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
 | `replies` | The answers that `/v1/responses` keeps, so that a later request can go on from one. A conversation is a chain of turns, and answers to the same turn share all before it. It keeps all its items in order for as long as an answer or a request needs it, whatever is deleted. After each call there are no more answers and bytes than the limits say, and none that is too old. The first to go is the one that nobody asked for longest | Proved, with sizes that `replies` counts itself |
 | `gauges` | What the server counts itself, and the whole answer to `/metrics`. Whoever reads the text line by line finds each name with its number, and no others. The server's numbers follow from all that has happened. Each bucket has the count of all times up to its bound. In the text no bucket has less than the one before it, and the last one has the count of all. Fractions have the digits that `{:.6}` gives, and the text has at most 12,000 bytes | Proved, without floats |
-| `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved. DeepSeek's own file hasn't been tried |
+| `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved |
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
 | `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved. Nothing calls it yet |
 | `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. `/v1/responses` isn't there yet, nor grammars and the pixels of pictures |
@@ -124,7 +124,7 @@ research preview that its authors say isn't maintained or audited.
 | `engram` | `ExactHash`, `BalancedShardHeaderV2`, `EngramCoalescingPlan`, `SessionEngramReplayCache`, `compute_safe_engram_cache_mib`, and copies of the lines that share rows out | 46,000 questions, with 75,000 tokens hashed and 780,000 looks into the cache, all the same. `mover-engram` was asked the same. With it, four processes also fetched rows from made-up tables, [with what goes wrong](mover-engram/README.md#how-it-was-checked) |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
 | `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
-| `chat` | `encoding1214.rs` of the server | 300,000 conversations, as they are and with their messages in order, those that it refuses too. All the same but for 2,566 and 3,575 with an image where the prompt has no place for one: `chat` refuses these |
+| `chat` | `encoding1214.rs` of the server | 20,000 conversations, as they are and with their messages in order, those that it refuses too. All the same but for 170 and 226 with an image where the prompt has no place for one: `chat` refuses these |
 | `shelf` and `label` | `nvme_kv::Store` and `Writer`, with real files | 42,000 calls and 16,000 records. The file is the same byte by byte, also after 3,400 starts with 970 damaged entries, but for [what differs on purpose](docs/port.md#where-it-differs-from-the-c-on-purpose). The C++'s `nvme_kv_ctl.py` reads it too. Then 2,200 power cuts, which kept, lost or tore any write that wasn't synced: each record that was found had all of its data, and none was missing |
 | `recall` | `Index`, `rows_left`, `stored_len`, the chains, `SegmentList`, `Reader` with real files, and copies of `Writer::pace` and `nvme_kv_spill_one_locked` | 200,000 questions of one record, 21,000 searches, 10,000 payloads, 1,200 records read and 1.1 million other steps, all the same but for what differs on purpose: 755 searches gave a better answer |
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
@@ -139,7 +139,7 @@ research preview that its authors say isn't maintained or audited.
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
 | `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
-| `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64`, and `{:.6}` | 100,000 texts, 100,000 floats and 100,000 quotients, all the same |
+| `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64`, `{:.6}`, and the fewest digits that read as an `f64` | 1,000,000 texts, 1,000,000 floats and 1,000,000 quotients, and the fewest digits of 2,000,000 texts, all the same |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
@@ -207,13 +207,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gauges` | 26 of 26 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
-| `chat` | 30 of 30 | |
+| `chat` | 30 of 30 | That was with `order`, which is gone from `chat`. The 23 that are left haven't run without it |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
 | `lists` | 26 of 26 | |
 | `json` | 24 of 24 | |
-| `decimal` | 53 of 53 | |
+| `decimal` | 53 of 53 | That was before the ways without long numbers. The bugs for the present code are written, but they haven't run |
 | `http` | 33 of 33 | |
 | `responses` | not yet run: 34 are written | |
 | `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
