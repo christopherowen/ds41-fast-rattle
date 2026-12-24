@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.lead.types use Span
 from Rattle.pool.types use Copied
-from Rattle.serve.specs.Forks use copies_of
+from Rattle.serve.specs.Forks use copies_of, tables_of
 from Rattle.serve.types use Engine, Fork, Part
 from Rattle.share.types use Rows, Work
 from native.Bool use ltb
@@ -52,24 +52,25 @@ work_of copies engine span parts = record {
 }
 
 -- A branch is one more part, with a slot and pages of its own.
-abbrev pub rows_of_fork : Fork → Rows
-rows_of_fork fork = record {
+abbrev pub rows_of_fork : (tables : List (List ℕ)) → Part → Fork → Rows
+rows_of_fork tables part fork = record {
   slot = fork.part.slot;
   from = fork.part.from;
   tokens = fork.part.tokens;
   drafts = fork.part.drafts;
-  tables = fork.tables;
+  tables = tables_of tables part fork;
 }
 
-abbrev pub fork_rows : List Fork → List Rows
-fork_rows [] = []
-fork_rows (fork ∷ rest) = rows_of_fork fork ∷ fork_rows rest
+abbrev pub fork_rows : (tables : List (List ℕ)) → Part → List Fork → List Rows
+fork_rows _ _ [] = []
+fork_rows tables part (fork ∷ rest) = rows_of_fork tables part fork ∷ fork_rows tables part rest
 
-abbrev pub with_forks : Work → List Fork → Work
-with_forks work forks = record {
+-- `tables` are those of all slots, and `part` is the one that has these branches.
+abbrev pub with_forks : (tables : List (List ℕ)) → Part → Work → List Fork → Work
+with_forks tables part work forks = record {
   copies = work.copies ++ copies_of forks;
   kind = work.kind;
   from = work.from;
   to = work.to;
-  parts = work.parts ++ fork_rows forks;
+  parts = work.parts ++ fork_rows tables part forks;
 }

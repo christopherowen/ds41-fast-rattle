@@ -17,7 +17,8 @@ from Rattle.serve.crate.proofs.Lists use not-none, same-some, which
 from Rattle.serve.specs use
     Beside, IsPart, Passed, Planned, Sane, Took, held_by, is_bad, job_of, nothing, on_branch, stop_of, text_of
 from Rattle.serve.specs.Forks use
-    Apart_forks, Forked, IsFork, Joined, Ran_with, Taken_over, branches_of, chosen, copies_of, first_token, unless_fault, won_of
+    Apart_forks, Forked, IsFork, Joined, Ran_with, Taken_over, branches_of, chosen, copies_of, first_token, tables_of,
+    unless_fault, won_of
 from Rattle.serve.specs.Right use Apart, Right, Writes, all_rows, good_rows
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -235,7 +236,8 @@ mod _ {engine after : Engine} (sane : Sane engine.memory engine.texts engine.job
   }
 
   mod _ {model : Model} {rows : Rows ℕ} {start ran cells : Cells ℕ} (right : Right model rows start engine)
-      (reads-forks : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → Reads rows start fork.tables 0 (take part.from text))
+      (reads-forks : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
+          → Reads rows start (tables_of tables part fork) 0 (take part.from text))
       (did : Ran_with model rows tables part forks given forked start ran)
       (joined : Joined tables part forks (won_of chose answer.reason answer.tokens) ran cells) where
     inside : part.slot < engine.memory.count
@@ -286,7 +288,7 @@ mod _ {engine after : Engine} (sane : Sane engine.memory engine.texts engine.job
           Follows model before fork.part.drafts answers
           × ((source i : ℕ) → source < 4 → entries_of fork.part.from source ≤ i
             → i < entries_of (length (take (fork.part.from + healthy answers) (before ++ fork.part.drafts))) source
-            → ran (page_of fork.tables 0 source i) (i % 64)
+            → ran (page_of (tables_of tables part fork) 0 source i) (i % 64)
               ≡ rows source (take (tokens_for source i) (take (fork.part.from + healthy answers) (before ++ fork.part.drafts))))
     fork-computed won =
         did.forks_right alone-part alone-forks won.at won.fork (take part.from text) won.there history-size history-reads

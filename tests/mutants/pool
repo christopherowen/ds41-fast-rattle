@@ -249,13 +249,13 @@ let count = (if held < wanted { wanted } else { held }) - whole;
 =>
 let count = wanted - whole;
 ----
-tables.push(self.pool.lend(table, whole, at, count));
+pages.push(self.pool.spares(at, count));
 =>
-tables.push(self.pool.lend(table, whole, taken, count));
+pages.push(self.pool.spares(taken, count));
 ----
-tables.push(self.pool.lend(table, whole, at, count));
+pages.push(self.pool.spares(at, count));
 =>
-tables.push(self.pool.lend(table, whole + 1, at, count - 1));
+pages.push(self.pool.spares(at, if entries % 64 == 0 { count } else { 1 }));
 ----
             at += count;
 
@@ -270,3 +270,7 @@ self.free[at]
 pages.push(self.spare(at + next));
 =>
 pages.push(self.spare(at));
+----
+    (entries_of(tokens, source) / 64) as usize
+=>
+    pages_for(entries_of(tokens, source))

@@ -28,8 +28,9 @@ pub struct Slots {
 /// The pages that a slot has for one pass, and doesn't keep.
 #[derive(Drop)]
 pub struct Lent {
-    /// Those of its four tables.
-    pub tables: Vec<Vec<u32>>,
+    /// For each of its four tables those that come after the whole pages which it shares. Nobody copies the numbers of
+    /// these: a long text has thousands.
+    pub pages: Vec<Vec<u32>>,
     /// Those to copy before the pass.
     pub copies: Vec<Copied>,
 }
@@ -47,6 +48,14 @@ fn entries_of(tokens: u32, source: usize) -> u32
     ensures { result ≡ entries_of tokens source }
 {
     if source < 3 { tokens / 2 } else { tokens }
+}
+
+/// How many pages of one of its tables are full if a slot has so many tokens.
+#[total]
+pub fn full_pages(tokens: u32, source: usize) -> usize
+    ensures { result ≡ entries_of tokens source / 64 }
+{
+    (entries_of(tokens, source) / 64) as usize
 }
 
 #[total]
@@ -288,9 +297,9 @@ impl Slots {
         Some(copies)
     }
 
-    /// Tables for a slot that has the first tokens of another one for a single pass, and room for `room` tokens. Both share
-    /// the whole pages of these. The others are free pages, and they stay free: the next change of any slot may take them.
-    /// `taken` of them were lent before for the same pass.
+    /// Pages for a slot that has the first tokens of another one for a single pass, and room for `room` tokens. Both
+    /// share the whole pages of these. The others are free pages, and they stay free: the next change of any slot may
+    /// take them. `taken` of them were lent before for the same pass.
     #[total]
     pub fn lend(&self, from: usize, tokens: u32, room: u32, taken: usize) -> Option<Lent>
         requires here { 4 * from + 4 ≤ length self.now.entries }
@@ -309,7 +318,7 @@ impl Slots {
         if free < takes || free - takes < taken {
             return None;
         }
-        let (mut tables, mut copies, mut at, mut source) = (Vec::new(), Vec::new(), taken, 0);
+        let (mut pages, mut copies, mut at, mut source) = (Vec::new(), Vec::new(), taken, 0);
         while source < 4 {
             let entries = entries_of(tokens, source);
             let (held, wanted) = (pages_for(entries), pages_for(entries_of(room, source)));
@@ -318,11 +327,11 @@ impl Slots {
             if entries % 64 != 0 {
                 copies.push(Copied { from: self.pool.table(table)[whole], to: self.pool.spare(at) });
             }
-            tables.push(self.pool.lend(table, whole, at, count));
+            pages.push(self.pool.spares(at, count));
             at += count;
             source += 1;
         }
-        Some(Lent { tables, copies })
+        Some(Lent { pages, copies })
     }
 
     #[total]

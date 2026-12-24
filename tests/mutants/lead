@@ -26,9 +26,9 @@ from: span.to, to: span.from,
 =>
 
 ----
-slots.row(slot, 1)
+    tables.push(copy(slots.row(slot, 1)));
 =>
-slots.row(slot, 0)
+    tables.push(copy(slots.row(slot, 0)));
 ----
     tables.push(copy(slots.row(slot, 3)));
 
@@ -52,24 +52,33 @@ slots.row(slot, 0)
 =>
 
 ----
-        work.parts.push(rows_of_fork(fork));
+        work.parts.push(rows_of_fork(engine, part, fork));
 
 =>
 
 ----
         work.copies.extend_from_copies(fork.copies.as_slice());
-        work.parts.push(rows_of_fork(fork));
+        work.parts.push(rows_of_fork(engine, part, fork));
 =>
         let mut copies = Vec::new();
         copies.extend_from_copies(fork.copies.as_slice());
         copies.extend_from_copies(work.copies.as_slice());
         work.copies = copies;
-        work.parts.push(rows_of_fork(fork));
+        work.parts.push(rows_of_fork(engine, part, fork));
 ----
-        tables.push(copy(table.as_slice()));
-
+full_pages(part.from, 3)
 =>
-
+full_pages(fork.part.from, 3)
+----
+    if source < pages.len() {
+        all
+=>
+    if source < 3 && source < pages.len() {
+        all
+----
+joined(slots.row(slot, 2), full_pages(part.from, 2), pages, 2)
+=>
+joined(slots.row(slot, 2), full_pages(part.from, 2), pages, 1)
 ----
     let part = &fork.part;
     Rows { slot: part.slot, from: part.from,

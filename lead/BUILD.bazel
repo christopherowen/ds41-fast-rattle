@@ -7,6 +7,7 @@ rattle_library(
         "//pool",
         "//serve",
         "//share",
+        "//wire",
         "@rattle//library/std",
     ],
 )

@@ -15,7 +15,7 @@ ghost { from native.List use drop, get_or, length, set, take };
 mod slabs;
 mod slots;
 
-pub use slots::{Lent, Slots, fork_pages};
+pub use slots::{Lent, Slots, fork_pages, full_pages};
 use std::vec::Vec;
 
 /// The caller has to copy page `from` to page `to` before anything writes to either.
@@ -123,18 +123,14 @@ impl Pool {
         self.free[self.free.len() - (at + 1)]
     }
 
-    /// The first pages of a table, and then free ones, which stay free.
+    /// So many of the free pages that go out after `at` others. They stay free.
     #[total]
-    pub fn lend(&self, table: usize, shared: usize, at: usize, count: usize) -> Vec<u32>
-        requires here { table < length self.now.tables }
-        requires are_there { shared ≤ length (get_or self.now.tables table []) }
+    pub fn spares(&self, at: usize, count: usize) -> Vec<u32>
         requires some { at + count ≤ length self.now.free }
-        ensures is { result ≡ take shared (get_or self.now.tables table []) ++ spares self.now.free at count }
+        ensures is { result ≡ spares self.now.free at count }
         ensures spare { Spare self.now.free self.now.tables }
     {
-        let mut pages = Vec::new();
-        pages.extend_from_copies(self.tables[table].as_slice().split_at(shared).0);
-        let mut next = 0;
+        let (mut pages, mut next) = (Vec::new(), 0);
         while next < count {
             pages.push(self.spare(at + next));
             next += 1;

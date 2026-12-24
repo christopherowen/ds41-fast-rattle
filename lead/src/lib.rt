@@ -4,12 +4,15 @@
 #![total(derives)]
 
 ghost { from Rattle.lead.specs use all_rows, are_there, page_lists, picked, rows_of, rows_of_fork, with_forks, work_of };
+ghost { from Rattle.serve.specs.Forks use tables_of };
+ghost { from native.List use get_or, take };
 ghost { from Rattle.share.specs use after, empties, fits, work_words };
 
-use pool::Copied;
+use pool::{full_pages, Copied};
 use serve::{Engine, Fork, Part};
 use share::{Rows, Tables, Work};
 use std::vec::Vec;
+use wire::words::front;
 
 /// What a pass is for, and its layers.
 #[derive(Clone, Copy)]
@@ -81,26 +84,52 @@ impl Others {
     }
 }
 
-/// Adds the branches of the only part to its work. For the GPU each is one more part, in a slot of its own. Its pages are
-/// copied after all others, and before anything runs.
+/// Adds the branches of `part`, the only one, to its work. For the GPU each is one more part, in a slot of its own. Its
+/// pages are copied after all others, and before anything runs.
 #[total]
-pub fn add_branches(work: &mut Work, forks: &[Fork])
-    ensures { work.new ≡ with_forks work.old forks.now }
+pub fn add_branches(work: &mut Work, engine: &Engine, part: &Part, forks: &[Fork])
+    requires { part.now.slot < engine.now.memory.count }
+    ensures { work.new ≡ with_forks engine.now.memory.slots.pool.tables part.now work.old forks.now }
 {
     for fork in forks {
         work.copies.extend_from_copies(fork.copies.as_slice());
-        work.parts.push(rows_of_fork(fork));
+        work.parts.push(rows_of_fork(engine, part, fork));
     }
 }
 
+/// The four tables of a branch of this part. The whole pages before its first token are the part's own.
 #[total]
-fn rows_of_fork(fork: &Fork) -> Rows
-    ensures { result ≡ rows_of_fork fork.now }
+pub fn tables_of(engine: &Engine, part: &Part, fork: &Fork) -> Vec<Vec<u32>>
+    requires { part.now.slot < engine.now.memory.count }
+    ensures { result ≡ tables_of engine.now.memory.slots.pool.tables part.now fork.now }
 {
+    let (slots, slot, pages) = (engine.memory().slots(), part.slot as usize, fork.pages.as_slice());
     let mut tables = Vec::new();
-    for table in fork.tables.as_slice() {
-        tables.push(copy(table.as_slice()));
+    tables.push(joined(slots.row(slot, 0), full_pages(part.from, 0), pages, 0));
+    tables.push(joined(slots.row(slot, 1), full_pages(part.from, 1), pages, 1));
+    tables.push(joined(slots.row(slot, 2), full_pages(part.from, 2), pages, 2));
+    tables.push(joined(slots.row(slot, 3), full_pages(part.from, 3), pages, 3));
+    tables
+}
+
+/// The first pages of a table, and then those that are at this place.
+#[total]
+fn joined(table: &[u32], whole: usize, pages: &[Vec<u32>], source: usize) -> Vec<u32>
+    ensures { result ≡ take whole table.now ++ get_or pages.now source [] }
+{
+    let mut all = copy(front(table, whole));
+    if source < pages.len() {
+        all.extend_from_copies(pages[source].as_slice());
     }
+    all
+}
+
+#[total]
+fn rows_of_fork(engine: &Engine, part: &Part, fork: &Fork) -> Rows
+    requires { part.now.slot < engine.now.memory.count }
+    ensures { result ≡ rows_of_fork engine.now.memory.slots.pool.tables part.now fork.now }
+{
+    let tables = tables_of(engine, part, fork);
     let part = &fork.part;
     Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
 }

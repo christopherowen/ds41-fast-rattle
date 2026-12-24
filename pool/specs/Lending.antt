@@ -4,7 +4,8 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.specs use Accounts, count, uses
 from Rattle.pool.specs.Cells use counted, in-use, once-in
-from Rattle.pool.specs.Lent use Lends, Loan, Spare, first_of, lent_copies, lent_copy, lent_table, lent_tables, spare, spares
+from Rattle.pool.specs.Lent use
+    Lends, Loan, Spare, first_of, lent_copies, lent_copy, lent_pages, lent_table, lent_tables, spare, spares
 from Rattle.pool.specs.Slots use Clean, Listed, Moves, entries_of, fork_takes, fork_takes_of, pages, sum, table_of
 from Rattle.pool.types use Copied
 from RattleGenerated.Prelude use Some, cond
@@ -260,7 +261,8 @@ mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spa
         sym is ∙ ap (copy_of loan free tables) same-one ∙ is';
   }
 
-  pub lends : Lends loan free tables (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 })
+  pub lends : Lends loan free tables
+      (record { pages = lent_pages loan free 4; copies = lent_copies loan free tables 4 })
   lends = record {
     enough = enough;
     carries = λ source few.

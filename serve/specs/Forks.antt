@@ -7,7 +7,7 @@ from Rattle.accept.types use Branch, End, Fault, Length, Reason
 from Rattle.admit.specs.Memory use is_parked
 from Rattle.pool.specs use uses
 from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of, tokens_for
-from Rattle.pool.specs.Lent use Lends, Loan, Spare, lent_of
+from Rattle.pool.specs.Lent use Lends, Loan, Spare, joined, lent_of
 from Rattle.pool.specs.Slots use entries_of, fork_takes
 from Rattle.pool.types use Copied, slots-Lent as Lent
 from Rattle.serve.specs use job_of, stop_of, text_of
@@ -65,7 +65,7 @@ fork_part part end slot forks one =
 abbrev pub with_lent : Taking → Part → (depth takes : ℕ) → Option Lent → Taking
 with_lent so_far _ _ _ None = so_far
 with_lent so_far part depth takes (Some lent) = record {
-  forks = so_far.forks ++ [ record { part = part; depth = depth; tables = lent.tables; copies = lent.copies } ];
+  forks = so_far.forks ++ [ record { part = part; depth = depth; pages = lent.pages; copies = lent.copies } ];
   slot = part.slot;
   taken = so_far.taken + takes;
 }
@@ -113,6 +113,12 @@ abbrev pub loan_of : Part → List Fork → (at : ℕ) → Fork → Loan
 loan_of part forks at fork =
     record { tokens = part.from; room = all_rows fork.part; from = part.slot; taken = taken_by part (take at forks) }
 
+-- The four tables of a branch, if the slots have these. The whole pages before its first token are those of the part's
+-- slot.
+abbrev pub tables_of : (tables : List (List ℕ)) → Part → Fork → List (List ℕ)
+tables_of tables part fork =
+    joined (record { tokens = part.from; room = all_rows fork.part; from = part.slot; taken = 0 }) tables fork.pages
+
 pub record IsFork (engine : Engine) (part : Part) (forks : List Fork) (at : ℕ) (fork : Fork) : Type 0 where
   pub inside : fork.part.slot < engine.memory.count
   pub idle : (job_of fork.part.slot engine ≡ None) × (is_parked fork.part.slot engine.memory.parked ≡ false)
@@ -124,7 +130,7 @@ pub record IsFork (engine : Engine) (part : Part) (forks : List Fork) (at : ℕ)
   pub fits : (job : Job) → job_of part.slot engine ≡ Some job → all_rows fork.part < job.end
   -- Its tables have the rows before the pass, once the copies are made. All pages that it writes to are free ones.
   pub lends : Lends (loan_of part forks at fork) engine.memory.slots.pool.free engine.memory.slots.pool.tables
-      (record { tables = fork.tables; copies = fork.copies })
+      (record { pages = fork.pages; copies = fork.copies })
 
 pub record Forked (engine : Engine) (parts : List Part) (forks : List Fork) : Type 0 where
   pub part : Part
@@ -145,12 +151,13 @@ copies_of (fork ∷ rest) = fork.copies ++ copies_of rest
 -- Nothing that a branch writes is read or written for anything else, and it reads nothing that its slot writes.
 pub record Apart_forks (tables : List (List ℕ)) (part : Part) (forks : List Fork) : Type 0 where
   pub clear : (at : ℕ) (fork : Fork) (source source' i i' : ℕ) → get_elem? forks at ≡ Some fork
-      → page_of fork.tables 0 source i ≡ page_of tables part.slot source' i' → i % 64 ≡ i' % 64
+      → page_of (tables_of tables part fork) 0 source i ≡ page_of tables part.slot source' i' → i % 64 ≡ i' % 64
       → (Writes fork.part source i → Touches part source' i' → ⊥) × (Touches fork.part source i → Writes part source' i' → ⊥)
   pub apart : (at at' : ℕ) (fork fork' : Fork) (source source' i i' : ℕ)
       → get_elem? forks at ≡ Some fork → get_elem? forks at' ≡ Some fork'
       → Writes fork.part source i → Touches fork'.part source' i'
-      → page_of fork.tables 0 source i ≡ page_of fork'.tables 0 source' i' → i % 64 ≡ i' % 64
+      → page_of (tables_of tables part fork) 0 source i ≡ page_of (tables_of tables part fork') 0 source' i'
+      → i % 64 ≡ i' % 64
       → (at ≡ at') × (source ≡ source') × (i ≡ i')
 
 -- ## What the GPU does
@@ -176,17 +183,19 @@ pub record Ran_with (model : Model) (rows : Rows ℕ) (tables : List (List ℕ))
   -- rows and tokens, until a row has numbers that aren't any.
   pub forks_right : Apart tables [ part ] → Apart_forks tables part forks
       → (at : ℕ) (fork : Fork) (history : List ℕ) → get_elem? forks at ≡ Some fork → length history ≡ part.from
-      → Reads rows before tables part.slot history → Reads rows before fork.tables 0 history → fork.depth < healthy given
+      → Reads rows before tables part.slot history → Reads rows before (tables_of tables part fork) 0 history
+      → fork.depth < healthy given
       → let text = history ++ (part.tokens ++ (take fork.depth part.drafts ++ fork.part.tokens)) in
         let answers = get_or forked at [] in
         Follows model text fork.part.drafts answers
-        × Reads_from rows after fork.tables fork.part.from
+        × Reads_from rows after (tables_of tables part fork) fork.part.from
           (take (fork.part.from + healthy answers) (text ++ fork.part.drafts))
 
 -- The first rows of a branch are copied to where the slot has room for them.
 pub record Taken_over (tables : List (List ℕ)) (part : Part) (fork : Fork) (kept : ℕ) (before after : Cells ℕ) : Type 0 where
   pub copied : (source i : ℕ) → source < 4 → entries_of fork.part.from source ≤ i → i < entries_of (fork.part.from + kept) source
-      → after (page_of tables part.slot source i) (i % 64) ≡ before (page_of fork.tables 0 source i) (i % 64)
+      → after (page_of tables part.slot source i) (i % 64)
+        ≡ before (page_of (tables_of tables part fork) 0 source i) (i % 64)
   pub rest : (page entry : ℕ) → 0 < uses page tables
       → ((source i : ℕ) → source < 4 → entries_of fork.part.from source ≤ i → i < entries_of (fork.part.from + kept) source
         → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)

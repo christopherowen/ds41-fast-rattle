@@ -203,7 +203,7 @@ impl-Engine-try_one-returns-clause-is it =
     let allowed : ltb n 4 && may_try part so_far.forks one ≡ true =
       conj {a = ltb n 4} {b = may_try part so_far.forks one} (grind only (it.len.ensures.value, it.if-len-ge4.is))
         (ap (λ those. may_try part those one) (sym it.as_slice.ensures.value) ∙ sym it.may_try.ensures.value ∙ it.if-not-may_try.is) in
-    let new : Fork = record { part = mine; depth = one.depth; tables = lent.tables; copies = lent.copies } in
+    let new : Fork = record { part = mine; depth = one.depth; pages = lent.pages; copies = lent.copies } in
     sym (ap (λ test. cond test (in_slot engine part end so_far one (idle_before engine so_far.slot)) so_far) allowed
       ∙ ap (in_slot engine part end so_far one) (sym it.idle_before-slot.ensures.value ∙ it.in-Some.is)
       ∙ ap (λ (it : Part). with_lent so_far it one.depth (fork_takes part.from (all_rows it)) (loan (all_rows it) engine.memory.slots)) (sym same)

@@ -16,10 +16,8 @@ impl-Others-work = record {
 
 abbrev pub add_branches {𝓁} : given.add_branches-given {𝓁, _}
 add_branches = record {
-  loop-fork = λ now. with_forks now.work.old now.fork-iterator ≡ with_forks now.args.work.old now.forks.now;
-}
-
-abbrev pub rows_of_fork {𝓁} : given.rows_of_fork-given {𝓁, _}
-rows_of_fork = record {
-  loop-table = λ now. now.tables ++ now.table-iterator ≡ now.fork.now.tables;
+  loop-fork = λ now.
+      let tables = now.engine.now.memory.slots.pool.tables in
+      with_forks tables now.part.now now.work.old now.fork-iterator
+        ≡ with_forks tables now.part.now now.args.work.old now.forks.now;
 }

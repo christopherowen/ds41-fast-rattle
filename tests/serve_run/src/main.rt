@@ -54,7 +54,7 @@ ghost { from native.List use length };
 use accept::Reason;
 use admit::{Admitted, Start};
 use cut::Config;
-use lead::{add_branches, Others, Span};
+use lead::{add_branches, tables_of, Others, Span};
 use order::{Order, Shape};
 use pool::Copied;
 use serve::{Answer, Engine, Fork, Part, Try, Want, Won};
@@ -125,7 +125,7 @@ fn main() -> u8
                     let step = inner.plan(read_wants(&message, &mut at), ends);
                     write_parts(&mut answer, step.engine(), step.parts());
                     let forks = step.branch(tries.as_slice());
-                    write_forks(&mut answer, forks.as_slice());
+                    write_forks(&mut answer, step.engine(), step.parts(), forks.as_slice());
                     let Some(told) = say(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts(), forks.as_slice()) else {
                         return 5;
                     };
@@ -194,7 +194,7 @@ fn main() -> u8
                             answer.push(from);
                             write_parts(&mut answer, run.engine(), run.parts());
                             let forks = run.branch(tries.as_slice());
-                            write_forks(&mut answer, forks.as_slice());
+                            write_forks(&mut answer, run.engine(), run.parts(), forks.as_slice());
                             let Some(told) = say(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts(), forks.as_slice()) else {
                                 return 5;
                             };
@@ -278,7 +278,9 @@ fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], forks:
         which.push(which.len());
     }
     let mut work = others.work(engine, span, parts, which.as_slice())?;
-    add_branches(&mut work, forks);
+    if forks.len() > 0 && parts.len() > 0 && parts[0].slot < engine.memory().count() {
+        add_branches(&mut work, engine, &parts[0], forks);
+    }
     others.tell(&work)
 }
 
@@ -520,7 +522,7 @@ fn write_part(answer: &mut Vec<u32>, engine: &Engine, part: &Option<Part>) {
     }
 }
 
-fn write_forks(answer: &mut Vec<u32>, forks: &[Fork]) {
+fn write_forks(answer: &mut Vec<u32>, engine: &Engine, parts: &[Part], forks: &[Fork]) {
     answer.push(low(forks.len() as u64));
     for fork in forks {
         answer.push(fork.depth);
@@ -528,8 +530,11 @@ fn write_forks(answer: &mut Vec<u32>, forks: &[Fork]) {
         answer.push(fork.part.from);
         write_list(answer, fork.part.tokens.as_slice());
         write_list(answer, fork.part.drafts.as_slice());
-        for table in fork.tables.as_slice() {
-            write_list(answer, table.as_slice());
+        if parts.len() > 0 && parts[0].slot < engine.memory().count() {
+            let tables = tables_of(engine, &parts[0], fork);
+            for table in tables.as_slice() {
+                write_list(answer, table.as_slice());
+            }
         }
         write_copies(answer, fork.copies.as_slice());
     }

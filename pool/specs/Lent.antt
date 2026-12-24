@@ -51,9 +51,25 @@ abbrev pub lent_copies : Loan → (free : List ℕ) → (tables : List (List ℕ
 lent_copies _ _ _ zero = []
 lent_copies loan free tables (suc source) = lent_copies loan free tables source ++ lent_copy loan free tables source
 
+-- The pages after those that are shared.
+abbrev pub lent_pages : Loan → (free : List ℕ) → (count : ℕ) → List (List ℕ)
+lent_pages _ _ zero = []
+lent_pages loan free (suc source) =
+    lent_pages loan free source ++ [ spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source) ]
+
+-- The four tables of whoever has these pages. The whole pages before them are the slot's own.
+abbrev pub joined_table : Loan → (tables pages : List (List ℕ)) → (source : ℕ) → List ℕ
+joined_table loan tables pages source =
+    take (entries_of loan.tokens source / 64) (table_of loan.from source tables) ++ get_or pages source []
+
+abbrev pub joined : Loan → (tables pages : List (List ℕ)) → List (List ℕ)
+joined loan tables pages =
+    [ joined_table loan tables pages 0, joined_table loan tables pages 1, joined_table loan tables pages 2,
+      joined_table loan tables pages 3 ]
+
 abbrev pub lent_of : Loan → (free : List ℕ) → (tables : List (List ℕ)) → Option Lent
 lent_of loan free tables = cond (leb (loan.taken + fork_takes loan.tokens loan.room) (length free))
-    (Some (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 }))
+    (Some (record { pages = lent_pages loan free 4; copies = lent_copies loan free tables 4 }))
     None
 
 -- No slot has a free page, and each is there once.
@@ -65,16 +81,19 @@ pub record Spare (free : List ℕ) (tables : List (List ℕ)) : Type 0 where
 pub record Lends (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (lent : Lent) : Type 0 where
   pub enough : loan.taken + fork_takes loan.tokens loan.room ≤ length free
   -- It has what the slot has once the copies are made, and room for more.
-  pub carries : Carries lent.copies loan.tokens 0 loan.from tables lent.tables
-  pub has_room : HasRoom loan.room 0 lent.tables × HasRoom loan.tokens 0 lent.tables
+  pub carries : Carries lent.copies loan.tokens 0 loan.from tables (joined loan tables lent.pages)
+  pub has_room : HasRoom loan.room 0 (joined loan tables lent.pages)
+      × HasRoom loan.tokens 0 (joined loan tables lent.pages)
   pub clean : Clean tables lent.copies
   -- Each copy goes to one of these free pages.
   pub targets : (copy : Copied) → Listed copy lent.copies → (at : ℕ) × (loan.taken ≤ at)
       × (at < loan.taken + fork_takes loan.tokens loan.room) × (copy.to ≡ spare free at)
   -- Only the whole pages are the slot's own ones.
   pub shared : (source at : ℕ) → source < 4 → at < entries_of loan.tokens source / 64
-      → get_or (table_of 0 source lent.tables) at 0 ≡ get_or (table_of loan.from source tables) at 0
+      → get_or (table_of 0 source (joined loan tables lent.pages)) at 0 ≡ get_or (table_of loan.from source tables) at 0
   -- From the first page that isn't full, all pages are free ones.
-  pub fresh : (source at : ℕ) → source < 4 → entries_of loan.tokens source / 64 ≤ at → at < length (table_of 0 source lent.tables)
+  pub fresh : (source at : ℕ) → source < 4 → entries_of loan.tokens source / 64 ≤ at
+      → at < length (table_of 0 source (joined loan tables lent.pages))
       → (at - entries_of loan.tokens source / 64 < fork_takes_of loan.tokens loan.room source)
-        × (get_or (table_of 0 source lent.tables) at 0 ≡ spare free (first_of loan source + (at - entries_of loan.tokens source / 64)))
+        × (get_or (table_of 0 source (joined loan tables lent.pages)) at 0
+          ≡ spare free (first_of loan source + (at - entries_of loan.tokens source / 64)))

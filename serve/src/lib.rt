@@ -94,8 +94,9 @@ pub struct Fork {
     pub part: Part,
     /// How many drafts of the request come before it.
     pub depth: u32,
-    /// The pages of its four tables. The first ones are those of the slot that it comes from.
-    pub tables: Vec<Vec<u32>>,
+    /// The pages of its four tables, but for the whole ones before its first token. Those are the pages of the slot that
+    /// it comes from.
+    pub pages: Vec<Vec<u32>>,
     /// The pages to copy before the pass.
     pub copies: Vec<Copied>,
 }
@@ -487,7 +488,7 @@ impl Engine {
         let Some(lent) = self.memory.slots().lend(part.slot as usize, part.from, rows, so_far.taken) else {
             return;
         };
-        so_far.forks.push(Fork { part: mine, depth: one.depth, tables: lent.tables, copies: lent.copies });
+        so_far.forks.push(Fork { part: mine, depth: one.depth, pages: lent.pages, copies: lent.copies });
         so_far.slot = slot;
         so_far.taken += fork_pages(part.from, rows);
     }

@@ -9,7 +9,7 @@ from Rattle.pool.specs use uses
 from Rattle.pool.specs.Cells use
     Cells, Made, Reads, Rows, in-use, one-place, page_of, reads-beside, reads-carried
 from Rattle.pool.specs.Lending use inside-loan, lends, same-source
-from Rattle.pool.specs.Lent use Lends, Loan, Spare, first_of, lent_copies, lent_of, lent_tables, spare
+from Rattle.pool.specs.Lent use Lends, Loan, Spare, first_of, lent_copies, lent_of, lent_pages, spare
 from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Kept, Listed, entries_of, fork_takes, fork_takes_of, table_of
 from Rattle.pool.types use Copied, slots-Lent as Lent
 from Rattle.serve.crate.proofs.Exact use alone, more-entries, part-room, slot-room
@@ -17,7 +17,7 @@ from Rattle.serve.crate.proofs.Lists use both, is-item, not-none, same-some, whi
 from Rattle.serve.specs use IsPart, Planned, Sane, held_by, job_of, text_of
 from Rattle.serve.specs.Forks use
     Apart_forks, Forked, IsFork, copies_of, first_token, fork_part, forks_for, forks_of, idle_before, in_slot, is_idle, is_none, is_tried,
-    loan_of, may_try, most_after, none_yet, taken_by, try_all, try_one, with_lent
+    loan_of, may_try, most_after, none_yet, tables_of, taken_by, try_all, try_one, with_lent
 from Rattle.serve.specs.Right use Right, Touches, Writes, all_rows
 from Rattle.serve.types use Engine, Fork, Job, Part, Taking, Try
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -154,7 +154,7 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
     with-one so_far one slot fine may more idle (Some lent) is_lent =
         let mine = fork_part part end slot (length so_far.forks) one in
         let forks = so_far.forks in
-        let new : Fork = record { part = mine; depth = one.depth; tables = lent.tables; copies = lent.copies } in
+        let new : Fork = record { part = mine; depth = one.depth; pages = lent.pages; copies = lent.copies } in
         let (deep, rest) = both {a = ltb one.depth (length part.drafts)} may in
         let (shallow, rest') = both {a = ltb one.depth 8} rest in
         let (another, fresh) = both {a = not (eqb one.token (get_or part.drafts one.depth 0))} rest' in
@@ -175,7 +175,7 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
           fits = λ job is_job. omega only (is_end job is_job, room-left deep is_job,
             length-few (min (most_after (length forks)) (end - mine.from - 2)) (end - mine.from - 2) one.drafts (omega));
           lends = subst (λ taken. Lends (record { tokens = part.from; room = all_rows mine; from = part.slot; taken = taken }) free tables
-              (record { tables = lent.tables; copies = lent.copies })) taken
+              (record { pages = lent.pages; copies = lent.copies })) taken
             (subst (Lends loan free tables) is (lends loan is-spare has-tables enough));
         } in
         record {
@@ -208,9 +208,10 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
         }
       where
         lent-is : (loan : Loan) (test : Bool) → leb (loan.taken + fork_takes loan.tokens loan.room) (length free) ≡ test
-            → cond test (Some (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 })) None ≡ Some lent
+            → cond test (Some (record { pages = lent_pages loan free 4; copies = lent_copies loan free tables 4 })) None
+              ≡ Some lent
             → (loan.taken + fork_takes loan.tokens loan.room ≤ length free)
-              × (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 } ≡ lent)
+              × (record { pages = lent_pages loan free 4; copies = lent_copies loan free tables 4 } ≡ lent)
         lent-is loan true enough is = (grind only enough, same-some is)
         lent-is loan false _ never = absurd (grind only never)
         take-whole : (all : List Fork) → take (length all) all ≡ all
@@ -230,7 +231,7 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
           inside = is.inside; idle = is.idle; after = is.after; from = is.from; token = is.token; another = is.another; few = is.few;
           fits = is.fits;
           lends = subst (λ taken. Lends (record { tokens = part.from; room = all_rows fork.part; from = part.slot; taken = taken }) free tables
-              (record { tables = fork.tables; copies = fork.copies }))
+              (record { pages = fork.pages; copies = fork.copies }))
             (ap (taken_by part) (sym (take-front at so_far.forks new (omega only inside)))) is.lends;
         }
 
@@ -269,11 +270,12 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
       pub late : whole source ≤ i / 64
       pub inside : i / 64 - whole source < fork_takes_of part.from (all_rows fork.part) source
       pub few : first_of (loan_of part forks at fork) source + (i / 64 - whole source) < length free
-      pub is : page_of fork.tables 0 source i
+      pub is : page_of (tables_of tables part fork) 0 source i
           ≡ spare free (first_of (loan_of part forks at fork) source + (i / 64 - whole source))
 
     where-it-is : (at : ℕ) (fork : Fork) (source i : ℕ) → get_elem? forks at ≡ Some fork → Touches fork.part source i
-        → ((i / 64 < whole source) × (page_of fork.tables 0 source i ≡ page_of tables part.slot source i)) ⊎ Free_page at fork source i
+        → ((i / 64 < whole source) × (page_of (tables_of tables part fork) 0 source i ≡ page_of tables part.slot source i))
+          ⊎ Free_page at fork source i
     where-it-is at fork source i is (few, small) =
         let lent = (all at fork is).lends in
         let loan = loan_of part forks at fork in
@@ -287,7 +289,8 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
               })
         ]
 
-    not-held : (at : ℕ) (fork : Fork) (source i : ℕ) → Free_page at fork source i → uses (page_of fork.tables 0 source i) tables ≡ 0
+    not-held : (at : ℕ) (fork : Fork) (source i : ℕ) → Free_page at fork source i
+        → uses (page_of (tables_of tables part fork) 0 source i) tables ≡ 0
     not-held at fork source i page =
         ap (λ it. uses it tables) page.is
           ∙ is-spare.unused (first_of (loan_of part forks at fork) source + (i / 64 - whole source)) page.few
@@ -423,19 +426,20 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
 
       -- And each branch reads what its slot has.
       pub fork-reads : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
-          → Reads rows cells' fork.tables 0 (take part.from (text_of part.slot engine))
+          → Reads rows cells' (tables_of tables part fork) 0 (take part.from (text_of part.slot engine))
       fork-reads at fork is =
           let history = take part.from (text_of part.slot engine) in
           let size : length history ≡ part.from = length-take_of_le part.from (text_of part.slot engine) (omega only good.fits) in
           let lent = (all at fork is).lends in
-          reads-carried {rows = rows} {cells = cells} {cells' = cells'} {tables = tables} {tables' = fork.tables} 0 part.slot history clean-all made
-            (subst (λ n. Carries (copies_of forks) n 0 part.slot tables fork.tables) (sym size)
+          reads-carried {rows = rows} {cells = cells} {cells' = cells'} {tables = tables}
+            {tables' = tables_of tables part fork} 0 part.slot history clean-all made
+            (subst (λ n. Carries (copies_of forks) n 0 part.slot tables (tables_of tables part fork)) (sym size)
               (λ source few i from to below was now. elim (lent.carries source few i from to below was now) [
                 | inl same ↦ inl same
                 | inr listed ↦ inr (in-all forks at is listed)
               ]))
             (subst (λ n. HasRoom n part.slot tables) (sym size) (part-room sane sound kept {part = part} {n = part.from} good omega))
-            (subst (λ n. HasRoom n 0 fork.tables) (sym size) lent.has_room.1)
+            (subst (λ n. HasRoom n 0 (tables_of tables part fork)) (sym size) lent.has_room.1)
             (subst (λ n. Reads rows cells tables part.slot (take n (text_of part.slot engine))) (sym good.from)
               (right.reads part.slot (sane.runs part.slot good.one good.is_job).inside))
 
