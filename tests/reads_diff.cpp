@@ -111,6 +111,36 @@ int main(int argc, char** argv) {
     rng.seed(std::strtoull(argv[2], nullptr, 10));
     Words in, wanted;
     std::vector<size_t> ends;
+    // Walk to the next tensor boundary in wide arithmetic so neither padding nor size can wrap.
+    const auto place = [&](uint64_t end, uint64_t bytes, uint64_t room) {
+        in.push_back(7); put(in, end); put(in, bytes); put(in, room);
+        unsigned __int128 begin = end;
+        while (begin % 256) ++begin;
+        const auto after = begin + bytes;
+        const bool fits = bytes && after <= room;
+        wanted.push_back(fits);
+        if (fits) { put(wanted, uint64_t(begin)); put(wanted, uint64_t(after)); }
+        ends.push_back(wanted.size());
+    };
+    const uint64_t last = ~uint64_t(0);
+    place(0, 0, 0);
+    place(256, 0, 512);
+    place(0, 1, 1);
+    place(1, 1, 255);
+    place(255, 1, 256);
+    place(255, 1, 257);
+    place(256, 1, 257);
+    place(257, 1, 256);
+    place(257, 1, 513);
+    place(87936, 5898240, 5986304);
+    place(87936, 5898240, 5986303);
+    place((1ull << 32) - 1, 1ull << 32, 1ull << 33);
+    place(0, last, last);
+    place(1, last, last);
+    place(last - 255, 255, last);
+    place(last - 255, 256, last);
+    place(last - 254, 1, last);
+    place(last, 1, last);
     // Find the smallest admissible eviction count by trying all available counts.
     for (uint32_t room = 0; room <= 4; ++room)
         for (uint32_t used = 0; used <= 5; ++used)

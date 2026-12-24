@@ -20,6 +20,13 @@ pub struct Read {
     pub len: u32,
 }
 
+/// Start and exclusive end of the next nonempty tensor in the resident pack. See `reads::place`.
+pub fn place(end: u64, bytes: u64, room: u64) -> Option<(u64, u64)> {
+    let begin = end.checked_next_multiple_of(256)?;
+    let after = begin.checked_add(bytes)?;
+    (bytes != 0 && after <= room).then_some((begin, after))
+}
+
 /// How many of the unprotected experts to evict. See `reads::evictions`.
 pub fn evictions(room: u32, used: u32, misses: u32, spare: u32) -> Option<u32> {
     let free = room.checked_sub(used)?;

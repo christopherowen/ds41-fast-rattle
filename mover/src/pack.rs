@@ -351,9 +351,106 @@ impl ExpertFile {
         }
         Ok(matrices)
     }
+
+    // The writer also puts draft weights in the experts section. Remove only the triples
+    // that read() can fetch. Keep file offsets intact in self for later cache misses.
+    fn resident(&self) -> Result<(Vec<Entry>, usize)> {
+        use crate::model::{EXPERTS, HIDDEN, LAYERS};
+        let mut tensors = self.entries.values().collect::<Vec<_>>();
+        tensors.sort_by_key(|entry| entry.start);
+        let mut deferred = std::collections::HashSet::new();
+        for layer in 0..LAYERS {
+            for expert in 0..EXPERTS {
+                let mut count = 0;
+                for which in [1, 3, 2] {
+                    let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.weight");
+                    if let Some(tensor) = self.entries.get(&name) {
+                        let shape = if which == 2 { [HIDDEN, self.inner / 2] } else { [self.inner, HIDDEN / 2] };
+                        check!(tensor.kind == Kind::Fp4 && tensor.shape == shape, "wrong type or shape for `{name}`");
+                        check!(tensor.start.is_multiple_of(16), "unaligned tensor `{name}`");
+                        deferred.insert(tensor.name.as_str());
+                        count += 1;
+                    }
+                }
+                check!(count == 0 || count == 3, "incomplete expert {expert} in layer {layer}");
+            }
+        }
+        let room = (self.header.end - self.header.data) as u64;
+        let mut size = 0;
+        let mut kept = Vec::new();
+        let mut previous: Option<(&Entry, usize)> = None;
+        for tensor in tensors {
+            if deferred.contains(tensor.name.as_str()) {
+                continue;
+            }
+            if tensor.bytes == 0 {
+                check!(Sum::new(tensor).end()?.is_none(), "short tensor `{}`", tensor.name);
+                kept.push(Entry { start: 0, ..tensor.clone() });
+                continue;
+            }
+            // Two names can stand for the same bytes. Share only an identical representation
+            // and checksum, so checking the first suffices for both.
+            if let Some((other, at)) = previous {
+                if tensor.start == other.start && tensor.bytes == other.bytes {
+                    let same = tensor.kind == other.kind && tensor.shape == other.shape && tensor.sum == other.sum;
+                    check!(same, "conflicting tensors at `{}`", tensor.name);
+                    kept.push(Entry { start: at, ..tensor.clone() });
+                    continue;
+                }
+                check!(tensor.start >= other.start + other.bytes, "overlapping tensor `{}`", tensor.name);
+            }
+            let (at, after) = mover_disk::rules::place(size, tensor.bytes as u64, room)
+                .ok_or_else(|| Error(format!("cannot place `{}`", tensor.name)))?;
+            kept.push(Entry { start: at as usize, ..tensor.clone() });
+            previous = Some((tensor, at as usize));
+            size = after;
+        }
+        // A last coded row can be read a whole word at a time.
+        Ok((kept, (size as usize).next_multiple_of(256)))
+    }
+
+    fn copy_resident(&mut self, kept: &[Entry], mut put: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<()> {
+        let mut previous = None;
+        for target in kept {
+            if target.bytes == 0 || previous == Some(target.start) {
+                continue;
+            }
+            previous = Some(target.start);
+            let source = &self.entries[&target.name];
+            let mut sum = Sum::new(source);
+            for offset in (0..source.bytes).step_by(WINDOW) {
+                let start = (self.header.data + source.start + offset) as u64;
+                let bytes = WINDOW.min(source.bytes - offset);
+                let (first, len) = mover_disk::rules::covering(start, bytes as u32, self.header.end as u64)
+                    .ok_or_else(|| Error(format!("bad range for `{}`", source.name)))?;
+                let buffer = aligned(&mut self.room, len as usize);
+                self.file.read_exact_at(buffer, first).during(&source.name)?;
+                let data = &buffer[(start - first) as usize..][..bytes];
+                sum.add(data);
+                put(target.start + offset, data)?;
+            }
+            check!(sum.end()?.is_none(), "short tensor `{}`", source.name);
+        }
+        Ok(())
+    }
 }
 
 impl Pack {
+    /// Keep scales, shared experts and all other resident tensors on the device. Leave main
+    /// routed FP4 weights in the same open file for ExpertPool, which checks them on demand.
+    /// Requires checksums and a paged expert binder.
+    pub fn load_resident(device: &Device, path: &Path, rank: usize, ranks: usize) -> Result<(Self, ExpertFile)> {
+        let mut file = ExpertFile::open(path, rank, ranks)?;
+        let (kept, size) = file.resident()?;
+        let mut bytes = device.zeros::<u8>("pack", size)?;
+        file.copy_resident(&kept, |at, data| device.put_now(&mut bytes, at, data))?;
+        device.settle()?;
+        let bytes = bytes.fix()?;
+        check!(bytes.address().is_multiple_of(256), "unaligned resident pack");
+        let pack = Self { rank, ranks, entries: by_name(kept)?, bytes, device: device.clone() };
+        Ok((pack, file))
+    }
+
     /// Puts the file on the GPU. `check` says whether the checksums are taken, which costs more than reading.
     /// `PackVmmLoader::load_file`.
     pub fn load(device: &Device, path: &Path, check: bool) -> Result<Self> {
@@ -495,6 +592,33 @@ mod tests {
             assert_eq!(matrix.len(), bytes);
             assert!(matrix.iter().all(|&byte| byte == which));
         }
+        // The same file bytes may be needed by the draft and omitted for main routing.
+        let routed = "layers.0.ffn.experts.1.w2.weight";
+        let mut draft = reader.entries[routed].clone();
+        draft.name = "mtp.0.ffn.experts.1.w2.weight".into();
+        reader.entries.insert(draft.name.clone(), draft.clone());
+        let mut alias = draft.clone();
+        alias.name = "mtp.1.ffn.experts.1.w2.weight".into();
+        reader.entries.insert(alias.name.clone(), alias.clone());
+        let (kept, size) = reader.resident().unwrap();
+        assert_eq!((kept.len(), size), (2, bytes));
+        assert!(kept.iter().all(|t| t.start == 0 && t.name.starts_with("mtp.")));
+        let mut copied = Vec::new();
+        reader.copy_resident(&kept, |at, data| {
+            assert_eq!(at, copied.len());
+            copied.extend_from_slice(data);
+            Ok(())
+        }).unwrap();
+        assert_eq!(copied, weights[2]);
+        assert_eq!(reader.entries[routed].start, 256);
+        reader.entries.get_mut(&alias.name).unwrap().sum[0] ^= 1;
+        assert!(reader.resident().is_err());
+        reader.entries.get_mut(&alias.name).unwrap().start += 256;
+        assert!(reader.resident().is_err());
+        reader.entries.remove(&alias.name);
+        let removed = reader.entries.remove(routed).unwrap();
+        assert!(reader.resident().is_err());
+        reader.entries.insert(removed.name.clone(), removed);
         file.write_all_at(&[0], (ALIGNED + 256) as u64).unwrap();
         assert!(reader.read(0, 1).is_err());
     }

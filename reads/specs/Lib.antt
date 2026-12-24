@@ -132,3 +132,8 @@ is_good batch = (eqb batch.left 0 && eqb batch.fillers 0) && not batch.failed
 abbrev pub about : (name : ℕ) → List Answer → List ℕ
 about _ [] = []
 about name (answer ∷ rest) = cond (eqb answer.name name) (answer.got ∷ about name rest) (about name rest)
+
+abbrev pub place : (end bytes room : ℕ) → Option (ℕ × ℕ)
+place end bytes room =
+    let at = (end + 255) / 256 * 256 in
+    cond (ltb 0 bytes && leb (at + bytes) room) (some (at, at + bytes)) none

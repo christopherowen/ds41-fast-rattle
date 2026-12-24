@@ -273,3 +273,24 @@ pub fn rehearse(pieces: &[Read], first: u64, fillers: u32, answers: &[Answer]) -
     }
     batch.is_good()
 }
+
+/// Pack a nonempty tensor at the next 256-byte boundary, as in ds41_pack.py.
+/// Return its start and exclusive end, or nothing if it would leave the allocation.
+#[total]
+pub fn place(end: u64, bytes: u64, room: u64) -> Option<(u64, u64)>
+    ensures { result ≡ specs.place end bytes room }
+    ensures inside {
+        (at after : ℕ) → result ≡ Some (at, after) →
+            (end ≤ at) × (at % 256 ≡ 0) × (at + bytes ≡ after) × (after ≤ room)
+    }
+{
+    let pad = (256 - end % 256) % 256;
+    if bytes == 0 || end > room || pad > room - end {
+        return None;
+    }
+    let at = end + pad;
+    if bytes > room - at {
+        return None;
+    }
+    Some((at, at + bytes))
+}
