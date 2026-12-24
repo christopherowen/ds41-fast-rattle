@@ -575,30 +575,41 @@ tail-none _ source count base _ _ whole why = pick-two (off why)
           ∙ ap (λ b. is_drafter source && (whole && b)) (and-false entire)
           ∙ ap (λ b. is_drafter source && b) (and-false whole) ∙ and-false (is_drafter source)
 
-abbrev pub plan_from : (slot : ℕ) → Source → (lonely : Bool) → (drafts : List ℕ) → (own : ℕ) → (chances : List ℕ)
-    → Plan
-plan_from slot source lonely drafts own chances =
-    record { slot = slot; source = source; lonely = lonely; drafts = drafts; own = own; chances = chances; }
+abbrev pub plan_from : (time slot : ℕ) → Source → (lonely : Bool) → (drafts : List ℕ) → (own : ℕ)
+    → (chances : List ℕ) → Plan
+plan_from time slot source lonely drafts own chances =
+    record {
+      slot = slot;
+      source = source;
+      lonely = lonely;
+      drafts = drafts;
+      own = own;
+      chances = chances;
+      time = time;
+    }
 
 pub plans-on : (limits : Limits) (lonely whole : Bool) (deep rows : ℕ) (all : List Request) (who : List ℕ)
-    (sources : List Source) (counts chances : List ℕ) (heard : List (Option ℕ)) (at : ℕ) {slot count next : ℕ}
+    (sources : List Source) (counts chances : List ℕ) (heard : List (Option ℕ)) (time at : ℕ) {slot count next : ℕ}
     {request : Request} {source : Source} → get_elem? who at ≡ Some slot → get_elem? all slot ≡ Some request
     → get_elem? sources at ≡ Some source → get_elem? counts at ≡ Some count → next ≡ at + 1
     → plans_from limits lonely whole deep rows (picked all (drop at who)) (drop at who) (drop at sources)
-        (drop at counts) chances heard
+        (drop at counts) chances heard time
       ≡ plans_from limits lonely whole deep rows (request ∷ picked all (drop next who)) (slot ∷ drop next who)
-        (source ∷ drop next sources) (count ∷ drop next counts) chances heard
-plans-on limits lonely whole deep rows all who sources counts chances heard at {slot} {next} {request} {source} one two
-      three four more =
+        (source ∷ drop next sources) (count ∷ drop next counts) chances heard time
+plans-on limits lonely whole deep rows all who sources counts chances heard time at {slot} {next} {request} {source} one
+      two three four more =
     let rest = request ∷ picked all (drop next who) in
-    ap (λ l. plans_from limits lonely whole deep rows l (drop at who) (drop at sources) (drop at counts) chances heard)
+    ap (λ l. plans_from limits lonely whole deep rows l (drop at who) (drop at sources) (drop at counts) chances heard
+          time)
         (picked-on all who at one two more)
-      ∙ ap (λ l. plans_from limits lonely whole deep rows rest l (drop at sources) (drop at counts) chances heard)
+      ∙ ap (λ l. plans_from limits lonely whole deep rows rest l (drop at sources) (drop at counts) chances heard
+          time)
         (drop-next who at one more)
-      ∙ ap (λ l. plans_from limits lonely whole deep rows rest (slot ∷ drop next who) l (drop at counts) chances heard)
+      ∙ ap (λ l. plans_from limits lonely whole deep rows rest (slot ∷ drop next who) l (drop at counts) chances heard
+          time)
         (drop-next sources at three more)
       ∙ ap (λ l. plans_from limits lonely whole deep rows rest (slot ∷ drop next who) (source ∷ drop next sources) l
-          chances heard)
+          chances heard time)
         (drop-next counts at four more)
 
 -- ## One slot in a pass

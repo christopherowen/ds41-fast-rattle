@@ -1,0 +1,180 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.talks.crate.needs {𝓁} as goal
+from Rattle.replies.specs use fresh, history, is_known, is_one_of
+from Rattle.talks.crate.proofs.Held use
+    conversation-is, conversation-stays, distinct-more, distinct-stays, end-apart, end-new, given_back, is-gone,
+    is-found, is-held, known, last-one, less-held, more-held, never-new, one-of-many, others-stay, parent-stays
+from Rattle.talks.specs use Same, end_in, ends_of, parent_for, without_it
+from RattleGenerated.Prelude use Some
+from std.Bool use true
+from std.List use append-nil
+from std.Logic use inl, inr
+from std.Path use ◌≡◌
+
+pub impl-Talks-close-invariant_of-self : goal.impl-Talks-close-invariant_of-self-goal
+impl-Talks-close-invariant_of-self it =
+    let was = it.ranges.self-invariant in
+    let old = it.args.self.old in
+    let back : it.after-match-own.self-replies.held ≡ given_back it.parted-left.result.1 old.replies.held = grind in
+    record {
+      held = λ end. grind only (back, it.parted-left.ensures.rest, it.replace.ensures.value,
+        less-held it.args.number old.running old.replies.held it.parted-left.result.1 was.held (grind) end);
+      distinct = grind (distinct-stays it.args.number old.running was.distinct);
+    }
+
+pub impl-Talks-close-returns-clause-others : goal.impl-Talks-close-returns-clause-others-goal
+impl-Talks-close-returns-clause-others it other apart =
+    let old = it.args.self.old in
+    let new = it.args.self.new in
+    let back : new.replies.held ≡ given_back it.parted-left.result.1 old.replies.held = grind in
+    let same : end_in other new.running ≡ end_in other old.running =
+      grind (others-stay other it.args.number old.running apart) in
+    let held : Same new.replies.held (ends_of new.running) = λ end.
+      grind (back, less-held it.args.number old.running old.replies.held it.parted-left.result.1
+        it.ranges.self-invariant.held (grind) end) in
+    (same, conversation-stays other old new same held (elim it.after-match-own.branch [
+      | inl way ↦ λ end is. grind (way.close.ensures.histories end)
+      | inr way ↦ λ end is. grind (way.self-replies-is)
+    ]))
+
+pub impl-Talks-join-returns-in_err-open-clause-others : goal.impl-Talks-join-returns-in_err-open-clause-others-goal
+impl-Talks-join-returns-in_err-open-clause-others it other apart =
+    let closed = it.borrow-close.new in
+    let new = it.args.self.new in
+    let (was, stays) = it.close.ensures.others other apart in
+    let same : new.running ≡ closed.running = grind only (it.end-self) in
+    let held : new.replies.held ≡ closed.replies.held =
+      grind only (it.end-self, it.open_for-open.ensures.held, it.in_err-open.is, append-nil closed.replies.held) in
+    let more = conversation-stays other closed new (grind only (same))
+      (λ end. grind only (same, held, it.ranges-returned-self.self-invariant.held end))
+      (λ end is. grind only (it.end-self, it.open_for-open.ensures.histories end, is)) in
+    (grind only (same, was), grind only (more, stays))
+
+pub impl-Talks-join-invariant_of-self-2 : goal.impl-Talks-join-invariant_of-self-2-goal
+impl-Talks-join-invariant_of-self-2 it =
+    let closed = it.borrow-close.new in
+    let right = it.ranges-returned-self.self-invariant in
+    let talk = it.in_ok-open.field-0 in
+    record {
+      held = λ end. grind (more-held it.args.number talk closed.running closed.replies.held right.held end);
+      distinct = grind (distinct-more closed.running (record { number = it.args.number; talk = talk; }) right.distinct
+        (grind (is-gone it.args.number it.args.self.old.running it.ranges.self-invariant.distinct)));
+    }
+
+pub impl-Talks-join-returns-clause-then : goal.impl-Talks-join-returns-clause-then-goal
+impl-Talks-join-returns-clause-then it =
+    let old = it.args.self.old.replies in
+    let closed = it.borrow-close.new.replies in
+    let new = it.args.self.new.replies in
+    let end = it.in_ok-open.field-0.end in
+    let now = it.args.now in
+    let parent : parent_for it.args.previous.now (fresh old.limits.idle now old.shelf.entries) ≡ Some end = grind in
+    let first = parent-stays it.args.previous.now now old closed end it.close.ensures.limits it.close.ensures.entries
+      it.close.ensures.histories parent in
+    let known : is_known end new ≡ true = grind (last-one end closed.held) in
+    let second : history new.shelf.turns end ≡ history closed.shelf.turns end =
+      grind only (it.end-self, it.open_for-open.ensures.histories end, known) in
+    grind (parent, first, second)
+
+pub impl-Talks-join-returns-clause-held : goal.impl-Talks-join-returns-clause-held-goal
+impl-Talks-join-returns-clause-held it end parent =
+    let old = it.args.self.old in
+    let closed = it.borrow-close.new.replies in
+    let new = it.args.self.new in
+    let talk = it.in_ok-open.field-0 in
+    let first = parent-stays it.args.previous.now it.args.now old.replies closed end it.close.ensures.limits
+      it.close.ensures.entries it.close.ensures.histories parent in
+    let same : talk.end ≡ end = grind (parent) in
+    let known : is_known end new.replies ≡ true = grind (last-one end closed.held) in
+    let second : history new.replies.shelf.turns end ≡ history closed.shelf.turns end =
+      grind only (it.end-self, it.open_for-open.ensures.histories end, known) in
+    let own : end_in it.args.number new.running ≡ Some end =
+      grind (end-new it.args.number talk old.running it.ranges.self-invariant.distinct) in
+    grind only (own, first, second)
+
+pub impl-Talks-join-returns-clause-others : goal.impl-Talks-join-returns-clause-others-goal
+impl-Talks-join-returns-clause-others it other apart =
+    let closed = it.borrow-close.new in
+    let new = it.args.self.new in
+    let talk = it.in_ok-open.field-0 in
+    let (was, stays) = it.close.ensures.others other apart in
+    let same : end_in other new.running ≡ end_in other closed.running =
+      grind (end-apart other it.args.number talk closed.running apart) in
+    let held : Same new.replies.held (ends_of new.running) = λ end.
+      grind (more-held it.args.number talk closed.running closed.replies.held
+        it.ranges-returned-self.self-invariant.held end) in
+    let more = conversation-stays other closed new same held
+      (λ end is. grind (it.open_for-open.ensures.histories end)) in
+    (grind only (same, was), grind only (more, stays))
+
+pub impl-Talks-keep-invariant_of-self : goal.impl-Talks-keep-invariant_of-self-goal
+impl-Talks-keep-invariant_of-self it =
+    let was = it.ranges.self-invariant in
+    let old = it.args.self.old in
+    let back : it.after-match-own.self-replies.held ≡ given_back it.parted-left.result.1 old.replies.held = grind in
+    record {
+      held = λ end. grind only (back, it.parted-left.ensures.rest, it.replace.ensures.value,
+        less-held it.args.number old.running old.replies.held it.parted-left.result.1 was.held (grind) end);
+      distinct = grind (distinct-stays it.args.number old.running was.distinct);
+    }
+
+pub impl-Talks-keep-returns-clause-others : goal.impl-Talks-keep-returns-clause-others-goal
+impl-Talks-keep-returns-clause-others it other apart =
+    let old = it.args.self.old in
+    let new = it.args.self.new in
+    let back : new.replies.held ≡ given_back it.parted-left.result.1 old.replies.held = grind in
+    let same : end_in other new.running ≡ end_in other old.running =
+      grind (others-stay other it.args.number old.running apart) in
+    let held : Same new.replies.held (ends_of new.running) = λ end.
+      grind (back, less-held it.args.number old.running old.replies.held it.parted-left.result.1
+        it.ranges.self-invariant.held (grind) end) in
+    (same, conversation-is other old new same λ end is.
+      let there = known other new.running new.replies end held is in
+      elim it.after-match-own.branch [
+        | inl way ↦
+            let was : is_one_of end old.replies.held ≡ true =
+              grind (one-of-many end old.replies.held, it.ranges.self-invariant.held end,
+                is-held other old.running end (grind only (same, is))) in
+            let apart = never-new end old.replies.next old.replies.held was
+              it.ranges.self-replies-invariant.below.1.1 in
+            grind only (it.end-self, way.self-replies-is, way.insert.ensures.histories end, there, apart)
+        | inr way ↦ grind only (it.end-self, way.self-replies-is)
+      ])
+
+pub impl-Talks-keep-returns-clause-there : goal.impl-Talks-keep-returns-clause-there-goal
+impl-Talks-keep-returns-clause-there it end waits fits =
+    let old = it.args.self.old in
+    let stored = it.args.stored in
+    let own = it.parted-left.ensures.own in
+    elim it.after-match-own.branch [
+      | inl way ↦
+          let ends : way.in-Some.field-0.end ≡ end = grind (own, way.in-Some.is, waits, it.replace.ensures.value) in
+          let is : way.insert.result ≡ true = grind (way.insert.ensures.fits, ends, fits) in
+          let there = is-found old.replies.limits.idle it.args.now stored.id stored.body
+                way.borrow-insert.new.shelf.entries (way.insert.ensures.young is) (way.insert.ensures.stays is)
+                (way.insert.ensures.found is) in
+          grind (there, it.end-self, way.self-replies-is, way.insert.ensures.limits)
+      | inr way ↦ absurd (grind (own, way.in-None.is, waits, it.replace.ensures.value))
+    ]
+
+pub impl-Talks-sweep-returns-clause-whole : goal.impl-Talks-sweep-returns-clause-whole-goal
+impl-Talks-sweep-returns-clause-whole it number =
+    let same : end_in number it.args.self.new.running ≡ end_in number it.args.self.old.running = grind in
+    conversation-stays number it.args.self.old it.args.self.new same (λ end. grind (it.ranges.self-invariant.held end))
+      λ end is. grind (it.sweep.ensures.histories end)
+
+pub impl-Talks-order-returns-clause-whole : goal.impl-Talks-order-returns-clause-whole-goal
+impl-Talks-order-returns-clause-whole it number =
+    let old = it.args.self.old in
+    let new = it.args.self.new in
+    let same : end_in number new.running ≡ end_in number old.running = grind only (it.end-self) in
+    let kept : new.replies.held ≡ old.replies.held = grind in
+    conversation-stays number old new same (λ end. grind only (it.end-self, kept, it.ranges.self-invariant.held end))
+      (elim it.match-order.branch [
+        | inl way ↦ λ end is. grind only (it.end-self, way.self-replies-is, way.get.ensures.histories end, is)
+        | inr (inl way) ↦ λ end is.
+            grind only (it.end-self, way.self-replies-is, way.delete.ensures.histories end, is)
+        | inr (inr way) ↦ λ end is.
+            grind only (it.end-self, way.self-replies-is, way.get-in-Cancel.ensures.histories end, is)
+      ])

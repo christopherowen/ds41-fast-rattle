@@ -199,7 +199,7 @@ pub mod kernels {
     /// many blocks as `counts`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (counts.len() <= grid.x))]
     #[verify(no_oob_idx(counts, SUMS), no_data_race(SUMS), disjoint_writes(counts), uniform_barriers)]
     pub fn count_bits(words: &[u32], counts: &mut [u32]) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
@@ -231,7 +231,7 @@ pub mod kernels {
     /// that it had in `count_bits`, and `places` says where its part of the list begins.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (places.len() <= grid.x))]
     pub fn list_bits(words: &[u32], places: &[u32], mut to: DisjointSlice<u32>) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
         let _ = launch;

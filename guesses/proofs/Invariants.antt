@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.guesses.crate.given as given
 use Rattle.guesses.specs as specs
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.drafts.specs as drafts-specs
 from Rattle.drafts.types use Request
 from Rattle.guesses.types use Beside, Guesses, Writer
@@ -72,6 +72,13 @@ raised = record {
         × (length now.all + length now.guess-iterator ≡ length now.guesses.now);
 }
 
+abbrev pub flat {𝓁} : given.flat-given {𝓁, _}
+flat = record {
+  loop-other = λ now.
+      (now.all ++ specs.flat now.other-iterator ≡ specs.flat now.others.now)
+        × (length now.all + 2 * length now.other-iterator ≡ 2 * length now.others.now);
+}
+
 abbrev pub rows_after {𝓁} : given.rows_after-given {𝓁, _}
 rows_after = record {
   loop-count = λ now. specs.rows_after now.left now.count-iterator ≡ specs.rows_after now.rows now.counts.now;
@@ -87,8 +94,9 @@ impl-Asked-plans = record {
             ++ specs.plans_from now.limits (eqb self.held 1 && eqb (length self.who) 1) now.whole now.deep now.rows
               (drafts-specs.picked now.requests.now who) who (drop now.index self.sources)
               (drop now.index now.counts.now) now.chances.now now.heard.now
+              now.time
           ≡ specs.planned self now.requests.now now.limits now.counts.now now.args.chances.now now.args.heard.now
-              now.whole);
+              now.whole now.time);
   loop-index-measure = λ now. length now.self.who - now.index;
 }
 

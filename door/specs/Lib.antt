@@ -1,2 +1,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod specs ⦃this_target : ThisTarget⦄ where
+from Rattle.desk.specs.State use State, view_desk
+from Rattle.desk.specs.Step use waiting
+from Rattle.door.types use Door, Line
+from Rattle.links.types use wait-Interest as Interest
+from RattleGenerated.Prelude use None, Some
+from native.Bool use ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Of each client its bytes and its end, and that its socket has room if there is something for it.
+abbrev pub heeds : (desk : State) (lines : List Line) → List Interest
+heeds desk [] = []
+heeds desk (line ∷ lines) =
+    record { file = line.socket; events = cond (ltb 0 (length (waiting line.number desk.spots))) 5 1; }
+      ∷ heeds desk lines
+
+-- What the program waits for. A new client only counts while there is room for one. Otherwise it would never wait again,
+-- since that client is always there.
+abbrev pub interests : (door : Door) → List Interest
+interests door =
+    heeds (view_desk door.desk) door.lines
+      ++ cond (ltb (length door.lines) 8192)
+           (elim door.listener [ Some file ↦ [ record { file = file; events = 1; } ] | None ↦ [] ]) []

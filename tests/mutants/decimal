@@ -54,7 +54,7 @@ ones: 254 }
 ----
     let first = if falls || is_at(text, sign, b'+') { sign + 1 } else { sign };
 =>
-    let first = if falls { sign + 1 } else { sign };
+let first = if falls || is_at(text, sign, b'-') { sign + 1 } else { sign };
 ----
     if end == first || end != text.len() {
 =>
@@ -133,9 +133,9 @@ bits, &one), 1_000_000, 0), EVEN, 0);
 =>
 bits, &one), 1_000_000, 0), EVEN, 1);
 ----
-const POINT: usize = 34;
+let point = if number.len() < POINT { number.len() } else { POINT };
 =>
-const POINT: usize = 33;
+let point = if number.len() < POINT { number.len() } else { POINT - 1 };
 ----
         left = (sum % by as u64) as u32;
 
@@ -206,7 +206,7 @@ const POINT: usize = 33;
 ----
     let mut at = one.len().max(other.len());
 =>
-    let mut at = one.len();
+let mut at = one.len().max(one.len());
 ----
         let sum = low as u64 * first + carry % LIMB;
 =>
@@ -252,15 +252,15 @@ const FEW: u64 = 1_000_000_000_000_000_000;
 ----
     if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
 =>
-    at_most(&both, &twice)
+if bits % 2 == 1 { at_most(&both, &twice) } else { at_most(&both, &twice) }
 ----
     if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
 =>
-    !at_most(&twice, &both)
+if bits % 2 == 1 { !at_most(&twice, &both) } else { !at_most(&twice, &both) }
 ----
     if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
 =>
-    false
+if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &twice) }
 ----
 2 * digits + 1), twos - by)
 =>
@@ -313,6 +313,10 @@ place
     }
 
 =>
+    'down: while whole > 0 && !at_most(&used, &used) {
+        whole -= 1;
+        used = times_long(by, whole);
+    }
 
 ----
         if !at_most(&next, number) {
@@ -343,17 +347,17 @@ place
 =>
     let first = if !before.is_all {
 ----
-    let last = if is_odd && after.is_all {
+let last = if is_odd && after.is_all { after.whole.saturating_sub(1) } else { after.whole };
 =>
-    let last = if after.is_all {
+let last = if is_odd && after.is_all { after.whole.saturating_sub(1) } else { after.whole.saturating_sub(after.is_all as u64) };
 ----
-    let last = if is_odd && after.is_all {
+let last = if is_odd && after.is_all { after.whole.saturating_sub(1) } else { after.whole };
 =>
-    let last = if is_odd {
+let last = if is_odd && after.is_all { after.whole.saturating_sub(1) } else { after.whole.saturating_sub(is_odd as u64) };
 ----
 digits + digits_over(bits + 1, twos)
 =>
-2 * digits
+digits + digits_over(bits, twos)
 ----
     let low = ends.twice / 2 / tens;
 =>
@@ -388,11 +392,9 @@ tens_below(value, 1, FEW)? + digit
 =>
     if up < down || up > down + 708 {
 ----
-    if place > 692 {
-        // The
+tens_below(value, (place - 692) as usize, LARGEST)?;
 =>
-    if place > 700 {
-        // The
+tens_below(value, (place - 693) as usize, LARGEST)?;
 ----
 const LARGEST: u64 = 17_976_931_348_623_157;
 =>

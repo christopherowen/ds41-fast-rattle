@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
-from Rattle.drive.specs use Asks, Blamed, Whole, line_of
+from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of
 from Rattle.guesses.specs use Right
 from Rattle.orders.specs use tokens_fit
 from Rattle.orders.types use Asked
@@ -42,7 +42,8 @@ books-impl-Books-shrink = record {
 
 abbrev pub books-impl-Books-spare {𝓁} : given.books-impl-Books-spare-given {𝓁, _}
 books-impl-Books-spare = record {
-  loop-slab = λ now. now.slab ≤ length now.backing.now.mapped;
+  loop-slab = λ now. (now.slab ≤ length now.backing.now.mapped) × (length now.used ≡ now.slab)
+      × TellsBelow now.slab now.used now.memory.now.slots.pool;
   loop-slab-measure = λ now. length now.backing.mapped - now.slab;
 }
 

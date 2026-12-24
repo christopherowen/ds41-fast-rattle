@@ -1,0 +1,60 @@
+-- How a run begins.
+
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs use ascii, quoted_or_null
+from Rattle.json.specs use written
+from Rattle.json.types use Json
+from Rattle.respond.types use start-Start as Start, Wish
+from Rattle.responses.types use want-Want as Want
+from Rattle.tokens.specs.Utf8 use nothing, read
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from std.Bool use false, not, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- A text without line ends.
+abbrev pub lined : List ℕ → List ℕ
+lined [] = []
+lined (c ∷ rest) = cond (eqb c b'\n' || eqb c b'\r') (lined rest) (c ∷ lined rest)
+
+abbrev pub json_all : List Json → List (List ℕ)
+json_all [] = []
+json_all (value ∷ rest) = written false value ∷ json_all rest
+
+abbrev pub names_of : List (List ℕ) → List (List ℕ)
+names_of [] = []
+names_of (name ∷ rest) = read name ∷ names_of rest
+
+abbrev pub wish_of : Want → Start → Wish
+wish_of want start = record {
+  envelope = record {
+    id = start.id;
+    created = start.created;
+    store = want.stores;
+    chosen = record {
+      instructions = lined (quoted_or_null want.instructions);
+      max_tokens = start.most;
+      metadata = lined want.metadata;
+      parallel = want.parallel;
+      previous = lined (quoted_or_null want.previous);
+      effort = lined want.effort;
+      temperature = lined want.temperature;
+      text_format = ascii "{\"type\":\"text\"}";
+      tool_choice = lined want.choice;
+      tools = lined want.tools;
+      top_p = lined want.top_p;
+    };
+    effort = start.effort;
+    ignored = want.ignored;
+    advisory = want.advisory;
+  };
+  seed = start.seed;
+  single = not want.parallel;
+  custom = names_of want.custom;
+  streams = want.streams;
+  thinks = start.thinks;
+  tools = start.tools;
+  items = start.items;
+  room = start.room;
+  decoder = record { started = nothing };
+}

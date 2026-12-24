@@ -8,7 +8,7 @@ function states what it does, and the build fails unless a proof shows that it d
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+the engine's trees of drafts, its pictures, and answers by a grammar.
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
@@ -51,6 +51,8 @@ What there is:
 | `copies` | Drafts that are copied from a slot's own text: `find` takes what comes after the longest of the last 16 places that end as the text does, within the last 65,536 tokens. The copy stands in the text, and up to 64 tokens before it are the same as at the end | Proved |
 | `shares` | How the rows of a pass are shared among slots: `share` gives each slot some of its up to eight drafts. No other way to share them, with a number of rows that the GPU has a form for, brings more tokens for its time. A pass never has more than 192 rows, or more than it may have | Proved |
 | `chances` | How likely a draft is accepted, from the two numbers that the drafter gives for it, and without floats. The logarithms and powers are the sums that `specs` has, digit by digit. A number that is none, or beyond 0 and 1, does no harm | Proved. How near the sums are to the real functions is measured |
+| `tree` | Which drafts of a single stream are checked when nothing is random, and which second token beside them. `best_tree` and `best_line` try all: no tree with one draft or more, and no line, brings more tokens for its time | Proved. The prices of the passes are measured, and set |
+| `earns` | How much a microsecond is worth to a single stream, from what its last passes brought. It stays between 20 and 180 tokens a second | Proved |
 | `habits` | What a request's drafts did in its last passes, and what that says about the next ones: how many tokens in a row are accepted, and how far copies from the text are right. `choose` takes the length of a copy that brings the most tokens for its time, and no other length up to the limit brings more. Only the request's own passes count | Proved |
 | `drafts` | Where the drafts of each slot come from, and how many of them a pass checks, for up to 64 slots that decode: `plan` before the drafter runs, `cut` after it, and `learn` after the pass. A pass never has more rows than it may, and no draft stands after a request's last token or the model's last position. No other way to share the rows brings more tokens for the time. What a request learns comes only from its own drafts | Proved |
 | `misses` | What the model chose after the last wrong draft, as a second opinion on the next drafts. It changes how likely the drafter's tokens are, but no token comes in or goes, and chances that add up to at most 1 still do | Proved |
@@ -70,12 +72,15 @@ What there is:
 | `gauges` | What the server counts itself, and the whole answer to `/metrics`. Whoever reads the text line by line finds each name with its number, and no others. The server's numbers follow from all that has happened. Each bucket has the count of all times up to its bound. In the text no bucket has less than the one before it, and the last one has the count of all. Fractions have the digits that `{:.6}` gives, and the text has at most 12,000 bytes | Proved, without floats |
 | `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved |
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
-| `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved. Nothing calls it yet |
-| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. `/v1/responses` isn't there yet, nor grammars and the pixels of pictures |
+| `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved |
+| `respond` | What the client of a response gets for the engine's tokens, whole or as a stream of events, and what is stored of it. A stream's events have numbers without a gap, each item is opened and closed once, and what the last event has is what the others said. Only a response that is over without an error is stored, with the items that its client got | Proved |
+| `talks` | The conversations of `/v1/responses`: which stored response a request goes on from, and what a client gets that fetches, deletes or cancels one. While a request runs, the conversation that it goes on with stays as the model saw it, whatever others delete. A response that is stored can be fetched at once, if there is room for it at all | Proved |
+| `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. A conversation is only kept for a connection that is there: when that goes, so does its conversation, whatever the clients do | Proved |
+| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. Grammars and the pixels of pictures aren't there yet |
 | `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
 | `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
 | `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
-| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, and no number overflows. Not proved: that a socket gets the bytes that `desk` has for it |
+| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, no number overflows, a response is stored before its client hears of the end, and no conversation stays for a client that is gone. Not proved: that a socket gets the bytes that `desk` has for it |
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
@@ -154,7 +159,9 @@ research preview that its authors say isn't maintained or audited.
 | `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 95,971 passes of 25,415 requests, with 1,383,568 slots: the same sources, counts and shares, but for one depth at a bound, where the comparison left out the 173 passes after it |
 | `misses` | `WrongPathReuseState` and `apply_wpr_v2_multi_depth` | 284,877 passes with 1,197,851 guesses, 122,397 of them raised: all within 0.0000000005 |
 | `alone` | `C1AdaptiveDepthState`, `StaticSpecCostTable`, `dual_conf_prefix_limit`, and the tail from the text of `step_locked_tp4` | 1,846,534 questions in 1,000,000 passes, 146,504 of them with a copy and 15,522 with eight drafts, and 61,165 cuts: the same answers |
-| `guesses` | The order in which `step_locked_tp4` uses all of these | 249,694 passes of 42,177 requests that come and go, with 3,247,740 drafts and 8,610 cuts: the same orders for the drafter, and the same drafts for each pass. Both sides are without the trees, and without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
+| `guesses` | The order in which `step_locked_tp4` uses all of these | 438,584 passes of 72,536 requests that come and go, with 5,835,295 drafts, 37,061 cuts and 54,217 greedy trees, 23,526 of them with fewer drafts: the same orders for the drafter, and the same drafts for each pass. One share was so close that the C++'s floats chose otherwise than the same rule in doubles, and the comparison left out the 304 answers after it. Both sides are without branches and sampled trees, and without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
+| `tree` | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8` | 3,400,000 plans, 720,811 of them with a branch and 89,733 with eight drafts: all the same |
+| `earns` | `TreeRenewalState` | 300,000 requests with 3,745,805 answers: at most one part in 9 million apart |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
 | `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
@@ -165,6 +172,9 @@ research preview that its authors say isn't maintained or audited.
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
+| `respond` | `serve` and `generate` of `responses.rs`, with an engine that gives the same tokens in the same steps | 120,000 answers, whole and as streams, and what is stored of them. All the same but for the few hundred where a broken call [ends the answer sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
+| `talks`, `clerk` and `desk` | `serve` of `responses.rs` with its `ResponseStore`, for whole conversations: clients create responses, go on from earlier ones, and fetch, delete or cancel them, several at once and in pieces. Some leave early, and some stores keep only a few | 600,000 clients with 965 MB. 113,000 requests got to the engine, 38,000 of them after an earlier response, and 51,000 answers were streams. All the same but for broken calls, as above |
+| `desk` | The other three interfaces of `main.rs`, with clients that come in pieces, read slowly or leave | 120,000 clients, 31,700 of them with a request for the engine, and 3,900 that still waited when the engine was gone. All the same |
 | `ask` | `parse_chat_messages_with_images`, `parse_tools`, `tool_schema`, `tools_requested`, `is_mandatory_tool_choice`, the order of the answers of tools, `python_number` and `cache_salt_id` | 100,000 bodies with 191,000 messages and 31,000 calls, 48,000 of them read and the others refused in the same words. 100,000 numbers, values and salts. All the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
@@ -226,48 +236,59 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. A bug counts as refused if a contract or a proof
+  fails because of it, and not if the proofs only miss the name of a step that the bug took away. With "older rule" such
+  bugs were counted too, so that number can be too high until the package has run again:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 38 of 38 | |
-| `admit` | 95 of 95 | |
-| `resume` | 55 of 55 | |
-| `begin` | 50 of 50 | |
-| `store` | 88 of 88 | |
-| `accept` | 13 of 13 | |
-| `serve` | 59 of 59 | |
-| `turn` | 43 of 43 | |
-| `weave` | 22 of 22 | |
-| `cut` | 73 of 73 | |
-| `step` | 72 of 72 | |
-| `share` | 29 of 29 | |
-| `forwards` | 26 of 26 | |
-| `drive` | 18 of 18 | |
-| `guesses` | 34 of 34 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
-| `pipes` | 7 of 7 | |
-| `lead` | 10 of 10 | |
-| `stage` | 64 of 64 | |
-| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
-| `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
-| `reads` | 22 of 22 | |
+| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code |
+| `admit` | 95 of 95, older rule | |
+| `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
+| `begin` | 50 of 50, older rule | |
+| `store` | 88 of 88, older rule | |
+| `accept` | 13 of 13, older rule | There are 19 bugs now, not run again yet |
+| `serve` | 59 of 59, older rule | There are 75 bugs now, not run again yet |
+| `turn` | 43 of 43, older rule | |
+| `weave` | 22 of 22, older rule | |
+| `cut` | 73 of 73, older rule | |
+| `step` | 72 of 72, older rule | Two of these bugs don't fit today's code any more |
+| `share` | 29 of 29, older rule | |
+| `forwards` | 26 of 26, older rule | |
+| `drive` | 21 of 21, older rule | 18 ran with the drafts in it, and the three of `spare` before those were merged. In one of the three the first error is only that a proof no longer fits the code |
+| `tree` | 33 of 33 | |
+| `earns` | 19 of 19 | |
+| `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
+| `pipes` | 7 of 7, older rule | |
+| `lead` | 10 of 10, older rule | Two of these bugs don't fit today's code any more |
+| `stage` | 65 of 65, older rule | |
+| `orders` | 47 of 47, older rule | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `reads` | 22 of 22, older rule | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
-| `answers` | 32 of 32 | |
-| `links` | 61 of 61 | |
-| `rounds` | 42 of 42 | |
-| `pace` | 30 of 30 | |
+| `answers` | 48 of 48 | |
+| `desk` | 66 of 66, older rule | |
+| `job` | 29 of 29 | |
+| `intake` | 44 of 44 | |
+| `clerk` | 21 of 21 | |
+| `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
+| `seat` | 41 of 41, older rule | |
+| `talks` | 20 of 20, older rule | |
+| `links` | 61 of 61, older rule | |
+| `rounds` | 42 of 42, older rule | |
+| `pace` | 30 of 30, older rule | |
 | `replies` | 30 of 30 | |
-| `images` | 54 of 54 | |
-| `gallery` | 64 of 64 | |
-| `gauges` | 26 of 26 | |
-| `digest` | 24 of 24 | |
+| `images` | 54 of 54, older rule | |
+| `gallery` | 64 of 64, older rule | |
+| `gauges` | 26 of 26, older rule | |
+| `digest` | 24 of 24, older rule | |
 | `tokens` | 27 of 27 | |
 | `chat` | 23 of 23 | |
-| `shelf` | 30 of 30 | |
-| `label` | 26 of 26 | |
-| `recall` | 46 of 46 | |
-| `lists` | 26 of 26 | |
+| `shelf` | 30 of 30, older rule | |
+| `label` | 26 of 26, older rule | |
+| `recall` | 46 of 46, older rule | |
+| `lists` | 26 of 26, older rule | |
 | `copies` | 24 of 24 | |
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
@@ -275,15 +296,16 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `alone` | 24 of 24 | |
 | `drafts` | 22 of 22 | |
 | `misses` | 18 of 18 | |
-| `json` | 24 of 24 | |
+| `json` | 24 of 24, older rule | |
 | `decimal` | 86 of 86 | |
-| `http` | 33 of 33 | |
-| `responses` | not yet run: 34 are written | |
-| `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
-| `wire` | 53 of 53 | |
-| `schema` | 43 of 43 | |
-| `grammar` | 47 of 47 | |
-| `masks` | 35 of 35 | |
+| `http` | 33 of 33, older rule | |
+| `responses` | 34 of 34, older rule | |
+| `respond` | 31 of 31, older rule | |
+| `ask` | 53 of 53 | |
+| `wire` | 53 of 53, older rule | |
+| `schema` | 43 of 43, older rule | |
+| `grammar` | 47 of 47, older rule | |
+| `masks` | 35 of 35, older rule | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -392,6 +414,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
 - The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
   of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
+  The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
+  one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
+  others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.
@@ -454,7 +479,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //intake //seat //desk //door //engine //schema //grammar //masks //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

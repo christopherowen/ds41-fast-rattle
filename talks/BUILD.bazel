@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The stored responses, and the requests that go on from them.
+rattle_library(
+    name = "talks",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//http",
+        "//intake",
+        "//json",
+        "//replies",
+        "//respond",
+        "//responses",
+        "@rattle//library/std",
+    ],
+)

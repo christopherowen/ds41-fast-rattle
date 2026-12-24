@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# What the client of a running request of `/v1/responses` gets.
+rattle_library(
+    name = "respond",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//answers",
+        "//calls",
+        "//http",
+        "//job",
+        "//json",
+        "//replies",
+        "//responses",
+        "//stops",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

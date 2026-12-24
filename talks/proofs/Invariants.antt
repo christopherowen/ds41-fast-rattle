@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.talks.crate.given as given
+use Rattle.talks.specs as specs
+from Prim.Native.Nat use ℕ
+from Rattle.json.types use Json
+from Rattle.replies.specs use texts
+from RattleGenerated.Prelude use None, Option, Some, cond
+from std.List use List, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev after_items : List Json → Option (List Json) → Option (List Json)
+after_items _ None = None
+after_items before (Some items) = Some (before ++ items)
+
+abbrev pub items_in {𝓁} : given.items_in-given {𝓁, _}
+items_in = record {
+  loop-text = λ now.
+    specs.items_in (texts now.args.texts.now) ≡ after_items now.out (specs.items_in (texts now.text-iterator));
+}
+
+abbrev pub parted {𝓁} : given.parted-given {𝓁, _}
+parted = record {
+  loop-one = λ now. elim (specs.opened now.own) [
+    | None ↦ (specs.without_it now.number now.args.running ≡ now.left ++ specs.without_it now.number now.one-iterator)
+        × (specs.end_in now.number now.args.running ≡ specs.end_in now.number now.one-iterator)
+    | Some end ↦ (specs.without_it now.number now.args.running ≡ now.left ++ now.one-iterator)
+        × (specs.end_in now.number now.args.running ≡ Some end)
+  ];
+}
