@@ -165,8 +165,8 @@ fn sends(half: &Halves, ring: &dyn Ring) -> Result<Vec<Due>> {
         _ if rows <= if half.form == Form::Few { 64 } else { 32 } => {
             due("up_early and down_early_32", ds41_ring::state::op::TWO_WAVES, rows * HIDDEN, made)
         }
-        ..=48 => due("last_16_waves", IN_FOUR_WAVES, rows * HIDDEN, made),
-        _ => due("last_32_waves", IN_FOUR_WAVES, rows * HIDDEN, made),
+        ..=48 => due("begin_waves and last_16_waves", IN_FOUR_WAVES, rows * HIDDEN, made),
+        _ => due("begin_waves and last_32_waves", IN_FOUR_WAVES, rows * HIDDEN, made),
     };
     let of_ring = match rows {
         ..=2 => "send_floats_512",
@@ -175,22 +175,15 @@ fn sends(half: &Halves, ring: &dyn Ring) -> Result<Vec<Due>> {
     };
     match half.form {
         Form::Few => {
-            let asks = match rows {
-                ..=8 => "project_share and project_queries_8_wide_early",
-                ..=16 => "project_queries_16_wide_early",
-                ..=32 => "project_queries_32_wide_early",
-                ..=48 => "project_queries_48_wide_early",
-                ..=64 => "project_queries_64_wide_early",
-                _ => "project_queries_32",
-            };
+            let asks = if rows <= 8 { "project_share and project_queries_8_wide_early" } else { asks(rows) };
             // The mixes of up to eight rows go with the queries.
             let each = (QUERY + HEAD_WIDTH) / RANKS + if rows <= 8 { 144 } else { 0 };
             let (last, op) = match rows {
                 ..=8 => ("few_8_early", at_once),
-                ..=16 => ("many_16_early", IN_FOUR_WAVES),
-                ..=32 => ("many_32", IN_FOUR_WAVES),
-                ..=48 => ("many_48", IN_FOUR_WAVES),
-                _ => ("sent_64", IN_FOUR_WAVES),
+                ..=16 => ("begin_waves and many_16_early", IN_FOUR_WAVES),
+                ..=32 => ("begin_waves and many_32", IN_FOUR_WAVES),
+                ..=48 => ("begin_waves and many_48", IN_FOUR_WAVES),
+                _ => ("begin_waves and sent_64", IN_FOUR_WAVES),
             };
             let queries = due(asks, ds41_ring::state::op::GATHER_BF16, rows * each, What::Queries);
             Ok(vec![queries, due(last, op, rows * HIDDEN, attended), experts])
@@ -202,6 +195,49 @@ fn sends(half: &Halves, ring: &dyn Ring) -> Result<Vec<Due>> {
             if (4..=192).contains(&rows) { experts } else { due(of_ring, at_once, rows * HIDDEN, made) },
         ]),
         _ => Ok(Vec::new()),
+    }
+}
+
+/// The first sends of the drafter for so many slots, if each gets five drafts. After these it sends its choices.
+fn sends_of_drafter(slots: usize) -> Vec<Due> {
+    let due = |kernels: &str, layer, rows| {
+        Due { kernels: kernels.into(), layer, rows, op: 0, items: 0, what: What::Drafted }
+    };
+    let rows = 5 * slots;
+    if rows > 128 {
+        // Then each rank makes all numbers itself.
+        return Vec::new();
+    }
+    let attended = match rows {
+        ..=8 => "few_8_early",
+        ..=16 => "begin_waves and many_16_early",
+        ..=32 => "begin_waves and many_32",
+        ..=48 => "begin_waves and many_48",
+        _ => "begin_waves and sent_64",
+    };
+    let made = match rows {
+        ..=8 => "all_last_layers_8_to_ring_early",
+        ..=16 => "all_last_layers_16_to_ring_early",
+        ..=48 => "last_layers_16_to_ring",
+        _ => "last_layers_32_to_ring",
+    };
+    // All guesses of a slot but the first one are the same before the first layer.
+    let of_layer = |layer| {
+        let asked = if layer == 0 { slots + 1 } else { rows };
+        [due(asks(asked), layer, asked), due(attended, layer, rows), due(made, layer, rows)]
+    };
+    (0..3).flat_map(of_layer).collect()
+}
+
+/// The kernel that sends the queries of so many rows.
+fn asks(rows: usize) -> &'static str {
+    match rows {
+        ..=8 => "project_queries_8_wide_early",
+        ..=16 => "project_queries_16_wide_early",
+        ..=32 => "project_queries_32_wide_early",
+        ..=48 => "project_queries_48_wide_early",
+        ..=64 => "project_queries_64_wide_early",
+        _ => "project_queries_32",
     }
 }
 
@@ -235,6 +271,7 @@ impl Right {
         let first = match what {
             What::Attended(first) | What::Made(first) => *first,
             What::Queries => 0,
+            What::Drafted => return Ok(()),
         };
         let float = |at: usize| f32::from_le_bytes(bytes[4 * at..][..4].try_into().expect("four bytes"));
         let half = |at: usize| f32::from_bits(u32::from(u16::from_le_bytes([bytes[2 * at], bytes[2 * at + 1]])) << 16);
@@ -425,7 +462,8 @@ impl Bench {
         }
         let slots: Vec<u32> = (0..case.slots as u32).collect();
         self.all().and_then(|all| branches::reset(all, &slots)).map_err(|error| error.to_string())?;
-        Ok((came.len(), came.iter().filter(|one| one.due.is_some()).count()))
+        let is_known = |one: &&Came| one.due.as_ref().is_some_and(|due| !self.numbers || due.what != What::Drafted);
+        Ok((came.len(), came.iter().filter(is_known).count()))
     }
 
     fn launch(&mut self, case: &Case) -> Result<()> {
@@ -435,7 +473,7 @@ impl Bench {
             let ready = Case { kind: Some(Kind::Decode), ..case.clone() };
             self.launch(&ready)?;
             self.others.settle().map_err(Error::new)?;
-            self.others.expect(Vec::new(), false, &case.name);
+            self.others.expect(sends_of_drafter(case.slots), false, &case.name);
             let drafts = |slot: usize| Drafting {
                 slot: slot as u32, token: token(slot) as u32, position: 1, depth: 5, sample: SAMPLE,
             };

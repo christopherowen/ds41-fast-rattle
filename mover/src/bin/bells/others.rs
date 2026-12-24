@@ -49,6 +49,8 @@ pub enum What {
     Attended(usize),
     /// What the experts make of them.
     Made(usize),
+    /// Something of the drafter. Only its bells count.
+    Drafted,
 }
 
 /// A send that came.
@@ -298,12 +300,14 @@ impl Worker {
         let (width, extra) = (request.width.load(Relaxed), request.extra.load(Relaxed));
         let asked = format!("operation {op} with {items} items of {width} bytes and {extra}");
         let due = match self.due.front() {
-            Some(next) if self.only || (op, items) == (next.op, next.items) => self.due.pop_front(),
+            Some(next) if self.only || next.what == What::Drafted || (op, items) == (next.op, next.items) => {
+                self.due.pop_front()
+            }
             _ if self.only => return Err(format!("{}: {asked} comes, and nothing should", self.pass)),
             _ => None,
         };
         let name = due.as_ref().map_or_else(|| format!("{}: {asked}, after {}", self.pass, self.last()), name);
-        if let Some(due) = &due && (op, items) != (due.op, due.items) {
+        if let Some(due) = &due && due.what != What::Drafted && (op, items) != (due.op, due.items) {
             return Err(format!("{name}: it asks for {asked}, and not for operation {} with {}", due.op, due.items));
         }
         self.last = Some(if due.is_some() { name.clone() } else { asked.clone() });
@@ -422,7 +426,8 @@ fn span(from: u64, len: u64) -> Range<usize> {
 }
 
 fn name(due: &Due) -> String {
-    format!("{}, {} rows, layer {}", due.kernels, due.rows, due.layer)
+    let whose = if due.what == What::Drafted { " of the drafter" } else { "" };
+    format!("{}, {} rows, layer {}{whose}", due.kernels, due.rows, due.layer)
 }
 
 /// Fills `len` bytes, which start at a multiple of 4 or not, with `EMPTY` as it stands at multiples of 4.
