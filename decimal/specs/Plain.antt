@@ -1,0 +1,31 @@
+-- The fewest digits of the float that a text means.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.decimal.specs.Float use significant
+from Rattle.decimal.specs.Number use Parts, Sees, den, num
+from Rattle.decimal.specs.Shortest use infinite, nearest_to, short_of, size_in
+from Rattle.decimal.types use Fewest, Infinite, Meant, Short, Size, Written, Zero, number-Number
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub meant_by : (bits : ℕ) → Meant
+meant_by bits = cond (eqb bits 0) Zero (cond (eqb bits infinite) Infinite (Fewest (short_of bits)))
+
+abbrev pub written_size : Size → Written
+written_size size = record { negative = size.negative; meant = meant_by size.bits; }
+
+-- What a text's float is written as. There is nothing for a text without a float.
+abbrev pub meant_in : (text : List ℕ) → Option Written
+meant_in text = elim (size_in text) [ None ↦ None | Some size ↦ Some (written_size size) ]
+
+-- The digits are the fewest ones of a number's float, and that is neither 0 nor infinity.
+abbrev pub IsPlain : number-Number → Short → Type 0
+IsPlain seen short =
+    (n : Parts) → Sees (some n) (Some seen) → (length (significant n.digits) ≤ 1100)
+      × (0 < nearest_to (num n) (den n)) × (nearest_to (num n) (den n) < infinite)
+      × (short_of (nearest_to (num n) (den n)) ≡ short)

@@ -224,6 +224,45 @@ launch/stop.sh --config cluster.conf
 `start.sh` compares the programs, the weights' manifest, the tokenizer and the map on all nodes, and starts nothing if one
 differs. If a rank ends, all end, and it shows the last lines of each. The logs are in `~/.cache/ds41-rattle` on each node.
 
+### If a rank stands still
+
+No rank waits for ever. After 5 s the ring's thread stops, or after 10 s if the CPUs exchange something. The mover ends then, and
+all four ranks with it. In a ring of cables the message names a rank and a cable:
+
+| What it says | What it means |
+| :--- | :--- |
+| `operation 812: nothing came from rank 2 over the cable to rank 2 (rocep1s0f0, roceP2p1s0f0)` | Rank 2 is late, has ended or waits itself, or this cable is dead |
+| `… nothing came from rank 2, neither way around` | The same of the opposite rank. Both neighbours do their part |
+| `… rank 1 didn't pass on what rank 2 sent, over the cable to rank 1` | This cable works. The one between ranks 1 and 2 doesn't, or a thread of rank 1 gets no CPU |
+| `… this rank's own thread sparknet-proxy stands still at exchange 4` | SparkNet's thread on this node got no CPU for 10 s |
+| `… the last of it came just after that` | Nothing is broken, but a rank was more than 10 s behind |
+| `transport retry counter exceeded` | A card got no answer. Mostly the rank at the other end had ended before |
+
+What to do:
+
+1. Read the log of the rank that is named. If it ended first, the reason is there.
+2. If it names this rank in turn, it is the cable between them: steps 1 and 3 of [the cables](#is-each-cable-right).
+3. If neither has a reason, somebody had no CPU. `top -H` on that node shows what else runs. SparkNet's threads
+   `sparknet-proxy` and `sparknet-mesh` keep to the CPUs of `DS41_SPARKNET_PROXY_CPU`, and nothing else should be bound to these.
+
+**If the ranks name different ones, believe the one with the lowest number of an operation or exchange.** A rank that waits sends
+nothing more, so the others soon wait for it and name it, although it isn't the cause. The ring's thread writes such a line to the
+log after 3 s already, before any rank gives up. So the first line of this kind in the four logs is the one to go by:
+
+```sh
+. ./cluster.conf
+for rank in 0 1 2 3; do
+  ssh "${DS41_HOSTS[$rank]}" "grep -HE '(operation|exchange) [0-9]+.*(came|pass on|stands still)' ~/.cache/ds41-rattle/rank$rank.log"
+done
+```
+
+Then `launch/stop.sh`, and `ring_rank` as [above](#trying-the-network-before-the-engine): it tells within a minute whether the
+network works without the GPU. If it does, start again. Nothing has to be reset, as each start makes new connections. If it
+happens twice in the same place, keep the four logs.
+
+This was tried with a stand-in for the cards: each rank stood still in turn, as a whole, and with either of the library's two
+threads (`tests/trace/verbs/run.py V late cables`). No cable has been pulled out of a Spark for it.
+
 ## What to look at the first time
 
 1. **Does the driver take the kernels?** `tests/try_kernels.py` has shown it before. The mover loads all of them before it
@@ -243,7 +282,7 @@ gone.
 | What rank 0's log says | What it means | Where to look next |
 | :--- | :--- | :--- |
 | `rank 2 doesn't answer` | Rank 0's mover has 60 s for an order. Once it is done, the others have 30 s more. For loading it is 600 s each. All that weren't done are named, one in each line | The log of the rank that is named. If it is all of them, one GPU has probably kept the others waiting: each rank's mover says what it was at |
-| `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log |
+| `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log. If they name another rank, or a cable: [if a rank stands still](#if-a-rank-stands-still) |
 | `a rank or the mover of rank 0 is gone` | The same, seen when the next order was to go out | The log that ends first |
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
 | `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |

@@ -11,7 +11,8 @@ from native.List use length
 from std.List use List
 from std.Option use none, some
 from native.Bool use ltb
-from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌
+from std.Logic use ◌⊎◌
 from RattleGenerated.Prelude use leb
 from std.Path use ◌≡◌
 
@@ -109,10 +110,10 @@ AreScales bits scales =
       × (big scales.before ≡ (size (bits - 1) + size bits) * 10 ^ scales.more)
         × (big scales.after ≡ (size bits + size (bits + 1)) * 10 ^ scales.more)
 
--- The search is at a place. `start` is above the first digit, and none of the places in between has digits that read as
--- the float.
-abbrev pub Going : (bits low place more : ℕ) → Type 0
-Going bits low place more =
-    (start : ℕ) × (size bits < step start) × (step (start - 1) ≤ size bits) × (17 < start) × (start ≤ 750)
-      × (place ≤ start) × (start ≤ place + 17)
-      × (low ≡ low_at bits place) × (place + more ≤ 750) × (short_from bits 750 ≡ short_from bits place)
+-- The search is at a place. It begins where digits read as the float, and goes on as long as there are some.
+abbrev pub Going : (bits low place : ℕ) → (best : Short) → Type 0
+Going bits low place best =
+    (low ≡ low_at bits place) × (low < 10 ^ 17) × (place ≤ 710)
+      × ((found bits place ≡ true)
+        ⊎ ((0 < place) × (found bits (place - 1) ≡ true)
+          × (best ≡ record { digits = picked bits (place - 1); place = place - 1; })))

@@ -328,6 +328,9 @@ all_alive() {
   done
   return $ok
 }
+# One try has more time than the engine gives an order (60 s). A shorter one leaves its request behind, and if a pass takes
+# longer than a try, each try waits for the request of the one before it. Until rank 0 is ready nobody listens, so a try ends at once.
+try=90
 began=$SECONDS end=$((SECONDS + DS41_HEALTH_TIMEOUT)) next=$SECONDS code=""
 while ((SECONDS < end)); do
   if ((SECONDS >= next)); then
@@ -335,7 +338,7 @@ while ((SECONDS < end)); do
     next=$((SECONDS + 10))
   fi
   left=$((end - SECONDS)); ((left > 0)) || break
-  code="$(remote "${HOSTS[0]}" "$READY" "$DS41_PORT" "$((left < 15 ? left : 15))" 2>/dev/null | tail -n 1)" || code=""
+  code="$(remote "${HOSTS[0]}" "$READY" "$DS41_PORT" "$((left < try ? left : try))" 2>/dev/null | tail -n 1)" || code=""
   [[ "$code" != 200 ]] || break
   sleep 2
 done
