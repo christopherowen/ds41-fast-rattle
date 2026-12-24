@@ -24,6 +24,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `products.rs`, `cublaslt.rs` | rows of prompts times a matrix of the model, and cuBLASLt for more than 1,024 rows of them |
 | `layers/shared.rs`, `layers/ahead.rs` | layers whose rows the ranks share; what decode passes read into the cache ahead of time |
 | `layers/experts.rs`, `layers/experts/`, `packed.rs` | the experts, and matrices of theirs that are packed for decode passes |
+| `experts.rs`, `layers/experts/paged.rs` | a host pool and a separate path through one feed-forward layer for one to three prompt rows. `PagedShort` loads the selected experts synchronously. The pass loop still uses resident experts |
 | `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from, and `engram/disk.rs` reads it from the disks |
 | `long.rs`, `long/` | the lower layers of long prompts, whose rows go in two batches; `long/plan.rs` has their sizes |
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |

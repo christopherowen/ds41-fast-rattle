@@ -34,7 +34,7 @@ const TIDE_ROOMS: [usize; 2] = [232, 328];
 const CIRCLE: usize = 256;
 
 /// What these kernels need besides.
-pub(crate) struct Few {
+pub struct Few {
     /// The first step of the shared product before it is in fp8, and how many blocks have made parts of it.
     /// `d_sh_p12_scratch` and `d_sh_p12_ctr`.
     pub(crate) sums: Buffer<f32>,
@@ -459,11 +459,13 @@ impl Experts {
         )?;
         Ok(())
     }
+}
 
+impl<F> Experts<F> {
     /// The six experts of each row, and the lists of them. The experts also go to `routes`, for the engine.
     /// `rt_router_topk6_csr_pdl_p15i_kernel`.
-    pub(super) fn pick_and_list_few(
-        &mut self, on: On<'_>, weights: &FeedForward, count: usize,
+    pub(super) fn pick_and_list_few<E>(
+        &mut self, on: On<'_>, weights: &FeedForward<E>, count: usize,
         mut routes: Option<(&mut Buffer<u16>, Range<usize>)>,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
