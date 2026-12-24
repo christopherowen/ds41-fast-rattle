@@ -1,9 +1,10 @@
-// The numbers of a row: 256 of them in bf16, as `init_dequant_lut` and `dequant_row_to_bf16` of
-// `src/engine/07_engram_store.cuh` make them. `decode.inc` has two functions of that file; see build.sh.
+// The numbers that the GPU gives for one row. The CPU functions from ds41-fast's `07_engram_store.cuh`
+// (see build.sh) agree with the kernel except for scale 255: its CPU gives zero, its GPU a NaN.
 #pragma once
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
 
+#include <bit>
 #include <cstdint>
 #include <cstring>
 
@@ -13,12 +14,13 @@ namespace store {
 struct Table {
     uint16_t bits[256][256];
     Table() {
-        for (int s = 0; s < 256; ++s)
+        for (int s = 0; s < 256; ++s) {
+            const float scale = s == 255 ? std::bit_cast<float>(0x7fc00000u) : host_ue8m0_to_float(uint8_t(s));
             for (int w = 0; w < 256; ++w) {
-                const __nv_bfloat16 value =
-                    __float2bfloat16(host_fp8_e4m3_to_float(uint8_t(w)) * host_ue8m0_to_float(uint8_t(s)));
+                const __nv_bfloat16 value = __float2bfloat16(host_fp8_e4m3_to_float(uint8_t(w)) * scale);
                 std::memcpy(&bits[s][w], &value, 2);
             }
+        }
     }
 };
 

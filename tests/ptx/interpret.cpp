@@ -174,6 +174,8 @@ static const std::unordered_map<string_view, int> SPECIAL = {
     {"%dynamic_smem_size", SMEMDYN}, {"%total_smem_size", SMEMTOT}, {"%smid", SMID}, {"%gridid", GRIDID}};
 struct Param { string name; u64 at, size, align; bool ptr; u64 ptr_align; };
 struct Program {
+    // Keep each lane's host base aligned for atomic accesses without expanding PTX bounds.
+    u64 local_stride() const { return (local_bytes + 15) / 16 * 16; }
     string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants;
     std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0; int reqntid[3] = {0, 0, 0};
     std::map<string, u64> shared_at;
@@ -548,11 +550,21 @@ struct Compiler {
             if (has("wide") || is_float(I.t)) fail("carry"); I.sub = k[0] == 'a' ? 0 : has("hi") ? 2 : 1; I.bop = (k.back() == 'c') | (has("cc") << 1); return simple(O_CARRY); }
         if (k == "subc" || (k == "sub" && has("cc"))) fail("borrow");
         I.open = (I.t == F32 || I.t == F64 || I.t == F32X2) && !has("rn") && !has("rz") && !has("rm") && !has("rp") && !I.sat;
+        // In add.rn.f32.f16 only the first operand is half precision. The accumulator and result are f32.
+        if (k == "add" && ts.size() > 1) {
+            if (opc != "add.rn.f32.f16") fail("mixed add");
+            I.t = F32; I.t2 = F16;
+        }
         if (k == "add") return simple(O_ADD); if (k == "sub") return simple(O_SUB);
         if (k == "mul") return simple(has("wide") ? O_MULWIDE : has("hi") ? O_MULHI : O_MUL);
         if (k == "mad") return simple(has("wide") ? O_MADWIDE : has("hi") ? O_MADHI : is_float(I.t) ? O_FMA : O_MAD);
         if (k == "mul24") return simple(O_MUL); if (k == "fma") return simple(O_FMA); if (k == "div") return simple(O_DIV); if (k == "rem") return simple(O_REM);
-        if (k == "neg") return simple(O_NEG); if (k == "abs") return simple(O_ABS); if (k == "min") return simple(O_MIN); if (k == "max") { I.sub = has("relu"); return simple(O_MAX); }
+        if (k == "neg") return simple(O_NEG); if (k == "abs") return simple(O_ABS);
+        if (k == "min" || k == "max") {
+            if (o.size() != 3 && !(o.size() == 4 && I.t == F32 && w.size() == (has("ftz") ? 3u : 2u)))
+                fail("min/max operands or modifiers");
+            I.sub = k == "max" && has("relu"); return simple(k == "min" ? O_MIN : O_MAX);
+        }
         if (k == "and") return simple(O_AND); if (k == "or") return simple(O_OR); if (k == "xor") return simple(O_XOR); if (k == "not") return simple(O_NOT); if (k == "cnot") return simple(O_CNOT);
         if (k == "shl") return simple(O_SHL); if (k == "shr") return simple(O_SHR);
         if (k == "shf") { I.sub = has("wrap"); return simple(has("l") ? O_SHFL : O_SHFR); }
@@ -788,7 +800,7 @@ struct Run {
         if (sp == GENERIC || sp == GLOBAL) { u64 tag = a & TAG_MASK; if (tag == TAG_SHARED) { sp = SHARED; a &= ~TAG_MASK; } else if (tag == TAG_LOCAL) { sp = LOCAL; a &= ~TAG_MASK; } else if (tag == TAG_PARAM) { a &= ~TAG_MASK; if (a + n > params.size() || write) bad(i, b, w, lane, "outside of the parameters"); return params.data() + a; } }
         u64 al = std::min<u64>(n, 16); if (a % al) bad(i, b, w, lane, "misaligned address " + std::to_string(a));
         if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch_shared(i, b, w, lane, a, n, write); return b.shared.data() + a; }
-        if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_bytes + a; }
+        if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_stride() + a; }
         auto seen = [&](Buffer& q) { early(q, w, lane, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
         int c = i.cache.load(std::memory_order_relaxed);
         if (c < int(bufs.size()) && a >= bufs[c].at && a + n <= bufs[c].at + bufs[c].size && (!write || bufs[c].writable)) return seen(bufs[c]);
@@ -801,7 +813,7 @@ struct Run {
         b.shared.resize(p.shared_bytes + dyn); b.index = index; if (races) { b.wrote.assign(b.shared.size(), 0); b.read.assign((b.shared.size() / 4 + 1) * ((threads_in_block + 31) / 32), 0); } u64 x = seed * 0x9E3779B97F4A7C15ull + index + 1; for (auto& c : b.shared) { x = x * 6364136223846793005ull + 1442695040888963407ull; c = u8(x >> 56); }
         int n = threads_in_block; b.warps.resize((n + 31) / 32); b.known.assign(b.warps.size() * b.warps.size(), 0);
         for (size_t q = 0; q < b.warps.size(); ++q) {
-            Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); w.local.assign(p.local_bytes * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
+            Warp& w = b.warps[q]; w.id = int(q); w.r.assign(size_t(p.slots) * 32, 0); w.local.assign(p.local_stride() * 32, 0xAB); int lanes = std::min(32, n - int(q) * 32); w.alive = lanes == 32 ? ~0u : (1u << lanes) - 1;
             for (int l = 0; l < 32; ++l) {
                 int t = int(q) * 32 + l; auto set = [&](int s, u64 v) { w.r[size_t(s) * 32 + l] = v; };
                 set(TIDX, t % block[0]); set(TIDY, t / block[0] % block[1]); set(TIDZ, t / block[0] / block[1]); for (int c = 0; c < 3; ++c) { set(NTIDX + c, block[c]); set(CTAX + c, b.cta[c]); set(NCTAX + c, grid[c]); }
@@ -1035,7 +1047,12 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
                 return;
             }
             const u64* a = S(0); u64* d = D(0); if (t == B128) { LANES(d[l] = a[l]; d[32 + l] = a[32 + l]); return; } const u64 k = mask_of(i.dw); if (t == PRED) LANES(d[l] = a[l] & 1); else LANES(d[l] = a[l] & k & mk); return; }
-        case O_ADD: if (fl) FLOAT2(add_<float>, add_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (i.sat && t == S32) LANES(d[l] = u32(i32(std::clamp<i64>(i64(i32(a[l])) + i32(c[l]), INT32_MIN, INT32_MAX)))); else LANES(d[l] = (a[l] + c[l]) & mk); return; }
+        case O_ADD:
+            if (t == F32 && i.t2 == F16) {
+                const u64 *a = S(0), *c = S(1); u64* d = D(0); Rounding r(i.rnd);
+                LANES(d[l] = of(add_<float>(float(small(F16, u32(a[l]))), f(c[l])))); return;
+            }
+            if (fl) FLOAT2(add_<float>, add_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (i.sat && t == S32) LANES(d[l] = u32(i32(std::clamp<i64>(i64(i32(a[l])) + i32(c[l]), INT32_MIN, INT32_MAX)))); else LANES(d[l] = (a[l] + c[l]) & mk); return; }
         case O_SUB: if (fl) FLOAT2(sub_<float>, sub_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); LANES(d[l] = (a[l] - c[l]) & mk); return; }
         case O_MUL: if (fl) FLOAT2(mul_<float>, mul_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); LANES(d[l] = (a[l] * c[l]) & mk); return; }
         case O_DIV: if (fl) FLOAT2(div_<float>, div_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (sg) LANES(i64 x = sx(a[l], n), y = sx(c[l], n); d[l] = (y == 0 ? ~0ull : y == -1 ? 0 - u64(x) : u64(x / y)) & mk); else LANES(u64 x = a[l] & mk, y = c[l] & mk; d[l] = (y ? x / y : ~0ull) & mk); return; }
@@ -1052,7 +1069,15 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
             else LANES(u64 v = 0; for (int k = 0; k < (pair(t) ? 32 : 16); k += 16) v |= u64(shrink(t, small(t, u32(a[l] >> k)) * small(t, u32(c[l] >> k)) + small(t, u32(e[l] >> k)), i.rnd, false)) << k; d[l] = v); return; }
         case O_NEG: { const u64* a = S(0); u64* d = D(0); if (t == F32) LANES(d[l] = u32(a[l]) ^ 0x80000000u); else if (t == F64) LANES(d[l] = a[l] ^ (1ull << 63)); else if (pair(t)) LANES(d[l] = u32(a[l]) ^ 0x80008000u); else if (t == F16 || t == BF16) LANES(d[l] = (a[l] ^ 0x8000) & 0xFFFF); else LANES(d[l] = (0 - a[l]) & mk); return; }
         case O_ABS: { const u64* a = S(0); u64* d = D(0); if (t == F32) LANES(d[l] = u32(a[l]) & 0x7FFFFFFFu); else if (t == F64) LANES(d[l] = a[l] & ~(1ull << 63)); else if (pair(t)) LANES(d[l] = u32(a[l]) & 0x7FFF7FFFu); else if (t == F16 || t == BF16) LANES(d[l] = a[l] & 0x7FFF); else LANES(i64 v = sx(a[l], n); d[l] = u64(v < 0 ? -v : v) & mk); return; }
-        case O_MIN: case O_MAX: { bool mn = i.op == O_MIN; if (fl) { if (mn) FLOAT2(fmin_, dmin_) else FLOAT2(fmax_, dmax_) } const u64 *a = S(0), *c = S(1); u64* d = D(0);
+        case O_MIN: case O_MAX: { bool mn = i.op == O_MIN;
+            if (t == F32 && i.s.size() == 3) {
+                const u64 *a = S(0), *c = S(1), *e = S(2); u64* d = D(0);
+                LANES(float x = f(a[l]), y = f(c[l]), z = f(e[l]);
+                      if (i.ftz) x = flush(x), y = flush(y), z = flush(z);
+                      d[l] = of(mn ? fmin_(fmin_(x, y), z) : fmax_(fmax_(x, y), z)));
+                return;
+            }
+            if (fl) { if (mn) FLOAT2(fmin_, dmin_) else FLOAT2(fmax_, dmax_) } const u64 *a = S(0), *c = S(1); u64* d = D(0);
             if (sg) LANES(i64 x = sx(a[l], n), y = sx(c[l], n); i64 v = mn ? std::min(x, y) : std::max(x, y); if (i.sub && v < 0) v = 0; d[l] = u64(v) & mk); else LANES(u64 x = a[l] & mk, y = c[l] & mk; d[l] = mn ? std::min(x, y) : std::max(x, y)); return; }
         case O_AND: { const u64 *a = S(0), *c = S(1); u64* d = D(0); const u64 k = t == PRED ? 1 : mk; LANES(d[l] = a[l] & c[l] & k); return; }
         case O_OR: { const u64 *a = S(0), *c = S(1); u64* d = D(0); const u64 k = t == PRED ? 1 : mk; LANES(d[l] = (a[l] | c[l]) & k); return; }

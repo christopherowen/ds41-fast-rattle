@@ -373,9 +373,11 @@ impl Head {
     }
 }
 
-/// The token of a candidate, if its score is a number.
+/// The token of the winning candidate, unless `numeric_guard::score_faulted`. Even a finite score can
+/// mean that no rank had a candidate.
 pub fn token(of: &Candidate) -> Option<u32> {
-    f64::from_bits(of.0).is_finite().then_some(of.1)
+    let score = f64::from_bits(of.0);
+    (score > -1e299 && score < 1e300).then_some(of.1)
 }
 
 /// The best of the four ranks' candidates, as the ranks find it when they compare in pairs: first with the neighbour,
@@ -426,5 +428,30 @@ mod tests {
         // An infinity says that the row is bad, on whichever rank.
         let bad = [of(1.0, 5), of(2.0, 40000), of(f64::INFINITY, 64640), of(1e10, 100000)];
         (0..RANKS).for_each(|rank| assert_eq!(token(&best(bad, rank)), None));
+    }
+
+    #[test]
+    fn only_a_score_inside_the_sampling_interval_gives_a_token() {
+        let low = -1e299_f64;
+        let high = 1e300_f64;
+        let of = |s: f64, token| Candidate(s.to_bits(), token, 0);
+        for s in [-1e300, low.next_down(), low, high, high.next_up(), f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            assert_eq!(token(&of(s, 17)), None, "{s}");
+        }
+        for s in [low.next_up(), -0.0, 0.0, high.next_down()] {
+            assert_eq!(token(&of(s, 17)), Some(17), "{s}");
+        }
+        // A rank can have no candidate even though another one has a winner.
+        let empty = std::array::from_fn(|i| of(-1e300, i as u32));
+        for rank in 0..RANKS {
+            assert_eq!(token(&best(empty, rank)), None);
+            for winner in 0..RANKS {
+                let mut all = empty;
+                all[winner] = of(-7.0, 17);
+                assert_eq!(token(&best(all, rank)), Some(17));
+                all[winner] = of(f64::INFINITY, 31);
+                assert_eq!(token(&best(all, rank)), None);
+            }
+        }
     }
 }
