@@ -83,6 +83,8 @@ std::vector<std::pair<uint64_t, size_t>> buffers();
 // this kernel stays one that does nothing.
 __attribute__((weak)) void read_code(const char* text, size_t length);
 __attribute__((weak)) std::function<void()> ran(const Launch& launch);
+// `sends.cpp`: what a kernel that doesn't run tells the ring's thread, or nothing if it sends nothing.
+std::function<void()> sent(const Launch& launch);
 
 // Whether this call is the one that shall fail: TRACE_FAIL=NAME:N lets the Nth call of NAME fail.
 bool fails(const char* call);

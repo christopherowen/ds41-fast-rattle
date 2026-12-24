@@ -108,8 +108,11 @@ Not in it yet:
 - **`engram`, files.** A file that isn't as it should be is refused. The C++ also takes the released `safetensors` files,
   and takes any file without the mark of a header for one of the older kind. A header has to have the same heads as the
   hash, and its rows have to start at 4096.
-- **`engram`, the ranks compare their files before the first rows.** All four must have the same hash and share both tables out in
-  the same way. The C++ compares the hash, the kind of the files and their number of rows, and not who has which heads.
+- **`engram`, disks that can only be read slowly.** A file system without `O_DIRECT` or a system without `io_uring` is
+  refused at the start, with the file's name. The C++ says so in the log and reads in another way.
+- **`engram`, the ranks compare their files before the first rows.** All four must have the same hash and share both
+  tables out in the same way, and no two may have the same file. The C++ compares the hash, the kind of the files and
+  their number of rows, and not who has which heads.
 - **`engram`, memory that nobody can count.** If the system doesn't say how much is left, the store doesn't start. The
   C++ takes a fixed size.
 - **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one

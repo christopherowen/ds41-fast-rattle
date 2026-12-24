@@ -191,8 +191,49 @@ REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # wi
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
+- In `prompt` and `engram` the ring's kernels and those of the streams run too. The kernels of the experts and of the
+  attention's last product don't, since they are too slow for the interpreter. But they send their results themselves:
+  both in decode passes, and the experts in each layer of a prompt that keeps 4 to 192 rows. In a long prompt that is
+  the last layer but one, which keeps 128. `sends.cpp` does that part of them and nothing else. So `prompt` shows that
+  each send has its wait on all ranks, and says nothing about the numbers. With `RAN=FOLDER` each rank keeps a list of
+  the kernels that ran, with times. 100 tokens and one more take 30 minutes on a busy host.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
   and with which arguments. No kernel runs there.
+
+### Sends that no run on a GPU has shown yet
+
+Some kernels put their results into the ring's memory themselves, and then ring for them. If one doesn't ring, the
+ring's thread waits 5 s, and all four ranks end with "another rank didn't send in time", also the one whose own GPU is
+at fault.
+
+| Kernels | For | What each launch has to leave |
+| :--- | :--- | :--- |
+| `last_16_waves` | the experts, 33 to 192 rows, after `begin_waves`. In every prompt of more than 32 tokens, since the last layer but one keeps up to 128 | all four `wave_ready` of the slot |
+| `up_early`, then `down_early_16` or `down_early_32` | the experts, 9 to 32 rows | `up_early` the slot's `order` and its `ready`, and the other the first two `wave_ready` |
+| `up_early_8`, then `down_early_8` | the experts, up to 8 rows (prompts from 4 on) | the slot's `order` and its `ready` |
+| `few_8_early` | the attention of decode passes, up to 8 rows | the slot's `order` and its `ready` |
+| `many_16_early`, `many_32`, `many_48`, `sent_64` | the same for 9 to 192 rows, after `begin_waves` | all four `wave_ready` |
+
+What there is without a GPU:
+
+- `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernel leaves there, for up to 12
+  rows in `last_16_waves`. The interpreter carries out the PTX, not a GPU.
+- `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
+  instructions in NVIDIA's memory model.
+
+`tests/try_kernels.py` doesn't help here yet: the driver only loads the kernels, and none is launched. On one Spark,
+without the other ranks, it would have to do this for each line above, with the fewest and the most rows:
+
+1. Fill the slab with a pattern, and the slot's flags with an old number. Launch `begin_waves`, if it belongs to the
+   line, and wait for its end. `ready` and `State::wave_seq` are the new number now, and no `wave_ready` is.
+2. Launch the kernel with a few made-up experts. While it runs, the CPU looks at the flags. When one has the new number,
+   its wave has no pattern left, and stays as it is until the kernel has ended.
+3. After the end all flags of the line have the new number, those of the other slots are as before, `fault` and
+   `State::failed` are 0, and so are the counters in `Waves`. Otherwise the next launch would ring too early or never.
+4. Do it four times without a pause, so that each of the three slots is used and the first one again. For that the check
+   has to raise the slot's `sent` itself, as the network card does.
+
+A bell that is missing should be named there with its kernel, rows and wave.
 
 ## The pipes
 

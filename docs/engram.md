@@ -25,7 +25,7 @@ The rules are in the Rattle package `engram`, and what moves bytes is in the Rus
 | The same with a header that gives whole heads to ranks | `include/ds41_engram_hot_cache.hpp:2023` to the end | none, the file says so |
 | Rows in pages of 4 KiB, 15 each | `include/ds41_engram_hot_cache.hpp:105` | none |
 | The cache in memory: the rows that were used last | `include/ds41_engram_hot_cache.hpp:563` | `DS41_ENGRAM_CACHE_MIB` unset, so its size comes from the free memory |
-| The cache's size | `include/ds41_engram_prewarm.hpp:379` to `:540`, `store:426`, `src/engine/14_c_api.cuh:638` | `DS41_ENGRAM_SAFETY_FLOOR_MIB` unset: 9216 stay free, and up to 4096 for slabs that have no memory yet (`DS41_KV_VMM_ENGRAM_RESERVE_MIB`). The cache is made last, when the runtime has its memory |
+| The cache's size | `include/ds41_engram_prewarm.hpp:379` to `:540`, `store:426`, `src/engine/14_c_api.cuh:638` | `DS41_ENGRAM_SAFETY_FLOOR_MIB` unset: 9216 stay free, and up to 4096 for slabs that have no memory yet (`DS41_KV_VMM_ENGRAM_RESERVE_MIB`). The cache is made last, when the runtime has its memory. Its index is part of the size |
 | Pages of one batch joined into longer reads | `include/ds41_engram_uring.hpp:2088` | `DS41_ENGRAM_COALESCE` on, with gaps of 1 page |
 | Several readers for many rows of layer 1 | `include/ds41_engram_read_rings.hpp` | `DS41_ENGRAM_READ_RINGS` 4 |
 | A thread for each layer that reads before the GPU needs the rows | `store:3101` | `DS41_ENGRAM_PREFETCH` on |
@@ -44,6 +44,11 @@ The rules are in the Rattle package `engram`, and what moves bytes is in the Rus
 `docs/running.md` of ds41-fast makes the files with `pack/export_aux_tables_1214.py --split-engram`. Those
 have no header, so each rank has a quarter of the rows. `scripts/rebalance_engram_shards.py` makes the ones with a
 header. Both can be read here, since the file itself says which it is.
+
+A file without a header doesn't say whose it is. The exporter writes the SHA-256 of each whole file into
+`engram_manifest.json`, under the file's name, and nothing about single rows. So only reading a whole file shows that it
+has the right name: `sha256sum` on each rank, once after copying. Files that were given a header aren't in the manifest,
+but the header names their rank.
 
 `DS41_FORCE_PREFILL_FAST` is 15 by default. Its bit 16 would let ranks share prompts from 256 rows on, and it isn't set.
 

@@ -1,11 +1,15 @@
 // Lets the kernels of some modules really run, on the CPU: `tests/ptx/interpret.cpp` carries out their PTX. With this
 // in the stand-in for the driver, four movers on one machine can exchange something over the ring.
 //
-// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. A launch ends when
-// its kernel has, so whatever a kernel waits for has to come from another process or thread.
+// TRACE_LIVE has names of kernels, with commas between them. All kernels in the modules of these run. Of the others,
+// some send to the other ranks: `sends.cpp` does that part of them. A launch ends when its kernel has, so whatever a
+// kernel waits for has to come from another process or thread.
+//
+// TRACE_RAN=FILE gets a line when such a kernel starts, and one when it has ended: the time in seconds, and its name.
 #include "recorder.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +37,18 @@ std::mutex one_at_a_time;               // the interpreter keeps its last error 
 [[noreturn]] void stop(const std::string& what) {
     std::fprintf(stderr, "live: %s\n", what.c_str());
     std::_Exit(3);
+}
+
+void note(const char* what, const std::string& symbol, uint64_t instructions) {
+    static std::FILE* const file = [] {
+        const char* const path = std::getenv("TRACE_RAN");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (!file) return;
+    // The other clock may go slower, see `verbs/slow.cpp`.
+    const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::fprintf(file, "%.3f %s %s %lu\n", now, what, symbol.c_str(), static_cast<unsigned long>(instructions));
+    std::fflush(file);
 }
 
 // Each kernel's symbol: the word after `.entry`.
@@ -74,7 +90,15 @@ void read_code(const char* code, size_t length) {
 
 std::function<void()> ran(const Launch& l) {
     const auto found = modules.find(l.kernel->symbol);
-    if (found == modules.end()) return {};
+    if (found == modules.end()) {
+        auto send = sent(l);
+        if (!send) return {};
+        return [send, symbol = l.kernel->symbol] {
+            note("starts", symbol, 0);
+            send();
+            note("sent", symbol, 0);
+        };
+    }
     void* module = found->second;
     const std::string& symbol = found->first;
     std::string places;
@@ -107,11 +131,13 @@ std::function<void()> ran(const Launch& l) {
         uint64_t count = 0;
         const int jobs = std::min<int>(2, grid[0] * grid[1] * grid[2]);
         std::lock_guard<std::mutex> guard(one_at_a_time);
+        note("starts", symbol, 0);
         if (px_run(module, symbol.c_str(), grid.data(), block.data(), params.data(), params.size(), shared,
                    places.data(), static_cast<int>(places.size() / 3), names.c_str(), jobs, uint64_t{1} << 40, -1, 0,
                    0, 0, &count) != 0) {
             stop(symbol + ": " + px_error());
         }
+        note("ended", symbol, count);
     };
 }
 
