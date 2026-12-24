@@ -167,7 +167,8 @@ fn hear(guide: &mut Guide, there: &[bool]) -> Heard
         Some(now) => now,
         None => u64::MAX,
     };
-    if now < guide.due() {
+    // Rank 0 may have been busy itself until after the deadline. As long as something can be read, nobody is late.
+    if now < guide.due() || is_any(there) {
         return Heard::Nothing;
     }
     for &rank in guide.late().as_slice() {
@@ -413,6 +414,15 @@ fn since(began: u64) -> u32
 
 fn is_at(there: &[bool], at: usize) -> bool {
     at < there.len() && there[at]
+}
+
+fn is_any(there: &[bool]) -> bool {
+    for &one in there {
+        if one {
+            return true;
+        }
+    }
+    false
 }
 
 /// The first `count`.
