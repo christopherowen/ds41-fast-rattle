@@ -391,6 +391,8 @@ gone.
 | What rank 0's log says | What it means | Where to look next |
 | :--- | :--- | :--- |
 | `rank 2 doesn't answer` | Rank 0's mover has 60 s for an order. Once it is done, the others have 30 s more. For loading it is 600 s each. All that weren't done are named, one in each line | The log of the rank that is named. If it is all of them, one GPU has probably kept the others waiting: each rank's mover says what it was at |
+| The same, and then `it had 8 s to close its network cards` | Only after a stop: the mover of rank 2 took too long to end. No client was waiting any more | Nothing is broken. Linux takes back the memory and the cards when the processes end, and `stop.sh` waits for that. If it comes at each stop, a Spark needs more than it gets (`CLOSING` and `OTHERS` in `engine/src/lead.rt`): keep all four logs |
+| `process … is killed`, from the keeper and after a stop | The same, if the last pass took so long that less than 3 s were left for the cards | The same |
 | `rank 2 is gone, or its mover failed` | Its engine or its mover has ended, or said that it can't do an order | The lines of rank 2's mover, just before the end of its log. If they name another rank, or a cable: [if a rank stands still](#if-a-rank-stands-still) |
 | `a rank or the mover of rank 0 is gone` | The same, seen when the next order was to go out | The log that ends first |
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |

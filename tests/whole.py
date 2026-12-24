@@ -52,9 +52,11 @@ SSH = '''#!/bin/bash
 export HOME="$NODES/$1"
 cd "$HOME" && exec bash -c "$2"
 '''
-# What the launcher gives a mover comes after the ring. A node with a file `silent` has one that never answers.
+# What the launcher gives a mover comes after the ring. A node with a file `silent` has one that never answers. A file
+# `last` says how many seconds it needs for the last order.
 MOVER = '''#!/bin/bash
 [ ! -e "$HOME/silent" ] || exec sleep 3600
+[ ! -e "$HOME/last" ] || export LAST="$(< "$HOME/last")"
 exec "$NODES/bin/mover" "$NODES/ring" "$@"
 '''
 
@@ -581,6 +583,40 @@ class Whole(unittest.TestCase):
         self.stop()
         at('it has stopped')
         print(self.logs(), file=sys.stderr, flush=True)
+
+    @unittest.skipIf(SLOWER > 1, 'the engine has its times in seconds, and an emulated one needs more')
+    def test_a_slow_last_order(self):
+        """The mover of one rank needs long for the last order, in which a real one closes its network cards. All ends well
+        if there is time for it. If there isn't, the client is gone long before, rank 0 says who was late and at what, and
+        nothing runs any more."""
+        # As it is if nobody sets it.
+        self.settings['DS41_STOP_TIMEOUT'] = '10'
+        for rank in 0, 2:
+            last = self.home(rank) / 'last'
+            for seconds in 0, 6:
+                last.write_text(f'{seconds}')
+                self.start()
+                self.works()
+                self.stop()
+            last.write_text('60')
+            self.start()
+            path, body, _, _ = self.request(random.Random(2), 'text', True, prompt='one', most=30, sampled=False)
+            answer = Answer(path, {**body, 'max_tokens': 90000, 'ignore_eos': True})
+            answer.until(1)
+            began, gone = time.monotonic(), []
+            thread = threading.Thread(target=lambda: (answer.whole(), gone.append(time.monotonic() - began)))
+            thread.start()
+            status, said = self.call('stop.sh')
+            took = time.monotonic() - began
+            thread.join()
+            print(f'rank {rank}: the client was gone after {gone} s, and all ranks after {took:.1f} s', file=sys.stderr)
+            self.assertIn(b'event: error', answer.bytes)
+            self.assertLess(gone[0], 10, self.logs())
+            self.assertEqual((status, said.count('has ended')), (0, 4), said + self.logs())
+            seconds = '1[01]' if rank == 0 else '[89]'
+            self.assertRegex(self.log(0), f"rank {rank} doesn't answer\nengine: it had {seconds} s to close its network ")
+            self.nothing_runs()
+            last.unlink()
 
     def test_pages(self):
         self.start()
