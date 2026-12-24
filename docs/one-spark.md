@@ -186,15 +186,17 @@ reads real rows. The pack has to be of the same rank: `python3 fake_pack.py rank
 ## 5. Are the Engram's rows right on the GPU?
 
 Four processes on this Spark are the four ranks. They fetch rows from made-up tables, and the GPU makes numbers of them,
-with ds41-fast's kernel and with ours. The network is a stand-in, and the disk is real. It needs 1 GB of disk and little
-memory, and neither the real tables nor weights.
+with ds41-fast's kernel and with ours. The network is a stand-in, and the tables are in memory. They take 5 GB of it. It
+needs neither the real tables nor weights.
 
 ```sh
-mkdir -p rows-files
-REAL_DISK=1 python3 rows/run.py rows rows-files gpu 2 4
-REAL_DISK=1 python3 rows/run.py rows rows-files gpu 1 9     # a prompt of 8001 tokens
-rm -r rows-files
+mkdir /dev/shm/rows-files
+REAL_DISK=1 python3 rows/run.py rows /dev/shm/rows-files gpu 1 4; rm -r /dev/shm/rows-files/*
+REAL_DISK=1 python3 rows/run.py rows /dev/shm/rows-files gpu 1 9     # a prompt of 8001 tokens, and tables with a header
+rm -r /dev/shm/rows-files
 ```
+
+With `REAL_DISK=1` the ranks read with the system's `io_uring`.
 
 Each should end with a line like this, and with 0:
 
@@ -202,14 +204,14 @@ Each should end with a line like this, and with 0:
 Checking decode_rows on NVIDIA ...
 ds41-fast CPU vs GPU: N of 65536 pairs differ, 0 outside scale 255
 Both kernels and the stand-in agree on all 65536 pairs and N fetched rows
-2 of 2 scripts bring the rows that ds41-fast gives, N in all
+1 of 1 scripts bring the rows that ds41-fast gives, N in all
 ```
 
 The middle line is about [a bug of ds41-fast](ds41-fast-bugs.md#37-the-engrams-cpu-and-gpu-disagree), and no failure.
 
 | Instead | What it means |
 | :--- | :--- |
-| `script 4: rank 1 has other rows for ...` | The store or the disk is wrong, before the GPU has seen anything |
+| `script 4: rank 1 has other rows for ...` | The store is wrong, before the GPU has seen anything |
 | `script 4: it should end well`, and `an exchange took too long` | A rank came over 5 s late. Nothing else may run on the Spark. If it comes twice, try it without `REAL_DISK=1` |
 | `row N, column N, scale N, code N: C++ ..., Rust ..., stand-in ...` | The kernels disagree |
 | `CUDA N: ...` | The driver refuses one of the two kernels, or there is no memory |

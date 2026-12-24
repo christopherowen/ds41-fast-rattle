@@ -4,7 +4,8 @@
     run.py PROGRAMS FOLDER KIND [COUNT] [SEED]
 
 PROGRAMS holds `libibverbs.so.1` (tests/trace/verbs), `libdisk.so` (tests/trace/disk), `files` (files.cpp) and
-`engram_rank` of `mover-engram`. FOLDER gets the tables, which take 300 MB for each of the two kinds.
+`engram_rank` of `mover-engram`. FOLDER gets the tables, which take 300 MB on a disk for each of the two kinds. In a file
+system in memory, with pages of 64 KiB, that is 5 GB.
 
 - `right` runs COUNT scripts that should end well, with other tables, sizes of the cache and delays. `io_uring` is a
   stand-in too. With CLOCKS=1 it says of each script at which fetch a rank was latest, and why.
@@ -185,7 +186,9 @@ def failed(what, said, codes, why):
     for text in said: print("    " + "\n    ".join(text.strip().splitlines()[-3:]))
 
 if kind == "gpu" and count < 1: sys.exit("the GPU test needs at least one script")
-folders = {version: make(version) for version in (1, 2)}
+# Those who compare rows take one kind for each script, and so may need only one.
+some_of = {seed % 2 + 1 for seed in range(seed0, seed0 + count)} if kind in ("right", "mover", "gpu") else {1, 2}
+folders = {version: make(version) for version in some_of}
 disk = {"LD_PRELOAD": f"{programs}/libdisk.so"}
 if os.environ.get("REAL_DISK"):
     if kind not in ("right", "gpu"): sys.exit(f"{kind} needs the stand-in for the disk")

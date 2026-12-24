@@ -293,9 +293,10 @@ What there is without a GPU:
   | Cases | Kernels | Result |
   | :--- | :--- | :--- |
   | `decode` of 1 to 192 rows, `prompt` of 1 to 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | With `--layer 2` or `--layer 20`: `decode` of 4 to 33 rows, `prompt` of 4 to 100 | the same | all right |
   | `whole-decode:1`, `whole-prompt:4`, `draft:1` | the same | right, with the right numbers in 200 of 220 sends. The others were checked for their bells |
   | `prompt:600`, `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
-  | `decode:1`, `prompt:1` | all, with `bells` for ARM64 under QEMU | right, 20 sends |
+  | `decode:1`, `decode:9`, `prompt:1`, `prompt:33` | all, with `bells` for ARM64 under QEMU | right, 28 sends. It also names a bell that is missing |
 
 - Mistakes in the PTX, one for each run (`TRACE_CHANGE`):
 
@@ -310,8 +311,8 @@ What there is without a GPU:
 
   The last one is a gap of the interpreter: `project_share` and `project_queries_8_wide_early` run at the same time, and
   the last one rings for both. The interpreter runs them one after the other. On a GPU either can be the last.
-  Another one is the time, which stands still there. So `go_on_fetching`, which fetches weights ahead for some nanoseconds
-  after 13 rows or more, never ends, and was left out. It doesn't ring.
+  Another one is the time, which stands still there. So `go_on_fetching` never ends there, and was left out. It fetches
+  weights ahead for some nanoseconds in decode passes of 17 to 32 rows, and doesn't ring.
 - `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernels leave there.
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
