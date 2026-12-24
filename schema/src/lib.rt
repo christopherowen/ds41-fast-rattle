@@ -1,0 +1,14 @@
+//! Reads a JSON schema, and makes a `Grammar` of it.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod bounds;
+pub mod compile;
+pub mod format;
+pub mod json;
+pub mod number;
+pub mod read;
+mod table;
+pub mod tree;
+pub mod words;

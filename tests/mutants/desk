@@ -155,3 +155,101 @@ Some(END_ID)
 Head { id: facts.number,
 =>
 Head { id: facts.created,
+----
+.saturating_mul(1_000)
+=>
+
+----
+begun: false });
+=>
+begun: true });
+----
+return if run.begun { None } else { Some(run.since) };
+=>
+return Some(run.since);
+----
+        self.front.first(nanos(since, now));
+
+=>
+
+----
+begun: begun || one == number }
+=>
+begun }
+----
+            if run.number != number {
+=>
+            if run.number == number {
+----
+        self.front.done(outcome, nanos(since, now));
+
+=>
+
+----
+        if asks {
+            self.asks(number, now);
+=>
+        if !asks {
+            self.asks(number, now);
+----
+        if !waits {
+=>
+        if waits {
+----
+        None => if behind { Outcome::Cancelled } else { Outcome::Whole },
+=>
+        None => Outcome::Whole,
+----
+        Some(Done::Fails(Fault::Cancelled)) => Outcome::Cancelled,
+
+=>
+
+----
+        self.tally.goes(number, asks, false, works_after(&after), Outcome::Failed, now);
+
+=>
+
+----
+        self.tally.ends(number, Outcome::Cancelled, now);
+
+=>
+
+----
+if seat.is_stuck(now) { Outcome::Cancelled } else { Outcome::Failed }
+=>
+Outcome::Failed
+----
+                    self.tally.admits(prompt);
+
+=>
+
+----
+has_any(id, sent), works_after(&after)
+=>
+true, works_after(&after)
+----
+                out.push(Paced { id, tokens: Vec::new(), over: true });
+=>
+                out.push(Paced { id, tokens: Vec::new(), over: false });
+----
+        return seat.step(vocabulary, Event::Say(refusal), now, limits);
+=>
+        return After { seat: Some(seat), cancel: None };
+----
+Some(Done::Fails(Fault::Gone))
+=>
+Some(Done::Fails(Fault::Numbers))
+----
+        self.fails(now);
+
+=>
+
+----
+        self.passes(last.as_slice(), &[], now);
+
+=>
+
+----
+            self.tally.goes(number, false, false, works_after(&after), Outcome::Failed, now);
+=>
+            self.tally.goes(number, false, false, works_after(&after), Outcome::Cancelled, now);

@@ -10,27 +10,9 @@ def embed_tokens(l):
     return 'embed_tokens', [tokens, m, *same.nothing, weights, 5120 * int(vocabulary), streams, 20480 * m, mix, 4 * m,
                             chosen, m, candidates, m, vocabulary]
 
-PARTS = 'dec_meta_slab|slot_ids|positions|token_ids|tap_slot_dst|batch_win_prev|sample_(seeds|pos|temps)'
-BOTH = rf'^copy-async h2d d_({PARTS})\b|^finish stream$|^ring check |^launch rt_embed_mhc_init_kernel'
-
-same.covers('(decode|verify)_.*|fork.*', '^copy-async d2h h_tetris_eids ')
-
-# What passes do as long as the packages of `mover/README.md` aren't there. Each of these adds its lines, in its file.
-same.covers('prefill_.*|resume|image', BOTH)
-DECODES = '(decode|verify)_.*|fork.*'
-same.covers(DECODES, BOTH + r'|^(record|finish) ev_fwd_out')
-same.covers(DECODES, '^(capture|captured|ready|run) graph')
-same.covers(DECODES, r'^([|>] )?ring (\w+_mix|(placed|two_waves|wave)_sum|prefetch_after_join) ')
-same.covers(DECODES, r'^([|>] )?launch rt_(embed_mhc_init|mhc_pre_mix_rmsnorm|mhc_post_update)_kernel')
-for side in 'cpp', 'rust':
-    same.only(side, r'^captured graph', "where ds41-fast has a launch that signals an event, there are two steps here")
-
 for side in 'cpp', 'rust':
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')
-same.only('cpp', '^finish stream', "nothing has gone to these buffers that would still be on its way",
-          'prefill_24x64|image')
 
 PROMPTS = 'prefill_.*|image|resume'
-same.covers(PROMPTS, r'^ring gather_host \((8|16)\)$')
 same.only('cpp', r'^ring gather_host \((8|16)\)$', "how a prompt runs follows from the work alone, which is the "
           "same on all ranks", PROMPTS)

@@ -11,6 +11,7 @@ use crate::rules::{HEADS, Keys, PAGE, Piece, RANKS, are_fine, are_names, held, l
 use crate::sha256::Sha256;
 use std::fs::File;
 use std::io::Read;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 /// The layers that look rows up.
@@ -102,7 +103,14 @@ pub struct Table {
     /// Where the rows start in the file.
     pub start: u64,
     pub pieces: Vec<Piece>,
+    /// Two files with the same mark have the same rows. All zero if there is nothing but zeros at the places that it is
+    /// about.
+    pub mark: [u8; 32],
 }
+
+/// The pages that make the mark of a file: so many of them, so far from each other.
+const MARKED: u64 = 16;
+const BETWEEN: u64 = 1536 << 20;
 
 /// The name of a rank's file for a layer.
 pub fn name(late: bool, rank: u32) -> String {
@@ -120,12 +128,10 @@ fn fnv(bytes: &[u8]) -> u64 {
 impl Table {
     pub fn open(folder: &Path, late: bool, me: u32, keys: &Keys) -> Result<Self> {
         let path = folder.join(name(late, me));
-        let (mut page, mut len) = ([0; PAGE as usize], 0);
-        let read = File::open(&path).and_then(|mut file| {
-            len = file.metadata()?.len();
-            file.read_exact(&mut page)
-        });
-        read.during(path.display())?;
+        let mut page = [0; PAGE as usize];
+        let file = File::open(&path).during(path.display())?;
+        let len = file.metadata().during(path.display())?.len();
+        file.read_exact_at(&mut page, 0).during(path.display())?;
         let found = if &page[..8] == b"DS41ENG2" {
             Self::by_header(&page, late, me, keys).map(|pieces| (PAGE, pieces))
         } else {
@@ -135,7 +141,18 @@ impl Table {
         let (start, pieces) = found.during(path.display())?;
         let needs = size(start, held(&pieces, me));
         check!(len >= needs, "{}: the file has {len} bytes, and its rows need {needs}", path.display());
-        Ok(Self { path, start, pieces })
+        let mark = Self::mark(&file, start, needs).during(path.display())?;
+        Ok(Self { path, start, pieces, mark })
+    }
+
+    fn mark(file: &File, start: u64, end: u64) -> std::io::Result<[u8; 32]> {
+        let (mut sum, mut page, mut has_any) = (Sha256::default(), [0; PAGE as usize], false);
+        for at in (0..MARKED).map(|i| start + i * BETWEEN).take_while(|at| at + PAGE <= end) {
+            file.read_exact_at(&mut page, at)?;
+            has_any |= page != [0; PAGE as usize];
+            sum.add(&page);
+        }
+        Ok(if has_any { sum.end() } else { [0; 32] })
     }
 
     /// Which rank has which heads: `decode_balanced_shard_header_v2` and `validate_balanced_shard_header_v2`. The

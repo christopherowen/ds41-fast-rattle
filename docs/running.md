@@ -1,0 +1,235 @@
+# Starting it on four Sparks
+
+**Nobody has done this yet.** These are the steps for the first time. What is missing before that is in
+[port.md](port.md#what-a-first-start-needs). Until the last step the Sparks only hold files, and what runs there now keeps
+running.
+
+## 1. The weights
+
+The engine reads the files that ds41-fast's own programs make of DeepSeek's checkpoint, version 1214. They run once:
+
+```sh
+MODEL=~/models/DeepSeek-V4.1-Flash-1214 PACK=~/models/ds41-pack-tp4      # the 48 files of the checkpoint, and an empty folder
+python3 pack/pack_model_1214.py --model-dir "$MODEL" --all-ranks --world-size 4 --out-dir "$PACK"
+python3 pack/export_aux_tables_1214.py --model-dir "$MODEL" --world-size 4 --out-dir "$PACK" --split-engram
+cp "$MODEL/tokenizer.json" "$PACK/tokenizer.json"
+python3 -B pack/export_engram_hash_1214.py --tokenizer "$PACK/tokenizer.json" --out-dir "$PACK"
+```
+
+ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes. Every node needs
+`pack_manifest.json`, `tokenizer.json` and `engram_hash_meta_1214.bin`, and of the large files those of its rank:
+`rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
+mover makes the same from the pack when it starts.
+
+Compare the files after copying. A table of the Engram that has no header doesn't say which rank it is for. If two nodes have
+each other's, the engine starts, and its answers are wrong. So make a list where the files were made, copy it with them, and
+check it on each node. It has to name six files there, the three of all nodes and the three of its rank:
+
+```sh
+cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS     # where they were made
+cd "$PACK" && sha256sum --ignore-missing -c SHA256SUMS                                    # on each node
+```
+
+If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
+writes as much again, which slows down anything else that uses the disk.
+
+## 2. The programs
+
+Two for ARM64, the same on all nodes. Neither is built on a Spark.
+
+| Program | Built by | |
+| :--- | :--- | :--- |
+| `engine` | `tools/arm64.sh engine engine-arm64` | One program for all ranks |
+| `mover` | `tools/mover-arm64.sh std mover` with `CUDA_OXIDE_EMBED=cubin`, see below | Has to hold the kernels as machine code. The Sparks' driver 580 doesn't read the PTX of CUDA 13.5 |
+
+The mover is built in the container of `kernels/core/Cargo.toml`, with cuda-oxide's backend that embeds machine code. The
+sources have to be those of one commit, in a folder that nothing else changes meanwhile. `std` takes minutes and is needed
+once, all kernels take half an hour to an hour, and the mover without new kernels two minutes:
+
+```sh
+export CUDA_OXIDE_BACKEND=BACKEND/librustc_codegen_cuda.so CUDA_OXIDE_PTX_VERSION=9.2 CUDA_OXIDE_EMBED=cubin
+ARM64=DIR tools/mover-arm64.sh std mover          # DIR/target/aarch64-unknown-linux-gnu/release/mover
+```
+
+The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcuda.so.1` and `libibverbs.so.1`, which the
+driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
+13.0 and 13.11.0.59 of CUDA 13.5. All nodes need the same one.
+
+[one-spark.md](one-spark.md) has the steps for a first try on a single Spark, which needs no weights. Before anything
+else is prepared, that Spark can tell if its driver takes the kernels. This needs no weights and takes
+seconds, but it uses the GPU, so nothing else may be measured there meanwhile:
+
+```sh
+python3 tests/try_kernels.py ~/ds41-run/mover
+```
+
+NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Nobody has a record of driver 580 doing so
+with machine code of 13.5: ds41-fast ran its own on driver 595. If 580 refuses, NVIDIA's package `cuda-compat-13-5` has a
+newer `libcuda.so.1` for the same kernel module. `DS41_CUDA_LIB_DIR` can name its folder and that of `libcublasLt.so.13`,
+whole paths with a `:` between. That library is known to report imported memory as memory of the CPU, so the ring has to be
+watched with it.
+
+## 3. How the Sparks are connected
+
+- **With a switch**: `DS41_PEERS` has their addresses, `DS41_VERBS` both network cards.
+- **With cables in a ring**: `DS41_PEERS` has the addresses of the management network, because rank 2 has no cable to rank 0.
+  Each node needs `libsparknet_roce.so` of [SparkNet](https://github.com/christopherowen/dgx-spark-networking) 0.8.0 in
+  `~/ds41-run`, and the same file with the map of the cables, such as `nodes-ring4.local.json`. `DS41_SPARKNET_MAP` names that
+  one. The ranks follow the cables, 0, 1, 2, 3 and back to 0.
+
+### The cables and their addresses
+
+Four cables, in the ports of the ConnectX-7. Port 0 of each Spark goes to the next rank, and port 1 to the one before. The
+other way round works too, if the map says so.
+
+Each port is two devices, since it sits on two PCIe links, and one of them carries only half of what the cable can. So each
+cable has two networks, and all four devices of a Spark get an address. This is SparkNet's plan. The last number is the
+rank plus one:
+
+| Cable | Port 0 of the first, port 1 of the second | First network | Second network |
+| :--- | :--- | :--- | :--- |
+| Rank 0 to 1 | `rocep1s0f0`, `roceP2p1s0f0` to `rocep1s0f1`, `roceP2p1s0f1` | `10.12.1.1` to `10.12.1.2` | `10.12.2.1` to `10.12.2.2` |
+| Rank 1 to 2 | the same | `10.23.1.2` to `10.23.1.3` | `10.23.2.2` to `10.23.2.3` |
+| Rank 2 to 3 | the same | `10.34.1.3` to `10.34.1.4` | `10.34.2.3` to `10.34.2.4` |
+| Rank 3 to 0 | the same | `10.14.1.4` to `10.14.1.1` | `10.14.2.4` to `10.14.2.1` |
+
+These are the names for RDMA, which the map has. The addresses belong to the network interfaces of the same ports:
+`rdma link` says which is which. All are `/24`, fixed, with an MTU of 9000 and without IPv6. If the Sparks have addresses for
+their cables already, keep these and write them into the map.
+
+The map is one file, the same on all four, with a whole path that is the same too. It has one entry for each rank. This is rank
+0's:
+
+```json
+{"schema_version": 1, "nodes": [
+  {"name": "spark-01", "rank": 0,
+   "roce_peer_hcas": {"1": ["rocep1s0f0", "roceP2p1s0f0"], "3": ["rocep1s0f1", "roceP2p1s0f1"]},
+   "roce_subnets": {"rocep1s0f0": "10.12.1.0/24", "roceP2p1s0f0": "10.12.2.0/24",
+                    "rocep1s0f1": "10.14.1.0/24", "roceP2p1s0f1": "10.14.2.0/24"}}
+]}
+```
+
+- Both ends of a cable list its two devices in the same order, so that the first at one end is in the network of the first at
+  the other.
+- A map of SparkNet for these four fits as it is. One for three Sparks in a triangle doesn't: each rank there has a cable to
+  both others. From a triangle to a ring of four, one cable moves and one is added.
+- `sparknet topology discover HOST1 HOST2 HOST3 HOST4 --out DIR` reads how the Sparks are cabled, writes the map and the files
+  for the network, and changes nothing on them.
+
+Each Spark also needs unlimited locked memory in a session of SSH that runs a command (`ssh HOST 'ulimit -l'` says
+`unlimited`), and with kernel 7.0 `kho=off` in `/proc/cmdline`. Without these the cards may refuse the memory.
+
+### Is each cable right?
+
+In this order, each step on all four nodes. The first three only look, or send a few packets:
+
+1. **`rdma link`** has all four devices, each with `state ACTIVE physical_state LINK_UP`. One that is `DOWN` has no cable, or a
+   loose one. The same line names the network interface.
+2. **`ip -br addr`** and **`ip link`**: these four interfaces have the addresses of the table, and `mtu 9000`.
+3. **`ping`** each neighbour through each interface, with packets that only pass if both ends have the MTU. For rank 0 that is
+   four times, here the first one:
+
+   ```sh
+   ping -c 3 -M do -s 8972 -I INTERFACE 10.12.1.2        # INTERFACE is that of rocep1s0f0
+   ```
+
+   No answer from an interface that is up means that its cable goes to another Spark, or that an address is wrong. If both
+   devices of a port are silent, look at the cable. If it is one of them, look at its address.
+4. **`ring_rank`**, see below. It says for each cable `link to rank 1: rocep1s0f0 + roceP2p1s0f0 (2 of 2 PCIe functions, port 200
+   Gb/s, MTU 9000)`, warns if one is slower, and then compares every byte that comes.
+5. **How fast each cable is**, with both devices at once. From rank 0 to 1:
+
+   ```sh
+   # on rank 1
+   ib_write_bw -d rocep1s0f1 -x 3 -p 18515 -D 5 --report_gbits & ib_write_bw -d roceP2p1s0f1 -x 3 -p 18516 -D 5 --report_gbits & wait
+   # on rank 0
+   ib_write_bw -d rocep1s0f0 -x 3 -p 18515 -D 5 --report_gbits 10.12.1.2 &
+   ib_write_bw -d roceP2p1s0f0 -x 3 -p 18516 -D 5 --report_gbits 10.12.2.2 & wait
+   ```
+
+   ds41-fast's docs expect about 98 Gb/s from each, and 109 if only one runs. `3` is the usual index of the address, and
+   `show_gids` lists it.
+
+Steps 4 and 5 use the network cards, so nothing else may run or be measured there meanwhile. None of this has been done for
+this port: the steps are from the docs of ds41-fast and SparkNet 0.8.0.
+
+### The library for a ring of cables
+
+It is built once, on one Spark. That needs Ubuntu's `libibverbs-dev`, and a checkout of SparkNet that has the tag `v0.8.0`:
+
+```sh
+mkdir sparknet && git -C dgx-spark-networking archive v0.8.0 | tar -x -C sparknet && make -C sparknet lib
+cp sparknet/build/libsparknet_roce.so ~/ds41-run/        # and copy this file to the other three
+sha256sum ~/ds41-run/libsparknet_roce.so "$DS41_SPARKNET_MAP"        # on each node: all four have to say the same
+```
+
+It compiles two C files with `-O2 -std=gnu11 -Wall -Wextra -Werror -fPIC`, the flags that ds41-fast has for it, and links them
+with `-libverbs -lpthread`. Nobody has built it against the real libibverbs for ARM64 for this port yet, only against the
+stand-in of the tests. The mover refuses any other version than 0.8.0.
+
+### Trying the network before the engine
+
+The mover can't try the cables by itself. It makes the ring when it loads the weights, and the engine's processes carry the
+cards from one mover to the others. But `ring_rank` can. It has the mover's own ring, with the same library, the same map and
+real cards, and plays the kernels on the CPU. So it needs no GPU, no weights and no engine. `tools/mover-arm64.sh parts` builds
+it. It goes to `~/ds41-run` on all four nodes, with `tests/try_ring.txt`, and then all four start within three minutes:
+
+```sh
+. ./cluster.conf
+for rank in 0 1 2 3; do
+  ssh "${DS41_HOSTS[$rank]}" "cd ~/ds41-run && LD_LIBRARY_PATH=. SPARKNET_ROCE_PROXY_CPU=fast SPARKNET_ROCE_QP_TIMEOUT=10 \
+    DS41_PEERS=$DS41_PEERS DS41_SPARKNET_MAP=$DS41_SPARKNET_MAP ./ring_rank $rank 29700 1 try_ring.txt" &
+done; wait
+```
+
+Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
+ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in
+`DS41_PEERS`. It uses the network cards, so nothing else may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries
+a ring through a switch, with the default cards.
+
+What it says if the cables are wrong, and the mover too:
+
+| | |
+| :--- | :--- |
+| No cable, or it is loose | `RDMA device rocep1s0f1 port 1 not active. The map has rocep1s0f1, at the cable to rank 2` |
+| Two cables are swapped | `rocep1s0f0 (10.100.0.11) doesn't reach rank 1 at 10.100.0.12`, from the ranks at both ends |
+| The map names a card that isn't there | `RDMA device mlx5_9 not found. The map has mlx5_9, at the cable to rank 3. This node has …` |
+| The interface lacks the address of the map | `RDMA device … has no IPv4 RoCE v2 GID in 10.9.9.0/24` |
+
+Only the stand-in for the cards has shown the first two. It takes a port without a cable for one that isn't active, and lets
+the search for a wrong address end with `Connection timed out`, as Linux does after about a second.
+
+## 4. The settings
+
+```sh
+cp launch/cluster.conf.example cluster.conf      # and write the four nodes into it
+launch/start.sh --config cluster.conf --dry-run  # says what it would start, and starts nothing
+```
+
+`launch/start.sh --help` has all settings. For the first time, `DS41_MAX_SLOTS=4` and `DS41_KV_TOKENS=1048576` leave the most
+memory free.
+
+## 5. The start
+
+Anything else that uses the GPUs has to be stopped first, on all four nodes. Memory is shared between the CPU and the GPU,
+and the weights take most of it.
+
+```sh
+launch/start.sh --config cluster.conf
+curl -s http://127.0.0.1:8199/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model": "deepseek-v4.1-flash-1214", "messages": [{"role": "user", "content": "Say hello."}], "temperature": 0, "max_tokens": 64}'
+launch/stop.sh --config cluster.conf
+```
+
+`start.sh` compares the programs, the weights' manifest, the tokenizer and the map on all nodes, and starts nothing if one
+differs. If a rank ends, all end, and it shows the last lines of each. The logs are in `~/.cache/ds41-rattle` on each node.
+
+## What to look at the first time
+
+1. **Does the driver take the kernels?** `tests/try_kernels.py` has shown it before. The mover loads all of them before it
+   reads the weights. If a set is refused, it says which, and every rank ends within seconds.
+2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
+3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
+4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
+   (`DS41_SPEC_K=0`). This is the comparison that counts. `tests/ptx` has compared the kernels on a CPU only.
+5. **Then** how fast it is. Before 4 there is no point in it.

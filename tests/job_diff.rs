@@ -176,6 +176,15 @@ mod compares {
         Case { said: format!("{body}\nsteps {steps:?}, end {last}, late {late:?}"), expected }
     }
 
+    // `calls` tells the end of a broken call sooner. If an error comes before the original tells it, our stream has one
+    // event more, right before the error.
+    fn ends_sooner(ours: &[u8], theirs: &[u8]) -> bool {
+        let ours = String::from_utf8_lossy(ours);
+        let Some((before, error)) = ours.rsplit_once("event: error\n") else { return false };
+        let Some((before, stop)) = before.rsplit_once("event: content_block_stop\n") else { return false };
+        !stop.contains("event: ") && is_same(format!("{before}event: error\n{error}").as_bytes(), theirs)
+    }
+
     #[test]
     fn compares() {
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
@@ -183,7 +192,7 @@ mod compares {
         let program = std::env::var("PROGRAM").unwrap();
         let tokenizer = tokenizer1214::BpeTokenizer1214::builtin_fallback();
         let (mut done, mut bytes, mut differ) = (0, 0, 0);
-        let (mut streams, mut errors) = (0, 0);
+        let (mut streams, mut errors, mut sooner) = (0, 0, 0);
         while done < count {
             let mut input = Vec::new();
             let now = 500.min(count - done);
@@ -204,7 +213,9 @@ mod compares {
                 let text = String::from_utf8_lossy(&case.expected);
                 streams += text.contains("text/event-stream") as u64;
                 errors += (text.contains("event: error") || text.starts_with("HTTP/1.1 5")) as u64;
-                if !is_same(ours, &case.expected) {
+                if ends_sooner(ours, &case.expected) {
+                    sooner += 1;
+                } else if !is_same(ours, &case.expected) {
                     differ += 1;
                     if differ <= 3 {
                         println!("{}\nours:\n{}\ntheirs:\n{}", case.said, String::from_utf8_lossy(ours), text);
@@ -213,7 +224,10 @@ mod compares {
             }
             assert!(rest.is_empty());
         }
-        println!("{done} answers, {streams} of them streams, {errors} with an error, {bytes} bytes: {differ} differ");
+        println!(
+            "{done} answers, {streams} of them streams, {errors} with an error, {bytes} bytes: {differ} differ, and \
+             {sooner} tell the end of a broken call sooner"
+        );
         assert_eq!(differ, 0);
     }
 }

@@ -1,0 +1,115 @@
+# The first time on one Spark
+
+**Nobody has done this yet.** These steps show on a single Spark what no computer without its GPU can: whether the driver
+takes the kernels, and whether a mover starts there. They need no weights. The four Sparks come after that, in
+[running.md](running.md).
+
+Both tests ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages of 64 KiB, io_uring
+and a disk with ext4), with stand-ins for the driver and the network cards. So new on the Spark are the driver, the cards
+and the processor.
+
+## Before
+
+- If others use the Sparks too, this one has to be yours first, by the rules that they have for that.
+- Nobody may measure anything there meanwhile. The first test uses the GPU for seconds and little memory. The second one takes
+  nearly all memory, so the engine that is there now has to be stopped for it.
+- Nothing is installed or changed. All files go into `~/ds41-run`, and removing that folder undoes everything.
+
+## 1. The files
+
+| File | From | Size |
+| :--- | :--- | ---: |
+| `mover` | `tools/mover-arm64.sh`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB |
+| `try_kernels.py`, `try_one.py` | `tests/` | |
+| `fake_pack.py` | `tests/trace/` | |
+| `tables/engram_hash_meta_1214.bin`, `tables/engram_L1_rank0.bin`, `tables/engram_L14_rank0.bin` | ds41-fast's `pack/export_aux_tables_1214.py`, or made up by `tests/trace/engram/tables.sh` | 52 GB, or 430 MB |
+
+The made-up tables need the rows of 256 tokens or more (`tables.sh ROWS TABLES 256`). They are files with holes, and `tar -S`
+keeps these:
+
+```sh
+tar -S -C TABLES -cf - engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin | ssh SPARK 'mkdir -p ds41-run/tables && tar -C ds41-run/tables -xf -'
+```
+
+Then on the Spark, in `~/ds41-run`:
+
+```sh
+sha256sum mover                                             # has to be that of the build
+uname -r; getconf PAGESIZE                                  # 65536
+nvidia-smi --query-gpu=driver_version --format=csv,noheader # 580 or newer
+ldd ./mover                                                 # libgcc_s, libm, libc, and none "not found"
+ldconfig -p | grep -E 'libcuda.so.1|libibverbs.so.1'        # both
+ls /usr/local/cuda/lib64/libcublasLt.so.13                  # or in the folder of DS41_CUDA_LIB_DIR
+cat /proc/sys/kernel/io_uring_disabled                      # 0
+free -g; df -h .                                            # 100 GB of memory available for the second test
+ibv_devinfo -l                                              # rocep1s0f0 and roceP2p1s0f0
+```
+
+These only read, and take seconds.
+
+## 2. Does the driver take the kernels?
+
+```sh
+timeout 180 python3 try_kernels.py ./mover
+```
+
+It should print `PASS: the driver took all kernels, in N seconds`. The emulated computer took 7 seconds, without a driver.
+
+| Instead | What it means |
+| :--- | :--- |
+| `FAIL after ...` with a message about a set of kernels, and lines of the driver before it | The driver refuses machine code of CUDA 13.5. See [running.md](running.md#2-the-programs) about `cuda-compat-13-5` |
+| `"libcuda.so.1" is too old: it has no [...]` | The driver lacks these functions, which the mover calls |
+| `there is no "libcuda.so.1"` | The driver isn't installed, or its library isn't where the system looks for one |
+
+## 3. Does a mover start?
+
+The pack has zeros for weights. It takes 22 MB on the disk, and 83 GB once it is loaded.
+
+```sh
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64
+python3 fake_pack.py rank0.ds41 0
+timeout 1000 python3 try_one.py ./mover tables/engram_hash_meta_1214.bin tables rank0.ds41
+```
+
+It should print a line for each step, and `PASS` at the end. In the emulated computer, which had 12 GB of memory, it was:
+
+```
+kernel 7.0.0-1019-nvidia-64k, pages of 65536 bytes, 10.5 GiB free
+mover: 448 MiB of memory are for rows of the Engram, and 356 MiB for slabs are still free
+load the weights: done, after 117.2 s, 9.5 GiB free
+open the cards: done, after 2.1 s, 9.3 GiB free
+memory for two slabs: done, after 1.2 s, 9.2 GiB free
+a slot that starts at row 128: done, after 0.0 s, 9.2 GiB free
+keep a checkpoint: done, after 0.2 s, 9.2 GiB free
+restore it: done, after 0.2 s, 9.2 GiB free
+forget it: done, after 0.0 s, 9.2 GiB free
+take a slab back: done, after 0.0 s, 9.2 GiB free
+give it memory again: done, after 0.1 s, 9.2 GiB free
+read rows of the Engram: done, 2024 KiB, after 1.1 s, 9.2 GiB free
+stop: done, after 0.1 s, 9.2 GiB free
+PASS
+```
+
+On the Spark the numbers for the memory are others: the mover fills what is free with rows of the Engram, up to 24 GiB, and
+leaves 13 GiB if there is less. How long loading takes there hasn't been measured. A few minutes would be no surprise, since 83 GB go
+through the CPU. All other steps should take less than a second or two. The test stops the mover after 15 minutes.
+
+| It fails at | What it means |
+| :--- | :--- |
+| `load the weights` | The message names the file, the library or the memory that is missing. With `libcublasLt.so.13`: `LD_LIBRARY_PATH` doesn't have its folder. With `O_DIRECT` or `io_uring`: the tables are on a file system or a kernel that lacks it. With a number of CUDA: the lines before it say more |
+| `open the cards` | A card has another name (`--cards ONE,TWO`), or no address at this index (`--gid INDEX`, see `show_gids`) |
+| `memory for two slabs`: `NO MEMORY` | Something else has the memory |
+| `read rows of the Engram`: `NOTHING CAME FROM THE DISK` | The tables don't have these rows, such as made-up ones for fewer than 256 tokens, or the disk can't be read |
+
+This shows that the weights' memory, the pages, the cards and the disk work. It says nothing about any number that a kernel
+computes. The kernels run here only for what the start computes, and nobody looks at the result.
+
+## 4. With the real tables
+
+If the Engram's tables of a rank are already there, the same command with their folder and `RANK` at the end of the line
+reads real rows. The pack has to be of the same rank: `python3 fake_pack.py rankN.ds41 N`.
+
+## Afterwards
+
+`nvidia-smi` shows no process of the mover any more, and `free -g` as much memory as before. Then remove
+`~/ds41-run/rank0.ds41` and the made-up tables, so that nobody takes them for real ones. The program can stay for the next step.

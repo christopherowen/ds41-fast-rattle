@@ -1,18 +1,21 @@
 """Gives the mover orders through its pipes, with the stand-ins in place of the GPU: orders.py OUT PACK PROGRAM...
+PROGRAM... is the mover with the paths of its tables, and what starts it. `engram/tables.sh` makes tables for that.
 
 It checks the answers, that each call that fails reaches the engine as the last answer, that a slab for which there is
 no memory doesn't, and that the mover stops at any message that isn't an order. The bytes are written here once more,
-apart from `mover/src/orders.rs`.
+apart from `mover/src/orders.rs`. It does all that as each rank, for which `{rank}` in its arguments stands.
 """
-import os, re, struct, subprocess, sys
+import os, re, struct, sys
 from concurrent.futures import ThreadPoolExecutor
-from failures import calls_of, each_failure
+import ranks
+from failures import calls_of, each_failure, run_once
 
 LOAD, MAP, UNMAP, WARM, RUN, DRAFT, CUT, BRANCH, JOIN = range(1, 10)
 KEEP, RESTORE, FORGET, RESET, REPLAY, SAMPLE, AHEAD, STOP = range(10, 18)
 DONE, FULL, TOKENS, DRAFTS, FAILED = range(1, 6)
-EXPERTS = 32
+EXPERTS, FOLLOW = 32, 56
 
+RANK = ranks.each()
 out, pack, program = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3:]
 
 def message(kind, *words):
@@ -23,13 +26,13 @@ def text(string):
     data = string.encode()
     return (len(data), *struct.unpack(f'<{(len(data) + 3) // 4}I', data + b'\0' * (-len(data) % 4)))
 
-def load(rank=0, name=pack):
+def load(rank=RANK, name=pack):
     return message(LOAD, rank, 16384, 819456, 2048, 0, *text(name))
 
-def give(data, fail='', out=out):
+def give(data, fail='', out=out, program=program):
     """Sends all bytes and ends the pipe. The status, the answers, and what the mover printed last."""
     env = {**os.environ, 'TRACE_FAIL': fail, 'TRACE_OUT': out}
-    done = subprocess.run(program, input=data, env=env, capture_output=True)
+    done = run_once(program, input=data, env=env)
     answers, rest = [], done.stdout
     while rest:
         kind, count = struct.unpack_from('<2I', rest)
@@ -56,6 +59,11 @@ def branch(slot, base, *branches):
 # Slot 3 has 256 tokens' pages from another slot and runs again from 128 on. No pass has run yet.
 shares = load() + message(RESET, 3, 3, 4, 5) + message(REPLAY, 3, 128, 256)
 splits = shares + branch(3, 128, (4, 1, 3), (5, 0, 1))
+def draft(count, *slots):
+    """Guesses for slots. Of each: its number, its last token, that one's place, and how many it wants."""
+    return message(DRAFT, count, len(slots), *(word for one in slots for word in (*one, 42, 0, 0, 0, 0)))
+def follow(before, token, wanted):
+    return message(FOLLOW, before, token, wanted)
 def copied(page, to):
     """What the copy of a page has to be: its entries and its keys."""
     return [rf'^copy-async d2d range\d+\+{to * size} <- range\d+\+{page * size} {size} '
@@ -65,12 +73,18 @@ cases = [
     ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 9),
     ('stop before anything', stop, '', 0, [DONE]),
     # The slabs of an order that is answered with `Full` are not there, so slab 0 can be asked for again.
-    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:1', 0, [DONE, FULL, DONE]),
+    # The first memory that is asked for is the ring's.
+    ('no memory for the ring', load() + stop, 'cuMemCreate:1', 1, [FAILED]),
+    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:2', 0, [DONE, FULL, DONE]),
     ('no memory for the second slab', b''.join([load(), work[0], message(MAP, 1, 0), stop]), 'cuMemCreate:30', 0,
      [DONE, FULL, DONE, DONE]),
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
      + branch(3, 100, (5, 7, 1)) + message(JOIN, 3, NONE, 0) + message(RESET, 1, 3) + message(REPLAY, 3, 256, 384)
      + stop, '', 0, [DONE] * 11),
+    # Between a draft and what follows it, slabs may come and go.
+    ('drafts, and guesses after another token', shares + draft(3, (3, 7, 128, 3)) + work[0] + follow(0, 9, 2)
+     + follow(1, 9, 1) + message(REPLAY, 4, 128, 256) + draft(5, (3, 7, 128, 5), (4, 8, 128, 2)) + stop, '', 0,
+     [DONE] * 3 + [DRAFTS, DONE, DRAFTS, DRAFTS, DONE, DRAFTS, DONE]),
     ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 7 + [FULL, DONE]),
 ]
 for what, data, answers in [
@@ -83,7 +97,7 @@ for what, data, answers in [
         ('a huge message', struct.pack('<2I', WARM, 1 << 31) + stop, 0),
         ('an order before the first', work[0] + stop, 0),
         ('two times the first', load() * 2 + stop, 1),
-        ('another rank', load(rank=1) + stop, 0),
+        ('another rank', load(rank=(RANK + 1) % 4) + stop, 0),
         ('no pack', load(name='/nothing') + stop, 0),
         ('the experts of no pass', load() + message(EXPERTS) + stop, 1),
         ('the experts of a row', load() + message(EXPERTS, 0) + stop, 1),
@@ -121,11 +135,26 @@ for what, data, answers in [
         ('a branch starts over', splits + message(RESET, 1, 5) + stop, 4),
         ('a slot goes back to more', shares + message(CUT, 1, 3, 129, 0) + stop, 3),
         ('rows stay that did not run', shares + message(CUT, 1, 3, 128, 1) + stop, 3),
+        ('drafts for no slot', load() + draft(5) + stop, 1),
+        ('nine guesses', shares + draft(9, (3, 7, 128, 9)) + stop, 3),
+        ('a slot that wants more than all', shares + draft(3, (3, 7, 128, 4)) + stop, 3),
+        ('two drafts for a slot', shares + draft(3, (3, 7, 128, 3), (3, 8, 128, 3)) + stop, 3),
+        ('a draft after no token', shares + draft(3, (3, 129280, 128, 3)) + stop, 3),
+        ('a draft in the middle of a slot', shares + draft(3, (3, 7, 127, 3)) + stop, 3),
+        ('guesses that follow no draft', load() + follow(0, 9, 1) + stop, 1),
+        ('three more guesses', load() + follow(0, 9, 3) + stop, 1),
         ('no such slot to start over', load() + message(RESET, 1, 64) + stop, 1),
         ('a slot with tokens gets others', shares + message(REPLAY, 3, 128, 256) + stop, 3),
         ('it runs again from the middle of a page', load() + message(REPLAY, 3, 64, 256) + stop, 1),
         ('it runs nothing again', load() + message(REPLAY, 3, 256, 256) + stop, 1)]:
     cases.append((what, data, '', 1, [DONE] * answers + [FAILED]))
+# What may not follow a draft.
+one, two = draft(3, (3, 7, 128, 3)), draft(3, (3, 7, 128, 3), (4, 7, 128, 3))
+for what, orders in [('a guess past the last one', [one, follow(2, 9, 1)]),
+                     ('guesses after a draft for two slots', [message(REPLAY, 4, 128, 256), two, follow(0, 9, 1)]),
+                     ('guesses after a slot has started over', [one, message(RESET, 1, 4), follow(0, 9, 1)])]:
+    answers = [DRAFTS if order in (one, two) else DONE for order in orders[:-1]]
+    cases.append((what, shares + b''.join(orders) + stop, '', 1, [DONE] * 3 + answers + [FAILED]))
 # Two slots share a page, and one of them writes into it.
 cases.append(('shared pages are copied', load() + work[0] + run_12(0, (5, 4095), (4095, 6)) + stop, '', 1,
               [DONE, DONE, FAILED], copied(5, 4095) + copied(4095, 6) + [r'^copy-async h2d device\d+ <- pinned\d+ 4 ']))
@@ -144,10 +173,24 @@ def check(case):
         + (f', {said!r}' if got else '') + (f', and nothing like {left[0]!r}' if left else ''))
 
 wrong = 0
+# Shows how long it takes to read the pack, before others run beside each other. See `run_once`.
+give(load() + stop)
+loaded = calls_of(out)
 with ThreadPoolExecutor(4) as pool:
     for fine, line in pool.map(check, cases):
         wrong += not fine
         print('ok  ' if fine else 'BAD ', line)
+
+# The pack isn't there either, but the paths are looked at first.
+*mover, hash, folder = program
+none, more = 'the mover needs the paths of ', "the mover takes two paths, and doesn't know --no"
+for given, why in [((), none), ((hash,), none), (('tables', folder), "tables isn't an absolute path"),
+                   ((hash + '.', folder), f'there is no file {hash}.'), ((hash, hash), f'there is no folder {hash}'),
+                   ((hash, folder, '--no'), more)]:
+    status, answers, _ = give(load(name='/nothing') + stop, program=[*mover, *given])
+    fine = (status, [kind for kind, _ in answers]) == (1, [FAILED]) and why in answers[0][1]
+    wrong += not fine
+    print('ok  ' if fine else 'BAD ', f'the mover with {given}: status {status}, answers {answers}')
 
 def run(fail, out):
     status, answers, said = give(b''.join([load(), *work, stop]), fail, out)
@@ -157,7 +200,5 @@ def run(fail, out):
     return status, answers[-1][1] if told else said
 
 # `failures.py` with `traced` lets the calls of the first order fail. A slab without memory is no failure: see above.
-give(load() + stop)
-wrong += each_failure(out, run, calls_of(out), apart=['cuMemCreate'])
-print('FAIL' if wrong else 'PASS')
-sys.exit(wrong > 0)
+wrong += each_failure(out, run, loaded, apart=['cuMemCreate'])
+ranks.end(wrong, f'{wrong} cases and failures went wrong')

@@ -1,4 +1,4 @@
-# `mover/src/passes/head.rs` and `states.rs`. This rank has the first quarter of the vocabulary.
+# `mover/src/passes/head.rs` and `states.rs`.
 
 V, ROW, SLOTS, KEPT, TAPS = 32320, 5120, 64, 2048, 3
 FAULTS = 'h_fault_sink'
@@ -17,9 +17,14 @@ def place(argument, rows):
     return f'{name}+{4 * word}' if word else name
 
 def sampled(argument, m):
-    norms, seeds, positions, heats, first, _ = argument[1:-1].split()
-    assert first == '0'
+    norms, seeds, positions, heats, *_ = argument[1:-1].split()
     return [norms, m, seeds, m, positions, m, heats, m]
+
+def first(argument):
+    """The first token of this rank, which has a quarter of the vocabulary."""
+    token = argument[1:-1].split()[4]
+    assert int(token) % V == 0
+    return token
 
 @same.launch('rt_cert_int8_xnorm_init_kernel')
 def start_rows(l):
@@ -34,7 +39,7 @@ def scan(l):
     m, (most_rows, words, _) = int(m), l.template
     name = f'scan_{most_rows}' + (f'_{words}w' if int(most_rows) <= 16 else '')
     return name, [x, 640 * m, codes, 90 * V * 2, bounds, V, *sampled(rows, m), place(logits, m), V * m,
-                  place(most, m), V * m, place(found, m), 768 * m, 0]
+                  place(most, m), V * m, place(found, m), 768 * m, first(rows)]
 
 @same.launch('g16_seed_kernel')
 def seed_rows(l):
@@ -42,7 +47,7 @@ def seed_rows(l):
     m = int(l.grid)
     assert every == '0'
     return 'seed_rows', [x, 640 * m, head, 640 * V, *sampled(rows, m), place(found, m), 768 * m, best, m, sent, m,
-                         *same.nothing, count, top, 0]
+                         *same.nothing, count, top, first(rows)]
 
 @same.launch('g16_merge_kernel')
 def join_bounds(l):
@@ -70,7 +75,8 @@ def scan_rests(l):
     assert finer == '0' and count == 'd_cert_n_surv'
     return f'scan_rests_{l.template[0]}', [
         x, 640 * m, codes, 180 * V, bounds, V, *sampled(rows, m), place(logits, m), V * m, best, m, place(ids, m), V,
-        place(masks, m), V, count, 1, count + '+4', 1, place(left, m), V, place(masks_left, m), V, *same.nothing, 0]
+        place(masks, m), V, count, 1, count + '+4', 1, place(left, m), V, place(masks_left, m), V, *same.nothing,
+        first(rows)]
 
 @same.launch('g16_exact_kernel')
 def score_list(l):
@@ -79,7 +85,7 @@ def score_list(l):
     # The masks of the board are after its scores there, and 32 bytes of them are never used.
     if most > 16: l.shared = str(int(l.shared) - 32)
     return f'score_list_{most}', [x, 640 * m, head, 640 * V, *sampled(rows, m), place(ids, m), V, place(masks, m), V,
-                                  count, 1, place(scores, m), V * (16 if most == 16 else 64), 0]
+                                  count, 1, place(scores, m), V * (16 if most == 16 else 64), first(rows)]
 
 @same.launch('g16_final_kernel')
 def best_of_list(l):
@@ -87,7 +93,7 @@ def best_of_list(l):
     m, room = int(l.grid), int(l.template[0])
     # Where it says which row was bad is a global of the original's module.
     return 'best_of_list', [place(scores, m), V * room, place(ids, m), V, count, 1, sampled(rows, m)[0], m, best, m,
-                            tokens, m, FAULTS + '+772', 1, top, stride, room, 0]
+                            tokens, m, FAULTS + '+772', 1, top, stride, room, first(rows)]
 
 @same.launch('rt_lm_head_pack_arg_cands_kernel')
 def pack_candidates(l):
@@ -142,14 +148,6 @@ def place_taps(l):
 same.line(r'^ring best \((\d+)\)', lambda found: f'ring gather_host ({16 * int(found[1])})',
           "each rank gets all candidates at once, and compares them itself")
 
-HEAD = (r'^([|>] )?(launch (rt_cert_int8_xnorm_init|g16_\w+|p17c_cert_filter_f32_m16|rt_lm_head_pack_arg_cands|'
-        r'rt_lm_head_reduce4_argmax|rt_capture_last_hidden|rt_capture_mhc_mean_tap|rt_sp_mhc_mean_tap_local|'
-        r'rt_sp_scatter_taps)_kernel|ring gather_small|ring gather \(d_o_local, d_o_local, \d+\) on stream$|ring best |'
-        r'copy-async (d2h h_lm_arg_out|h2d d_\S+ <- h_fwd_(seeds|spos|temps)))')
-same.covers('(prefill|decode|verify)_.*|fork.*|resume|image', HEAD)
-same.covers('prefill_.*|resume|image', r'^launch rt_mhc_pre_mix_rmsnorm_kernel.*, norm\.weight, ')
-
-same.covers('sample', '.*')
 same.host('(?<=<- )h_first_stream', "ds41-fast sends this from its stack")
 for part, there, size in ('seeds', 393664, 8), ('spos', 524864, 8), ('temps', 656064, 4):
     same.line(rf'^(copy-async h2d d_pass\+{there} <-) host {size} ', rf'\1 h_fwd_{part} {size} ',

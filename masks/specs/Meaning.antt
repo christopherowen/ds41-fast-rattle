@@ -1,0 +1,42 @@
+-- What a row means for the text.
+
+from Prim.Native.Nat use ℕ
+from Rattle.grammar.specs use Accepts, Begun, GoodGrammar, is_state, run, step
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs.Rows use allows, inside
+from Rattle.masks.specs.Tokens use is_empty, word_of
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Whether a token may come after a text. If it is the end, the text has to be right as it is. Else some right text has to go
+-- on with the token's bytes.
+abbrev pub FitsAs : Grammar → (words : List (List ℕ)) → (text : List ℕ) → (token : ℕ) → (is_end : Bool) → Type 0
+FitsAs g words text token true = Accepts g text
+FitsAs g words text token false = (is_empty (word_of words token) ≡ false) × Begun g (text ++ word_of words token)
+
+abbrev pub Fits : Grammar → (words : List (List ℕ)) → (end : ℕ) → (text : List ℕ) → (token : ℕ) → Type 0
+Fits g words end text token = FitsAs g words text token (eqb token end)
+
+-- The row allows a token exactly if it may come. There is no row only if none may that would have a bit in it.
+abbrev pub RowFits : Grammar → (words : List (List ℕ)) → (end width : ℕ) → (text : List ℕ) → Option (List ℕ) → Type 0
+RowFits g words end width text none = (token : ℕ) → inside width token ≡ true → ¬ (Fits g words end text token)
+RowFits g words end width text (some row) =
+    (token : ℕ) → (allows row token ≡ true) ↔ ((inside width token ≡ true) × Fits g words end text token)
+
+-- Each byte that the grammar ever takes is a token of its own, and has a bit in the row. So has the end.
+abbrev pub Covers : Grammar → (words : List (List ℕ)) → (end width : ℕ) → Type 0
+Covers g words end width =
+    (inside width end ≡ true)
+      × ((state : State) (byte : ℕ) → is_state (step g state byte) ≡ true
+        → (token : ℕ) × (inside width token ≡ true) × (eqb token end ≡ false) × (word_of words token ≡ [ byte ]))
+
+-- What a row for this state is. If single bytes are tokens, there always is one.
+abbrev pub RowRight : Grammar → (words : List (List ℕ)) → (end width : ℕ) → Option State → Option (List ℕ) → Type 0
+RowRight _ _ _ _ none _ = Unit {0}
+RowRight g words end width (some state) row =
+    GoodGrammar g → (text : List ℕ) → run g text ≡ some state
+    → RowFits g words end width text row × (Covers g words end width → ¬ (row ≡ none))

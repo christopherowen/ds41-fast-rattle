@@ -5,6 +5,8 @@
 // arithmetic on what all ranks sent, which anybody can compute. `mover-ring/src/bin/ring_rank.rs` does the same with
 // the ported ring, and the two may sit in one ring. `run.py` writes the scripts: a line is an operation and its
 // numbers.
+//
+// Built with DS41_HAS_SPARKNET, it is a rank of a ring of cables instead, with the original's `SparknetTransport`.
 #include <algorithm>
 #include <arpa/inet.h>
 #include <array>
@@ -32,10 +34,10 @@
 #include "ds41_gpu_direct_ring.hpp"
 #include "ds41_rdma.hpp"
 
-struct __nv_bfloat16 { uint16_t bits; };
-namespace ds41::engram { inline constexpr size_t kPhysicalRowBytes = 264, kSparseA2aEntryBytes = 268; }
-namespace ds41::runtime { struct DistributedArgmaxCandidate { double score = -1e300; int32_t token_id = 0;
-    int32_t pad = 0; }; }
+#include "few_types.hpp"
+#ifdef DS41_HAS_SPARKNET
+#include "ds41_sparknet_transport.cuh"
+#endif
 struct StepProfileStats {
     bool enabled = false; double allreduce_roce_ms = 0;
     static double ms_since(std::chrono::steady_clock::time_point) { return 0; }
@@ -58,6 +60,9 @@ struct Mesh {
     std::array<std::unique_ptr<DualRailRoceLink>, 4> peer_links_;
     GpuDirectRingAllocator ring_alloc_;
     RdmaDirect4MeshT<DualRailRoceLink> ring_mesh_;
+#ifdef DS41_HAS_SPARKNET
+    ds41::sparknet_bridge::SparknetTransport sparknet_;
+#endif
     GpuDirectRingProxy ring_proxy_;
     Workers ar_pool_;
     StepProfileStats* prof_ = nullptr;
@@ -263,6 +268,29 @@ int main(int argc, char** argv) {
     Mesh mesh;
     mesh.rank_ = g_rank;
     std::vector<PeerEndpoint> peers(4, PeerEndpoint{"127.0.0.1", port});
+#ifdef DS41_HAS_SPARKNET
+    // The part of `connect` for `sparknet_requested`.
+    if (!mesh.connect_control_sockets(g_rank, 4, peers, port, 43, 1)) stop("no control sockets", 3);
+    GpuDirectRingSlabConfig slab;
+    slab.rank = g_rank; slab.prefer_cu_mem_host_numa = false; slab.allow_cuda_mapped_fallback = false;
+    if (!mesh.ring_alloc_.allocate_ring_slab(slab)) stop("no slab", 3);
+    const auto share = [&](const void* mine, void* all, size_t bytes) {
+        auto* to = static_cast<uint8_t*>(all);
+        if (g_rank != 0) return send_all(mesh.rank0_ctrl_fd_, mine, bytes)
+            && recv_all(mesh.rank0_ctrl_fd_, to, 4 * bytes);
+        memcpy(to, mine, bytes);
+        for (size_t r = 1; r < 4; ++r) if (!recv_all(mesh.worker_ctrl_fds_[r], to + r * bytes, bytes)) return false;
+        for (size_t r = 1; r < 4; ++r) if (!send_all(mesh.worker_ctrl_fds_[r], to, 4 * bytes)) return false;
+        return true;
+    };
+    std::string why;
+    if (!mesh.sparknet_.init(g_rank, 4, mesh.ring_alloc_.slab_host_ptr(), mesh.ring_alloc_.slab_bytes(), share, why))
+        stop(why.c_str(), 3);
+    if (!mesh.control_ready_barrier()) stop("not all are ready", 3);
+    if (mesh.sparknet_.ring4()) mesh.ring_rsbal_min_bytes_ = 4096;
+    if (!mesh.exchange_and_agree_wire_thresholds()) stop("no agreement", 3);
+    IRingTransport* const ring = mesh.sparknet_.ring_mesh();
+#else
     if (!mesh.connect_control_sockets(g_rank, 4, peers, port, 43, 0)) stop("no control sockets", 3);
     for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b) {
         if (a != g_rank && b != g_rank) continue;
@@ -290,10 +318,12 @@ int main(int argc, char** argv) {
     if (!mesh.ring_mesh_.init(g_rank, mesh.peer_links_[size_t(g_rank ^ 1)].get(),
         mesh.peer_links_[size_t(g_rank ^ 2)].get(), mesh.peer_links_[size_t(g_rank ^ 3)].get())) stop("no mesh", 3);
     mesh.ring_mesh_.set_direct_mr_enabled(true);
+    IRingTransport* const ring = &mesh.ring_mesh_;
+#endif
     GpuDirectRingProxyConfig config;
     config.rank = g_rank; config.sched_fifo_prio = 0; config.idle_spin_ns = kGpuDirectRingEngineIdleSpinNs;
     config.rsbal_min_bytes = mesh.ring_rsbal_min_bytes_; config.pairwise_min_bytes = mesh.ring_pairwise_min_bytes_;
-    if (!mesh.ring_proxy_.start(mesh.ring_alloc_.control_host(), &mesh.ring_mesh_, config)) stop("no proxy", 3);
+    if (!mesh.ring_proxy_.start(mesh.ring_alloc_.control_host(), ring, config)) stop("no proxy", 3);
 
     Gpu gpu{mesh.ring_alloc_.control_host(), {}, g_seed};
     std::string line;
@@ -334,7 +364,20 @@ int main(int argc, char** argv) {
             }
             uint64_t seen[4]{}, phase = 1, total = 0;
             const bool ok = mesh.exchange_engram_sparse_a2a_268b(out, n[0], [&](const uint8_t* got, size_t entries) {
+#ifdef DS41_HAS_SPARKNET
+                // Here each rank from 0 on gives something in turn, and at most a quarter of 32 MiB.
+                static uint64_t line = 0, turn = 0;
+                if (line != number) { line = number; turn = 0; }
+                const auto is_done = [&] {
+                    const uint64_t from = turn % 4, before = turn / 4 * ((8u << 20) / 268);
+                    phase = from ^ uint64_t(g_rank);
+                    return phase == 0 || count(from, uint64_t(g_rank)) <= before;
+                };
+                while (is_done()) ++turn;
+                ++turn;
+#else
                 while (seen[phase] == count(uint64_t(g_rank) ^ phase, uint64_t(g_rank))) ++phase;
+#endif
                 gpu.same_bytes(got, number + (uint64_t(g_rank) << 32), uint64_t(g_rank) ^ phase, 268 * seen[phase],
                     268 * entries);
                 seen[phase] += entries;
@@ -378,17 +421,31 @@ int main(int argc, char** argv) {
             const uint32_t seq = uint32_t(n[1]);
             std::vector<uint8_t> text(n[0]);
             for (uint64_t i = 0; i < n[0]; ++i) text[i] = Gpu::byte(number, 0, i);
+#ifdef DS41_HAS_SPARKNET
+            const auto send = [&](int r) { return mesh.sparknet_.post_ctrl_send(r, text.data(), n[0], seq); };
+            const auto sent = [&](int r) { return mesh.sparknet_.wait_ctrl_send(r, seq, 5000); };
+            const auto take = [&](const uint8_t** got, size_t* bytes) {
+                return mesh.sparknet_.try_poll_ctrl_recv(seq, got, bytes);
+            };
+#else
+            const auto send = [&](int r) {
+                return mesh.peer_links_[size_t(r)]->post_ctrl_send(text.data(), n[0], seq);
+            };
+            const auto sent = [&](int r) { return mesh.peer_links_[size_t(r)]->wait_ctrl_send(seq); };
+            const auto take = [&](const uint8_t** got, size_t* bytes) {
+                return mesh.peer_links_[0]->try_poll_ctrl_recv(seq, got, bytes);
+            };
+#endif
             if (g_rank == 0) {
-                for (int r = 1; r < 4; ++r) if (!mesh.peer_links_[size_t(r)]->post_ctrl_send(text.data(), n[0], seq))
-                    stop("no message", 3);
-                for (int r = 1; r < 4; ++r) if (!mesh.peer_links_[size_t(r)]->wait_ctrl_send(seq))
-                    stop("no message", 3);
+                for (int r = 1; r < 4; ++r) { if (!send(r)) stop("no message", 3); }
+                for (int r = 1; r < 4; ++r) { if (!sent(r)) stop("no message", 3); }
             } else {
                 const uint8_t* got = nullptr;
                 size_t bytes = 0;
                 gpu.until("no message came", [&] {
-                    const int r = mesh.peer_links_[0]->try_poll_ctrl_recv(seq, &got, &bytes);
-                    if (r < 0) stop("a bad message", 3); return r > 0;
+                    const int r = take(&got, &bytes);
+                    if (r < 0) stop("a bad message", 3);
+                    return r > 0;
                 });
                 if (bytes != n[0] || memcmp(got, text.data(), bytes) != 0) stop("a wrong message", 5);
             }
@@ -401,6 +458,9 @@ int main(int argc, char** argv) {
     if (!mesh.control_ready_barrier()) stop("no last barrier", 3);
     const auto stats = mesh.ring_proxy_.stats();
     mesh.ring_proxy_.stop();
+#ifdef DS41_HAS_SPARKNET
+    mesh.sparknet_.shutdown();
+#endif
     for (auto& link : mesh.peer_links_) if (link) { link->disconnect(); link.reset(); }
     mesh.ring_alloc_.release();
     printf("rank %d: %lu lines, %lu operations, %lu writes, all as computed\n", g_rank, number, stats.ops_completed,

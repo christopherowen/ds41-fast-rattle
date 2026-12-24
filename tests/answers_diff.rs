@@ -109,6 +109,7 @@ struct Case {
     ignored: Vec<String>,
     advisory: Vec<String>,
     seed: String,
+    custom: Vec<&'static str>,
     kind: &'static str,
     message: String,
     param: Option<String>,
@@ -267,7 +268,7 @@ mod responses {
             text_format: parse_json(&case.text_format).unwrap(),
             tool_choice: parse_json(&case.tool_choice).unwrap(),
             tools: parse_json(&case.tool_list).unwrap(),
-            custom_tools: HashSet::new(),
+            custom_tools: case.custom.iter().map(|name| name.to_string()).collect(),
             ignored: case.ignored.clone(),
             advisory: case.advisory.clone(),
         };
@@ -362,12 +363,14 @@ fn json(random: &mut Random, depth: u64) -> String {
     let blank = |random: &mut Random| random.pick(&["", "", "", " ", "\n", "\t ", "  "]);
     match random.below(if depth == 0 { 6 } else { 9 }) {
         0 => random.pick(&["true", "false", "null", "True", "nul", ""]).to_string(),
-        1 => random.pick(&["0", "-0", "12", "-7", "1.5", "1e3", "1E-2", "0.10", "01", "1.", "+1", "-", "1e999"]).to_string(),
+        1 => {
+            let numbers = ["0", "-0", "12", "-7", "1.5", "1e3", "1E-2", "0.10", "01", "1.", "+1", "-", "1e999"];
+            random.pick(&numbers).to_string()
+        }
         2 => format!("{}{}", random.number(), random.pick(&["", ".25", "e2", "000000000000000000"])),
         3 | 4 => {
-            let inside: String = (0..random.below(4))
-                .map(|_| random.pick(&["a", "\\n", "\\u00e9", "\\ud83d\\ude00", "\\ud800", "é", "\\\"", "\\/", "\n", "\\x"]))
-                .collect();
+            let parts = ["a", "\\n", "\\u00e9", "\\ud83d\\ude00", "\\ud800", "é", "\\\"", "\\/", "\n", "\\x"];
+            let inside: String = (0..random.below(4)).map(|_| random.pick(&parts)).collect();
             format!("\"{inside}\"")
         }
         5 => words(random, 3),
@@ -414,6 +417,8 @@ fn add(tokens: &mut Vec<Token>, text: &str) {
     }
 }
 
+const TOOLS: [&str; 6] = ["go", "read_file", "é", "", "a\\b\n", "\u{1}"];
+
 // An answer, as the model should write it or with a few tokens lost, doubled or put in.
 fn tokens(random: &mut Random, thinks: bool) -> Vec<Token> {
     let mut tokens = Vec::new();
@@ -425,13 +430,18 @@ fn tokens(random: &mut Random, thinks: bool) -> Vec<Token> {
         add(&mut tokens, &words(random, 6));
         add(&mut tokens, "\n\n<｜DSML｜ calls>\n");
         for _ in 0..random.below(4) {
-            let name = random.pick(&["go", "read_file", "é", "", "a\\b\n", "\u{1}"]);
+            let name = random.pick(&TOOLS);
             add(&mut tokens, &format!("<｜DSML｜ invoke name=\"{name}\">\n"));
+            // A custom tool has one parameter, if the model does what it is told.
+            let is_custom = random.is();
             for at in 0..random.below(4) {
-                let is_text = random.is();
+                let is_text = random.below(3) > 0;
                 let value = value(random, is_text);
-                let name = random.pick(&["same", "p", "p\\", "é\t"]);
-                let start = format!("<｜DSML｜ parameter name=\"{name}{at}\" string=\"{is_text}\">");
+                let mut name = format!("{}{at}", random.pick(&["same", "p", "p\\", "é\t", "input"]));
+                if at == is_custom as u64 {
+                    name = "input".into();
+                }
+                let start = format!("<｜DSML｜ parameter name=\"{name}\" string=\"{is_text}\">");
                 add(&mut tokens, &format!("{start}{value}</｜DSML｜ parameter>\n"));
             }
             add(&mut tokens, "</｜DSML｜ invoke>\n");
@@ -545,6 +555,7 @@ fn case(random: &mut Random) -> Case {
         ignored: (0..random.below(3)).map(|_| words(random, 4)).collect(),
         advisory: (0..random.below(3)).map(|_| words(random, 4)).collect(),
         seed: format!("{:016x}", random.next()),
+        custom: TOOLS.into_iter().filter(|_| random.is()).collect(),
         kind: random.pick(&["invalid_request_error", "server_error"]),
         message: words(random, 9),
         param: maybe(random),
@@ -612,6 +623,8 @@ impl Words {
             names.iter().for_each(|name| self.bytes(name));
         }
         self.bytes(&case.seed);
+        self.word(case.custom.len() as u32);
+        case.custom.iter().for_each(|name| self.chars(name));
         self.bytes(case.kind);
         self.bytes(&case.message);
         self.maybe(&case.param);
@@ -655,6 +668,7 @@ fn main() {
         text
     };
     let (mut bad, mut by_name, mut bytes, mut calls, mut broken, mut sooner) = (0, [0; 10], 0u64, 0, 0, 0);
+    let (mut custom, mut twice) = (0, 0);
     for (at, case) in cases.iter().enumerate() {
         let mut state = StreamingDsmlSseState::new(case.thinks, case.tools);
         let (mut steps, mut is_broken) = (Vec::new(), Vec::new());
@@ -666,7 +680,8 @@ fn main() {
         }
         let all: Vec<Token> = case.pieces.iter().flatten().cloned().collect();
         let whole = dsml_parser::parse_completion(&marked(&all), case.thinks, case.tools);
-        // `calls` tells sooner that a call is broken. What `generate` makes of that is compared with the same knowledge.
+        // `calls` tells sooner that a call is broken. What `generate` makes of that is compared with the same
+        // knowledge.
         let sound = u32::from_le_bytes(next().try_into().unwrap()) as usize;
         assert!(!is_broken[..sound].contains(&true) && (sound < is_broken.len()) == whole.truncated_tool_call);
         sooner += is_broken[sound..].contains(&false) as u64;
@@ -695,12 +710,20 @@ fn main() {
             errors,
             responses::failure(case).into(),
         ];
+        custom += whole.tool_calls.iter().filter(|call| case.custom.contains(&call.name.as_str())).count();
         (calls, broken) = (calls + whole.tool_calls.len(), broken + whole.truncated_tool_call as u64);
+        // The original tells a client the first input of a custom tool, and says in the end that it was the last one.
+        // Ours goes on with the first one.
+        let has_two = whole.tool_calls.iter().any(|call| {
+            let names = call.params.iter().filter(|given| given.name == "input");
+            case.custom.contains(&call.name.as_str()) && names.count() > 1
+        });
+        twice += has_two as u64;
         let mut fault = false;
         for (part, theirs) in theirs.iter().enumerate() {
             let ours = next();
             bytes += ours.len() as u64;
-            if ours != &theirs[..] {
+            if ours != &theirs[..] && !(has_two && (part == 6 || part == 7)) {
                 by_name[part] += 1;
                 fault = true;
                 if by_name[part] <= 2 {
@@ -719,7 +742,8 @@ fn main() {
     assert!(rest.is_empty());
     println!(
         "{count} answers, each in 10 forms, {bytes} bytes: {bad} differ {by_name:?}. {calls} whole calls, {broken} \
-         answers with a broken one, {sooner} of them known sooner"
+         answers with a broken one, {sooner} of them known sooner. {custom} calls of custom tools, and {twice} answers \
+         with two inputs for one"
     );
     std::process::exit((bad > 0) as i32);
 }

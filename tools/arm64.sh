@@ -28,8 +28,13 @@ for library in $libraries; do
   library=${library%%:*}
   add "$bin/external/rattle+/$library/${library##*/}" contracts theorem
 done
+# Only the program has a verdict, and only the others a typing of their own. Bazel leaves old outputs where they are, so what
+# another program of the same name left there may not get in.
 while read -r crate folder; do
-  [ -d "$rattle/$folder/specs" ] || add "$bin/$(realpath --relative-to=. "$program/claim/$folder")/$crate" contracts theorem typing verdict
+  [ ! -d "$rattle/$folder/specs" ] || continue
+  folder=$(realpath --relative-to=. "$program/claim/$folder") last=typing
+  [ "$folder" != "$program" ] || last=verdict
+  add "$bin/$folder/$crate" contracts theorem $last
 done < <(tac "$claim.crates")
 
 # Bazel's folders have links, which the recheck refuses.

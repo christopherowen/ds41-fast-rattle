@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.answers.crate.needs {𝓁} as goal
 from Rattle.answers.crate.proofs.Bodies use calls-none, calls-some
+from Rattle.answers.crate.proofs.Input use half-scalar, letter-far, read-append, read-input
 from Rattle.answers.crate.proofs.Lists use change-past, change-set, is-empty, join-last, split-top
 from Rattle.answers.specs.Hearing use one-step, told-right
 from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append, name-plain, natural-more, natural-one,
@@ -12,6 +13,7 @@ from Rattle.answers.specs.Messages use message_blocks, stop_field
 from Rattle.answers.specs.Reason use chat_reason, message_reason, text_reason
 from Rattle.answers.specs.Tools use has_calls
 from Rattle.answers.specs.Usage use anthropic_usage, openai_usage
+from Rattle.answers.types use input-Input as Input
 from native.List use get_elem?-eq-none, length-append
 from std.List use append-nil, append_assoc
 from Rattle.core.specs.Text.Utf8 use encode_all
@@ -24,6 +26,47 @@ write-push_number-returns it = grind (natural-more it.args.n, natural-one it.arg
 
 pub write-push_escaped-returns-clause-reads_back : goal.write-push_escaped-returns-clause-reads_back-goal
 write-push_escaped-returns-clause-reads_back it rest = reads-back it.args.text.now rest
+
+pub input-letter-returns : goal.input-letter-returns-goal
+input-letter-returns it = elim it.match-at.branch [
+  | inl way ↦ grind (way)
+  | inr (inl way) ↦ grind (way)
+  | inr (inr (inl way)) ↦ grind (way)
+  | inr (inr (inr (inl way))) ↦ grind (way)
+  | inr (inr (inr (inr (inl way)))) ↦ grind (way)
+  | inr (inr (inr (inr (inr (inl way))))) ↦ grind (way)
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ grind (way)
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ grind (way)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ grind (way)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦ grind (way, letter-far it.args.at)
+]
+
+pub input-impl-Input-read_one-returns-clause-then : goal.input-impl-Input-read_one-returns-clause-then-goal
+input-impl-Input-read_one-returns-clause-then it = elim it.match-self.branch [
+  | inl way ↦ grind (way)
+  | inr (inl way) ↦ grind (way)
+  | inr (inr (inl way)) ↦ grind (way)
+  | inr (inr (inr (inl way))) ↦ grind (way,
+      half-scalar way.half_of-value.result way.from_u32.result way.half_of-value.range way.from_u32.ensures.value)
+  | inr (inr (inr (inr way))) ↦ grind (way)
+]
+
+pub input-impl-Input-read_one-returns-clause-gives : goal.input-impl-Input-read_one-returns-clause-gives-goal
+input-impl-Input-read_one-returns-clause-gives it = elim it.match-self.branch [
+  | inl way ↦ grind (way, append-nil)
+  | inr (inl way) ↦ grind (way, append-nil)
+  | inr (inr (inl way)) ↦ grind (way, append-nil)
+  | inr (inr (inr (inl way))) ↦ grind (way, append-nil,
+      half-scalar way.half_of-value.result way.from_u32.result way.half_of-value.range way.from_u32.ensures.value)
+  | inr (inr (inr (inr way))) ↦ grind (way, append-nil)
+]
+
+pub input-impl-Input-read-returns-clause-cuts : goal.input-impl-Input-read-returns-clause-cuts-goal
+input-impl-Input-read-returns-clause-cuts it before is =
+    grind (is, read-append (Input.Starts 0) before it.args.json.now)
+
+pub input-impl-Input-read-returns-clause-text : goal.input-impl-Input-read-returns-clause-text-goal
+input-impl-Input-read-returns-clause-text _ text rest = read-input text rest
 
 pub usage-push_openai_usage-returns : goal.usage-push_openai_usage-returns-goal
 unfolding openai_usage

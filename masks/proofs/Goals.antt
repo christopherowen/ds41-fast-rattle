@@ -1,0 +1,729 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌
+use Rattle.masks.crate.needs {𝓁} as goal
+from Rattle.masks.specs.Lemmas.Answers use advance-right, fold-more, rows-right
+from Rattle.masks.specs.Lemmas.Filling use
+    Any, Filled, all-in, at-the-end, can-go-on, free-row, no-free-row, no-zero as nothing-in, nothing-yet, one-found, with-end
+from Rattle.masks.specs.Lemmas.Sorting use good-order, has-none, has-some, none-collected, one-collected, reordered
+from Rattle.masks.specs.Lemmas.Meanings use row-right
+from Rattle.masks.specs.Lemmas.Rows use adds, in-word, is-at, one-allowed, resized-same
+from Rattle.masks.specs.Lemmas.Seen use grammar-stays, kept-right, settled-row
+from Rattle.masks.specs.Lemmas.Stages use few-known, few-rows, head-opens, is-message, is-wide, long-enough, split-up, unpack-all
+from Rattle.masks.specs.Lemmas.Trails use
+    common-here, common-over, common-there, nothing-left, one-more-state, over, refused, same-end, stopped, taken, went
+from Rattle.grammar.specs use complete, run_from, settled, step
+from Rattle.grammar.types use node-Grammar as Grammar
+from Rattle.masks.specs use
+    AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, SeenRight, may_come, after_drafts, allows, can_read, common, count_known, entries,
+    followers, found, inside, is_empty, may_follow, message, one_draft, size_of, staged_fits, trail, unpack, word_of, words_of, zeros
+from native.List use
+    drop, get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, length-replicate, length-take, replicate, take,
+    take_of_length-le
+from Rattle.masks.types use staged-Staged as Staged, vocabulary-Entry as Entry
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, same_or_not
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Rows
+
+pub row-allows-returns : goal.row-allows-returns-goal
+row-allows-returns known =
+    let there = subst (λ i. get_elem? known.args.row.now i ≡ some known.element-row.value) known.at.is known.element-row.is in
+    sym (one-allowed known.args.row.now known.args.token there (omega only (known.if-at-len.is, known.len.ensures.value, known.at.is)))
+
+pub row-allow-returns-clause-adds : goal.row-allow-returns-clause-adds-goal
+row-allow-returns-clause-adds known = λ other.
+    let old = known.args.row.old in
+    let token = known.args.token in
+    let word = in-word (token % 32) omega in
+    let there = subst (λ i. get_elem? old i ≡ some known.element-row.value) known.at.is known.element-row.is in
+    let more = adds old token there (omega only (known.if-at-len.is, known.len.ensures.value, known.at.is)) other in
+    rw (known.end-row, known.at.is, word) more
+
+pub row-resized-returns-clause-same : goal.row-resized-returns-clause-same-goal
+row-resized-returns-clause-same known = λ token.
+    let row = known.args.row.now in
+    let width = known.args.width in
+    let count = known.if-width-len.count in
+    let start = known.borrow-extend_from_copies.new in
+    let long : length row ≡ known.len.result = sym known.len.ensures.value in
+    let which : (count ≤ length row) × (count ≤ width) × ((width ≤ length row) → count ≡ width) × ((length row ≤ width) → count ≡ length row) =
+        elim known.if-width-len.branch [
+          | inl way ↦
+              (omega only (long, way.if-width-len.is, way.count-is), omega only (way.count-is), λ _. way.count-is,
+                λ less. absurd (omega only (less, long, way.if-width-len.is)))
+          | inr way ↦
+              let is : count ≡ length row = way.count-is ∙ way.len-count.ensures.value in
+              (omega only is, omega only (is, long, way.if-width-len.is), λ more. omega only (is, more, long, way.if-width-len.is), λ _. is)
+        ] in
+    let (short, fits, one, other) = which in
+    let start-is : start ≡ take count row =
+        known.extend_from_copies.ensures.value ∙ ap (λ it. it ++ known.split_at.result.0.now) known.new-copied.ensures.value
+          ∙ known.split_at.ensures.front in
+    let start-long : length start ≡ count = omega only (ap length start-is, length-take count row, short) in
+    let whole : known.borrow-resize_with_copies.new ≡ take count row ++ replicate (width - count) 0 =
+        known.resize_with_copies.ensures.value
+          ∙ ap (λ it. it ++ replicate (width - length start) 0) (take_of_length-le start (omega only (start-long, fits)) ∙ start-is)
+          ∙ ap (λ it. take count row ++ replicate (width - it) 0) start-long in
+    resized-same row known.borrow-resize_with_copies.new count width short fits one other whole token
+
+-- ## Words
+
+pub walk-common-loop-i-preserved : goal.walk-common-loop-i-preserved-goal
+walk-common-loop-i-preserved known =
+    let one = known.args.one.now in
+    let other = known.args.other.now in
+    let i = known.loop-i.i in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let (_, _, so_far) = known.loop-i.invariant in
+    let more = common-there one other i known.element-one.is known.element-other.is known.if-one-other.is in
+    let count : i + suc (common (drop (suc i) one) (drop (suc i) other)) ≡ suc i + common (drop (suc i) one) (drop (suc i) other) =
+        omega in
+    (omega only (next, known.if-i-len.is, known.len.ensures.value),
+      omega only (next, known.if-i-len-then-i-len.is, known.len-then-i-len.ensures.value),
+      so_far ∙ ap (λ it. i + it) more ∙ count
+        ∙ ap (λ it. it + common (drop it one) (drop it other)) (sym next))
+
+pub walk-common-returns : goal.walk-common-returns-goal
+walk-common-returns known =
+    let one = known.args.one.now in
+    let other = known.args.other.now in
+    let i = known.loop-i.i in
+    let (_, _, so_far) = known.loop-i.invariant in
+    let none_left : common (drop i one) (drop i other) ≡ 0 =
+        elim known.not-then-i-len.branch [
+          | inl way ↦ common-over one other i (inl (omega only (way.if-i-len.is, known.len.ensures.value)))
+          | inr (inl way) ↦ common-over one other i (inr (omega only (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value)))
+          | inr (inr way) ↦ common-here one other i way.element-one.is way.element-other.is way.if-one-other.is
+        ] in
+    omega only (so_far, none_left)
+
+pub walk-word-returns : goal.walk-word-returns-goal
+walk-word-returns known =
+    let words = known.args.words.now in
+    let token = known.args.token in
+    elim known.if-token-len.branch [
+      | inl way ↦ ap (λ it. it.now) way.value-is ∙ way.as_slice.ensures.value ∙ sym (is-at words token [] way.element-words.is)
+      | inr way ↦
+          ap (λ it. it.now) way.value-is ∙ sym (get_or-eq_default words [] (omega only (way.if-token-len.is, known.len.ensures.value)))
+    ]
+
+-- ## Reading on
+
+pub walk-read_on-returns-else-step : goal.walk-read_on-returns-else-step-goal
+walk-read_on-returns-else-step known = λ before state is.
+    let g = known.args.grammar.now in
+    let word = known.args.word.now in
+    let (done, last, states-are, trails, reads) = known.loop-i.invariant before state is in
+    let at-last : get_elem? known.loop-i.states (length known.loop-i.states - 1) ≡ some known.element-value.value =
+        grind_qf (known.element-value.is, known.deref.ensures.value, known.len-count.ensures.value) in
+    let last-is = same-end done last known.loop-i.states states-are at-last in
+    let steps : step g last known.element-word.value ≡ none =
+        subst (λ it. step g it known.element-word.value ≡ none) (known.copy.ensures.value ∙ last-is)
+          (sym known.step-next.ensures.value ∙ known.in-None.is) in
+    let (trail-is, reads-is) = refused g last word known.loop-i.i known.element-word.is steps in
+    (known.end-states ∙ states-are ∙ sym (trails ∙ ap (λ it. done ++ it) trail-is), sym (reads ∙ reads-is))
+
+pub walk-read_on-loop-i-preserved : goal.walk-read_on-loop-i-preserved-goal
+walk-read_on-loop-i-preserved known = λ before state is.
+    let g = known.args.grammar.now in
+    let word = known.args.word.now in
+    let (done, last, states-are, trails, reads) = known.loop-i.invariant before state is in
+    let next = known.in-Some.field-0 in
+    let at-last : get_elem? known.loop-i.states (length known.loop-i.states - 1) ≡ some known.element-value.value =
+        grind_qf (known.element-value.is, known.deref.ensures.value, known.len-count.ensures.value) in
+    let last-is = same-end done last known.loop-i.states states-are at-last in
+    let steps : step g last known.element-word.value ≡ some next =
+        subst (λ it. step g it known.element-word.value ≡ some next) (known.copy.ensures.value ∙ last-is)
+          (sym known.step-next.ensures.value ∙ known.in-Some.is) in
+    let (trail-is, reads-is) = taken g last word known.loop-i.i known.element-word.is steps known.i.is in
+    (done ++ [ last ], next, known.push.ensures.value ∙ ap (λ it. it ++ [ next ]) states-are,
+      trails ∙ ap (λ it. done ++ it) trail-is ∙ one-more-state done last (trail g next (drop known.i.result word)), reads ∙ reads-is)
+
+-- ## The walk
+
+pub walk-impl-Walk-next-returns-then-read_on : goal.walk-impl-Walk-next-returns-then-read_on-goal
+walk-impl-Walk-next-returns-then-read_on known = λ state end good going.
+    let g = known.args.grammar.now in
+    let words = known.args.words.now in
+    let order = known.args.order.now in
+    let (_, so_far) = known.loop-self.invariant in
+    let ((states-are, fits), rest) = so_far state end good going in
+    let (trail-is, below, left) =
+        went g state words end order good known.loop-self.self-at known.element-order.is
+          (omega only (known.loop-self-test.is, known.len.ensures.value)) refl
+          known.loop-self.self-states known.borrow-truncate.new known.borrow-read_on.new true states-are
+          (omega only (known.if-keep-len.is, known.len-2.ensures.value)) known.truncate.ensures.keeps
+          (λ before last cut.
+            let (all, reads) = known.read_on.ensures.value before last cut in
+            let word-is = known.word.ensures.value in
+            (all ∙ ap (λ it. before ++ trail g last (drop known.element-order.value.keep it)) word-is,
+              sym known.if-read_on.is ∙ reads ∙ ap (λ it. can_read g last (drop known.element-order.value.keep it)) word-is)) in
+    rw (known.end-self) ((trail-is, below), rest ∙ left)
+
+pub walk-impl-Walk-next-loop-self-preserved : goal.walk-impl-Walk-next-loop-self-preserved-goal
+walk-impl-Walk-next-loop-self-preserved known =
+    (omega only (known.loop-self.invariant.0), λ state end good going.
+      let g = known.args.grammar.now in
+      let words = known.args.words.now in
+      let order = known.args.order.now in
+      let ((states-are, fits), rest) = known.loop-self.invariant.1 state end good going in
+      let test : known.loop-self.self-at < length order = omega only (known.loop-self-test.is, known.len.ensures.value) in
+      elim known.if-keep-len.branch [
+        | inl way ↦
+            let (trail-is, below, left) =
+                went g state words end order good known.loop-self.self-at known.element-order.is test refl
+                  known.loop-self.self-states way.borrow-truncate.new way.borrow-read_on.new false states-are
+                  (omega only (way.if-keep-len.is, known.len-2.ensures.value)) way.truncate.ensures.keeps
+                  (λ before last cut.
+                    let (all, reads) = way.read_on.ensures.value before last cut in
+                    let word-is = way.word.ensures.value in
+                    (all ∙ ap (λ it. before ++ trail g last (drop known.element-order.value.keep it)) word-is,
+                      sym way.if-read_on.is ∙ reads ∙ ap (λ it. can_read g last (drop known.element-order.value.keep it)) word-is)) in
+            ((way.self-states-is ∙ trail-is, below), rest ∙ left)
+        | inr way ↦
+            let (trail-is, below, left) =
+                stopped g state words end order good known.loop-self.self-at known.element-order.is test refl
+                  known.loop-self.self-states states-are (omega only (way.if-keep-len.is, known.len-2.ensures.value)) in
+            ((way.self-states-is ∙ trail-is, below), rest ∙ left)
+      ])
+
+pub walk-impl-Walk-next-returns : goal.walk-impl-Walk-next-returns-goal
+walk-impl-Walk-next-returns known = λ state end good going.
+    let g = known.args.grammar.now in
+    let words = known.args.words.now in
+    let order = known.args.order.now in
+    let (now, rest) = known.loop-self.invariant.1 state end good going in
+    let none_left = nothing-left order known.loop-self.self-at (omega only (known.loop-self-test.is, known.len.ensures.value)) in
+    rw (known.end-self) (now, rest ∙ ap (followers g state words) none_left)
+
+-- ## The rows of a vocabulary
+
+pub vocabulary-impl-Vocabulary-free_row-returns : goal.vocabulary-impl-Vocabulary-free_row-returns-goal
+vocabulary-impl-Vocabulary-free_row-returns known =
+    let it = known.args.self.now in
+    let first = known.if-end-eq0.first in
+    let which : ((it.end ≡ 0) → first ≡ 1) × (¬ (it.end ≡ 0) → first ≡ 0) =
+        elim known.if-end-eq0.branch [
+          | inl way ↦ (λ _. way.first-is, λ differs. absurd (differs way.if-end-eq0.is))
+          | inr way ↦ (λ is. absurd (way.if-end-eq0.is is), λ _. way.first-is)
+        ] in
+    free-row it.words it.end known.args.width first it.free known.resized.result known.ranges.self-invariant.all known.if-width-eq0.is
+      (omega only (known.if-first-size.is, known.size.ensures.value)) which.0 which.1 known.resized.ensures.length
+      (λ token. known.resized.ensures.same token ∙ ap (λ free. inside known.args.width token && allows free token) known.as_slice.ensures.value)
+
+pub vocabulary-impl-Vocabulary-next_row-loop-walk-init : goal.vocabulary-impl-Vocabulary-next_row-loop-walk-init-goal
+vocabulary-impl-Vocabulary-next_row-loop-walk-init known =
+    let it = known.args.self.now in
+    let good = known.ranges.self-invariant.good in
+    let g = known.args.grammar.now in
+    let state = known.args.state.now in
+    let width = known.args.width in
+    let begun = known.new-walk.ensures.value in
+    let row = known.after-if-complete.row in
+    let any = known.after-if-complete.any in
+    let All : List ℕ → Bool → Type 0 = λ row any.
+        (length row ≡ width) × Filled g state it.words it.end it.order good width row (followers g state it.words it.order)
+          × Any g state it.words it.end it.order good width row any in
+    let zeros-long = length-replicate {A = ℕ} width 0 in
+    let all : All row any =
+        elim known.after-if-complete.branch [
+          | inl way ↦
+              let ends : complete g state ≡ true = sym known.complete.ensures.value ∙ way.if-complete.is in
+              let was : way.as_mut_slice.result.old ≡ zeros width = way.as_mut_slice.ensures.before ∙ known.zeros-row.ensures.value in
+              let new : row ≡ way.borrow.new = way.row-is ∙ way.as_mut_slice.ensures.after ∙ way.end-value in
+              let (filled, any-is) =
+                  with-end g state it.words it.end it.order good width row way.allow.result ends
+                    (way.allow.ensures.value ∙ ap (λ row. inside (length row) known.end.result) was ∙ ap (inside (length (zeros width))) known.end.is)
+                    (λ token. rw (new) (way.allow.ensures.adds token
+                      ∙ ap (λ row. allows row token || (inside (length row) token && eqb token known.end.result)) was
+                      ∙ ap (λ end. allows (zeros width) token || (inside (length (zeros width)) token && eqb token end)) known.end.is)) in
+              (ap length new ∙ way.allow.ensures.length ∙ ap length was ∙ zeros-long, filled,
+                subst (Any g state it.words it.end it.order good width row) (way.if-allow.is ∙ sym way.any-is) any-is)
+          | inr way ↦
+              elim way.not-then-complete.branch [
+                | inl later ↦
+                    let ends : complete g state ≡ false = sym known.complete.ensures.value ∙ later.if-complete.is in
+                    let is : zeros width ≡ row = sym (way.row-is ∙ later.row-is ∙ known.zeros-row.ensures.value) in
+                    let none_yet = nothing-yet g state it.words it.end it.order good width ends in
+                    subst (All row) (sym way.any-is) (subst (λ row. All row false) is (zeros-long, none_yet.0, none_yet.1))
+                | inr later ↦
+                    let ends : complete g state ≡ true = sym known.complete.ensures.value ∙ later.if-complete.is in
+                    let was : later.as_mut_slice.result.old ≡ zeros width =
+                        later.as_mut_slice.ensures.before ∙ known.zeros-row.ensures.value in
+                    let new : row ≡ later.borrow.new =
+                        way.row-is ∙ later.row-is ∙ later.as_mut_slice.ensures.after ∙ later.end-value in
+                    let (filled, any-is) =
+                        with-end g state it.words it.end it.order good width row later.allow.result ends
+                          (later.allow.ensures.value ∙ ap (λ row. inside (length row) known.end.result) was ∙ ap (inside (length (zeros width))) known.end.is)
+                          (λ token. rw (new) (later.allow.ensures.adds token
+                            ∙ ap (λ row. allows row token || (inside (length row) token && eqb token known.end.result)) was
+                            ∙ ap (λ end. allows (zeros width) token || (inside (length (zeros width)) token && eqb token end)) known.end.is)) in
+                    (ap length new ∙ later.allow.ensures.length ∙ ap length was ∙ zeros-long, filled,
+                      subst (Any g state it.words it.end it.order good width row) (later.if-allow.is ∙ sym way.any-is) any-is)
+              ]
+        ] in
+    let (long, filled, any-is) = all in
+    rw (begun) ((refl, omega), long, filled, any-is.0, any-is.1)
+
+pub vocabulary-impl-Vocabulary-next_row-loop-walk-preserved : goal.vocabulary-impl-Vocabulary-next_row-loop-walk-preserved-goal
+vocabulary-impl-Vocabulary-next_row-loop-walk-preserved known =
+    let it = known.args.self.now in
+    let good = known.ranges.self-invariant.good in
+    let g = known.args.grammar.now in
+    let state = known.args.state.now in
+    let width = known.args.width in
+    let (going, long, filled, none_yet, one_yet) = known.loop-walk.invariant in
+    let words-are = known.as_slice.ensures.value in
+    let order-is = known.as_slice-2.ensures.value in
+    let (going-on, found-one) =
+        known.next.ensures.value state it.end (rw (words-are, order-is) good) (rw (words-are, order-is) going) in
+    let was = known.as_mut_slice-in-Some.ensures.before in
+    let new : known.borrow-as_mut_slice-in-Some.new ≡ known.borrow.new = known.as_mut_slice-in-Some.ensures.after ∙ known.end-value in
+    let rest = followers g state it.words (drop known.borrow-next.new.at it.order) in
+    let before = followers g state it.words (drop known.loop-walk.walk.at it.order) in
+    let split : before ≡ known.in-Some.field-0 ∷ rest = grind_qf only (found-one, known.in-Some.is, words-are, order-is) in
+    let (filled-on, any-on) =
+        one-found g state it.words it.end it.order good width known.loop-walk.row known.borrow-as_mut_slice-in-Some.new
+          known.in-Some.field-0 rest before known.loop-walk.any known.allow-in-Some.result long split
+          (known.allow-in-Some.ensures.value ∙ ap (λ row. inside (length row) known.in-Some.field-0) was)
+          (λ token. rw (new) (known.allow-in-Some.ensures.adds token
+            ∙ ap (λ row. allows row token || (inside (length row) token && eqb token known.in-Some.field-0)) was))
+          filled (none_yet, one_yet) in
+    let any-is : cond known.allow-in-Some.result true known.loop-walk.any ≡ known.if-allow-in-Some.any =
+        elim known.if-allow-in-Some.branch [
+          | inl way ↦ rw (way.if-allow-in-Some.is) (sym way.any-is)
+          | inr way ↦ rw (way.if-allow-in-Some.is) (sym way.any-is)
+        ] in
+    let any-now = subst (Any g state it.words it.end it.order good width known.borrow-as_mut_slice-in-Some.new) any-is any-on in
+    (subst (λ words. Going g state words it.order known.borrow-next.new) words-are
+        (subst (λ order. Going g state known.as_slice.result.now order known.borrow-next.new) order-is going-on),
+      ap length new ∙ known.allow-in-Some.ensures.length ∙ ap length was ∙ long, filled-on, any-now.0, any-now.1)
+
+pub vocabulary-impl-Vocabulary-next_row-returns : goal.vocabulary-impl-Vocabulary-next_row-returns-goal
+vocabulary-impl-Vocabulary-next_row-returns known =
+    let it = known.args.self.now in
+    let good = known.ranges.self-invariant.good in
+    let g = known.args.grammar.now in
+    let state = known.args.state.now in
+    let width = known.args.width in
+    let (going, long, filled, none_yet, one_yet) = known.loop-walk.invariant in
+    let words-are = known.as_slice.ensures.value in
+    let order-is = known.as_slice-2.ensures.value in
+    let (_, found-none) =
+        known.next.ensures.value state it.end (rw (words-are, order-is) good) (rw (words-are, order-is) going) in
+    let none_left : followers g state it.words (drop known.loop-walk.walk.at it.order) ≡ [] =
+        grind_qf only (found-none, known.in-None.is, words-are, order-is) in
+    let is = all-in g state it.words it.end it.order good width known.loop-walk.row known.loop-walk.any long
+        (subst (Filled g state it.words it.end it.order good width known.loop-walk.row) none_left filled) (none_yet, one_yet) in
+    let value-is : cond known.loop-walk.any (some known.loop-walk.row) none ≡ known.if-any.value =
+        elim known.if-any.branch [
+          | inl way ↦ rw (way.if-any.is) (sym way.value-is)
+          | inr way ↦ rw (way.if-any.is) (sym way.value-is)
+        ] in
+    subst (RowFor (may_follow g it.words it.end state) width) value-is is
+
+pub vocabulary-impl-Vocabulary-goes_on-returns-then-complete : goal.vocabulary-impl-Vocabulary-goes_on-returns-then-complete-goal
+vocabulary-impl-Vocabulary-goes_on-returns-then-complete known =
+    let it = known.args.self.now in
+    sym (at-the-end known.args.grammar.now known.args.state.now it.words it.end
+      (sym known.complete.ensures.value ∙ known.if-complete.is))
+
+pub vocabulary-impl-Vocabulary-goes_on-returns : goal.vocabulary-impl-Vocabulary-goes_on-returns-goal
+vocabulary-impl-Vocabulary-goes_on-returns known =
+    let it = known.args.self.now in
+    let good = known.ranges.self-invariant.good in
+    let g = known.args.grammar.now in
+    let state = known.args.state.now in
+    let words-are = known.as_slice.ensures.value in
+    let order-is = known.as_slice-2.ensures.value in
+    let begun = known.new-walk.ensures.value in
+    let first = known.next.ensures.value state it.end (rw (words-are, order-is) good) (rw (begun) (refl, omega)) in
+    let found-one : followers g state it.words it.order
+          ≡ found known.next.result (followers g state it.words (drop known.borrow-next.new.at it.order)) =
+        grind_qf only (first.1, begun, words-are, order-is) in
+    known.is_some.ensures.value
+      ∙ can-go-on g state it.words it.end it.order good (sym known.complete.ensures.value ∙ known.if-complete.is) known.next.result
+          (followers g state it.words (drop known.borrow-next.new.at it.order)) found-one
+
+pub vocabulary-impl-Vocabulary-free_row-returns-then-first-size : goal.vocabulary-impl-Vocabulary-free_row-returns-then-first-size-goal
+vocabulary-impl-Vocabulary-free_row-returns-then-first-size known =
+    let it = known.args.self.now in
+    let first = known.if-end-eq0.first in
+    let which : ((it.end ≡ 0) → first ≡ 1) × (¬ (it.end ≡ 0) → first ≡ 0) =
+        elim known.if-end-eq0.branch [
+          | inl way ↦ (λ _. way.first-is, λ differs. absurd (differs way.if-end-eq0.is))
+          | inr way ↦ (λ is. absurd (way.if-end-eq0.is is), λ _. way.first-is)
+        ] in
+    let why : (known.args.width ≡ 0) ⊎ (size_of it.words it.end ≤ first) =
+        elim known.after-if-width-eq0-2.branch [
+          | inl way ↦ inl way.if-width-eq0.is
+          | inr way ↦ inr (omega only (way.if-first-size.is, way.size.ensures.value))
+        ] in
+    no-free-row it.words it.end known.args.width first why which.0 which.1
+
+-- ## A new vocabulary
+
+pub vocabulary-free_tokens-loop-token-init : goal.vocabulary-free_tokens-loop-token-init-goal
+vocabulary-free_tokens-loop-token-init known =
+    let width = known.width_of.result in
+    let free-is = known.zeros-free.ensures.value in
+    (omega, ap length free-is ∙ length-replicate {A = ℕ} width 0 ∙ known.width_of.ensures.value,
+      λ token. ap (λ row. allows row token) free-is ∙ nothing-in width token ∙ none-below token (not (eqb token known.args.end)))
+  where
+    none-below : (token : ℕ) (it : Bool) → false ≡ (ltb token 0 && it)
+    none-below zero _ = refl
+    none-below (suc token) it = let over : ltb (suc token) 0 ≡ false = grind_qf in rw (over) refl
+
+pub vocabulary-in_order-returns : goal.vocabulary-in_order-returns-goal
+vocabulary-in_order-returns known =
+    let words = known.args.words.now in
+    let end = known.args.end in
+    let old-is = known.as_mut_slice.ensures.before in
+    let new-is = known.as_slice.ensures.value ∙ known.as_mut_slice.ensures.after ∙ known.end-value in
+    let before : Collected words end (length words) known.as_mut_slice.result.old =
+        subst (Collected words end (length words)) (sym old-is) known.with_bytes-all.ensures.value in
+    let after = reordered words end (length words) known.sort_unstable.ensures.moves before in
+    subst (GoodOrder words end) (sym (known.linked.ensures.value ∙ ap (entries []) new-is)) (good-order words end known.borrow.new after)
+
+pub vocabulary-with_bytes-loop-token-preserved : goal.vocabulary-with_bytes-loop-token-preserved-goal
+vocabulary-with_bytes-loop-token-preserved known =
+    let words = known.args.words.now in
+    let end = known.args.end in
+    let token = known.loop-token.token in
+    let next : known.token.result ≡ suc token = omega only known.token.is in
+    let word = known.as_slice-word.result in
+    let word-is : word.now ≡ word_of words token =
+        known.as_slice-word.ensures.value ∙ sym (is-at words token [] known.element-words.is) in
+    let (_, so_far) = known.loop-token.invariant in
+    let fits : known.token.result ≤ length words = omega only (next, known.loop-token-test.is, known.len.ensures.value) in
+    let more : Collected words end (suc token) known.after-if-len-gt0.all =
+        elim known.after-if-len-gt0.branch [
+          | inl way ↦
+              subst (Collected words end (suc token)) (sym (way.all-is ∙ way.push.ensures.value))
+                (one-collected words end token known.loop-token.all word so_far word-is
+                  (has-some word.now (omega only (way.if-len-gt0.is, known.len-2.ensures.value))) way.if-token-end.is)
+          | inr way ↦
+              subst (Collected words end (suc token)) (sym way.all-is)
+                (none-collected words end token known.loop-token.all so_far
+                  (elim way.not-then-len-gt0.branch [
+                    | inl short ↦
+                        inl (subst (λ it. is_empty it ≡ true) word-is
+                          (has-none word.now (omega only (short.if-len-gt0.is, known.len-2.ensures.value))))
+                    | inr last ↦ inr last.if-token-end.is
+                  ]))
+        ] in
+    (fits, subst (λ count. Collected words end count known.after-if-len-gt0.all) (sym next) more)
+
+pub vocabulary-linked-loop-i-preserved : goal.vocabulary-linked-loop-i-preserved-goal
+vocabulary-linked-loop-i-preserved known =
+    let all = known.args.all.now in
+    let i = known.loop-i.i in
+    let one = known.element-all.value in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let entry : Entry = record { token = one.1; keep = common known.loop-i.before.now one.0.now; } in
+    let split : entries known.loop-i.before.now (drop i all) ≡ entry ∷ entries one.0.now (drop (suc i) all) =
+        ap (entries known.loop-i.before.now) (drop_at all i known.element-all.is) in
+    let pushed : known.borrow-push.new ≡ known.loop-i.order ++ [ entry ] =
+        known.push.ensures.value ∙ ap (λ keep. known.loop-i.order ++ [ record { token = one.1; keep = keep; } ]) known.common.ensures.value in
+    ap (λ order. order ++ entries one.0.now (drop known.i.result all)) pushed
+      ∙ append_assoc known.loop-i.order [ entry ] (entries one.0.now (drop known.i.result all))
+      ∙ ap (λ next. known.loop-i.order ++ entry ∷ entries one.0.now (drop next all)) next
+      ∙ ap (λ it. known.loop-i.order ++ it) (sym split) ∙ known.loop-i.invariant
+
+pub vocabulary-impl-Vocabulary-row-returns-clause-right : goal.vocabulary-impl-Vocabulary-row-returns-clause-right-goal
+vocabulary-impl-Vocabulary-row-returns-clause-right known =
+    let it = known.args.self.now in
+    row-right known.args.grammar.now it.words it.end known.args.width known.args.state.now known.row_at.result
+      known.row_at.ensures.value
+
+pub vocabulary-impl-Vocabulary-settled_row-returns-clause-seen : goal.vocabulary-impl-Vocabulary-settled_row-returns-clause-seen-goal
+vocabulary-impl-Vocabulary-settled_row-returns-clause-seen known =
+    let it = known.args.self.now in
+    let g = known.args.grammar.now in
+    let state = known.args.state.now in
+    let row = known.in_ok-row.field-0 in
+    let width = known.args.width in
+    let is : RowFor (may_come g it.words it.end (some state)) width (some row) =
+        subst (RowFor (may_follow g it.words it.end state) width) known.in_ok-row.is known.next_row-row.ensures.value in
+    subst (SeenRight g it.words it.end) (sym known.keep.ensures.value)
+      (kept-right g it.words it.end known.args.seen.old state row width known.requires is)
+
+below-or-not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below-or-not a b = go (ltb a b) refl
+  where
+    go : (it : Bool) → ltb a b ≡ it → (a < b) ⊎ (b ≤ a)
+    go true is = inl (grind_qf only is)
+    go false is = inr (let not_below : ¬ (a < b) = grind_qf only is in omega only not_below)
+
+pub vocabulary-longest-loop-i-preserved : goal.vocabulary-longest-loop-i-preserved-goal
+vocabulary-longest-loop-i-preserved known =
+    let words = known.args.words.now in
+    let i = known.loop-i.i in
+    let was = known.loop-i.longest in
+    let now = known.if-len-longest.longest in
+    let word : List ℕ = known.element-words.value in
+    let (_, all) = known.loop-i.invariant in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    let both : (was ≤ now) × (length word ≤ now) =
+        elim known.if-len-longest.branch [
+          | inl way ↦
+              (omega only (way.if-len-longest.is, way.len-longest.ensures.value, known.len-2.ensures.value, way.longest-is),
+                omega only (way.len-longest.ensures.value, way.longest-is))
+          | inr way ↦
+              (omega only (way.longest-is), omega only (way.if-len-longest.is, known.len-2.ensures.value, way.longest-is))
+        ] in
+    let here : word_of words i ≡ word = is-at words i [] known.element-words.is in
+    (omega only (next, known.loop-i-test.is, known.len.ensures.value),
+      λ token below.
+        elim (same_or_not token i) [
+          | inl same ↦
+              let long : length (word_of words token) ≡ length word = ap (λ it. length (word_of words it)) same ∙ ap length here in
+              omega only (long, both.1)
+          | inr other ↦
+              let less : token < i = omega only (below, next, other) in
+              let old = all token less in
+              omega only (old, both.0)
+        ])
+
+pub vocabulary-longest-returns : goal.vocabulary-longest-returns-goal
+vocabulary-longest-returns known token =
+    let words = known.args.words.now in
+    let (_, all) = known.loop-i.invariant in
+    elim (below-or-not token known.loop-i.i) [
+      | inl below ↦ all token below
+      | inr over ↦
+          let past : length words ≤ token = omega only (over, known.loop-i-test.is, known.len.ensures.value) in
+          let empty : length (word_of words token) ≡ 0 = ap length (get_or-eq_default words [] past) in
+          omega only empty
+    ]
+
+pub vocabulary-impl-Vocabulary-row_seen-returns : goal.vocabulary-impl-Vocabulary-row_seen-returns-goal
+vocabulary-impl-Vocabulary-row_seen-returns known =
+    let it = known.args.self.now in
+    let g = known.args.grammar.now in
+    let state = known.in-Some.field-0 in
+    let width = known.args.width in
+    let row = known.settled_row.result in
+    let right : RowFor (may_come g it.words it.end (some (settled state it.longest))) width row =
+        subst (λ state. RowFor (may_follow g it.words it.end state) width row) known.settled.ensures.value known.settled_row.ensures.value in
+    subst (λ state. RowFor (may_come g it.words it.end state) width row) (sym known.in-Some.is)
+      (settled-row g it.words it.end state it.longest known.ranges.self-invariant.short width row right)
+
+-- ## A session
+
+pub session-read_word-returns-in_err-state : goal.session-read_word-returns-in_err-state-goal
+session-read_word-returns-in_err-state known =
+    let g = known.args.grammar.now in
+    let word = known.args.word.now in
+    let i = known.loop-i.i in
+    let full : is_empty word ≡ false =
+        has-some word (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    let stops : step g known.loop-i.state known.element-word.value ≡ none =
+        sym known.step-state.ensures.value ∙ known.in_err-state.is in
+    let ends : run_from g (some known.loop-i.state) (drop i word) ≡ none =
+        ap (run_from g (some known.loop-i.state)) (drop_at word i known.element-word.is)
+          ∙ ap (λ it. run_from g it (drop (suc i) word)) stops ∙ after-none g (drop (suc i) word) in
+    sym (ap (λ empty. cond empty none (run_from g (some known.args.state) word)) full ∙ known.loop-i.invariant ∙ ends)
+  where
+    after-none : (g : Grammar) (word : List ℕ) → run_from g none word ≡ none
+    after-none _ [] = refl
+    after-none _ (_ ∷ _) = refl
+
+pub session-read_word-loop-i-preserved : goal.session-read_word-loop-i-preserved-goal
+session-read_word-loop-i-preserved known =
+    let g = known.args.grammar.now in
+    let word = known.args.word.now in
+    let i = known.loop-i.i in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let goes : step g known.loop-i.state known.element-word.value ≡ some known.in_ok-state.field-0 =
+        sym known.step-state.ensures.value ∙ known.in_ok-state.is in
+    known.loop-i.invariant
+      ∙ ap (run_from g (some known.loop-i.state)) (drop_at word i known.element-word.is)
+      ∙ ap (λ it. run_from g it (drop (suc i) word)) goes
+      ∙ ap (λ next. run_from g (some known.in_ok-state.field-0) (drop next word)) (sym next)
+
+pub session-impl-Session-advance-returns-clause-right : goal.session-impl-Session-advance-returns-clause-right-goal
+session-impl-Session-advance-returns-clause-right known =
+    let it = known.args.vocabulary.now in
+    subst (AdvanceRight it.words it.end known.args.self known.args.token) (sym known.advance_at.ensures.value)
+      (advance-right it.words it.end known.args.self known.args.token)
+
+pub session-impl-Session-advance-returns-clause-grammar : goal.session-impl-Session-advance-returns-clause-grammar-goal
+session-impl-Session-advance-returns-clause-grammar known next is =
+    let it = known.args.vocabulary.now in
+    grammar-stays it.words it.end known.args.self known.args.token next (sym known.advance_at.ensures.value ∙ is)
+
+pub session-impl-Session-rows-returns-clause-right : goal.session-impl-Session-rows-returns-clause-right-goal
+session-impl-Session-rows-returns-clause-right known =
+    let it = known.args.vocabulary.now in
+    rows-right it.words it.end known.args.self.now known.args.drafts.now known.args.width known.rows_at.result known.rows_at.ensures.value
+
+pub session-impl-Session-rows_at-loop-i-preserved : goal.session-impl-Session-rows_at-loop-i-preserved-goal
+session-impl-Session-rows_at-loop-i-preserved known =
+    let it = known.args.vocabulary.now in
+    let session = known.args.self.now in
+    let drafts = known.args.drafts.now in
+    let width = known.args.width in
+    let i = known.loop-i.i in
+    let (below, long, place-is, any, all, _) = known.loop-i.invariant in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    let after = λ (r : ℕ). after_drafts it.words it.end width session (some session.state) (take r drafts) in
+    let place-now : known.after_draft-next.result.0 ≡ after known.i.result =
+        known.after_draft-next.ensures.value ∙ ap (λ place. one_draft it.words it.end width session place known.element-drafts.value) place-is
+          ∙ sym (fold-more it.words it.end width session (some session.state) drafts i known.element-drafts.is next) in
+    let rows-are = known.push-2.ensures.value in
+    let row = known.after_draft-next.result.1 in
+    (omega only (next, known.loop-i-test.is, known.len.ensures.value),
+      ap length rows-are ∙ length-append known.loop-i.rows [ row ] ∙ (let count : length known.loop-i.rows + 1 ≡ known.i.result + 1 = omega only (long, next) in count),
+      place-now, any, λ r fits.
+        elim (same_or_not r known.i.result) [
+          | inl last ↦
+              let at : r ≡ length known.loop-i.rows = omega only (last, next, long) in
+              let row-is : get_or known.borrow-push-2.new r none ≡ row =
+                  ap (λ rows. get_or rows r none) rows-are ∙ ap (λ r. get_or (known.loop-i.rows ++ [ row ]) r none) at ∙ last-one known.loop-i.rows row in
+              subst (RowIs it.words it.end width session (after r)) (sym row-is)
+                (subst (λ place. RowIs it.words it.end width session place row) (place-now ∙ ap after (sym last)) known.after_draft-next.ensures.row)
+          | inr differs ↦
+              let before : r ≤ i = omega only (fits, differs, next) in
+              let row-is : get_or known.borrow-push-2.new r none ≡ get_or known.loop-i.rows r none =
+                  ap (λ rows. get_or rows r none) rows-are
+                    ∙ get_or-append known.loop-i.rows [ row ] none r (omega only (before, long)) in
+              subst (RowIs it.words it.end width session (after r)) (sym row-is) (all r before)
+        ], known.after_draft-next.ensures.seen)
+  where
+    last-one : {A : Type 0} (rows : List (Option A)) (row : Option A) → get_or (rows ++ [ row ]) (length rows) none ≡ row
+    last-one [] _ = refl
+    last-one (_ ∷ rest) row = last-one rest row
+
+-- ## The rows of a batch
+
+pub staged-impl-Staged-message-cast-head-3 : goal.staged-impl-Staged-message-cast-head-3-goal
+staged-impl-Staged-message-cast-head-3 known =
+    let few = few-rows known.args.self.now (sym known.fits.ensures.value ∙ known.if-not-fits.is) in
+    omega only (known.known.ensures.value, few, few-known known.args.self.now.rows)
+
+pub staged-read-returns-in_err-payload_size-clause-all : goal.staged-read-returns-in_err-payload_size-clause-all-goal
+staged-read-returns-in_err-payload_size-clause-all known staged _ fits same =
+    let opens = head-opens known.args.sent.now staged fits same in
+    absurd (grind_qf only (opens.1, known.payload_size.ensures.value, known.in_err-payload_size.is))
+
+pub staged-read-returns-then-len-count-clause-all : goal.staged-read-returns-then-len-count-clause-all-goal
+staged-read-returns-then-len-count-clause-all known staged _ fits same =
+    let long = long-enough known.args.sent.now staged same in
+    absurd (omega only (long, known.if-len-count.is, known.len.ensures.value, known.count.is))
+
+pub staged-read-returns-in_err-words-clause-all : goal.staged-read-returns-in_err-words-clause-all-goal
+staged-read-returns-in_err-words-clause-all known staged are fits same =
+    let parts = split-up known.args.sent.now staged same in
+    let bytes-are = known.split_at-flags.ensures.rest ∙ ap (drop known.count.result) known.as_slice.ensures.value
+        ∙ ap (λ n. drop n known.args.sent.now.payload) known.count.is ∙ parts.1 in
+    absurd (grind_qf only (known.from_bytes-words.ensures.all_of_these (words_of staged.rows) are bytes-are, known.in_err-words.is))
+
+pub staged-read-returns-in_err-rows-clause-all : goal.staged-read-returns-in_err-rows-clause-all-goal
+staged-read-returns-in_err-rows-clause-all known staged are fits same =
+    let sent = known.args.sent.now in
+    let parts = split-up sent staged same in
+    let bytes-are = known.split_at-flags.ensures.rest ∙ ap (drop known.count.result) known.as_slice.ensures.value
+        ∙ ap (λ n. drop n sent.payload) known.count.is ∙ parts.1 in
+    let words-are : known.in_ok-words.field-0 ≡ words_of staged.rows =
+        same-some (sym known.in_ok-words.is ∙ known.from_bytes-words.ensures.all_of_these (words_of staged.rows) are bytes-are) in
+    let flags-are = known.split_at-flags.ensures.front ∙ ap (take known.count.result) known.as_slice.ensures.value
+        ∙ ap (λ n. take n sent.payload) known.count.is ∙ parts.0 in
+    let width-is : known.width.result ≡ staged.width = known.width.is ∙ ap (λ it. it.head.width) same in
+    let all : unpack known.width.result known.split_at-flags.result.0.now known.as_slice-2.result.now ≡ some staged.rows =
+        rw (width-is, flags-are, known.as_slice-2.ensures.value, words-are) (unpack-all staged.width staged.rows (is-wide staged fits)) in
+    absurd (grind_qf only (all, known.unpack-rows.ensures.value, known.in_err-rows.is))
+  where
+    same-some : {a b : List ℕ} → some a ≡ some b → a ≡ b
+    same-some it = grind_qf only it
+
+pub staged-read-returns-clause-only : goal.staged-read-returns-clause-only-goal
+staged-read-returns-clause-only known staged is =
+    elim known.if-known-known.branch [
+      | inr way ↦ absurd (grind_qf only (way.value-is, is))
+      | inl way ↦
+          let sent = known.args.sent.now in
+          let rest = sym known.split_at-flags.ensures.rest in
+          let right = is-message sent known.width.result known.in_ok-words.field-0 known.in_ok-rows.field-0 known.in_ok-payload_size.field-0
+              (sym known.payload_size.ensures.value ∙ known.in_ok-payload_size.is)
+              (omega only (known.if-len-count.is, known.len.ensures.value, known.count.is)) known.width.is
+              (ap (λ n. drop n sent.payload) (sym known.count.is) ∙ ap (drop known.count.result) (sym known.as_slice.ensures.value) ∙ rest
+                ∙ known.from_bytes-words.ensures.only_these known.in_ok-words.field-0 known.in_ok-words.is)
+              (ap (λ flags. unpack known.width.result flags known.in_ok-words.field-0)
+                  (ap (λ n. take n sent.payload) (sym known.count.is) ∙ ap (take known.count.result) (sym known.as_slice.ensures.value)
+                    ∙ sym known.split_at-flags.ensures.front)
+                ∙ ap (unpack known.width.result known.split_at-flags.result.0.now) (sym known.as_slice-2.ensures.value)
+                ∙ sym known.unpack-rows.ensures.value ∙ known.in_ok-rows.is)
+              (sym known.known.ensures.value ∙ way.if-known-known.is) in
+          let same : _ ≡ staged = same-some (sym way.value-is ∙ is) in
+          subst (λ staged. (staged_fits staged ≡ true) × (sent ≡ message staged)) same right
+    ]
+  where
+    same-some : {a b : Staged} → some a ≡ some b → a ≡ b
+    same-some it = grind_qf only it
+
+pub staged-read-returns-clause-all : goal.staged-read-returns-clause-all-goal
+staged-read-returns-clause-all known staged are fits same =
+    let sent = known.args.sent.now in
+    let parts = split-up sent staged same in
+    let bytes-are = known.split_at-flags.ensures.rest ∙ ap (drop known.count.result) known.as_slice.ensures.value
+        ∙ ap (λ n. drop n sent.payload) known.count.is ∙ parts.1 in
+    let words-are : known.in_ok-words.field-0 ≡ words_of staged.rows =
+        same-some (sym known.in_ok-words.is ∙ known.from_bytes-words.ensures.all_of_these (words_of staged.rows) are bytes-are) in
+    let flags-are = known.split_at-flags.ensures.front ∙ ap (take known.count.result) known.as_slice.ensures.value
+        ∙ ap (λ n. take n sent.payload) known.count.is ∙ parts.0 in
+    let width-is : known.width.result ≡ staged.width = known.width.is ∙ ap (λ it. it.head.width) same in
+    let all : unpack known.width.result known.split_at-flags.result.0.now known.as_slice-2.result.now ≡ some staged.rows =
+        rw (width-is, flags-are, known.as_slice-2.ensures.value, words-are) (unpack-all staged.width staged.rows (is-wide staged fits)) in
+    let rows-are : known.in_ok-rows.field-0 ≡ staged.rows =
+        same-rows (sym known.in_ok-rows.is ∙ known.unpack-rows.ensures.value ∙ all) in
+    elim known.if-known-known.branch [
+      | inr way ↦ absurd (way.if-known-known.is
+          (known.known.ensures.value ∙ ap count_known rows-are ∙ sym (ap (λ it. it.head.known) same)))
+      | inl way ↦ way.value-is ∙ whole width-is rows-are
+    ]
+  where
+    same-some : {a b : List ℕ} → some a ≡ some b → a ≡ b
+    same-some it = grind_qf only it
+    same-rows : {a b : List (Option (List ℕ))} → some a ≡ some b → a ≡ b
+    same-rows it = grind_qf only it
+    whole : {width : ℕ} {rows : List (Option (List ℕ))} → width ≡ staged.width → rows ≡ staged.rows
+        → some (record { width = width; rows = rows; }) ≡ some staged
+    whole a b = cc only (a, b)
+
+pub staged-impl-Staged-known-loop-i-preserved : goal.staged-impl-Staged-known-loop-i-preserved-goal
+staged-impl-Staged-known-loop-i-preserved known =
+    let (few, sum) = known.loop-i.invariant in
+    let rows = known.args.self.now.rows in
+    let there : get_elem? rows known.loop-i.i ≡ some known.element-value.value =
+        ap (λ rows. get_elem? rows known.loop-i.i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let split = ap count_known (drop_at rows known.loop-i.i there) in
+    let next = ap (λ i. count_known (drop i rows)) known.i.is in
+    let one = suc-is known.loop-i.i in
+    let later = ap (λ i. count_known (drop i rows)) one in
+    elim known.if-is_some.branch [
+      | inl way ↦
+          let more = counts known.element-value.value (drop (suc known.loop-i.i) rows) (sym known.is_some.ensures.value ∙ way.if-is_some.is) in
+          (omega only (few, way.count-is, way.count.is, known.i.is),
+            omega only (sum, split, next, later, more, way.count-is, way.count.is))
+      | inr way ↦
+          let more = counts-not known.element-value.value (drop (suc known.loop-i.i) rows) (sym known.is_some.ensures.value ∙ way.if-is_some.is) in
+          (omega only (few, way.count-is, known.i.is), omega only (sum, split, next, later, more, way.count-is))
+    ]
+  where
+    suc-is : (i : ℕ) → i + 1 ≡ suc i
+    suc-is i = omega
+    counts : (row : Option (List ℕ)) (rows : List (Option (List ℕ))) → elim row [ some _ ↦ true | none ↦ false ] ≡ true
+        → count_known (row ∷ rows) ≡ suc (count_known rows)
+    counts none _ never = absurd (grind_qf only never)
+    counts (some _) _ _ = refl
+    counts-not : (row : Option (List ℕ)) (rows : List (Option (List ℕ))) → elim row [ some _ ↦ true | none ↦ false ] ≡ false
+        → count_known (row ∷ rows) ≡ count_known rows
+    counts-not none _ _ = refl
+    counts-not (some _) _ never = absurd (grind_qf only never)

@@ -1,0 +1,125 @@
+-- What has to be right in a grammar.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Meaning use AtMost, Letters
+from Rattle.grammar.specs.Ranges use GoodSpan, is_digit, some_number
+from Rattle.grammar.specs.Search use from_of, look
+from Rattle.grammar.specs.Step use is_e
+from Rattle.grammar.specs.Texts use Lang
+from Rattle.grammar.types use
+    node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## How deep a value has to be at least
+
+abbrev pub worse : ℕ → ℕ → ℕ
+worse a b = cond (leb a b) b a
+
+abbrev pub better : ℕ → ℕ → ℕ
+better a b = cond (leb a b) a b
+
+abbrev pub has_text : Texts → Bool
+has_text Texts.Never = false
+has_text _ = true
+
+abbrev pub has_number : Numbers → Bool
+has_number Numbers.Never = false
+has_number _ = true
+
+abbrev pub is_plain : Node → Bool
+is_plain node = node.yes || (node.no || (node.null || (has_text node.text || has_number node.number)))
+
+abbrev pub object_from : Option Object → ℕ
+object_from none = 1000
+object_from (some object) = object.from
+
+abbrev pub list_from : Option Items → ℕ
+list_from none = 1000
+list_from (some list) = list.from
+
+abbrev pub node_from : Node → ℕ
+node_from node = cond (is_plain node) 0 (better (object_from node.object) (list_from node.list))
+
+-- The worst of the values that have to be there.
+abbrev pub names_from : List Node → List Name → ℕ
+names_from _ [] = 0
+names_from nodes (name ∷ names) = worse (cond name.required (from_of nodes name.value) 0) (names_from nodes names)
+
+-- ## Words
+
+-- No word is the beginning of another one.
+abbrev pub Apart : List (List ℕ) → Type 0
+Apart words =
+    (i j : ℕ) (word more : List ℕ) → get_elem? words i ≡ some word → get_elem? words j ≡ some (word ++ more) → more ≡ []
+
+abbrev pub of_number : ℕ → Bool
+of_number c = is_digit c || (is_e c || (eqb c 43 || (eqb c 45 || eqb c 46)))
+
+abbrev pub all_of_number : List ℕ → Bool
+all_of_number [] = true
+all_of_number (c ∷ word) = of_number c && all_of_number word
+
+abbrev pub GoodTexts : Texts → Type 0
+GoodTexts Texts.Never = Unit {0}
+GoodTexts (Texts.Any least most) = AtMost most least
+GoodTexts (Texts.These words) = (0 < length words) × ((i : ℕ) → ¬ (get_elem? words i ≡ some [])) × Apart words
+
+abbrev pub GoodNumbers : Numbers → Type 0
+GoodNumbers (Numbers.These words) =
+    (0 < length words)
+      × ((i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → (0 < length word) × (all_of_number word ≡ true))
+GoodNumbers (Numbers.Within fractions range) = GoodSpan range.below × GoodSpan range.above × (some_number fractions range ≡ true)
+GoodNumbers _ = Unit {0}
+
+-- ## Objects and lists
+
+-- Whether a name is written like this, with the quote at its end.
+abbrev pub Written : List ℕ → List ℕ → Type 0
+Written name written =
+    (after : List ℕ)
+    → (count : ℕ) × Letters (λ typed c. typed ++ [ c ]) count [] (λ typed rest. (typed ≡ name) × (rest ≡ after)) (written ++ after)
+
+abbrev pub GoodNames : Option ℕ → List Name → Type 0
+GoodNames none names =
+    ((i j : ℕ) (one other : Name) (more : List ℕ) → get_elem? names i ≡ some one → get_elem? names j ≡ some other
+      → other.written ≡ one.written ++ more → i ≡ j)
+      × ((i : ℕ) (name : Name) → get_elem? names i ≡ some name → 0 < length name.written)
+GoodNames (some _) names =
+    ((i j : ℕ) (one other : Name) → get_elem? names i ≡ some one → get_elem? names j ≡ some other → one.name ≡ other.name → i ≡ j)
+      × ((i : ℕ) (name : Name) → get_elem? names i ≡ some name → Written name.name name.written)
+
+-- The values of other names may be plain ones.
+abbrev pub GoodOthers : List Node → Option ℕ → Type 0
+GoodOthers _ none = Unit {0}
+GoodOthers nodes (some other) = from_of nodes other ≡ 0
+
+abbrev pub GoodObject : List Node → Option Object → Type 0
+GoodObject _ none = Unit {0}
+GoodObject nodes (some object) =
+    (object.from ≡ suc (names_from nodes object.names)) × (length object.names ≤ 128) × GoodOthers nodes object.others
+      × GoodNames object.others object.names
+
+abbrev pub GoodList : List Node → Option Items → Type 0
+GoodList _ none = Unit {0}
+GoodList nodes (some list) =
+    (list.from ≡ cond (eqb list.least 0) 1 (suc (from_of nodes list.items))) × AtMost list.most list.least
+
+abbrev pub GoodNode : List Node → Node → Type 0
+GoodNode nodes node =
+    (node.from ≡ node_from node) × GoodTexts node.text × GoodNumbers node.number × GoodObject nodes node.object
+      × GoodList nodes node.list
+
+abbrev pub GoodNodes : List Node → Type 0
+GoodNodes nodes = (which : ℕ) → GoodNode nodes (look nodes which)
+
+-- All of it. The root fits into the twelve objects and lists that may be inside of each other.
+abbrev pub GoodGrammar : Grammar → Type 0
+GoodGrammar g = GoodNodes g.nodes × (from_of g.nodes g.root ≤ 12)

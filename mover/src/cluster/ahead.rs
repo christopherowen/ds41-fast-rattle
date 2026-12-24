@@ -6,14 +6,16 @@ use crate::device::{Device, Event, Stream};
 use crate::error::Result;
 use crate::kernels::Kernels;
 use crate::memory::{Buffer, Read};
+use crate::model::LAYERS;
 use cuda_core::DeviceBuffer;
 use ds41_moe::beside::Cursor as Place;
 use ds41_ring::state::MOST;
 use ds41_ring::wait::Cursor;
 use std::cell::{Cell, RefCell};
 
-/// How many waits note where their hints stopped before the stream that goes on with them has to be waited for.
-const CURSORS: usize = 128;
+/// How many waits note where their hints stopped until the next `join`. A pass has one such wait in each layer, and ends
+/// with a `join`.
+const CURSORS: usize = LAYERS;
 /// Nanoseconds for the 28 KiB of a turn: 100 GB/s. `kPostIterNs`.
 const PACE: u32 = 287;
 
@@ -120,14 +122,19 @@ impl Ahead {
         self.next.borrow().any()
     }
 
-    /// Lends a wait on `on` the first two parts of `hints`, and a place to note where it stops. After it comes `go_on`.
+    /// Whether a wait can still note where it stops. One that can't has nobody to go on with its hints, since no stream
+    /// ever waits for hints to get a place.
+    pub fn has_place(&self) -> bool {
+        self.used.get() < CURSORS
+    }
+
+    /// Lends a wait on `on` the first two parts of `hints`, and a place to note where it stops, if it `has_place`. After
+    /// it comes `go_on`.
     pub fn noting(
         &self, on: &Stream, hints: &Hints,
         wait: impl FnOnce(&Read<'_, u8>, &Read<'_, u8>, &DeviceBuffer<Cursor>) -> Result<()>,
     ) -> Result<Noted> {
-        if self.used.get() == CURSORS {
-            self.join(on)?;
-        }
+        check!(self.has_place(), "more than {CURSORS} waits note where their hints stopped");
         let at = self.used.get();
         let mut cursors = self.cursors.borrow_mut();
         let (nothing, cursor) = (on.nothing()?, on.write(&mut cursors, place(at))?.shared::<Cursor>()?);

@@ -48,6 +48,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
 | 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Open |
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
+| 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 
 ## 1. Some long continuations are refused
 
@@ -440,13 +441,45 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
 | `front/src/main.rs:931`, `:941` | A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
 | `front/src/main.rs:7721`, `:7730` | Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
+| `src/engine/04_net_helpers.cuh:28` | The port in the list of ranks is read with `atoi`, so `29610abc` counts as 29610. A comma at the end of the list is ignored too |
 | `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
-| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
+| `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.16.0 has the same. The port leaves these two parts out |
+| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured there. The port did the same at first, and took 2.4 s for 32,768 of both |
+| `front/src/responses.rs:815`, `:1049` | If the model writes the argument `input` of a custom tool twice, the pieces of the stream are those of the first one, and `done` and the finished call have the last one. A client that puts the pieces together calls the tool with something else than one that waits |
+| `src/runtime/37_early_work.cuh:274` | If one rank can't record the graph for the rows after a decode pass, it launches these kernels one by one from then on. All four ranks work in step, so all become slower, but only that rank prints a line. The start doesn't compare it. The text stays the same |
+| `src/runtime/32_dspark_draft.cuh:1735` | The same for the graph of a draft of one shape, until the graphs are made anew. Nothing is printed, only a counter of the profile goes up |
+| `src/runtime/32_dspark_draft.cuh:331` | If there is no memory for the INT8 head of the drafter, the reason is dropped, and this rank takes the BF16 head. Each draft tries it again. The line at the start says `int8` all the same, since it only looks at the settings (`src/engine/14_c_api.cuh:1520`) |
+| `include/ds41_z2b_runtime_bridge.cuh:824`, `:789` | If a computer has too little free memory for the drafter's packed matrices, its rank does without all of them. That slows down all four, and nothing is printed |
+| `include/ds41_z2b_runtime_bridge.cuh:419`, `:426` | The same for the packed matrices of the layers, which count more. With too little free memory a rank packs only some of them, and nothing is printed, or none, and then only rank 0 prints a line. If it is another rank, all four are slower and no log says why |
+| `include/ds41_decode_moe_opt.cuh:654`, `:674`, `src/runtime/13_moe_decode.cuh:492`, `:509` | One thread fetches a block's next task, and the others read it after a barrier. If the task's expert has no rows, all go on to the next one without another barrier, so a slow thread could read that one instead. The experts in the list always have rows, so it can't happen today |
+| `include/ds41_sparknet_transport.cuh:197` | Only with cables in a ring. `DS41_SPARKNET_SINGLE_LANE_MAX_BYTES` takes `24576x` for 24576, and a value above 1 MiB leaves the default in place without a word. If the ranks differ then, they do refuse to start |
+| `include/ds41_sparknet_transport.cuh:203`, `include/ds41_sparknet_config.hpp:78` | **Confirmed** by a comparison of 100,000 maps. If a name or an address in the map has a byte 0 in it, what follows is cut off without a word |
+| `include/ds41_sparknet_config.hpp:296` | The reader stops at the end of `nodes`, and takes the first of two fields with the same name. So a map that is broken behind that, or has a second `nodes`, is accepted. JSON readers in general take the last one |
+| `include/ds41_sparknet_transport.cuh:772` | The ranks don't compare their maps, and what doesn't fit in one of them is only a warning in the log. If two maps differ, the start fails later, with `ibv_modify_qp(RTR,mesh): Connection timed out`, which names neither a rank nor a card. The port tries each cable then, and says which one |
+
+## 36. A silent connection blocks the start
+
+`src/engine/06_cluster_mesh.cuh`, `src/engine/04_net_helpers.cuh:95`
+
+Rank 0 waits up to 180 s for the others to connect. What it reads after that has no limit: `recv_all` waits until the
+bytes are there or the connection ends. The greetings (`:4638`, and on the other side `:4695`), the barrier before the
+network cards (`:4711`) and the agreement on the settings (`:924`, `:950`) all use it. So a rank that hangs there, or whose
+computer is gone, keeps the others waiting until somebody stops them, and nothing is written.
+
+Rank 0 also takes the first connection that comes to a rank's port and closes the port then (`:4608`). If that was somebody
+else, a port scanner for example, the real rank can't get in any more. If the stranger says nothing, rank 0 waits for ever.
+If it says something else, the start fails.
+
+Two smaller things are in the same lines. Rank 0 doesn't look whether its answer to the agreement could be sent, and goes on
+(`:943`). And a worker takes the greeting from any rank, since it compares all fields but that one (`:4699`).
+
+In the port each of these waits has a deadline. Rank 0 keeps its port open until the right rank has greeted it, and both
+sides check who greets.
 
 ## Kernels that nothing launches
 
-This is dead code and no bug: it makes no output wrong. 115 of the kernels, with about 9,500 lines, are never launched
+This is dead code and no bug: it makes no output wrong. 117 of the kernels, with about 9,500 lines, are never launched
 by the engine or the runtime, with any setting. 99 of them are compiled into the library all the same, which costs build time and
 size. The port leaves them all out. The lines are those of `d29e908`.
 
@@ -502,3 +535,4 @@ runtime sets its attributes at the start, and never launches it. **N**: it isn't
 | `include/ds41_prefill_w1w3_warp_tma.cuh` | `rt_moe_build_tiles_range_kernel` (436, **T**) |
 | `include/ds41_cert_head_tc_cuda.cuh` | `p17c_cert_split_reconstruct_row_int8_kernel` (1654) |
 | `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |
+| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**), `score_depth` (327, **T**, **N**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` (`:82`) does nothing. The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |

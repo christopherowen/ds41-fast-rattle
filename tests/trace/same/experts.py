@@ -130,12 +130,13 @@ def sink(of):
     words = of.strip('{}').split()
     if words[2] == '0': del words[3]  # No address, but two numbers.
     control, state, waves, op, flags, m, split, mode = words[:8]
-    return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing), 'ring_control', '~'], [
-        op, flags, m, split]
+    return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing),
+            'ring_control', same.ring_bytes], [op, flags, m, split]
 
 @same.launch('rt_moe_decode_w1w3_lpt_redasync_kernel')
 def first_step_at_once(l):
     # The kernel would tell `down_early` itself that it may start. `cuda-core` can't launch it so.
+    same.signals += 'signals' in l.marks
     l.marks = [mark for mark in l.marks if mark not in ('signals',) and not mark.startswith('ev_')]
     before, at, made = first(l)
     row, inner, count, counts, to = l.arguments[14:]
@@ -147,10 +148,15 @@ def first_step_at_once(l):
     return name, [*before, *tables(*at), *middle(*made, CHOSEN * m), INNER, count, 1, counts, 784, *mode, *end]
 
 # ---------------------------------------------------------------- the second step
+def last(l):
+    """How many rows of an expert the kernel takes at once: 16 or twice as many, or only half as many."""
+    assert l.template[0] == str(INNER) and l.template[3] == 'true'
+    return 'last_' + {('1', 'true'): '8', ('1', 'false'): '16', ('2', 'false'): '32'}[l.template[1], l.template[5]]
+
 @same.launch('rt_moe_decode_w2_fast_p13c_kernel')
 def second_step(l):
     codes, scales, starts, active, count, w, s, o, out, stride, work, of, slots, shared, turns, *ends = l.arguments
-    name = {'1': 'last_8', '2': 'last_16'}[l.template[1]] + '_early' * (l.template[-1] == 'true')
+    name = last(l) + '_early' * (l.template[4] == 'true')
     return name, [codes, '~', scales, '~', starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, o), out, '~',
                   stride, work, 1, of, '~', slots, '~', shared, '~', turns, '~', '~', *same.nothing * 4, 0, 0]
 
@@ -159,10 +165,10 @@ def second_step_in_waves(l):
     (codes, scales, starts, active, count, w, s, o, out, m, stride, work, of, slots, shared, turns, control, state,
      waves, *ends) = l.arguments
     m, halves = int(m), {'2': 1, '1': 0}[l.template[6][-1]]
-    return 'last_16_waves', [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
-                             *tables(w, s, o), out, m * ROW // 4, stride, work, 1, *pairs(m, of, slots),
-                             shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1, state, 1, waves, 1,
-                             'ring_control', '~', halves, 'false']
+    return last(l) + '_waves' + '_early' * (l.template[4] == 'true'), [
+        *middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, o), out,
+        m * ROW // 4, stride, work, 1, *pairs(m, of, slots), shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1,
+        state, 1, waves, 1, 'ring_control', same.ring_bytes, halves, l.template[7]]
 
 @same.launch('rt_moe_decode_w2_lpt_redasync_kernel')
 def second_step_at_once(l):
@@ -170,6 +176,7 @@ def second_step_at_once(l):
      spins) = l.arguments
     mode, end = sink(to)
     m, words = int(end[2]), o.strip('{}').split()[0]
+    same.rows_of_waves = m
     name = 'down_early_' + ('8' if l.template[1] == 'false' else '32' if l.template[2] == 'true' else '16')
     return name, [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
                   *tables(w, s, words + '_at'), 'true',
@@ -251,10 +258,11 @@ same.only('rust', r'^(allocate device|copy h2d) \S+\.ffn\.experts\.w2\.words_at 
 same.only('rust', r'^([|>] )?record ev_w1w3_pdl\[',
           "`cuda-core` has no launch with an event that the kernel itself signals")
 
-# ---------------------------------------------------------------- what is here
-PASSES = '(prefill|decode|verify|fork).*|resume|image'
-BUFFERS = r'(d_(moe|router|shared|expert|tetris|sh_pair)_|d_(num_active|active_exp|tok_to_pairs|sub_out_band)|\.ffn\.)'
-same.covers(PASSES, rf'^([|>] )?((launch|fill-async) .*\b{BUFFERS}|(record|wait) (ev_(moe_in|shared|csr|w2|w1w3)_|'
-            r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_(next|next_third|after) ))')
-# The sum over the ranks for the last rows. What else the ring does there is compared with attention.
-same.covers(PASSES, r'^([|>] )?ring (two_waves_sum|wave_begin|wave_sum) ')
+# So each of these launches is two steps of a graph here.
+same.signals = 0
+def none_yet(line):
+    same.signals = 0
+    return line[0]
+same.line(r'^capture graph', none_yet, "the launches from here on that signal an event are counted")
+same.line(r'^(captured graph\d+ steps )(\d+)$', lambda line: line[1] + str(int(line[2]) + same.signals),
+          "a launch that signals an event is two steps here")

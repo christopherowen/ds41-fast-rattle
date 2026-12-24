@@ -18,8 +18,10 @@ def coded(codes, scales, m, width, code=16, scale=1):
     """Rows in fp8, with as many bytes in an element."""
     return [codes, m * width // code, scales, m * width // 32 // scale]
 
-def matrix(weight, scale, numbers, word=1):
-    return [weight, numbers // 16, scale, numbers // 1024 // word]
+def matrix(weight, scale, numbers, word=1, first=0):
+    """So many numbers in fp8, after the `first` ones, which are other ranks'."""
+    at = lambda name, bytes: f'{name}+{bytes}' if bytes else name
+    return [at(weight, first), numbers // 16, at(scale, first // 1024), numbers // 1024 // word]
 
 def pairs(m, *names):
     return [it for name in names for it in (name, CHOSEN * m)]
@@ -32,7 +34,7 @@ def sink(of):
     control, state, waves, op, flags, m, split, *_ = of.strip('{}').split()
     assert split == '0'
     # The counter of blocks is `direct_mr_cta_done`.
-    return [control, 1, state, 1, 'ring_control', '~', waves + '+80', 1], [op, flags]
+    return [control, 1, state, 1, 'ring_control', same.ring_bytes // 16, waves + '+80', 1], [op, flags]
 
 # ---------------------------------------------------------------- the batch
 @same.launch('dspark_unpack_meta_slab_kernel')
@@ -106,10 +108,12 @@ def join_shards(l):
 @same.launch('dspark_dedup_wq_b_rope_kernel')
 def first_queries(l):
     x, scales, up, up_scales, positions, turns, out, drafts, length, width, looked, row = l.arguments
-    assert (l.template[1:], width, looked, row) == (['4', '8', '2'], str(HEADS), str(QUERY), '0')
+    assert (l.template[1:], width, looked) == (['4', '8', '2'], str(HEADS), str(QUERY))
+    # Ours gets only this rank's rows, which begin with number `row`.
     once, m = int(drafts) + 1, int(drafts) * int(length)
     return f'first_queries_{16 * int(l.template[0])}', [
-        *coded(x, scales, once, QUERY), *matrix(up, up_scales, HEADS * QUERY), positions, m, turns, 32,
+        *coded(x, scales, once, QUERY), *matrix(up, up_scales, HEADS * QUERY, first=int(row) * QUERY),
+        positions, m, turns, 32,
         out, m * HEADS // 2, drafts, length, width, QUERY // 32]
 
 @same.launch('dspark_dedup_scatter_rope_tail64_bf16_kernel')
@@ -325,7 +329,9 @@ def confidence(l):
 def best(l):
     (logits, tokens, embed, _, head, _, heats, found, mixed, m, depths, depth, rows, first, width, parts, base, scale,
      stride, at, seeds, steps, a, b, short, short_scales, *extra) = l.arguments
-    assert l.template[4:] == ['12', 'true', '12', '0', 'true'] and {mixed, seeds, steps, a, b, *extra} == {'0'}
+    # The first rank sends 12 tokens, and the others fewer.
+    count = l.template[4]
+    assert l.template[5:] == ['true', count, '0', 'true'] and {mixed, seeds, steps, a, b, *extra} == {'0'}
     assert (rows, width, parts, at) == (str(OWN), str(NARROW), '48', '-1')
     # Ours is told what -1 stands for. Two drafts for one slot read the same logits.
     are_twins = stride == '0'
@@ -333,13 +339,16 @@ def best(l):
     return f'best{l.template[0]}_int8', [
         logits, (1 if are_twins else m) * int(depths) * OWN, tokens, m, embed, TOKENS * NARROW // 8, head,
         TOKENS * NARROW // 8, short, OWN * NARROW // 8, short_scales, OWN, heats, m, *same.nothing * 7, found, 48 * m,
-        *same.nothing, base, scale, m, depths, depth, 0 if are_twins else depths, depth, rows, first, parts, 12, 12, 0]
+        *same.nothing, base, scale, m, depths, depth, 0 if are_twins else depths, depth, rows, first, parts,
+        count, count, 0]
 
 @same.launch('dspark_asym_lse_final_pack_p17f_kernel')
 def join(l):
     found, out, m, parts, *extra = l.arguments
-    assert (l.template, set(extra)) == (['12', '12', '0', 'true'], {'0'})
-    return 'join_12', [found, int(m) * int(parts), *same.nothing * 3, out, m, m, parts, 0, 0, 12, 12, 0]
+    count = l.template[0]
+    assert (l.template, set(extra)) == ([count, count, '0', 'true'], {'0'})
+    return f'join_{12 if int(count) > 4 else 4}', [
+        found, int(m) * int(parts), *same.nothing * 3, out, m, m, parts, 0, 0, count, count, 0]
 
 @same.launch('dspark_reduce_asym_top16_lse_pack_p17f_kernel')
 def choose(l):
@@ -389,11 +398,6 @@ def commit_staged(l):
     rows, staged, *windows = l.arguments
     return 'commit_staged', [rows, staged, 24576, *(it for name in windows for it in (name, WINDOW * SLOTS * KEY // 4))]
 
-# These come before a pass that would lose what they need, or after one. What drafts have made waits in a graph's
-# buffer until the slots are cut.
-same.covers('(prefill|decode|verify)_.*|fork.*|resume|image',
-            r'\bd_(dspark_seed_(slot|pos|x|act_fp8|kv)|seed_stage)\b|\brt_dspark_commit_staged|'
-            r'^([|>] )?ring gather_bf16 ')
 same.host(r'(?<=<- )h_dspark_seed(\+\d+)?', "ds41-fast sends these from vectors")
 
 # How the slot chooses its tokens is still there from its draft.

@@ -2,7 +2,7 @@
 """Four movers on this machine, with stand-ins for the GPUs and the network cards, that find each other through their
 pipes as the engine's processes let them.
 
-    four.py FOLDER KIND [COUNT] [SEED]
+    four.py FOLDER KIND [COUNT] [SEED] [cables]
 
 FOLDER is what `four.sh` fills. The package `cards` decides here what each mover gets next, as it does in the engine:
 `cards_run` asks it. KIND is
@@ -10,19 +10,38 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `start`: the mover itself starts, does nothing, and stops.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
-- `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then the token that comes after it. Only the
-  ring's kernels run. So the numbers mean nothing, but every order has to be answered, by all ranks alike.
+- `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then TOKENS more, one after the other, or one.
+  Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
+  the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
+  ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
+- `engram`: the mover itself runs prompts of all lengths and passes of slots that write. No kernel runs but a stand-in
+  for the one that makes numbers of the Engram's rows. All rows that it gets are compared with those of ds41-fast, as
+  each of the four ranks, and where they go. The tables need the rows of 7,400 tokens: `engram/tables.sh`.
+- `tables`: what the mover says if one rank has wrong tables, and with which order.
 - `broken`: a call of one rank fails, or its process dies, at COUNT places from SEED on. All four have to stop.
 - `misfit`: one rank says something that doesn't fit to the others. All have to stop with the same reason.
+- `cabling`: a cable is missing, two are swapped, or a map is wrong. Each rank at that place has to name its card.
+
+With `cables` the ranks are in a ring of cables. Then they use the real library of SparkNet, on the stand-in for
+libibverbs, and FOLDER needs what `four.sh` makes with its last argument. A folder in CALLS gets what each asks that
+library for, in `calls0` to `calls3`. `run.py` in `verbs` compares it with ds41-fast (`like`).
 
 All but `start` use `ringed bare`, which has the ring of the mover and no weights. The mover loads them first, and that
 takes a minute on a free machine and ten on a busy one. WHOLE=1 loads them in every kind.
 """
-import collections, os, random, re, select, struct, subprocess, sys, tempfile, time
+import collections, json, os, random, re, select, struct, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.append(f'{os.path.dirname(os.path.abspath(__file__))}/verbs')
+from ring_map import ring_map
+
+cables = 'cables' in sys.argv
+if cables: sys.argv.remove('cables')
 
 folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
 count, first = int(sys.argv[3]) if len(sys.argv) > 3 else 60, int(sys.argv[4]) if len(sys.argv) > 4 else 0
-LOAD, MAP, WARM, RUN, STOP, OPEN = 1, 2, 4, 5, 17, 33
+LOAD, MAP, WARM, RUN, KEEP, FORGET, STOP, OPEN = 1, 2, 4, 5, 10, 12, 17, 33
+NAMES = {LOAD: 'Load', MAP: 'Map', WARM: 'Warm', RUN: 'Run', KEEP: 'Keep', FORGET: 'Forget', STOP: 'Stop'}
 DONE, TOKENS, FAILED = 1, 3, 5
 NONE = 0xffffffff
 WHY = ['its mover failed', 'it says that it is another rank', 'its sizes differ', 'its address is taken']
@@ -38,12 +57,15 @@ class Decides:
     """One rank's use of the package `cards`."""
     def __init__(self, cpu=NONE):
         self.run = subprocess.Popen([f'{folder}/cards_run'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.ask(2, struct.pack('<I', cpu))
+        self.ask(2, struct.pack('<2I', cpu, cables))
     def ask(self, kind, body):
         self.run.stdin.write(struct.pack('<2I', kind, len(body)) + body)
         self.run.stdin.flush()
     def word(self): return words_of(self.run.stdout.read(4))[0]
     def list(self): return words_of(self.run.stdout.read(4 * self.word()))
+    def open_cables(self, path):
+        self.ask(5, path.encode())
+        return self.list()
     def open(self, one='rocep1s0f0', two='roceP2p1s0f0', index=3):
         self.ask(0, struct.pack('<3I', index, len(one), len(two)) + one.encode() + two.encode())
         return self.list()
@@ -79,6 +101,17 @@ class Rank:
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
+        if program == 'mover':
+            # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
+            env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
+            # A container has no io_uring, and without that the store refuses to start. The stand-in only reads files
+            # that are below DISK_ROOT.
+            env = {'DISK_ROOT': f'{folder}/tables/', 'DISK_SEED': str(rank), **env}
+            env['LD_PRELOAD'] = ':'.join([f'{folder}/libmemory.so', f'{folder}/tables/libdisk.so',
+                                          *filter(None, [env.get('LD_PRELOAD')])])
+        if cables:
+            env = {'RING_CABLES': '1', 'SPARKNET_REAL': f'{folder}/verbs/sparknet_real.so', **env}
+            if 'CALLS' in os.environ: env['SPARKNET_LOG'] = f'{os.environ["CALLS"]}/calls{rank}'
         self.rank, self.said, self.decides = rank, open(f'{place}/said{rank}', 'w+'), Decides()
         self.run = subprocess.Popen([f'{folder}/{program}', *how], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.said, env=env, bufsize=0)
@@ -107,25 +140,41 @@ def reason(answer):
     if answer[0] != FAILED: return f'an answer of kind {answer[0]}'
     return struct.pack(f'<{len(answer) - 3}I', *answer[3:])[:answer[2]].decode()
 
-def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None):
+def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None, most=16384,
+         tables={}):
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
-    step at which its process dies."""
-    how = [] if program == 'mover' or os.environ.get('WHOLE') else ['bare']
+    step at which its process dies. `rails` has the names of a rank's cards, or in a ring of cables what alters its
+    map. No pass has more than `most` rows, and `tables` has the folders of ranks whose tables are elsewhere."""
+    def how(rank):
+        if program != 'mover': return [] if os.environ.get('WHOLE') else ['bare']
+        return [f'{folder}/tables/engram_hash_meta_1214.bin', tables.get(rank, f'{folder}/tables')]
     place = tempfile.mkdtemp(prefix='four-', dir=os.environ.get('RING_TMP', '/tmp'))
-    ranks = [Rank(rank, place, program, how, {**settings, **each.get(rank, {})}) for rank in range(4)]
+    ranks = [Rank(rank, place, program, how(rank), {**settings, **each.get(rank, {})}) for rank in range(4)]
     step, last, outcome = 0, [None] * 4, None
     def all_do(messages, patience=PATIENCE):
         nonlocal step, last
         if kill and kill[1] == step: ranks[kill[0]].run.kill()
         step += 1
+        start, kind = time.time(), words_of(messages[0][:4])[0]
         for rank, data in zip(ranks, messages): rank.give(data)
-        last = [rank.answer(patience) for rank in ranks]
+        def one(rank): return rank.answer(patience), time.time() - start
+        with ThreadPoolExecutor(4) as pool: answers = list(pool.map(one, ranks))
+        last = [answer for answer, _ in answers]
+        if os.environ.get('LOUD') and kind in NAMES:
+            took = ', '.join(f'{seconds:.1f}' for _, seconds in answers)
+            print(f'      {time.strftime("%T")} {NAMES[kind]}: answers after {took} s', flush=True)
         return last
-    load = [message(LOAD, rank, 16384, 819456, 2048, 0, *text(f'{folder}/pack/rank{rank}.ds41')) for rank in range(4)]
-    loaded = all_do(load, 300)
+    load = [message(LOAD, rank, most, 819456, 2048, 0, *text(f'{folder}/pack/rank{rank}.ds41')) for rank in range(4)]
+    loaded = all_do(load, 1800)
     if any(answer is None or answer[0] != DONE for answer in loaded): outcome = 'load', None
-    say = [rank.decides.open(**rails.get(rank.rank, {})) for rank in ranks]
+    def map_of(rank):
+        known = ring_map()
+        if rank in rails: rails[rank](known['nodes'][rank])
+        with open(f'{place}/map{rank}.json', 'w') as file: json.dump(known, file)
+        return f'{place}/map{rank}.json'
+    if cables: say = [rank.decides.open_cables(map_of(rank.rank)) for rank in ranks]
+    else: say = [rank.decides.open(**rails.get(rank.rank, {})) for rank in ranks]
     while outcome is None:
         answers = all_do([struct.pack(f'<{len(words)}I', *words) for words in say])
         told = [list(rank.decides.tell(answer or [])) for rank, answer in zip(ranks, answers)]
@@ -159,8 +208,9 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
     return outcome, [reason(answer) for answer in last], codes, said
 
 # The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
+# RAN=FOLDER keeps a list of the kernels that ran in each mover: `live.cpp`.
 LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
-        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': '200'}
+        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': os.environ.get('RING_SLOW', '200')}
 bad = 0
 def judge(what, fine, result):
     global bad
@@ -171,32 +221,164 @@ def judge(what, fine, result):
         for rank in range(4): print(f'      rank {rank}: {last[rank]!r}, {said[rank]!r}')
     sys.stdout.flush()
 
+class Slots:
+    """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, and each has a slab."""
+    def __init__(self): self.had = collections.defaultdict(lambda: [0] * 4)
+    def run(self, kind, parts, prompt=0):
+        """Each part is a slot, its length up to now, and how many tokens and drafts it gets."""
+        work = [kind, 0, 40, 0, len(parts)]
+        for slot, start, count, drafts in parts:
+            tokens, end = 1000 + start + count, start + count + drafts
+            work += [slot, start, count, *range(1000 + start, tokens), drafts, *range(tokens, tokens + drafts)]
+            # The pages of each table in the slot's last pass.
+            had = self.had[slot]
+            for table in range(4):
+                # The first three have an entry for two tokens, and the last one has one for each. A page has 64.
+                pages, first = -(-(end if table == 3 else end // 2) // 64), 2048 * slot + 512 * table
+                work += [had[table], pages - had[table], *range(first + had[table], first + pages)]
+                had[table] = pages
+        return message(RUN, 0, len(parts), *[prompt, 42, 0, 0, 0, 0] * len(parts), len(work), *work)
+
+LAYERS = 1, 14
+def looked_up(start, rows):
+    """How ds41-fast fetches the rows of a prompt's pass, as lines for `engram/files.cpp`: `engram_block_rows`, and
+    `compute_microbatch_split` for a pass in two halves."""
+    def blocks(start, rows):
+        quarter = -(-rows // 4)
+        step = rows if rows <= 2048 else -(-quarter // -(-quarter // 2304))
+        for part in range(start, start + rows, rows if rows <= 2048 else quarter):
+            end = min(part + quarter, start + rows) if rows > 2048 else start + rows
+            for at in range(part, end, step): yield at, min(step, end - at)
+    first = (rows // 2 + 64) // 128 * 128 if rows >= 7168 else 0
+    halves = [(start, first), (start + first, rows - first)] if first else [(start, rows)]
+    yield f'begin {start} {rows} {first} {int(rows >= 640)}'
+    for layer in LAYERS:
+        for half in halves: yield from (f'fetch {layer} {at} {count}' for at, count in blocks(*half))
+    yield 'end'
+
+def other_rows(got, should, lines):
+    """The first line for which a rank has other rows or has them elsewhere, or nothing, and how many are right."""
+    got, should = open(got, 'rb').read(), open(should, 'rb').read()
+    at, i, tokens, places = 0, 0, 0, {}
+    while i < len(should):
+        line, first, count = struct.unpack_from('<3I', should, i)
+        rows = should[i + 12:i + 12 + 12288 * count]
+        i += 12 + len(rows)
+        # A rank that has no tokens of a block starts no kernel.
+        if not count: continue
+        if at + 16 > len(got): return f'`{lines[line]}`, which is missing', tokens
+        place, numbers = struct.unpack_from('<2Q', got, at)
+        # Slots that write have a buffer of their own for layer 14.
+        inside = 'begin' in ' '.join(lines[:line]).rpartition('end')[2]
+        buffer = places.setdefault('14' in lines[line].split()[1] and not inside, place - 12288 * first)
+        if (place - buffer, numbers) != (12288 * first, 6144 * count):
+            return (f'`{lines[line]}`: {numbers} numbers at {place - buffer} instead of {count} tokens at {first}',
+                    tokens)
+        if got[at + 16:at + 16 + len(rows)] != rows: return f'`{lines[line]}`, which has other rows', tokens
+        at += 16 + len(rows)
+        tokens += count
+    return ('the end, after which there are more', tokens) if at < len(got) else ('', tokens)
+
 if kind == 'start':
     for turn in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1):
         result = four('mover', {'RING_SEED': str(turn), 'RING_DELAY': str([0, 30, 300][turn % 3])})
         judge('four movers start and stop', result[0] == ('stopped', 1) and result[2] == [0] * 4, result)
-    # Without messages between the ranks, none of them uses any, whoever lacks them.
-    result = four('mover', each={2: {'RING_FAIL': 'create_comp_channel:1'}})
-    judge('rank 2 has no messages', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
+    # Without messages between the ranks, none of them uses any, whoever lacks them. SparkNet has them, or it fails.
+    if not cables:
+        result = four('mover', each={2: {'RING_FAIL': 'create_comp_channel:1'}})
+        judge('rank 2 has no messages', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
 elif kind == 'exam':
     result = four('ringed', LIVE, orders=[message(WARM)])
     judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
     print('\n'.join(result[3]))
 elif kind == 'prompt':
+    # The kernels of the experts and of the attention's last product don't run here: `sends.cpp` stands in for their
+    # sends and does nothing else of them. So this doesn't show that the real ones send.
     rows = int(sys.argv[3]) if len(sys.argv) > 3 else 100
-    had = [0] * 4
-    def run(kind, start, count, prompt):
-        """A pass of slot 0, laid out as in `mover/src/work.rs`. `had`: the pages of each table in the last one."""
-        work = [kind, 0, 40, 0, 1, 0, start, count, *range(1000 + start, 1000 + start + count), 0]
-        for table in range(4):
-            # The first three have an entry for two tokens, and the last one has one for each. A page has 64.
-            entries = start + count if table == 3 else (start + count) // 2
-            pages = -(-entries // 64)
-            work += [had[table], pages - had[table], *range(512 * table + had[table], 512 * table + pages)]
-            had[table] = pages
-        return message(RUN, 0, 1, prompt, 42, 0, 0, 0, 0, len(work), *work)
-    result = four('mover', LIVE, orders=[message(MAP, 2, 0, 1), run(1, 0, rows, rows), run(2, rows, 1, 0)])
-    judge(f'a prompt of {rows} tokens, and one more', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+    run, more = Slots().run, int(os.environ.get('TOKENS', 1))
+    # A message says how many pages the pass before it had, so they are made in the order in which they go.
+    orders = [message(MAP, 2, 0, 1), message(WARM), run(1, [(0, 0, rows, 0)], rows)]
+    orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
+    # The cards take their delays from the slow clock too.
+    slow = os.environ.get('RING_SLOW', '10')
+    clock = {'RING_DELAY': '0'} if 'COPIES' in os.environ else {'TRACE_NO_COPIES': '1', 'RING_SLOW': slow,
+                                                                'RING_DELAY': '3'}
+    ran = {rank: {'TRACE_RAN': f'{os.environ["RAN"]}/ran{rank}'} for rank in range(4)} if 'RAN' in os.environ else {}
+    result = four('mover', LIVE | clock, ran, orders=orders)
+    judge(f'a prompt of {rows} tokens, and {more} more (the sends of the experts\' kernels are stand-ins)',
+          result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+elif kind == 'tables':
+    # What is wrong with the tables of one rank, with which order it stops, and what it says.
+    place = tempfile.mkdtemp(prefix='tables-', dir=os.environ.get('RING_TMP', '/tmp'))
+    def other(name, change):
+        os.mkdir(f'{place}/{name}')
+        for layer in LAYERS:
+            for rank in range(4):
+                file = f'engram_L{layer}_rank{rank}.bin'
+                os.symlink(os.path.realpath(f'{folder}/tables/{file}'), f'{place}/{name}/{file}')
+        change(f'{place}/{name}')
+        return f'{place}/{name}'
+    def twice(where):
+        one, two = (f'{where}/engram_L1_rank{rank}.bin' for rank in range(2))
+        subprocess.run(['cp', '--sparse=always', '--remove-destination', os.path.realpath(one), one], check=True)
+        # The marks of files are about places like this one, and the made-up tables have a hole there.
+        with open(one, 'r+b') as file: file.seek(1536 << 20); file.write(b'rows')
+        os.remove(two)
+        os.symlink(one, two)
+    both = other('twice', twice)
+    for what, when, word, case in [
+        ('a table is missing', 'load', 'engram_L14_rank2.bin', dict(tables={2: other('none',
+            lambda where: os.remove(f'{where}/engram_L14_rank2.bin'))})),
+        ('there is no io_uring', 'load', 'no io_uring', dict(each={3: {'DISK_FAIL': 'setup:1'}})),
+        ('two ranks have the same table', 'failed', 'engram_L1_rank1.bin is the same file as', dict(
+            tables={0: both, 1: both}, orders=[message(MAP, 2, 0, 1), message(WARM)], each={rank: {'DISK_ROOT': '/'}
+            for rank in range(2)}))]:
+        result = four('mover', **case)
+        judge(f'{what}: `{word}`', result[0][0] == when and any(word in said for said in result[1]), result)
+    subprocess.run(['rm', '-rf', place])
+elif kind == 'engram':
+    for most in 16384, 8192:
+        print(f'passes of up to {most} rows', flush=True)
+        slots, lines = Slots(), []
+        orders = [message(MAP, 8, *range(8)), message(WARM)]
+        def prompt(slot, *chunks):
+            start = 0
+            for chunk in chunks:
+                lines.extend(looked_up(start, chunk))
+                last = start + chunk == sum(chunks)
+                orders.append(slots.run(1 if last else 0, [(slot, start, chunk, 0)], sum(chunks)))
+                start += chunk
+        def write(*parts):
+            """The rows of all parts follow each other, so that one line of the script has them."""
+            rows = sum(count + drafts for _, _, count, drafts in parts)
+            lines.extend(f'fetch {layer} {parts[0][1]} {rows}' for layer in LAYERS)
+            orders.append(slots.run(2, parts))
+        prompt(0, 100)
+        # The second one launches the graph of the first one again.
+        write((0, 100, 1, 0))
+        write((0, 101, 1, 0))
+        # Layer 14's rows go another way if there are more than 16.
+        for slot, rows in (1, 200), (2, 208), (3, 216): prompt(slot, rows)
+        write(*((slot, 192 + 8 * slot, 1, 7) for slot in (1, 2, 3)))
+        prompt(4, 1000)
+        prompt(5, 3000, 700)
+        prompt(6, 7300)
+        write((6, 7300, 1, 0))
+        prompt(7, 128)
+        orders += [message(KEEP, 7, 128, 1), message(FORGET, 1, 1)]
+        place = tempfile.mkdtemp(prefix='engram-', dir=os.environ.get('RING_TMP', '/tmp'))
+        kernels = {'LD_PRELOAD': f'{folder}/tables/libkernel.so:{folder}/libcuda.so.1'}
+        result = four('mover', kernels, {rank: {'ENGRAM_OUT': f'{place}/{rank}'} for rank in range(4)}, orders,
+                      most=most)
+        judge('prompts and slots that write', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+        with open(f'{place}/script', 'w') as script: script.write('\n'.join(lines) + '\n')
+        subprocess.run([f'{folder}/tables/files', 'numbers', f'{folder}/tables', f'{place}/script'], check=True)
+        for rank in range(4):
+            wrong, tokens = other_rows(f'{place}/{rank}', f'{folder}/tables/expect{rank}', lines)
+            bad += bool(wrong)
+            print(f'{"BAD " if wrong else "ok  "} rank {rank}: the rows of {tokens} tokens are as in ds41-fast',
+                  *([f'before {wrong}'] if wrong else []), flush=True)
+        subprocess.run(['rm', '-rf', place])
 elif kind == 'misfit':
     def told(at, change):
         """Alters what rank 2 tells after its `at`th order from `cards`. Step 1 is to load."""
@@ -222,15 +404,53 @@ elif kind == 'misfit':
     # Messages go only if all ranks can send them to all others.
     result = four(change=told(2, put(2, lambda _: 0)))
     judge('one way for messages is missing', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
-    for what, rails in [('a card that is not there', {'one': 'mlx5_9'}),
+    for what, rails in [] if cables else [('a card that is not there', {'one': 'mlx5_9'}),
                         ('an address that is not there', {'index': 77})]:
         result = four(rails={2: rails})
         judge(what, result[0] == ('stop', [(2, WHY[0])]) and result[2] == [1] * 4, result)
+elif kind == 'cabling':
+    def cabling(what, sayers, names, settings={}, rails={}):
+        """Starts, and expects that these ranks stop it, and that each names itself and these cards."""
+        result = four(settings=settings, rails=rails)
+        fine = result[0] == ('stop', [(rank, WHY[0]) for rank in sayers]) and result[2] == [1] * 4
+        for rank in sayers:
+            text = result[1][rank]
+            fine = fine and f'rank {rank}' in text and all(name in text for name in names[rank])
+        judge(what, fine, result)
+        for rank in sayers: print(f'      rank {rank}: {result[1][rank]}')
+    ports = [['rocep1s0f0', 'roceP2p1s0f0'], ['rocep1s0f1', 'roceP2p1s0f1']]
+    def port(rank, to): return ports[(to == (rank + 1) % 4) != (rank % 2 == 0)]
+    for cable in range(4):
+        one, two = cable, (cable + 1) % 4
+        cabling(f'no cable between ranks {one} and {two}', sorted([one, two]),
+            {one: port(one, two)[:1] + [f'rank {two}'], two: port(two, one)[:1] + [f'rank {one}']},
+            {'RING_CABLING': f'missing:{cable}'})
+    for rank in range(4):
+        before, after = (rank + 3) % 4, (rank + 1) % 4
+        cabling(f'the two cables of rank {rank} are swapped', sorted([before, rank, after]),
+            {rank: ports[0] + ports[1], before: port(before, rank) + [f'rank {rank}'],
+             after: port(after, rank) + [f'rank {rank}']}, {'RING_CABLING': f'swapped:{rank}'})
+    def rename(node):
+        node['roce_peer_hcas']['3'][0] = 'mlx5_9'
+        node['roce_subnets']['mlx5_9'] = node['roce_subnets'].pop('rocep1s0f0')
+    cabling('a card in the map that is not there', [2], {2: ['mlx5_9', 'rank 3', 'rocep1s0f0']}, rails={2: rename})
+    def swap(node):
+        peers = node['roce_peer_hcas']
+        peers['1'], peers['3'] = peers['3'], peers['1']
+    cabling('the cards of two cables are swapped in one map', [1, 2, 3], {1: port(1, 2), 2: ports[0] + ports[1],
+        3: port(3, 2)}, rails={2: swap})
+    def other_net(node): node['roce_subnets']['roceP2p1s0f1'] = '10.9.9.0/24'
+    cabling('another network in one map', [2], {2: ['roceP2p1s0f1', '10.9.9.0', 'rank 1']}, rails={2: other_net})
+    cabling('a rank that the map lacks', [2], {2: ['rank 2']}, rails={2: lambda node: node.update(rank=7)})
 elif kind == 'broken':
     # Each call that can fail, at some of the times that it is made, in one rank. `run.py` has the numbers.
     calls = {'get_device_list': 1, 'open_device': 2, 'alloc_pd': 2, 'create_cq': 9, 'reg_mr': 12, 'create_qp': 15,
              'query_gid': 2, 'modify_qp': 45, 'post_recv': 200, 'post_send': 8, 'poll_cq': 200, 'wc': 8, 'cut': 4,
              'mute': 4}
+    if cables:
+        calls = {'get_device_list': 8, 'open_device': 8, 'query_port': 8, 'query_gid_ex': 20, 'alloc_pd': 8,
+                 'create_cq': 14, 'reg_mr': 12, 'create_qp': 18, 'modify_qp': 54, 'post_send': 8, 'poll_cq': 200,
+                 'wc': 8, 'cut': 4, 'pull': 4, 'mute': 4}
     ends = collections.Counter()
     for seed in range(first, first + count):
         r = random.Random(seed)

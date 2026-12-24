@@ -1,8 +1,11 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
-//! which rank this is, as for ds41-fast.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
+//! says which rank this is, as for ds41-fast.
 //!
 //! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
+//! With a map in `DS41_SPARKNET_MAP` that is a ring of cables.
+//!
+//! With `STAGE_RUN RUNS SEED` after these it compares the mover with `stage` instead: see `parts/stage.rs`.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -28,9 +31,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[path = "parts/stage.rs"]
+mod stage;
+
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
     recorder: Recorder,
+    rank: u32,
     memory: Memory,
 }
 
@@ -42,13 +49,13 @@ enum Given {
 use Given::{At, Number};
 
 impl Told {
-    fn new(recorder: Recorder, device: &Device) -> Result<Self> {
+    fn new(recorder: Recorder, rank: u32, device: &Device) -> Result<Self> {
         let made = |name| -> Result<_> {
             let bytes = device.zeros::<u8>(name, 1 << 16)?;
             device.settle()?;
             bytes.open()
         };
-        Ok(Self { recorder, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
+        Ok(Self { recorder, rank, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
     }
 
     fn tell(&self, on: Option<&Stream>, name: &str, given: &[Given]) -> Result<()> {
@@ -62,6 +69,14 @@ impl Told {
             (self.recorder.call)(on, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), count)
         };
         Ok(())
+    }
+
+    /// Runs what is for meanwhile, after a line that says that a sum is on its way. The next one stands for the kernels
+    /// that wait for it.
+    fn until_taken(&self, on: &Stream, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let Some(run) = meanwhile else { return Ok(()) };
+        run(on)?;
+        self.tell(Some(on), "sum_end", &[])
     }
 }
 
@@ -83,7 +98,7 @@ impl Ring for Told {
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_placed(
@@ -91,13 +106,13 @@ impl Ring for Told {
     ) -> Result<()> {
         let said = [At(values.cu_deviceptr()), Number(values.len() as u64), Number(halves.into())];
         self.tell(Some(on), "placed_sum", &said)?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "two_waves_sum", &[At(values.cu_deviceptr()), Number(rows as u64)])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn begin_waves(&self, on: &Stream, rows: usize, halves: bool, overlaps: bool) -> Result<()> {
@@ -109,7 +124,7 @@ impl Ring for Told {
     ) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "wave_sum", &[At(values.cu_deviceptr()), Number(rows as u64), Number(halves.into())])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
@@ -163,14 +178,19 @@ impl Ring for Told {
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
         check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
-        let at = At(all.cu_deviceptr());
-        self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+        let (at, each) = (all.cu_deviceptr(), all.len() as u64 / 4);
+        self.tell(Some(on), "gather", &[At(at + self.rank as u64 * each), At(at), Number(each)])
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         check!(all.len() == 4 * own.len(), "quarters of {} bytes for {}", own.len(), all.len());
         let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
         self.tell(Some(on), "gather", &said)
+    }
+
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        let said = [At(values.cu_deviceptr()), At(own.cu_deviceptr()), Number(values.len() as u64)];
+        self.tell(Some(on), "sum_scatter", &said)
     }
 
     fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
@@ -269,6 +289,16 @@ impl Ring for Told {
 }
 
 impl Store for Told {
+    /// It keeps nothing. The driver of the original doesn't make its store either.
+    fn keep(&self, _: u64) -> Result<()> {
+        Ok(())
+    }
+
+    /// Nor does it compare tables.
+    fn agree(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn ahead(&self, fours: &[Four]) -> Result<()> {
         self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
     }
@@ -307,6 +337,7 @@ fn token(at: u32) -> u32 {
 /// long each slot is.
 struct Engine {
     recorder: Recorder,
+    rank: u32,
     mover: Mover,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The tables that each slot had in its last pass, as all ranks know them.
@@ -324,9 +355,9 @@ enum Ends {
 }
 
 impl Engine {
-    fn new(recorder: Recorder, mover: Mover) -> Self {
+    fn new(recorder: Recorder, rank: u32, mover: Mover) -> Self {
         let (tables, free, lengths) = Default::default();
-        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+        Self { recorder, rank, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
     }
 
     fn phase(&self, name: &str) {
@@ -345,11 +376,20 @@ impl Engine {
 
     /// Rows of slots: which slot, from which position on, and how many.
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
+        // For prompts ds41-fast has the slots in a `std::unordered_map`. The last one comes first there, but right
+        // before one with the same hash. Those that were in it when it grew are in order again.
+        let (grown, hashes) = match rows.len() {
+            count if kind == Kind::Decode => (count, 1),
+            0..=13 => (0, 13),
+            _ => (13, 29),
+        };
+        let mut order: Vec<_> = rows[..grown].to_vec();
+        for (after, &row) in rows[grown..].iter().enumerate() {
+            let same = order[..after].iter().position(|other| other.0 % hashes == row.0 % hashes);
+            order.insert(same.unwrap_or(0), row);
+        }
         for source in 0..4 {
-            // For prompts ds41-fast has the slots in a map. The last one comes first there, and those that were in it
-            // when it grew are in order again.
-            let grown = if kind == Kind::Decode { rows.len() } else if rows.len() > 13 { 13 } else { 0 };
-            for &(slot, from, count) in rows[grown..].iter().rev().chain(&rows[..grown]) {
+            for &(slot, from, count) in &order {
                 self.reach(slot, source, entries(source, from + count));
             }
         }
@@ -393,9 +433,14 @@ impl Engine {
 
     /// A whole prompt, in chunks.
     fn prompt(&mut self, slot: u32, length: usize) -> Result<()> {
+        self.chunks(slot, length, ROWS)
+    }
+
+    /// A prompt in chunks of so many rows.
+    fn chunks(&mut self, slot: u32, length: usize, most: usize) -> Result<()> {
         self.reset(&[slot])?;
-        for from in (0..length).step_by(ROWS) {
-            let count = (length - from).min(ROWS);
+        for from in (0..length).step_by(most) {
+            let count = (length - from).min(most);
             let kind = if from + count == length { Kind::PromptEnd } else { Kind::Prompt };
             let work = self.work(kind, &[(slot, from, count)]);
             self.run(&work, length, SAMPLE)?;
@@ -423,8 +468,11 @@ impl Engine {
         let other = self.length(8);
         let beside = self.work(Kind::Decode, &[(8, other, 1)]);
         self.run(&beside, 0, SAMPLE)?;
-        let experts = self.order(Order::Experts)?;
-        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        // Only rank 0 has them, and the engine asks nobody else.
+        if self.rank == 0 {
+            let experts = self.order(Order::Experts)?;
+            check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        }
         self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
         (work.from, work.to) = (5, 12);
         self.run(&work, ROWS, SAMPLE)?;
@@ -432,8 +480,12 @@ impl Engine {
         self.go_back(9, 0);
         self.prompt(3, 1000)?;
         (work.from, work.to) = (12, 40);
-        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
-        Ok(())
+        // Another error isn't the refusal, and has to end the program.
+        match self.run(&work, ROWS, SAMPLE) {
+            Err(error) if error.to_string().contains("no pass has stopped before layer 12") => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(Error::new("a chunk goes on that was given up")),
+        }
     }
 
     /// A pass over so many rows, up to six for each slot.
@@ -549,6 +601,7 @@ struct Recorder {
     name: unsafe extern "C" fn(*const c_void, *const c_char),
     name_stream: unsafe extern "C" fn(*const c_void, *const c_char),
     name_event: unsafe extern "C" fn(*const c_void, *const c_char),
+    line: unsafe extern "C" fn(*const c_void, *const c_char),
     call: Call,
     write: unsafe extern "C" fn(*const c_char),
 }
@@ -579,6 +632,9 @@ impl Recorder {
                 name_event: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
                     find(c"trace_name_event")?,
                 ),
+                line: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
+                    find(c"trace_line")?,
+                ),
                 call: std::mem::transmute::<*mut c_void, Call>(find(c"trace_call")?),
                 write: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char)>(find(c"trace_write")?),
             })
@@ -608,6 +664,12 @@ impl Recorder {
         }
     }
 
+    fn line(self, line: &str) {
+        let line = text(line);
+        // SAFETY: the text lives until the call has ended, and there is no stream.
+        unsafe { (self.line)(std::ptr::null(), line.as_ptr()) };
+    }
+
     fn write(self, path: &str) {
         let path = text(path);
         // SAFETY: the text lives until the call has ended.
@@ -623,10 +685,11 @@ fn text(text: &str) -> CString {
 fn real(device: &Device, kernels: &Rc<Kernels>, rank: u32, folder: &Path) -> Result<Cluster> {
     let ring = Cluster::new(device, kernels, rank)?;
     let names = ["rocep1s0f0", "roceP2p1s0f0"].map(String::from);
-    let cards::Answer::Opened(own) = ring.meet(cards::Order::Open(Cards { gid: 3, names }))? else {
-        return Err(Error::new("the ring has no addresses"));
-    };
-    let told = through(folder, rank, "offer", &cards::Answer::Opened(own).words())?;
+    let map = std::env::var_os("DS41_SPARKNET_MAP").filter(|map| !map.is_empty());
+    let open = map.map_or(cards::Order::Open(Cards { gid: 3, names }), |map| cards::Order::OpenCables(map.into()));
+    let own = ring.meet(open)?;
+    check!(matches!(own, cards::Answer::Opened(_) | cards::Answer::OpenedCables(_)), "the ring has no addresses");
+    let told = through(folder, rank, "offer", &own.words())?;
     ring.meet(cards::Order::read(34, &told)?)?;
     ring.meet(cards::Order::Start { messages: true, cpu: None })?;
     Ok(ring)
@@ -656,16 +719,16 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
-        move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+        move |device: &Device, kernels: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
-            let told = Rc::new(Told::new(recorder, device)?);
+            let told = Rc::new(Told::new(recorder, rank, device)?);
             match folder {
                 Some(folder) => Ok((Rc::new(real(device, kernels, rank, &folder)?), told)),
                 None => Ok((told.clone(), told)),
             }
         },
     );
-    let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
+    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), Ok(connect)));
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
@@ -686,6 +749,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     for (from, to) in [(0, 5), (5, 12), (12, 40)] {
         (work.from, work.to) = (from, to);
         all.run(&work, 9000, SAMPLE)?;
+        if to < LAYERS as u32 {
+            // ds41-fast asks here whether something else is to run, and `original.cu` says so in the trace.
+            all.recorder.line(&format!("yield {to}"));
+        }
     }
 
     for again in ["", "_again"] {
@@ -769,6 +836,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    for count in [301, 1001, 5001, 9001] {
+        all.phase(&format!("prefill_2x{count}"));
+        all.chunks(51, 2 * count, count)?;
+    }
+    all.phase("prefill_301_and_50");
+    all.chunks(51, 351, 301)?;
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;
@@ -800,6 +873,13 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         let work = all.work(Kind::Decode, &rows);
         all.run(&work, 0, SAMPLE)?;
     }
+    for length in [
+        1, 2, 3, 4, 8, 9, 16, 17, 32, 33, 48, 49, 64, 65, 96, 97, 128, 129, 159, 160, 192, 193, 256, 257, 512, 513, 639,
+        640, 641,
+    ] {
+        all.phase(&format!("prefill_{length}"));
+        all.prompt(52, length)?;
+    }
     all.phase("map");
     all.order(Order::Map { slabs: vec![4] })?;
     all.phase("unmap");
@@ -822,7 +902,13 @@ fn main() {
             recorder.write(out);
             done
         }),
-        _ => Err(Error::new("traced PACK OUT")),
+        [pack, out, program, runs, seed] => match (runs.parse(), seed.parse()) {
+            (Ok(runs), Ok(seed)) => {
+                Recorder::find().and_then(|recorder| stage::run(recorder, pack, out, program, runs, seed))
+            }
+            _ => Err(Error::new("RUNS and SEED are numbers")),
+        },
+        _ => Err(Error::new("traced PACK OUT [STAGE_RUN RUNS SEED]")),
     };
     if let Err(error) = done {
         eprintln!("{error}");

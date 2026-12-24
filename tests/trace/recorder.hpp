@@ -70,9 +70,13 @@ void launch(Stream* stream, const Launch& launch);
 // Sets what a kernel leaves behind, for the few whose results decide what the host does next.
 using Result = std::function<void(const std::vector<std::vector<uint8_t>>& arguments)>;
 void result_of(const std::string& kernel, Result result);
+// Big copies are left out, since nearly all of them are weights. Those of a size for which `wanted` is true are done.
+void copy_too(bool (*wanted)(size_t bytes));
 
 // The sizes of every kernel's arguments in a module's PTX, by the kernel's symbol.
 void read_ptx(const char* text, size_t length);
+// The same for a module that ptxas has made. It says no if this is something else.
+bool read_cubin(const char* image);
 const Kernel* kernel(const std::string& symbol);
 
 // Where the buffers are that are there now, and their sizes.
@@ -81,6 +85,8 @@ std::vector<std::pair<uint64_t, size_t>> buffers();
 // this kernel stays one that does nothing.
 __attribute__((weak)) void read_code(const char* text, size_t length);
 __attribute__((weak)) std::function<void()> ran(const Launch& launch);
+// `sends.cpp`: what a kernel that doesn't run tells the ring's thread, or nothing if it sends nothing.
+std::function<void()> sent(const Launch& launch);
 
 // Whether this call is the one that shall fail: TRACE_FAIL=NAME:N lets the Nth call of NAME fail.
 bool fails(const char* call);

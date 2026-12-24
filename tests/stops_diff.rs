@@ -45,7 +45,13 @@ mod tokenizer1214 {
         pub fn special_token_id(&self, token: &str) -> Option<i32> {
             (token == super::encoding1214::THINK_END).then_some(super::THINK_END_ID)
         }
-        pub fn decode_marked_step(&self, ids: &[i32], pending: &mut Vec<u8>, done: bool, out: &mut super::dsml_parser::MarkedText) {
+        pub fn decode_marked_step(
+            &self,
+            ids: &[i32],
+            pending: &mut Vec<u8>,
+            done: bool,
+            out: &mut super::dsml_parser::MarkedText,
+        ) {
             let (text, marks) = out.parts_mut();
             for &id in ids {
                 let (bytes, control) = &self.0[id as usize];
@@ -153,7 +159,8 @@ fn case(random: &mut Random) -> Case {
         let one = stops[0].clone();
         stops.push(one + "ab");
     }
-    let mut tokens: Vec<(Vec<u8>, bool)> = vec![(Vec::new(), false), (b"EOS".to_vec(), false), ("</think>".into(), true)];
+    let mut tokens: Vec<(Vec<u8>, bool)> =
+        vec![(Vec::new(), false), (b"EOS".to_vec(), false), ("</think>".into(), true)];
     let mut ids = Vec::new();
     for _ in 0..random.below(40) {
         let id = match random.below(24) {
@@ -175,7 +182,8 @@ fn case(random: &mut Random) -> Case {
     // The request may end before the last token, and what comes after that isn't looked at.
     let last = if random.below(4) == 0 { random.below(ids.len() as u64 + 1) } else { ids.len() as u64 };
     let reason = [1, 1, 2, 3][random.below(4) as usize];
-    let mut all: Vec<_> = ids.iter().map(|&token_id| ffi::Ds41StepToken { token_id, is_finished: 0, finish_reason: 0 }).collect();
+    let token = |&token_id: &i32| ffi::Ds41StepToken { token_id, is_finished: 0, finish_reason: 0 };
+    let mut all: Vec<_> = ids.iter().map(token).collect();
     all.insert(last as usize, ffi::Ds41StepToken { token_id: 1, is_finished: 1, finish_reason: reason });
     if last > 0 && random.below(3) == 0 {
         all[last as usize].token_id = ids[last as usize - 1];
@@ -237,7 +245,8 @@ fn main() {
                 let hidden = token.token_id == EOS_TOKEN_ID || (token.is_finished != 0 && token.finish_reason == 3);
                 let ids = [token.token_id];
                 let mut text = dsml_parser::MarkedText::default();
-                case.tokenizer.decode_marked_step(if hidden { &[] } else { &ids }, &mut pending, token.is_finished != 0, &mut text);
+                let shown: &[i32] = if hidden { &[] } else { &ids };
+                case.tokenizer.decode_marked_step(shown, &mut pending, token.is_finished != 0, &mut text);
                 put(if token.is_finished != 0 { token.finish_reason as u32 + 1 } else { 0 });
                 let letters = marked(&text);
                 put(letters.len() as u32);
@@ -272,8 +281,9 @@ fn main() {
         for (turn, step) in case.steps.iter().enumerate() {
             let mut sent = dsml_parser::MarkedText::default();
             if !over && !step.is_empty() {
-                let (done, hit) =
-                    decode_step_with_stop_filter(step, &case.tokenizer, &mut pending, &mut filter, None, &mut ids, &mut used, &mut raw, &mut sent);
+                let (done, hit) = decode_step_with_stop_filter(
+                    step, &case.tokenizer, &mut pending, &mut filter, None, &mut ids, &mut used, &mut raw, &mut sent,
+                );
                 over = hit || done.is_some();
                 reason = if hit { Some(1) } else { done };
             }
@@ -291,7 +301,8 @@ fn main() {
         };
         let runs = reply.word() == 1;
         if our_used != used || our_reason != reason || !same_stop(&our_stop, &filter.matched().map(str::to_string)) {
-            faults.push(format!("stream: {our_used} {our_reason:?} {our_stop:?} for {used} {reason:?} {:?}", filter.matched()));
+            let theirs = filter.matched();
+            faults.push(format!("stream: {our_used} {our_reason:?} {our_stop:?} for {used} {reason:?} {theirs:?}"));
         }
         // At once: the loop runs to the end, and then the text is cut.
         let stop_asked = std::cell::Cell::new(false);
@@ -308,26 +319,27 @@ fn main() {
         if our_text != marked(&text) || !same_stop(&whole_stop, &stop) {
             faults.push(format!("whole: {our_text:?} {whole_stop:?} for {text:?} {stop:?}"));
         }
-        if (our_used, our_thought, our_reason, runs) != (all.completion_tokens, all.reasoning_tokens, Some(all.finish_reason_code), stop_asked.get()) {
-            faults.push(format!(
-                "counts: {our_used} {our_thought} {our_reason:?} {runs} for {} {} {} {}",
-                all.completion_tokens, all.reasoning_tokens, all.finish_reason_code, stop_asked.get()
-            ));
+        let counts = (all.completion_tokens, all.reasoning_tokens, Some(all.finish_reason_code), stop_asked.get());
+        if (our_used, our_thought, our_reason, runs) != counts {
+            faults.push(format!("counts: {our_used} {our_thought} {our_reason:?} {runs} for {counts:?}"));
         }
         stopped += has_stop as u64;
         asked += runs as u64;
         if !faults.is_empty() {
             bad += 1;
             if bad <= 5 {
-                let texts: Vec<Vec<_>> = case.steps.iter().map(|step| step.iter().map(|t| (String::from_utf8_lossy(&case.tokenizer.0[t.token_id as usize].0), t.is_finished, t.finish_reason)).collect()).collect();
-                println!("case {at}, thinks {}, stops {:?}: {texts:?}\n  {}", case.thinks, case.stops, faults.join("\n  "));
+                let bytes = |t: &ffi::Ds41StepToken| &case.tokenizer.0[t.token_id as usize].0;
+                let show = |t| (String::from_utf8_lossy(bytes(t)), t.is_finished, t.finish_reason);
+                let texts: Vec<Vec<_>> = case.steps.iter().map(|step| step.iter().map(show).collect()).collect();
+                println!("case {at}, thinks {}, stops {:?}: {texts:?}", case.thinks, case.stops);
+                println!("  {}", faults.join("\n  "));
             }
         }
     }
     assert!(reply.0.is_empty());
     println!(
-        "{count} answers in {steps} steps: {bad} differ. {stopped} ended at a stop sequence, {asked} of them before the engine was \
-         done, and the original named a longer one that begins at the same place {other_name} times"
+        "{count} answers in {steps} steps: {bad} differ. {stopped} ended at a stop sequence, {asked} of them before the engine \
+         was done, and the original named a longer one that begins at the same place {other_name} times"
     );
     std::process::exit((bad > 0) as i32);
 }

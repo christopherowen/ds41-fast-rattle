@@ -1,14 +1,15 @@
 -- Waiting for several sockets and pipes together.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.links.specs.Talk use IsLate, IsWait
+from Rattle.links.specs.Talk use IsLate, IsWait, time_in, waits
 from Rattle.links.types use wait-Interest as Interest
 from Rattle.std.specs.System.Io use Exchange
 from native.Bool use eqb
 from native.List use drop, get_or, length
 from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- The file, the events, and room for what happened.
@@ -28,10 +29,18 @@ answers _ = []
 abbrev pub written : (entries got : List ℕ) → List ℕ
 written entries got = got ++ drop (length got) entries
 
+-- How long to wait: until the deadline, and not at all if that is over, or if the clock shows no time.
+abbrev pub time_left : (now : Option ℕ) (deadline : ℕ) → ℕ
+time_left none _ = 0
+time_left (some now) deadline = deadline - now
+
+-- Whether the deadline is over or not, it has looked at all of them, and says what it saw.
 pub data Readies (deadline : ℕ) (those : List Interest) (before : List Exchange)
     : (after : List Exchange) → List Bool → Type 0 where
-  too_late : (clock : Exchange) → IsLate deadline clock
-      → Readies deadline those before (before ++ [ clock ]) (answers (entries those))
+  too_late : (clock call : Exchange) (span : List ℕ) → IsLate deadline clock
+      → call.request ≡ waits (length those) (entries those) span → time_in span ≡ 0
+      → Readies deadline those before ((before ++ [ clock ]) ++ [ call ])
+        (answers (written (entries those) (get_or call.received 0 [])))
   waited : (clock call : Exchange) (is : IsWait deadline clock call)
       → (is.count ≡ length those) × (is.entry ≡ entries those)
       → Readies deadline those before ((before ++ [ clock ]) ++ [ call ])

@@ -1,13 +1,15 @@
-// The part of libibverbs that the ring uses, for machines that lack its header. The layouts are those of rdma-core on
-// machines with 64 bits: `ibv_post_send` and its like are no functions of the library but calls through a table in the
-// context, so a program and the library must agree on every offset. `layout.sh` compares them with an
-// installed header.
+// The part of libibverbs that the ring and SparkNet use, for machines that lack its header, in C and C++. The
+// layouts are those of rdma-core on machines with 64 bits: `ibv_post_send` and its like are no functions of the
+// library but calls through a table in the context, so a program and the library must agree on every offset.
+// `layout.sh` compares them with an installed header.
 #pragma once
-#include <cstddef>
-#include <cstdint>
 #include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
 
+#ifdef __cplusplus
 extern "C" {
+#endif
 
 enum { IBV_ACCESS_LOCAL_WRITE = 1, IBV_ACCESS_REMOTE_WRITE = 2 };
 enum ibv_mtu { IBV_MTU_256 = 1, IBV_MTU_512, IBV_MTU_1024, IBV_MTU_2048, IBV_MTU_4096 };
@@ -31,6 +33,10 @@ enum ibv_wc_status { IBV_WC_SUCCESS = 0, IBV_WC_WR_FLUSH_ERR = 5, IBV_WC_REM_ACC
 enum ibv_wc_opcode { IBV_WC_SEND = 0, IBV_WC_RDMA_WRITE = 1, IBV_WC_RECV = 128, IBV_WC_RECV_RDMA_WITH_IMM = 129 };
 enum ibv_wc_flags { IBV_WC_GRH = 1, IBV_WC_WITH_IMM = 2 };
 
+enum ibv_port_state { IBV_PORT_NOP, IBV_PORT_DOWN, IBV_PORT_INIT, IBV_PORT_ARMED, IBV_PORT_ACTIVE,
+    IBV_PORT_ACTIVE_DEFER };
+enum ibv_gid_type { IBV_GID_TYPE_IB, IBV_GID_TYPE_ROCE_V1, IBV_GID_TYPE_ROCE_V2 };
+
 struct ibv_device;
 struct ibv_context;
 struct ibv_srq;
@@ -42,6 +48,19 @@ struct ibv_qp;
 union ibv_gid {
     uint8_t raw[16];
     struct { uint64_t subnet_prefix, interface_id; } global;
+};
+
+struct ibv_gid_entry { union ibv_gid gid; uint32_t gid_index, port_num, gid_type, ndev_ifindex; };
+
+struct ibv_port_attr {
+    enum ibv_port_state state;
+    enum ibv_mtu max_mtu, active_mtu;
+    int gid_tbl_len;
+    uint32_t port_cap_flags, max_msg_sz, bad_pkey_cntr, qkey_viol_cntr;
+    uint16_t pkey_tbl_len, lid, sm_lid;
+    uint8_t lmc, max_vl_num, sm_sl, subnet_timeout, init_type_reply, active_width, active_speed, phys_state, link_layer,
+        flags;
+    uint16_t port_cap_flags2;
 };
 
 struct ibv_wc {
@@ -158,18 +177,25 @@ struct ibv_qp_attr {
     uint32_t rate_limit;
 };
 
+#ifdef __cplusplus
 static_assert(offsetof(ibv_context, ops.poll_cq) == 96 && offsetof(ibv_context, ops.req_notify_cq) == 104);
 static_assert(offsetof(ibv_context, ops.post_send) == 208 && offsetof(ibv_context, ops.post_recv) == 216);
 static_assert(sizeof(ibv_context_ops) == 256 && sizeof(ibv_wc) == 48 && sizeof(ibv_send_wr) == 128
     && sizeof(ibv_recv_wr) == 32);
 static_assert(offsetof(ibv_qp, qp_num) == 52 && offsetof(ibv_qp, state) == 56 && offsetof(ibv_mr, rkey) == 40);
 static_assert(sizeof(ibv_qp_init_attr) == 64 && sizeof(ibv_qp_attr) == 144 && offsetof(ibv_qp_attr, ah_attr) == 56);
+#endif
 
 struct ibv_device** ibv_get_device_list(int* num_devices);
 void ibv_free_device_list(struct ibv_device** list);
 const char* ibv_get_device_name(struct ibv_device* device);
 struct ibv_context* ibv_open_device(struct ibv_device* device);
 int ibv_close_device(struct ibv_context* context);
+const char* ibv_wc_status_str(enum ibv_wc_status status);
+// With the real library these two go through other names, which only its own header knows.
+int ibv_query_port(struct ibv_context* context, uint8_t port_num, struct ibv_port_attr* port_attr);
+int ibv_query_gid_ex(struct ibv_context* context, uint32_t port_num, uint32_t gid_index, struct ibv_gid_entry* entry,
+    uint32_t flags);
 int ibv_query_gid(struct ibv_context* context, uint8_t port_num, int index, union ibv_gid* gid);
 struct ibv_pd* ibv_alloc_pd(struct ibv_context* context);
 int ibv_dealloc_pd(struct ibv_pd* pd);
@@ -199,4 +225,6 @@ static inline int ibv_post_recv(struct ibv_qp* qp, struct ibv_recv_wr* wr, struc
     return qp->context->ops.post_recv(qp, wr, bad_wr);
 }
 
+#ifdef __cplusplus
 }
+#endif

@@ -7,7 +7,7 @@ from Rattle.links.specs.Talk use
     IsQuick, IsWait, Looks, Talk, Timely, asks_after, asks_each, binds, closes, connects, gives_up, hurries, lets_in, listens, looked, looks, makes,
     nothing_yet, quick, rested, reuses, sends, sent, silent, takes, took, waited, waits, watches
 use Rattle.links.specs.Talk as talk
-from Rattle.links.specs.Wait use Readies, too_late, waited
+from Rattle.links.specs.Wait use Readies, entries, too_late, waited
 from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links, wait-Interest as Interest
 from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing, joined_append
 from Rattle.std.specs.System.Io use Exchange, bytes_out, joined, output_of
@@ -52,6 +52,7 @@ silent_next {now} asked call is nothing = silent_request {before = now} asked ca
 
 quick_is_silent : (call : Exchange) (asked : SystemRequest) → IsQuick asked → (file : ℕ) → output_of file (record call { request = asked }) ≡ []
 quick_is_silent _ _ talk.looks_at_clock _ = refl
+quick_is_silent _ _ (talk.looks_at_files _) _ = refl
 quick_is_silent _ _ talk.sends_some _ = refl
 quick_is_silent _ _ talk.takes_some _ = refl
 quick_is_silent _ _ talk.closes_one _ = refl
@@ -128,6 +129,7 @@ looks_is_silent _ (call, same, is, _, _) = silent_request looks call is (λ _. r
 
 pub readies_is_silent : {deadline : ℕ} {those : List Interest} {before after : List Exchange} {there : List Bool}
     → Readies deadline those before after there → Silent before after
-readies_is_silent (too_late clock (is, _)) = silent_next looks clock is (λ _. refl)
+readies_is_silent {those} (too_late clock call span (is, _) asked _) =
+    silent_then (silent_next looks clock is (λ _. refl)) (silent_next (waits (length those) (entries those) span) call asked (λ _. refl))
 readies_is_silent (waited clock call is _) =
     silent_then (silent_next looks clock is.looked (λ _. refl)) (wait_is_silent clock call is)

@@ -351,7 +351,13 @@ impl Exchange {
         while !(sent && got) {
             let count = self.queue.poll(&mut ended[..if sent || got { 1 } else { 2 }])?;
             if count == 0 {
-                check!(end.lasts(), "an exchange took too long");
+                let has = |yes| if yes { "has" } else { "hasn't" };
+                check!(
+                    end.lasts(),
+                    "it took too long: this rank's part {} gone out, and the other one {} come",
+                    has(sent),
+                    has(got)
+                );
                 continue;
             }
             for ended in &ended[..count] {
@@ -408,6 +414,8 @@ pub struct Link {
     number: u32,
     /// Both ends know each other, and no exchange has failed.
     works: bool,
+    /// The rank at the other end, for whoever reads an error.
+    peer: Option<u32>,
 }
 
 /// What an exchange brought. Both have the same length.
@@ -424,7 +432,12 @@ impl Link {
         let buffers = [Arc::new(Pages::new(BUFFER, fill)?), Arc::new(Pages::new(2 * BUFFER, 0)?)];
         let rail = |i: usize| Rail::new(i, &cards.names[i], cards.gid, &buffers, psn + 1 + i as u32);
         let rails = [rail(0)?, rail(1)?];
-        Ok(Self { rails, buffers, number: 0, works: false })
+        Ok(Self { rails, buffers, number: 0, works: false, peer: None })
+    }
+
+    /// Says which rank is at the other end, for errors.
+    pub fn leads_to(&mut self, rank: u32) {
+        self.peer = Some(rank);
     }
 
     /// What the other end needs.
@@ -492,7 +505,12 @@ impl Link {
         }
         for (i, part) in parts.iter().enumerate() {
             if let Some(part) = part {
-                self.rails[i].exchange.wait(part.len as u32, number, note(i), &mut Patience::new(PATIENCE))?;
+                let done = self.rails[i].exchange.wait(part.len as u32, number, note(i), &mut Patience::new(PATIENCE));
+                let peer = self.peer;
+                done.map_err(|error| {
+                    let whom = peer.map_or("another rank".into(), |rank| format!("rank {rank}"));
+                    Error(format!("the exchange with {whom} over rail {i}: {error}"))
+                })?;
             }
         }
         self.works = true;

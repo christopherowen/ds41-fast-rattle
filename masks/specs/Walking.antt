@@ -1,0 +1,76 @@
+-- How the tokens that may come are found.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs use step
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from RattleOwnership.References use RefValue
+from Rattle.masks.specs.Tokens use can_read, is_empty, word_of
+from Rattle.masks.types use vocabulary-Entry as Entry, walk-Walk as Walk
+from native.Bool use eqb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The states before each byte of a word and after the last one, as far as it can be read.
+abbrev pub trail_from : Grammar → Option State → List ℕ → List State
+trail_from _ none _ = []
+trail_from _ (some state) [] = [ state ]
+trail_from g (some state) (c ∷ word) = state ∷ trail_from g (step g state c) word
+
+abbrev pub trail : Grammar → State → List ℕ → List State
+trail g state word = trail_from g (some state) word
+
+abbrev pub common : List ℕ → List ℕ → ℕ
+common [] _ = 0
+common (_ ∷ _) [] = 0
+common (a ∷ one) (b ∷ other) = cond (eqb a b) (suc (common one other)) 0
+
+-- The word of the token before the one with this number.
+abbrev pub word_before : (words : List (List ℕ)) → List Entry → ℕ → List ℕ
+word_before _ _ zero = []
+word_before words order (suc i) = elim (get_elem? order i) [ none ↦ [] | some entry ↦ word_of words entry.token ]
+
+abbrev pub GoodEntry : (words : List (List ℕ)) → (end : ℕ) → (before : List ℕ) → Entry → Type 0
+GoodEntry words end before entry =
+    (take entry.keep (word_of words entry.token) ≡ take entry.keep before) × (entry.keep ≤ length (word_of words entry.token))
+      × (is_empty (word_of words entry.token) ≡ false) × (eqb entry.token end ≡ false)
+
+-- Each token that has bytes is there, but the end isn't.
+abbrev pub GoodOrder : (words : List (List ℕ)) → (end : ℕ) → List Entry → Type 0
+GoodOrder words end order =
+    ((i : ℕ) (entry : Entry) → get_elem? order i ≡ some entry → GoodEntry words end (word_before words order i) entry)
+      × ((token : ℕ) → is_empty (word_of words token) ≡ false → eqb token end ≡ false
+        → (i : ℕ) × (entry : Entry) × (get_elem? order i ≡ some entry) × (entry.token ≡ token))
+
+-- Tokens with their bytes, as they are collected and sorted: all of those below `count` that have bytes, but the end.
+abbrev pub Collected : (words : List (List ℕ)) → (end count : ℕ) → List (RefValue (List ℕ) × ℕ) → Type 0
+Collected words end count all =
+    ((i : ℕ) (one : RefValue (List ℕ) × ℕ) → get_elem? all i ≡ some one
+        → (one.0.now ≡ word_of words one.1) × (is_empty one.0.now ≡ false) × (eqb one.1 end ≡ false))
+      × ((token : ℕ) → token < count → is_empty (word_of words token) ≡ false → eqb token end ≡ false
+        → (i : ℕ) × (one : RefValue (List ℕ) × ℕ) × (get_elem? all i ≡ some one) × (one.1 ≡ token))
+
+abbrev pub entries : (before : List ℕ) → List (RefValue (List ℕ) × ℕ) → List Entry
+entries _ [] = []
+entries before ((word, token) ∷ rest) = record { token = token; keep = common before word.now; } ∷ entries word.now rest
+
+-- The tokens of the list whose bytes can be read.
+abbrev pub followers : Grammar → State → (words : List (List ℕ)) → List Entry → List ℕ
+followers _ _ _ [] = []
+followers g state words (entry ∷ rest) =
+    cond (can_read g state (word_of words entry.token)) (entry.token ∷ followers g state words rest) (followers g state words rest)
+
+abbrev pub is_among : (token : ℕ) → List ℕ → Bool
+is_among _ [] = false
+is_among token (one ∷ rest) = eqb token one || is_among token rest
+
+-- A walk that is right so far.
+abbrev pub Going : Grammar → State → (words : List (List ℕ)) → List Entry → Walk → Type 0
+Going g state words order walk = (walk.states ≡ trail g state (word_before words order walk.at)) × (walk.at ≤ length order)
+
+-- What is found next, and what is left after that.
+abbrev pub found : Option ℕ → List ℕ → List ℕ
+found none _ = []
+found (some token) rest = token ∷ rest

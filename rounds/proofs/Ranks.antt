@@ -6,7 +6,7 @@ from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌
 from Rattle.rounds.specs use
     Lands, Piece_fits, Post, both_rails, count, firsts, held, hop, is_in, scattered, from_all, from_one, halves,
       in_step, is_for, landed, partner, posts_of, run, signals, source, sources, span, turn
-from Rattle.rounds.types use Piece
+from Rattle.rounds.types use Piece, Way
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
 from std.Bool use Bool, false, true, ◌&&◌
@@ -41,20 +41,42 @@ pub source-there : (me : ℕ) → me < 4 → (rank : ℕ) → rank < 4 → (area
 source-there = four _ (four _ grind grind grind grind) (four _ grind grind grind grind)
     (four _ grind grind grind grind) (four _ grind grind grind grind)
 
-pub turn-from-me : (me : ℕ) → me < 4 → (step : ℕ) → step < 3 → partner (turn false me step).0 (turn false me step).1
-  ≡ me
-turn-from-me = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
+pub turn-from-me : (way : Way) → (me : ℕ) → me < 4 → (step : ℕ) → step < 3
+    → partner (turn way me step).0 (turn way me step).1 ≡ me
+turn-from-me Way.Turns = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
+  (three _ refl refl refl)
+turn-from-me Way.FarFirst = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
+  (three _ refl refl refl)
+turn-from-me Way.Phases = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
+  (three _ refl refl refl)
+turn-from-me Way.TwoPhases = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
   (three _ refl refl refl)
 
 pub differ : (one : ℕ) → one < 4 → (other : ℕ) → other < 4 → ¬ (one ≡ other) → 1 ≤ bit_xor one other
 differ = four _ (four _ grind grind grind grind) (four _ grind grind grind grind) (four _ grind grind grind grind)
   (four _ grind grind grind grind)
 
-pub alone : (in_phases : Bool) → (step : ℕ) → step < 3 → (me : ℕ) → me < 4 → (other : ℕ) → other < 4
-    → (turn in_phases other step).0 ≡ (turn in_phases me step).0 → other ≡ me
-alone false step few me here other there same = omega only (few, here, there, same)
-alone true step few me here other there same =
-    sym (partner-back other there step few) ∙ ap (λ to. partner to step) same ∙ partner-back me here step few
+same-partner : (area : ℕ) → area < 3 → (me : ℕ) → me < 4 → (other : ℕ) → other < 4
+    → partner other area ≡ partner me area → other ≡ me
+same-partner area few me here other there same =
+    sym (partner-back other there area few) ∙ ap (λ to. partner to area) same ∙ partner-back me here area few
+
+far-first : (step : ℕ) → step < 3 → (me : ℕ) → me < 4 → (other : ℕ) → other < 4
+    → (turn Way.FarFirst other step).0 ≡ (turn Way.FarFirst me step).0 → other ≡ me
+far-first = three _ (λ me here other there same. omega only (here, there, same))
+  (λ me here other there same. omega only (here, there, same))
+  (λ me here other there same. omega only (here, there, same))
+
+two-phases : (step : ℕ) → step < 3 → (me : ℕ) → me < 4 → (other : ℕ) → other < 4
+    → (turn Way.TwoPhases other step).0 ≡ (turn Way.TwoPhases me step).0 → other ≡ me
+two-phases = three _ (same-partner 0 (omega only)) (same-partner 2 (omega only)) (same-partner 1 (omega only))
+
+pub alone : (way : Way) → (step : ℕ) → step < 3 → (me : ℕ) → me < 4 → (other : ℕ) → other < 4
+    → (turn way other step).0 ≡ (turn way me step).0 → other ≡ me
+alone Way.Turns step few me here other there same = omega only (few, here, there, same)
+alone Way.FarFirst step few me here other there same = far-first step few me here other there same
+alone Way.Phases step few me here other there same = same-partner step few me here other there same
+alone Way.TwoPhases step few me here other there same = two-phases step few me here other there same
 
 pub hop-back : (me : ℕ) → me < 4 → (step : ℕ) → step < 2 → hop (hop me step) step ≡ me
 hop-back me here zero _ = four (λ me. hop (hop me 0) 0 ≡ me) refl refl refl refl me here
@@ -142,7 +164,7 @@ both-land : (here : Bool) (whole : Piece) →
 both-land true whole = whole-again whole
 both-land false _ = refl
 
-halves-land : (there area to into : ℕ) (both : Bool) (whole : Piece)
+pub halves-land : (there area to into : ℕ) (both : Bool) (whole : Piece)
     → landed there area (posts_of to into (halves both whole)) ≡ cond (eqb to there && eqb into area) (span whole) []
 halves-land there area to into false whole = append-nil (cond (eqb to there && eqb into area) (span whole) [])
 halves-land there area to into true whole = both-land (eqb to there && eqb into area) whole
@@ -158,76 +180,86 @@ halves-set : (there area to into : ℕ) (both : Bool) (whole : Piece)
 halves-set there area to into false whole = append-nil (cond (eqb to there && eqb into area) (0 ∷ []) [])
 halves-set there area to into true whole = both-set (eqb to there && eqb into area)
 
-mod _ (there area : ℕ) (piece : ℕ → ℕ → ℕ → Piece) (both : ℕ → Bool) (in_phases : Bool) where
+mod _ (there area : ℕ) (piece : ℕ → ℕ → ℕ → Piece) (both : ℕ → Bool) (way : Way) where
 
-  step-lands : (me step : ℕ) → landed there area (in_step (piece me) both (turn in_phases me step))
-    ≡ kept there area (piece me) (turn in_phases me step)
+  step-lands : (me step : ℕ) → landed there area (in_step (piece me) both (turn way me step))
+    ≡ kept there area (piece me) (turn way me step)
   step-lands me step =
-      let (to, into) = turn in_phases me step in
+      let (to, into) = turn way me step in
       halves-land there area to into (both (piece me to into).len) (piece me to into)
 
-  step-sets : (me step : ℕ) → signals there area (in_step (piece me) both (turn in_phases me step))
-    ≡ set there area (piece me) both (turn in_phases me step)
+  step-sets : (me step : ℕ) → signals there area (in_step (piece me) both (turn way me step))
+    ≡ set there area (piece me) both (turn way me step)
   step-sets me step =
-      let (to, into) = turn in_phases me step in
+      let (to, into) = turn way me step in
       halves-set there area to into (both (piece me to into).len) (piece me to into)
 
   -- What one rank sends into the area.
   abbrev pub by : (me : ℕ) → List (ℕ × ℕ)
-  by me = kept there area (piece me) (turn in_phases me 0)
-    ++ (kept there area (piece me) (turn in_phases me 1) ++ kept there area (piece me) (turn in_phases me 2))
+  by me = kept there area (piece me) (turn way me 0)
+    ++ (kept there area (piece me) (turn way me 1) ++ kept there area (piece me) (turn way me 2))
 
   abbrev pub set-by : (me : ℕ) → List ℕ
-  set-by me = set there area (piece me) both (turn in_phases me 0)
-    ++ (set there area (piece me) both (turn in_phases me 1) ++ set there area (piece me) both (turn in_phases me 2))
+  set-by me = set there area (piece me) both (turn way me 0)
+    ++ (set there area (piece me) both (turn way me 1) ++ set there area (piece me) both (turn way me 2))
 
   abbrev sent : (me step : ℕ) → List Post
-  sent me step = in_step (piece me) both (turn in_phases me step)
+  sent me step = in_step (piece me) both (turn way me step)
 
-  one-lands : (me : ℕ) → landed there area (from_one (piece me) both in_phases me) ≡ by me
+  one-lands : (me : ℕ) → landed there area (from_one (piece me) both way me) ≡ by me
   one-lands me =
       join-lands there area (sent me 0) (sent me 1 ++ sent me 2) (step-lands me 0)
         (join-lands there area (sent me 1) (sent me 2) (step-lands me 1) (step-lands me 2))
 
-  one-sets : (me : ℕ) → signals there area (from_one (piece me) both in_phases me) ≡ set-by me
+  one-sets : (me : ℕ) → signals there area (from_one (piece me) both way me) ≡ set-by me
   one-sets me =
       join-sets there area (sent me 0) (sent me 1 ++ sent me 2) (step-sets me 0)
         (join-sets there area (sent me 1) (sent me 2) (step-sets me 1) (step-sets me 2))
 
   abbrev from : (me : ℕ) → List Post
-  from me = from_one (piece me) both in_phases me
+  from me = from_one (piece me) both way me
 
-  pub all-land : landed there area (from_all piece both in_phases) ≡ by 0 ++ (by 1 ++ (by 2 ++ by 3))
+  pub all-land : landed there area (from_all piece both way) ≡ by 0 ++ (by 1 ++ (by 2 ++ by 3))
   all-land =
       join-lands there area (from 0) (from 1 ++ (from 2 ++ from 3)) (one-lands 0)
         (join-lands there area (from 1) (from 2 ++ from 3) (one-lands 1)
           (join-lands there area (from 2) (from 3) (one-lands 2) (one-lands 3)))
 
-  pub all-set : signals there area (from_all piece both in_phases) ≡ set-by 0 ++ (set-by 1 ++ (set-by 2 ++ set-by 3))
+  pub all-set : signals there area (from_all piece both way) ≡ set-by 0 ++ (set-by 1 ++ (set-by 2 ++ set-by 3))
   all-set =
       join-sets there area (from 0) (from 1 ++ (from 2 ++ from 3)) (one-sets 0)
         (join-sets there area (from 1) (from 2 ++ from 3) (one-sets 1)
           (join-sets there area (from 2) (from 3) (one-sets 2) (one-sets 3)))
 
 -- One area of one rank.
-abbrev Found : (piece : ℕ → ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → (there area : ℕ) → Type 0
-Found piece both in_phases there area =
+abbrev Found : (piece : ℕ → ℕ → ℕ → Piece) → (both : ℕ → Bool) → Way → (there area : ℕ) → Type 0
+Found piece both way there area =
     let whole = piece (partner there area) there area in
-    (by there area piece both in_phases 0 ++ (by there area piece both in_phases 1
-      ++ (by there area piece both in_phases 2 ++ by there area piece both in_phases 3)) ≡ span whole)
-    × (set-by there area piece both in_phases 0
-      ++ (set-by there area piece both in_phases 1
-      ++ (set-by there area piece both in_phases 2 ++ set-by there area piece both in_phases 3))
+    (by there area piece both way 0 ++ (by there area piece both way 1
+      ++ (by there area piece both way 2 ++ by there area piece both way 3)) ≡ span whole)
+    × (set-by there area piece both way 0
+      ++ (set-by there area piece both way 1
+      ++ (set-by there area piece both way 2 ++ set-by there area piece both way 3))
       ≡ cond (both whole.len) (0 ∷ 1 ∷ []) (0 ∷ []))
 
-found : (piece : ℕ → ℕ → ℕ → Piece) (both : ℕ → Bool) (in_phases : Bool) (there : ℕ) → there < 4 → (area : ℕ) → area < 3
-    → Found piece both in_phases there area
-found piece both false = four _
+found : (piece : ℕ → ℕ → ℕ → Piece) (both : ℕ → Bool) (way : Way) (there : ℕ) → there < 4 → (area : ℕ) → area < 3
+    → Found piece both way there area
+found piece both Way.Turns = four _
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
-found piece both true = four _
+found piece both Way.FarFirst = four _
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+found piece both Way.Phases = four _
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+    (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
+found piece both Way.TwoPhases = four _
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
     (three _ (simp append-nil, simp append-nil) (simp append-nil, simp append-nil) (simp append-nil, simp append-nil))
@@ -235,6 +267,6 @@ found piece both true = four _
 
 -- Any schedule in which each rank goes through its partners.
 pub lands : (piece : ℕ → ℕ → ℕ → Piece) → Lands piece
-lands piece both in_phases there area some few =
-    let (bytes, flags) = found piece both in_phases there some area few in
-    (all-land there area piece both in_phases ∙ bytes, all-set there area piece both in_phases ∙ flags)
+lands piece both way there area some few =
+    let (bytes, flags) = found piece both way there some area few in
+    (all-land there area piece both way ∙ bytes, all-set there area piece both way ∙ flags)

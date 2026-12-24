@@ -2,6 +2,7 @@
 
 #include <cxxabi.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -17,10 +18,16 @@ namespace trace {
 namespace {
 
 constexpr size_t kPage = 65536;
+
+/// What the system maps at a time: 4 KiB on most computers, and 64 KiB on a Spark.
+size_t page() { static const size_t size = sysconf(_SC_PAGESIZE); return size; }
+
 #ifndef REALLY_COPIED
 #define REALLY_COPIED (4u << 20)
 #endif
 constexpr size_t kReallyCopied = REALLY_COPIED;   // Bigger copies only leave a line.
+bool (*also_copied)(size_t bytes) = nullptr;       // But not those that a test wants.
+bool really_copied(size_t bytes) { return bytes <= kReallyCopied || (also_copied && also_copied(bytes)); }
 
 struct Buffer { size_t bytes; const char* kind; int number; bool live; };
 
@@ -296,20 +303,44 @@ std::string digest(const void* from, size_t bytes) {
     return text + each;
 }
 
+void copy_too(bool (*wanted)(size_t bytes)) { also_copied = wanted; }
+
+// The same for a copy to this place. The numbers of pages are said themselves, so that `compare.py` knows what the GPU
+// has in its tables, however many pieces they are sent in.
+std::string digest(const void* to, const void* from, size_t bytes) {
+    uint64_t start = 0;
+    size_t size;
+    int number;
+    if (bytes % 4 != 0 || !whole(to, &start, &size, &number)) return digest(from, bytes);
+    {
+        Guard guard(state().lock);
+        const auto named = state().names.find(start);
+        if (named == state().names.end() || named->second != "d_page_tables") return digest(from, bytes);
+    }
+    std::vector<int32_t> pages(bytes / 4);
+    std::memcpy(pages.data(), from, bytes);
+    std::string text = " = pages";
+    for (size_t i = 0, end; i < pages.size(); i = end) {
+        for (end = i + 1; end < pages.size() && pages[end] == pages[end - 1] + 1;) ++end;
+        text += " " + std::to_string(pages[i]) + (end - i > 1 ? "*" + std::to_string(end - i) : "");
+    }
+    return text;
+}
+
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {
     // Memory that isn't a buffer is copied now, since it may be gone when a graph runs.
     std::vector<uint8_t> now;
-    if (!known(from) && bytes <= kReallyCopied) now.assign(static_cast<const uint8_t*>(from),
-                                                           static_cast<const uint8_t*>(from) + bytes);
+    if (!known(from) && really_copied(bytes)) now.assign(static_cast<const uint8_t*>(from),
+                                                         static_cast<const uint8_t*>(from) + bytes);
     size_t left = 0;
     if ((known(to, &left) && left < bytes) || (known(from, &left) && left < bytes)) {
         std::fprintf(stderr, "trace: a copy of %zu bytes passes the end of a buffer\n", bytes);
         std::abort();
     }
     step(s, std::string(waits ? "copy " : "copy-async ") + how + " " + at(to) + " <- " + at(from) + " "
-         + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(from, bytes) : ""),
+         + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(to, from, bytes) : ""),
          [=, now = std::move(now)] {
-             if (bytes > kReallyCopied) {
+             if (!really_copied(bytes)) {
                  // The host must not see old bytes, so what it could read becomes zeros.
                  if (!known(to)) std::memset(to, 0, bytes);
                  return;
@@ -330,8 +361,8 @@ void fill(Stream* s, void* to, int value, size_t bytes, size_t unit, bool waits)
          [=] {
              if (bytes <= kReallyCopied && unit == 1) { std::memset(to, value, bytes); return; }
              if (value != 0) return;
-             const uint64_t start = (reinterpret_cast<uint64_t>(to) + 4095) / 4096 * 4096;
-             const uint64_t end = (reinterpret_cast<uint64_t>(to) + bytes) / 4096 * 4096;
+             const uint64_t start = (reinterpret_cast<uint64_t>(to) + page() - 1) / page() * page();
+             const uint64_t end = (reinterpret_cast<uint64_t>(to) + bytes) / page() * page();
              std::memset(to, 0, start - reinterpret_cast<uint64_t>(to));
              if (end > start) madvise(reinterpret_cast<void*>(start), end - start, MADV_DONTNEED);
              if (end >= start) std::memset(reinterpret_cast<void*>(end), 0, reinterpret_cast<uint64_t>(to)
@@ -391,8 +422,8 @@ void launch(Stream* s, const Launch& l) {
                 continue;
             }
             // A struct may hold an address of the host's. A page that is there tells it from two small numbers.
-            if (offset % 8 == 0 && eight >> 40 && eight < (1ull << 47) &&
-                msync(reinterpret_cast<void*>(eight / 4096 * 4096), 1, MS_ASYNC) == 0) {
+            if (offset % 8 == 0 && eight >> 40 && eight < (1ull << 48) &&
+                msync(reinterpret_cast<void*>(eight / page() * page()), 1, MS_ASYNC) == 0) {
                 line += "host";
                 offset += 8;
                 continue;
@@ -458,6 +489,37 @@ void read_ptx(const char* text, size_t length) {
         state().kernels[symbol] = k;
     }
     if (read_code) read_code(text, length);
+}
+
+bool read_cubin(const char* image) {
+    // An ELF file. For each kernel it has a section `.nv.info.NAME` with entries: a byte for how the value is written,
+    // one for what it is, and two for its size, which are the value itself unless the first byte is 4. The sizes of the
+    // arguments are in those of kind 0x17: the index, the number, the offset, and in the upper 14 bits the size.
+    const auto get = [&](auto kind, size_t at) {
+        std::memcpy(&kind, image + at, sizeof kind);
+        return kind;
+    };
+    if (std::memcmp(image, "\x7f" "ELF\2\1", 6) != 0 || get(uint16_t{}, 18) != 190) return false;
+    const auto header = [&](size_t which) { return get(uint64_t{}, 40) + which * get(uint16_t{}, 58); };
+    const uint64_t names = get(uint64_t{}, header(get(uint16_t{}, 62)) + 24);
+    Guard guard(state().lock);
+    for (size_t which = 0; which < get(uint16_t{}, 60); ++which) {
+        const char* const name = image + names + get(uint32_t{}, header(which));
+        if (std::strncmp(name, ".nv.info.", 9) != 0) continue;
+        Kernel k{short_name(name + 9), name + 9, {}, true};
+        size_t at = get(uint64_t{}, header(which) + 24);
+        for (const size_t end = at + get(uint64_t{}, header(which) + 32); at < end;) {
+            const bool is_apart = image[at] == 4;
+            if (is_apart && image[at + 1] == 0x17) {
+                const size_t number = get(uint16_t{}, at + 8);
+                if (k.sizes.size() <= number) k.sizes.resize(number + 1);
+                k.sizes[number] = get(uint32_t{}, at + 12) >> 18;
+            }
+            at += 4 + (is_apart ? get(uint16_t{}, at + 2) : 0);
+        }
+        state().kernels[k.symbol] = k;
+    }
+    return true;
 }
 
 std::vector<std::pair<uint64_t, size_t>> buffers() {

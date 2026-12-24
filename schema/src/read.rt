@@ -1,0 +1,568 @@
+//! Reads a schema.
+//!
+//! `compile_node` in the original, up to the point where it puts its nodes into a table.
+
+ghost {
+    from Rattle.schema.specs use
+        FineLimits, about_list, about_number, about_object, about_text, add_type, allowed, among, at_most, count_in,
+        find, fits_length, free_numbers, has_key, is_note, keys_fine, limit_in, limits_in, made, may_nest, name_fine,
+        names_fine, names_part, need, note_fine, open_in, place_of, plain_of, properties, read, required_in, take_word,
+        types_in, types_of, words_in
+};
+ghost { from native.List use length };
+
+use crate::bounds::Limits;
+use crate::json::{Entry, Json};
+use crate::number::{read_number, Number};
+use crate::tree::{Plain, Property, Schema};
+use crate::words::{characters, copy, is, is_text, written};
+use grammar::node::{Numbers, Texts};
+use std::boxed::Box;
+use std::vec::Vec;
+
+/// `MAX_PROPERTIES`
+const MOST_NAMES: usize = 128;
+/// `MAX_PROP_NAME_BYTES`
+const LONGEST_NAME: usize = 512;
+/// `MAX_ENUM_ENTRIES`
+const MOST_WORDS: usize = 4096;
+
+/// The types that a schema names. A `number` may be a whole one too.
+#[derive(Clone, Copy)]
+pub struct Types {
+    pub object: bool,
+    pub list: bool,
+    pub text: bool,
+    pub whole: bool,
+    pub number: bool,
+    pub truth: bool,
+    pub null: bool,
+}
+
+/// What an `enum` has for these types.
+#[derive(Drop)]
+pub struct Words {
+    pub yes: bool,
+    pub no: bool,
+    pub null: bool,
+    pub texts: Vec<Vec<u8>>,
+    pub numbers: Vec<Vec<u8>>,
+}
+
+/// The names of an object. If a name has to be there and may not, it is `missing`.
+#[derive(Drop)]
+pub struct Kept {
+    pub names: Vec<Property>,
+    pub missing: bool,
+}
+
+const NO_TYPES: Types =
+    Types { object: false, list: false, text: false, whole: false, number: false, truth: false, null: false };
+const EVERY_TYPE: Types =
+    Types { object: true, list: true, text: true, whole: true, number: true, truth: true, null: true };
+
+/// The value under a name.
+#[total]
+fn find<'a>(entries: &'a [Entry], name: &[u8]) -> Option<&'a Json>
+    ensures { elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ find name.now entries.now }
+{
+    for entry in entries {
+        if is(&entry.key, name) {
+            return Some(&entry.value);
+        }
+    }
+    None
+}
+
+#[total]
+fn has_key(entries: &[Entry], name: &[u8]) -> bool
+    ensures { result ≡ has_key name.now entries.now }
+{
+    for entry in entries {
+        if is(&entry.key, name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Not twice the same type. `parse_type_bit`
+#[total]
+fn add_type(types: Types, name: &[u8]) -> Option<Types>
+    ensures { result ≡ add_type types name.now }
+{
+    if is(name, b"object") {
+        return if types.object { None } else { Some(Types { object: true, ..types }) };
+    }
+    if is(name, b"array") {
+        return if types.list { None } else { Some(Types { list: true, ..types }) };
+    }
+    if is(name, b"string") {
+        return if types.text { None } else { Some(Types { text: true, ..types }) };
+    }
+    if is(name, b"integer") {
+        return if types.whole { None } else { Some(Types { whole: true, ..types }) };
+    }
+    if is(name, b"number") {
+        return if types.number { None } else { Some(Types { number: true, ..types }) };
+    }
+    if is(name, b"boolean") {
+        return if types.truth { None } else { Some(Types { truth: true, ..types }) };
+    }
+    if is(name, b"null") {
+        return if types.null { None } else { Some(Types { null: true, ..types }) };
+    }
+    None
+}
+
+#[total]
+fn types_of(value: &Json) -> Option<Types>
+    ensures { result ≡ types_of value.now }
+{
+    match value {
+        Json::Str(name) => add_type(NO_TYPES, name),
+        Json::Arr(items) => {
+            if items.is_empty() {
+                return None;
+            }
+            let mut types = NO_TYPES;
+            for item in items {
+                let Json::Str(name) = item else { return None };
+                types = add_type(types, name)?;
+            }
+            Some(types)
+        }
+        _ => None,
+    }
+}
+
+/// The types that are named, or nothing if none have to be.
+#[total]
+fn types_in(value: Option<&Json>) -> Option<Option<Types>>
+    ensures { result ≡ types_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else { return Some(None) };
+    let types = types_of(value)?;
+    Some(Some(types))
+}
+
+/// Words that say nothing of a value.
+#[total]
+fn is_note(key: &[u8]) -> bool
+    ensures { result ≡ is_note key.now }
+{
+    is(key, b"title") || is(key, b"description") || is(key, b"$schema") || is(key, b"default")
+}
+
+#[total]
+fn note_fine(key: &[u8], value: &Json) -> bool
+    ensures { result ≡ note_fine key.now value.now }
+{
+    let is_text = match value {
+        Json::Str(_) => true,
+        _ => false,
+    };
+    is_text || !(is(key, b"title") || is(key, b"description") || is(key, b"$schema"))
+}
+
+#[total]
+fn about_object(key: &[u8]) -> bool
+    ensures { result ≡ about_object key.now }
+{
+    is(key, b"properties") || is(key, b"required") || is(key, b"additionalProperties")
+}
+
+#[total]
+fn about_list(key: &[u8]) -> bool
+    ensures { result ≡ about_list key.now }
+{
+    is(key, b"items") || is(key, b"minItems") || is(key, b"maxItems")
+}
+
+#[total]
+fn about_text(key: &[u8]) -> bool
+    ensures { result ≡ about_text key.now }
+{
+    is(key, b"minLength") || is(key, b"maxLength")
+}
+
+#[total]
+fn about_number(key: &[u8]) -> bool
+    ensures { result ≡ about_number key.now }
+{
+    is(key, b"minimum") || is(key, b"maximum") || is(key, b"exclusiveMinimum") || is(key, b"exclusiveMaximum")
+}
+
+/// Whether this word may be there with these types. `keyword_allowed_for_mask`
+#[total]
+fn allowed(types: &Option<Types>, key: &[u8]) -> bool
+    ensures { result ≡ allowed types.now key.now }
+{
+    if is_note(key) || is(key, b"enum") {
+        return true;
+    }
+    match types {
+        None => false,
+        Some(types) => {
+            is(key, b"type") || (types.object && about_object(key)) || (types.list && about_list(key))
+                || (types.text && about_text(key)) || ((types.whole || types.number) && about_number(key))
+        }
+    }
+}
+
+/// Whether all words may be there, and each of them only once.
+#[total]
+fn keys_fine(types: &Option<Types>, entries: &[Entry]) -> bool
+    ensures { result ≡ keys_fine types.now [] entries.now }
+{
+    let mut at = 0;
+    while at < entries.len() {
+        let entry = &entries[at];
+        if !allowed(types, &entry.key)
+            || !note_fine(&entry.key, &entry.value)
+            || has_key(entries.split_at(at).0, &entry.key)
+        {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether some value has room here. If only objects and lists are right, and none may begin, that is a mistake.
+#[total]
+fn may_nest(types: &Option<Types>, room: usize) -> bool
+    ensures { result ≡ may_nest types.now room }
+{
+    match types {
+        None => true,
+        Some(types) => room != 1 || types.text || types.whole || types.number || types.truth || types.null,
+    }
+}
+
+#[total]
+fn name_fine(name: &[u8]) -> bool
+    ensures { result ≡ name_fine name.now }
+{
+    name.len() <= LONGEST_NAME && is_text(name)
+}
+
+#[total]
+fn names_fine(entries: &[Entry]) -> bool
+    ensures { result ≡ names_fine [] entries.now }
+{
+    let mut at = 0;
+    while at < entries.len() {
+        let entry = &entries[at];
+        if !name_fine(&entry.key) || has_key(entries.split_at(at).0, &entry.key) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+#[total]
+fn among(names: &[Vec<u8>], name: &[u8]) -> bool
+    ensures { result ≡ among name.now names.now }
+{
+    for other in names {
+        if is(other, name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The names that have to be there, each of them once.
+#[total]
+fn required_in(value: Option<&Json>) -> Option<Vec<Vec<u8>>>
+    ensures { result ≡ required_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let mut names = Vec::new();
+    let Some(value) = value else { return Some(names) };
+    let Json::Arr(items) = value else { return None };
+    if items.len() > MOST_NAMES {
+        return None;
+    }
+    for item in items {
+        let Json::Str(name) = item else { return None };
+        if !name_fine(name) || among(names.as_slice(), name) {
+            return None;
+        }
+        names.push(copy(name));
+    }
+    Some(names)
+}
+
+/// Whether there may be other names. There may if nothing is said of it.
+#[total]
+fn open_in(value: Option<&Json>) -> Option<bool>
+    ensures { result ≡ open_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else { return Some(true) };
+    match value {
+        Json::Bool(more) => Some(*more),
+        _ => None,
+    }
+}
+
+/// The number of the property with this name.
+#[total]
+fn place_of(names: &[Property], name: &[u8]) -> Option<usize>
+    ensures { result ≡ place_of name.now names.now }
+    ensures inside { (at : _) → result ≡ Some at → at < length names.now }
+{
+    let mut at = 0;
+    while at < names.len() {
+        if is(&names[at].name, name) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Requires one name. If it isn't a property, it may have any value, or it may not be there at all.
+#[total]
+fn need(room: usize, more: bool, kept: Kept, name: &[u8]) -> Option<Kept>
+    ensures { result ≡ need room more kept name.now }
+{
+    let Kept { names, missing } = kept;
+    let mut names = names;
+    if let Some(at) = place_of(names.as_slice(), name) {
+        names[at].required = true;
+        return Some(Kept { names, missing });
+    }
+    if !more {
+        return Some(Kept { names, missing: true });
+    }
+    if room <= 1 {
+        return Some(Kept { names, missing });
+    }
+    if names.len() >= MOST_NAMES {
+        return None;
+    }
+    names.push(Property { name: copy(name), required: true, value: Schema::Any });
+    Some(Kept { names, missing })
+}
+
+#[total]
+fn names_part(entries: &[Entry], room: usize, names: Vec<Property>, more: bool) -> Option<Kept>
+    ensures { result ≡ names_part room entries.now names more }
+{
+    let required = required_in(find(entries, b"required"))?;
+    let mut kept = Kept { names, missing: false };
+    for name in &required {
+        kept = need(room, more, kept, name)?;
+    }
+    Some(kept)
+}
+
+/// A whole number that isn't negative, if there is one. `parse_non_neg_u64`
+#[total]
+fn count_in(value: Option<&Json>) -> Option<Option<u64>>
+    ensures { result ≡ count_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else { return Some(None) };
+    let Json::Num(text) = value else { return None };
+    let count = read_number(text)?.natural()?;
+    Some(Some(count))
+}
+
+/// A number, if there is one. `parse_dec_bound`
+#[total]
+fn limit_in(value: Option<&Json>) -> Option<Option<Number>>
+    ensures { result ≡ limit_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else { return Some(None) };
+    let Json::Num(text) = value else { return None };
+    let limit = read_number(text)?;
+    Some(Some(limit))
+}
+
+#[total]
+fn limits_in(entries: &[Entry]) -> Option<Limits>
+    ensures { result ≡ limits_in entries.now }
+    ensures fine { (it : _) → result ≡ Some it → FineLimits it }
+{
+    let minimum = limit_in(find(entries, b"minimum"))?;
+    let over = limit_in(find(entries, b"exclusiveMinimum"))?;
+    let maximum = limit_in(find(entries, b"maximum"))?;
+    let under = limit_in(find(entries, b"exclusiveMaximum"))?;
+    Some(Limits { minimum, over, maximum, under })
+}
+
+#[total]
+fn at_most(count: u64, most: Option<u64>) -> bool
+    ensures { result ≡ at_most count most }
+{
+    match most {
+        None => true,
+        Some(most) => count <= most,
+    }
+}
+
+#[total]
+fn fits_length(least: u64, most: Option<u64>, text: &[u8]) -> bool
+    ensures { result ≡ fits_length least most text.now }
+{
+    let count = characters(text) as u64;
+    least <= count && at_most(count, most)
+}
+
+/// Takes another value of an `enum`, if it has one of the types, and is as long or as large as it has to be.
+#[total]
+fn take_word(types: Types, least: u64, most: Option<u64>, limits: &Limits, words: Words, item: &Json) -> Option<Words>
+    requires { FineLimits limits.now }
+    ensures { result ≡ take_word types least most limits.now words item.now }
+{
+    let mut words = words;
+    match item {
+        Json::Null => words.null = words.null || types.null,
+        Json::Bool(is) => {
+            if *is {
+                words.yes = words.yes || types.truth;
+            } else {
+                words.no = words.no || types.truth;
+            }
+        }
+        Json::Str(text) => {
+            if !is_text(text) {
+                return None;
+            }
+            if types.text && fits_length(least, most, text) {
+                words.texts.push(written(text));
+            }
+        }
+        Json::Num(text) => {
+            if types.whole || types.number {
+                let number = read_number(text)?;
+                if (types.number || number.is_whole()) && limits.within(&number) {
+                    words.numbers.push(copy(text));
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(words)
+}
+
+/// The values of an `enum`, if there is one.
+#[total]
+fn words_in(types: Types, least: u64, most: Option<u64>, limits: &Limits, value: Option<&Json>) -> Option<Option<Words>>
+    requires { FineLimits limits.now }
+    ensures { result ≡ words_in types least most limits.now (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else { return Some(None) };
+    let Json::Arr(items) = value else { return None };
+    if items.is_empty() || items.len() > MOST_WORDS {
+        return None;
+    }
+    let mut words = Words { yes: false, no: false, null: false, texts: Vec::new(), numbers: Vec::new() };
+    for item in items {
+        words = take_word(types, least, most, limits, words, item)?;
+    }
+    Some(Some(words))
+}
+
+/// The numbers that are within the limits, if there are any.
+#[total]
+fn free_numbers(fractions: bool, limits: &Limits) -> Numbers
+    ensures { result ≡ free_numbers fractions limits.now }
+{
+    if limits.is_open() {
+        return Numbers::Any { fractions };
+    }
+    let range = limits.range();
+    if range.some_number(fractions) { Numbers::Within { fractions, range } } else { Numbers::Never }
+}
+
+#[total]
+fn plain_of(types: Types, least: u64, most: Option<u64>, limits: &Limits, words: Option<Words>) -> Plain
+    ensures { result ≡ plain_of types least most limits.now words }
+{
+    match words {
+        None => {
+            let text = if types.text && at_most(least, most) { Texts::Any { least, most } } else { Texts::Never };
+            let number = if types.whole || types.number {
+                free_numbers(types.number, limits)
+            } else {
+                Numbers::Never
+            };
+            Plain { yes: types.truth, no: types.truth, null: types.null, text, number }
+        }
+        Some(words) => {
+            let Words { yes, no, null, texts, numbers } = words;
+            let text = if texts.is_empty() { Texts::Never } else { Texts::These(texts) };
+            let number = if numbers.is_empty() { Numbers::Never } else { Numbers::These(numbers) };
+            Plain { yes, no, null, text, number }
+        }
+    }
+}
+
+/// Puts a schema together. The schemas inside were read already.
+#[total]
+fn made(room: usize, entries: &[Entry], types: Option<Types>, names: Vec<Property>, items: Schema) -> Option<Schema>
+    ensures { result ≡ made room entries.now types names items }
+{
+    let more = open_in(find(entries, b"additionalProperties"))?;
+    let kept = names_part(entries, room, names, more)?;
+    let least = count_in(find(entries, b"minItems"))?.unwrap_or(0);
+    let most = count_in(find(entries, b"maxItems"))?;
+    let shortest = count_in(find(entries, b"minLength"))?.unwrap_or(0);
+    let longest = count_in(find(entries, b"maxLength"))?;
+    let limits = limits_in(entries)?;
+    let types = types.unwrap_or(EVERY_TYPE);
+    let words = words_in(types, shortest, longest, &limits, find(entries, b"enum"))?;
+    let may_nest = words.is_none();
+    let plain = plain_of(types, shortest, longest, &limits, words);
+    Some(Schema::Of {
+        plain,
+        object: may_nest && types.object && !kept.missing,
+        names: kept.names,
+        more,
+        list: may_nest && types.list && at_most(least, most),
+        items: Box::new(items),
+        least,
+        most,
+    })
+}
+
+/// `room` is how many objects and lists may still be inside of each other, and one more. It is 0 if no value gets here.
+#[total]
+pub fn read(schema: &Json, room: usize) -> Option<Schema>
+    ensures { result ≡ read schema.now room }
+{
+    let Json::Obj(entries) = schema else { return None };
+    let types = types_in(find(entries, b"type"))?;
+    if !keys_fine(&types, entries) || !may_nest(&types, room) {
+        return None;
+    }
+    let inside = room.saturating_sub(1);
+    let names = match find(entries, b"properties") {
+        None => Vec::new(),
+        Some(value) => properties(value, inside)?,
+    };
+    let items = match find(entries, b"items") {
+        None => Schema::Any,
+        Some(value) => read(value, inside)?,
+    };
+    made(room, entries, types, names, items)
+}
+
+#[total]
+fn properties(value: &Json, room: usize) -> Option<Vec<Property>>
+    ensures { result ≡ properties value.now room }
+{
+    let Json::Obj(entries) = value else { return None };
+    if entries.len() > MOST_NAMES || !names_fine(entries) {
+        return None;
+    }
+    let mut names = Vec::new();
+    for entry in entries {
+        let value = read(&entry.value, room)?;
+        names.push(Property { name: copy(&entry.key), required: false, value });
+    }
+    Some(names)
+}

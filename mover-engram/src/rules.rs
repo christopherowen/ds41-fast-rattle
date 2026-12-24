@@ -179,90 +179,140 @@ pub fn runs(pages: &[u64]) -> Vec<Run> {
     found
 }
 
-/// A slot, and the slots that were used just before and after it.
+/// A slot, and what follows it in two lists. Rows and slots have 32 bits, since a table has fewer rows.
 #[derive(Clone, Copy)]
 struct Link {
-    row: u64,
-    newer: usize,
-    older: usize,
-}
-
-/// Which rows are kept in memory, and in which slot: `SessionEngramReplayCache`. If no slot is free, a new row gets
-/// that of the row that wasn't used for longest.
-pub struct Cache {
-    slots: HashMap<u64, usize>,
-    /// One for each slot in use. They form a list, from the one that was used last to the oldest one.
-    links: Vec<Link>,
-    newest: usize,
-    oldest: usize,
-    room: usize,
+    row: u32,
+    /// The slots that were used just after and before it.
+    newer: u32,
+    older: u32,
+    /// Another slot whose row has the same place in the index.
+    next: u32,
 }
 
 /// Stands for no slot.
-const NONE: usize = usize::MAX;
+const NONE: u32 = u32::MAX;
+
+/// Which rows are kept in memory, and in which slot: `SessionEngramReplayCache`. If no slot is free, a new row gets
+/// that of the row that wasn't used for longest.
+///
+/// It has all its memory from the start, `Cache::EACH` bytes for each slot, so it doesn't grow while the mover runs.
+pub struct Cache {
+    /// The first slot of each place in the index. There are as many places as slots.
+    first: Vec<u32>,
+    /// One for each slot. Those in use form a list, from the one that was used last to the oldest one.
+    links: Vec<Link>,
+    used: usize,
+    newest: u32,
+    oldest: u32,
+}
 
 impl Cache {
-    pub fn new(room: usize) -> Self {
-        Self { slots: HashMap::new(), links: Vec::new(), newest: NONE, oldest: NONE, room }
+    pub const EACH: usize = size_of::<Link>() + size_of::<u32>();
+
+    /// `None` if there is no memory for so many slots.
+    pub fn new(room: usize) -> Option<Self> {
+        let (mut first, mut links) = (Vec::new(), Vec::new());
+        if u32::try_from(room).is_ok_and(|room| room < NONE) {
+            first.try_reserve_exact(room).ok()?;
+            links.try_reserve_exact(room).ok()?;
+            // This writes to all of it, so that the system finds the memory now.
+            first.resize(room, NONE);
+            links.resize(room, Link { row: NONE, newer: NONE, older: NONE, next: NONE });
+            return Some(Self { first, links, used: 0, newest: NONE, oldest: NONE });
+        }
+        None
     }
 
     pub fn room(&self) -> usize {
-        self.room
+        self.links.len()
     }
 
     /// The slots of these rows, and `None` for those that aren't there. They count as used, the last one as the latest.
     pub fn look(&mut self, rows: &[u64]) -> Vec<Option<usize>> {
-        rows.iter().map(|&row| self.touch(row)).collect()
+        rows.iter().map(|&row| self.touch(row).map(|slot| slot as usize)).collect()
     }
 
     /// Gives each of these rows a slot, and its bytes have to go there before the cache is used again. No row of the
     /// batch loses its slot to another one, since they differ and there is room for them.
     pub fn keep(&mut self, rows: &[u64]) -> Vec<usize> {
-        assert!(rows.len() <= self.room, "{} rows for a cache of {}", rows.len(), self.room);
-        rows.iter().map(|&row| self.touch(row).unwrap_or_else(|| self.add(row))).collect()
+        assert!(rows.len() <= self.room(), "{} rows for a cache of {}", rows.len(), self.room());
+        rows.iter().map(|&row| self.touch(row).unwrap_or_else(|| self.add(row)) as usize).collect()
     }
 
-    fn touch(&mut self, row: u64) -> Option<usize> {
-        let slot = *self.slots.get(&row)?;
+    /// Where the slots of a row are listed. Neighbours in the table go to places far from each other.
+    fn place(&self, row: u32) -> usize {
+        let mixed = u64::from(row.wrapping_mul(0x9E37_79B1));
+        ((mixed * self.first.len() as u64) >> 32) as usize
+    }
+
+    fn touch(&mut self, row: u64) -> Option<u32> {
+        let row = u32::try_from(row).ok()?;
+        let mut slot = *self.first.get(self.place(row))?;
+        while slot != NONE && self.links[slot as usize].row != row {
+            slot = self.links[slot as usize].next;
+        }
+        if slot == NONE {
+            return None;
+        }
         self.take_out(slot);
         self.put_first(slot);
         Some(slot)
     }
 
-    fn add(&mut self, row: u64) -> usize {
-        let slot = if self.links.len() < self.room {
-            self.links.push(Link { row, newer: NONE, older: NONE });
-            self.links.len() - 1
+    /// Only for a row that isn't there.
+    fn add(&mut self, row: u64) -> u32 {
+        let row = u32::try_from(row).expect("a table has fewer rows");
+        let slot = if self.used < self.room() {
+            self.used += 1;
+            self.used as u32 - 1
         } else {
             let slot = self.oldest;
             self.take_out(slot);
-            self.slots.remove(&self.links[slot].row);
-            self.links[slot].row = row;
+            self.forget(slot);
             slot
         };
-        self.slots.insert(row, slot);
+        let place = self.place(row);
+        let next = std::mem::replace(&mut self.first[place], slot);
+        (self.links[slot as usize].row, self.links[slot as usize].next) = (row, next);
         self.put_first(slot);
         slot
     }
 
-    fn take_out(&mut self, slot: usize) {
-        let Link { newer, older, .. } = self.links[slot];
+    /// Takes a slot out of the index.
+    fn forget(&mut self, slot: u32) {
+        let Link { row, next, .. } = self.links[slot as usize];
+        let place = self.place(row);
+        if self.first[place] == slot {
+            self.first[place] = next;
+            return;
+        }
+        let mut before = self.first[place] as usize;
+        while self.links[before].next != slot {
+            before = self.links[before].next as usize;
+        }
+        self.links[before].next = next;
+    }
+
+    /// Takes a slot out of the order of use.
+    fn take_out(&mut self, slot: u32) {
+        let Link { newer, older, .. } = self.links[slot as usize];
         match newer {
             NONE => self.newest = older,
-            newer => self.links[newer].older = older,
+            newer => self.links[newer as usize].older = older,
         }
         match older {
             NONE => self.oldest = newer,
-            older => self.links[older].newer = newer,
+            older => self.links[older as usize].newer = newer,
         }
     }
 
-    fn put_first(&mut self, slot: usize) {
+    fn put_first(&mut self, slot: u32) {
         let older = std::mem::replace(&mut self.newest, slot);
-        (self.links[slot].newer, self.links[slot].older) = (NONE, older);
+        (self.links[slot as usize].newer, self.links[slot as usize].older) = (NONE, older);
         match older {
             NONE => self.oldest = slot,
-            older => self.links[older].newer = slot,
+            older => self.links[older as usize].newer = slot,
         }
     }
 }
@@ -428,10 +478,46 @@ mod tests {
 
     #[test]
     fn a_full_cache_gives_up_the_oldest_row() {
-        let mut cache = Cache::new(3);
+        let mut cache = Cache::new(3).expect("there is memory");
         assert_eq!(cache.keep(&[10, 11, 12]), [0, 1, 2]);
         assert_eq!(cache.look(&[10, 99]), [Some(0), None]);
         assert_eq!(cache.keep(&[13, 14]), [1, 2]);
         assert_eq!(cache.look(&[11, 12, 13, 14, 10]), [None, None, Some(1), Some(2), Some(0)]);
+    }
+
+    /// Memory that this process has written to and still holds, in MiB.
+    fn held_mib() -> u64 {
+        let text = std::fs::read_to_string("/proc/self/status").expect("Linux has this");
+        let line = text.lines().find_map(|line| line.strip_prefix("RssAnon:")).expect("a process has memory");
+        line.trim().trim_end_matches(" kB").parse::<u64>().expect("a number") / 1024
+    }
+
+    /// Takes a minute: `cargo test --release -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs 900 MiB"]
+    fn the_index_of_a_full_cache_does_not_grow() {
+        // One layer's half of 24 GiB.
+        let room = (12usize << 30) / (ROW as usize + Cache::EACH);
+        let before = held_mib();
+        let mut cache = Cache::new(room).expect("there is memory");
+        let start = held_mib() - before;
+        assert!(start.abs_diff((room * Cache::EACH) as u64 >> 20) <= 2, "{start} MiB at the start");
+        let (rows, mut row) = (99_000_000, 0);
+        for turn in 1..=4 * room / 4096 {
+            // Every row of the table once, in an order without neighbours, and then again.
+            let batch = std::iter::repeat_with(|| {
+                row = (row + 61_803_397) % rows;
+                row
+            });
+            let batch: Vec<u64> = batch.take(4096).collect();
+            let missing: Vec<u64> =
+                cache.look(&batch).iter().zip(&batch).filter(|(slot, _)| slot.is_none()).map(|(_, &row)| row).collect();
+            cache.keep(&missing);
+            if turn % (room / 4096) == 0 {
+                let now = held_mib() - before;
+                println!("{room} slots, {} rows: {now} MiB", turn * 4096);
+                assert!(now <= start + 2, "the index has grown from {start} to {now} MiB");
+            }
+        }
     }
 }

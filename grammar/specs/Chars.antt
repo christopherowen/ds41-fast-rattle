@@ -1,0 +1,75 @@
+-- How `src/chars.rt` reads a character.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Texts use escaped, first_byte, hex_digit, is_high, is_low, joined, utf8
+from Rattle.grammar.types use chars-Char as Char, chars-Lead as Lead, chars-Means as Means, chars-Read as Read
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub lead_of : Option (ℕ × ℕ × ℕ) → Option Lead
+lead_of none = none
+lead_of (some (left, low, high)) = some (record { left = left; low = low; high = high; })
+
+abbrev pub lead : ℕ → Option Lead
+lead c = lead_of (first_byte c)
+
+abbrev pub step_hex : (value c : ℕ) → Option ℕ
+step_hex value c = elim (hex_digit c) [ none ↦ none | some digit ↦ some (value % 4096 * 16 + digit) ]
+
+abbrev pub quiet : Char → Option Read
+quiet next = some (record { next = next; means = Means.Nothing; })
+
+abbrev pub step_lead : ℕ → Option Lead → Option Read
+step_lead _ none = none
+step_lead c (some lead) = some (record {
+  next = cond (eqb lead.left 0) Char.Between (Char.Raw lead.left lead.low lead.high);
+  means = Means.Byte c;
+})
+
+abbrev pub step_escaped : Option ℕ → Option Read
+step_escaped none = none
+step_escaped (some means) = some (record { next = Char.Between; means = Means.Byte means; })
+
+abbrev pub after_digit : (left : ℕ) → Option ℕ → Option Read
+after_digit _ none = none
+after_digit left (some value) =
+    cond (ltb 1 left) (cond (eqb left 3 && eqb (value / 4) 55) none (quiet (Char.Hex (left - 1) value)))
+      (cond (is_high value) (quiet (Char.Pair value))
+        (cond (is_low value) none (some (record { next = Char.Between; means = Means.Scalar value; }))))
+
+abbrev pub after_second : (high left : ℕ) → Option ℕ → Option Read
+after_second _ _ none = none
+after_second high left (some value) =
+    cond (ltb 1 left)
+      (cond ((eqb left 4 && not (eqb value 13)) || (eqb left 3 && not (eqb (value / 4) 55))) none
+        (quiet (Char.PairHex high (left - 1) value)))
+      (cond (is_low value) (some (record { next = Char.Between; means = Means.Scalar (joined high value); })) none)
+
+abbrev pub step_char : Char → ℕ → Option Read
+step_char Char.Between c = cond (eqb c 92) (quiet Char.Escape) (step_lead c (lead c))
+step_char (Char.Raw left low high) c =
+    cond (ltb c low || ltb high c) none
+      (some (record { next = cond (ltb 1 left) (Char.Raw (left - 1) 128 191) Char.Between; means = Means.Byte c; }))
+step_char Char.Escape c = cond (eqb c 117) (quiet (Char.Hex 4 0)) (step_escaped (escaped c))
+step_char (Char.Hex left value) c = after_digit left (step_hex value c)
+step_char (Char.Pair high) c = cond (eqb c 92) (quiet (Char.PairEscape high)) none
+step_char (Char.PairEscape high) c = cond (eqb c 117) (quiet (Char.PairHex high 4 0)) none
+step_char (Char.PairHex high left value) c = after_second high left (step_hex value c)
+
+abbrev pub bytes_of : Means → List ℕ
+bytes_of Means.Nothing = []
+bytes_of (Means.Byte c) = [ c ]
+bytes_of (Means.Scalar c) = utf8 c
+
+-- UTF-8 has four bytes for these.
+abbrev pub SmallMeans : Means → Type 0
+SmallMeans (Means.Scalar c) = c < 1114112
+SmallMeans _ = Unit {0}
+
+abbrev pub SmallRead : Option Read → Type 0
+SmallRead none = Unit {0}
+SmallRead (some read) = SmallMeans read.means

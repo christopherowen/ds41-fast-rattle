@@ -302,3 +302,17 @@ home.port + rank as u16)
     if are_peers(found.as_slice()) && are_same(text_of(found.as_slice()).as_slice(), whole.as_slice()) {
 =>
     if are_peers(found.as_slice()) {
+----
+        Some(now) if now < deadline => deadline - now,
+        _ => 0,
+=>
+        Some(now) if now < deadline => deadline - now,
+        _ => 1,
+----
+    let mut span = clock::span(time_left(clock::now(), deadline));
+=>
+    let left = time_left(clock::now(), deadline);
+    if left == 0 {
+        return answers(all.as_slice());
+    }
+    let mut span = clock::span(left);

@@ -424,6 +424,7 @@ static pid_t proxy(u32 port, Harm harm, u32 after) {
 // ---- Rounds
 
 static u64 passed_on = 0;
+static u64 looked_late = 0;
 static double noticed_kill = 0, noticed_gone = 0;
 static u64 votes_yes = 0, votes_no = 0, broken = 0, rounds = 0;
 
@@ -466,23 +467,42 @@ static void good_round(Cluster &c, u32 most_delay) {
     if (kind >= 5) {
         // Rank 0 passes words on, and each worker replies something else.
         bool with_ready = one_in(2);
-        List words = random_words(one_in(30) ? below(300000) : below(60)), all{1};
-        for (int rank : c.order()) {
-            pause();
-            ask(c.ranks[rank], rank ? with_ready ? List{14, kTime} : List{11, kTime, kTime} : join({10, kTime}, words), kTime);
+        // Everything is there before a rank waits, and its deadline is over by then. It still has to see what is there.
+        bool is_late = with_ready && one_in(3);
+        List words = random_words(!is_late && one_in(30) ? below(300000) : below(60)), all{1};
+        if (is_late) {
+            ask(c.ranks[0], join({10, kTime}, words), kTime);
+            expect(c.ranks[0], {1}, "words that go out before anybody waits");
+            rest_ms(20);
+            for (int rank = 1; rank < kRanks; ++rank) ask(c.ranks[rank], {14, 0}, kTime);
+            for (int rank = 1; rank < kRanks; ++rank) expect(c.ranks[rank], join({1}, words), "words that came before the wait");
+        } else {
+            for (int rank : c.order()) {
+                pause();
+                ask(c.ranks[rank], rank ? with_ready ? List{14, kTime} : List{11, kTime, kTime} : join({10, kTime}, words), kTime);
+            }
+            for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? join({1}, words) : List{1}, "words");
         }
-        for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? join({1}, words) : List{1}, "words");
         std::vector<List> own(1);
         for (int rank = 1; rank < kRanks; ++rank) {
-            own.push_back(random_words(one_in(30) ? below(100000) : below(8)));
+            own.push_back(random_words(!is_late && one_in(30) ? below(100000) : below(8)));
             all.push_back((u32)own.back().size());
             all = join(all, own.back());
         }
-        for (int rank : c.order()) {
-            pause();
-            ask(c.ranks[rank], rank ? join({12, kTime}, own[rank]) : List{with_ready ? 14u : 13u, kTime}, kTime);
+        if (is_late) {
+            for (int rank = 1; rank < kRanks; ++rank) ask(c.ranks[rank], join({12, kTime}, own[rank]), kTime);
+            for (int rank = 1; rank < kRanks; ++rank) expect(c.ranks[rank], {1}, "a reply before anybody waits");
+            rest_ms(20);
+            ask(c.ranks[0], {14, 0}, kTime);
+            expect(c.ranks[0], all, "replies that came before the wait");
+            ++looked_late;
+        } else {
+            for (int rank : c.order()) {
+                pause();
+                ask(c.ranks[rank], rank ? join({12, kTime}, own[rank]) : List{with_ready ? 14u : 13u, kTime}, kTime);
+            }
+            for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? List{1} : all, "the replies");
         }
-        for (int rank = 0; rank < kRanks; ++rank) expect(c.ranks[rank], rank ? List{1} : all, "the replies");
         ++passed_on;
     } else if (kind <= 1) {
         List votes;
@@ -887,8 +907,9 @@ int main(int count_of_args, char **args) {
     }
     printf("%lu clusters, %lu rounds: %lu ranks heard yes, %lu no, and %lu broke\n", (unsigned long)count,
            (unsigned long)rounds, (unsigned long)votes_yes, (unsigned long)votes_no, (unsigned long)broken);
-    printf("%lu times words were passed on. A killed rank was noticed after %.0f ms at most, and a computer that was gone after %.0f\n",
-           (unsigned long)passed_on, noticed_kill, noticed_gone);
+    printf("%lu times words were passed on, %lu of them to ranks that waited too late. A killed rank was noticed after %.0f ms at most, "
+           "and a computer that was gone after %.0f\n",
+           (unsigned long)passed_on, (unsigned long)looked_late, noticed_kill, noticed_gone);
     std::sort(lateness.begin(), lateness.end());
     size_t late = lateness.end() - std::upper_bound(lateness.begin(), lateness.end(), 0.0);
     printf("%zu answers, of which %zu came after their deadline: by %.1f ms at most, and all but 1 in 100 by %.1f ms\n[PASS]\n",

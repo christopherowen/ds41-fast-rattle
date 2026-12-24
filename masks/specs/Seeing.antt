@@ -1,0 +1,26 @@
+-- Rows that were made already.
+
+from Prim.Native.Nat use ℕ
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs.Rows use RowFor
+from Rattle.masks.specs.Tokens use may_come
+from Rattle.masks.types use seen-Kept as Kept, seen-Seen as Seen
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use cond, not, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- With one more row. The others go if they have another width, or if there are too many.
+abbrev pub kept : Seen → State → List ℕ → (width : ℕ) → Seen
+kept seen state row width = record {
+  width = width;
+  rows = cond (not (eqb seen.width width) || leb 256 (length seen.rows)) [] seen.rows ++ [ record { state = state; row = row; } ];
+}
+
+-- Each row is that of its state.
+abbrev pub SeenRight : Grammar → (words : List (List ℕ)) → (end : ℕ) → Seen → Type 0
+SeenRight g words end seen =
+    (i : ℕ) (it : Kept) → get_elem? seen.rows i ≡ some it → RowFor (may_come g words end (some it.state)) seen.width (some it.row)

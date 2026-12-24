@@ -217,7 +217,8 @@ impl<T> Deref for Fixed<T> {
 }
 
 impl<T: Plain> Fixed<T> {
-    /// Some of its bytes, as other elements and with a name of their own.
+    /// Some of its bytes, as other elements and with a name of their own. If that is the name of the whole, the trace
+    /// says where in it they are.
     pub fn part<U: Plain>(&self, name: &str, bytes: Range<usize>) -> Result<Fixed<U>> {
         let all = self.len * size_of::<T>();
         check!(bytes.start <= bytes.end && bytes.end <= all, "`{name}` isn't inside of `{}`", self.name);
@@ -226,7 +227,7 @@ impl<T: Plain> Fixed<T> {
         check!(bytes.len().is_multiple_of(size_of::<U>()), "`{name}` ends inside of an element");
         check!(address.is_multiple_of(align_of::<U>() as u64), "`{name}` isn't aligned for its elements");
         // An empty part may start where something else does.
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && name != self.name() {
             self.memory.device.name(Named::Bytes(address), name);
         }
         Ok(Fixed(Buffer { memory: Rc::clone(&self.memory), name: name.into(), start, len, kind: PhantomData }))
@@ -479,6 +480,13 @@ impl Device {
 impl<T: Plain> Buffer<T> {
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    /// Takes the buffer out of what has it, so that a stream can write to it while the rest is in use. No elements stay
+    /// behind.
+    pub fn take(&mut self) -> Self {
+        let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
+        std::mem::replace(self, Self { memory, name, start: 0, len: 0, kind: PhantomData })
     }
 
     pub fn is_empty(&self) -> bool {

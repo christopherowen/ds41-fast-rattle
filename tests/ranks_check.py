@@ -30,7 +30,7 @@ import time
 CLUSTERS, SEED, LEAD, ENGINE = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 LOAD, MAP, UNMAP, WARM, KEEP, FORGET, RESET, STOP = 1, 2, 3, 4, 10, 12, 13, 17
 DONE, FULL, FAILED = [1, 0], [2, 0], [5, 2, 3, 0x796877]
-MAP = '/etc/sparknet/ring4.map'
+CABLES = '/etc/sparknet/ring4.map'
 # On a slow computer, or under an emulator, all may take longer.
 SLOWER = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 MOST, SOON = 700 * SLOWER, 15 * SLOWER
@@ -128,7 +128,7 @@ class Cluster:
                 '--leader': f'127.0.0.1:{port}', '--card': 'rocep1s0f0', '--other-card': 'roceP2p1s0f0', '--gid': 3, '--cpu': 'none',
                 '--pack': f'/packs/rank{rank}.ds41', '--tokenizer': '/t', '--port': 8199, '--slots': 64, '--kv-tokens': 20971520,
                 '--max-model-len': 1048576, '--floor-mib': 3072, '--chain': 4, '--checkpoints-mib': 256,
-                '--map': MAP if cables else 'none',
+                '--map': CABLES if cables else 'none',
             }
             if change == ('missing', rank):
                 self.engines.append(None)
@@ -284,7 +284,7 @@ def one(seed, port):
             got = mover.got
             assert [order[0] for order in got] == [1, 36 if cables else 33, 34, 35], f'mover {rank} got {got}'
             assert got[0] == load(rank)
-            if cables: assert got[1] == [36, len(text(MAP)), *text(MAP)]
+            if cables: assert got[1] == [36, len(text(CABLES)), *text(CABLES)]
             else: assert got[1][:3] == [33, got[1][1], 3] and got[1][1:] == cluster.movers[0].got[1][1:]
             assert got[2] == cluster.movers[0].got[2] and got[2][1] == 4 * size
             assert all(got[2][2 + size * other:][:size] == offers[other][2:] for other in range(4)), 'the offers are mixed up'
