@@ -382,6 +382,10 @@ class Launch(unittest.TestCase):
         self.assertEqual(status, 0, said)
         self.assertIn('rank 3 (d): ~/ds41-run/engine --rank 3 --pack ~/my packs/rank3.ds41', said)
         self.assertEqual((said.count('--cpu 7'), said.count('--port 8300')), (4, 4))
+        # Without a word about it, the mover's thread has the CPU that it has in ds41-fast.
+        conf.write_text('DS41_HOSTS=(a b c d)\n')
+        status, said = self.call('start.sh', '--dry-run', '--config', str(conf))
+        self.assertEqual((status, said.count('--cpu 5')), (0, 4), said)
 
 
 if __name__ == '__main__':
