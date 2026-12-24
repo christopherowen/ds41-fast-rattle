@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.links.crate.given as given
 from Rattle.wire.specs use AreWords, bytes
+from Rattle.links.specs.Frame use frame_bytes
 from Rattle.links.specs.Meet use Arrives, Listens, Reaches, Tries, Welcomes
 from Rattle.links.specs.Peers use ArePeers, are_peers, number_from, peers_text
 from Rattle.links.specs.Relay use AreShort, replied
@@ -68,7 +69,8 @@ relay-hear_replies = record {
 abbrev pub star-tell_all {𝓁} : given.star-tell_all-given {𝓁, _}
 star-tell_all = record {
   loop-socket = λ now.
-      (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now)
+      (now.bytes ≡ frame_bytes now.turn now.kind now.body.now)
+      × (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now)
       × Talks now.deadline now.io.old (told now.turn now.kind now.body.now done) now.io.now;
 }
 

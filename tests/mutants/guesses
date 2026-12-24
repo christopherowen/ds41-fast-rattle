@@ -134,3 +134,61 @@ mem::replace(&mut self.plans[0], no_plan())
         requests.push(Request::new(&[], Heat::Greedy, 0, 0));
 =>
         requests.push(Request::new(&[], Heat::Greedy, 1, 0));
+----
+    if count == 0 || count > DRAFTS as usize || sure.len() < count || seen.len() < count || others.len() < 2 * count
+        || !live(sure[0])
+=>
+    if count == 0 || count > DRAFTS as usize || sure.len() < count || seen.len() < count || others.len() < 2 * count
+        || !live(seen[0])
+----
+    bits <= 0x7f80_0000 || bits == 0x8000_0000
+=>
+    bits <= 0x7f80_0000
+----
+        all.push(if let Some(token) = other.token { token } else { NONE });
+=>
+        all.push(if let Some(token) = other.token { token } else { 0 });
+----
+false, worth, extra, lonely, tested)
+=>
+true, worth, extra, lonely, tested)
+----
+false, worth, extra, lonely, tested)
+=>
+false, worth, 0, lonely, tested)
+----
+false, worth, extra, lonely, tested)
+=>
+false, worth, extra, tested, tested)
+----
+false, worth, extra, lonely, tested)
+=>
+false, worth, extra, lonely, lonely)
+----
+    (plan.tree.depth, plan.time)
+=>
+    (plan.tree.depth, plan.time + extra)
+----
+            if drawn(asked.temperature) {
+=>
+            if !drawn(asked.temperature) {
+----
+seen, others, asked.held == 1)
+=>
+seen, others, asked.held <= 2)
+----
+    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+=>
+    if 0 < plan.time && all >= plan.own && plan.drafts.len() == all as usize {
+----
+    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+=>
+    if 0 < plan.time && all == plan.own && all as usize <= plan.drafts.len() {
+----
+        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+=>
+        beside.earned.passed(accepted, plan.time, None);
+----
+        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+=>
+        beside.earned.passed(at_most(tokens.len(), 64), more, None);

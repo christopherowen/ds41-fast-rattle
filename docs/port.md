@@ -201,6 +201,18 @@ Not in it yet:
   that far off itself, as a float has few digits near 0 and 1.
 - **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
   rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`tree` and `earns`, whole numbers.** Chances are parts of 2^30, times are whole microseconds, and what a
+  microsecond is worth is in parts of 2^40 of a token. The C++ counts in doubles. Where two trees are as good as each
+  other up to rounding, the two may choose differently.
+- **`tree`, a chance a bit above 1.** It counts as 1. The C++ keeps the usual line then, if it is more than a millionth
+  above. A float only gets there by rounding.
+- **`tree`, the second token's chance.** It is in parts of 2^44. In parts of 2^30, as the others are, the plan was
+  another one in one of 200,000 cases: a second token with 0.00001, and the first one with all the rest.
+- **`tree` and `earns`, what they leave out.** All settings of `TreeCostV2Config` and `kOptTreeWeights` have their
+  default here. So there is at most one branch, and prices are never measured.
+- **`tree`, the pages of a branch.** It only says which one is worth it, and that it is no longer than the drafts.
+  `serve` finds the slot and the pages, and leaves the branch out if there are none. The C++ does the same after its
+  plan (4588 to 4850), but it also checks things there that its plan already ensures.
 - **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
   32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
   and in 300,000 questions each copy is as long as in the C++.
@@ -222,8 +234,8 @@ Not in it yet:
 - **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
   slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
   counter goes on with each pass in which slots write, so it may be another slot's turn.
-- **`guesses`, one slot that writes.** The C++ then plans a tree, which may also check fewer of the drafter's tokens. Here
-  all are checked but for the unlikely ones.
+- **`guesses`, one slot that writes.** The C++ then plans a tree. For a greedy slot `tree` does so here too, but without
+  a branch. For a sampled one all drafts are checked but for the unlikely ones, and a tree may have fewer.
 - **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
   words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
@@ -491,18 +503,39 @@ lists, small numbers and names in an object, the most was 2.1 GB.
 - **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
   times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
   for a long prompt, and 5 times for a stream, where much of the time is Linux's. These are the ARM64 engine's instructions
-  for one step of plain decoding (eac73b8c…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
+  for one step of plain decoding (d6003fcb…, `DS41_KV_TOKENS=20971520`, 32 slots, toy movers), in millions:
 
-  | Streams at once | 1 | 8 | 16 |
-  |---|---|---|---|
-  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.8 | 6.1 |
-  | Rank 0, the rest: text, JSON and sockets. That runs beside the pass | 0.2 | 1.5 | 3.0 |
-  | Rank 1, from the order's arrival to its mover having it | 0.18 | | 0.91 |
+  | Streams at once, with this `max_tokens` | 1, 1,500 | 8, 1,500 | 16, 1,500 | 16, 8,192 | 32, 1,500 | 32, 8,192 |
+  |---|---|---|---|---|---|---|
+  | Rank 0, from its mover's answer to its mover having the next order. The GPUs wait for this | 1.6 | 3.7 | 6.1 | 8.1 | 10.8 | 17.0 |
+  | More, if another rank's answer comes later than rank 0's own | 0.2 | 0.7 | 1.4 | 1.4 | 2.9 | 2.9 |
+  | Rank 0 after the order: text, JSON and sockets | 0.2 | 1.5 | 3.0 | 3.0 | 6.9 | 6.9 |
 
-  Nobody has measured on a Spark how long that takes. At 3.9 GHz and 1 to 3 instructions per cycle, 6.1 million would be 0.5 to
-  1.6 milliseconds. More than half of it is `drive` choosing what comes next, and a quarter is writing the order, once for
-  each rank. No text for a client is made before the order is out. But a new prompt is read in one go: 95,000 tokens
-  took 1,250 million instructions, 0.1 to 0.3 seconds, in which no other stream gets on.
+  A request without `max_tokens` counts as one with 8,192. Rank 1 needs 0.2 million instructions with one stream and 0.9 with
+  16, from the order's arrival to its mover having it. Twice a second the look at the slabs adds 3.2 million on rank 0.
+
+  Nobody has measured on a Spark how long that takes. If one of its cores does 2.6 to 11.7 billion instructions in a second,
+  17.0 million would be 1.5 to 6.5 milliseconds. Most of it is `drive` choosing what comes next, and up to a quarter is
+  writing the order, once for each rank. No text for a client is made before the order is out. But a new prompt is read in
+  one go: 95,000 tokens took 1,250 million instructions, 0.1 to 0.5 seconds, in which no other stream gets on.
+
+### Speed: what grows with the requests
+
+These are instructions of rank 0, with the ARM64 engine d6003fcb…, `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and
+64 slots. *Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that
+nobody ran, or from reading the source where it says so. The times take 2.6 to 11.7 billion instructions for a second. That is
+an estimate too, and nobody has measured it on a Spark.
+
+| What | Counted | Reckoned |
+|---|---|---|
+| **Each pass**, all of it: up to the next order, and then the text and the sockets. It looks at every page that running requests hold, and a request gets its pages for the prompt and `max_tokens` when it comes in | One text of 200 tokens: 2.7 million. One of 100,000 tokens: 6.6. 6 of 16,000: 15.8. 32 of 200 with `max_tokens` 8,000: 27.2 to 28.4 | 2.2 million, 0.48 for each running request, and 0.001 for each page. 64 short chats: 53 million, 5 to 20 ms. All pages held: 0.8 billion, 0.07 to 0.3 s |
+| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 14,434 for a byte, and 12,940 if the same text came before. 131 KB: 1.9 billion | 100,000 tokens: 0.4 to 1.6 s. 1,000,000 tokens: 4 to 16 s |
+| `tokens::kind_of`, a tenth of that | 1,419 for a character that wasn't kept from before | ASCII has a table since then. How much that leaves isn't counted yet |
+| **A request that gets a slot**: `begin::donors` copies the prompts of all that run, twice | 6 of 16,000 tokens: 65 million, 335 for a token and copy | 32 of 100,000: 2.1 billion, 0.2 to 0.8 s |
+| **A request that waits for pages** while a slot is free: the same copies before every pass | | From reading: 0.6 to 2.7 s for each pass if long prompts fill all pages |
+| **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
+| **Slabs that are taken away**: `split` goes through all free pages for each | | 100 slabs: 0.5 to 2.3 s, once. All 400: 8 to 36 s |
+| **The look for spare slabs**, twice a second | 3.6 million, and 381 million before `spare` left out the slabs without memory | |
 
 ## Which cuda-oxide
 

@@ -1,0 +1,96 @@
+//! Plans the drafts of requests that decode alone, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. Each request is `free`, `alone`, `tested`,
+//! `hurdle`, `extra`, the number of drafts, and then for each its token, how sure the drafter is, how likely the token
+//! is, and the second and the third token with their chances. The answer is the depth, one more than the drafts before
+//! the branch or 0, and the time.
+
+#![targets("x86_64-linux")]
+
+use std::io;
+use std::vec::Vec;
+use tree::greedy;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let (free, alone, tested) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+        let (hurdle, extra, mut left) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+        let (mut token, mut sure, mut seen, mut other) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        while 0 < left && at < input.len() / 4 {
+            token.push(next(&input, &mut at));
+            sure.push(next(&input, &mut at));
+            seen.push(next(&input, &mut at));
+            other.push(next(&input, &mut at));
+            other.push(next(&input, &mut at));
+            other.push(next(&input, &mut at));
+            other.push(next(&input, &mut at));
+            left -= 1;
+        }
+        if 8 < token.len() || sure.len() != token.len() || seen.len() != token.len() || other.len() != 4 * token.len()
+            || 268_435_456 < hurdle || 1_000_000 < extra
+        {
+            return 1;
+        }
+        let plan = greedy(
+            token.as_slice(),
+            sure.as_slice(),
+            seen.as_slice(),
+            other.as_slice(),
+            free != 0,
+            hurdle,
+            extra,
+            alone != 0,
+            tested != 0,
+        );
+        put(&mut output, plan.tree.depth);
+        put(&mut output, if let Some(before) = plan.tree.branch { before + 1 } else { 0 });
+        put(&mut output, plan.time);
+    }
+    write_output(output.as_slice())
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

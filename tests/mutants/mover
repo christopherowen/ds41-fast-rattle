@@ -72,9 +72,9 @@ const EARLY: usize = 15;
 =>
         let length = if once { 0 } else { it.length as u32 };
 ----
-        if rows > EARLY && hints.go_on() {
+        if rows > EARLY && hints.go_on() && self.ahead.has_place() {
 =>
-        if hints.go_on() {
+        if hints.go_on() && self.ahead.has_place() {
 ----
         take(piece, u64::from(next))?;
 =>
