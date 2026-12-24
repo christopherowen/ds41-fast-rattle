@@ -972,16 +972,17 @@ class Whole(unittest.TestCase):
     @unittest.skipUnless(STRACE, 'this needs strace')
     def test_held_at_the_last_order(self):
         """Rank 0 is held for 5 seconds after it told its own mover to stop. There are only 3 for that order, and all
-        have done it when rank 0 goes on. How many orders come before the last can differ, so it may take some tries."""
+        have done it when rank 0 goes on. Which one is the last is known from the start before. The request is always
+        the same, or some would take more passes than others. It may still take some tries."""
         self.hold()
         self.start()
-        self.works()
+        self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
         self.stop()
         for _ in range(6):
             orders = sum(line.startswith('write(') for line in self.calls())
             self.hold(f'write:delay_exit=5000000:when={orders}')
             self.start()
-            self.works()
+            self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
             self.stop()
             last = [line for line in self.calls() if line.startswith('write(3,')][-1]
             if 'DELAYED' in last: return
