@@ -13,6 +13,7 @@ ghost { from Rattle.wire.specs use AreWords };
 ghost { from native.List use length };
 
 use crate::frame::{self, Heard, Wanted};
+use crate::talk;
 use std::os::linux;
 use std::vec::Vec;
 use wire::words;
@@ -64,8 +65,9 @@ fn tell_all(sockets: &[u32], turn: u32, kind: u32, body: &[u32], deadline: u64) 
         ]
     }
 {
+    let bytes = frame::encode(turn, kind, body);
     for &socket in sockets {
-        if !frame::send(socket, turn, kind, body, deadline) {
+        if !talk::send(socket, bytes.as_slice(), deadline) {
             return false;
         }
     }
