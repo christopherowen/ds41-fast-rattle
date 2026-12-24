@@ -92,6 +92,7 @@ impl Random {
             3 => Order::Warm,
             4 => Order::Run {
                 as_many: self.one_in(2),
+                as_with_picture: false,
                 asked: (0..self.below(5)).map(|_| Asked { prompt: self.up_to(LONGEST), sample: self.sample() }).collect(),
                 work: self.list(u32::MAX),
             },

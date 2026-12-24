@@ -95,5 +95,5 @@ def update_mix_project(l):
                                           whole]
 
 # For up to eight rows of a decode pass, attention finds its mixes: `rt_mhc_shard_*`.
-PASSES = '(prefill|decode|verify|fork).*|resume|image'
+PASSES = '(prefill|decode|verify|fork).*|resume|image.*'
 same.covers(PASSES, r'^([|>] )?(launch rt_mhc_(?!shard_)|(record|wait) ev_mhc_(fork|join_))')

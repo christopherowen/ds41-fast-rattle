@@ -31,6 +31,7 @@ pub type Stays = (u32, u32, u32, u32);
 pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
     pause::give_up(all, slots.iter().map(|cut| cut.slot))?;
     slots.iter().try_for_each(|cut| drafter::forget(all, cut.slot, cut.length))?;
+    slots.iter().for_each(|cut| all.pictures.forget(cut.slot));
     let on = all.gpu.on();
     let stay = slots.iter().map(|cut| all.slots.cut(on, cut)).collect::<Result<Vec<_>>>()?;
     let stay: Vec<Stays> = stay.into_iter().filter(|&(.., count)| count > 0).collect();
@@ -43,6 +44,7 @@ pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
 /// `Order::Branch`. `exec_prepare_fork_locked`.
 pub fn branch(all: &mut Loaded, slot: u32, base: u32, branches: Vec<Branch>) -> Result<Answer> {
     pause::check_whole(all, branches.iter().map(|branch| branch.slot).chain([slot]))?;
+    all.pictures.check_none(branches.iter().map(|branch| branch.slot).chain([slot]))?;
     all.slots.split(&all.gpu.stream, slot, base, branches)?;
     Ok(Answer::Done)
 }
@@ -60,6 +62,7 @@ pub fn join(all: &mut Loaded, slot: u32, winner: Option<u32>, kept: u32) -> Resu
 pub fn reset(all: &mut Loaded, slots: &[u32]) -> Result<Answer> {
     pause::give_up(all, slots.iter().copied())?;
     slots.iter().try_for_each(|&slot| drafter::forget(all, slot, 0))?;
+    slots.iter().for_each(|&slot| all.pictures.forget(slot));
     slots.iter().try_for_each(|&slot| all.slots.reset(&all.gpu.stream, slot as usize))?;
     Ok(Answer::Done)
 }

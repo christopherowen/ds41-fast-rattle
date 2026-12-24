@@ -15,6 +15,7 @@ use crate::orders::{Answer, Order};
 use crate::pack::Pack;
 use crate::pass::Pass;
 use crate::passes::{self, Passes, pause};
+use crate::pictures::{self, Pictures};
 use crate::pipe::Obey;
 use crate::ring::Ring;
 use crate::slots::Slots;
@@ -55,6 +56,7 @@ pub struct Loaded {
     pub engram: Engram,
     pub passes: Passes,
     pub drafter: Drafter,
+    pub pictures: Pictures,
 }
 
 impl Mover {
@@ -90,10 +92,11 @@ impl Loaded {
         let engram = Engram::new(&device, most, rank as usize, store)?;
         let passes = Passes::new(&device, &kernels, &weights)?;
         let drafter = Drafter::new(&device, on, &weights)?;
+        let pictures = Pictures::new(&device, &pack, most)?;
         device.settle()?;
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
-        Ok(Self { gpu, weights, slots, tables, pass, layers, engram, passes, drafter })
+        Ok(Self { gpu, weights, slots, tables, pass, layers, engram, passes, drafter, pictures })
     }
 }
 
@@ -125,9 +128,13 @@ impl Obey for Mover {
                 all.slots.pages.unmap(&slabs(old))?;
             }
             Order::Warm => return passes::warm(all),
-            Order::Run { as_many, asked, work } => return passes::run(all, as_many, &asked, &work),
+            // All prompts run with the kernels for many rows here, so nothing depends on `as_many`.
+            Order::Run { as_many: _, as_with_picture, asked, work } => {
+                return passes::run(all, as_with_picture, &asked, &work);
+            }
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
+                all.pictures.check_none(slots.iter().map(|one| one.slot))?;
                 drafter::catch_up(all)?;
                 return drafter::draft(all, count, &slots);
             }
@@ -147,6 +154,7 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 drafter::catch_up(all)?;
                 all.slots.restore(&all.gpu.stream, slot as usize, length, number)?;
+                all.pictures.forget(slot);
                 drafter::restore(all, slot, number)?;
             }
             Order::Forget { numbers } => {
@@ -161,6 +169,9 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 return engram::ahead(all, slot, from, &tokens);
             }
+            Order::Look { number, sides, patches } => return pictures::look(all, number, sides, &patches),
+            Order::Place { slot, at, number } => return pictures::place(all, slot, at, number),
+            Order::Drop { numbers } => return pictures::drop_some(all, &numbers),
             Order::Stop => {
                 stream.finish()?;
                 all.gpu.ring.close()?;

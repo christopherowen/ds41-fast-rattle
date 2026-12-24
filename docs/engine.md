@@ -110,8 +110,8 @@ These orders depend on others before them:
 | `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
 | The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
 
-The orders for images are below, under "Pictures". Those for masks aren't there yet. `mover/README.md` has the numbers that
-are kept for them.
+The orders for images are below, under "Pictures". Those for masks aren't there yet. `mover/README.md` has the numbers
+that are kept for them.
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
@@ -171,7 +171,7 @@ takes the rows that it has, so a place needs no first row and no count.
 | :--- | :--- | :--- |
 | Rows and columns of patches | 1 to 3072 each | both |
 | Rows of the prompt for a picture | up to 1024 | both |
-| Places of a slot that haven't run | 16, with up to 4096 rows | both |
+| Places that a slot still has | 16, with up to 4096 rows in all | both |
 | All pictures together | 256 MiB (`images::MOST_HELD`) | only the engine |
 
 These are refused, and a refused order ends the mover:

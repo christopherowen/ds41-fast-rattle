@@ -22,6 +22,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
 | `layers/attention.rs`, `layers/attention/` | the heads, the compressed entries, and which of these a row reads |
 | `products.rs`, `cublaslt.rs` | rows of prompts times a matrix of the model, and cuBLASLt for more than 1,024 rows of them |
+| `pictures.rs`, `pictures/model.rs`, `cublas.rs` | the rows of pictures and where slots have them; the image model, which only rank 0 runs; cuBLAS for its matrices |
 | `layers/shared.rs`, `layers/ahead.rs` | layers whose rows the ranks share; what decode passes read into the cache ahead of time |
 | `layers/experts.rs`, `layers/experts/`, `packed.rs` | the experts, and matrices of theirs that are packed for decode passes |
 | `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from, and `engram/disk.rs` reads it from the disks |
@@ -77,8 +78,8 @@ program.mix_and_norm(
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
 `unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
-`cluster/ahead.rs` and the two programs in `bin`, and where kernels write to the ring's memory at the same time
-(`ring.rs`, `long/bands.rs`). A port of a phase needs none.
+`cublas.rs`, `cluster/ahead.rs` and the two programs in `bin`, and where kernels write to the ring's memory at the same
+time (`ring.rs`, `long/bands.rs`). A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -207,7 +208,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 2 | `Map` | slab*, in order | Done, or Full |
 | 3 | `Unmap` | slab*, in order | Done |
 | 4 | `Warm` | | Done |
-| 5 | `Run` | as for many rows (0 or 1), (length of the prompt or 0, sample)*, word* | Tokens |
+| 5 | `Run` | how, (length of the prompt or 0, sample)*, word* | Tokens |
 | 6 | `Draft` | how many, (slot, last token, its position, depth, sample)* | Drafts |
 | 7 | `Cut` | (slot, new length, rows of the last pass that stay)* | Done |
 | 8 | `Branch` | slot, base, (slot of the branch, drafts before it, length)* | Done |
@@ -224,12 +225,15 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 33 | `Open` | index of the address, text*2: the network cards of both rails | Opened |
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
+| 40 | `Look` | the picture's number, its rows of patches, its columns of patches, word* | Done, or Full |
+| 41 | `Place` | slot, position of the picture's first row, the picture's number | Done |
+| 42 | `Drop` | the picture's number* | Done |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
 |---|---|---|
 | 1 | `Done` | |
-| 2 | `Full`: no memory for these slabs, and nothing has changed | |
+| 2 | `Full`: no memory for these slabs or this picture, and nothing has changed | |
 | 3 | `Tokens` | token*, or none where a row had numbers that aren't any |
 | 4 | `Drafts` | token or none*, how sure*, chance*, (token or none, chance)* for others, the same for those after the second |
 | 5 | `Failed`, the last one | text |
@@ -238,7 +242,8 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
 | 35 | `Started`: this rank has heard from all others over the ring | |
 
-The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
+The first word of `Run` has two bits: 1 for the kernels for many rows, and 2 for a pass that runs as if a picture were
+in it. The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
 
 Orders and answers from 32 on came later than the others. These numbers are given out, for both alike:
@@ -257,6 +262,9 @@ each row of that pass. The rows are in the order in which the pass had them: all
 second one, and so on. A row's twelve words are three for layer 8, three for layer 16, three for layer 24 and three for
 layer 36. Each word has two numbers of experts, the first one in the low half. The six of a layer are in the order of
 their numbers, and 65535 stands for none, if the row had numbers that aren't any.
+
+`docs/engine.md` has the orders for pictures, 40 to 42, under "Pictures": what the words are, their limits, when each is
+refused, and what other orders do with the places of a slot.
 
 `Open`, `Connect` and `Start` come in this order after `Load`, and before anything that needs the other ranks. The package
 `cards` of the engine makes them (`docs/engine.md`, "How the ranks connect"), and `cards.rs` reads them. An offer has:
@@ -507,6 +515,9 @@ to do for it has the package's number:
   some numbers of rows.
 - The mover forgets a chunk that has stopped between two layers when its slot is cut or starts over. ds41-fast lets the
   chunk run to its end first.
+- All ranks have the rows of a picture on their GPUs, and get them over the ring as soon as rank 0 has made them. In
+  ds41-fast they are in rank 0's host memory, and each chunk brings those that it needs to the others by TCP.
+- A row of the image model whose scores aren't numbers gets zeros. In ds41-fast it keeps what was in the memory before.
 - The device isn't waited for as a whole. The mover waits for its streams.
 - A draft of more than 192 rows is made in two batches. ds41-fast has kernels for up to 256, and beyond that takes
   others that nobody has seen work.
@@ -529,7 +540,7 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
-Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
+Package 3 is done. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
 Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the check of whole blocks
@@ -603,6 +614,8 @@ Notes for them:
 - Kernels that find a fault write it to `slots.faults` (`faults.rs`). The host reads it with the tokens, and forgets it
   when the slot goes back.
 
-Beside `src/runtime`, and in none of the packages: images (`36`). Of the ring, the mover has no order for messages
+Beside `src/runtime`, and in none of the packages, were images (`vision/`), which are there: `Look` and
+`image` compare the whole image model, and a pass with a picture. `DS41_VISION_TP`, where all ranks run the image model
+together, and `DS41_VISION_ROCE_BCAST` are off by default, and not here. Of the ring, the mover has no order for messages
 between the engines, which go through the sockets of `links`. No Rattle program uses the mover's pipes yet, but for
 tests: `orders` and `cards` only have what goes through them.

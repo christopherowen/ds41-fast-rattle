@@ -18,6 +18,7 @@ use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
+use mover::pictures::{PATCH, Sides};
 use mover::pipe::Obey;
 use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::work::{Copied, Kind, Rows, Tables, Work};
@@ -373,13 +374,18 @@ impl Engine {
 
     /// A pass. `prompt` is how long the whole prompt of each part is, or 0.
     fn run(&mut self, work: &Work, prompt: usize, sample: Sample) -> Result<Answer> {
+        self.run_as(work, prompt, sample, false)
+    }
+
+    /// The same, and maybe as if a picture were in it.
+    fn run_as(&mut self, work: &Work, prompt: usize, sample: Sample, as_with_picture: bool) -> Result<Answer> {
         let words = self.known.write(work);
         self.known.follow(&words)?;
         for part in &work.parts {
             self.lengths.insert(part.slot, part.from as usize + part.len());
         }
         let asked = vec![Asked { prompt: prompt as u32, sample }; work.parts.len()];
-        let answer = self.order(Order::Run { as_many: false, asked, work: words })?;
+        let answer = self.order(Order::Run { as_many: false, as_with_picture, asked, work: words })?;
         Ok(answer)
     }
 
@@ -752,12 +758,23 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Ahead { slot: 8, from: 4096 - 256 - 3, tokens })?;
     let work = all.work(Kind::PromptEnd, &[(8, 4096 - 256, 256 + 40)]);
     all.run(&work, 4096 + 40, SAMPLE)?;
+    // A picture that fills 400 rows. Its last squares have only two rows of patches, and two columns.
+    all.phase("look");
+    let sides = Sides { high: 5, wide: 593 };
+    let patches = (0..sides.patches() * PATCH).map(|i| ((i % 251) as f32 / 125.0 - 1.0).to_bits()).collect();
+    all.order(Order::Look { number: 3, sides, patches })?;
     all.phase("image");
-    // There is no order yet that says what is in the image. These tokens say which rows it fills.
     all.reset(&[7])?;
+    all.order(Order::Place { slot: 7, at: 100, number: 3 })?;
     let mut work = all.work(Kind::PromptEnd, &[(7, 0, 1200)]);
     work.parts[0].tokens[100..500].fill(IMAGE);
     all.run(&work, 1200, SAMPLE)?;
+    all.phase("image_elsewhere");
+    all.reset(&[7])?;
+    let work = all.work(Kind::PromptEnd, &[(7, 0, 1200)]);
+    all.run_as(&work, 1200, SAMPLE, true)?;
+    all.phase("drop");
+    all.order(Order::Drop { numbers: vec![3] })?;
 
     for (name, branches, ends) in [
         ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),

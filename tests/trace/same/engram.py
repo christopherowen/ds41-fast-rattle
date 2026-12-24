@@ -58,7 +58,7 @@ def prefetch_early(l):
 # How many rows a phase has.
 MANY = {'prefill_12': 12, 'prefill_100': 100, 'prefill_600': 600, 'prefill_1000': 1000, 'prefill_1500': 1500,
         'prefill_2000': 2000, 'prefill_3000': 3000, 'prefill_5000': 5000, 'prefill_3x300': 900,
-        'prefill_24x64': 1536, 'resume': 296, 'image': 1200}
+        'prefill_24x64': 1536, 'resume': 296, 'image': 1200, 'image_elsewhere': 1200}
 FEW = {'decode_1': 1, 'decode_4': 4, 'verify_1': 6, 'verify_4': 24, 'verify_1_deep': 8, 'decode_1_again': 1,
        'decode_4_again': 4, 'verify_1_again': 6, 'verify_4_again': 24, 'verify_1_deep_again': 8, 'decode_greedy': 6,
        'decode_logits': 6, 'fork': 8, 'fork_deep': 10, 'fork_whole': 10, 'fork_second': 8, 'fork_nothing': 8}

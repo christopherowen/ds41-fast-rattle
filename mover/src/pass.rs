@@ -6,12 +6,10 @@
 
 use crate::check;
 use crate::device::{Device, Stream};
-use crate::engram::fours::IMAGE;
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::memory::{Buffer, Pinned, Read, Write};
 use crate::model::{ENGRAM_LAYERS, WINDOW};
-use crate::not_ported;
 use crate::orders::{Asked, Branch, Sample};
 use crate::slots::Slots;
 use crate::work::{Kind, SLOTS, Work};
@@ -166,7 +164,7 @@ pub struct Pass {
     pub inline: Option<u32>,
     /// Whose rows these are, in their order.
     texts: Vec<Text>,
-    /// A mark for each row that an image fills, and whether the pass has any. `d_vis_row_mask`.
+    /// A mark for each row that an image fills, and whether the pass runs as one that has some. `d_vis_row_mask`.
     images: Buffer<u8>,
     images_here: Pinned<u8>,
     has_images: bool,
@@ -242,23 +240,21 @@ impl Pass {
         self.texts.iter().filter_map(part).collect()
     }
 
-    /// The marks of the rows that images fill, if there are any.
+    /// The marks of the rows that images fill, if the pass runs as one that has some.
     pub fn images(&self) -> Option<&Buffer<u8>> {
         self.has_images.then_some(&self.images)
     }
 
-    /// Sends these marks. What the images are comes with an order that isn't there yet.
-    pub fn send_images(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+    /// Sends these marks.
+    pub fn send_images(&mut self, stream: &Stream, filled: impl Iterator<Item = Range<usize>>) -> Result<()> {
         if !self.has_images {
             return Ok(());
         }
-        let rows = ..self.rows;
-        let tokens = work.parts.iter().flat_map(|part| &part.tokens);
-        let mut here = self.images_here.rewrite(stream, rows)?;
-        here.iter_mut().zip(tokens).for_each(|(to, &token)| *to = (token == IMAGE).into());
+        let mut here = self.images_here.rewrite(stream, ..self.rows)?;
+        here.fill(0);
+        filled.for_each(|rows| here[rows].fill(1));
         drop(here);
-        stream.put(&mut self.images, 0, &self.images_here, 0..self.rows)?;
-        not_ported!("what images put into their rows")
+        stream.put(&mut self.images, 0, &self.images_here, 0..self.rows)
     }
 
     /// What the kernels of a decode pass are chosen by.
@@ -300,7 +296,10 @@ impl Pass {
     }
 
     /// Sends what is known of a pass before it runs. The last pass must have ended, since its values go away here.
-    pub fn send(&mut self, stream: &Stream, work: &Work, asked: &[Asked], slots: &Slots) -> Result<()> {
+    /// `has_images` says whether it runs as one with images, and `send_images` comes later.
+    pub fn send(
+        &mut self, stream: &Stream, work: &Work, asked: &[Asked], slots: &Slots, has_images: bool,
+    ) -> Result<()> {
         let branched = slots.branched.as_ref();
         let decodes = work.kind()? == Kind::Decode;
         let rows = work.rows();
@@ -308,10 +307,8 @@ impl Pass {
         check!(!decodes || rows <= FEW, "{rows} rows with drafts");
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
-        (self.rows, self.is_few) = (rows, few);
-        let is_image = |tokens: &[u32]| tokens.contains(&IMAGE);
-        self.has_images = work.parts.iter().any(|part| is_image(&part.tokens));
-        check!(!(decodes && self.has_images), "an image in a decode pass");
+        check!(!(decodes && has_images), "an image in a decode pass");
+        (self.rows, self.is_few, self.has_images) = (rows, few, has_images);
         self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);
         self.texts = texts(work);

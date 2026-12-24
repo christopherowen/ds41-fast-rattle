@@ -15,8 +15,10 @@ use crate::check;
 use crate::device::{Device, Named, Stream};
 use crate::error::{During, Result};
 use crate::order::{Held, Log};
-use cuda_core::sys::{self, CUdeviceptr};
-use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
+use cuda_core::sys::{self, CUdeviceptr, cudaError_enum_CUDA_ERROR_OUT_OF_MEMORY as OUT_OF_MEMORY};
+use cuda_core::{
+    CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, DriverError, IntoResult, RawDeviceBuffer,
+};
 use cuda_device::atomic::SystemAtomicU32;
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -373,15 +375,19 @@ impl Device {
     /// Memory with whatever is in it. Only for those who write all of it before anyone reads it.
     pub(crate) fn unwritten<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Buffer<T>> {
         let (name, bytes) = (name.into(), bytes_of::<T>(len)?);
+        let start = self.allocate(bytes)?.during(format_args!("allocate {bytes} bytes for `{name}`"))?;
+        self.held(name, start, bytes, len, Owner::Here, Rc::default())
+    }
+
+    /// `cudaMalloc`. What the driver says to it is inside.
+    fn allocate(&self, bytes: usize) -> Result<std::result::Result<CUdeviceptr, DriverError>> {
         self.context().bind_to_thread()?;
         let mut start: CUdeviceptr = 0;
-        if bytes > 0 {
-            // SAFETY: the context is current, and `start` is there to be written.
-            unsafe { sys::cuMemAlloc_v2(&mut start, bytes) }
-                .result()
-                .during(format_args!("allocate {bytes} bytes for `{name}`"))?;
+        if bytes == 0 {
+            return Ok(Ok(start));
         }
-        self.held(name, start, bytes, len, Owner::Here, Rc::default())
+        // SAFETY: the context is current, and `start` is there to be written.
+        Ok(unsafe { sys::cuMemAlloc_v2(&mut start, bytes) }.result().map(|()| start))
     }
 
     /// A buffer on addresses that `pages` maps. `kept` has to unmap them when it goes away. It has the same `log`.
@@ -425,6 +431,18 @@ impl Device {
         let mut buffer = self.unwritten(name, len)?;
         self.fill_now(&mut buffer, .., 0)?;
         Ok(buffer)
+    }
+
+    /// The same, or nothing if there is no memory for it.
+    pub fn zeros_if_there_is_room<T: Plain>(&self, name: &str, len: usize) -> Result<Option<Buffer<T>>> {
+        let bytes = bytes_of::<T>(len)?;
+        let start = match self.allocate(bytes)? {
+            Err(DriverError(OUT_OF_MEMORY)) => return Ok(None),
+            start => start.during(format_args!("allocate {bytes} bytes for `{name}`"))?,
+        };
+        let mut buffer = self.held(name.into(), start, bytes, len, Owner::Here, Rc::default())?;
+        self.fill_now(&mut buffer, .., 0)?;
+        Ok(Some(buffer))
     }
 
     /// Sets each byte of a part, on the default stream. `cudaMemset`. It may still run when this returns. Streams that

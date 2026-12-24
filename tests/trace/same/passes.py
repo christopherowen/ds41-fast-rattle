@@ -16,7 +16,7 @@ BOTH = rf'^copy-async h2d d_({PARTS})\b|^finish stream$|^ring check |^launch rt_
 same.covers('(decode|verify)_.*|fork.*', '^copy-async d2h h_tetris_eids ')
 
 # What passes do as long as the packages of `mover/README.md` aren't there. Each of these adds its lines, in its file.
-same.covers('prefill_.*|resume|image', BOTH)
+same.covers('prefill_.*|resume|image.*', BOTH)
 DECODES = '(decode|verify)_.*|fork.*'
 same.covers(DECODES, BOTH + r'|^(record|finish) ev_fwd_out')
 same.covers(DECODES, '^(capture|captured|ready|run) graph')
@@ -26,9 +26,9 @@ same.covers(DECODES, r'^([|>] )?launch rt_(embed_mhc_init|mhc_pre_mix_rmsnorm|mh
 for side in 'cpp', 'rust':
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')
 same.only('cpp', '^finish stream', "nothing has gone to these buffers that would still be on its way",
-          'prefill_24x64|image')
+          'prefill_24x64|image.*')
 
-PROMPTS = 'prefill_.*|image|resume'
+PROMPTS = 'prefill_.*|image.*|resume'
 same.covers(PROMPTS, r'^ring gather_host \((8|16)\)$')
 same.only('cpp', r'^ring gather_host \((8|16)\)$', "how a prompt runs follows from the work alone, which is the "
           "same on all ranks", PROMPTS)

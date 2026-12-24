@@ -6,8 +6,10 @@
 
 use crate::check;
 use crate::error::{Error, Result};
+use crate::pictures::{PATCH, Sides};
 use crate::work::{LONGEST, SLOTS};
 use crate::words::{ABSENT, Reader, count, put_list, put_text, put_wide};
+use std::collections::HashSet;
 
 /// How to choose a token from the logits. `SampleParams`. The temperature and `top_p` are the bits of floats.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,6 +88,8 @@ pub enum Order {
     Run {
         /// Whether a few rows of a prompt run with the kernels for many. `set_next_force_prefill_class`.
         as_many: bool,
+        /// Whether the pass runs as if a picture were in it, though none is. `set_next_vision_class`.
+        as_with_picture: bool,
         /// One for each part.
         asked: Vec<Asked>,
         /// The words that rank 0 wrote for all ranks. `Tables::follow` reads them.
@@ -119,6 +123,13 @@ pub enum Order {
     Ahead { slot: u32, from: u32, tokens: Vec<u32> },
     /// The last order.
     Stop,
+    /// Rank 0 makes the rows of a picture, and all ranks keep them. `Full` if one of them has no memory for that. The
+    /// patches are the bits of f32, `PATCH` for each. `encode_span_from_host_patches`.
+    Look { number: u32, sides: Sides, patches: Vec<u32> },
+    /// The rows of a slot from a position on are those of a picture, once they run.
+    Place { slot: u32, at: u32, number: u32 },
+    /// Nobody needs these pictures any more.
+    Drop { numbers: Vec<u32> },
     /// Which experts the rows of the last pass got. Only for rank 0, after a decode pass of up to 64 rows. The planner
     /// of branches goes by it. `get_last_tetris_row_eids`.
     Experts,
@@ -234,6 +245,9 @@ impl Order {
             Self::Ahead { .. } => 16,
             Self::Stop => 17,
             Self::Experts => 32,
+            Self::Look { .. } => 40,
+            Self::Place { .. } => 41,
+            Self::Drop { .. } => 42,
             Self::Follow { .. } => 56,
         }
     }
@@ -248,8 +262,8 @@ impl Order {
             }
             Self::Map { slabs } | Self::Unmap { slabs } => put_list(to, slabs),
             Self::Warm | Self::Stop | Self::Experts => {}
-            Self::Run { as_many, asked, work } => {
-                to.push(u32::from(*as_many));
+            Self::Run { as_many, as_with_picture, asked, work } => {
+                to.push(u32::from(*as_many) | u32::from(*as_with_picture) << 1);
                 put_each(to, asked, |to, asked| {
                     to.push(asked.prompt);
                     asked.sample.put(to);
@@ -284,6 +298,12 @@ impl Order {
                 to.extend([*slot, *from]);
                 put_list(to, tokens);
             }
+            Self::Look { number, sides, patches } => {
+                to.extend([*number, sides.high, sides.wide]);
+                put_list(to, patches);
+            }
+            Self::Place { slot, at, number } => to.extend([*slot, *at, *number]),
+            Self::Drop { numbers } => put_list(to, numbers),
         }
         words
     }
@@ -299,11 +319,15 @@ impl Order {
             2 => Self::Map { slabs: from.list() },
             3 => Self::Unmap { slabs: from.list() },
             4 => Self::Warm,
-            5 => Self::Run {
-                as_many: from.word() != 0,
-                asked: from.each(|from| Asked { prompt: from.word(), sample: Sample::read(from) }),
-                work: from.list(),
-            },
+            5 => {
+                let how = from.word();
+                Self::Run {
+                    as_many: how & 1 != 0,
+                    as_with_picture: how & 2 != 0,
+                    asked: from.each(|from| Asked { prompt: from.word(), sample: Sample::read(from) }),
+                    work: from.list(),
+                }
+            }
             6 => Self::Draft {
                 count: from.word(),
                 slots: from.each(|from| {
@@ -345,6 +369,15 @@ impl Order {
             16 => Self::Ahead { slot: from.word(), from: from.word(), tokens: from.list() },
             17 => Self::Stop,
             32 => Self::Experts,
+            40 => {
+                let [number, high, wide] = from.words();
+                Self::Look { number, sides: Sides { high, wide }, patches: from.list() }
+            }
+            41 => {
+                let [slot, at, number] = from.words();
+                Self::Place { slot, at, number }
+            }
+            42 => Self::Drop { numbers: from.list() },
             56 => {
                 let [before, token, wanted] = from.words();
                 Self::Follow { before, token, wanted }
@@ -418,6 +451,20 @@ impl Order {
                 check_slots([*slot])?;
                 check!(*from as usize + tokens.len() <= LONGEST as usize, "tokens past the end");
                 check!(tokens.iter().all(|&token| (token as usize) < crate::model::VOCABULARY), "a token isn't one");
+            }
+            Self::Look { sides, patches, .. } => {
+                sides.check()?;
+                let wanted = sides.patches() * PATCH;
+                check!(patches.len() == wanted, "a picture of {} numbers, and not of {wanted}", patches.len());
+                check!(patches.iter().all(|&bits| f32::from_bits(bits).is_finite()), "a picture has a number that is none");
+            }
+            Self::Place { slot, at, .. } => {
+                check_slots([*slot])?;
+                check!(*at < LONGEST, "a picture at {at} is past the end");
+            }
+            Self::Drop { numbers } => {
+                let once = numbers.iter().collect::<HashSet<_>>().len() == numbers.len();
+                check!(once && !numbers.is_empty(), "no picture goes, or one of them twice");
             }
             Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
         }
@@ -495,7 +542,10 @@ pub(crate) mod tests {
             Order::Map { slabs: vec![0, 1, 7] },
             Order::Unmap { slabs: vec![7] },
             Order::Warm,
-            Order::Run { as_many: true, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3] },
+            Order::Run {
+                as_many: true, as_with_picture: false, asked: vec![Asked { prompt: 100, sample }], work: vec![1, 2, 3],
+            },
+            Order::Run { as_many: false, as_with_picture: true, asked: vec![], work: vec![1] },
             Order::Draft { count: 5, slots: vec![drafting(0), drafting(9)] },
             Order::Follow { before: 3, token: 7, wanted: 1 },
             Order::Cut { slots: vec![Cut { slot: 1, length: 105, rows: 2 }] },
@@ -510,6 +560,9 @@ pub(crate) mod tests {
             Order::Sample { slots: vec![Sampling { slot: 1, position: 105, sample }] },
             Order::Ahead { slot: 1, from: 105, tokens: vec![4, 5] },
             Order::Experts,
+            Order::Look { number: 7, sides: Sides { high: 1, wide: 2 }, patches: vec![0.5f32.to_bits(); 2 * PATCH] },
+            Order::Place { slot: 1, at: 10, number: 7 },
+            Order::Drop { numbers: vec![7, 9] },
             Order::Stop,
         ]
     }
@@ -582,6 +635,15 @@ pub(crate) mod tests {
         assert!(!refused(follow(0, 1)) && !refused(follow(6, 1)) && !refused(follow(5, 2)));
         assert!(refused(follow(7, 1)) && refused(follow(6, 2)) && refused(follow(0, 0)) && refused(follow(0, 3)));
         assert!(refused(follow(u32::MAX, 1)) && refused(Order::Follow { before: 0, token: 129_280, wanted: 1 }));
+        let look = |high, wide, len| Order::Look { number: 1, sides: Sides { high, wide }, patches: vec![0; len] };
+        assert!(!refused(look(4, 1, 4 * PATCH)) && refused(look(4, 1, 4 * PATCH - 1)) && refused(look(0, 1, 0)));
+        for bad in [f32::NAN, f32::INFINITY] {
+            let (sides, mut patches) = (Sides { high: 1, wide: 1 }, vec![0; PATCH]);
+            patches[PATCH - 1] = bad.to_bits();
+            assert!(refused(Order::Look { number: 1, sides, patches }));
+        }
+        assert!(refused(Order::Place { slot: 64, at: 0, number: 1 }) && refused(Order::Place { slot: 0, at: LONGEST, number: 1 }));
+        assert!(refused(Order::Drop { numbers: vec![] }) && refused(Order::Drop { numbers: vec![4, 4] }));
         let hot = Sample { temperature: f32::NAN.to_bits(), ..sample };
         assert!(refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample: hot }] }));
         assert!(!refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample }] }));

@@ -391,7 +391,7 @@ def commit_staged(l):
 
 # These come before a pass that would lose what they need, or after one. What drafts have made waits in a graph's
 # buffer until the slots are cut.
-same.covers('(prefill|decode|verify)_.*|fork.*|resume|image',
+same.covers('(prefill|decode|verify)_.*|fork.*|resume|image.*',
             r'\bd_(dspark_seed_(slot|pos|x|act_fp8|kv)|seed_stage)\b|\brt_dspark_commit_staged|'
             r'^([|>] )?ring gather_bf16 ')
 same.host(r'(?<=<- )h_dspark_seed(\+\d+)?', "ds41-fast sends these from vectors")

@@ -145,18 +145,36 @@ unsafe fn put<T>(set: Set, of: *mut c_void, what: c_int, value: T) -> Result<()>
     good(unsafe { set(of, what, (&raw const value).cast(), size_of::<T>()) }, "an attribute")
 }
 
+/// A library that stays loaded until the process ends.
+pub(crate) struct Loaded {
+    library: *mut c_void,
+    name: &'static CStr,
+}
+
+impl Loaded {
+    pub(crate) fn open(name: &'static CStr, what_for: &str) -> Result<Self> {
+        // SAFETY: loading one of CUDA's libraries runs nothing but its own start.
+        let library = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        check!(!library.is_null(), "there is no {name:?}, which multiplies {what_for}");
+        Ok(Self { library, name })
+    }
+
+    /// The address of a function.
+    pub(crate) fn find(&self, name: &CStr) -> Result<*mut c_void> {
+        // SAFETY: the library is open, and stays so.
+        let found = unsafe { libc::dlsym(self.library, name.as_ptr()) };
+        check!(!found.is_null(), "{:?} has no {name:?}", self.name);
+        Ok(found)
+    }
+}
+
 impl Library {
     /// A context of the GPU has to be bound to the thread, as `Device` leaves it.
     pub fn load() -> Result<Self> {
-        const NAME: &CStr = c"libcublasLt.so.13";
-        // SAFETY: loading the library runs nothing but its own start.
-        let library = unsafe { libc::dlopen(NAME.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
-        check!(!library.is_null(), "there is no {NAME:?}, which multiplies the rows of long prompts");
+        let library = Loaded::open(c"libcublasLt.so.13", "the rows of long prompts")?;
         macro_rules! find {
             ($name:literal) => {{
-                // SAFETY: the library is open, and stays so.
-                let found = unsafe { libc::dlsym(library, $name.as_ptr()) };
-                check!(!found.is_null(), "{NAME:?} has no {:?}", $name);
+                let found = library.find($name)?;
                 // SAFETY: this is a function, and `Calls` has its type.
                 unsafe { std::mem::transmute(found) }
             }};

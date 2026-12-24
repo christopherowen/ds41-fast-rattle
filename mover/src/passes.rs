@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
 use crate::layers::{Layers, ROUTED, ROUTES};
 use crate::memory::Pinned;
-use crate::model::{HIDDEN, RANKS, VOCABULARY};
+use crate::model::{HIDDEN, LAYERS, RANKS, VOCABULARY};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Asked, Sampling};
 use crate::pass::{Part, Pass};
@@ -59,22 +59,30 @@ impl Passes {
 }
 
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
-pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
+pub fn run(all: &mut Loaded, as_with_picture: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
     drafter::catch_up(all)?;
     pause::follow(all, &work)?;
+    let filled = all.pictures.find(&work)?;
+    check!(filled.is_empty() || !as_with_picture, "a pass has a picture, and runs as if it had one");
+    let has_images = !filled.is_empty() || as_with_picture;
     all.passes.routed = None;
     let on = all.gpu.on();
     all.slots.save(on, &work)?;
     all.slots.send(on.stream, &work)?;
     if work.from == 0 {
-        all.pass.send(on.stream, &work, asked, &all.slots)?;
+        all.pass.send(on.stream, &work, asked, &all.slots, has_images)?;
     }
-    match work.kind()? {
+    check!(all.pass.images().is_some() == has_images, "a chunk goes on, and only one part of it is as with a picture");
+    let answer = match work.kind()? {
         Kind::Decode => decode::run(all, &work),
-        Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
+        Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked, &filled),
+    }?;
+    if work.to as usize == LAYERS {
+        all.pictures.ran(&work);
     }
+    Ok(answer)
 }
 
 /// The four streams of each row, from its token. The counts of what the rows choose start at zero too.

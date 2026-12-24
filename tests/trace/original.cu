@@ -41,6 +41,10 @@
 #include "ds41_z2b_runtime_bridge.cuh"
 #undef private
 #include "hooks.hpp"
+#include "vision/ds41_vision.hpp"
+
+// In `vision.cu`.
+void name_image_model(const ds41::vision::VisionEncoder1214& model);
 
 using namespace ds41;
 using namespace ds41::runtime;
@@ -346,6 +350,12 @@ int main(int argc, char** argv) {
     static auto hooks = with_ring(trace::hooks(rank), rank);
     static auto engram = trace::engram();
     need(rt.init(&weights, config, hooks, engram, &error), "init");
+    static vision::VisionEncoder1214 image_model;
+    if (rank == 0) {
+        need(image_model.init_from_pack(loader, &error), "init_from_pack");
+        need(image_model.reserve_max_workspace(&error), "reserve_max_workspace");
+        name_image_model(image_model);
+    }
     rt.set_vision_enabled(true);
     rt.set_gumbel_top8_config(gumbel_top8::parse_top8_switch_config_env(), bverify::SpecVerifyMode::Gumbel);
     phase("warm");
@@ -414,12 +424,23 @@ int main(int argc, char** argv) {
         forward(r, {4096 + 40, Last});
         rt.set_next_force_prefill_class(false);
     });
-    run("image", [] {
-        const int rows = 1200, pictures = 400;
-        reset(7);
-        void* embeds = nullptr;
+    // The rows of a picture. The engine keeps them on the host of rank 0, and later sends them to the other ranks.
+    static const int pictures = 400;
+    static void* embeds = nullptr;
+    run("look", [rank] {
         need(cudaMalloc(&embeds, size_t(pictures) * kHiddenSize * 2) == cudaSuccess, "embeds");
         trace_name(embeds, "d_embeds");
+        if (rank != 0) return;
+        const vision::VisionGrid1214 grid{5, 593};
+        static std::vector<float> patches(size_t(grid.num_patches()) * vision::VisionConfig1214::kPatchDim);
+        for (size_t i = 0; i < patches.size(); ++i) patches[i] = float(i % 251) / 125.0f - 1.0f;
+        need(image_model.encode_span_from_host_patches(patches.data(), grid, static_cast<__nv_bfloat16*>(embeds),
+                                                       rt.stream(), {}, &error), "encode_span");
+        need(cudaStreamSynchronize(rt.stream()) == cudaSuccess, "synchronize");
+    });
+    run("image", [] {
+        const int rows = 1200;
+        reset(7);
         static uint32_t positions[pictures];
         for (int i = 0; i < pictures; ++i) positions[i] = 100 + i;
         vision::VisionInjectDesc picture;
@@ -433,6 +454,15 @@ int main(int argc, char** argv) {
         rt.set_next_vision_class(true);
         forward(r, {rows, Last});
         rt.set_next_vision_inject(nullptr);
+        rt.set_next_vision_class(false);
+    });
+    // A chunk that has no picture, and runs as if it had one.
+    run("image_elsewhere", [] {
+        reset(7);
+        Rows r;
+        add(r, 7, 0, 1200);
+        rt.set_next_vision_class(true);
+        forward(r, {1200, Last});
         rt.set_next_vision_class(false);
     });
     // Two tokens of a branch with three stay, then three, the one of the second branch, and none of a branch.

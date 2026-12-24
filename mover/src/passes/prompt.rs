@@ -12,6 +12,7 @@ use crate::model::{LAYERS, WINDOW};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Asked};
 use crate::pass::Pass;
+use crate::pictures::Filled;
 use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, Work};
@@ -22,7 +23,7 @@ use std::ops::RangeInclusive;
 /// of a short prompt waits for nothing else. `ring_prompt`.
 const COMPARED: RangeInclusive<usize> = 16..=128;
 
-pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
+pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked], filled: &[Filled]) -> Result<Answer> {
     let rows = work.rows();
     // How many tokens of a prompt that is alone come in later passes.
     let after = match (&work.parts[..], asked) {
@@ -33,14 +34,14 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     if all.pass.images().is_some() {
         plan::in_one_batch(&mut halves);
     }
-    let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
+    let Loaded { gpu, weights, slots, pass, layers, engram, pictures, .. } = &mut *all;
     let (on, rank) = (gpu.on(), weights.rank);
     let (from, to) = (work.from as usize, work.to as usize);
     if from == 0 {
         let first = (halves[0].form == Form::Two).then(|| plan::first_batch(rows));
         engram.begin(on, take(&mut slots.fours), halves[0].form, first)?;
         super::embed(on, weights, pass, layers)?;
-        pass.send_images(on.stream, work)?;
+        pictures.put(on, filled, pass, &mut layers.rows.streams)?;
     }
     for half in halves.iter().filter(|half| (from..to).contains(&half.layer)) {
         if half.form == Form::Two {

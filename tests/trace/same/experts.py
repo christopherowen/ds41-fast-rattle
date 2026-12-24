@@ -262,7 +262,7 @@ same.line(r'^(captured graph\d+ steps )(\d+)$', lambda line: line[1] + str(int(l
           "a launch that signals an event is two steps here")
 
 # ---------------------------------------------------------------- what is here
-PASSES = '(prefill|decode|verify|fork).*|resume|image'
+PASSES = '(prefill|decode|verify|fork).*|resume|image.*'
 BUFFERS = r'(d_(moe|router|shared|expert|tetris|sh_pair)_|d_(num_active|active_exp|tok_to_pairs|sub_out_band)|\.ffn\.)'
 same.covers(PASSES, rf'^([|>] )?((launch|fill-async) .*\b{BUFFERS}|(record|wait) (ev_(moe_in|shared|csr|w2|w1w3)_|'
             r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_(next|next_third|after) ))')

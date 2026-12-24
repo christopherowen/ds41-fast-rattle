@@ -10,9 +10,10 @@ MemFree:        ${AVAILABLE_KB:-32000000} kB
 MemAvailable:   ${AVAILABLE_KB:-32000000} kB
 END
 [ -f "$obj/mesh.o.ptx" ] && mesh=":$obj/mesh.o.ptx"
+[ -f "$built/vision.o.ptx" ] && vision=":$built/vision.o.ptx"
 exec env -i PATH="$PATH" LD_LIBRARY_PATH="$built" TRACE_MEMINFO="$built/meminfo" TRACE_FAIL="$TRACE_FAIL" \
   TRACE_OUT="$TRACE_OUT" \
-  TRACE_PTX="$obj/runtime.o.ptx:$built/original.o.ptx$mesh" \
+  TRACE_PTX="$obj/runtime.o.ptx:$built/original.o.ptx$vision$mesh" \
   TRACE_RING="$TRACE_RING" DS41_SKIP_BOOT_SHA256=1 \
   DS41_RANK="${RANK:-0}" DS41_WORLD_SIZE=4 DS41_MAX_SLOTS=64 DS41_KV_TOKENS=20971520 DS41_MAX_MODEL_LEN=1048576 \
   DS41_MIN_FREE_MIB=3072 DS41_VISION=1 DS41_BATCH_INVARIANT_EXACT=1 DS41_CDFP16_RS=0 DS41_W2_DIRECT_MR_CDFP16=0 \

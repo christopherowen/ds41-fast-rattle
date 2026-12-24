@@ -22,9 +22,7 @@ same.name('d_lctx_blk_max', 'd_q_local', 16388 * 50944 + 4 * SCORES)
 # slots, which `same/passes.py` and `same/branches.py` compare. At the end of a pass ds41-fast also waits for the work
 # beside `stream`, which has waited for the last of it before.
 BESIDE = r'yield |make ev_slice_|(record|wait) ev_aux_idle |.*(dspark|\bmtp\.|d_sharded_ag_|h2d d_page_tables)'
-same.covers('prefill_.*|resume', f'^(?!{BESIDE})')
-# What images put into their rows isn't there yet.
-same.covers('image', rf'^(?!{BESIDE}|.*\bd_(embeds|vis_(chunk_rows|embed_idx))\b)')
+same.covers('prefill_.*|resume|image.*', f'^(?!{BESIDE})')
 
 same.line(r'^((allocate device|fill) d_topk_phys( 0)?) 786432\b', r'\1 393216', "a decode pass has 192 rows at most")
 same.line(r'^((allocate device|fill) d_mhc_shard_grp_ctr( 0)?) 128\b', r'\1 36',
@@ -697,4 +695,4 @@ def join_splits_early(l):
 
 same.only('cpp', r'^launch lctx_resolve_topk_phys_rows\w* .*, d_topk_phys, ',
           'only the kernel of decode passes reads these, and the entries are found again for the one of prompts',
-          'prefill_.*|resume|image')
+          'prefill_.*|resume|image.*')

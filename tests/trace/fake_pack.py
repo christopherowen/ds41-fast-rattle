@@ -62,6 +62,18 @@ for m in range(3): layer(f'mtp.{m}.', 128)
 add('mtp.2.norm.weight', BF16, H)
 add('mtp.2.markov_head.embed.weight', BF16, 129280, 256); add('mtp.2.markov_head.head.weight', BF16, 129280, 256)
 add('mtp.2.confidence_head.proj.weight', BF16, 1, H + 256)
+# The image model. All ranks have it, and only rank 0 uses it.
+W, INNER = 1024, 2816
+add('vision.patch_embed.proj.weight', BF16, W, 588); add('vision.patch_embed.proj.bias', BF16, W)
+for b in range(32):
+    v = f'vision.blocks.{b}.'
+    add(v + 'norm1.weight', BF16, W); add(v + 'attn.wqkv.weight', BF16, 3 * W, W); add(v + 'attn.wqkv.bias', BF16, 3 * W)
+    add(v + 'attn.wo.weight', BF16, W, W); add(v + 'attn.wo.bias', BF16, W); add(v + 'norm2.weight', BF16, W)
+    add(v + 'mlp.w1.weight', BF16, 2 * INNER, W); add(v + 'mlp.w2.weight', BF16, W, INNER)
+add('vision.norm.weight', BF16, W)
+add('aligner.w1.weight', BF16, H, 9 * W); add('aligner.w1.bias', BF16, H); add('aligner.w2.weight', BF16, H, H)
+add('aligner.w2.bias', BF16, H)
+for name in 'image_start', 'image_newline', 'image_end': add(name, BF16, H)
 
 up = lambda n, to: (n + to - 1) // to * to
 start = up(112 + 232 * len(tensors), 65536)

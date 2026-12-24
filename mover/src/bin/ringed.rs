@@ -19,6 +19,7 @@ use mover::memory::{Buffer, Fixed};
 use mover::model::HIDDEN;
 use mover::mover::{Connect, Mover};
 use mover::orders::{Answer, Order};
+use mover::pictures;
 use mover::pipe::{self, Obey};
 use mover::ring::{Band, Columns, Ring, Way};
 use mover_ring::layout::{RANKS, slot_of};
@@ -327,6 +328,20 @@ impl Exam {
         Ok(())
     }
 
+    /// The rows of a picture, which only rank 0 has at first: the fewest, some between, and the most.
+    fn pictures(&mut self) -> Result<()> {
+        let mut parts = self.put(&vec![0u16; pictures::ROWS * HIDDEN])?;
+        for rows in [4, 400, 1023, pictures::ROWS] {
+            self.turn += 1;
+            let value = |i: usize| u16::from_le_bytes([byte(self.turn, 0, 2 * i), byte(self.turn, 0, 2 * i + 1)]);
+            let given = if self.rank == 0 { (0..rows * HIDDEN).map(value).collect() } else { vec![0; rows * HIDDEN] };
+            let mut all = self.put(&given)?;
+            pictures::spread(&*self.ring, &self.main, &mut all, &mut parts)?;
+            self.same("a picture's rows", &all, value)?;
+        }
+        Ok(())
+    }
+
     /// The bands of a long prompt: kernels put what each other rank adds up right where it goes out from, and this
     /// rank's quarter beside it.
     fn bands(&mut self) -> Result<()> {
@@ -395,12 +410,13 @@ impl Exam {
 
     fn all(&mut self) -> Result<()> {
         // More than three slots, with everything between everything else.
-        let parts: [(&str, fn(&mut Self) -> Result<()>); 7] = [
+        let parts: [(&str, fn(&mut Self) -> Result<()>); 8] = [
             ("sums", Self::sums),
             ("sums in waves", Self::waves),
             ("gathers", Self::gathers),
             ("gathers of placed rows", Self::placed_gathers),
             ("swaps", Self::swaps),
+            ("pictures", Self::pictures),
             ("bands", Self::bands),
             ("what goes from CPU to CPU", Self::hosts),
         ];
