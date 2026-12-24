@@ -67,14 +67,14 @@ pub struct Came {
     pub bytes: Vec<u8>,
 }
 
-/// How many rows of a prompt each rank has.
-pub struct Dealt(pub [usize; RANKS]);
-
-/// The bytes of a row in the gathers of layers that deal the rows by turns: keys, queries with keys, the entries that a
-/// row has chosen, and what the experts get.
-const GATHERED: [usize; 4] = [528, 1856, 2064, 5328];
-/// And in the swaps, in which each rank gives the others what its heads have made of their rows.
-const SWAPPED: usize = 2112;
+/// How many rows are in what this rank sends to each one in an operation, if there is room for `most`.
+pub struct Dealt {
+    pub op: u32,
+    pub most: usize,
+    /// The bytes of a row.
+    pub width: usize,
+    pub rows: [usize; RANKS],
+}
 
 /// The first thing that was wrong in this pass, for whoever ends a pass that hangs.
 pub static NOTED: Mutex<Option<String>> = Mutex::new(None);
@@ -125,8 +125,8 @@ impl Others {
         Ok(Self { ask, said, slab, thread })
     }
 
-    /// Says which sends the next kernels have to make, and whether they make `only` these. `dealt` has the rows of the
-    /// ranks in the layers in which some have one less than others.
+    /// Says which sends the next kernels have to make, and whether they make `only` these. `dealt` is for passes
+    /// whose rows the ranks share.
     pub fn expect(&self, due: Vec<Due>, dealt: Vec<Dealt>, only: bool, pass: &str) {
         // If the thread has ended, `settle` says so.
         let _ = self.ask.send(Ask::Expect { due, dealt, only, pass: pass.into() });
@@ -422,9 +422,8 @@ impl Worker {
             }
             let mut from = self.outgoing(at, &span(piece.from, piece.len));
             match op {
-                4 => self.repeat_last_row(&mut from, &[SWAPPED], peer),
+                4 | 8 => self.repeat_last_row(op, &mut from, peer),
                 6 => repeat_first_row(&mut from),
-                8 => self.repeat_last_row(&mut from, &GATHERED, self.me),
                 _ => {}
             }
             // SAFETY: as for the zeros, and the bytes are in a list of their own.
@@ -450,17 +449,13 @@ impl Worker {
 }
 
 impl Worker {
-    /// If `whose` rows in these bytes are one less than others have, the last one there is one that nobody has written.
-    /// This makes it the one before. All rows are of the same token.
-    fn repeat_last_row(&self, bytes: &mut [u8], widths: &[usize], whose: u32) {
-        let short = |Dealt(rows): &Dealt| {
-            let most = rows.iter().copied().max()?;
-            let is_its = bytes.len().is_multiple_of(most) && widths.contains(&(bytes.len() / most));
-            (is_its && rows[whose as usize] + 1 == most && most > 1).then_some(bytes.len() / most)
-        };
-        if let Some(width) = self.dealt.iter().find_map(short) {
-            let end = bytes.len();
-            bytes.copy_within(end - 2 * width..end - width, end - width);
+    /// If the bytes that go to `peer` have room for more rows than this rank has, nobody has written those. Then this
+    /// makes them the last one, since the other rank may have them. All rows are of the same token.
+    fn repeat_last_row(&self, op: u32, bytes: &mut [u8], peer: u32) {
+        let is_it = |its: &&Dealt| its.op == op && its.most * its.width == bytes.len();
+        let Some(Dealt { most, width, rows, .. }) = self.dealt.iter().find(is_it) else { return };
+        for row in rows[peer as usize].max(1)..*most {
+            bytes.copy_within((row - 1) * width..row * width, row * width);
         }
     }
 }

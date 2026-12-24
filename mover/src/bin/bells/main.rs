@@ -152,11 +152,34 @@ fn token(slot: usize) -> usize {
     slot % TOKENS
 }
 
-/// How many rows each rank has in the layers in which they take them by turns.
-fn dealt(halves: &[Halves]) -> Vec<Dealt> {
-    let by_turns = halves.iter().filter(|half| half.form == Form::Fourths);
-    let both = by_turns.flat_map(|half| [half.from, half.first].map(|first| (half, first)));
-    both.map(|(half, first)| Dealt(std::array::from_fn(|rank| half.own(rank, first).len()))).collect()
+/// What each rank sends in the layers whose rows the ranks share, and how many rows are in it.
+fn dealt(halves: &[Halves], me: usize) -> Vec<Dealt> {
+    /// The bytes of a row in the gathers: a key, a query with its key, the entries that a row has chosen, what the
+    /// experts get, and all streams.
+    const GATHERED: [usize; 5] = [528, 1856, 2064, 5328, STREAMS];
+    /// And in the swaps, in which each rank gives the others what its heads have made of their rows.
+    const SWAPPED: usize = 2112;
+    const STREAMS: usize = 40976;
+    let mut all = Vec::new();
+    for half in halves.iter().filter(|half| matches!(half.form, Form::Blocks | Form::Fourths)) {
+        for first in [half.from, half.first] {
+            let rows: [usize; RANKS] = std::array::from_fn(|rank| half.own(rank, first).len());
+            let most = rows.into_iter().max().unwrap_or(0);
+            all.extend(GATHERED.map(|width| Dealt { op: 8, most, width, rows: [rows[me]; RANKS] }));
+            all.push(Dealt { op: 4, most, width: SWAPPED, rows });
+        }
+    }
+    // Where fourths follow blocks, each rank gives the others their rows of its block.
+    let turn = halves.windows(2).find(|two| two[0].form == Form::Blocks && two[1].form == Form::Fourths);
+    if let Some([before, next]) = turn {
+        let of = |from: usize| {
+            let block = before.own(from, before.from);
+            std::array::from_fn(|to| plan::own(next.form, to, block.start.max(next.from), block.end.max(next.from)).len())
+        };
+        let most = (0..RANKS).flat_map(of).max().unwrap_or(0);
+        all.push(Dealt { op: 4, most, width: STREAMS, rows: of(me) });
+    }
+    all
 }
 
 /// The sends of half a layer, in their order, as far as they are known.
@@ -375,6 +398,7 @@ struct Bench {
     others: Others,
     /// The pages that the mover has for each slot.
     known: Tables,
+    rank: usize,
     layer: usize,
     times: usize,
     numbers: bool,
@@ -458,7 +482,8 @@ impl Bench {
         mover.obey(Order::Warm)?;
         others.settle().map_err(Error::new)?;
         let known = Tables::new(pages, ROWS);
-        Ok(Self { mover, others, known, layer: given.layer, times: given.times, numbers: given.numbers })
+        let Given { layer, times, numbers, .. } = *given;
+        Ok(Self { mover, others, known, rank: rank as usize, layer, times, numbers })
     }
 
     fn all(&mut self) -> Result<&mut Loaded> {
@@ -507,7 +532,7 @@ impl Bench {
         if case.whole {
             let ring = Rc::clone(&self.all()?.gpu.ring);
             let due = halves.iter().map(|half| sends(half, &*ring)).collect::<Result<Vec<_>>>()?.concat();
-            self.others.expect(due, dealt(&halves), false, &case.name);
+            self.others.expect(due, dealt(&halves, self.rank), false, &case.name);
             let words = self.known.write(&work);
             self.known.follow(&words)?;
             self.mover.obey(Order::Run { as_many: false, asked, work: words })?;
