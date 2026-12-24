@@ -132,6 +132,11 @@ python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced ran
 python3 tests/trace/launchable.py
 ```
 
+**The packs are made up**, and what the mover does with them says nothing about the real weights if these have other names,
+types or shapes. `python3 tests/trace/kinds.py` compares each rank's pack with `checkpoint_kinds.txt`, which has those of all
+tensors of the checkpoint, and `kinds.py PACK RANK` does it with a pack that is there, also a real one. Today it says FAIL for
+the three gates of the compressor, which have 512 rows in the checkpoint and one row here.
+
 ### The wider decode projection in v0.17
 
 `--features wide-wo-a` selects the same wide `wo_a` as ds41-fast `db202b1` for 49 through 64 decode rows.
