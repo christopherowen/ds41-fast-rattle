@@ -147,12 +147,19 @@ fn main() {
             }
             all.push(both(&program, 2, &[&text], times));
         }
-        let [(few, _), (some, _), (ours, theirs)] = all[..] else {
+        let [(few, _), (some, _), (mut ours, theirs)] = all[..] else {
             println!("  more than {PATIENCE} for 64 KB | {name}");
             slow.push(name);
             continue;
         };
-        let is = (ours > 1.0 && ours > 10.0 * theirs) || ours > 2.5 * few + 0.02;
+        // One measurement on a loaded computer says little, so a slow one counts only if two more are slow too.
+        let slow_with = |ours: f64| (ours > 1.0 && ours > 10.0 * theirs) || ours > 2.5 * few + 0.02;
+        for _ in 0..2 {
+            if slow_with(ours) {
+                ours = ours.min(both(&program, 2, &[&list(&one, 1 << 20)], 1).0);
+            }
+        }
+        let is = slow_with(ours);
         println!("  {few:.3} {some:.3} {ours:.3} | {theirs:.3} | {name}{}", if is { ", TOO SLOW" } else { "" });
         if is {
             slow.push(name);
