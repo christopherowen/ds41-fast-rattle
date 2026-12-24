@@ -509,6 +509,9 @@ to do for it has the package's number:
   gather that all other moves use. ds41-fast has two kernels for that case, `rt_sp_ced_pack_h4_ranges_kernel` and
   `rt_sp_ced_unpack_h4_ranges_kernel`. None of the traced phases comes to that, but a chunk of 1000 rows does, if 2000
   tokens come after it.
+- With a row at token 16,384 or later, the search of a decode pass has 96 blocks. ds41-fast takes 48 if the pass that
+  recorded the graph had fewer than 16,384 entries in that source, and keeps them when the text grows. That only changes
+  how many pages a block has. The usual traces have no text of such a length in a decode pass.
 - A prompt with fewer than 640 rows and images runs the same kernels as one without. ds41-fast has other ones there for
   some numbers of rows.
 - The mover forgets a chunk that has stopped between two layers when its slot is cut or starts over. ds41-fast lets the
