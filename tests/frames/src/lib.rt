@@ -59,10 +59,12 @@ impl Input {
     }
 }
 
+#[total]
 pub fn put_number(output: &mut Vec<u8>, value: usize) {
     output.extend_from_copies(&((value as u64 % 4294967296) as u32).to_le_bytes());
 }
 
+#[total]
 pub fn put_frame(output: &mut Vec<u8>, bytes: &[u8]) {
     put_number(output, bytes.len());
     output.extend_from_copies(bytes);

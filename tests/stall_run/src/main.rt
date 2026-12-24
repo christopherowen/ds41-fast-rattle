@@ -7,10 +7,13 @@
 //!
 //! A request to `/v1/responses` can be stored instead of answered. Then others can go on from `resp_long`, and its
 //! items can be read alone. The tokens of a prompt can also come back, as they do through a pipe.
+//!
+//! It has a claim only so that `tools/arm64.sh` can make it for a Spark.
 
 #![targets("x86_64-linux")]
+#![never_panics]
 
-use frames::{put_frame, put_number, write_output};
+use frames::{put_frame, put_number};
 use http::Reader;
 use intake::{read, Asking, Fresh, Talk, Task};
 use json::read::parse_json;
@@ -32,14 +35,15 @@ const STORES: usize = 5;
 const ONLY_ITEMS: usize = 6;
 const ONLY_WORDS: usize = 7;
 
-#[unconfined]
-fn main() -> u8 {
+fn main() -> u8
+    always io { ⊤ }
+{
     let Some(file) = frame() else { return 1 };
     let Ok(lists) = read_lists(file.as_slice()) else { return 2 };
     let Ok(vocabulary) = Vocabulary::load(lists.texts.as_slice(), lists.specials, lists.merges.as_slice()) else {
         return 3;
     };
-    if write_output(&0u32.to_le_bytes()) != 0 {
+    if io::write_all(1, &0u32.to_le_bytes()).is_err() {
         return 4;
     }
     let mut kept = Kept { talks: Talks::new(Limits::new(512, 4096, 0)), items: Vec::new() };
@@ -49,7 +53,7 @@ fn main() -> u8 {
         let Some(request) = frame() else { return 6 };
         let mut output = Vec::new();
         one(&vocabulary, &mut kept, until, piece, most, request.as_slice(), &mut output);
-        if write_output(output.as_slice()) != 0 {
+        if io::write_all(1, output.as_slice()).is_err() {
             return 7;
         }
     }
@@ -155,21 +159,24 @@ fn none(code: usize, output: &mut Vec<u8>) {
     put_frame(output, &[]);
 }
 
-#[unconfined]
-fn number() -> Option<usize> {
+fn number() -> Option<usize>
+    always io { ⊤ }
+{
     let bytes = exactly(4)?;
     if let [a, b, c, d] = bytes.as_slice() { Some(u32::from_le_bytes([*a, *b, *c, *d]) as usize) } else { None }
 }
 
-#[unconfined]
-fn frame() -> Option<Vec<u8>> {
+fn frame() -> Option<Vec<u8>>
+    always io { ⊤ }
+{
     let len = number()?;
     exactly(len)
 }
 
 /// So many bytes of the standard input, or nothing if it ends before.
-#[unconfined]
-fn exactly(len: usize) -> Option<Vec<u8>> {
+fn exactly(len: usize) -> Option<Vec<u8>>
+    always io { ⊤ }
+{
     let (mut all, mut buffer) = (Vec::new(), [0; 65536]);
     while all.len() < len {
         let left = len - all.len();

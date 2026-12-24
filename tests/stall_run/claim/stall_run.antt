@@ -1,0 +1,23 @@
+-- What `stall_run` claims: it uses no memory that it doesn't have, and each of its system calls is one that Rattle allows,
+-- with buffers of its own. It never panics.
+
+from RattleDescriptions.Io.Sessions use AlwaysInSessions, Log
+from RattleDescriptions.Program use EndsInSessions
+from RattleGenerated.Logic.Special use Both
+from RattleGuarantees.Guarantee use AfterEachCall, Claim, OfCalls
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use false, true
+from std.Option use none
+
+abbrev Always : Log → Type 0
+Always _ = Unit {0}
+
+abbrev pub claim : Inputs → Claim {0, 0}
+claim _ = record {
+  always = AfterEachCall (AlwaysInSessions Always);
+  ensures = OfCalls (EndsInSessions Always λ _ _. Both {0, _, _} (Unit {0}) (Unit {0}));
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}

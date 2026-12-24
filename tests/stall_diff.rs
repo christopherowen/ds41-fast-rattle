@@ -14,6 +14,8 @@
 // small vocabulary of its own. Each request comes once more as if there was room for 1,048,576 tokens. MB are the most
 // memory that each side had meanwhile, without what it had before, and then what ours has kept.
 //
+// With WRITE=FOLDER and SIZES=256+1024 it only writes these requests into files there, for tests/costs.py.
+//
 // With LONG=TEXT it stores conversations of about 1,000, 30,000, 128,000 and 950,000 tokens and measures a small request
 // that goes on from them, and reading the tokens of its prompt from bytes. TEXT is a file from which their messages, calls and answers of tools are cut.
 #[cfg(test)]
@@ -698,6 +700,9 @@ mod compares {
         if let Ok(text) = std::env::var("LONG") {
             return long(&mut program, &tokenizer, &std::fs::read_to_string(text).unwrap());
         }
+        if let Ok(folder) = std::env::var("WRITE") {
+            return write(&folder, &kinds);
+        }
         if std::env::var("LARGE").is_ok() {
             return large(&mut program, &tokenizer, &kinds);
         }
@@ -822,6 +827,16 @@ mod compares {
                  read from bytes {:.2} ({:.2})",
                 sent.0, sent.1, sent.0 - sent_draft.0, original[1].0, original[1].1, back.0, back.1,
             );
+        }
+    }
+
+    // SIZES are in KB, with a + between.
+    fn write(folder: &str, kinds: &[Kind]) {
+        for (name, make) in kinds {
+            for size in std::env::var("SIZES").unwrap().split('+') {
+                let name = name.replace(' ', "_").replace(',', "");
+                std::fs::write(format!("{folder}/{name}-{size}"), make(size.parse::<usize>().unwrap() << 10)).unwrap();
+            }
         }
     }
 

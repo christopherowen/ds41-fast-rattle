@@ -1,0 +1,25 @@
+-- What the verdict claims. This fails if `main` loses a mark or a clause.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.stall_run.contracts use main-guarantee
+from RattleDescriptions.Io.Sessions use AlwaysInSessions, Log
+from RattleDescriptions.Program use EndsInSessions
+from RattleGenerated.Logic.Special use Both
+from RattleGuarantees.Guarantee use AfterEachCall, OfCalls
+from std.Bool use false, true
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+abbrev Always : Log → Type 0
+Always _ = Unit {0}
+
+pub its_claim : main-guarantee {𝓁} ≡ λ _. record {
+  always = AfterEachCall (AlwaysInSessions Always);
+  ensures = OfCalls (EndsInSessions Always λ _ _. Both {𝓁, _, _} (Unit {0}) (Unit {0}));
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}
+its_claim = refl
