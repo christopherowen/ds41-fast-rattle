@@ -842,6 +842,25 @@ class Whole(unittest.TestCase):
         self.assertEqual(resume, 'ds41_prefix_requests_total{outcome="resume"} 1')
         self.stop()
 
+    def test_the_first_question_of_the_guide(self):
+        """The command of `docs/running.md` that asks for the first answer. Without its `reasoning_effort` there are
+        only thoughts, as the guide says."""
+        guide = (HERE.parent / 'docs' / 'running.md').read_text().split('## 5. The start\n')[1]
+        command = next(block.split('```')[0] for block in guide.split('```sh\n') if block.startswith('curl '))
+        effort = '"reasoning_effort": 0, '
+        self.assertEqual((command.count(':8199/'), command.count(effort)), (1, 1))
+        self.start()
+        for command, there, missing in ((command, 'content', 'reasoning_content'),
+                                        (command.replace(effort, ''), 'reasoning_content', 'content')):
+            done = subprocess.run(['bash', '-c', command.replace(':8199/', f':{PORT}/')], capture_output=True,
+                                  text=True, timeout=100 * SLOWER)
+            print(done.stdout, file=sys.stderr, flush=True)
+            self.assertNotIn('\n', done.stdout.strip())
+            message = json.loads(done.stdout)['choices'][0]['message']
+            self.assertTrue(message.get(there), message)
+            self.assertFalse(message.get(missing), message)
+        self.stop()
+
     def test_stop_texts(self):
         self.start()
         dice = random.Random(4)
