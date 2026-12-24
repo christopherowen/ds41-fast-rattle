@@ -265,7 +265,7 @@ launch/start.sh --config cluster.conf --dry-run  # says what it would start, and
 | `DS41_VERBS=…` | With a switch: both cards, with the index of their address |
 | `DS41_SPARKNET_MAP=…` | With cables in a ring: the whole path of the map, without the `#` in front |
 | `DS41_MAX_SLOTS=4`, `DS41_KV_TOKENS=1048576` | Leave the most memory free |
-| `DS41_HEALTH_TIMEOUT=900` | Isn't in the example, so add it. `start.sh` waits 180 seconds for the first token otherwise, and then stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
+| `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
 | `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
 
 What stands in the file goes before what the shell has. `launch/start.sh --help` has all settings.
