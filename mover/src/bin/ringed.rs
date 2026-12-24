@@ -493,7 +493,7 @@ fn serve() -> Result<()> {
             Ok((ring, Rc::new(store::Missing)))
         })
     };
-    pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, connect), exam })
+    pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, Ok(connect)), exam })
 }
 
 fn main() {

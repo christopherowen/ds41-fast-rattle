@@ -721,7 +721,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             }
         },
     );
-    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), connect));
+    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), Ok(connect)));
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
