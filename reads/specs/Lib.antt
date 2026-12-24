@@ -137,3 +137,13 @@ abbrev pub place : (end bytes room : ℕ) → Option (ℕ × ℕ)
 place end bytes room =
     let at = (end + 255) / 256 * 256 in
     cond (ltb 0 bytes && leb (at + bytes) room) (some (at, at + bytes)) none
+
+abbrev pub all_scales : List ℕ → ℕ → Bool
+all_scales [] _ = true
+all_scales (kind ∷ rest) wanted = eqb kind wanted && all_scales rest wanted
+
+-- Exactly W1, W3 and W2 for each expert. An empty layer has no encoding.
+abbrev pub expert_scales : List ℕ → ℕ → Option Bool
+expert_scales kinds experts =
+    cond (ltb 0 experts && eqb (length kinds) (3 * experts))
+      (cond (all_scales kinds 3) (some false) (cond (all_scales kinds 5) (some true) none)) none

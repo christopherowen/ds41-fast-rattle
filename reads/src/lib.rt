@@ -294,3 +294,35 @@ pub fn place(end: u64, bytes: u64, room: u64) -> Option<(u64, u64)>
     }
     Some((at, at + bytes))
 }
+
+#[total]
+fn all_scales(kinds: &[u32], wanted: u32) -> bool
+    ensures { result ≡ specs.all_scales kinds.now wanted }
+{
+    for kind in kinds {
+        if *kind != wanted {
+            return false;
+        }
+    }
+    true
+}
+
+/// One scale encoding for a layer's three matrices per expert. The tags are those in DS41PACK.
+#[total]
+pub fn expert_scales(kinds: &[u32], experts: u32) -> Option<bool>
+    ensures { result ≡ specs.expert_scales kinds.now experts }
+    ensures complete {
+        (coded : _) → result ≡ Some coded → (0 < experts) × (length kinds.now ≡ 3 * experts)
+    }
+{
+    if experts == 0 || kinds.len() as u64 != 3 * experts as u64 {
+        return None;
+    }
+    if all_scales(kinds, 3) {
+        Some(false)
+    } else if all_scales(kinds, 5) {
+        Some(true)
+    } else {
+        None
+    }
+}

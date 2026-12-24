@@ -197,3 +197,27 @@ Some((end, at + bytes))
 Some((at, at + bytes))
 =>
 Some((at, room))
+----
+*kind != wanted
+=>
+*kind == wanted
+----
+experts == 0 || kinds.len()
+=>
+kinds.len()
+----
+kinds.len() as u64 != 3 * experts
+=>
+kinds.len() as u64 > 3 * experts
+----
+3 * experts as u64
+=>
+2 * experts as u64
+----
+all_scales(kinds, 3)
+=>
+all_scales(kinds, 5)
+----
+all_scales(kinds, 5)
+=>
+all_scales(kinds, 4)

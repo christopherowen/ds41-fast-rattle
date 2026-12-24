@@ -42,3 +42,8 @@ rehearse = record {
       (specs.hear_all now.batch now.answer-iterator ≡ specs.hear_all (specs.new_batch now.pieces.now now.first now.fillers) now.answers.now)
       × (now.batch.left ≡ specs.count_open now.batch.waiting);
 }
+
+abbrev pub all_scales {𝓁} : given.all_scales-given {𝓁, _}
+all_scales = record {
+  loop-kind = λ now. specs.all_scales now.kind-iterator now.wanted ≡ specs.all_scales now.kinds.now now.wanted;
+}

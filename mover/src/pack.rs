@@ -352,6 +352,51 @@ impl ExpertFile {
         Ok(matrices)
     }
 
+    // A partial pack is enough for individual reads. For a model, find every matrix before
+    // allocating the resident pack, including experts that the first pass might never select.
+    pub(crate) fn whole(&self) -> Result<()> {
+        use crate::model::{EXPERTS, LAYERS};
+        let mut kinds = Vec::with_capacity(3 * EXPERTS);
+        for layer in 0..LAYERS {
+            kinds.clear();
+            for expert in 0..EXPERTS {
+                self.check_expert(layer, expert, &mut kinds)?;
+            }
+            check!(
+                mover_disk::rules::expert_scales(&kinds, EXPERTS as u32).is_some(),
+                "mixed expert scale encodings in layer {layer}"
+            );
+        }
+        Ok(())
+    }
+
+    fn check_expert(&self, layer: usize, expert: usize, kinds: &mut Vec<u32>) -> Result<()> {
+        use crate::model::{HIDDEN, SCALED};
+        for which in [1, 3, 2] {
+            let (rows, columns) = if which == 2 { (HIDDEN, self.inner) } else { (self.inner, HIDDEN) };
+            let find = |part: &str| {
+                let name = format!("layers.{layer}.ffn.experts.{expert}.w{which}.{part}");
+                self.entries.get(&name).ok_or_else(|| Error(format!("no `{name}` in the pack")))
+            };
+            let weight = find("weight")?;
+            let right = weight.kind == Kind::Fp4 && weight.shape == [rows, columns / 2];
+            check!(right && weight.bytes == rows * (columns / 2), "bad weight `{}`", weight.name);
+            check!(weight.start.is_multiple_of(16), "unaligned tensor `{}`", weight.name);
+            let scale = find("scale")?;
+            let n = columns / SCALED;
+            check!(scale.shape == [rows, n], "wrong shape for `{}`", scale.name);
+            // The exact row boundaries and logical checksum are checked during the copy.
+            let shortest = (1 + n).min(2 + n.div_ceil(8));
+            let sizes = rows * shortest..=rows * (1 + n).max(3);
+            kinds.push(match scale.kind {
+                Kind::Scale if scale.bytes == rows * n => 3,
+                Kind::Coded if sizes.contains(&scale.bytes) => 5,
+                _ => return Err(Error(format!("bad scales `{}`", scale.name))),
+            });
+        }
+        Ok(())
+    }
+
     // The writer also puts draft weights in the experts section. Remove only the triples
     // that read() can fetch. Keep file offsets intact in self for later cache misses.
     fn resident(&self) -> Result<(Vec<Entry>, usize)> {
@@ -440,10 +485,16 @@ impl Pack {
     /// routed FP4 weights in the same open file for ExpertPool, which checks them on demand.
     /// Requires checksums and a paged expert binder.
     pub fn load_resident(device: &Device, path: &Path, rank: usize, ranks: usize) -> Result<(Self, ExpertFile)> {
-        let mut file = ExpertFile::open(path, rank, ranks)?;
+        Self::resident_from(device, ExpertFile::open(path, rank, ranks)?)
+    }
+
+    pub(crate) fn resident_from(device: &Device, mut file: ExpertFile) -> Result<(Self, ExpertFile)> {
+        let (rank, ranks) = (file.header.rank, file.header.ranks);
         let (kept, size) = file.resident()?;
         let mut bytes = device.zeros::<u8>("pack", size)?;
         file.copy_resident(&kept, |at, data| device.put_now(&mut bytes, at, data))?;
+        // The staging window can be much larger than a single expert read.
+        file.room = Vec::new();
         device.settle()?;
         let bytes = bytes.fix()?;
         check!(bytes.address().is_multiple_of(256), "unaligned resident pack");
@@ -550,6 +601,40 @@ mod tests {
     fn read(bytes: &[u8]) -> Result<Entry> {
         let header = header(bytes)?;
         entry(&bytes[header.table..], &header)
+    }
+
+    // Only the directory matters here. Like bells, give equal matrices the same bytes.
+    #[test]
+    fn a_model_needs_every_expert_and_one_encoding_per_layer() {
+        use crate::model::{EXPERTS, HIDDEN, INNER, LAYERS, SCALED};
+        let mut entries = HashMap::new();
+        for layer in 0..LAYERS {
+            for expert in 0..EXPERTS {
+                for w in [1, 3, 2] {
+                    let (rows, columns) = if w == 2 { (HIDDEN, INNER) } else { (INNER, HIDDEN) };
+                    for (part, kind, group) in [("weight", Kind::Fp4, 2), ("scale", Kind::Scale, SCALED)] {
+                        let name = format!("layers.{layer}.ffn.experts.{expert}.w{w}.{part}");
+                        let shape = vec![rows, columns / group];
+                        let bytes = rows * (columns / group);
+                        entries.insert(name.clone(), Entry { name, kind, shape, start: 0, bytes, sum: [0; 32] });
+                    }
+                }
+            }
+        }
+        let mut file = ExpertFile {
+            file: File::open("/dev/null").unwrap(),
+            header: header(&front(|_| {})).unwrap(),
+            entries, room: Vec::new(), inner: INNER,
+        };
+        file.whole().unwrap();
+        let name = "layers.0.ffn.experts.1.w2.scale";
+        file.entries.get_mut(name).unwrap().kind = Kind::Coded;
+        assert!(file.whole().is_err());
+        file.entries.get_mut(name).unwrap().kind = Kind::Scale;
+        for w in [1, 3, 2] {
+            file.entries.remove(&format!("layers.39.ffn.experts.383.w{w}.weight")).unwrap();
+        }
+        assert!(file.whole().is_err());
     }
 
     #[test]

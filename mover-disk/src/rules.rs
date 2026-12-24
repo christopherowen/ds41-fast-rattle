@@ -20,6 +20,16 @@ pub struct Read {
     pub len: u32,
 }
 
+/// The mover binds W1, W3 and W2 scales of every expert with one encoding. See `reads::expert_scales`.
+pub fn expert_scales(kinds: &[u32], experts: u32) -> Option<bool> {
+    let count = usize::try_from(experts).ok()?.checked_mul(3)?;
+    if experts == 0 || kinds.len() != count {
+        return None;
+    }
+    let kind = *kinds.first()?;
+    (matches!(kind, 3 | 5) && kinds.iter().all(|&k| k == kind)).then_some(kind == 5)
+}
+
 /// Start and exclusive end of the next nonempty tensor in the resident pack. See `reads::place`.
 pub fn place(end: u64, bytes: u64, room: u64) -> Option<(u64, u64)> {
     let begin = end.checked_next_multiple_of(256)?;
