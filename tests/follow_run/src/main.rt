@@ -1,12 +1,16 @@
 //! Reads a vocabulary, then each schema, its trigger, budget, and draft and target pairs.
 #![targets("x86_64-linux")]
 
+use forwards::flight::Flight;
+use forwards::scored::current;
+use forwards::Shape;
 use masks::fault::Fault;
-use masks::pass::{follow, Stop};
+use masks::pass::{follow, Stop, Taken};
 use masks::session::{Decision, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
 use schema::json::{Entry, Json};
+use serve::{Engine, Want};
 use std::io;
 use std::vec::Vec;
 
@@ -46,7 +50,7 @@ fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut
     };
     // Whole passes carry their own budgets. The old row-by-row format still uses budget above.
     if rows == NO_TOKEN {
-        passes(session, vocabulary, input, at, output);
+        passes(session, vocabulary, input, at, output, budget == 1);
         return;
     }
     let mut more = false;
@@ -244,10 +248,13 @@ fn checked_frame(input: &Vec<u8>, at: &mut usize) -> Option<Vec<u32>> {
 }
 
 /// The all-ones row count selects whole passes. The session carries across them.
+/// With outer budget 1, route the last pass through a two-request decode flight.
 fn passes(
     mut_session: Option<Session>, vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>,
+    routed: bool,
 ) {
     let mut live = mut_session;
+    let mut first = None;
     let mut left = next(input, at);
     while left > 0 && *at < input.len() {
         let budget = next(input, at);
@@ -267,7 +274,16 @@ fn passes(
             put(output, 6);
             break;
         };
-        live = match follow(session, vocabulary, drafts.as_slice(), words.as_slice(), budget as usize, prior, injected) {
+        let result = if routed && left == 1 {
+            let Some(token) = first else { put(output, 6); break };
+            if budget != 2 || drafts.len() != 1 { put(output, 6); break }
+            let Some(answer) = batch(session, vocabulary, token, drafts, words.as_slice(), prior, injected)
+                else { put(output, 6); break };
+            answer
+        } else {
+            follow(session, vocabulary, drafts.as_slice(), words.as_slice(), budget as usize, prior, injected)
+        };
+        live = match result {
             Err(session) => {
                 put(output, 7);
                 Some(session)
@@ -279,6 +295,7 @@ fn passes(
                     break;
                 }
                 put(output, 0);
+                first = if count == 1 { Some(taken.tokens[0]) } else { None };
                 put(output, taken.accepted as u32);
                 put(output, count as u32);
                 for token in &taken.tokens {
@@ -307,4 +324,53 @@ fn passes(
         left -= 1;
     }
     put(output, 9);
+}
+
+fn winner(token: u32) -> Vec<Option<u32>> {
+    let mut tokens = Vec::new();
+    tokens.push(Some(token));
+    tokens
+}
+
+// Two cold prompts, each with three output tokens at most. The first pass supplied
+// the first token of request 9. Its neighbor fails on the next row.
+fn batch(
+    session: Session, vocabulary: &Vocabulary, first: u32, drafts: Vec<u32>, words: &[u32],
+    prior: Fault, injected: Option<usize>,
+) -> Option<Result<Taken, Session>> {
+    let mut engine = Engine::new(2, 16);
+    let mut side = Vec::new();
+    side.push(7);
+    let mut own = Vec::new();
+    own.push(8);
+    let a = engine.submit(4, side, 3, None, &[])?.slot;
+    let b = engine.submit(9, own, 3, None, &[])?.slot;
+    if a != 0 || b != 1 { return None; }
+    let mut wants = Vec::new();
+    wants.push(Want { rows: 1, drafts: Vec::new() });
+    wants.push(Want { rows: 1, drafts: Vec::new() });
+    let pass = engine.plan(wants.as_slice());
+    let mut given = Vec::new();
+    given.push(winner(32));
+    given.push(winner(first));
+    if pass.parts().len() != given.len() { return None; }
+    let (engine, _) = pass.take(given.as_slice(), false);
+
+    if engine.memory().count() != 2 { return None; }
+    let mut parts = Vec::new();
+    parts.push(engine.begin(0, &Want { rows: 1, drafts: Vec::new() })?);
+    parts.push(engine.begin(1, &Want { rows: 1, drafts })?);
+    let mut shapes = Vec::new();
+    shapes.push(Shape { rows: 1, writes: true, ends: false, alone: false });
+    shapes.push(Shape { rows: 2, writes: true, ends: false, alone: false });
+    let flight = Flight::new(parts, shapes.as_slice());
+
+    // Both refusals must give back the advanced session. A fresh one would need '['.
+    let Err(live) = current(session, vocabulary, &engine, &flight, 1, 4, words, prior, injected)
+        else { return None };
+    if words.len() < 3 { return None; }
+    let short = words.split_at(3).1;
+    let Err(live) = current(live, vocabulary, &engine, &flight, 1, 9, short, prior, injected)
+        else { return None };
+    Some(current(live, vocabulary, &engine, &flight, 1, 9, words, prior, injected))
 }
