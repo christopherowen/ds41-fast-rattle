@@ -17,6 +17,7 @@ use tokens::vocabulary::Vocabulary;
 /// The engine's number for a connection.
 const FIRST: u64 = 5000;
 
+#[derive(Drop)]
 struct Client {
     got: Vec<u8>,
     closed: u32,
@@ -25,6 +26,7 @@ struct Client {
     cancelled: u32,
 }
 
+#[derive(Drop)]
 struct Game {
     desk: Desk,
     clients: Vec<Client>,
@@ -116,6 +118,7 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
             }
         }
         8 => game.desk.close(),
+        9 => game.desk.breaks(now),
         _ => game.desk.state(next(input, at) != 0),
     }
 }
@@ -219,6 +222,7 @@ fn put_request(request: Request, output: &mut Vec<u8>) {
     put(sample.top_p, output);
     put(sample.top_k, output);
 }
+
 fn put_text(text: &[u8], output: &mut Vec<u8>) {
     put(small(text.len()), output);
     output.extend_from_copies(text);
@@ -237,7 +241,6 @@ fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
 fn next(input: &[u8], at: &mut usize) -> u32 {
     if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
 }
-
 
 fn small(count: usize) -> u32 {
     if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }

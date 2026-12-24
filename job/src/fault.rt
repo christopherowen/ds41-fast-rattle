@@ -24,6 +24,8 @@ pub enum Fault {
     Long,
     /// The engine never has room for it.
     Refused,
+    /// The engine has stopped.
+    Gone,
 }
 
 #[total]
@@ -36,6 +38,7 @@ fn code_of(fault: Fault) -> &'static [u8]
         Fault::Numbers => b"numerical_fault",
         Fault::Long => b"too_long",
         Fault::Refused => b"refused",
+        Fault::Gone => b"engine_error",
     }
 }
 
@@ -49,6 +52,7 @@ fn message_of(fault: Fault) -> &'static [u8]
         Fault::Numbers => b"numerical fault: non-finite values in this request's state; the request was stopped",
         Fault::Long => b"the answer is too long; the request was stopped",
         Fault::Refused => b"the engine has no room for this request",
+        Fault::Gone => b"engine step failed (rc=-6)",
     }
 }
 

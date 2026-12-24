@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.http.specs use answer, event_text, failed, one, open_failure, other_failure
 from Rattle.http.types use Internal, JsonText, Status, Unavailable
 from Rattle.job.types use
-    Cancelled, Late, Long, Numbers, Refused, fault-Fault as Fault, shape-Kind as Kind
+    Cancelled, Gone, Late, Long, Numbers, Refused, fault-Fault as Fault, shape-Kind as Kind
 from Rattle.json.specs use ascii, written
 from Rattle.json.types use Entry-list-cons, Entry-list-nil, Json, Obj, Str, make
 from std.Bool use Bool, false, true
@@ -16,6 +16,7 @@ code_of Cancelled = ascii "cancelled"
 code_of Numbers = ascii "numerical_fault"
 code_of Long = ascii "too_long"
 code_of Refused = ascii "refused"
+code_of Gone = ascii "engine_error"
 
 abbrev pub message_of : Fault → List ℕ
 message_of Late = ascii "generation timed out before completion"
@@ -23,6 +24,7 @@ message_of Cancelled = ascii "generation cancelled"
 message_of Numbers = ascii "numerical fault: non-finite values in this request's state; the request was stopped"
 message_of Long = ascii "the answer is too long; the request was stopped"
 message_of Refused = ascii "the engine has no room for this request"
+message_of Gone = ascii "engine step failed (rc=-6)"
 
 -- {"error":MESSAGE}
 abbrev pub plain_failure : (message : List ℕ) → Json

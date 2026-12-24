@@ -366,6 +366,18 @@ impl Door {
         self.writes_all(now / 1_000);
     }
 
+    /// The engine is gone. Who waits for it gets an error, after the tokens that `pace` has kept.
+    ///
+    /// Then the program ends. What the sockets don't take at once is lost.
+    #[partial]
+    #[never_panics]
+    pub fn breaks(&mut self, now: u64)
+        always io { ⊤ }
+    {
+        self.desk.breaks(now / 1_000);
+        self.writes_all(now / 1_000);
+    }
+
     /// How long the engine may give nobody a token, in microseconds. Nothing if no long prompt waits.
     #[total]
     pub fn slack(&self, now: u64) -> Option<u32> {
