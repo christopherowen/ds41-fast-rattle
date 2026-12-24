@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 
 /// How long the thread looks for work without a pause: `kGpuDirectRingEngineIdleSpinNs`.
 const SPIN: Duration = Duration::from_millis(50);
+/// How long an operation may be incomplete before it says what is missing. That is before `PATIENCE` ends on a rank that
+/// is ahead already, which would blame this one.
+const WATCH: Duration = Duration::from_secs(3);
 /// How long it sleeps then, and once nothing has come for two seconds.
 const NAP: Duration = Duration::from_micros(50);
 const LONG_NAP: Duration = Duration::from_millis(1);
@@ -200,7 +203,7 @@ const SEQ_BITS: u32 = 60;
 
 impl Worker {
     fn run(&mut self) {
-        let (mut seq, mut looks, mut active) = (1u64, 0u32, Instant::now());
+        let (mut seq, mut looks, mut active, mut said) = (1u64, 0u32, Instant::now(), false);
         let slab = self.slab.clone();
         while !self.seen.stop.load(Acquire) {
             let at = slot_of(seq);
@@ -212,6 +215,9 @@ impl Worker {
                     why => Err(why),
                 };
                 if let Err(why) = ended {
+                    if why == fault::TOO_LATE {
+                        slab.note_late();
+                    }
                     // `sent` stays down: a card may still read what goes out. Kernels that wait see the fault.
                     slot.done.status.store(why, Relaxed);
                     slab.stop_for(why);
@@ -219,10 +225,17 @@ impl Worker {
                 }
                 self.seen.operations.fetch_add(1, Release);
                 self.seen.last.store(seq, Release);
-                (seq, looks, active) = (seq.wrapping_add(1), 0, Instant::now());
+                (seq, looks, active, said) = (seq.wrapping_add(1), 0, Instant::now(), false);
                 continue;
             }
             looks = looks.wrapping_add(1);
+            if !said && looks % 256 == 0 && active.elapsed() >= WATCH {
+                // This thread is done, but a kernel may still wait, and it can't say for what.
+                said = true;
+                if let Some(late) = slab.late() {
+                    eprintln!("rank {}: {late}", self.me);
+                }
+            }
             if self.total > 0 {
                 if self.sends[at].pending > 0 || looks % 4 == 0 {
                     // A failure raises the fault, and nobody asks again.

@@ -246,11 +246,16 @@ impl Mesh {
         for rank in 0..me.min(senders) {
             let (mut patience, mut heard) = (Patience::new(PATIENCE), Vec::new());
             while !self.take(rank, 0, &mut heard)? {
-                check!(patience.lasts(), "no message came from rank {rank}");
+                check!(patience.lasts(), "no message came from rank {rank}{}", self.way_from(rank));
             }
             check!(heard == rank.to_le_bytes(), "the message of rank {rank} says {heard:?}");
         }
         Ok(())
+    }
+
+    /// Over which cable a message comes, for an error.
+    fn way_from(&self, rank: u32) -> String {
+        if let Net::Cables(messages, _) = &self.net { messages.way_from(rank) } else { String::new() }
     }
 
     /// The link to another rank for messages, if this rank could set it up. See `Link::messages` for what the ranks

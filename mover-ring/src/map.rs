@@ -366,6 +366,12 @@ impl Map {
         to.map_or_else(|| name.clone(), |to| format!("{name}, at the cable to rank {to}"))
     }
 
+    /// The cable to a neighbour with its devices, for a message.
+    pub fn cable_to(&self, to: u32) -> String {
+        let names: Vec<_> = self.cable(to).map(|device| self.devices[device].name()).collect();
+        format!("the cable to rank {to} ({})", names.join(", "))
+    }
+
     /// Says what a device in `error` is for. `cards` has the names of the devices that this node has.
     pub fn explain(&self, error: &str, cards: &[String]) -> String {
         let mut said = format!("rank {}: {error}", self.rank);

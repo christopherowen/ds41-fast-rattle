@@ -128,13 +128,12 @@ impl Gpu<'_> {
     fn until(&self, what: &str, ready: impl Fn() -> bool) {
         let start = Instant::now();
         while !ready() {
-            if self.slab.fault() != 0 {
-                self.known.stop(&format!("fault {0}, {1}", self.slab.fault(), fault::why(self.slab.fault())), STOPPED);
-            }
+            self.known.need(self.slab.is_well());
             if start.elapsed() > Duration::from_secs(20) {
                 // A kernel that has waited too long raises the fault too.
                 self.slab.stop_for(fault::TOO_LATE);
-                self.known.stop(what, STOPPED);
+                let why = self.slab.is_well().err().map_or_else(String::new, |error| error.0);
+                self.known.stop(&format!("{what}: {why}"), STOPPED);
             }
             self.spoil();
             std::thread::yield_now();
@@ -448,6 +447,11 @@ fn run() {
         doing(format!("line {number}"));
         if what == "silent" {
             gpu.silent = n[0] == u64::from(me);
+        } else if what == "nap" {
+            // Rank n[0] does nothing for so many milliseconds, or all of them if that is 4.
+            if n[0] == u64::from(me) || n[0] == 4 {
+                std::thread::sleep(Duration::from_millis(n[1]));
+            }
         } else if what == "gpu" {
             gpu.begin(number, n[0] as u32, n[1], n[2], n[3] as u32, n[4] as u32);
         } else {
@@ -459,6 +463,9 @@ fn run() {
     }
     known.need(mesh.hosts(|hosts| hosts.small(&1u64.to_le_bytes())));
     known.need(mesh.drain());
+    if let Some(late) = slab.late() {
+        known.stop(&format!("all has come, but it is said to be late: {late}"), WRONG);
+    }
     known.need(sockets.meet(Instant::now() + Duration::from_secs(20)));
     let counts = mesh.counts();
     assert!(reached(counts.operations, slab.control().begun.load(Relaxed)));
