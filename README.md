@@ -331,8 +331,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
   bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
-  computed one token at a time. On x86-64, with `strace` and the engine 5ec2dc44… from c2bdad5b, 27 of its 28 tests passed. It
+  computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
+  One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full
@@ -398,12 +399,22 @@ all ranks got the same orders, but for those of a `Map` without memory.
     stood still for 12. Movers that need 5 seconds for it make the same stop fail natively. It has more time now, see below.
   - Natively, the test with hardly any CPU ran 200 times in a row without a failure (x86-64, f3d18334…). There rank 0 was
     starved for 30 seconds, and no answer lay there for 35, since it looks whenever it runs.
+- The ARM64 engine d6003fcb…, from 3c2b1f1a and with all proofs, ran in the same emulated computer, a `neoverse-n2`. There a
+  start, a stream and a stop passed, also with the slots and the memory that `start.sh` chooses, and so did a rank 0 with
+  hardly any CPU. With DeepSeek's `tokenizer.json` it was ready after 2,253 seconds, since that computer is slow, gave the
+  answers of `tests/digests/first.py`, and stopped with 0 on all ranks. Each of these ran once.
+  - An engine before it, eac73b8c…, failed that stop. It freed the vocabulary before the last order, which took more than 13
+    seconds there, and so rank 3 was late. Now it gives the last order first, and leaves the freeing to Linux. No test and no
+    contract would notice if somebody changed that order again.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
   12, rank 0 says who was late, and nothing is left running. Nobody has measured how long a Spark needs.
 - The engine's memory levels off. In 65,536 requests of 8 clients (x86-64, 71932f4e…, from e36bdabd), rank 0 had 5,860 KiB
   of its own after 8,192 of them, 5,972 after 40,960 and 5,976 in the end. The other ranks had 696 to 708 KiB all the time.
+  The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
+  one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
+  others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.
