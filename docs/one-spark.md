@@ -1,20 +1,22 @@
 # The first time on one Spark
 
-**Nobody has done this yet.** These steps show on a single Spark what no computer without its GPU can: whether the driver
-takes the kernels, whether those that send to the other Sparks say so, and whether a mover starts there. They need no
-weights. The four Sparks come after that, in [running.md](running.md).
+**Nobody has done this yet.** These steps show on a single Spark what no computer without its GPU can: whether the
+driver takes the kernels, whether those that send to the other Sparks say so, whether a mover starts there, and whether
+the Engram's rows come right and in time. They need no weights. The four Sparks come after that, in
+[running.md](running.md).
 
-The first and the third test ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages of
-64 KiB, io_uring and a disk with ext4), with stand-ins for the driver and the network cards. The second one ran as in
-[the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet). So new on the Spark are the driver,
-the GPU, the cards and the processor.
+The first and the third test ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages
+of 64 KiB, io_uring and a disk with ext4), with stand-ins for the driver and the network cards. The second one ran as in
+[the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet). Of the last two, everything but the
+GPU and real tables ran in the emulated computer too. So new on the Spark are the driver, the GPU, the cards, the disk
+and the processor.
 
 ## Before
 
 - If others use the Sparks too, this one has to be yours first, by the rules that they have for that.
 - Nobody may measure anything there meanwhile. The first test uses the GPU for seconds and little memory, and the second
   one for a minute or so and 3 GB. The third one takes nearly all memory, so the engine that is there now has to be
-  stopped for it.
+  stopped for it. The fourth one takes 6 GB and the GPU for a minute or so, and the last one only the disk.
 - Nothing is installed or changed. All files go into `~/ds41-run`, and removing that folder undoes everything.
 
 ## 1. The files
@@ -27,8 +29,8 @@ the GPU, the cards and the processor.
 | `rows/` | `tools/mover-arm64.sh`, step `rows` | 23 MB |
 | `tables/engram_hash_meta_1214.bin`, `tables/engram_L1_rank0.bin`, `tables/engram_L14_rank0.bin` | ds41-fast's `pack/export_aux_tables_1214.py`, or made up by `tests/trace/engram/tables.sh` | 52 GB, or 430 MB |
 
-The made-up tables need the rows of 256 tokens or more (`tables.sh ROWS TABLES 256`). They are files with holes, and `tar -S`
-keeps these:
+The made-up tables need the rows of 256 tokens or more (`tables.sh ROWS TABLES 256`). They are files with holes, and
+`tar -S` keeps these:
 
 ```sh
 tar -S -C TABLES -cf - engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin | ssh SPARK 'mkdir -p ds41-run/tables && tar -C ds41-run/tables -xf -'
@@ -56,7 +58,8 @@ These only read, and take seconds.
 timeout 180 python3 try_kernels.py ./mover
 ```
 
-It should print `PASS: the driver took all kernels, in N seconds`. The emulated computer took 7 seconds, without a driver.
+It should print `PASS: the driver took all kernels, in N seconds`. The emulated computer took 7 seconds, without a
+driver.
 
 | Instead | What it means |
 | :--- | :--- |
@@ -89,13 +92,13 @@ ended with 0
 ```
 
 That is how it looks. The times and the number of all sends are made up, since it hasn't run on a GPU yet. `decode:9` is
-a decode pass of nine rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers, and
-`draft` the drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it ends by
-itself in any case.
+a decode pass of nine rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers,
+and `draft` the drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it
+ends by itself in any case.
 
-A case that isn't right says so in its line, and the others still run. All cases but the biggest ones of `whole-...` have
-run without a GPU, but some of these only for their bells. So if `decode` and `prompt` are right, and only a `whole-...`
-says that numbers are wrong, then the mistake may as well be in `bells`.
+A case that isn't right says so in its line, and the others still run. All cases but the biggest ones of `whole-...`
+have run without a GPU, but some of these only for their bells. So if `decode` and `prompt` are right, and only a
+`whole-...` says that numbers are wrong, then the mistake may as well be in `bells`.
 
 | It prints | What it means |
 | :--- | :--- |
@@ -129,12 +132,13 @@ kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-
 - The numbers in prompts from 640 rows on, where each rank has its own rows: `reserve` with `signal` is only checked for
   its bells.
 - What the other Sparks send. The thread answers with zeros and with this Spark's own numbers, through no network card.
-- Ways through the kernels that the mover never takes. `up_early_8` and `down_early_8` could also send in two waves, but the
-  mover sends up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the last
-  one, and then rings from another place in the code. The mover launches exactly as many blocks as have work. So no pass
-  gets there, and no case can.
-- `project_share` alone. It runs at the same time as `project_queries_8_wide_early`, and the last of the two rings for both.
-  Which one that is, is up to the GPU. The cases with up to eight rows run dozens of times, but nothing says who rang.
+- Ways through the kernels that the mover never takes. `up_early_8` and `down_early_8` could also send in two waves, but
+  the mover sends up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the
+  last one, and then rings from another place in the code. The mover launches exactly as many blocks as have work. So no
+  pass gets there, and no case can.
+- `project_share` alone. It runs at the same time as `project_queries_8_wide_early`, and the last of the two rings for
+  both. Which one that is, is up to the GPU. The cases with up to eight rows run dozens of times, but nothing says who
+  rang.
 - Whether the numbers are those of the real weights, and how fast anything is.
 
 ## 4. Does a mover start?
@@ -147,7 +151,8 @@ python3 fake_pack.py rank0.ds41 0
 timeout 1000 python3 try_one.py ./mover tables/engram_hash_meta_1214.bin tables rank0.ds41
 ```
 
-It should print a line for each step, and `PASS` at the end. In the emulated computer, which had 12 GB of memory, it was:
+It should print a line for each step, and `PASS` at the end. In the emulated computer, which had 12 GB of memory, it
+was:
 
 ```
 kernel 7.0.0-1019-nvidia-64k, pages of 65536 bytes, 10.5 GiB free
@@ -166,9 +171,10 @@ stop: done, after 0.1 s, 9.2 GiB free
 PASS
 ```
 
-On the Spark the numbers for the memory are others: the mover fills what is free with rows of the Engram, up to 24 GiB, and
-leaves 13 GiB if there is less. How long loading takes there hasn't been measured. A few minutes would be no surprise, since 83 GB go
-through the CPU. All other steps should take less than a second or two. The test stops the mover after 15 minutes.
+On the Spark the numbers for the memory are others: the mover fills what is free with rows of the Engram, up to 24 GiB,
+and leaves 13 GiB if there is less. How long loading takes there hasn't been measured. A few minutes would be no
+surprise, since 83 GB go through the CPU. All other steps should take less than a second or two. The test stops the
+mover after 15 minutes.
 
 | It fails at | What it means |
 | :--- | :--- |
@@ -177,8 +183,8 @@ through the CPU. All other steps should take less than a second or two. The test
 | `memory for two slabs`: `NO MEMORY` | Something else has the memory |
 | `read rows of the Engram`: `NOTHING CAME FROM THE DISK` | The tables don't have these rows, such as made-up ones for fewer than 256 tokens, or the disk can't be read |
 
-This shows that the weights' memory, the pages, the cards and the disk work. It says nothing about any number that a kernel
-computes. The kernels run here only for what the start computes, and nobody looks at the result.
+This shows that the weights' memory, the pages, the cards and the disk work. It says nothing about any number that a
+kernel computes. The kernels run here only for what the start computes, and nobody looks at the result.
 
 If the Engram's tables of a rank are already there, the same command with their folder and `RANK` at the end of the line
 reads real rows. The pack has to be of the same rank: `python3 fake_pack.py rankN.ds41 N`.
@@ -216,7 +222,12 @@ The middle line is about [a bug of ds41-fast](ds41-fast-bugs.md#37-the-engrams-c
 | `row N, column N, scale N, code N: C++ ..., Rust ..., stand-in ...` | The kernels disagree |
 | `CUDA N: ...` | The driver refuses one of the two kernels, or there is no memory |
 
-The one who wrote this test ran it on a GB10. This build of it hasn't run there yet.
+The one who wrote this test ran it on a GB10. This build of it hasn't run there yet. In the emulated computer, the first
+script brought the right 308,112 rows, without the GPU's part.
+
+The tables are in memory for a reason. Their many small pieces all over large files were too much for the emulated
+computer's ext4: it reported errors, or programs crashed or hung, also when a few lines of Python wrote such files.
+Whether that comes from the emulation or from this kernel isn't known. So don't put them on a Spark's disk.
 
 ## 6. Is the disk quick enough for the Engram?
 
@@ -248,9 +259,9 @@ ended with 0
 
 - Look at layer 1, and at the line with as many tokens as a pass has: one for each stream, and those that the drafter
   proposes. For one stream that is up to 8.
-- The mover asks for these rows as soon as it knows the drafter's tokens. By ds41-fast's notes, that hides about 0.85 ms,
-  and 12 reads at once took 0.42 ms on its disk. So up to about 1 ms costs nothing. Whatever is longer makes each pass
-  longer by the rest.
+- The mover asks for these rows as soon as it knows the drafter's tokens. By ds41-fast's notes, that hides about 0.85
+  ms, and 12 reads at once took 0.42 ms on its disk. So up to about 1 ms costs nothing. Whatever is longer makes each
+  pass longer by the rest.
 - The GPU does 13 more layers before it needs the rows of layer 14.
 - These tokens are random, and nothing is kept in memory. A real text asks for many rows again that the mover still has.
   So most passes wait less than this says.
@@ -270,4 +281,5 @@ It can't say whether a file belongs to this rank if it has no header. For that, 
 ## Afterwards
 
 `nvidia-smi` shows no process of the mover any more, and `free -g` as much memory as before. Then remove
-`~/ds41-run/rank0.ds41` and the made-up tables, so that nobody takes them for real ones. The program can stay for the next step.
+`~/ds41-run/rank0.ds41` and the made-up tables, so that nobody takes them for real ones. The program can stay for the
+next step.

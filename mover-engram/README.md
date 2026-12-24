@@ -118,9 +118,11 @@ no processor for some seconds may have been the reason, but no run has shown it.
 
 Not checked: real tables, a real disk, a real network, and any speed. `try_tables` reads real tables on one Spark, says
 how long that takes for passes of 1 to 8192 tokens, and compares the bytes with an ordinary read. Nobody has run it
-there. So far it has read files with holes, and a stand-in that puts something into these. It noticed each of 4 reads
-with wrong bytes, tables that are mostly empty, and a system without `io_uring`.
-[one-spark.md](../docs/one-spark.md#6-is-the-disk-quick-enough-for-the-engram) says how to run it. The kernel has its own test:
+there. So far it has read files with holes, also in an emulated ARM64 computer with the Sparks' kernel, its `io_uring`
+and ext4, and with a stand-in that puts something into the holes. It noticed each of 4 reads with wrong bytes, tables
+that are mostly empty, and a system without `io_uring`. In the emulated computer `run.py right 1 4` was right too, with
+`REAL_DISK=1` and the tables in memory. [one-spark.md](../docs/one-spark.md#6-is-the-disk-quick-enough-for-the-engram)
+says how to run it. The kernel has its own test:
 
 ### The rows on one GPU
 
@@ -146,9 +148,9 @@ With CUDA 13.5, the checkouts of `upstreams.json` and `DS41` pointing to ds41-fa
 out=$(mktemp -d)
 bash tests/trace/engram/build.sh "$DS41" "$out" kernels/streams/ds41_streams.ptx
 cp mover-engram/target/release/engram_rank "$out/"
-# On the Spark, in a fresh folder on a disk with sparse files, with the real driver on the library path:
-python3 tests/trace/engram/run.py "$out" "$(mktemp -d)" gpu 2 4
-python3 tests/trace/engram/run.py "$out" "$(mktemp -d)" gpu 1 9
+# On the Spark, in a fresh folder in memory, with the real driver on the library path. One such run takes up to 10 GB:
+python3 tests/trace/engram/run.py "$out" "$(mktemp -d -p /dev/shm)" gpu 2 4
+python3 tests/trace/engram/run.py "$out" "$(mktemp -d -p /dev/shm)" gpu 1 9
 ```
 
 `tools/mover-arm64.sh` with the steps `library`, `parts` and `rows` makes the same folder on an x86-64 computer, see
