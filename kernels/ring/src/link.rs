@@ -156,6 +156,7 @@ pub mod kernels {
     /// `ds41_ar_copy3_f4_kernel` (line 212): copies three buffers of floats, one for each row of blocks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(), 3 <= grid.y,
     ))]
@@ -176,6 +177,7 @@ pub mod kernels {
     /// `copy_three` itself.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         to0.len() == from0.len(), to1.len() == from1.len(), to2.len() == from2.len(), 3 <= grid.y,
     ))]
