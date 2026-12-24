@@ -10,7 +10,8 @@
 // A few clients come at once. Their requests arrive in pieces, the engine makes their tokens in steps, and their
 // sockets take some bytes at a time, all of it in any order. Each has to get the bytes that the original gives it when
 // it is alone. The time when an answer was made is the only difference, and it is taken out. Some clients leave early:
-// they have the start of that, and their request is cancelled.
+// they have the start of that, and their request is cancelled. In some games the engine is gone before all answers are
+// whole.
 #[cfg(test)]
 mod compares {
     use super::*;
@@ -29,6 +30,8 @@ mod compares {
         later: Vec<Vec<u32>>,
         leaves: bool,
         said: String,
+        // The engine is gone before the answer is whole.
+        breaks: bool,
     }
 
     fn put(out: &mut Vec<u8>, number: u32) {
@@ -99,13 +102,26 @@ mod compares {
         steps.iter().map(batch).collect()
     }
 
-    fn client(random: &mut Random, tokenizer: &tokenizer1214::BpeTokenizer1214, key: u32, room: usize) -> Client {
+    fn client(
+        random: &mut Random,
+        tokenizer: &tokenizer1214::BpeTokenizer1214,
+        key: u32,
+        room: usize,
+        breaks: bool,
+    ) -> Client {
         let mut req = request(random);
         while req.starts_with("GET /metrics ") {
             req = request(random);
         }
-        let steps = steps_of(random);
-        let mut engine = Script::new(results(&steps), random.below(9) as u32);
+        let mut steps = steps_of(random);
+        if breaks {
+            steps.truncate(random.below(steps.len() as u64) as usize);
+        }
+        let mut made = results(&steps);
+        if breaks {
+            made.push(Err(ffi::DS41_ERR_INTERNAL));
+        }
+        let mut engine = Script::new(made, random.below(9) as u32);
         engine.most = room;
         let refused = random.rarely(9);
         if refused {
@@ -145,8 +161,8 @@ mod compares {
         }
         let has_seed = parse_json(req.split_once("\r\n\r\n").unwrap().1)
             .is_ok_and(|root| root.get("seed").is_some_and(|value| !matches!(value, JsonVal::Null)));
-        let said = format!("steps {steps:?}\nrefused {refused}, cached {}", engine.cached);
-        Client { request: req, expected, asked, has_seed, later, leaves: random.rarely(12), said }
+        let said = format!("steps {steps:?}\nrefused {refused}, breaks {breaks}, cached {}", engine.cached);
+        Client { request: req, expected, asked, has_seed, later, leaves: random.rarely(12), said, breaks }
     }
 
     fn play(step: &[u32], input: &mut Vec<u8>) {
@@ -162,7 +178,12 @@ mod compares {
     fn game(random: &mut Random, tokenizer: &tokenizer1214::BpeTokenizer1214, input: &mut Vec<u8>) -> Vec<Client> {
         let room = random.pick(&[20usize, 300, 9000, 1 << 20]);
         let count = 1 + random.below(6) as u32;
-        let mut clients: Vec<Client> = (1..=count).map(|key| client(random, tokenizer, key, room)).collect();
+        let gone = random.rarely(4);
+        let mut clients: Vec<Client> = Vec::new();
+        for key in 1..=count {
+            let breaks = gone && random.is();
+            clients.push(client(random, tokenizer, key, room, breaks));
+        }
         let mut steps: Vec<Vec<u32>> = Vec::new();
         let mut open = 0;
         // Each one has its own order. A request has to be whole and read before its first news.
@@ -192,6 +213,9 @@ mod compares {
                 }
                 _ => {}
             }
+        }
+        if gone {
+            steps.push(vec![9, 0]);
         }
         // Those that leave do so somewhere after they came.
         for key in 1..=count {
@@ -266,6 +290,7 @@ mod compares {
         let program = std::env::var("PROGRAM").unwrap();
         let tokenizer = tokenizer1214::BpeTokenizer1214::builtin_fallback();
         let (mut done, mut bytes, mut differ, mut streams, mut engine, mut left) = (0, 0, 0, 0, 0, 0);
+        let mut broken = 0;
         while done < count {
             let mut input = Vec::new();
             let games: Vec<Vec<Client>> = (0..100).map(|_| game(&mut random, &tokenizer, &mut input)).collect();
@@ -285,6 +310,7 @@ mod compares {
                     streams += text.contains("text/event-stream") as u64;
                     engine += client.asked.is_some() as u64;
                     left += client.leaves as u64;
+                    broken += (client.breaks && client.asked.is_some()) as u64;
                     if let Some(why) = wrong(client, &mut rest) {
                         differ += 1;
                         if differ <= 3 {
@@ -296,6 +322,7 @@ mod compares {
             assert!(rest.is_empty());
         }
         println!("{done} clients, {engine} with a request for the engine, {streams} streams, {left} left early");
+        println!("{broken} were waiting when the engine was gone");
         println!("{bytes} bytes: {differ} differ");
         assert_eq!(differ, 0);
     }

@@ -118,6 +118,7 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
             }
         }
         8 => game.desk.close(),
+        9 => game.desk.breaks(now),
         _ => game.desk.state(next(input, at) != 0),
     }
 }

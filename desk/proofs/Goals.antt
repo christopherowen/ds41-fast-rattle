@@ -3,15 +3,15 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.desk.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, ◌+◌
 from Rattle.desk.specs use
-    IsApart, IsKnown, Spot, after_one, asked_of, asks_in, cancel_after, find, first_whole, gone_tally, has_seat,
-        place_of, read_ones,
-    share_all, share_tally, tick_all, tick_tally, told, told_tally, view_desk, view_places, whole_one, without
+    IsApart, IsKnown, Spot, after_one, asked_of, asks_in, break_all, break_tally, cancel_after, find, first_whole,
+    gone_tally, has_seat, place_of, read_ones, share_all, share_tally, tick_all, tick_tally, told, told_tally,
+    view_desk, view_places, whole_one, without
 from Rattle.desk.specs.Apart use
-    add-apart, add-rises, fewer-fine, reading-fewer, share-fewer, tick-fewer, without-fewer
+    add-apart, add-rises, break-fewer, fewer-fine, reading-fewer, share-fewer, tick-fewer, without-fewer
 from Rattle.desk.specs.Views use none-is, seated-more, view-more, whole-none
 from Rattle.desk.crate.proofs.Known use
-    come-known, drafted-works, gone-known, moved-known, reading-known, requested-works, share-known, tick-known,
-    told-known
+    break-known, break-quiet, come-known, drafted-works, gone-known, moved-known, reading-known, requested-works,
+    share-known, tick-known, told-known
 from Rattle.desk.crate.proofs.Places use
     Gone, Moves, Tells, asked-is, asked-nobody, asked-one, drafted-is, drafted-none, drafted-same, finds-nobody,
     finds-one, first-moves, first-one, gone-nobody, gone-one, moves-one, moves-sound, never-empty, pictures-same,
@@ -556,6 +556,43 @@ impl-Desk-ticks-invariant_of-self it =
             it.ranges.self-invariant.known));
     }
 
+pub impl-Desk-fails-invariant_of-self : goal.impl-Desk-fails-invariant_of-self-goal
+impl-Desk-fails-invariant_of-self it =
+    let (seated, _, places, _, tally) = it.loop-place.invariant in
+    let all = break_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.self.old.ready it.args.now
+          (view_places it.args.self.old.places)
+    in
+    let tally-is : it.loop-place.self-tally
+          ≡ break_tally it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.self.old.ready it.args.now
+              (view_places it.args.self.old.places)
+              it.args.self.old.tally = grind (tally)
+    in
+    let is : all.0 ≡ view_places it.loop-place.self-places =
+            grind (places, append-nil (view_places it.loop-place.self-places))
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = ( seated,
+          subst (λ all. IsApart it.args.self.old.next all) is
+            (fewer-fine (break-fewer it.args.self.old.vocabulary it.args.self.old.hall.limits
+                it.args.self.old.ready it.args.now
+                (view_places it.args.self.old.places)) it.args.self.old.next
+              it.ranges.self-invariant.sound.1) );
+      known = subst (λ all. IsKnown it.loop-place.self-tally.runs all) is
+        (subst (λ tally. IsKnown tally.runs all.0) (sym tally-is)
+          (break-known it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.self.old.ready it.args.now
+            it.args.self.old.next
+            (view_places it.args.self.old.places) it.args.self.old.tally it.ranges.self-invariant.sound.1.0
+            it.ranges.self-invariant.known));
+    }
+
+pub impl-Desk-breaks-returns-clause-quiet : goal.impl-Desk-breaks-returns-clause-quiet-goal
+impl-Desk-breaks-returns-clause-quiet it =
+    let old = view_desk it.borrow-passes.new in
+    grind
+      (it.fails, break-quiet old.vocabulary old.hall.limits old.ready it.args.now old.spots)
+
 pub impl-Desk-has_whole-returns : goal.impl-Desk-has_whole-returns-goal
 impl-Desk-has_whole-returns it =
     grind (whole-both it.args.self.now.places)
@@ -1033,6 +1070,16 @@ impl-Desk-ticks-loop-place-preserved-2 it =
     let (seated, same, places, acts, tally) = it.loop-place.invariant in
     let one = after_one it.in-Some.field-0.number (view_after it.step-after.result) in
     let more = tick_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now
+        (view_places it.borrow-next.new) in
+    grind
+      (seated, same, places, acts, tally, append_assoc (view_places it.loop-place.self-places) one.0 more.0,
+        append_assoc it.loop-place.self-acts one.1 more.1)
+
+pub impl-Desk-fails-loop-place-preserved-2 : goal.impl-Desk-fails-loop-place-preserved-2-goal
+impl-Desk-fails-loop-place-preserved-2 it =
+    let (seated, same, places, acts, tally) = it.loop-place.invariant in
+    let one = after_one it.in-Some.field-0.number (view_after it.broken-after.result) in
+    let more = break_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.self.old.ready it.args.now
         (view_places it.borrow-next.new) in
     grind
       (seated, same, places, acts, tally, append_assoc (view_places it.loop-place.self-places) one.0 more.0,

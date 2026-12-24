@@ -1,17 +1,20 @@
 -- Each request of the engine belongs to one connection, and no two connections have the same number, after each event.
 
 from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.desk.specs.Plan use no_room
 from Rattle.desk.specs.State use IsApart, Spot, apart, is_free, is_id, rising, waits_for
 from Rattle.desk.specs.Step use
-    after_one, cancel_after, moved, read_ones, share_all, share_one, spot_after, tick_all, told, without
+    after_one, break_all, break_one, cancel_after, moved, read_ones, share_all, share_one, spot_after, tick_all, told,
+    without
 from Rattle.desk.types use Act
 from Rattle.drive.types use request-News as News
+from Rattle.job.types use fault-Fault as Fault
 from Rattle.pace.types use stream-Sent as Sent
 from Rattle.seat.specs use
     Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, has_same,
     is_entry, is_reading, number_after, number_in, step
 from Rattle.seat.specs.Meaning use number-kept, true_or_not
-from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Whole
+from Rattle.seat.types use Asks, Ends, Fails, Limits, Looks, Open, Reads, Runs, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -134,6 +137,32 @@ tick-fewer vocabulary limits now (spot ∷ rest) =
     one-fewer spot (step vocabulary limits spot.place (Tick now))
       (number-kept vocabulary limits spot.place.stage spot.place.line spot.place.until (Tick now) refl)
       (tick-fewer vocabulary limits now rest)
+
+break-same : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (place : Seated)
+    → has_same (number_after (break_one vocabulary limits ready now place).0) (number_in place.stage) ≡ true
+break-same vocabulary limits ready now place = by place.stage
+  where
+    kept : (stage : _) (event : Moment) → is_entry event ≡ false
+        → has_same (number_after (step vocabulary limits (record place { stage = stage; }) event).0) (number_in stage)
+          ≡ true
+    kept stage = number-kept vocabulary limits stage place.line place.until
+    by : (stage : _)
+        → has_same (number_after (break_one vocabulary limits ready now (record place { stage = stage; })).0)
+            (number_in stage) ≡ true
+    by (Runs id work) = kept (Runs id work) (Heard [] (Some (Fails Fault.Gone)) 0 now) refl
+    by (Asks work) = kept (Asks work) (Say (no_room work ready) now) refl
+    by (Reads _ _) = refl
+    by (Whole _) = refl
+    by Open = refl
+    by (Looks _) = refl
+    by Ends = refl
+
+pub break-fewer : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (spots : List Spot)
+    → Fewer spots (break_all vocabulary limits ready now spots).0
+break-fewer _ _ _ _ [] = nobody
+break-fewer vocabulary limits ready now (spot ∷ rest) =
+    one-fewer spot (break_one vocabulary limits ready now spot.place)
+      (break-same vocabulary limits ready now spot.place) (break-fewer vocabulary limits ready now rest)
 
 pub without-fewer : (number : ℕ) (spots : List Spot) → Fewer spots (without number spots).0
 without-fewer _ [] = nobody
