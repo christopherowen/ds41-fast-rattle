@@ -790,6 +790,25 @@ class Whole(unittest.TestCase):
         self.assertEqual(usage['cached'], 0)
         self.stop()
 
+    def test_rows_that_run_again(self):
+        """A long prompt like an earlier one, but with another end. No checkpoint fits, so it takes over rows of the
+        other slot and runs some of them again. `docs/running.md` has the same for a first look at four Sparks."""
+        self.start()
+        def resumed(): return self.numbers()['ds41_prefix_requests_total{outcome="resume"}']
+        dice = random.Random(17)
+        for total, shared, begins in (5228, 5227, 128), (6000, 4000, 896), (9000, 2688, 128), (6000, 2687, 0):
+            with self.subTest(total=total, shared=shared):
+                one = [START, *(dice.randrange(FIRST, FEW) for _ in range(total - 1))]
+                other = one[:shared] + [token + 1 if token < FEW - 1 else FIRST for token in one[shared:]]
+                before = resumed()
+                for prompt, salt in (one, 'one'), (other, 'one'), (other, 'other'):
+                    path, body, tokens, want = self.request(dice, 'text', False, prompt=prompt, most=20, sampled=False)
+                    body['cache_salt'] = f'{salt} {total} {shared}'
+                    usage = self.check(Answer(path, body).whole(), want, tokens, 'text', False)
+                    self.assertEqual(usage['cached'], begins if prompt is other and salt == 'one' else 0)
+                self.assertEqual(resumed() - before, 1 if begins else 0)
+        self.stop()
+
     def test_stop_texts(self):
         self.start()
         dice = random.Random(4)
