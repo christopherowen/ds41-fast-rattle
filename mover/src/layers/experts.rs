@@ -16,7 +16,7 @@ use crate::long::experts::{PICKED as CHOSEN, Pairs, TILES};
 use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, RANKS, SCALED};
 use crate::ring::Sent;
-use crate::weights::{self, FeedForward, Weights};
+use crate::weights::{self, FeedForward, Layer, Mix, Weights};
 use ds41_ring::state::op;
 use few::Few;
 use std::ops::Range;
@@ -109,18 +109,20 @@ impl Experts {
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
     ) -> Result<()> {
-        let weights = &weights.layers[half.layer].forward;
+        let Layer { forward: weights, forward_mix, .. } = &weights.layers[half.layer];
         let images = images.filter(|_| weights.image_bias.is_some());
+        let mix = half.is_parted().then_some(forward_mix);
         match half.form {
-            Form::Many if half.kept() <= PARTED => self.run_short(on, weights, half, images, rows),
+            Form::Many if half.kept() <= PARTED => self.run_short(on, weights, mix, half, images, rows),
             Form::Many => self.run_long(on, weights, half, images, rows),
             _ => Err(Error::new("the ranks share these rows, and `run_shared` is for them")),
         }
     }
 
-    /// Up to 128 rows of prompts. The shared product runs beside the experts.
+    /// Up to 128 rows of prompts. The shared product runs beside the experts. `mix` is as in `Rows::sum_and_share`.
     fn run_short(
-        &mut self, on: On<'_>, weights: &FeedForward, half: Halves, images: Option<&Buffer<u8>>, rows: &mut Rows,
+        &mut self, on: On<'_>, weights: &FeedForward, mix: Option<&Mix>, half: Halves, images: Option<&Buffer<u8>>,
+        rows: &mut Rows,
     ) -> Result<()> {
         let On { stream, side, ring, .. } = on;
         let count = half.kept();
@@ -144,16 +146,16 @@ impl Experts {
                 self.first(on, &weights.experts, count, None, rows)?;
                 stream.wait_for(&self.shared_made)?;
                 self.last(on, &weights.experts, count, None, rows)?;
-                return ring.sum(stream, &mut stream.write(&mut rows.output, ..count * HIDDEN)?, None);
+                None
             }
-            ..=AT_ONCE => self.both(on, &weights.experts, half.layer, count, rows)?,
+            ..=AT_ONCE => Some(self.both(on, &weights.experts, half.layer, count, rows)?),
             _ => {
                 let halves = ring.way(count * HIDDEN)?.op == op::SCATTER_THEN_GATHER;
                 self.one_by_one(on, weights, count, Some(halves), true, rows)?;
-                Sent::Waves { halves }
+                Some(Sent::Waves { halves })
             }
         };
-        sent.sum(ring, stream, &mut stream.write(&mut rows.output, ..count * HIDDEN)?)
+        rows.sum_and_share(on, mix, count, sent)
     }
 
     /// More rows, of which each rank has all.

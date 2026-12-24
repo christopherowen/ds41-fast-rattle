@@ -90,7 +90,8 @@ impl Attention {
         self.attend_whole(on, half, rank, own, slots, pass, rows)?;
         keep_window(on, half, keys, slots, pass, rows)?;
         back_whole(on, own, rank, kept, rows)?;
-        ring.sum(stream, &mut stream.write(&mut rows.output, ..kept * HIDDEN)?, None)
+        let mix = (half.is_parted() && !rows.projected).then_some(&layer.attention_mix);
+        rows.sum_and_share(on, mix, kept, None)
     }
 
     /// The queries of this rank's heads. The last 64 numbers of each turn with the position.

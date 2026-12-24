@@ -64,6 +64,14 @@ impl Told {
         };
         Ok(())
     }
+
+    /// Runs what is for meanwhile, after a line that says that a sum is on its way. The next one stands for the kernels
+    /// that wait for it.
+    fn until_taken(&self, on: &Stream, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let Some(run) = meanwhile else { return Ok(()) };
+        run(on)?;
+        self.tell(Some(on), "sum_end", &[])
+    }
 }
 
 impl Ring for Told {
@@ -84,7 +92,7 @@ impl Ring for Told {
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_placed(
@@ -92,13 +100,13 @@ impl Ring for Told {
     ) -> Result<()> {
         let said = [At(values.cu_deviceptr()), Number(values.len() as u64), Number(halves.into())];
         self.tell(Some(on), "placed_sum", &said)?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "two_waves_sum", &[At(values.cu_deviceptr()), Number(rows as u64)])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn begin_waves(&self, on: &Stream, rows: usize, halves: bool, overlaps: bool) -> Result<()> {
@@ -110,7 +118,7 @@ impl Ring for Told {
     ) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "wave_sum", &[At(values.cu_deviceptr()), Number(rows as u64), Number(halves.into())])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
@@ -787,6 +795,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.phase(&format!("prefill_2x{count}"));
         all.chunks(51, 2 * count, count)?;
     }
+    all.phase("prefill_301_and_50");
+    all.chunks(51, 351, 301)?;
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;

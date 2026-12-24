@@ -65,11 +65,13 @@ impl Sent {
     }
 
     /// Adds up what was sent so.
-    pub fn sum(self, ring: &dyn Ring, on: &Stream, values: &mut Write<'_, f32>) -> Result<()> {
+    pub fn sum(
+        self, ring: &dyn Ring, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
         match self {
-            Self::Placed { halves } => ring.sum_placed(on, values, halves, None),
-            Self::Waves { halves } => ring.sum_waves(on, values, halves, None),
-            Self::TwoWaves => ring.sum_two_waves(on, values, None),
+            Self::Placed { halves } => ring.sum_placed(on, values, halves, meanwhile),
+            Self::Waves { halves } => ring.sum_waves(on, values, halves, meanwhile),
+            Self::TwoWaves => ring.sum_two_waves(on, values, meanwhile),
         }
     }
 
