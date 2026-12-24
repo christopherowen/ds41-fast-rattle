@@ -42,7 +42,8 @@ unsafe impl Memory for Pages {
     }
 }
 
-/// Where whole pages start on any computer that this runs on: those of a Spark have 64 KiB. `kSlabAlignBytes`.
+/// Where whole pages start on any computer that this runs on: a Spark has pages of 4 or of 64 KiB, which is up to its
+/// kernel. `kSlabAlignBytes`.
 const PAGE: usize = 65536;
 
 impl Pages {

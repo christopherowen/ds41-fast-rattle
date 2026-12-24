@@ -39,6 +39,10 @@ impl Slots {
         ensures free_have_memory {
             (page : _) → 0 < count page self.now.pool.free → has_memory page self.now.pool.backing ≡ true
         }
+        ensures inside {
+            (page table : _) → 0 < count page (get_or self.now.pool.tables table []) → page < length self.now.pool.holders
+        }
+        ensures free_inside { (page : _) → 0 < count page self.now.pool.free → page < length self.now.pool.holders }
     {
         self.pool.backing()
     }

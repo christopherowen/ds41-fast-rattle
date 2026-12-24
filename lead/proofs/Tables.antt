@@ -1,0 +1,170 @@
+-- The tables of all slots, after those of some parts were set.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tables ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.lead.specs use marked
+from Rattle.share.specs use after, four_of, is_other, parts_fit, set_tables
+from Rattle.share.types use Rows
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+-- Two lists of one length with the same everywhere are the same.
+pub equal : {A : Type 0} {default : A} (one other : List A) → length one ≡ length other
+    → ((at : ℕ) → get_or one at default ≡ get_or other at default) → one ≡ other
+equal [] [] _ _ = refl
+equal [] (_ ∷ _) long _ = absurd (omega only long)
+equal (_ ∷ _) [] long _ = absurd (omega only long)
+equal {default} (first ∷ one) (first' ∷ other) long same =
+    grind (same 0, equal {default = default} one other (omega only long) (λ at. same (suc at)))
+
+pub set-past : {A : Type 0} (list : List A) (at : ℕ) {new : A} → length list ≤ at → set list at new ≡ list
+set-past [] _ _ = refl
+set-past (_ ∷ _) zero past = absurd (omega only past)
+set-past (first ∷ list) (suc at) {new} past = ap (first ∷◌) (set-past list at {new = new} (omega only past))
+
+pub one-more-false : (list : List Bool) → ((at : ℕ) → get_or list at false ≡ false) → (at : ℕ) → get_or (list ++ [ false ]) at false ≡ false
+one-more-false [] _ zero = refl
+one-more-false [] _ (suc _) = grind
+one-more-false (_ ∷ _) all zero = all 0
+one-more-false (_ ∷ list) all (suc at) = one-more-false list (λ at. all (suc at)) at
+
+-- ## The tables of one part
+
+pub long-set : (tables : List (List ℕ)) (at : ℕ) (lists : List (List ℕ)) → length (set_tables tables at lists) ≡ length tables
+long-set _ _ [] = refl
+long-set tables at (list ∷ rest) = long-set (set tables at list) (suc at) rest ∙ length-set tables at list
+
+pub others-set : (tables : List (List ℕ)) (at : ℕ) (lists : List (List ℕ)) (place : ℕ) → (place < at) ⊎ (at + length lists ≤ place)
+    → get_or (set_tables tables at lists) place [] ≡ get_or tables place []
+others-set _ _ [] _ _ = refl
+others-set tables at (list ∷ rest) place other =
+    others-set (set tables at list) (suc at) rest place (omega only other)
+      ∙ get_or-set-ne tables at place list [] (λ same. omega only (same, other))
+
+pub place-set : (tables : List (List ℕ)) (at : ℕ) (lists : List (List ℕ)) (one : ℕ) → at + length lists ≤ length tables
+    → one < length lists → get_or (set_tables tables at lists) (at + one) [] ≡ get_or lists one []
+place-set _ _ [] _ _ below = absurd (omega only below)
+place-set tables at (list ∷ rest) zero room _ =
+    ap (λ place. get_or (set_tables tables at (list ∷ rest)) place []) {x = at + 0} {y = at} omega
+      ∙ others-set (set tables at list) (suc at) rest at (inl omega)
+      ∙ get_or-set_same tables at list [] (omega only room)
+place-set tables at (list ∷ rest) (suc one) room below =
+    ap (λ place. get_or (set_tables tables at (list ∷ rest)) place []) {x = at + suc one} {y = suc at + one} omega
+      ∙ place-set (set tables at list) (suc at) rest one (omega only (room, length-set tables at list)) (omega only below)
+
+-- ## The tables of some parts
+
+pub fits-long : (one other : List (List ℕ)) → length one ≡ length other
+    → (parts : List Rows) → parts_fit one parts ≡ parts_fit other parts
+fits-long _ _ _ [] = refl
+fits-long one other long (part ∷ parts) = grind (fits-long one other long parts, long)
+
+pub long-after : (tables : List (List ℕ)) (parts : List Rows) → length (after tables parts) ≡ length tables
+long-after _ [] = refl
+long-after tables (part ∷ rest) =
+    long-after (set_tables tables (4 * part.slot) part.tables) rest ∙ long-set tables (4 * part.slot) part.tables
+
+pub long-marked : (known : List Bool) (parts : List Rows) → length (marked known parts) ≡ length known
+long-marked _ [] = refl
+long-marked known (part ∷ rest) = long-marked (set known part.slot true) rest ∙ length-set known part.slot true
+
+-- What fits says of the first part.
+record First (tables : List (List ℕ)) (part : Rows) (rest : List Rows) : Type 0 where
+  room : 4 * part.slot + 4 ≤ length tables
+  four : length part.tables ≡ 4
+  later : parts_fit (set_tables tables (4 * part.slot) part.tables) rest ≡ true
+
+first-fits : (tables : List (List ℕ)) (part : Rows) (rest : List Rows) → parts_fit tables (part ∷ rest) ≡ true → First tables part rest
+first-fits tables part rest fit =
+    let next = set_tables tables (4 * part.slot) part.tables in
+    record {
+      room = grind only fit;
+      four = grind only fit;
+      later = fits-long next tables (long-set tables (4 * part.slot) part.tables) rest ∙ (grind only fit);
+    }
+
+-- None of these parts is of this slot, or has this table.
+abbrev pub NoneOf : (parts : List Rows) (slot : ℕ) → Type 0
+NoneOf parts slot = (part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → rows.slot ≢ slot
+
+abbrev pub NoneHas : (parts : List Rows) (at : ℕ) → Type 0
+NoneHas parts at = (part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → is_other rows.slot at
+
+more-none : {part : Rows} {rest : List Rows} {at : ℕ} → is_other part.slot at → NoneHas rest at → NoneHas (part ∷ rest) at
+more-none here _ zero rows is = grind only (is, here)
+more-none _ later (suc number) rows is = later number rows is
+
+more-none-of : {part : Rows} {rest : List Rows} {slot : ℕ} → part.slot ≢ slot → NoneOf rest slot → NoneOf (part ∷ rest) slot
+more-none-of here _ zero rows is = λ same. here (grind only (is, same))
+more-none-of _ later (suc number) rows is = later number rows is
+
+-- If two lists of tables differ at most where these parts have theirs, then they are the same after the parts.
+pub same-after : (parts : List Rows) (one other : List (List ℕ)) → length one ≡ length other → parts_fit one parts ≡ true
+    → ((at : ℕ) → NoneHas parts at → get_or one at [] ≡ get_or other at []) → after one parts ≡ after other parts
+same-after [] one other long _ same = equal one other long (λ at. same at (λ _ _ never. absurd (grind only never)))
+same-after (part ∷ rest) one other long fit same =
+    let place = 4 * part.slot in
+    let first : First one part rest = first-fits one part rest fit in
+    let next = set_tables one place part.tables in
+    let next' = set_tables other place part.tables in
+    let still : (at : ℕ) → NoneHas rest at → get_or next at [] ≡ get_or next' at [] = λ at none.
+      let either : ((place ≤ at) × (at < place + 4)) ⊎ is_other part.slot at = omega in
+      elim either [
+        | inl (from, below) ↦
+            let is : at ≡ place + (at - place) = omega only from in
+            let inside : at - place < length part.tables = omega only (first.four, from, below) in
+            ap (λ those. get_or next those []) is
+              ∙ place-set one place part.tables (at - place) (omega only (first.room, first.four)) inside
+              ∙ sym (place-set other place part.tables (at - place) (omega only (first.room, first.four, long)) inside)
+              ∙ ap (λ those. get_or next' those []) (sym is)
+        | inr away ↦
+            let past : (at < place) ⊎ (place + length part.tables ≤ at) = omega only (away, first.four) in
+            others-set one place part.tables at past ∙ same at (more-none away none) ∙ sym (others-set other place part.tables at past)
+      ] in
+    same-after rest next next' (long-set one place part.tables ∙ long ∙ sym (long-set other place part.tables)) first.later still
+
+-- Each slot's four tables are those that `held` has there.
+mod _ (held : List (List ℕ)) {Counts : (slot : ℕ) → Type 0} where
+  abbrev pub Agrees : (tables : List (List ℕ)) → (slot : ℕ) → Type 0
+  Agrees tables slot = four_of tables slot ≡ four_of held slot
+
+  abbrev pub FromHeld : List Rows → Type 0
+  FromHeld parts = (part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → rows.tables ≡ four_of held rows.slot
+
+  -- If that is so for all marked slots that these parts don't have, then it is for all marked slots after the parts.
+  pub known-after : (parts : List Rows) (tables : List (List ℕ)) (known : List Bool) → parts_fit tables parts ≡ true → FromHeld parts
+      → ((slot : ℕ) → NoneOf parts slot → get_or known slot false ≡ true → Counts slot → Agrees tables slot)
+      → (slot : ℕ) → get_or (marked known parts) slot false ≡ true → Counts slot → Agrees (after tables parts) slot
+  known-after [] _ _ _ _ so_far = λ slot. so_far slot (λ _ _ never. absurd (grind only never))
+  known-after (part ∷ rest) tables known fit from-held so_far =
+      let place = 4 * part.slot in
+      let first : First tables part rest = first-fits tables part rest fit in
+      let next = set_tables tables place part.tables in
+      let room : place + length part.tables ≤ length tables = omega only (first.room, first.four) in
+      let is : part.tables ≡ four_of held part.slot = from-held 0 part refl in
+      let mine : (one : ℕ) → one < 4 → get_or next (place + one) [] ≡ get_or (four_of held part.slot) one [] = λ one below.
+        place-set tables place part.tables one room (omega only (below, first.four)) ∙ ap (λ lists. get_or lists one []) is in
+      let still : (slot : ℕ) → NoneOf rest slot → get_or (set known part.slot true) slot false ≡ true → Counts slot → Agrees next slot =
+        λ slot none marked counts. elim (same_or_not part.slot slot) [
+          | inl same ↦
+              let here : Agrees next part.slot =
+                grind only (mine 0 omega, mine 1 omega, mine 2 omega, mine 3 omega) in
+              ap (four_of next) (sym same) ∙ here ∙ ap (four_of held) same
+          | inr differs ↦
+              let was : get_or known slot false ≡ true =
+                sym (get_or-set-ne known part.slot slot true false differs) ∙ marked in
+              let away : (one : ℕ) → one < 4 → get_or next (4 * slot + one) [] ≡ get_or tables (4 * slot + one) [] = λ one below.
+                let either : (slot < part.slot) ⊎ (part.slot < slot) = omega only differs in
+                others-set tables place part.tables (4 * slot + one) (omega only (either, below, first.four)) in
+              let same : four_of next slot ≡ four_of tables slot = grind only (away 0 omega, away 1 omega, away 2 omega, away 3 omega) in
+              same ∙ so_far slot (more-none-of differs none) was counts
+        ] in
+      known-after rest next (set known part.slot true) first.later (λ number. from-held (suc number)) still

@@ -31,7 +31,7 @@ What there is:
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
 | `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
-| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
+| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
@@ -59,7 +59,7 @@ What there is:
 | `alone` | The drafts while the engine has one request: how deep the drafter goes, whether a copy from the text is worth more, how many of the drafter's tokens are checked, and what of the text follows them. All of it comes from the request's own last passes and from fixed prices | Proved |
 | `guesses` | The drafts of all requests that write, from one pass to the next: what the drafter is asked, what the pass checks, and what each request learns from it. No draft stands after a request's last token or the model's last position, a pass never has more rows than it may, and a plan goes only with its own request and only while its text is the same | Proved |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
-| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
+| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come. If there is only room for so many tokens, it stops at the word that fills it, and says so exactly if all of them are too many | Proved |
 | `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. It has a place for each image, and no others. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
 | `shelf` | Where parked conversations lie on the disk, and each step that changes it. It may crash after any step, and each write that wasn't synced may be there, or not, or torn. Still every record that is found afterwards has all of its own data, every stored one is found unless it was dropped, and no block with data is forgotten. That holds whatever is asked for in between and whichever step fails | Proved, if no torn entry has the right SHA-256 |
 | `label` | The bytes of that file: what is written is read again as it was, and an entry that is accepted has only blocks that exist, none of them twice | Proved |
@@ -242,7 +242,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code |
+| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code. There are 44 bugs now, and the new one is refused by today's rule |
 | `admit` | 95 of 95, older rule | |
 | `resume` | 55 of 55, older rule | There are 59 bugs now, not run again yet |
 | `begin` | 50 of 50, older rule | |
@@ -253,15 +253,15 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `weave` | 22 of 22, older rule | |
 | `cut` | 73 of 73, older rule | |
 | `step` | 69 of 70 | With the last one the proofs only miss a name, so it says nothing yet. Two more don't fit today's code |
-| `share` | 29 of 29 | |
+| `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 26 of 26 | |
-| `drive` | 21 of 21 | |
+| `drive` | 25 of 25 | 21 ran before the slots had their marks |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 7 of 7 | |
-| `lead` | 8 of 8 | Two more don't fit today's code |
-| `stage` | 65 of 65 | |
+| `lead` | 18 of 18 | |
+| `stage` | 71 of 71 | 64 ran before the slots had their marks |
 | `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27, older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22, older rule | |
@@ -270,7 +270,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `answers` | 48 of 48 | |
 | `desk` | 66 of 66 | |
 | `job` | 29 of 29 | |
-| `intake` | 44 of 44 | |
+| `intake` | 54 of 54 | |
 | `clerk` | 21 of 21 | |
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
@@ -284,7 +284,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gallery` | 64 of 64, older rule | |
 | `gauges` | 26 of 26, older rule | |
 | `digest` | 24 of 24, older rule | |
-| `tokens` | 30 of 30 | |
+| `tokens` | 48 of 48 | |
 | `chat` | 23 of 23 | |
 | `shelf` | 30 of 30, older rule | |
 | `label` | 26 of 26, older rule | |

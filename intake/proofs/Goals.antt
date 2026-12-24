@@ -57,5 +57,9 @@ pub plain-aimed-returns-then-streams : goal.plain-aimed-returns-then-streams-goa
 plain-aimed-returns-then-streams it =
     (it.completion_params-params.result, it.completion_params-params.ensures.value, grind)
 
+pub plain-aimed-returns-in_err-params : goal.plain-aimed-returns-in_err-params-goal
+plain-aimed-returns-in_err-params it =
+    (it.completion_params-params.result, it.completion_params-params.ensures.value, grind)
+
 pub stored-has_query-returns : goal.stored-has_query-returns-goal
 stored-has_query-returns it = grind (length-drop it.mark_end.result it.args.target.now)
