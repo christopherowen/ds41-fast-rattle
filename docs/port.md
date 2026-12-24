@@ -217,7 +217,8 @@ Not in it yet:
 - **`recall`, reading.** The next blocks are read as soon as there is a place for them. The C++ waits until half of the
   memory is free. If a read never ends, it can go on once it does, and the C++ never reads again.
 - **`calls`, the end of a broken call.** It is told as soon as the call is known to be broken. The server's Rust waits for
-  the marker after it. What the client gets is the same.
+  the marker after it. What the client gets is the same, unless an error comes in between. Then a stream of `/v1/messages`
+  ends the block of that call before the error.
 - **`calls`, control tokens in pieces.** Every character of a control token is marked as such, so the token may be cut
   anywhere. The Rust marks where the token begins, and finds `</think>` only in one piece.
 - **`stops`, two stop sequences that begin at the same place.** The shortest one is named, since it is there first. The

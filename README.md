@@ -233,7 +233,7 @@ python3 tests/mutants.py pool                                          # puts bu
 ```
 
 The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
-does both for those with the server, `tests/*_diff.rs`.
+does both for some of those with the server, `tests/*_diff.rs`.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
 
