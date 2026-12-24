@@ -8,8 +8,8 @@ from Rattle.tokens.specs.Split use split
 from Rattle.tokens.specs.Utf8 use read
 from Rattle.tokens.specs.Vocabulary use known
 from Rattle.tokens.types use Text, merge-Merge as Merge, vocabulary-Vocabulary as Loaded
-from RattleGenerated.Prelude use Some
-from native.List use get_elem?, get_or
+from RattleGenerated.Prelude use Some, cond, leb
+from native.List use get_elem?, get_or, length
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -26,6 +26,12 @@ word_tokens vocabulary word = encoded vocabulary.merges (map (token_of vocabular
 abbrev pub all_tokens : Vocabulary → (words : List (List ℕ)) → List ℕ
 all_tokens vocabulary [] = []
 all_tokens vocabulary (word ∷ later) = word_tokens vocabulary word ++ all_tokens vocabulary later
+
+-- The tokens with those of as many words as it takes for `most`, or of all words if they are fewer.
+abbrev pub filled : Vocabulary → (most : ℕ) (tokens : List ℕ) (words : List (List ℕ)) → List ℕ
+filled vocabulary most tokens [] = tokens
+filled vocabulary most tokens (word ∷ later) =
+    cond (leb most (length tokens)) tokens (filled vocabulary most (tokens ++ word_tokens vocabulary word) later)
 
 -- The tokens of a text in UTF-8.
 abbrev pub text_tokens : Vocabulary → (text : List ℕ) → List ℕ

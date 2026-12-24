@@ -39,7 +39,7 @@ prompt-impl-Vocabulary-encode-loop-at-preserved it =
           ∙ ap (λ list. it.loop-at.tokens ++ prompt_tokens it.args.self.now list) (sym step) ∙ same))
 
 -- One part: a place for an image, or any other.
-placed-image : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part) (later : List Part) (sizes : List ℕ)
+pub placed-image : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part) (later : List Part) (sizes : List ℕ)
     {parts : List Part} {whole : Result WithImages Misfit} → parts ≡ part ∷ later → is_image part ≡ true
     → placed vocabulary (record { tokens = tokens; starts = starts; }) parts sizes ≡ whole
     → next_image sizes (λ size left.
@@ -47,7 +47,7 @@ placed-image : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part
             ≡ whole
 placed-image vocabulary tokens starts part later sizes {parts} {whole} is here same = grind only (is, here, same)
 
-placed-other : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part) (later : List Part) (sizes : List ℕ)
+pub placed-other : (vocabulary : Vocabulary) (tokens starts : List ℕ) (part : Part) (later : List Part) (sizes : List ℕ)
     {parts : List Part} {whole : Result WithImages Misfit} → parts ≡ part ∷ later → is_image part ≡ false
     → placed vocabulary (record { tokens = tokens; starts = starts; }) parts sizes ≡ whole
     → placed vocabulary (record { tokens = tokens ++ part_tokens vocabulary part; starts = starts; }) later sizes

@@ -71,7 +71,7 @@ words-impl-Vocabulary-push_word-returns it =
     let (copy, clones, added) = it.extend_from_slice.ensures.value in
     added ∙ ap (λ list. it.args.tokens.old ++ list) (copied clones ∙ it.deref-2.ensures.value ∙ joined)
 
-next-piece : (codes : List ℕ) (at : ℕ) {len count : ℕ} {seen kinds kept codes_seen : List ℕ}
+pub next-piece : (codes : List ℕ) (at : ℕ) {len count : ℕ} {seen kinds kept codes_seen : List ℕ}
     → at < count → count ≡ length codes
     → len ≡ piece seen → seen ≡ drop at kept → kept ≡ kinds → kinds ≡ map kind codes_seen → codes_seen ≡ codes
     → (1 ≤ len) × (at + len ≤ length codes)
