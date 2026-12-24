@@ -1,0 +1,21 @@
+-- Texts from pieces.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.json.specs use ascii
+from Rattle.responses.types use Reason, Wrong
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub member : (path name : List ℕ) → List ℕ
+member path name = path ++ (46 ∷ name)
+
+abbrev pub in_list : (path : List ℕ) (at : ℕ) → List ℕ
+in_list path at = path ++ (91 ∷ (of_natural at ++ [ 93 ]))
+
+abbrev pub wrong : Reason → (param message : List ℕ) → Wrong
+wrong reason param message = record { reason = reason; param = param; message = message; }
+
+-- The same with a sentence that is always the same.
+abbrev pub told : Reason → (param : List ℕ) (message : String) → Wrong
+told reason param message = wrong reason param (ascii message)
