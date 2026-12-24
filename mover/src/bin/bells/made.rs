@@ -4,6 +4,9 @@
 //! A row is known by its token, one of `TOKENS`. It has the numbers 1 and -1, and goes through all layers without a
 //! change, since all sums over the ranks are 0 here. The matrices have a few numbers in each row. Those of all layers
 //! are the same ones, and the file has them once.
+//!
+//! If the ranks share the rows, each works out all of attention for its own ones, or puts together what the four have
+//! made. That is 0 too: the quarters of `join` are the same, and those of `out` too but for the sign.
 
 use mover::check;
 use mover::error::{During, Result};
@@ -31,6 +34,7 @@ const OPENED: f32 = 10.0;
 const ASKED: f32 = 4096.0;
 /// The outputs of this rank's heads that a quarter of the last matrix reads.
 const JOINED: usize = 8192;
+const READ: usize = JOINED / RANKS;
 /// Eight heads share a matrix on the way back to a row.
 const TOGETHER: usize = 8;
 const IN_A_GROUP: usize = TOGETHER * HEAD_WIDTH;
@@ -76,6 +80,27 @@ impl Sparse {
         };
         let of = |row| (0..count).map(|n| value(row, n)).collect();
         Self { columns, rows: (0..rows).map(of).collect(), powers: (0..rows).map(power).collect() }
+    }
+
+    /// Four times the same rows.
+    fn four_high(mut self) -> Self {
+        (self.rows, self.powers) = (self.rows.repeat(RANKS), self.powers.repeat(RANKS));
+        self
+    }
+
+    /// Four times the same columns, but the second and the last time with the other sign.
+    fn four_wide(mut self) -> Self {
+        let columns = self.columns;
+        let four = |row: &Vec<(usize, f32)>| {
+            let part = |at: usize| {
+                let sign = if at.is_multiple_of(2) { 1.0 } else { -1.0 };
+                row.iter().map(move |&(column, value)| (at * columns + column, sign * value))
+            };
+            (0..RANKS).flat_map(part).collect()
+        };
+        self.rows = self.rows.iter().map(four).collect();
+        self.columns = RANKS * columns;
+        self
     }
 
     /// Row by row the same number, a power of two, in the column that `at` names.
@@ -192,9 +217,9 @@ impl Made {
             queries,
             heads: Sparse::one(HEADS * HEAD_WIDTH, QUERY, ASKED, |row| asked(row % HEAD_WIDTH)),
             keys,
-            join: Sparse::new("join", JOINED, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0),
+            join: Sparse::new("join", READ, IN_A_GROUP, 3, |_| 0, IN_A_GROUP, |_| 0).four_high(),
             // Three numbers for what each rank reads of it.
-            out: Sparse::new("out", HIDDEN, JOINED, 3 * RANKS, |_| 0, JOINED, |row| (row / SCALED % 3) as i32 - 1),
+            out: Sparse::new("out", HIDDEN, READ, 3, |_| 0, READ, |row| (row / SCALED % 3) as i32 - 1).four_wide(),
             shared: Expert::new("shared", SCALED),
             experts: (0..KINDS).map(|kind| Expert::new(&format!("expert {kind}"), 1)).collect(),
         }

@@ -5,6 +5,9 @@
 //! the other sign. So the streams keep their direction, and each layer gets the same rows. In a gather or a swap, the
 //! others send what this rank sends.
 //!
+//! If the ranks share the rows, a sum goes to the rank that has the row, and the numbers for its own rows never leave a
+//! rank. But all rows are of the same token then, so what this rank sends for a row of another one is the same.
+//!
 //! What is wrong with a bell:
 //! - It doesn't come. Then the thread stops the ring, so that all kernels that wait end.
 //! - It comes too early. The memory is full of `EMPTY` before each send. So a number that isn't there yet shows, if the
@@ -394,14 +397,17 @@ impl Worker {
                 job.first(number, peer, area as u32)
             };
             let to = self.slab.incoming(at, area, span(piece.at, piece.len));
-            if job.has_sum() || (matches!(op, 1 | 6 | 10) && (area > 0 || op == 6)) {
+            if job.has_sum() || (matches!(op, 1 | 6 | 10) && area > 0) {
                 zeros(to, piece.len);
                 continue;
             }
-            let from = self.outgoing(at, &span(piece.from, piece.len));
+            let mut from = self.outgoing(at, &span(piece.from, piece.len));
+            if op == 6 {
+                repeat_first_row(&mut from);
+            }
             // SAFETY: as for the zeros, and the bytes are in a list of their own.
             unsafe { to.copy_from_nonoverlapping(from.as_ptr(), from.len()) };
-            if matches!(op, 1 | 10) {
+            if matches!(op, 1 | 6 | 10) {
                 // The first of the others has the same numbers with the other sign.
                 // SAFETY: these are the floats that were just written, and they start at a multiple of their size.
                 let floats = unsafe { std::slice::from_raw_parts_mut(to.cast::<f32>(), from.len() / 4) };
@@ -418,6 +424,19 @@ impl Worker {
             flags.iter().for_each(|flag| raise(&flag.0, seq));
         }
         Ok(())
+    }
+}
+
+/// Makes all rows of a band of floats the first one, if the second one is like it. The other rank may have a row less
+/// than this one, and then zeros are sent for that. How many columns a band has isn't said, but the rows show it.
+fn repeat_first_row(band: &mut [u8]) {
+    const STEP: usize = 64 * size_of::<f32>();
+    let float = |at: usize| f32::from_le_bytes(band[at..at + 4].try_into().expect("four bytes"));
+    let is_like = |row: usize| (0..row).step_by(4).all(|at| (float(at) - float(row + at)).abs() <= 0.01);
+    let row = (STEP..=band.len() / 2).step_by(STEP).find(|&row| band.len().is_multiple_of(row) && is_like(row));
+    if let Some(row) = row {
+        let (first, others) = band.split_at_mut(row);
+        others.chunks_exact_mut(row).for_each(|other| other.copy_from_slice(first));
     }
 }
 

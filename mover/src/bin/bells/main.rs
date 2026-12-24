@@ -111,6 +111,18 @@ impl Case {
         Ok(Self { name: name.into(), kind, whole, rows, slots })
     }
 
+    /// This one, or one with up to three rows more, in which no rank has more rows than this one. The upper layers of a
+    /// shared prompt deal the rows by turns, and the last one's rank always has the most. The others answer with what
+    /// this rank sends, so if they had a row more, its bytes would be some that nobody has written.
+    fn with_most_for(mut self, rank: usize) -> Result<Self> {
+        if self.whole && self.kind == Some(Kind::PromptEnd) && self.slots == 1 && self.rows >= plan::SHARED {
+            self.rows += (rank + 1 + RANKS - self.rows % RANKS) % RANKS;
+            self.name = format!("whole-prompt:{}", self.rows);
+            check!(self.rows <= ROWS, "`{}` doesn't fit", self.name);
+        }
+        Ok(self)
+    }
+
     /// How many rows each slot has.
     fn dealt(&self) -> Vec<usize> {
         (0..self.slots).map(|slot| (self.rows + slot) / self.slots).collect()
@@ -409,8 +421,14 @@ impl Given {
         check!(!given.folder.as_os_str().is_empty(), "{USAGE}");
         check!(given.layer < LAYERS, "there is no layer {}", given.layer);
         check!((given.rank as usize) < RANKS, "there is no rank {}", given.rank);
+        let rank = given.rank as usize;
         if given.cases.is_empty() {
-            given.cases = CASES.split_whitespace().map(Case::read).collect::<Result<_>>()?;
+            let of_rank = |case: &str| Case::read(case).and_then(|case| case.with_most_for(rank));
+            given.cases = CASES.split_whitespace().map(of_rank).collect::<Result<_>>()?;
+        }
+        for case in &given.cases {
+            let better = case.clone().with_most_for(rank)?;
+            check!(better == *case, "rank {rank} has fewer rows than others in `{}`. Try `{}`", case.name, better.name);
         }
         Ok(given)
     }
