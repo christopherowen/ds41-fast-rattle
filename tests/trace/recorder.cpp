@@ -591,7 +591,10 @@ using namespace trace;
 
 extern "C" {
 
-void trace_phase(const char* name) { step(nullptr, std::string("== ") + name); }
+void trace_phase(const char* name) {
+    if (told) told("phase", nullptr, nullptr, 0);
+    step(nullptr, std::string("== ") + name);
+}
 void trace_line(void* s, const char* line) { step(s ? stream(s) : nullptr, line); }
 
 void trace_call(void* s, const char* name, const void* const* addresses, const uint64_t* numbers, int count) {

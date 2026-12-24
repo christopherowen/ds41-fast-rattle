@@ -1,7 +1,8 @@
 // Stand-ins for the ring's sums where the other three ranks only leave a line (`hooks.hpp`), for the stand-in whose
 // kernels can run. With TRACE_SUMS=1 a sum brings numbers that look like chance. They are the same for ds41-fast and
 // for the mover, as long as both ask for the same sums in the same order. So the kernels of the streams have something
-// to add, and after each layer the rows are other ones.
+// to add, and after each layer the rows are other ones. With each phase it starts again, so that a prompt that comes
+// twice gets the same numbers twice.
 //
 // The ring's own kernel that adds a sum to the streams (`*_sum_mix`) isn't there either. Here the rows after it are
 // those before it with some other bits. A swap gives a rank its own rows back.
@@ -39,6 +40,7 @@ bool alone() {
 
 std::function<void()> told(const std::string& name, const void* const* addresses, const uint64_t* numbers, int count) {
     static uint64_t sums = 0;
+    if (name == "phase") sums = 0;
     if (!alone() || count == 0) return {};
     void* const first = const_cast<void*>(addresses[0]);
     size_t values = 0;

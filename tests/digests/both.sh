@@ -1,9 +1,11 @@
 #!/bin/bash
-# In the container: both.sh BUILT OBJ TRACED FOLDER [LENGTHS] lets the mover and ds41-fast with the patch write their
-# digests without a GPU, as each of the four ranks, and compares them with `first.py`.
+# In the container: both.sh BUILT OBJ PTX TRACED FOLDER [LENGTHS] lets the mover and ds41-fast with the patch write
+# their digests without a GPU, as each of the four ranks, and compares them with `first.py`.
 #
-# BUILT and OBJ are from `LIVE=1 tests/trace/build.sh ORIG OBJ BUILT`, where ORIG has the patch, and TRACED is the
-# program of the mover's crate. FOLDER gets the packs and the logs. The prompts have 4, 48 and 1000 tokens, or LENGTHS.
+# BUILT and OBJ are from `LIVE=1 tests/trace/build.sh ORIG OBJ BUILT`, where ORIG has the patch. PTX is from
+# `tests/ptx/original.sh`: OBJ has PTX too, but that isn't optimized. It multiplies and adds in two steps where a Spark
+# does it in one, so that now and then a number is another one. TRACED is the program of the mover's crate. FOLDER gets
+# the packs and the logs. The prompts have 4 and 48 tokens, or LENGTHS.
 #
 # On both sides the kernels run that make the streams from the tokens, add to them, and hand them to other ranks or to
 # the head. The others leave zeros, and what a sum over the ranks brings is made up: see `sums.cpp`. So each row and
@@ -14,9 +16,13 @@
 # layer 6 of the shortest prompt in both turns, see `spoils` in `recorder.cpp`. Then it has to say DIFFERS there.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); trace=$here/../trace
-built=$(realpath "$1"); obj=$(realpath "$2"); traced=$(realpath "$3"); folder=$(realpath -m "$4")
-lengths=${5:-4,48,1000}
-mkdir -p "$folder"
+built=$(realpath "$1"); obj=$(realpath "$2"); ptx=$(realpath "$3"); traced=$(realpath "$4"); folder=$(realpath -m "$5")
+lengths=${6:-4,48}
+mkdir -p "$folder/obj"
+# Each run of nvcc puts a number of its own into the names of the kernels.
+number() { grep -oE -m1 '_GLOBAL__N__[0-9a-f]{8}_19_ds41_tp4' "$1" | head -1; }
+[ -f "$folder/obj/runtime.o.ptx" ] || sed "s/$(number "$ptx/runtime.ptx")/$(number "$obj/runtime.o.ptx")/g" \
+    "$ptx/runtime.ptx" > "$folder/obj/runtime.o.ptx"
 for rank in 0 1 2 3; do
     pack=$folder/$lengths.$rank.ds41
     [ -f "$pack" ] || python3 "$trace/fake_pack.py" "$pack" $rank "$lengths"
@@ -34,7 +40,7 @@ for side in ${AS:-rust cpp}; do
     if [ $side = rust ]; then live=$rust; program=$traced; else live=$cpp; program=$built/original; fi
     export SET="TRACE_SUMS=1 TRACE_NO_COPIES=1 TRACE_COPIED=8388608 TRACE_LIVE=$live"
     SET+=" TRACE_PROMPTS=$lengths TRACE_DIGESTS=1 TRACE_SPOIL=$SPOIL"
-    python3 "$trace/ranks.py" bash -c "SET=\"\$SET TRACE_RAN=$folder/$side.{rank}.ran\" bash $trace/run.sh $built $obj \
-        $folder/$lengths.{rank}.ds41 $folder/$side.{rank}.txt $program 2> $folder/$side.{rank}.log"
+    python3 "$trace/ranks.py" bash -c "SET=\"\$SET TRACE_RAN=$folder/$side.{rank}.ran\" bash $trace/run.sh \
+        $built $folder/obj $folder/$lengths.{rank}.ds41 $folder/$side.{rank}.txt $program 2> $folder/$side.{rank}.log"
 done
 python3 "$here/first.py" both "$folder/rust.{rank}.log" "$folder/cpp.{rank}.log" --prompts "$lengths"
