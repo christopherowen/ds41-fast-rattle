@@ -97,10 +97,10 @@ What happens inside, with several slots:
 1. A slot that has another request than before, or whose text isn't the one that `guesses` knows, begins anew from its
    text. So does one that wasn't among the writers of the last `plan`.
 2. `drafts::plan` says where each slot's drafts come from. If the drafter has something to do, that is the order.
-3. `drafts::cut` says from the drafter's numbers how many of them are checked. A slot that writes alone while others
-   wait has all of them checked, but for those that `alone::keep` leaves out.
+3. `drafts::cut` says from the drafter's numbers how many of them are checked. For a slot that writes alone it is
+   `alone::keep` if its tokens are drawn, and `tree::greedy` if they aren't, also while others wait.
 4. With up to two requests, `alone::go_on` lets up to four tokens of the text follow the drafter's. Two slots have 12
-   rows together then. None follow the drafts of a slot that writes alone if they were drawn.
+   rows together then. None follow the drafts of a slot that writes alone if they were drawn, or if some were left out.
 5. After the pass, `Request::learn` gets the drafts that came from its source. What followed them only counts as time:
    1750 microseconds for each.
 
@@ -110,11 +110,14 @@ With one request in the engine:
    greedy or has neither `top_p` nor `top_k`, and otherwise by the usual one.
 2. `misses` changes how likely the drafter's tokens are, and `alone::keep` leaves out the unlikely ones. Both need a
    sampled request, and both also work for a slot that writes alone while others wait.
-3. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
-   model chose after the first wrong draft.
+3. For a greedy request, `tree::greedy` says how many of the drafter's tokens are worth their time. What a microsecond
+   is worth comes from `earns`. This too works for a slot that writes alone while others wait.
+4. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
+   model chose after the first wrong draft. `earns` hears it if the pass was just what `tree` had chosen, with no text
+   after the drafts and none of them left out later. The time that it hears is the plan's, and not a measured one.
 
-Branches aren't in it yet, nor what the trees do to a slot's own drafts. [Below](#what-branches-need-from-the-loop) is
-what they need.
+Branches aren't in it yet, so `tree` hears that there is no slot for one. Nor is the tree of a sampled request, that may
+have fewer drafts. [Below](#what-branches-need-from-the-loop) is what they need.
 
 ## Between the drafter's answer and the pass
 
@@ -129,9 +132,11 @@ The test calls these functions of the original:
 | 3506 | `calibrate_tree_probs`: only makes 0 of what is no chance |
 | 3525 | `dual_conf_prefix_limit` |
 | 3764 | `sam_chain_k_limit`: no text follows the drafts of a sampled tree |
+| 3904–3925 | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8`, all as if there were no slot for a branch |
 | 4038, 4081 | `accept_probability`, `copy_survival` |
 | 4111, 4116 | `draft_cost_scale` and `profiled_budget::plan` |
 | 4227, 4464 | `resolve_conc_b18_row_cap`, and `propose_for_tail` |
+| 6144 | `TreeRenewalState::observe_step` |
 
 These it has lines of its own for:
 
@@ -166,7 +171,7 @@ so "the same drafts" in the README is meant without them:
 |---|---|---|---|
 | 3607–3798 | The tree of a sampled slot | One slot that writes | A slot has as many drafts as the tree has levels, which may be fewer than stayed, and a branch |
 | 3815–3845 | `should_choose_linear_k8` | The same, with 8 drafts | All 8 are checked, and no branch |
-| 3867–3994 | The tree of a greedy slot: `plan_opt_tree`, or `select_verify_k_linear` and `plan_greedy_adapt_k_v2` | One slot that writes | The same. Here all drafts are checked |
+| 3908, 3930 | The branch of a greedy tree | One slot that writes | A branch, and maybe another depth with it |
 | 4473 | `SkeletonSamIndex::extend_chain` | A greedy slot alone, or two slots | More tokens after the drafter's, if the text has no such place |
 | 4490 | `query_post_dspark_chain` | The same | The same |
 | 4588–4830 | Whether the branches have a slot and pages | One slot that writes | Only branches |

@@ -239,6 +239,9 @@ fn chance_of(bits: u32) -> u32
 /// If the usual line is five or more drafts that are likely all right, or if a number is no chance, it stays that line.
 /// Else it is the best tree, or eight drafts if they bring more for the time. The branch's token is
 /// `other[4 * before]`: it is one, and not the draft in its place.
+///
+/// For eight drafts all loops together take at most 983 rounds, 118 of them for the chances of each draft. A branch
+/// adds none.
 #[total]
 pub fn greedy(
     token: &[u32],

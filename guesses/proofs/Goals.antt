@@ -325,6 +325,7 @@ impl-Asked-plans-tail_from-tail-requires it =
 pub impl-Asked-plans-loop-index-preserved : goal.impl-Asked-plans-loop-index-preserved-goal
 impl-Asked-plans-loop-index-preserved it =
     let (asked, limits, whole) : Asked × Limits × Bool = (it.args.self.now, it.args.limits, it.args.whole) in
+    let time : ℕ = it.args.time in
     let (who, sources, counts) : List ℕ × List Source × List ℕ = (asked.who, asked.sources, it.args.counts.now) in
     let (requests, chances) : List Request × List ℕ = (it.args.requests.now, it.loop-index.chances.now) in
     let (heard, at, next) : List (Option ℕ) × ℕ × ℕ =
@@ -415,23 +416,24 @@ impl-Asked-plans-loop-index-preserved it =
     let tails : List ℕ → List ℕ = λ l. tail_of request source count l limits rows whole in
     let left : ℕ = rows - lesser (length (tails right)) 4294967295 in
     let left-is : after.rows ≡ left = rows-is ∙ ap (λ l. rows - lesser (length (tails l)) 4294967295) right-is in
-    let plan-is : plan_from it.element-value-3.value source it.after-if-held-eq1.value after.drafts
+    let plan-is : plan_from time it.element-value-3.value source it.after-if-held-eq1.value after.drafts
             it.at_most-own.result it.copied.result
-          ≡ plan_from slot source lonely (right ++ tails right) (lesser (length right) 4294967295) (take 8 chances) =
-        ap (λ n. plan_from n source it.after-if-held-eq1.value after.drafts it.at_most-own.result it.copied.result)
+          ≡ plan_from time slot source lonely (right ++ tails right) (lesser (length right) 4294967295) (take 8 chances) =
+        ap (λ n. plan_from time n source it.after-if-held-eq1.value after.drafts it.at_most-own.result
+              it.copied.result)
             (some-same (sym found-slot-too ∙ found-slot))
-          ∙ ap (λ b. plan_from slot source b after.drafts it.at_most-own.result it.copied.result) lonely-is
-          ∙ ap (λ l. plan_from slot source lonely l it.at_most-own.result it.copied.result)
+          ∙ ap (λ b. plan_from time slot source b after.drafts it.at_most-own.result it.copied.result) lonely-is
+          ∙ ap (λ l. plan_from time slot source lonely l it.at_most-own.result it.copied.result)
             (drafts-is ∙ ap (λ l. l ++ tails l) right-is)
-          ∙ ap (λ n. plan_from slot source lonely (right ++ tails right) n it.copied.result)
+          ∙ ap (λ n. plan_from time slot source lonely (right ++ tails right) n it.copied.result)
             (own-is ∙ ap (λ l. lesser (length l) 4294967295) right-is)
-          ∙ ap (plan_from slot source lonely (right ++ tails right) (lesser (length right) 4294967295))
+          ∙ ap (plan_from time slot source lonely (right ++ tails right) (lesser (length right) 4294967295))
             (it.copied.ensures.value ∙ it.part.ensures.value) in
-    let step = plans-on limits lonely whole deep rows requests who sources counts chances heard at found-slot
+    let step = plans-on limits lonely whole deep rows requests who sources counts chances heard time at found-slot
         it.element-requests.is found-source it.element-counts.is it.index.is in
     let later : ℕ → List ℕ → List (Option ℕ) → List Plan = λ n l h.
         plans_from limits lonely whole deep n (picked requests (drop next who)) (drop next who) (drop next sources)
-          (drop next counts) l h in
+          (drop next counts) l h time in
     let all = it.borrow-push.new in
     (omega only (it.index.is, it.loop-index-test.is, it.len-3.ensures.value),
       ap (λ n. all ++ later n it.part-chances.result.now after.heard.now) left-is
@@ -451,7 +453,8 @@ impl-Guesses-new-loop-slot-preserved it =
       ap length it.push-2.ensures.value ∙ omega only (one-more beside _, wide, it.slot.is),
       push-each One_there requests it.new-3.result slot it.push.ensures.value long it.slot.is each
         it.new-3.ensures.whole,
-      push-each Right_beside beside _ slot it.push-2.ensures.value wide it.slot.is right it.new-4.ensures.right,
+      push-each Right_beside beside _ slot it.push-2.ensures.value wide it.slot.is right
+        (it.new-4.ensures.right, it.new-6.ensures.right),
       push-each Nobody requests it.new-3.result slot it.push.ensures.value long it.slot.is nobody
         (ap (λ (r : Request). r.at) it.new-3.ensures.is))
 
@@ -620,7 +623,7 @@ impl-Guesses-counted-cut-counts-requires it =
       subst Each_few (sym sources-is) each)
 
 abbrev counted_by : Cut → Counted
-counted_by cut = record { counts = cut.counts; chances = cut.chances; whole = true; }
+counted_by cut = record { counts = cut.counts; chances = cut.chances; whole = true; time = 0; }
 
 pub impl-Guesses-counted-returns-else-len-eq1-clause-is : goal.impl-Guesses-counted-returns-else-len-eq1-clause-is-goal
 impl-Guesses-counted-returns-else-len-eq1-clause-is it =
@@ -647,8 +650,8 @@ pub impl-Guesses-settle-plans-requires : goal.impl-Guesses-settle-plans-requires
 impl-Guesses-settle-plans-requires it =
     let ((_, _, there-all, _, _), (below, same, _, _)) = it.requires in
     let (requests, who) : List Request × List ℕ = (it.args.self.now.requests, it.args.asked.now.who) in
-    (subst (λ l. All_there l who) (sym it.as_slice.ensures.value) (all-there requests who there-all below), same,
-      ap length it.as_slice-2.ensures.value ∙ it.counted-counts.ensures.count)
+    (subst (λ l. All_there l who) (sym it.as_slice-requests.ensures.value) (all-there requests who there-all below), same,
+      ap length it.as_slice.ensures.value ∙ it.counted-counts.ensures.count)
 
 pub impl-Guesses-of-returns-else-plan_of-clause-is : goal.impl-Guesses-of-returns-else-plan_of-clause-is-goal
 impl-Guesses-of-returns-else-plan_of-clause-is it =

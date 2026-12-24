@@ -11,6 +11,7 @@
 #include "drafts_play.hpp"
 
 #include "ds41_c1_adaptive_depth.hpp"
+#include "ds41_c1_opt_tree.hpp"
 #include "ds41_c1_routing_tree.hpp"
 #include "ds41_gumbel_top8_switch.hpp"
 #include "ds41_hybrid_toprace.hpp"
@@ -20,7 +21,9 @@ namespace {
 constexpr uint32_t kNone = 0xffffffffu;
 const ds41::c1::C1AdaptConfig config{};
 const ds41::c1::TreeCostV2Config prices{};
+const ds41::c1::TreeCostV2Config costs = ds41::c1::TreeCostV2Config::from_env();
 const ds41::StaticSpecCostTable times{};
+size_t planned = 0, shorter = 0, eights = 0, told = 0;
 
 // What a request has beside its `Request`.
 struct More {
@@ -30,6 +33,10 @@ struct More {
     int top_k = 0;
     ds41::c1::C1AdaptiveDepthState c1;
     ds41::gumbel_top8::WrongPathReuseState miss;
+    ds41::c1::TreeRenewalState earned;
+    // What the tree of this pass has, or -1 if none was planned.
+    int depth = -1;
+    double emit = 1, ms = 0;
 };
 
 struct Want {
@@ -87,9 +94,60 @@ struct Heard {
     std::vector<float> sure, seen, likely;
 };
 
+bool tie(double a, double b) { return std::fabs(a - b) <= 2e-6 * std::max(1.0, std::fabs(a)); }
+
+// 3867 to 3994, without a slot for a branch: how many drafts of a slot stay whose tokens are the likeliest ones.
+int grow(const Request& r, More& m, int k, const Heard& heard, bool alone) {
+    using namespace ds41::c1;
+    if (!(heard.sure[0] >= 0.0f)) return k;
+    const double ms = extra_us(r) * 0.001;
+    const bool tested = m.c1.m9_tested;
+    double one[8]{}, two[8]{};
+    bool other[8]{};
+    for (int j = 0; j < k; ++j) {
+        one[j] = heard.seen[size_t(j)], two[j] = heard.likely[size_t(2 * j)];
+        other[j] = heard.others[size_t(2 * j)] != kNone && heard.others[size_t(2 * j)] != heard.tokens[size_t(j)];
+    }
+    const float* sure = heard.sure.data();
+    const int line = alone ? select_verify_k_linear(k, sure, costs, ms, nullptr, tested, config.adapt_max_k)
+                           : ds41::routing::plan_greedy_adapt_k_v2(k, sure, costs, ms);
+    const double tps = m.earned.current_hurdle_tps(costs);
+    OptTreePlan plan = plan_opt_tree(k, sure, one, two, other, 0, 192, tps, costs, ms, nullptr, kOptTreeWeights, line);
+    // Where the C++ has two depths that are as good as each other, the port may take the other one.
+    double reach = 1, emit = 1, best = 1 / (costs.primary_ms(0) + ms), all = 1;
+    for (int j = 1; j <= k; ++j) {
+        reach *= std::isfinite(sure[j - 1]) ? std::clamp(double(sure[j - 1]), 0.0, 1.0) : 0.0, emit += reach;
+        const double rate = emit / (costs.primary_ms(j) + ms), need = best * (j == 8 && alone && !tested ? 1.05 : 1.0);
+        near |= tie(rate / need, 1);
+        if (rate > need) best = rate;
+        if (j <= line) all *= sure[j - 1];
+    }
+    near |= line >= 5 && tie(all, 0.4);
+    if (plan.valid) {
+        const double micro = tps * 0.001, value = plan.expected_emit - micro * plan.expected_ms;
+        reach = emit = 1;
+        for (int j = 0; j <= std::min(k, 7); ++j) {
+            if (j > 0) emit += reach *= plan.q[j - 1];
+            near |= j != plan.k && tie(emit - micro * (costs.primary_ms(j) + ms), value);
+        }
+        double more = 0, longer = 1;
+        const bool eight = alone && k == 8 && should_choose_linear_k8(plan.q, k, plan.expected_emit, plan.expected_ms,
+                                                                      costs, ms, nullptr, tested, &more, &longer);
+        near |= alone && k == 8
+            && tie(more / longer / (plan.expected_emit / plan.expected_ms) / (tested ? 1 : 1.05), 1);
+        if (eight) plan.k = 8, plan.expected_emit = more, plan.expected_ms = longer, ++eights;
+        m.depth = plan.k, m.emit = plan.expected_emit, m.ms = plan.expected_ms;
+    } else {
+        m.depth = std::min(k, line), m.emit = 1, m.ms = double(costs.step_us(m.depth, 0, 0, extra_us(r))) * 0.001;
+    }
+    ++planned, shorter += m.depth < k;
+    return m.depth;
+}
+
 // 3423 to 3541: how many of one slot's drafts stay.
-int stay(const Request& r, More& m, int k, const Heard& heard) {
-    if (r.temperature <= 0 || k < 1) return k;
+int stay(const Request& r, More& m, int k, const Heard& heard, bool alone) {
+    if (k < 1) return k;
+    if (r.temperature <= 0) return grow(r, m, k, heard, alone);
     int32_t token[8], second[8], third[8];
     double one[8], two[8], three[8];
     for (int j = 0; j < k; ++j) {
@@ -156,7 +214,7 @@ int main(int argc, char** argv) {
             r.index->append_batch(reinterpret_cast<const int32_t*>(r.text.data()), r.text.size());
             m.id = ++ids, m.there = true;
             if (below(4) == 0) (below(2) ? m.top_p = 0.9f : float(m.top_k = 40));
-            m.c1.reset(5);
+            m.c1.reset(5), m.earned.reset(costs);
             in.insert(in.end(), {1, uint32_t(slot)});
             put(in, r.text);
             all[slot] = std::move(r), more[slot] = std::move(m);
@@ -175,7 +233,7 @@ int main(int argc, char** argv) {
             Request& r = all[slot];
             More& m = more[slot];
             r.score = {}, r.copies = {}, r.last_accepted = 0;
-            m.c1 = {}, m.c1.reset(5), m.miss.clear();
+            m.c1 = {}, m.c1.reset(5), m.miss.clear(), m.earned.reset(costs);
         };
         for (int left = 100 + below(300); left; --left) {
             int active = 0;
@@ -213,6 +271,7 @@ int main(int argc, char** argv) {
                 if (!more[size_t(slot)].can) all[size_t(slot)].left = 0;
             }
             near = false;
+            for (const int slot : who) more[size_t(slot)].depth = -1;
             std::vector<Slot> slots = alone
                 ? plan_alone(all[size_t(who[0])], more[size_t(who[0])], limits) : plan(all, who, limits, steps);
             for (size_t i = 0; i < who.size(); ++i) all[size_t(who[i])].left = may[i];
@@ -275,7 +334,7 @@ int main(int argc, char** argv) {
                 bool whole = held <= 2;
                 if (who.size() == 1 && slots[0].neural >= 0) {
                     const int known = std::min(slots[0].k, there[0]);
-                    pass.counts[0] = stay(all[size_t(who[0])], more[size_t(who[0])], known, heard);
+                    pass.counts[0] = stay(all[size_t(who[0])], more[size_t(who[0])], known, heard, alone);
                     cuts += pass.counts[0] < known;
                     whole &= pass.counts[0] == slots[0].k;
                 }
@@ -400,6 +459,9 @@ int main(int argc, char** argv) {
                             slot.k, own, emitted, m.c1.modeled_primary_ms(prices, slot.k, 0.001 * extra_us(r)), 5,
                             config);
                 }
+                // 6094 to 6151
+                if (m.depth >= 0 && count == m.depth && after[i] == 0)
+                    m.earned.observe_step(costs, emitted, m.emit, m.ms, false), ++told;
                 r.next_pos += emitted, r.left -= emitted;
                 if (r.left <= 0 || r.next_pos >= limits.places - 1 || below(400) == 0) m.there = false;
             }
@@ -448,8 +510,9 @@ int main(int argc, char** argv) {
     }
     wrong += at != got.size();
     std::printf("%zu requests, %zu passes, %zu with one request and %zu with two; %zu copies, %zu drafts, %zu cuts, "
-                "%zu tails, %zu changes before a pass, %zu plans twice; %zu plays with another choice, %zu answers "
-                "after it; exit %d: %zu wrong\n", requests, passes, lonely, two, copies, drafts, cuts, tails, changed,
-                twice, others, skipped, status, wrong);
+                "%zu tails, %zu changes before a pass, %zu plans twice; %zu trees, %zu of them shorter and %zu with "
+                "eight, %zu went as planned; %zu plays with another choice, %zu answers after it; exit %d: %zu wrong\n",
+                requests, passes, lonely, two, copies, drafts, cuts, tails, changed, twice, planned, shorter, eights,
+                told, others, skipped, status, wrong);
     return wrong != 0;
 }

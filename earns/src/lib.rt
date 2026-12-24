@@ -2,6 +2,8 @@
 //!
 //! Late passes count more than early ones. If plans at a temperature above 0 promised more than came, time is worth
 //! more, so that the next plans are smaller.
+//!
+//! There are no loops here.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
