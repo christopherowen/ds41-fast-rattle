@@ -16,9 +16,12 @@ ghost {
     from Rattle.serve.specs use
         Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
 };
+ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Logic use ◌≢◌ };
+
+mod slabs;
 
 use admit::{Admitted, Start};
 use serve::{Answer, Engine, Part, Pass, Want};
@@ -160,6 +163,7 @@ impl Loop {
             → Made got.copies before after → Right model rows after self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         self.engine.submit(id, prompt, most, stop, choices)
     }
@@ -185,6 +189,7 @@ impl Loop {
         ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new.engine ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
         ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         self.engine.submit_text(id, text, prompt, most, stop, choices)
     }
@@ -207,6 +212,7 @@ impl Loop {
             → Right model rows cells self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         if self.is_begun(slot) {
             return false;
@@ -233,6 +239,7 @@ impl Loop {
         }
         ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         if self.is_begun(slot) {
             return None;
@@ -254,6 +261,7 @@ impl Loop {
             → Right model rows cells self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         if self.is_begun(slot) {
             return false;
@@ -336,6 +344,7 @@ impl Step {
                 × ((one : _) → self.begun ≡ Some one
                   → part_of (chunk one.rows) one.slot result.0.engine ≡ part_of (chunk one.rows) one.slot self.pass.engine)
         }
+        ensures backing { backing_of result.0.engine ≡ backing_of self.pass.engine }
     {
         let Step { pass, begun } = self;
         let (engine, answers) = pass.take(given, keep);

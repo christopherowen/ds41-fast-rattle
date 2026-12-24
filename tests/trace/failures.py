@@ -6,7 +6,7 @@ PROGRAM is run once as it is, and then with the first, the middle and the last c
 arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
 status 1 and to say what went wrong.
 """
-import os, re, subprocess, sys
+import os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import ranks
 
@@ -26,6 +26,22 @@ QUIET = {
 # These only ask whether memory may be freed. If that fails, it isn't, and the mover may end as if nothing had been.
 ASKING = ('cuStreamQuery', 'cuEventQuery')
 
+longest = 0
+
+def run_once(command, **how):
+    """Runs a program that is run again and again. If one takes ten times as long as the slowest before it, it hangs,
+    and nothing more is tried. Some stop at once and others read the whole pack, so a minute is always fine."""
+    global longest
+    start, limit = time.monotonic(), max(60, 10 * longest) if longest else 1800
+    try: done = subprocess.run(command, capture_output=True, timeout=limit, **how)
+    except subprocess.TimeoutExpired:
+        print(f'FAIL: still running after {limit:.0f} s, and the slowest one before took {longest:.0f} s: {command}, '
+              f'TRACE_FAIL={how["env"].get("TRACE_FAIL")!r}, TRACE_OUT={how["env"].get("TRACE_OUT")!r}', flush=True)
+        # The others may hang as well, so nobody waits for them.
+        os._exit(1)
+    longest = max(longest, time.monotonic() - start)
+    return done
+
 def calls_of(out):
     """How often each call was made that may fail."""
     return {name: int(count) for name, count in (line.split() for line in open(out + '.calls'))}
@@ -35,6 +51,7 @@ def each_failure(out, run, before={}, apart=()):
     those in `before`, and leaves out those in `apart`. Returns how many failures it missed."""
     status, said = run('', out)
     assert status == 0, (status, said)
+    print(f'nothing fails: status 0, {longest:.0f} s for the slowest run so far')
     tries = []
     for name, count in sorted(calls_of(out).items()):
         if name in apart: continue
@@ -70,7 +87,7 @@ def main():
     program = sys.argv[2:]
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
-        done = subprocess.run(command, env={**os.environ, 'TRACE_FAIL': fail}, capture_output=True, text=True)
+        done = run_once(command, env={**os.environ, 'TRACE_FAIL': fail}, text=True)
         return done.returncode, done.stderr.strip().split('\n')[-1][:160]
     wrong = each_failure(sys.argv[1], run)
     ranks.end(wrong, f'{wrong} failures not handled')

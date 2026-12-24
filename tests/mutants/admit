@@ -91,29 +91,35 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
         newest.push(time);
 
 ----
-        let entries = (5 * capacity as u64 + 1) / 2;
+    let entries = (5 * capacity as u64 + 1) / 2;
 =>
-        let entries = 5 * capacity as u64 / 2;
+    let entries = 5 * capacity as u64 / 2;
 ----
-        let pages = (entries + 63) / 64 + 4 * count as u64;
+    ((entries + 63) / 64 + 4 * count as u64) as u32
 =>
-        let pages = (entries + 63) / 64;
+    ((entries + 63) / 64) as u32
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        if self.refuses(end) {
+            return None;
+        }
 =>
-        if self.promised() + end as u64 > self.capacity as u64 {
+
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() >= self.count as usize {
+        self.promised() + end as u64 > self.capacity as u64
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64 {
+        self.active.len() >= self.count as usize
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64
+----
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
+=>
+        self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 ----
 victim(self.parked.as_slice(), self.keep(choices, choice))
 =>
@@ -351,4 +357,106 @@ donor: donor as u64, shared: tokens / 128 * 128 });
 
 =>
         self.slots.truncate(slot as usize, tokens);
+----
+let all = parked.split_at(one + 1).0;
+=>
+let all = parked;
+----
+let mut gone = too_many(all, one, limits.line);
+=>
+let mut gone = Vec::new();
+----
+let mut gone = too_many(all, one, limits.line);
+=>
+let mut gone = too_many(all, one, limits.checkpoints);
+----
+let mut left = without_all(all, gone.as_slice());
+=>
+let mut left = without_all(all, &[]);
+----
+let mut has = cleared(points, gone.as_slice());
+=>
+let mut has = cleared(points, &[]);
+----
+while trues(has.as_slice()) > limits.checkpoints as usize {
+=>
+while trues(has.as_slice()) >= limits.checkpoints as usize && left.len() > 1 {
+----
+victim(left.as_slice(), Some(kept)) else { break }
+=>
+victim(left.as_slice(), None) else { break }
+----
+        has = clear(has.as_slice(), slot);
 
+=>
+
+----
+    while before > 0 {
+        before -= 1;
+        if all[before].slot == slot {
+=>
+    while before > 1 {
+        before -= 1;
+        if all[before].slot == slot {
+----
+if most == 0 || members.len() <= most as usize { 0 }
+=>
+if members.len() <= most as usize { 0 }
+----
+{ 0 } else { members.len() - most as usize };
+=>
+{ 0 } else { members.len() - most as usize + 1 };
+----
+while at < members.len() && gone.len() < many {
+=>
+while at < members.len() && at < many {
+----
+        if members[at] != one {
+            gone.push(all[members[at]].slot);
+        }
+
+=>
+        gone.push(all[members[at]].slot);
+
+----
+if roots[at] == roots[one] {
+=>
+if at == one || roots[at] != roots[one] {
+----
+if !is_in && before(&all[one], &all[line[at]]) {
+=>
+if !is_in && before(&all[line[at]], &all[one]) {
+----
+            longer.push(one);
+            is_in = true;
+
+=>
+            longer.push(one);
+
+----
+    if !is_in {
+        longer.push(one);
+    }
+
+=>
+
+----
+one.time == other.time && !(other.slot < one.slot)
+=>
+one.time == other.time && other.slot < one.slot
+----
+one.time < other.time || one.time
+=>
+one.time > other.time || one.time
+----
+        if has[at] {
+            sum += 1;
+        }
+
+=>
+        sum += 1;
+
+----
+        left[slot as usize] = false;
+=>
+        left[slot as usize] = true;

@@ -1,0 +1,205 @@
+//! Where a request is in its answer.
+//!
+//! `SchemaSession` in the original, and `verify_masks` of its `SchemaMask`.
+
+ghost {
+    from Rattle.masks.specs use
+        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, drafted, is_it, is_over, one_draft,
+        read_word
+};
+ghost { from Rattle.grammar.specs use run_from };
+ghost { from Rattle.masks.types use session-Advance as NextOf };
+
+use super::seen::Seen;
+use super::vocabulary::Vocabulary;
+use grammar::node::Grammar;
+use grammar::state::{Place, State};
+use std::vec::Vec;
+
+/// Tokens from here on are negative numbers in the original.
+const NO_TOKEN: u32 = 2_147_483_648;
+
+#[derive(Drop)]
+pub struct Session {
+    pub grammar: Grammar,
+    /// The answer begins after this token, such as the one that ends the thinking. If there is none, it begins at once.
+    pub until: Option<u32>,
+    /// What is known of the answer so far. Nothing before it has begun.
+    pub state: Option<State>,
+}
+
+/// What a token that was taken leads to.
+#[derive(Drop)]
+pub enum Advance {
+    Continue(Session),
+    /// The answer is right, and nothing may come any more.
+    Complete,
+    /// The token may not come, or nothing may come after it.
+    DeadEnd,
+}
+
+/// The rows for the next token and for those after the drafts. A row that nothing is known of is left out.
+pub type Rows = Vec<Option<Vec<u32>>>;
+
+impl Session {
+    #[total]
+    pub fn new(grammar: Grammar, until: Option<u32>) -> Session
+        ensures { result ≡ begin grammar until }
+    {
+        let state = if until.is_none() { Some(grammar.start()) } else { None };
+        Session { grammar, until, state }
+    }
+
+    /// Goes on with a token that was taken. `advance_committed` in the original, for one token. The grammar stays, so
+    /// `Seen` stays right.
+    #[total]
+    pub fn advance(self, vocabulary: &Vocabulary, token: u32) -> Advance
+        ensures { result ≡ advanced vocabulary.now.words vocabulary.now.end self token }
+        ensures right { AdvanceRight vocabulary.now.words vocabulary.now.end self token result }
+        ensures grammar { (next : _) → result ≡ NextOf.Continue next → next.grammar ≡ self.grammar }
+    {
+        self.advance_at(vocabulary, token)
+    }
+
+    #[total]
+    fn advance_at(self, vocabulary: &Vocabulary, token: u32) -> Advance
+        ensures { result ≡ advanced vocabulary.now.words vocabulary.now.end self token }
+    {
+        let Session { grammar, until, state } = self;
+        if token >= NO_TOKEN {
+            return Advance::DeadEnd;
+        }
+        let Some(state) = state else {
+            if token == vocabulary.end() {
+                return Advance::DeadEnd;
+            }
+            let state = if is_it(until, token) { Some(grammar.start()) } else { None };
+            return Advance::Continue(Session { grammar, until, state });
+        };
+        if token == vocabulary.end() {
+            return if grammar.complete(&state) { Advance::Complete } else { Advance::DeadEnd };
+        }
+        let Some(next) = read_word(&grammar, vocabulary.word(token as usize), state) else { return Advance::DeadEnd };
+        if is_over(&next) {
+            return Advance::Complete;
+        }
+        if !vocabulary.goes_on(&grammar, &next) {
+            return Advance::DeadEnd;
+        }
+        Advance::Continue(Session { grammar, until, state: Some(next) })
+    }
+
+    /// The row for the next token, and one more for each draft. The rows end where a draft may not come, where it ends
+    /// the answer, and where nothing may come after it. There are no rows at all if nothing may come now. `seen` has
+    /// rows of this vocabulary and this grammar, and keeps more.
+    #[total]
+    pub fn rows(&self, vocabulary: &Vocabulary, seen: &mut Seen, drafts: &[u32], width: usize) -> Option<Rows>
+        requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }
+        ensures { RowsAre vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
+        ensures right { RowsRight vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
+        ensures seen { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.new }
+    {
+        self.rows_at(vocabulary, seen, drafts, width)
+    }
+
+    #[total]
+    fn rows_at(&self, vocabulary: &Vocabulary, seen: &mut Seen, drafts: &[u32], width: usize) -> Option<Rows>
+        requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }
+        ensures { RowsAre vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
+        ensures seen { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.new }
+    {
+        let first = vocabulary.row_seen(&self.grammar, seen, &self.state, width)?;
+        let mut rows = Vec::new();
+        rows.push(Some(first));
+        let mut place = Some(copy(&self.state));
+        let mut i = 0;
+        while i < drafts.len() {
+            let (next, row) = self.after_draft(vocabulary, seen, place, drafts[i], width);
+            place = next;
+            rows.push(row);
+            i += 1;
+        }
+        Some(rows)
+    }
+
+    /// Where one more draft leads to, and the row for what comes then.
+    #[total]
+    fn after_draft(
+        &self, vocabulary: &Vocabulary, seen: &mut Seen, place: Option<Option<State>>, token: u32, width: usize,
+    ) -> (Option<Option<State>>, Option<Vec<u32>>)
+        requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }
+        ensures { result.0 ≡ one_draft vocabulary.now.words vocabulary.now.end width self.now place token }
+        ensures row { RowIs vocabulary.now.words vocabulary.now.end width self.now result.0 result.1 }
+        ensures seen { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.new }
+    {
+        let Some(state) = place else { return (None, None) };
+        let Some(next) = self.drafted(vocabulary, state, token) else { return (None, None) };
+        let Some(row) = vocabulary.row_seen(&self.grammar, seen, &next, width) else { return (None, None) };
+        (Some(next), Some(row))
+    }
+
+    /// Where a draft leads to, unless it ends the answer.
+    #[total]
+    fn drafted(&self, vocabulary: &Vocabulary, state: Option<State>, token: u32) -> Option<Option<State>>
+        ensures { result ≡ drafted vocabulary.now.words vocabulary.now.end self.now state token }
+    {
+        if token >= NO_TOKEN || token == vocabulary.end() {
+            return None;
+        }
+        let Some(state) = state else {
+            return Some(if is_it(self.until, token) { Some(self.grammar.start()) } else { None });
+        };
+        let next = read_word(&self.grammar, vocabulary.word(token as usize), state)?;
+        if is_over(&next) { None } else { Some(Some(next)) }
+    }
+}
+
+#[total]
+fn is_it(until: Option<u32>, token: u32) -> bool
+    ensures { result ≡ is_it until token }
+{
+    match until {
+        None => false,
+        Some(until) => until == token,
+    }
+}
+
+#[total]
+fn copy(state: &Option<State>) -> Option<State>
+    ensures { result ≡ state.now }
+{
+    match state {
+        None => None,
+        Some(state) => Some(state.copy()),
+    }
+}
+
+/// Whether nothing may come any more. That is so after an object, a list, a text or a word, and not after a number,
+/// which may still go on.
+#[total]
+fn is_over(state: &State) -> bool
+    ensures { result ≡ is_over state.now }
+{
+    let is_after = match &state.place {
+        Place::After => true,
+        _ => false,
+    };
+    is_after && state.stack.is_empty()
+}
+
+/// Reads all bytes of a token. A token without bytes can't be read.
+#[total]
+fn read_word(grammar: &Grammar, word: &[u8], state: State) -> Option<State>
+    ensures { result ≡ read_word grammar.now state word.now }
+{
+    if word.is_empty() {
+        return None;
+    }
+    let mut state = state;
+    let mut i = 0;
+    while i < word.len() {
+        state = grammar.step(state, word[i])?;
+        i += 1;
+    }
+    Some(state)
+}

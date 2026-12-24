@@ -1,0 +1,67 @@
+-- What the state after a text says of it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FinePlace, steps
+from Rattle.grammar.specs.Lemmas.Living use state-ends
+from Rattle.grammar.specs.Lemmas.Reading use needs-more
+from Rattle.grammar.specs.Lemmas.States use After, At, AtStage, Goes, Held, Means, MeansOf
+from Rattle.grammar.specs.Lemmas.Staying use FineNext, step-stays
+from Rattle.grammar.specs use Accepts, End, GoodGrammar, GoodNodes, Lang, complete, is_whole, may_end, run, run_from, start, step
+from Rattle.grammar.types use
+    chars-Char as Char, node-Grammar as Grammar, node-Node as Node, state-Open as Open, state-Place as Place, state-State as State
+from native.List use length, length-reverse
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (g : Grammar) (good : GoodGrammar g) where
+  start-fine : Fine g.nodes (start g)
+  start-fine = (tt, (omega, good.1))
+
+  -- What follows a state is what follows the text that led to it.
+  from-here : (state : State) → Fine g.nodes state → (text : List ℕ) (it : Option State) → run_from g (some state) text ≡ it
+      → FineNext g.nodes (good.0) it × ((rest : List ℕ) → Goes g.nodes it rest ↔ MeansOf g.nodes state (text ++ rest))
+  from-here state fine [] it is = subst (λ it. FineNext g.nodes (good.0) it × ((rest : List ℕ) → Goes g.nodes it rest ↔ MeansOf g.nodes state rest)) is
+      (fine, λ rest. (λ it. it, λ it. it))
+  from-here state fine (c ∷ text) it is =
+      go (λ next fine is. from-here next fine text it is) (step g state c) refl (step-stays g (good.0) state fine c) is
+    where
+      Out : Type 0
+      Out = FineNext g.nodes (good.0) it × ((rest : List ℕ) → Goes g.nodes it rest ↔ MeansOf g.nodes state (c ∷ (text ++ rest)))
+
+      go : ((next : State) → Fine g.nodes next → run_from g (some next) text ≡ it
+              → FineNext g.nodes (good.0) it × ((rest : List ℕ) → Goes g.nodes it rest ↔ MeansOf g.nodes next (text ++ rest)))
+          → (next : Option State) → step g state c ≡ next → FineNext g.nodes (good.0) next → run_from g next text ≡ it → Out
+      go _ none stops _ is =
+          let nothing : it ≡ none = sym is ∙ stopped text in
+          subst (λ it. FineNext g.nodes (good.0) it × ((rest : List ℕ) → Goes g.nodes it rest ↔ MeansOf g.nodes state (c ∷ (text ++ rest))))
+            (sym nothing) (tt, λ rest. (λ never. absurd never, λ m.
+              subst (λ next. Goes g.nodes next (text ++ rest)) stops ((steps g (good.0) state fine c (text ++ rest)).1 m)))
+        where
+          stopped : (text : List ℕ) → run_from g none text ≡ none
+          stopped [] = refl
+          stopped (_ ∷ _) = refl
+      go later (some next) goes fine_next is =
+          let (fine_it, same) = later next fine_next is in
+          (fine_it, λ rest.
+            let one = subst (λ it. Goes g.nodes it (text ++ rest) ↔ MeansOf g.nodes state (c ∷ (text ++ rest))) goes
+                (steps g (good.0) state fine c (text ++ rest)) in
+            (λ it. one.0 ((same rest).0 it), λ m. (same rest).1 (one.1 m)))
+
+  pub fine-after : (text : List ℕ) (state : State) → run g text ≡ some state → Fine g.nodes state
+  fine-after text state is = (from-here (start g) start-fine text (some state) is).0
+
+  -- The texts that a state says may follow are those that make an accepted one.
+  pub follows : (text : List ℕ) (state : State) → run g text ≡ some state → (rest : List ℕ)
+      → MeansOf g.nodes state rest ↔ Accepts g (text ++ rest)
+  follows text state is rest = (from-here (start g) start-fine text (some state) is).1 rest
+
+  pub no-more : (text : List ℕ) → run g text ≡ none → (rest : List ℕ) → Accepts g (text ++ rest) → ⊥
+  no-more text is rest it = ((from-here (start g) start-fine text none is).1 rest).1 it
+
+  -- Whatever was read can be ended.
+  pub can-end : (text : List ℕ) (state : State) → run g text ≡ some state → (rest : List ℕ) × Accepts g (text ++ rest)
+  can-end text state is =
+      let (rest, m) = state-ends g.nodes (good.0) state (fine-after text state is) in (rest, (follows text state is rest).0 m)

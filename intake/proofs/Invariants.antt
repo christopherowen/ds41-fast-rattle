@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.intake.crate.given as given
+use Rattle.intake.specs as specs
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.ask.types use Block, Block-list-back
+from Rattle.chat.types use message-Piece as Piece
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- ---- The messages
+
+abbrev pub turns-push_pieces-size : (out : MutValue (List Piece)) (blocks : RefValue (List Block)) → ℕ
+turns-push_pieces-size _ blocks = specs.depth_in (Block-list-back blocks.now)
+
+abbrev pub turns-push_pieces {𝓁} : given.turns-push_pieces-given {𝓁, _}
+turns-push_pieces = record {
+  loop-block = λ now. (now.out.new ≡ now.args.out.new)
+      × (now.out.old ++ specs.pieces_in (Block-list-back now.block-iterator)
+        ≡ now.args.out.old ++ specs.pieces_in (Block-list-back now.blocks.now))
+      × (specs.depth_in (Block-list-back now.block-iterator) ≤ specs.depth_in (Block-list-back now.blocks.now));
+}
+
+abbrev pub turns-call_of {𝓁} : given.turns-call_of-given {𝓁, _}
+turns-call_of = record {
+  loop-param = λ now. now.params ++ specs.params_of now.param-iterator ≡ specs.params_of now.args.call.params;
+}
+
+abbrev pub turns-message_of {𝓁} : given.turns-message_of-given {𝓁, _}
+turns-message_of = record {
+  loop-block = λ now. now.blocks ++ specs.blocks_of now.block-iterator ≡ specs.blocks_of now.args.message.blocks;
+  loop-call = λ now. now.calls ++ specs.calls_of now.call-iterator ≡ specs.calls_of now.args.message.calls;
+}
+
+abbrev pub turns-messages_of {𝓁} : given.turns-messages_of-given {𝓁, _}
+turns-messages_of = record {
+  loop-message = λ now.
+    now.out ++ specs.messages_of now.message-iterator ≡ specs.messages_of now.args.messages;
+}
+
+-- ---- Conversations
+
+abbrev pub draft-chars_of {𝓁} : given.draft-chars_of-given {𝓁, _}
+draft-chars_of = record {
+  loop-text = λ now. now.out ++ specs.chars_of now.text-iterator ≡ specs.chars_of now.args.texts;
+}
+
+-- ---- Texts
+
+abbrev pub plain-push_ids {𝓁} : given.plain-push_ids-given {𝓁, _}
+plain-push_ids = record {
+  loop-item = λ now. (now.tokens.new ≡ now.args.tokens.new)
+      × (specs.ids_of now.vocabulary.now now.tokens.old now.item-iterator
+        ≡ specs.ids_of now.vocabulary.now now.args.tokens.old now.args.items.now);
+}
+
+abbrev pub plain-codes_of {𝓁} : given.plain-codes_of-given {𝓁, _}
+plain-codes_of = record {
+  loop-letter = λ now. now.out ++ specs.codes_of now.letter-iterator ≡ specs.codes_of now.letters.now;
+}
+
+abbrev pub plain-push_numbers {𝓁} : given.plain-push_numbers-given {𝓁, _}
+plain-push_numbers = record {
+  loop-left = λ now. (now.out.new ≡ now.args.out.new)
+      × (now.out.old ++ specs.numbers_said now.left.now
+        ≡ now.args.out.old ++ specs.numbers_said now.args.numbers.now);
+  loop-left-measure = λ now. length now.left;
+}

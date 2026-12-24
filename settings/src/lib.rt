@@ -1,0 +1,263 @@
+//! What an engine is started with: `--name value` for each name, in any order, and each name once.
+//!
+//! The launcher gives all ranks the same, but for `--rank`. Nothing has a default here: the launcher has those. So an
+//! engine never starts with a value that nobody chose, and says which one is missing or wrong.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.settings.specs use Has, Number, all_fine, has_name, is_known, same, value_of };
+ghost { from native.List use length };
+
+use decimal::integer::natural_in;
+use links::peers::{self, Peer};
+use std::vec::Vec;
+
+pub const RANK: [u8; 6] = *b"--rank";
+pub const JOB: [u8; 5] = *b"--job";
+pub const BUILD: [u8; 7] = *b"--build";
+pub const WEIGHTS: [u8; 9] = *b"--weights";
+pub const TABLE: [u8; 7] = *b"--table";
+pub const LEADER: [u8; 8] = *b"--leader";
+pub const CARD: [u8; 6] = *b"--card";
+pub const OTHER_CARD: [u8; 12] = *b"--other-card";
+pub const INDEX: [u8; 5] = *b"--gid";
+pub const MAP: [u8; 5] = *b"--map";
+pub const CPU: [u8; 5] = *b"--cpu";
+pub const PACK: [u8; 6] = *b"--pack";
+pub const TOKENIZER: [u8; 11] = *b"--tokenizer";
+pub const PORT: [u8; 6] = *b"--port";
+pub const SLOTS: [u8; 7] = *b"--slots";
+pub const TOKENS: [u8; 11] = *b"--kv-tokens";
+pub const LONGEST: [u8; 15] = *b"--max-model-len";
+pub const FLOOR: [u8; 11] = *b"--floor-mib";
+pub const CHAIN: [u8; 7] = *b"--chain";
+pub const CHECKPOINTS: [u8; 17] = *b"--checkpoints-mib";
+
+#[derive(Drop)]
+pub struct Settings {
+    pub rank: u32,
+    /// All ranks of a cluster get the same number, and no other cluster has it.
+    pub job: u64,
+    /// The first 64 bits of the checksums of the programs, of the weights and of Engram's table. The ranks compare them.
+    pub build: u64,
+    pub weights: u64,
+    pub table: u64,
+    /// Where rank 0 is.
+    pub leader: Peer,
+    /// The network cards of both rails, and the index of their address.
+    pub card: Vec<u8>,
+    pub other_card: Vec<u8>,
+    pub index: u8,
+    /// If cables connect the Sparks in a ring, and no switch: the file on each of them that says which card leads where.
+    /// Then nobody asks for the two cards above.
+    pub map: Option<Vec<u8>>,
+    /// The &CPU that the mover's own thread stays on, or `none`.
+    pub cpu: Option<u32>,
+    pub pack: Vec<u8>,
+    pub tokenizer: Vec<u8>,
+    /// Rank 0 serves HTTP here, on 127.0.0.1 only.
+    pub port: u16,
+    pub slots: u32,
+    /// How many tokens the pages have room for, and how many one text may have.
+    pub tokens: u32,
+    pub longest: u32,
+    /// How many MiB have to be left on each rank.
+    pub floor: u32,
+    /// How many parked slots a conversation may have, and how much memory of the host all checkpoints.
+    pub chain: u32,
+    pub checkpoints: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    Unknown,
+    Twice,
+    Missing,
+    /// The value isn't one for this name.
+    Value,
+}
+
+#[derive(Drop)]
+pub struct Wrong {
+    pub name: Vec<u8>,
+    pub why: Why,
+}
+
+/// Reads the arguments after the program's name.
+#[total]
+pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
+    ensures fine { (settings : _) → result ≡ Ok settings → all_fine args.now ≡ true }
+    ensures means { (settings : _) → result ≡ Ok settings → specs.Means args.now settings }
+    ensures fits { (settings : _) → result ≡ Ok settings → specs.Fits settings }
+{
+    check(args)?;
+    let rank = number(args, &RANK, 0, 3)? as u32;
+    let job = number(args, &JOB, 0, u64::MAX)?;
+    let build = number(args, &BUILD, 0, u64::MAX)?;
+    let weights = number(args, &WEIGHTS, 0, u64::MAX)?;
+    let table = number(args, &TABLE, 0, u64::MAX)?;
+    let leader = leader(args)?;
+    let card = text(args, &CARD)?;
+    let other_card = text(args, &OTHER_CARD)?;
+    let index = number(args, &INDEX, 0, 255)? as u8;
+    let map = path(args, &MAP)?;
+    let cpu = maybe(args, &CPU, 1023)?;
+    let pack = text(args, &PACK)?;
+    let tokenizer = text(args, &TOKENIZER)?;
+    let port = number(args, &PORT, 1, 65535)? as u16;
+    let slots = number(args, &SLOTS, 1, 64)? as u32;
+    let tokens = number(args, &TOKENS, 1024, 33554432)? as u32;
+    let longest = number(args, &LONGEST, 1024, 1048576)? as u32;
+    if longest > tokens {
+        return Err(wrong(&LONGEST, Why::Value));
+    }
+    let floor = number(args, &FLOOR, 3072, 4194304)? as u32;
+    let chain = number(args, &CHAIN, 0, 4294967295)? as u32;
+    let checkpoints = number(args, &CHECKPOINTS, 0, 4294967295)? as u32;
+    Ok(Settings {
+        rank, job, build, weights, table, leader, card, other_card, index, map, cpu, pack, tokenizer, port, slots, tokens,
+        longest, floor, chain, checkpoints,
+    })
+}
+
+#[total]
+fn wrong(name: &[u8], why: Why) -> Wrong {
+    Wrong { name: copy(name), why }
+}
+
+#[total]
+fn copy(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut all = Vec::new();
+    all.extend_from_copies(text);
+    all
+}
+
+#[total]
+fn same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ same one.now other.now }
+{
+    let (mut one, mut other) = (one, other);
+    loop {
+        match (one, other) {
+            ([], []) => return true,
+            ([a, ones @ ..], [b, others @ ..]) => {
+                if *a != *b {
+                    return false;
+                }
+                one = ones;
+                other = others;
+            }
+            _ => return false,
+        }
+    }
+}
+
+#[total]
+fn is_known(name: &[u8]) -> bool
+    ensures { result ≡ is_known name.now }
+{
+    same(name, &RANK) || same(name, &JOB) || same(name, &BUILD) || same(name, &WEIGHTS) || same(name, &TABLE)
+        || same(name, &LEADER) || same(name, &CARD) || same(name, &OTHER_CARD) || same(name, &INDEX) || same(name, &MAP) || same(name, &CPU)
+        || same(name, &PACK) || same(name, &TOKENIZER) || same(name, &PORT) || same(name, &SLOTS) || same(name, &TOKENS) || same(name, &LONGEST)
+        || same(name, &FLOOR) || same(name, &CHAIN) || same(name, &CHECKPOINTS)
+}
+
+/// Whether each name is known, and has a value, and doesn't come again.
+#[total]
+fn check(args: &[Vec<u8>]) -> Result<(), Wrong>
+    ensures { (result ≡ Ok tt) → all_fine args.now ≡ true }
+{
+    let mut rest = args;
+    loop {
+        match rest {
+            [] => return Ok(()),
+            [name] => return Err(wrong(name.as_slice(), Why::Missing)),
+            [name, _, later @ ..] => {
+                if !is_known(name.as_slice()) {
+                    return Err(wrong(name.as_slice(), Why::Unknown));
+                }
+                if let Some(_) = value_of(later, name.as_slice()) {
+                    return Err(wrong(name.as_slice(), Why::Twice));
+                }
+                rest = later;
+            }
+        }
+    }
+}
+
+#[total]
+fn value_of(args: &[Vec<u8>], name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ value_of name.now args.now }
+{
+    let mut rest = args;
+    while let [one, value, later @ ..] = rest {
+        if same(one.as_slice(), name) {
+            return Some(copy(value.as_slice()));
+        }
+        rest = later;
+    }
+    None
+}
+
+/// The text with this name, which has to have some letters.
+#[total]
+fn text(args: &[Vec<u8>], name: &[u8]) -> Result<Vec<u8>, Wrong>
+    ensures { (text : _) → result ≡ Ok text → Has args.now name.now text × 0 < length text }
+{
+    let Some(text) = value_of(args, name) else {
+        return Err(wrong(name, Why::Missing));
+    };
+    if text.len() == 0 { Err(wrong(name, Why::Value)) } else { Ok(text) }
+}
+
+#[total]
+fn number(args: &[Vec<u8>], name: &[u8], least: u64, most: u64) -> Result<u64, Wrong>
+    ensures { (n : _) → result ≡ Ok n → Number args.now name.now n × least ≤ n × n ≤ most }
+{
+    let text = text(args, name)?;
+    match natural_in(text.as_slice(), most) {
+        Some(n) if n >= least => Ok(n),
+        _ => Err(wrong(name, Why::Value)),
+    }
+}
+
+/// A text, or `none`.
+#[total]
+fn path(args: &[Vec<u8>], name: &[u8]) -> Result<Option<Vec<u8>>, Wrong>
+    ensures none { result ≡ Ok None → Has args.now name.now [ 110, 111, 110, 101 ] }
+    ensures some { (text : _) → result ≡ Ok (Some text) → Has args.now name.now text × 0 < length text }
+{
+    let text = text(args, name)?;
+    if same(text.as_slice(), b"none") { Ok(None) } else { Ok(Some(text)) }
+}
+
+/// A number, or `none`.
+#[total]
+fn maybe(args: &[Vec<u8>], name: &[u8], most: u32) -> Result<Option<u32>, Wrong>
+    ensures none { result ≡ Ok None → Has args.now name.now [ 110, 111, 110, 101 ] }
+    ensures some { (n : _) → result ≡ Ok (Some n) → Number args.now name.now n × n ≤ most }
+{
+    let text = text(args, name)?;
+    if same(text.as_slice(), b"none") {
+        return Ok(None);
+    }
+    Ok(Some(number(args, name, 0, most as u64)? as u32))
+}
+
+#[total]
+fn leader(args: &[Vec<u8>]) -> Result<Peer, Wrong>
+    ensures { (peer : _) → result ≡ Ok peer → specs.Place args.now peer }
+{
+    let text = text(args, &LEADER)?;
+    if text.len() < 65536 {
+        if let Some(peers) = peers::parse(text.as_slice()) {
+            if let [peer] = peers.as_slice() {
+                return Ok(*peer);
+            }
+        }
+    }
+    Err(wrong(&LEADER, Why::Value))
+}

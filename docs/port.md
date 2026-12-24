@@ -21,11 +21,11 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
-| 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. Left: which checkpoints of a cancelled slot stay exact. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
-| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
+| 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. `begin` chooses from all that the slots have, and says what each order for the mover has to be. `crowd`, in `admit` and `begin`, limits what stays parked. After a numerical fault, `begin` lets nobody go on from any slot that has entries in common with the request. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and the use of grammars, which `masks` has, in `serve` |
+| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, `masks` has what the one with grammar masks says, and `links` the TCP connections: the start, votes, gathers and commands. Left: the same over RDMA |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `engram` has the rules of the Engram's store, and `mover-engram` what moves its rows: [engram.md](engram.md). `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 577 of the 612 that ds41-fast can reach. What is left is 34 of the MoE's, and one of the drafter's that does nothing. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `http` reads requests and writes answers and events, and `json`, `decimal` and `ask` say what a request asks for. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `intake` says what a request wants, `job` what its client gets for its tokens, and `seat` what happens on its connection. `desk` has all connections, and `door` their sockets. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. `schema` reads a JSON schema, `grammar` follows an answer byte by byte, and `masks` says which tokens may come; `serve` does not use them yet. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -48,8 +48,8 @@ The runtime has to keep the rows themselves, as they are between two layers.
 A request may wait until another one has computed the start that they share. In the C++ it keeps its slot meanwhile, and
 the pages are attached to that later. Here it keeps its slot too, with nothing in it, and then `restart` admits it again,
 so what is proved of admission holds for it as well. It can't be refused: its own end left the room. `turn::stays` says
-how long it waits: until the other one is there, ends, or waits itself. `resume` says whom to wait for, and `resume` or
-the choices of `restart` say what it goes on from.
+how long it waits: until the other one is there, ends, or waits itself. `resume` says whom to wait for, and `begin`
+says what it goes on from.
 
 Not in it yet:
 
@@ -57,11 +57,15 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
-- Values of tool parameters that aren't text. `answers` leaves them to a trait, `Tidy`, which the package that reads JSON
-  has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
+- `/v1/responses`. `answers` writes its answers and `replies` keeps them, but `intake` doesn't read its requests yet, nor
+  those that fetch, delete or cancel an answer. They get 404.
+- Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
-- How a message gets to the other ranks. `wire` has the formats and the order, and the sockets are left.
+- Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
+  and gets `DS41_SPARKNET_MAP`, which is off by default. The engine and the launcher have it: `cards`, `settings`,
+  `launch/start.sh`. The mover's part is being written: `mover-ring` calls the verbs itself, and expects that each rank
+  reaches every other one. A first start needs it, since the four Sparks that are there for that are cabled so.
 
 ## Where it differs from the C++ on purpose
 
@@ -82,6 +86,26 @@ Not in it yet:
 - **`resume`, strict plans.** `DS41_PREFIX_RESUME=1` reuses an entry only if the very same chunk would compute it
   again. That setting isn't here. With the default, 2, the C++ tries such a plan too, but it is never better than the
   other one. Commit 087b19a proves that, and the next one removes it, with the bookkeeping that only it needed.
+- **`begin`, checkpoints.** Each slot has one at most, with the slot's number, and a new request gets a copy of it. The
+  C++ has places for more. It also makes one where a request ends after its prompt, but its own gate refuses that one
+  each time, since these rows came from passes for single tokens. So that one isn't made here.
+- **`begin`, a prompt that a checkpoint has as a whole.** Its first token is chosen before it has a slot. If that token
+  ends the request, it never gets one. It also finds the checkpoint of a request that ended with its prompt, and it does
+  so with chunks of 1024 rows or fewer. The C++ doesn't use checkpoints with such small chunks.
+- **`begin`, how much a new slot has to compute.** After rows that run again, its first chunk has at least 128 tokens of
+  its own. Where the C++ has fewer, it takes a page less from the other slot, or doesn't take this choice.
+- **`begin`, a request whose wait is over.** It chooses as a new one does, so it may also go on from a checkpoint. The
+  C++ then looks at pages only. It counts as admitted at this moment.
+- **`begin`, how long it waits.** If the other slot has rows to run again, its next chunk has to be over too.
+- **`begin`, a slot that is cancelled while its prompt is read.** If it began with a checkpoint of another slot, it
+  doesn't offer that one too. The other slot still has it.
+- **`begin`, the memory of checkpoints.** All have the same size, so it counts them. The memory of one that is forgotten
+  is used for the next one, and not given back.
+- **`begin`, after a numerical fault.** Nobody goes on any more from any slot that has entries in common with the
+  request, whether it had them from there or gave them, directly or through others. Those that are parked go at once,
+  and those that run finish and go then. The C++ does this only with the slot that the request had its pages from. So
+  if A had the fault, and B had begun with its pages, C could still go on from B.
+- **`begin`, what it leaves out.** Layer-20 checkpoints and the KV files, which are off by default.
 - **`store`, what is in use.** A block is in use while a slot refers to it. The C++ counts references and keeps a map of
   blocks. Both find the lowest free place, so the addresses are the same.
 - **`store`, one writing at a time.** A new chunk gives up what an earlier one had begun to write. A slot that starts
@@ -201,14 +225,56 @@ Not in it yet:
   there the name depends on how the tokens came. The text that is sent is the same.
 - **`answers`, a broken call in `/v1/responses`.** Since `calls` knows it sooner, such an answer can end as `failed` where
   the server's Rust still waits, runs out of tokens and says `incomplete`.
+- **`answers`, a custom tool with two inputs.** The model may write the parameter `input` twice. Then the client gets the
+  first one, piece by piece and in the end. The server's Rust streams the first and says in the end that it was the last.
 - **`answers`, streams that aren't streams.** The Rust can also write a whole answer in the form of a stream. No request
   gets there but those of its tests, so that is left out.
 - **`pace`, when the last long prompt has its first token.** All tokens that are held go out at once. In the server a
   stream only learns that when its next token is due or comes, up to nine tenths of the gap later.
 - **`pace`, tokens that are still on their way.** Tokens go out in the same call that brings them. In the server another
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
+- **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
+  trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
+- **`schema`, which reason.** A schema that isn't supported is refused, and nothing says why. The C++'s server, which is
+  Rust, has a text for each reason. Both refuse the same ones, except for the next point.
+- **`schema`, many names and words.** The original puts all names and all words of an `enum` into tries, with at most
+  16,384 nodes each, and refuses a schema that needs more. Here is no such limit. The others are the same: 12 levels, 1,024
+  schemas, 128 properties, names of 512 bytes, and 4,096 words.
+- **`schema`, a text for the prompt.** The original also writes the schema into the prompt. That isn't here.
+- **`grammar`, states.** The original gives each state a number, and keeps a table of them that has at most 16,384. Here a
+  state is no number, and there is no table.
+- **`grammar`, long lists of words.** The original finds the words of an `enum` that begin like the text in a trie. Here all
+  words are looked at for each byte. With 129,000 tokens and 1,500 words of 9 letters a row took about 50 ms, and in the
+  original less than 1 ms.
+- **`masks`, which rows are kept.** The original keeps the rows of 256 states of any kind. Here only the rows of texts, and
+  of names that may be any text, are kept, for 256 states too. The others are made anew each time.
+- **`masks`, the message.** The byte for each row that says whether there is a mask has to be 0 or 1. The C++ takes any
+  other one for 1. A message that doesn't fit into its buffer isn't made.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
+- **`wire`, a grammar's masks.** Each row has a byte that says whether it has a mask, and the first mask starts at the
+  next whole word. In the C++ it starts right after those bytes.
+- **`wire`, a block to check.** Places without a draft, and bytes that only align a field, are zero. The C++ sends what
+  was in memory there. A fork's depth has to be one of the slot's drafts, and each other choice has to be the token at
+  its place in the list.
+- **`wire`, questions about logits.** Rank 0 can't encode more than 64 rows for an evaluation, or 256 for a trace. The
+  C++ sends them, and the workers stop.
+- **`links`, how all ranks tell each other something.** Each has one TCP connection, to rank 0, which hears from all and
+  then tells them. The C++ does votes and small gathers over RDMA, where each rank talks to two others.
+- **`links`, what is before each message.** Its length, its turn and its kind. The C++ sends most messages bare, so a
+  rank that is one message behind takes the next one for its own.
+- **`links`, whose words they are.** Rank 0 sends all votes back, and not only the result. A rank whose own words come
+  back changed breaks its links. Each rank compares all agreements itself. In the C++ rank 0 does, and tells the result.
+- **`links`, the first words.** They also have the number of the job, which all ranks of a cluster share, and a worker
+  checks that it talks to rank 0. The C++ has neither.
+- **`links`, a stranger at the start.** Whoever says something else is closed, and rank 0 goes on listening. It has five
+  seconds for its first words. The C++ takes the first who comes, and closes the port. A worker with another build
+  gets no answer here, so the start ends at its deadline and not at once.
+- **`links`, deadlines.** Every wait has one, also at the start, and all of a round share it. After it, the links are
+  closed and stay so. The C++ waits without end at some places of the start.
+- **`links`, who comes first.** Rank 0 lets the workers in in the order of their ranks. The C++ takes them as they come.
+- **`links`, the list of ranks.** It has to be as it would be printed: no blanks, no comma at the end, and nothing after
+  a port. The C++ accepts these.
 - **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,
   without a token for each byte, or with a merge whose parts or result aren't plain tokens. The server takes them all.
   It then drops bytes, or which token it means depends on the order in a hash map.
@@ -259,12 +325,30 @@ Not in it yet:
 - **`ask`, pictures.** They are only taken out of the request here. Whoever makes the pixels counts their tokens then, and
   says if a file is broken. So with two mistakes in a request, the answer may name the other one.
 - **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
+- **`intake`, what isn't there.** A request that asks for the probabilities of its prompt's tokens gets 501.
+- **`job`, tokens that come with a fault.** They still reach the client, before the error. The original drops them.
+- **`job`, `created`.** In a whole answer it is when the request came, as in a stream. The original takes the time when it
+  writes the answer.
+- **`desk`, what `pace` calls a long prompt.** The whole prompt counts, with the part that is there already.
+- **`desk`, when the engine is gone.** A request that the engine hasn't taken yet is told that the server is busy (503, or 529
+  for `/v1/messages`). In the original it fails like those that run.
+- **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
+
+## What a first start needs
+
+[running.md](running.md) has the steps.
+
+- The weights in ds41-fast's own files, `rank0.ds41` to `rank3.ds41`, and the tables beside them. Its programs in `pack/`
+  make them from DeepSeek's. They run once, and aren't ported.
+- The engine and the `mover` for ARM64. `tools/arm64.sh` makes the engine. The `mover` has to hold the kernels as machine
+  code (`CUDA_OXIDE_EMBED=cubin`): a driver of CUDA 13.0 doesn't read the PTX of CUDA 13.5.
+- For a ring of cables, SparkNet's library `libsparknet_roce.so`, version 0.8.0, and a map of the cables.
 
 ## What Rattle and its ARM64 backend still lack for this
 
-- **Threads.** The engine has one for each ring and for reading ahead. The proof about threads is for x86-64's memory
+- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The proof about threads is for x86-64's memory
   order, and ARM64's is weaker, so it needs a model of that first.
-- **Floats**, for sampling on the CPU.
+- **Floats.** Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
 - **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of

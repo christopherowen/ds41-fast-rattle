@@ -1,0 +1,105 @@
+//! Texts and how they are written.
+
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+ghost { from Rattle.schema.specs use characters, escape, hex_digit, written };
+ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
+
+use std::vec::Vec;
+
+#[total]
+#[inline]
+pub fn is(text: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ text_eq text.now other.now }
+{
+    *text == *other
+}
+
+/// Whether these bytes are UTF-8.
+#[total]
+pub fn is_text(bytes: &[u8]) -> bool
+    ensures { result ≡ is_utf8 bytes.now }
+{
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// How many characters a text has.
+#[total]
+pub fn characters(text: &[u8]) -> usize
+    ensures { result ≡ characters text.now }
+{
+    let mut count = 0;
+    let mut at = 0;
+    while at < text.len() {
+        if text[at] < 128 || 192 <= text[at] {
+            count += 1;
+        }
+        at += 1;
+    }
+    count
+}
+
+#[total]
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ hex_digit value }
+{
+    if value < 10 { b'0' + value } else { b'a' - 10 + value }
+}
+
+#[total]
+fn push_escape(out: &mut Vec<u8>, c: u8)
+    ensures { out.new ≡ out.old ++ escape c }
+{
+    if c == b'"' || c == b'\\' {
+        out.push(b'\\');
+        out.push(c);
+        return;
+    }
+    if c >= 0x20 {
+        out.push(c);
+        return;
+    }
+    out.push(b'\\');
+    if c == 8 {
+        out.push(b'b');
+    } else if c == 12 {
+        out.push(b'f');
+    } else if c == b'\n' {
+        out.push(b'n');
+    } else if c == b'\r' {
+        out.push(b'r');
+    } else if c == b'\t' {
+        out.push(b't');
+    } else {
+        out.push(b'u');
+        out.push(b'0');
+        out.push(b'0');
+        out.push(hex_digit(c / 16));
+        out.push(hex_digit(c % 16));
+    }
+}
+
+/// How a text is written, without the first quote. `json_escape_with_closing_quote`
+#[total]
+pub fn written(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ written text.now }
+{
+    let mut out = Vec::new();
+    for &c in text {
+        push_escape(&mut out, c);
+    }
+    out.push(b'"');
+    out
+}
+
+#[total]
+pub fn copy(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut copied = Vec::new();
+    copied.extend_from_copies(text);
+    copied
+}

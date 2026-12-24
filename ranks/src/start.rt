@@ -1,0 +1,42 @@
+//! How the ranks meet. Each has to run the same programs with the same settings, or none of them begins.
+
+use links::meet::{self, Home, Started};
+use settings::Settings;
+use wire::agreement::{Agreement, HAS_WHOLE_EMBEDDING};
+use wire::handshake::{Greeting, Transport};
+
+pub const RANKS: u32 = 4;
+/// How many layers have their weights.
+const LAYERS: u32 = 40;
+/// The version of what the ranks say to each other.
+const VERSION: u32 = 1;
+/// No pass that writes text has more rows.
+const ROWS: u16 = 512;
+
+/// What a slab of 2,048 pages needs at most: 22,784 bytes a page, and a granule of 2 MiB at each end of both buffers.
+pub const SLAB_BYTES: u64 = 2048 * 22_784 + 4 * 2_097_152;
+
+/// Meets the other ranks, until the deadline at most.
+#[partial]
+#[never_panics]
+pub fn meet(settings: &Settings, deadline: u64) -> Started
+    always io { ⊤ }
+{
+    let greeting = Greeting { transport: Transport::Roce, rank: settings.rank, ranks: RANKS, layers: LAYERS };
+    let home = Home { job: settings.job, greeting, address: settings.leader.address, port: settings.leader.port };
+    let own = Agreement {
+        version: VERSION,
+        ranks: 4,
+        slots: (settings.slots % 256) as u8,
+        rows: ROWS,
+        context: settings.longest,
+        pool_tokens: settings.tokens,
+        flags: HAS_WHOLE_EMBEDDING,
+        table_layout: settings.table,
+        pack: settings.weights,
+        guide: 0,
+        binary: settings.build,
+        table: settings.table,
+    };
+    meet::start(&home, &own, deadline)
+}

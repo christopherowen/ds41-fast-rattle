@@ -1,0 +1,306 @@
+-- The turns: how often each is used, how many bytes they have, and that no conversation loses one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.replies.specs use
+    also, are_below, are_few, bare, behind, chain, chain_size, count, free, history, is_at, is_counted, kept, moved,
+    reached, reaches, sizes, store, stored_size, told
+from Rattle.replies.types use turns-Turn as Turn
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Where conversations end
+
+pub at-key : (end : Option ℕ) (key other : ℕ) → is_at end key ≡ true → is_at end other ≡ eqb key other
+at-key None _ _ never = absurd (grind only never)
+at-key (Some end) key other is = grind (is)
+
+pub count-moved : (key : ℕ) (ends : List (Option ℕ)) (one : ℕ)
+    → count one (moved key None ends) ≡ cond (eqb one key) 0 (count one ends)
+count-moved _ [] _ = grind
+count-moved key (None ∷ rest) one = grind (count-moved key rest one)
+count-moved key (Some end ∷ rest) one = grind (count-moved key rest one)
+
+pub reaches-count : (key : ℕ) (ends : List (Option ℕ)) → reaches key ends ≡ ltb 0 (count key ends)
+reaches-count _ [] = refl
+reaches-count key (end ∷ rest) = grind (reaches-count key rest)
+
+pub reaches-moved : (key : ℕ) (before : Option ℕ) (ends : List (Option ℕ)) (one : ℕ)
+    → reaches one (moved key before ends)
+      ≡ (cond (eqb one key) false (reaches one ends) || (is_at before one && reaches key ends))
+reaches-moved _ _ [] _ = grind
+reaches-moved key before (None ∷ rest) one = grind (reaches-moved key before rest one)
+reaches-moved key before (Some end ∷ rest) one = grind (reaches-moved key before rest one)
+
+pub moved-none : (key : ℕ) (before : Option ℕ) (ends : List (Option ℕ)) → reaches key ends ≡ false
+    → moved key before ends ≡ ends
+moved-none _ _ [] _ = refl
+moved-none key before (end ∷ rest) is = grind (is, moved-none key before rest)
+
+-- ## Counts
+
+-- What comes after a turn, for the count of its uses.
+abbrev next : (turn : Turn) → List (Option ℕ) → List (Option ℕ)
+next turn ends = cond (eqb turn.uses 0) ends (turn.before ∷ moved turn.key None ends)
+
+-- Only how often each key is there matters.
+pub same-count : (turns : List Turn) (one other : List (Option ℕ)) → ((key : ℕ) → count key one ≡ count key other)
+    → is_counted one turns ≡ is_counted other turns
+same-count [] _ _ _ = refl
+same-count (turn ∷ rest) one other same =
+    grind (same turn.key, same-count rest (next turn one) (next turn other) nexts)
+  where
+    nexts : (key : ℕ) → count key (next turn one) ≡ count key (next turn other)
+    nexts key = grind (same key, count-moved turn.key one key, count-moved turn.key other key)
+
+pub store-none : (turns : List Turn) → store None turns ≡ (turns, 0)
+store-none [] = refl
+store-none (_ ∷ rest) = grind (store-none rest)
+
+pub free-none : (turns : List Turn) → free None turns ≡ (turns, 0)
+free-none [] = refl
+free-none (_ ∷ rest) = grind (free-none rest)
+
+pub store-counted : (turns : List Turn) (end : Option ℕ) (ends : List (Option ℕ)) → is_counted ends turns ≡ true
+    → is_counted (end ∷ ends) (store end turns).0 ≡ true
+store-counted [] _ _ _ = refl
+store-counted (turn ∷ rest) end ends counted =
+    by (is_at end turn.key) (eqb turn.uses 0) refl refl (store-counted rest turn.before ends)
+      (store-counted rest end (next turn ends) (grind only counted))
+  where
+    uses : turn.uses ≡ count turn.key ends
+    uses = grind only counted
+    others : is_counted (next turn ends) rest ≡ true
+    others = grind only counted
+    by : (at none : Bool) → is_at end turn.key ≡ at → eqb turn.uses 0 ≡ none
+        → (is_counted ends rest ≡ true → is_counted (turn.before ∷ ends) (store turn.before rest).0 ≡ true)
+        → is_counted (end ∷ next turn ends) (store end rest).0 ≡ true
+        → is_counted (end ∷ ends) (store end (turn ∷ rest)).0 ≡ true
+    by true true at none before _ =
+        let one = turn.before ∷ moved turn.key None (end ∷ ends) in
+        let same : (key : ℕ) → count key one ≡ count key (turn.before ∷ ends)
+            = λ key. grind (at-key end turn.key key at, count-moved turn.key (end ∷ ends) key, uses, none) in
+        grind (at, none, uses, before (grind (others, none)),
+            same-count (store turn.before rest).0 one (turn.before ∷ ends) same)
+    by true false at some _ _ =
+        let one = turn.before ∷ moved turn.key None (end ∷ ends) in
+        let other = turn.before ∷ moved turn.key None ends in
+        let same : (key : ℕ) → count key one ≡ count key other
+            = λ key. grind (at-key end turn.key key at, count-moved turn.key (end ∷ ends) key,
+                count-moved turn.key ends key) in
+        grind (at, some, uses, others, store-none rest, same-count rest one other same)
+    by false none apart is _ after =
+        let same : (key : ℕ) → count key (next turn (end ∷ ends)) ≡ count key (end ∷ next turn ends)
+            = λ key. grind (apart, is, count-moved turn.key (end ∷ ends) key, count-moved turn.key ends key) in
+        grind (apart, uses, after, same-count (store end rest).0 (next turn (end ∷ ends)) (end ∷ next turn ends) same)
+
+pub free-counted : (turns : List Turn) (end : Option ℕ) (ends : List (Option ℕ))
+    → is_counted (end ∷ ends) turns ≡ true → is_counted ends (free end turns).0 ≡ true
+free-counted [] _ _ _ = refl
+free-counted (turn ∷ rest) end ends counted =
+    by (is_at end turn.key) (eqb turn.uses 1) refl refl (free-counted rest turn.before ends)
+      (free-counted rest end (next turn ends))
+  where
+    uses : turn.uses ≡ count turn.key (end ∷ ends)
+    uses = grind only counted
+    others : is_counted (next turn (end ∷ ends)) rest ≡ true
+    others = grind only counted
+    by : (at last : Bool) → is_at end turn.key ≡ at → eqb turn.uses 1 ≡ last
+        → (is_counted (turn.before ∷ ends) rest ≡ true → is_counted ends (free turn.before rest).0 ≡ true)
+        → (is_counted (end ∷ next turn ends) rest ≡ true → is_counted (next turn ends) (free end rest).0 ≡ true)
+        → is_counted ends (free end (turn ∷ rest)).0 ≡ true
+    by true true at last before _ =
+        let one = turn.before ∷ moved turn.key None (end ∷ ends) in
+        let same : (key : ℕ) → count key one ≡ count key (turn.before ∷ ends)
+            = λ key. grind (at-key end turn.key key at, count-moved turn.key (end ∷ ends) key, uses, last, at) in
+        let left : is_counted (turn.before ∷ ends) rest ≡ true =
+              grind (others, last, same-count rest one (turn.before ∷ ends) same) in
+        grind (at, last, uses, before left)
+    by true false at more _ _ =
+        let one = turn.before ∷ moved turn.key None (end ∷ ends) in
+        let other = turn.before ∷ moved turn.key None ends in
+        let same : (key : ℕ) → count key one ≡ count key other
+            = λ key. grind (at-key end turn.key key at, count-moved turn.key (end ∷ ends) key,
+                count-moved turn.key ends key) in
+        grind (at, more, uses, others, free-none rest, same-count rest one other same)
+    by false _ apart _ _ after =
+        let same : (key : ℕ) → count key (next turn (end ∷ ends)) ≡ count key (end ∷ next turn ends)
+            = λ key. grind (apart, count-moved turn.key (end ∷ ends) key, count-moved turn.key ends key) in
+        let left : is_counted (end ∷ next turn ends) rest ≡ true =
+              grind (others, same-count rest (next turn (end ∷ ends)) (end ∷ next turn ends) same) in
+        grind (apart, uses, after left)
+
+-- ## Bytes
+
+pub store-size : (turns : List Turn) (end : Option ℕ)
+    → stored_size (store end turns).0 ≡ stored_size turns + (store end turns).1
+store-size [] _ = refl
+store-size (turn ∷ rest) end = grind (store-size rest turn.before, store-size rest end, store-none rest)
+
+pub free-size : (turns : List Turn) (end : Option ℕ)
+    → stored_size turns ≡ stored_size (free end turns).0 + (free end turns).1
+free-size [] _ = refl
+free-size (turn ∷ rest) end = grind (free-size rest turn.before, free-size rest end, free-none rest)
+
+pub chain-none : (turns : List Turn) → chain turns None ≡ []
+chain-none [] = refl
+chain-none (_ ∷ rest) = grind (chain-none rest)
+
+pub store-within : (turns : List Turn) (end : Option ℕ) → (store end turns).1 ≤ chain_size turns end
+store-within [] _ = grind
+store-within (turn ∷ rest) end = grind (store-within rest turn.before, store-within rest end, store-none rest)
+
+-- The turns that are used are those of the stored conversations.
+pub counted-reached : (turns : List Turn) (ends wanted : List (Option ℕ)) → is_counted ends turns ≡ true
+    → ((key : ℕ) → reaches key wanted ≡ ltb 0 (count key ends)) → stored_size turns ≡ sizes (reached wanted turns)
+counted-reached [] _ _ _ _ = refl
+counted-reached (turn ∷ rest) ends wanted counted same = by (eqb turn.uses 0) refl
+    (counted-reached rest ends wanted) (counted-reached rest (turn.before ∷ moved turn.key None ends)
+      (moved turn.key turn.before wanted))
+  where
+    by : (none : Bool) → eqb turn.uses 0 ≡ none
+        → (is_counted ends rest ≡ true → ((key : ℕ) → reaches key wanted ≡ ltb 0 (count key ends))
+            → stored_size rest ≡ sizes (reached wanted rest))
+        → (is_counted (turn.before ∷ moved turn.key None ends) rest ≡ true
+            → ((key : ℕ) → reaches key (moved turn.key turn.before wanted)
+                ≡ ltb 0 (count key (turn.before ∷ moved turn.key None ends)))
+            → stored_size rest ≡ sizes (reached (moved turn.key turn.before wanted) rest))
+        → stored_size (turn ∷ rest) ≡ sizes (reached wanted (turn ∷ rest))
+    by true none after _ = grind (counted, none, same turn.key, after (grind (counted, none)) same)
+    by false some _ after =
+        let nexts : (key : ℕ) → reaches key (moved turn.key turn.before wanted)
+              ≡ ltb 0 (count key (turn.before ∷ moved turn.key None ends))
+            = λ key. grind (counted, some, same key, same turn.key, reaches-moved turn.key turn.before wanted key,
+                count-moved turn.key ends key) in
+        grind (counted, some, same turn.key, after (grind (counted, some)) nexts)
+
+pub stored-is : (turns : List Turn) (ends : List (Option ℕ)) → is_counted ends turns ≡ true
+    → stored_size turns ≡ sizes (reached ends turns)
+stored-is turns ends counted = counted-reached turns ends ends counted (λ key. reaches-count key ends)
+
+pub reached-one : (turns : List Turn) (end : Option ℕ) → reached [ end ] turns ≡ chain turns end
+reached-one [] _ = refl
+reached-one (turn ∷ rest) end = grind (reached-one rest turn.before, reached-one rest end)
+
+-- ## The count changes no conversation
+
+pub bare-store : (turns : List Turn) (end : Option ℕ) → bare (store end turns).0 ≡ bare turns
+bare-store [] _ = refl
+bare-store (turn ∷ rest) end = grind (bare-store rest turn.before, bare-store rest end, bare-store rest None)
+
+pub bare-free : (turns : List Turn) (end : Option ℕ) → bare (free end turns).0 ≡ bare turns
+bare-free [] _ = refl
+bare-free (turn ∷ rest) end = grind (bare-free rest turn.before, bare-free rest end, bare-free rest None)
+
+bare-reached : (turns : List Turn) (ends : List (Option ℕ))
+    → sizes (reached ends (bare turns)) ≡ sizes (reached ends turns)
+bare-reached [] _ = refl
+bare-reached (turn ∷ rest) ends = grind (bare-reached rest ends, bare-reached rest (moved turn.key turn.before ends))
+
+pub same-reached : (one other : List Turn) (ends : List (Option ℕ)) → bare one ≡ bare other
+    → sizes (reached ends one) ≡ sizes (reached ends other)
+same-reached one other ends same =
+    sym (bare-reached one ends) ∙ ap (λ it. sizes (reached ends it)) same ∙ bare-reached other ends
+
+bare-history : (turns : List Turn) (end : Option ℕ) → history (bare turns) end ≡ history turns end
+bare-history [] _ = refl
+bare-history (turn ∷ rest) end = grind (bare-history rest turn.before, bare-history rest end)
+
+pub same-history : (one other : List Turn) (end : Option ℕ) → bare one ≡ bare other
+    → history one end ≡ history other end
+same-history one other end same =
+    sym (bare-history one end) ∙ ap (λ it. history it end) same ∙ bare-history other end
+
+bare-length : (turns : List Turn) → length (bare turns) ≡ length turns
+bare-length [] = refl
+bare-length (_ ∷ rest) = grind (bare-length rest)
+
+pub same-length : (one other : List Turn) → bare one ≡ bare other → length one ≡ length other
+same-length one other same = sym (bare-length one) ∙ ap length same ∙ bare-length other
+
+bare-below : (next : ℕ) (turns : List Turn) → are_below next (bare turns) ≡ are_below next turns
+bare-below _ [] = refl
+bare-below next (_ ∷ rest) = grind (bare-below next rest)
+
+pub same-below : (next : ℕ) (one other : List Turn) → bare one ≡ bare other
+    → are_below next one ≡ are_below next other
+same-below next one other same =
+    sym (bare-below next one) ∙ ap (are_below next) same ∙ bare-below next other
+
+-- ## Turns that nobody needs
+
+pub kept-counted : (turns : List Turn) (held ends : List (Option ℕ)) → is_counted ends turns ≡ true
+    → is_counted ends (kept held turns) ≡ true
+kept-counted [] _ _ _ = refl
+kept-counted (turn ∷ rest) held ends counted =
+    grind (counted, kept-counted rest held (next turn ends),
+        kept-counted rest (moved turn.key turn.before held) (next turn ends))
+
+pub kept-size : (turns : List Turn) (held : List (Option ℕ)) → stored_size (kept held turns) ≡ stored_size turns
+kept-size [] _ = refl
+kept-size (turn ∷ rest) held = grind (kept-size rest held, kept-size rest (moved turn.key turn.before held))
+
+pub kept-length : (turns : List Turn) (held : List (Option ℕ)) → length (kept held turns) ≤ length turns
+kept-length [] _ = grind
+kept-length (turn ∷ rest) held = grind (kept-length rest held, kept-length rest (moved turn.key turn.before held))
+
+pub kept-below : (next : ℕ) (turns : List Turn) (held : List (Option ℕ)) → are_below next turns ≡ true
+    → are_below next (kept held turns) ≡ true
+kept-below _ [] _ _ = refl
+kept-below next (turn ∷ rest) held below =
+    grind (below, kept-below next rest held, kept-below next rest (moved turn.key turn.before held))
+
+pub kept-kept : (turns : List Turn) (held : List (Option ℕ)) → kept held (kept held turns) ≡ kept held turns
+kept-kept [] _ = refl
+kept-kept (turn ∷ rest) held = grind (kept-kept rest held, kept-kept rest (moved turn.key turn.before held))
+
+-- A conversation that a stored response or a running request has keeps all its turns.
+pub kept-history : (turns : List Turn) (held ends : List (Option ℕ)) (end : Option ℕ) → is_counted ends turns ≡ true
+    → ((key : ℕ) → is_at end key ≡ true → (ltb 0 (count key ends) || reaches key held) ≡ true)
+    → history (kept held turns) end ≡ history turns end
+kept-history [] _ _ _ _ _ = refl
+kept-history (turn ∷ rest) held ends end counted wanted =
+    by (is_at end turn.key) (ltb 0 turn.uses || reaches turn.key held) refl refl
+      (kept-history rest (moved turn.key turn.before held) (next turn ends) turn.before (grind only counted))
+      (kept-history rest (moved turn.key turn.before held) (next turn ends) end (grind only counted))
+      (kept-history rest held (next turn ends) end (grind only counted))
+  where
+    after : List (Option ℕ)
+    after = moved turn.key turn.before held
+    by : (at stays : Bool) → is_at end turn.key ≡ at → (ltb 0 turn.uses || reaches turn.key held) ≡ stays
+        → (((key : ℕ) → is_at turn.before key ≡ true
+              → (ltb 0 (count key (next turn ends)) || reaches key after) ≡ true)
+            → history (kept after rest) turn.before ≡ history rest turn.before)
+        → (((key : ℕ) → is_at end key ≡ true → (ltb 0 (count key (next turn ends)) || reaches key after) ≡ true)
+            → history (kept after rest) end ≡ history rest end)
+        → (((key : ℕ) → is_at end key ≡ true → (ltb 0 (count key (next turn ends)) || reaches key held) ≡ true)
+            → history (kept held rest) end ≡ history rest end)
+        → history (kept held (turn ∷ rest)) end ≡ history (turn ∷ rest) end
+    by true true at stays before _ _ =
+        grind (at, stays, before (λ key is. grind (is, stays, counted, reaches-moved turn.key turn.before held key,
+            count-moved turn.key ends key)))
+    by true false at gone _ _ _ = absurd (grind (at, gone, wanted turn.key, counted))
+    by false true at stays _ others _ =
+        grind (at, stays, others (λ key is. grind (is, at, stays, counted, wanted key,
+            reaches-moved turn.key turn.before held key, count-moved turn.key ends key)))
+    by false false at gone _ _ others = grind (at, gone, others (λ key is. grind (is, gone, counted, wanted key)))
+
+-- ## How large the counts get
+
+pub count-length : (key : ℕ) (ends : List (Option ℕ)) → count key ends ≤ length ends
+count-length _ [] = grind
+count-length key (end ∷ rest) = grind (count-length key rest)
+
+moved-length : (key : ℕ) (before : Option ℕ) (ends : List (Option ℕ)) → length (moved key before ends) ≡ length ends
+moved-length _ _ [] = refl
+moved-length key before (_ ∷ rest) = grind (moved-length key before rest)
+
+pub counted-few : (turns : List Turn) (ends : List (Option ℕ)) → is_counted ends turns ≡ true
+    → length ends + length turns < 9223372036854775808 → are_few turns ≡ true
+counted-few [] _ _ _ = refl
+counted-few (turn ∷ rest) ends counted few =
+    grind (counted, few, count-length turn.key ends, moved-length turn.key None ends,
+        counted-few rest (next turn ends))

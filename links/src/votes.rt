@@ -1,0 +1,106 @@
+//! `vote_bool_all_ranks` and `control_ready_barrier`.
+//!
+//! All ranks count the same votes, so they come to the same verdict. `proofs/Together.antt` proves that.
+
+ghost { from Rattle.links.specs.Talk use Timely };
+ghost { from Rattle.links.specs.Votes use Votes, is_among, verdict_of, vote_word };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from RattleLanguage.Options use all };
+
+use crate::star::Links;
+
+/// What a message is for.
+const READY: u32 = 2;
+const VOTE: u32 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Vote {
+    Yes,
+    No,
+    /// This rank can't go on, so nobody may.
+    Fatal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Every rank said yes.
+    Yes,
+    /// Every rank said yes or no, and some said no.
+    No,
+    /// Some rank can't go on, or can't be reached. All links are closed.
+    Broken,
+}
+
+#[total]
+fn all_among(votes: &[u32], most: u32) -> bool
+    ensures { result ≡ all (is_among most) votes.now }
+{
+    for &vote in votes {
+        if vote == 0 || vote > most {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn verdict(votes: &[u32]) -> Verdict
+    ensures { result ≡ verdict_of votes.now }
+{
+    if all_among(votes, 1) {
+        Verdict::Yes
+    } else if all_among(votes, 2) {
+        Verdict::No
+    } else {
+        Verdict::Broken
+    }
+}
+
+#[total]
+fn word(vote: Vote) -> u32
+    ensures { result ≡ vote_word vote }
+{
+    match vote {
+        Vote::Yes => 1,
+        Vote::No => 2,
+        Vote::Fatal => 3,
+    }
+}
+
+impl Links {
+    #[partial]
+    #[never_panics]
+    fn count(&mut self, kind: u32, vote: Vote, deadline: u64) -> Verdict
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Votes deadline kind vote self.old self.new io.old io.new result }
+    {
+        let Some(votes) = self.gather_as(kind, &[word(vote)], deadline) else {
+            return Verdict::Broken;
+        };
+        let verdict = verdict(votes.as_slice());
+        if verdict == Verdict::Broken {
+            self.close();
+        }
+        verdict
+    }
+
+    /// Yes only if every rank says yes. All ranks have to vote, and in the same turn.
+    #[partial]
+    #[never_panics]
+    pub fn vote(&mut self, vote: Vote, deadline: u64) -> Verdict
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Votes deadline 3 vote self.old self.new io.old io.new result }
+    {
+        self.count(VOTE, vote, deadline)
+    }
+
+    /// Waits until every rank is here. The verdict is no if one of them came to say that.
+    #[partial]
+    #[never_panics]
+    pub fn meet(&mut self, vote: Vote, deadline: u64) -> Verdict
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Votes deadline 2 vote self.old self.new io.old io.new result }
+    {
+        self.count(READY, vote, deadline)
+    }
+}

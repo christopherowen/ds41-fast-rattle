@@ -1,0 +1,26 @@
+//! From a schema to its grammar.
+
+ghost { from Rattle.grammar.specs use Accepts, GoodGrammar };
+ghost { from Rattle.schema.specs use Allows, Refused };
+
+use crate::json::Json;
+use crate::read::read;
+use crate::table::{add, any_node, from_of};
+use grammar::node::{DEEPEST, Grammar};
+use std::vec::Vec;
+
+/// The grammar of a schema, which accepts just the texts that the schema allows. `compile_json_schema`
+#[total]
+pub fn compile(schema: &Json) -> Option<Grammar>
+    ensures refused { result ≡ None ↔ Refused schema.now }
+    ensures right { (g : _) → result ≡ Some g → GoodGrammar g × ((text : _) → Accepts g text ↔ Allows schema.now text) }
+{
+    let tree = read(schema, DEEPEST + 1)?;
+    let mut nodes = Vec::new();
+    nodes.push(any_node());
+    let root = add(&mut nodes, tree)?;
+    if from_of(nodes.as_slice(), root) > DEEPEST {
+        return None;
+    }
+    Some(Grammar { nodes, root })
+}

@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool
-from std.List use List, ◌++◌
+from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub write-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
@@ -25,6 +25,40 @@ write-push_escaped_text = record {
   loop-c = λ now.
       now.out.old ++ specs.escapes (encode_all now.c-iterator)
           ≡ now.args.out.old ++ specs.escapes (encode_all now.text.now);
+}
+
+abbrev pub tidy-front_trimmed {𝓁} : given.tidy-front_trimmed-given {𝓁, _}
+tidy-front_trimmed = record {
+  loop-text = λ now. specs.front_trimmed now.text.now ≡ specs.front_trimmed now.args.text.now;
+  loop-text-measure = λ now. length now.text;
+}
+
+-- What is still to come after blanks that wait.
+abbrev pub blanks_and : (blanks : List ℕ) (rest : List ℕ) → List ℕ
+blanks_and blanks rest = cond (specs.are_blank rest) [] (blanks ++ encode_all (specs.end_trimmed rest))
+
+abbrev pub tidy-trimmed {𝓁} : given.tidy-trimmed-given {𝓁, _}
+tidy-trimmed = record {
+  loop-code = λ now.
+      now.out ++ blanks_and now.blanks now.code-iterator ≡ encode_all (specs.trimmed now.args.text.now);
+}
+
+abbrev pub tidy-meant {𝓁} : given.tidy-meant-given {𝓁, _}
+tidy-meant = record { loop-code = λ now. now.all ++ encode_all now.code-iterator ≡ encode_all now.args.text.now; }
+
+abbrev pub input-impl-Input-read {𝓁} : given.input-impl-Input-read-given {𝓁, _}
+input-impl-Input-read = record {
+  loop-c = λ now.
+      let rest = specs.Input.read now.self.old now.c-iterator in
+      let all = specs.Input.read now.args.self.old now.args.json.now in
+      (rest.1 ≡ all.1) × (now.out.old ++ rest.0 ≡ now.args.out.old ++ all.0);
+}
+
+abbrev pub response_stream-is_among {𝓁} : given.response_stream-is_among-given {𝓁, _}
+response_stream-is_among = record {
+  loop-one = λ now.
+      specs.ResponseStream.is_among now.args.name.now now.one-iterator
+      ≡ specs.ResponseStream.is_among now.args.name.now now.args.names.now;
 }
 
 -- What is still to be written of some values.

@@ -1,0 +1,35 @@
+//! Lines for whoever reads the log.
+
+use std::io;
+use std::vec::Vec;
+
+/// One line. Nothing happens if nobody can read it.
+#[partial]
+#[never_panics]
+pub fn say(parts: &[&[u8]])
+    always io { ⊤ }
+{
+    let mut line = copy(b"engine: ");
+    for &part in parts {
+        line.extend_from_copies(part);
+    }
+    line.push(10);
+    let _ = io::write_all(2, line.as_slice());
+}
+
+#[total]
+pub fn copy(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut all = Vec::new();
+    all.extend_from_copies(text);
+    all
+}
+
+/// A rank's number.
+#[total]
+pub fn digit(rank: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    text.push(48 + (rank % 10) as u8);
+    text
+}

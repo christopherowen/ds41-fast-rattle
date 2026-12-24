@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.slabs_run.crate.given use main-given, read_input-given, replay-given, words_of-given, write_output-given
+from RattleGenerated.Prelude use ⊤, ◌*◌, ◌≡◌, ◌<◌
+from native.List use length
+
+abbrev pub replay {𝓁} : replay-given {𝓁, _}
+replay = record {
+  loop-rest = λ now. (length now.state.entries ≡ 4 * now.args.slots) × (now.args.slots < 65536);
+  loop-table = λ now. (length now.state.entries ≡ 4 * now.args.slots) × (now.args.slots < 65536);
+}

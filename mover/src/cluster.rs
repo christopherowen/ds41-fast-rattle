@@ -310,6 +310,10 @@ impl Ring for Cluster {
         self.together(|| self.swap_bytes(on, from, to))
     }
 
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        self.together(|| self.sum_quarters(on, values, own))
+    }
+
     fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
         self.together(|| self.reserve(on, band, own))
     }

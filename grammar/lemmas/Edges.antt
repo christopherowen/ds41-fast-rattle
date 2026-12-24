@@ -1,0 +1,179 @@
+-- One place more of a text with digits that may be any.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.grammar.specs.Ranges use cell, cells, falls, hits, or_else, rises
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-none, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nothing-left : (edge : List ℕ) (at : ℕ) → length edge ≤ at → drop at edge ≡ []
+nothing-left [] zero _ = refl
+nothing-left [] (suc _) _ = refl
+nothing-left (_ ∷ _) zero never = absurd (omega only never)
+nothing-left (_ ∷ edge) (suc at) few = nothing-left edge at (omega only few)
+
+other : {A : Bool} (x c : ℕ) {B : Bool} → ¬ (x ≡ c) → cond (eqb x c) A B ≡ B
+other x c differ = let no : eqb x c ≡ false = grind_qf only differ in rw (no) refl
+
+equal : {A : Bool} (x c : ℕ) {B : Bool} → x ≡ c → cond (eqb x c) A B ≡ A
+equal x c same = let yes_it : eqb x c ≡ true = grind_qf only same in rw (yes_it) refl
+
+-- What `hits` says at one place, if the digit is known, and if it may be any. `H`, `R` and `F` are what `hits`, `rises` and `falls` say of the rest.
+abbrev pub known_cell : (a b c : ℕ) → (H R F : Bool) → Bool
+known_cell a b c H R F = cond (ltb c a || ltb b c) false (cond (eqb a b) H (cond (eqb c a) R (cond (eqb c b) F true)))
+
+abbrev pub any_cell : (a b : ℕ) → (H R F : Bool) → Bool
+any_cell a b H R F = cond (ltb b a) false (cond (eqb a b) H (ltb 1 (b - a) || (R || F)))
+
+pub known-low : (a b c : ℕ) (H R F : Bool) → c < a → known_cell a b c H R F ≡ false
+known-low a b c H R F low = let is : ltb c a ≡ true = grind_qf only low in rw (is) refl
+
+pub known-high : (a b c : ℕ) (H R F : Bool) → b < c → known_cell a b c H R F ≡ false
+known-high a b c H R F high = let is : (ltb c a || ltb b c) ≡ true = grind_qf only high in rw (is) refl
+
+known-inside : (a b c : ℕ) (H R F : Bool) → a ≤ c → c ≤ b → known_cell a b c H R F ≡ cond (eqb a b) H (cond (eqb c a) R (cond (eqb c b) F true))
+known-inside a b c H R F low high = let is : (ltb c a || ltb b c) ≡ false = grind_qf only (low, high) in rw (is) refl
+
+pub known-same : (a b c : ℕ) (H R F : Bool) → a ≤ c → c ≤ b → a ≡ b → known_cell a b c H R F ≡ H
+known-same a b c H R F low high same = known-inside a b c H R F low high ∙ equal a b same
+
+pub known-first : (a b c : ℕ) (H R F : Bool) → a ≤ c → c ≤ b → ¬ (a ≡ b) → c ≡ a → known_cell a b c H R F ≡ R
+known-first a b c H R F low high differ is = known-inside a b c H R F low high ∙ other a b differ ∙ equal c a is
+
+pub known-last : (a b c : ℕ) (H R F : Bool) → a ≤ c → c ≤ b → ¬ (a ≡ b) → ¬ (c ≡ a) → c ≡ b → known_cell a b c H R F ≡ F
+known-last a b c H R F low high differ isnt is = known-inside a b c H R F low high ∙ other a b differ ∙ other c a isnt ∙ equal c b is
+
+pub known-between : (a b c : ℕ) (H R F : Bool) → a ≤ c → c ≤ b → ¬ (a ≡ b) → ¬ (c ≡ a) → ¬ (c ≡ b) → known_cell a b c H R F ≡ true
+known-between a b c H R F low high differ isnt isnt' = known-inside a b c H R F low high ∙ other a b differ ∙ other c a isnt ∙ other c b isnt'
+
+pub any-empty : (a b : ℕ) (H R F : Bool) → b < a → any_cell a b H R F ≡ false
+any-empty a b H R F low = let is : ltb b a ≡ true = grind_qf only low in rw (is) refl
+
+any-inside : (a b : ℕ) (H R F : Bool) → a ≤ b → any_cell a b H R F ≡ cond (eqb a b) H (ltb 1 (b - a) || (R || F))
+any-inside a b H R F low = let is : ltb b a ≡ false = grind_qf only low in rw (is) refl
+
+pub any-same : (a b : ℕ) (H R F : Bool) → a ≤ b → a ≡ b → any_cell a b H R F ≡ H
+any-same a b H R F low same = any-inside a b H R F low ∙ equal a b same
+
+pub any-far : (a b : ℕ) (H R F : Bool) → a ≤ b → ¬ (a ≡ b) → 1 < b - a → any_cell a b H R F ≡ true
+any-far a b H R F low differ far = let is : ltb 1 (b - a) ≡ true = grind_qf only far in any-inside a b H R F low ∙ other a b differ ∙ rw (is) refl
+
+pub any-near : (a b : ℕ) (H R F : Bool) → a ≤ b → ¬ (a ≡ b) → b - a ≤ 1 → any_cell a b H R F ≡ (R || F)
+any-near a b H R F low differ near = let is : ltb 1 (b - a) ≡ false = grind_qf only near in any-inside a b H R F low ∙ other a b differ ∙ rw (is) refl
+
+mod _ (zeros : ℕ) (digits : List ℕ) (free at : ℕ) where
+  abbrev pub from_here : ℕ → List (Option ℕ)
+  from_here at = cells zeros digits free at (95 - at)
+
+  one-more : at < 95 → from_here at ≡ cell zeros digits free at ∷ from_here (suc at)
+  one-more inside = let is : 95 - at ≡ suc (95 - suc at) = omega only inside in ap (cells zeros digits free at) is
+
+  pub rises-next : (edge : List ℕ) (c : ℕ) → at < 95 → get_elem? edge at ≡ some c
+      → rises (from_here at) (drop at edge)
+        ≡ cond (eqb (or_else (cell zeros digits free at) 57) c) (rises (from_here (suc at)) (drop (suc at) edge))
+            (ltb c (or_else (cell zeros digits free at) 57))
+  rises-next edge c inside there = ap (λ it. rises it (drop at edge)) (one-more inside) ∙ ap (rises (cell zeros digits free at ∷ from_here (suc at))) (drop_at edge at there)
+
+  pub rises-short : (edge : List ℕ) → at < 95 → length edge ≤ at → rises (from_here at) (drop at edge) ≡ false
+  rises-short edge inside few = ap (λ it. rises it (drop at edge)) (one-more inside) ∙ ap (rises (cell zeros digits free at ∷ from_here (suc at))) (nothing-left edge at few)
+
+  pub falls-next : (edge : List ℕ) (c : ℕ) → at < 95 → get_elem? edge at ≡ some c
+      → falls (from_here at) (drop at edge)
+        ≡ cond (eqb (or_else (cell zeros digits free at) 48) c) (falls (from_here (suc at)) (drop (suc at) edge))
+            (ltb (or_else (cell zeros digits free at) 48) c)
+  falls-next edge c inside there = ap (λ it. falls it (drop at edge)) (one-more inside) ∙ ap (falls (cell zeros digits free at ∷ from_here (suc at))) (drop_at edge at there)
+
+  pub falls-short : (edge : List ℕ) → at < 95 → length edge ≤ at → falls (from_here at) (drop at edge) ≡ false
+  falls-short edge inside few = ap (λ it. falls it (drop at edge)) (one-more inside) ∙ ap (falls (cell zeros digits free at ∷ from_here (suc at))) (nothing-left edge at few)
+
+  pub hits-next : (from to : List ℕ) (a b : ℕ) → at < 95 → get_elem? from at ≡ some a → get_elem? to at ≡ some b
+      → hits (from_here at) (drop at from) (drop at to)
+        ≡ hits (cell zeros digits free at ∷ from_here (suc at)) (a ∷ drop (suc at) from) (b ∷ drop (suc at) to)
+  hits-next from to a b inside one two =
+      ap (λ it. hits it (drop at from) (drop at to)) (one-more inside)
+        ∙ ap (λ it. hits (cell zeros digits free at ∷ from_here (suc at)) it (drop at to)) (drop_at from at one)
+        ∙ ap (hits (cell zeros digits free at ∷ from_here (suc at)) (a ∷ drop (suc at) from)) (drop_at to at two)
+
+  pub hits-short : (from to : List ℕ) → at < 95 → length from ≤ at → hits (from_here at) (drop at from) (drop at to) ≡ false
+  hits-short from to inside few =
+      ap (λ it. hits it (drop at from) (drop at to)) (one-more inside)
+        ∙ ap (λ it. hits (cell zeros digits free at ∷ from_here (suc at)) it (drop at to)) (nothing-left from at few)
+
+  pub hits-short' : (from to : List ℕ) → at < 95 → length to ≤ at → hits (from_here at) (drop at from) (drop at to) ≡ false
+  hits-short' from to inside few =
+      ap (λ it. hits it (drop at from) (drop at to)) (one-more inside)
+        ∙ ap (hits (cell zeros digits free at ∷ from_here (suc at)) (drop at from)) (nothing-left to at few)
+        ∙ nobody (drop at from)
+    where
+      nobody : (from : List ℕ) → hits (cell zeros digits free at ∷ from_here (suc at)) from [] ≡ false
+      nobody [] = refl
+      nobody (_ ∷ _) = refl
+
+  -- ### With what the code has found out
+
+  pub after-cell : {x : ℕ} {it : Option ℕ} (other : ℕ) → it ≡ cell zeros digits free at → x ≡ or_else it other → or_else (cell zeros digits free at) other ≡ x
+  after-cell other is x-is = ap (λ it. or_else it other) (sym is) ∙ sym x-is
+
+  pub rises-differs : (edge : List ℕ) (c x : ℕ) → at < 95 → get_elem? edge at ≡ some c → or_else (cell zeros digits free at) 57 ≡ x → ¬ (x ≡ c)
+      → rises (from_here at) (drop at edge) ≡ ltb c x
+  rises-differs edge c x inside there is differ =
+      rises-next edge c inside there
+        ∙ ap (λ x. cond (eqb x c) (rises (from_here (suc at)) (drop (suc at) edge)) (ltb c x)) is ∙ other x c differ
+
+  pub rises-same : (edge : List ℕ) (c x : ℕ) → at < 95 → get_elem? edge at ≡ some c → or_else (cell zeros digits free at) 57 ≡ x → x ≡ c
+      → rises (from_here at) (drop at edge) ≡ rises (from_here (suc at)) (drop (suc at) edge)
+  rises-same edge c x inside there is same =
+      rises-next edge c inside there
+        ∙ ap (λ x. cond (eqb x c) (rises (from_here (suc at)) (drop (suc at) edge)) (ltb c x)) is ∙ equal x c same
+
+  pub falls-differs : (edge : List ℕ) (c x : ℕ) → at < 95 → get_elem? edge at ≡ some c → or_else (cell zeros digits free at) 48 ≡ x → ¬ (x ≡ c)
+      → falls (from_here at) (drop at edge) ≡ ltb x c
+  falls-differs edge c x inside there is differ =
+      falls-next edge c inside there
+        ∙ ap (λ x. cond (eqb x c) (falls (from_here (suc at)) (drop (suc at) edge)) (ltb x c)) is ∙ other x c differ
+
+  pub falls-same : (edge : List ℕ) (c x : ℕ) → at < 95 → get_elem? edge at ≡ some c → or_else (cell zeros digits free at) 48 ≡ x → x ≡ c
+      → falls (from_here at) (drop at edge) ≡ falls (from_here (suc at)) (drop (suc at) edge)
+  falls-same edge c x inside there is same =
+      falls-next edge c inside there
+        ∙ ap (λ x. cond (eqb x c) (falls (from_here (suc at)) (drop (suc at) edge)) (ltb x c)) is ∙ equal x c same
+
+  -- The next place, as the code writes it.
+  pub rises-after : (edge' edge : List ℕ) (next : ℕ) → next ≡ suc at → edge' ≡ edge
+      → rises (cells zeros digits free next (95 - next)) (drop next edge') ≡ rises (from_here (suc at)) (drop (suc at) edge)
+  rises-after edge' edge next same is =
+      ap (λ n. rises (cells zeros digits free n (95 - n)) (drop n edge')) same ∙ ap (λ e. rises (from_here (suc at)) (drop (suc at) e)) is
+
+  pub falls-after : (edge' edge : List ℕ) (next : ℕ) → next ≡ suc at → edge' ≡ edge
+      → falls (cells zeros digits free next (95 - next)) (drop next edge') ≡ falls (from_here (suc at)) (drop (suc at) edge)
+  falls-after edge' edge next same is =
+      ap (λ n. falls (cells zeros digits free n (95 - n)) (drop n edge')) same ∙ ap (λ e. falls (from_here (suc at)) (drop (suc at) e)) is
+
+  pub hits-after : (from to : List ℕ) (next : ℕ) → next ≡ suc at
+      → hits (cells zeros digits free next (95 - next)) (drop next from) (drop next to)
+        ≡ hits (from_here (suc at)) (drop (suc at) from) (drop (suc at) to)
+  hits-after from to next same = ap (λ n. hits (cells zeros digits free n (95 - n)) (drop n from) (drop n to)) same
+
+  pub hits-some : (from to : List ℕ) (a b c : ℕ) → at < 95 → get_elem? from at ≡ some a → get_elem? to at ≡ some b → cell zeros digits free at ≡ some c
+      → hits (from_here at) (drop at from) (drop at to)
+        ≡ known_cell a b c (hits (from_here (suc at)) (drop (suc at) from) (drop (suc at) to)) (rises (from_here (suc at)) (drop (suc at) from))
+            (falls (from_here (suc at)) (drop (suc at) to))
+  hits-some from to a b c inside one two is =
+      hits-next from to a b inside one two ∙ ap (λ it. hits (it ∷ from_here (suc at)) (a ∷ drop (suc at) from) (b ∷ drop (suc at) to)) is
+
+  pub hits-none : (from to : List ℕ) (a b : ℕ) → at < 95 → get_elem? from at ≡ some a → get_elem? to at ≡ some b → cell zeros digits free at ≡ none
+      → hits (from_here at) (drop at from) (drop at to)
+        ≡ any_cell a b (hits (from_here (suc at)) (drop (suc at) from) (drop (suc at) to)) (rises (from_here (suc at)) (drop (suc at) from))
+            (falls (from_here (suc at)) (drop (suc at) to))
+  hits-none from to a b inside one two is =
+      hits-next from to a b inside one two ∙ ap (λ it. hits (it ∷ from_here (suc at)) (a ∷ drop (suc at) from) (b ∷ drop (suc at) to)) is
+
+  pub cell-past : (zeros ≤ at) → length digits ≤ at - zeros → cell zeros digits free at ≡ cond (ltb (at - zeros - length digits) free) none (some 48)
+  cell-past past over =
+      let one : ltb at zeros ≡ false = grind_qf only past in
+      let two : get_elem? digits (at - zeros) ≡ none = get_elem?-eq-none digits over in rw (one, two) refl

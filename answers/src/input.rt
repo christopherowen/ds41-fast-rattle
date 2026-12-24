@@ -1,0 +1,209 @@
+//! The input of a custom tool: `OpenCall::new_input` in `responses.rs`.
+//!
+//! Such a tool takes a text, and the model writes it as the parameter `input`. So the arguments of the call are
+//! `{"input":"…"}`, and the client is to get the text in them, as it comes. If they are anything else, the client gets
+//! them as they are, in the end.
+
+use json::read::parse_json;
+use json::Json;
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.answers.specs use escapes };
+ghost { from Rattle.answers.specs.Input use found, half_of, late, letter, read, read_one, start_text };
+ghost { from Rattle.answers.types use input-Input as InputOf };
+
+/// How far the arguments of a call are read.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Input {
+    /// So many bytes of `{"input":"` are there, and nothing else.
+    Starts(u8),
+    /// In the text.
+    Text,
+    /// In the text, after a backslash.
+    Slash,
+    /// In the digits after `\u`. One comes next, and then so many more. Those before it have this value.
+    Hex(u8, u16),
+    /// The text is whole.
+    Whole,
+    /// The arguments are something else.
+    Other,
+}
+
+/// The byte at a place of `{"input":"`.
+#[total]
+fn letter(at: u8) -> u8
+    ensures { result ≡ letter at }
+{
+    match at {
+        0 => b'{',
+        1 => b'"',
+        2 => b'i',
+        3 => b'n',
+        4 => b'p',
+        5 => b'u',
+        6 => b't',
+        7 => b'"',
+        8 => b':',
+        _ => b'"',
+    }
+}
+
+/// The value of a digit in hexadecimal.
+#[total]
+fn hex_value(c: u8) -> Option<u16>
+    ensures { result ≡ specs.hex_value c }
+{
+    if b'0' <= c && c <= b'9' {
+        Some((c - b'0') as u16)
+    } else if b'a' <= c && c <= b'f' {
+        Some((c - b'a' + 10) as u16)
+    } else if b'A' <= c && c <= b'F' {
+        Some((c - b'A' + 10) as u16)
+    } else {
+        None
+    }
+}
+
+/// What a letter after a backslash stands for.
+#[total]
+fn meaning(c: u8) -> Option<u8>
+    ensures { result ≡ specs.meaning c }
+{
+    if c == b'"' || c == b'\\' || c == b'/' {
+        Some(c)
+    } else if c == b'b' {
+        Some(8)
+    } else if c == b'f' {
+        Some(12)
+    } else if c == b'n' {
+        Some(10)
+    } else if c == b'r' {
+        Some(13)
+    } else if c == b't' {
+        Some(9)
+    } else {
+        None
+    }
+}
+
+/// The value of some digits, and one more. Four of them fit.
+#[total]
+fn half_of(value: u16, digit: u16) -> u16
+    ensures { result ≡ half_of value digit }
+{
+    ((value as u32 * 16 + digit as u32) % 65_536) as u16
+}
+
+impl Input {
+    /// Nothing is read.
+    #[total]
+    pub fn new() -> Input
+        ensures { result ≡ InputOf.Starts 0 }
+    {
+        Input::Starts(0)
+    }
+
+    #[total]
+    fn read_one(self, c: u8, out: &mut Vec<u8>) -> Input
+        ensures then { result ≡ (read_one self c).1 }
+        ensures gives { out.new ≡ out.old ++ (read_one self c).0 }
+    {
+        match self {
+            Input::Starts(at) => if letter(at) != c {
+                Input::Other
+            } else if at < 9 {
+                Input::Starts(at + 1)
+            } else {
+                Input::Text
+            },
+            Input::Text => if c == b'"' {
+                Input::Whole
+            } else if c == b'\\' {
+                Input::Slash
+            } else {
+                out.push(c);
+                Input::Text
+            },
+            Input::Slash => {
+                if c == b'u' {
+                    return Input::Hex(3, 0);
+                }
+                match meaning(c) {
+                    Some(is) => {
+                        out.push(is);
+                        Input::Text
+                    }
+                    None => Input::Other,
+                }
+            }
+            Input::Hex(left, value) => {
+                let Some(digit) = hex_value(c) else {
+                    return Input::Other;
+                };
+                let value = half_of(value, digit);
+                if left > 0 {
+                    return Input::Hex(left - 1, value);
+                }
+                match char::from_u32(value as u32) {
+                    Some(is) => {
+                        out.extend_from_copies(is.encode_utf8(&mut [0; 4]).as_bytes());
+                        Input::Text
+                    }
+                    None => Input::Other,
+                }
+            }
+            done => done,
+        }
+    }
+
+    /// Reads the next bytes of the arguments, and adds what they have of the text.
+    ///
+    /// `cuts`: however the arguments are cut, the pieces make the same text. `text`: it is what stands there.
+    #[total]
+    pub fn read(&mut self, json: &[u8], out: &mut Vec<u8>)
+        ensures then { self.new ≡ (read self.old json.now).1 }
+        ensures gives { out.new ≡ out.old ++ (read self.old json.now).0 }
+        ensures cuts {
+            (before : List ℕ) → self.old ≡ (read (InputOf.Starts 0) before).1
+              → read (InputOf.Starts 0) (before ++ json.now)
+                ≡ ((read (InputOf.Starts 0) before).0 ++ (read self.old json.now).0, self.new)
+        }
+        ensures text {
+            (text rest : List ℕ) → read (InputOf.Starts 0) (start_text ++ (escapes text ++ b'"' ∷ rest))
+              ≡ (text, InputOf.Whole)
+        }
+    {
+        for &c in json {
+            *self = self.read_one(c, out);
+        }
+    }
+
+    /// What the client gets when the call is whole, after what it was `told`. If it was told a text, that is all.
+    #[total]
+    pub fn late(self, told: &[u8], json: &[u8]) -> Vec<u8>
+        ensures { result ≡ late self told.now json.now }
+    {
+        if let Input::Whole = self {
+            return Vec::new();
+        }
+        if told.is_empty() { found(json) } else { Vec::new() }
+    }
+}
+
+/// The input in whole arguments: the text with that name, or else the arguments themselves.
+#[total]
+fn found(json: &[u8]) -> Vec<u8>
+    ensures { result ≡ found json.now }
+{
+    let mut out = Vec::new();
+    if let Ok(value) = parse_json(json) {
+        if let Some(Json::Str(text)) = value.get(b"input") {
+            out.extend_from_copies(text.as_slice());
+            return out;
+        }
+    }
+    out.extend_from_copies(json);
+    out
+}

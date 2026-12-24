@@ -1,0 +1,500 @@
+-- The loops of `src/range.rt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Within {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.grammar.crate.needs {𝓁} as goal
+from Rattle.grammar.specs use
+    cell, cells, digits_in, falls, goes_in, hits, if_goes_in, in_span, is_in, is_none_of, is_number, longer, or_else, reaches, reaches_with, rises,
+    room_after, room_of, some_digit, some_length, span_for, used_bytes, zero_alone
+from Rattle.grammar.specs.Lemmas.Edges use
+    after-cell, any-empty, any-far, any-near, any-same, cell-past, falls-after, falls-differs, falls-same, hits-after, hits-none, hits-short,
+    hits-short', hits-some, known_cell, known-between, known-first, known-high, known-last, known-low, known-same, rises-after, rises-differs,
+    rises-same
+from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+next-is : {at next : ℕ} → next ≡ at + 1 → next ≡ suc at
+next-is is = omega only is
+
+pub range-cell-returns : goal.range-cell-returns-goal
+range-cell-returns known =
+    let at = known.at.result in
+    let past : known.args.zeros ≤ known.args.at = known.if-at-zeros.is in
+    let over : length known.args.digits.now ≤ known.args.at - known.args.zeros =
+          omega only (known.at.is, known.len.ensures.value, known.if-at-len.is) in
+    let same : at - known.len-2.result ≡ known.args.at - known.args.zeros - length known.args.digits.now =
+          omega only (known.at.is, known.len-2.ensures.value) in
+    let is : known.if-at-free.value
+          ≡ cond (ltb (known.args.at - known.args.zeros - length known.args.digits.now) known.args.free) none (some 48) =
+          elim known.if-at-free.branch [
+            | inl way ↦ way.value-is ∙ yes_cell _ _ (subst (λ n. n < known.args.free) same way.if-at-free.is)
+            | inr way ↦ way.value-is ∙ no_cell _ _ (subst (λ n. known.args.free ≤ n) same way.if-at-free.is)
+          ] in
+    is ∙ sym (cell-past known.args.zeros known.args.digits.now known.args.free known.args.at past over)
+  where
+    yes_cell : (n free : ℕ) → n < free → ◌≡◌ {A = Option ℕ} none (cond (ltb n free) none (some 48))
+    yes_cell n free is = let it : ltb n free ≡ true = grind_qf only is in rw (it) refl
+    no_cell : (n free : ℕ) → free ≤ n → ◌≡◌ {A = Option ℕ} (some 48) (cond (ltb n free) none (some 48))
+    no_cell n free is = let it : ltb n free ≡ false = grind_qf only is in rw (it) refl
+
+chosen : (it : Option ℕ) (other x : ℕ) → x ≡ elim it [ some value ↦ value | none ↦ other ] → x ≡ or_else it other
+chosen none _ _ is = is
+chosen (some _) _ _ is = is
+
+pub range-rises-returns-then-digit-edge : goal.range-rises-returns-then-digit-edge-goal
+range-rises-returns-then-digit-edge known =
+    let a = known.args in
+    let x = after-cell a.zeros a.digits.now a.free known.loop-at.at 57 known.cell.ensures.value
+          (chosen known.cell.result 57 known.unwrap_or-digit.result known.unwrap_or-digit.ensures.chooses) in
+    sym (known.loop-at.invariant.1
+      ∙ rises-differs a.zeros a.digits.now a.free known.loop-at.at a.edge.now known.element-edge.value known.unwrap_or-digit.result known.loop-at-test.is
+          known.element-edge.is x known.if-digit-edge.is)
+
+pub range-rises-loop-at-preserved : goal.range-rises-loop-at-preserved-goal
+range-rises-loop-at-preserved known =
+    let a = known.args in
+    let x = after-cell a.zeros a.digits.now a.free known.loop-at.at 57 known.cell.ensures.value
+          (chosen known.cell.result 57 known.unwrap_or-digit.result known.unwrap_or-digit.ensures.chooses) in
+    let same = rises-same a.zeros a.digits.now a.free known.loop-at.at a.edge.now known.element-edge.value known.unwrap_or-digit.result
+          known.loop-at-test.is known.element-edge.is x known.if-digit-edge.is in
+    (omega only (known.at.is, known.loop-at-test.is),
+      known.loop-at.invariant.1 ∙ same
+        ∙ sym (rises-after a.zeros a.digits.now a.free known.loop-at.at a.edge.now a.edge.now known.at.result (next-is known.at.is) refl))
+
+pub range-falls-returns-then-digit-edge : goal.range-falls-returns-then-digit-edge-goal
+range-falls-returns-then-digit-edge known =
+    let a = known.args in
+    let x = after-cell a.zeros a.digits.now a.free known.loop-at.at 48 known.cell.ensures.value
+          (chosen known.cell.result 48 known.unwrap_or-digit.result known.unwrap_or-digit.ensures.chooses) in
+    sym (known.loop-at.invariant.1
+      ∙ falls-differs a.zeros a.digits.now a.free known.loop-at.at a.edge.now known.element-edge.value known.unwrap_or-digit.result known.loop-at-test.is
+          known.element-edge.is x known.if-digit-edge.is)
+
+pub range-falls-loop-at-preserved : goal.range-falls-loop-at-preserved-goal
+range-falls-loop-at-preserved known =
+    let a = known.args in
+    let x = after-cell a.zeros a.digits.now a.free known.loop-at.at 48 known.cell.ensures.value
+          (chosen known.cell.result 48 known.unwrap_or-digit.result known.unwrap_or-digit.ensures.chooses) in
+    let same = falls-same a.zeros a.digits.now a.free known.loop-at.at a.edge.now known.element-edge.value known.unwrap_or-digit.result
+          known.loop-at-test.is known.element-edge.is x known.if-digit-edge.is in
+    (omega only (known.at.is, known.loop-at-test.is),
+      known.loop-at.invariant.1 ∙ same
+        ∙ sym (falls-after a.zeros a.digits.now a.free known.loop-at.at a.edge.now a.edge.now known.at.result (next-is known.at.is) refl))
+
+pub range-in_span-returns-then-at-len : goal.range-in_span-returns-then-at-len-goal
+range-in_span-returns-then-at-len known =
+    let a = known.args in
+    let nothing : hits (cells a.zeros a.digits.now a.free known.loop-at.at (95 - known.loop-at.at)) (drop known.loop-at.at a.span.now.from)
+          (drop known.loop-at.at a.span.now.to) ≡ false = elim known.after-if-at-len-2.branch [
+          | inl way ↦ hits-short a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.loop-at-test.is
+              (omega only (known.len.ensures.value, way.if-at-len.is))
+          | inr way ↦ hits-short' a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.loop-at-test.is
+              (omega only (way.len-else-at-len.ensures.value, way.if-at-len-else-at-len.is))
+        ] in
+    sym (known.loop-at.invariant.1 ∙ nothing)
+
+pub range-in_span-returns-then-most-digit : goal.range-in_span-returns-then-most-digit-goal
+range-in_span-returns-then-most-digit known =
+    let a = known.args in
+    let at = suc known.loop-at.at in
+    let later = cells a.zeros a.digits.now a.free at (95 - at) in
+    let H = hits later (drop at a.span.now.from) (drop at a.span.now.to) in
+    let R = rises later (drop at a.span.now.from) in
+    let F = falls later (drop at a.span.now.to) in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
+    let one : get_elem? a.span.now.from known.loop-at.at ≡ some known.element-value.value =
+          grind_qf only (known.deref.ensures, known.element-value.is) in
+    let two : get_elem? a.span.now.to known.loop-at.at ≡ some known.element-value-2.value =
+          grind_qf only (known.deref-2.ensures, known.element-value-2.is) in
+    let here = hits-some a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+          known.element-value-2.value known.in-Some.field-0 known.loop-at-test.is one two (sym known.cell.ensures.value ∙ known.in-Some.is) in
+    let nothing : known_cell x y known.in-Some.field-0 H R F ≡ false = elim known.after-if-digit-least-in-Some.branch [
+          | inl way ↦ known-low x y known.in-Some.field-0 H R F way.if-digit-least.is
+          | inr way ↦ known-high x y known.in-Some.field-0 H R F way.if-most-digit.is
+        ] in
+    sym (known.loop-at.invariant.1 ∙ here ∙ nothing)
+
+pub range-in_span-returns-then-digit-least : goal.range-in_span-returns-then-digit-least-goal
+range-in_span-returns-then-digit-least known =
+    let a = known.args in
+    let at = suc known.loop-at.at in
+    let later = cells a.zeros a.digits.now a.free at (95 - at) in
+    let H = hits later (drop at a.span.now.from) (drop at a.span.now.to) in
+    let R = rises later (drop at a.span.now.from) in
+    let F = falls later (drop at a.span.now.to) in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
+    let one : get_elem? a.span.now.from known.loop-at.at ≡ some known.element-value.value =
+          grind_qf only (known.deref.ensures, known.element-value.is) in
+    let two : get_elem? a.span.now.to known.loop-at.at ≡ some known.element-value-2.value =
+          grind_qf only (known.deref-2.ensures, known.element-value-2.is) in
+    let here = hits-some a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+          known.element-value-2.value known.in-Some.field-0 known.loop-at-test.is one two (sym known.cell.ensures.value ∙ known.in-Some.is) in
+    let rest = known.rises.ensures.value
+          ∙ rises-after a.zeros a.digits.now a.free known.loop-at.at known.as_slice.result.now a.span.now.from (known.loop-at.at + 1) (next-is refl)
+              known.as_slice.ensures.value in
+    sym (known.loop-at.invariant.1 ∙ here
+      ∙ known-first x y known.in-Some.field-0 H R F known.if-digit-least.is known.if-most-digit.is known.if-least-most.is known.if-digit-least-then-least-most.is ∙ sym rest)
+
+pub range-in_span-returns-then-least-most : goal.range-in_span-returns-then-least-most-goal
+range-in_span-returns-then-least-most known =
+    let a = known.args in
+    let at = suc known.loop-at.at in
+    let later = cells a.zeros a.digits.now a.free at (95 - at) in
+    let H = hits later (drop at a.span.now.from) (drop at a.span.now.to) in
+    let R = rises later (drop at a.span.now.from) in
+    let F = falls later (drop at a.span.now.to) in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
+    let one : get_elem? a.span.now.from known.loop-at.at ≡ some known.element-value.value =
+          grind_qf only (known.deref.ensures, known.element-value.is) in
+    let two : get_elem? a.span.now.to known.loop-at.at ≡ some known.element-value-2.value =
+          grind_qf only (known.deref-2.ensures, known.element-value-2.is) in
+    let here = hits-some a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+          known.element-value-2.value known.in-Some.field-0 known.loop-at-test.is one two (sym known.cell.ensures.value ∙ known.in-Some.is) in
+    let low = known.if-digit-least.is in
+    let high = known.if-most-digit.is in
+    let differ = known.if-least-most.is in
+    let isnt = known.if-digit-least-then-least-most.is in
+    let last = λ (edge : List ℕ) (same : edge ≡ a.span.now.to).
+          falls-after a.zeros a.digits.now a.free known.loop-at.at edge a.span.now.to (known.loop-at.at + 1) (next-is refl) same in
+    sym (known.loop-at.invariant.1 ∙ here ∙ elim known.after-if-digit-most.branch [
+      | inl way ↦ elim way.after-if-digit-most-then-least-most.branch [
+          | inl way' ↦ known-between x y known.in-Some.field-0 H R F low high differ isnt way'.if-digit-most.is ∙ sym way.value-is
+          | inr way' ↦ known-last x y known.in-Some.field-0 H R F low high differ isnt way'.if-digit-most.is
+              ∙ sym (last way'.as_slice-else-digit-most.result.now way'.as_slice-else-digit-most.ensures.value) ∙ sym way'.falls.ensures.value
+              ∙ way'.if-falls.is ∙ sym way.value-is
+        ]
+      | inr way ↦ known-last x y known.in-Some.field-0 H R F low high differ isnt way.if-digit-most.is
+          ∙ sym (last way.as_slice-else-digit-most.result.now way.as_slice-else-digit-most.ensures.value) ∙ sym way.falls.ensures.value
+          ∙ way.if-falls.is ∙ sym way.value-is
+    ])
+
+pub range-in_span-returns-then-most-least : goal.range-in_span-returns-then-most-least-goal
+range-in_span-returns-then-most-least known =
+    let a = known.args in
+    let at = suc known.loop-at.at in
+    let later = cells a.zeros a.digits.now a.free at (95 - at) in
+    let H = hits later (drop at a.span.now.from) (drop at a.span.now.to) in
+    let R = rises later (drop at a.span.now.from) in
+    let F = falls later (drop at a.span.now.to) in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
+    let one : get_elem? a.span.now.from known.loop-at.at ≡ some known.element-value.value =
+          grind_qf only (known.deref.ensures, known.element-value.is) in
+    let two : get_elem? a.span.now.to known.loop-at.at ≡ some known.element-value-2.value =
+          grind_qf only (known.deref-2.ensures, known.element-value-2.is) in
+    let here = hits-none a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+          known.element-value-2.value known.loop-at-test.is one two (sym known.cell.ensures.value ∙ known.in-None.is) in
+    sym (known.loop-at.invariant.1 ∙ here ∙ any-empty x y H R F known.if-most-least.is)
+
+pub range-in_span-returns-then-least-most-2 : goal.range-in_span-returns-then-least-most-2-goal
+range-in_span-returns-then-least-most-2 known =
+    let a = known.args in
+    let at = suc known.loop-at.at in
+    let later = cells a.zeros a.digits.now a.free at (95 - at) in
+    let H = hits later (drop at a.span.now.from) (drop at a.span.now.to) in
+    let R = rises later (drop at a.span.now.from) in
+    let F = falls later (drop at a.span.now.to) in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
+    let one : get_elem? a.span.now.from known.loop-at.at ≡ some known.element-value.value =
+          grind_qf only (known.deref.ensures, known.element-value.is) in
+    let two : get_elem? a.span.now.to known.loop-at.at ≡ some known.element-value-2.value =
+          grind_qf only (known.deref-2.ensures, known.element-value-2.is) in
+    let here = hits-none a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+          known.element-value-2.value known.loop-at-test.is one two (sym known.cell.ensures.value ∙ known.in-None.is) in
+    let low = known.if-most-least.is in
+    let differ = known.if-least-most-in-None.is in
+    let up = λ (edge : List ℕ) (same : edge ≡ a.span.now.from).
+          rises-after a.zeros a.digits.now a.free known.loop-at.at edge a.span.now.from (known.loop-at.at + 1) (next-is refl) same in
+    let down = λ (edge : List ℕ) (same : edge ≡ a.span.now.to).
+          falls-after a.zeros a.digits.now a.free known.loop-at.at edge a.span.now.to (known.loop-at.at + 1) (next-is refl) same in
+    sym (known.loop-at.invariant.1 ∙ here ∙ elim known.after-if-most-gt1.branch [
+      | inl way ↦ elim way.after-if-most-gt1-then-least-most.branch [
+          | inl way' ↦ elim way'.after-if-most-gt1-then-least-most-2.branch [
+              | inl it ↦ any-far x y H R F low differ it.if-most-gt1.is ∙ sym way.value-is
+              | inr it ↦
+                  let r = sym (up it.as_slice-else-most-gt1.result.now it.as_slice-else-most-gt1.ensures.value) ∙ sym it.rises-else-most-gt1.ensures.value
+                        ∙ it.if-rises.is in
+                  any-near x y H R F low differ it.if-most-gt1.is ∙ left-true R F r ∙ sym way.value-is
+            ]
+          | inr it ↦
+              let f = sym (down it.as_slice-else-rises.result.now it.as_slice-else-rises.ensures.value) ∙ sym it.falls-else-rises.ensures.value
+                    ∙ it.if-falls-else-rises.is in
+              any-near x y H R F low differ it.if-most-gt1.is ∙ right-true R F f ∙ sym way.value-is
+        ]
+      | inr it ↦
+          let r = sym (up it.as_slice-else-most-gt1.result.now it.as_slice-else-most-gt1.ensures.value) ∙ sym it.rises-else-most-gt1.ensures.value
+                ∙ it.if-rises.is in
+          let f = sym (down it.as_slice-else-rises.result.now it.as_slice-else-rises.ensures.value) ∙ sym it.falls-else-rises.ensures.value
+                ∙ it.if-falls-else-rises.is in
+          any-near x y H R F low differ it.if-most-gt1.is ∙ both-false R F r f ∙ sym it.value-is
+    ])
+  where
+    left-true : (a b : Bool) → a ≡ true → (a || b) ≡ true
+    left-true a b is = rw (is) refl
+    right-true : (a b : Bool) → b ≡ true → (a || b) ≡ true
+    right-true true _ _ = refl
+    right-true false _ is = is
+    both-false : (a b : Bool) → a ≡ false → b ≡ false → (a || b) ≡ false
+    both-false a b one two = rw (one, two) refl
+
+pub range-in_span-loop-at-preserved : goal.range-in_span-loop-at-preserved-goal
+range-in_span-loop-at-preserved known =
+    let a = known.args in
+    let at = suc known.loop-at.at in
+    let later = cells a.zeros a.digits.now a.free at (95 - at) in
+    let H = hits later (drop at a.span.now.from) (drop at a.span.now.to) in
+    let R = rises later (drop at a.span.now.from) in
+    let F = falls later (drop at a.span.now.to) in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
+    let one : get_elem? a.span.now.from known.loop-at.at ≡ some known.element-value.value =
+          grind_qf only (known.deref.ensures, known.element-value.is) in
+    let two : get_elem? a.span.now.to known.loop-at.at ≡ some known.element-value-2.value =
+          grind_qf only (known.deref-2.ensures, known.element-value-2.is) in
+    let now = known.loop-at.at in
+    let step : hits (cells a.zeros a.digits.now a.free now (95 - now)) (drop now a.span.now.from) (drop now a.span.now.to) ≡ H = elim known.match-cell.branch [
+          | inl way ↦ hits-some a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+                known.element-value-2.value way.in-Some.field-0 known.loop-at-test.is one two (sym known.cell.ensures.value ∙ way.in-Some.is)
+              ∙ known-same x y way.in-Some.field-0 H R F way.if-digit-least.is way.if-most-digit.is way.if-least-most.is
+          | inr way ↦ hits-none a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.element-value.value
+                known.element-value-2.value known.loop-at-test.is one two (sym known.cell.ensures.value ∙ way.in-None.is)
+              ∙ any-same x y H R F way.if-most-least.is way.if-least-most-in-None.is
+        ] in
+    (omega only (known.at.is, known.loop-at-test.is),
+      known.loop-at.invariant.1 ∙ step
+        ∙ sym (hits-after a.zeros a.digits.now a.free known.loop-at.at a.span.now.from a.span.now.to known.at.result (next-is known.at.is)))
+
+-- ## What may still come
+
+same-span : (span : Span) (digits : List ℕ) {lead lead' free free' : ℕ} → lead ≡ lead' → free ≡ free'
+    → in_span span lead digits free ≡ in_span span lead' digits free'
+same-span span digits {lead' = lead'} {free = free} one two = ap (λ n. in_span span n digits free) one ∙ ap (in_span span lead' digits) two
+
+one-length : (fractions : Bool) (span : Span) (digits : List ℕ) (left more : ℕ) → more ≤ left
+    → some_length fractions span digits (left + 1 - more) more (left - more)
+      ≡ (in_span span (48 - (length digits + more)) digits (more + room_after fractions (left - more))
+          || some_length fractions span digits (left + 1 - suc more) (suc more) (left - suc more))
+one-length fractions span digits left more few =
+    let a : left + 1 - more ≡ suc (left + 1 - suc more) = omega only few in
+    let b : left - more - 1 ≡ left - suc more = omega in
+    ap (λ n. some_length fractions span digits n more (left - more)) a
+      ∙ ap (λ n. in_span span (48 - (length digits + more)) digits (more + room_after fractions (left - more))
+          || some_length fractions span digits (left + 1 - suc more) (suc more) n) b
+
+pub range-some_length-returns-then-in_span : goal.range-some_length-returns-then-in_span-goal
+range-some_length-returns-then-in_span known =
+    let a = known.args in
+    let more = known.loop-more.more in
+    let lead : known.zeros_before.result ≡ 48 - (length a.digits.now + more) = omega only (known.zeros_before.ensures.value, known.len.ensures.value) in
+    let free : known.free.result ≡ more + room_after a.fractions (a.left - more) =
+          known.free.is ∙ ap (more +◌) known.room_after.ensures.value in
+    let here = sym (same-span a.span.now a.digits.now lead free) ∙ sym known.in_span.ensures.value ∙ known.if-in_span.is in
+    sym (known.loop-more.invariant.1 ∙ one-length a.fractions a.span.now a.digits.now a.left more known.loop-more-test.is
+      ∙ ap (λ it. it || some_length a.fractions a.span.now a.digits.now (a.left + 1 - suc more) (suc more) (a.left - suc more)) here)
+
+pub range-some_length-loop-more-preserved : goal.range-some_length-loop-more-preserved-goal
+range-some_length-loop-more-preserved known =
+    let a = known.args in
+    let more = known.loop-more.more in
+    let lead : known.zeros_before.result ≡ 48 - (length a.digits.now + more) = omega only (known.zeros_before.ensures.value, known.len.ensures.value) in
+    let free : known.free.result ≡ more + room_after a.fractions (a.left - more) =
+          known.free.is ∙ ap (more +◌) known.room_after.ensures.value in
+    let here = sym (same-span a.span.now a.digits.now lead free) ∙ sym known.in_span.ensures.value ∙ known.if-in_span.is in
+    let next : known.more.result ≡ suc more = next-is known.more.is in
+    (omega only (next, known.loop-more-test.is),
+      known.loop-more.invariant.1 ∙ one-length a.fractions a.span.now a.digits.now a.left more known.loop-more-test.is
+        ∙ ap (λ it. it || some_length a.fractions a.span.now a.digits.now (a.left + 1 - suc more) (suc more) (a.left - suc more)) here
+        ∙ ap (λ n. some_length a.fractions a.span.now a.digits.now (a.left + 1 - n) n (a.left - n)) (sym next))
+
+reaches-alone : (fractions : Bool) (span : Span) (it : SoFar) (left : ℕ) → it.part ≡ none → room_of it ≡ some left → zero_alone it.front ≡ true
+    → reaches fractions span it ≡ in_span span 47 it.front (room_after fractions left)
+reaches-alone fractions span (record { minus = minus; front = front; part = none }) left _ room alone =
+    ap (reaches_with fractions span (record { minus = minus; front = front; part = none; })) room ∙ rw (alone) refl
+reaches-alone fractions span (record { minus = _; front = _; part = some _ }) left never _ _ = absurd (grind_qf only never)
+
+reaches-front : (fractions : Bool) (span : Span) (it : SoFar) (left : ℕ) → it.part ≡ none → room_of it ≡ some left → zero_alone it.front ≡ false
+    → reaches fractions span it ≡ some_length fractions span it.front (left + 1) 0 left
+reaches-front fractions span (record { minus = minus; front = front; part = none }) left _ room alone =
+    ap (reaches_with fractions span (record { minus = minus; front = front; part = none; })) room ∙ rw (alone) refl
+reaches-front fractions span (record { minus = _; front = _; part = some _ }) left never _ _ = absurd (grind_qf only never)
+
+reaches-part : (fractions : Bool) (span : Span) (it : SoFar) (left : ℕ) (part : List ℕ) → it.part ≡ some part → room_of it ≡ some left
+    → reaches fractions span it ≡ (not (is_none_of part && eqb left 0) && in_span span (48 - length it.front) (digits_in it) left)
+reaches-part fractions span (record { minus = _; front = _; part = none }) left part never _ = absurd (grind_qf only never)
+reaches-part fractions span (record { minus = minus; front = front; part = some part }) left part' is room =
+    ap (reaches_with fractions span (record { minus = minus; front = front; part = some part; })) room
+      ∙ ap (λ it. not (is_none_of it && eqb left 0) && in_span span (48 - length front) (front ++ part) left) (inside is)
+  where
+    inside : some part ≡ some part' → part ≡ part'
+    inside is = grind_qf only is
+
+none-or-not : (xs : List ℕ) → eqb (length xs) 0 ≡ is_none_of xs
+none-or-not [] = refl
+none-or-not (_ ∷ _) = grind_qf
+
+pub range-reaches-returns-then-zero_alone : goal.range-reaches-returns-then-zero_alone-goal
+range-reaches-returns-then-zero_alone known =
+    let a = known.args in
+    let digits = known.as_slice-digits.ensures.value in
+    let alone : zero_alone a.it.now.front ≡ true =
+          ap zero_alone (sym digits) ∙ sym known.zero_alone.ensures.value ∙ known.if-zero_alone.is in
+    known.in_span.ensures.value ∙ ap (λ xs. in_span a.span.now 47 xs known.room_after.result) digits
+      ∙ ap (in_span a.span.now 47 a.it.now.front) known.room_after.ensures.value
+      ∙ sym (reaches-alone a.fractions a.span.now a.it.now known.in-Some.field-0 known.in-None-part.is (sym known.room-left.ensures.value ∙ known.in-Some.is) alone)
+
+pub range-reaches-returns : goal.range-reaches-returns-goal
+range-reaches-returns known =
+    let a = known.args in
+    let left = known.in-Some.field-0 in
+    let room = sym known.room-left.ensures.value ∙ known.in-Some.is in
+    elim known.match-part.branch [
+      | inl way ↦
+          let digits = way.as_slice-digits.ensures.value in
+          let alone : zero_alone a.it.now.front ≡ false = ap zero_alone (sym digits) ∙ sym way.zero_alone.ensures.value ∙ way.if-zero_alone.is in
+          way.value-is ∙ way.some_length.ensures.value ∙ ap (λ xs. some_length a.fractions a.span.now xs (left + 1) 0 left) digits
+            ∙ sym (reaches-front a.fractions a.span.now a.it.now left way.in-None-part.is room alone)
+      | inr way ↦
+          let part = way.in-Some-part.field-0 in
+          let open' : not (is_none_of part && eqb left 0) ≡ true =
+                elim way.not-then-is_empty.branch [
+                  | inl it ↦ first-false _ (eqb left 0) (sym (none-or-not part) ∙ sym way.is_empty.ensures.value ∙ it.if-is_empty.is)
+                  | inr it ↦ second-false (is_none_of part) _ (let no : eqb left 0 ≡ false = grind_qf only it.if-left-eq0.is in no)
+                ] in
+          way.value-is ∙ way.in_span-in-Some.ensures.value
+            ∙ ap (λ xs. in_span a.span.now way.zeros_before.result xs left) (way.as_slice.ensures.value ∙ way.digits.ensures.value)
+            ∙ ap (λ n. in_span a.span.now n (digits_in a.it.now) left) (way.zeros_before.ensures.value ∙ ap (48 -◌) way.len.ensures.value)
+            ∙ ap (◌&& in_span a.span.now (48 - length a.it.now.front) (digits_in a.it.now) left) (sym open')
+            ∙ sym (reaches-part a.fractions a.span.now a.it.now left part way.in-Some-part.is room)
+    ]
+  where
+    first-false : (a b : Bool) → a ≡ false → not (a && b) ≡ true
+    first-false a b is = rw (is) refl
+    second-false : (a b : Bool) → b ≡ false → not (a && b) ≡ true
+    second-false true b is = rw (is) refl
+    second-false false b _ = refl
+
+pub range-impl-Range-some_digit-returns : goal.range-impl-Range-some_digit-returns-goal
+range-impl-Range-some_digit-returns known =
+    let a = known.args in
+    let span = span_for a.self.now a.minus in
+    let none' : 58 - known.loop-digit.digit ≡ 0 = omega only known.loop-digit-test.is in
+    sym (known.loop-digit.invariant.2 ∙ ap (λ n. some_digit a.fractions span a.minus n known.loop-digit.digit) none')
+
+pub range-impl-Range-goes_in-returns-then-not-is_empty : goal.range-impl-Range-goes_in-returns-then-not-is_empty-goal
+range-impl-Range-goes_in-returns-then-not-is_empty known =
+    let a = known.args in
+    let begun : is_none_of a.it.now.front ≡ false = sym (none-or-not a.it.now.front) ∙ sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is in
+    known.reaches.ensures.value ∙ ap (λ span. reaches a.fractions span a.it.now) known.span_for.ensures.value ∙ rw (begun) refl
+
+pub range-impl-Range-goes_in-returns : goal.range-impl-Range-goes_in-returns-goal
+range-impl-Range-goes_in-returns known =
+    let a = known.args in
+    let nothing : is_none_of a.it.now.front ≡ true = sym (none-or-not a.it.now.front) ∙ sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is in
+    let one : some_digit a.fractions (span_for a.self.now a.it.now.minus) a.it.now.minus 10 48 ≡ known.some_digit.result = sym known.some_digit.ensures.value in
+    elim known.after-if-some_digit.branch [
+      | inl way ↦ way.value-is ∙ elim way.after-if-some_digit-2.branch [
+          | inl it ↦ sym (rw (nothing) (yes_here _ _ (one ∙ it.if-some_digit.is)))
+          | inr it ↦ sym (rw (nothing) (yes_there _ a.it.now.minus _ it.if-not-minus.is
+              (sym it.some_digit-then-not-minus.ensures.value ∙ it.if-some_digit-then-not-minus.is)))
+        ]
+      | inr way ↦ way.value-is ∙ elim way.not-then-not-minus.branch [
+          | inl it ↦ sym (rw (nothing) (no_minus _ a.it.now.minus _ (one ∙ way.if-some_digit.is) it.if-not-minus.is))
+          | inr it ↦ sym (rw (nothing) (no_there _ a.it.now.minus _ (one ∙ way.if-some_digit.is)
+              (sym it.some_digit-then-not-minus.ensures.value ∙ it.if-some_digit-then-not-minus.is)))
+        ]
+    ]
+  where
+    yes_here : (a b : Bool) → a ≡ true → (a || b) ≡ true
+    yes_here a b is = rw (is) refl
+    yes_there : (a m b : Bool) → m ≡ false → b ≡ true → (a || (not m && b)) ≡ true
+    yes_there true _ _ _ _ = refl
+    yes_there false m b one two = rw (one, two) refl
+    no_minus : (a m b : Bool) → a ≡ false → m ≡ true → (a || (not m && b)) ≡ false
+    no_minus a m b one two = rw (one, two) refl
+    no_there : (a m b : Bool) → a ≡ false → b ≡ false → (a || (not m && b)) ≡ false
+    no_there a true b one two = rw (one) refl
+    no_there a false b one two = rw (one, two) refl
+
+pub range-impl-Range-some_number-returns : goal.range-impl-Range-some_number-returns-goal
+range-impl-Range-some_number-returns known =
+    known.goes_in.ensures.value ∙ ap (goes_in known.args.fractions known.args.self.now) known.no_number.ensures.value
+
+pub range-impl-Range-next-returns : goal.range-impl-Range-next-returns-goal
+range-impl-Range-next-returns known =
+    let a = known.args in
+    let next = sym known.longer-next.ensures.value ∙ known.in_ok-next.is in
+    let here = known.goes_in.ensures.value in
+    elim known.if-goes_in.branch [
+      | inl way ↦ way.value-is ∙ sym (ap (if_goes_in a.fractions a.self.now) next ∙ chosen-one _ _ (sym here ∙ way.if-goes_in.is))
+      | inr way ↦ way.value-is ∙ sym (ap (if_goes_in a.fractions a.self.now) next ∙ not-chosen _ _ (sym here ∙ way.if-goes_in.is))
+    ]
+  where
+    chosen-one : (it : Bool) (x : SoFar) → it ≡ true → cond it (some x) none ≡ some x
+    chosen-one it x is = rw (is) refl
+    not-chosen : (it : Bool) (x : SoFar) → it ≡ false → cond it (some x) none ≡ none
+    not-chosen it x is = rw (is) refl
+
+pub range-impl-Range-has-returns : goal.range-impl-Range-has-returns-goal
+range-impl-Range-has-returns known =
+    let a = known.args in
+    let A = is_number a.it.now in
+    let B = leb (used_bytes a.it.now) 48 in
+    let C = in_span (span_for a.self.now a.it.now.minus) (48 - length a.it.now.front) (digits_in a.it.now) 0 in
+    let number = sym known.is_number.ensures.value in
+    elim known.after-if-is_number.branch [
+      | inl way ↦
+          let there = same-span' way.span_for.ensures.value (way.zeros_before.ensures.value ∙ ap (48 -◌) way.len.ensures.value)
+                (way.as_slice.ensures.value ∙ way.digits.ensures.value) in
+          way.value-is
+            ∙ sym (all-three A B C (number ∙ way.if-is_number.is) (some-room a.it.now way.room.result way.is_some.result way.room.ensures.value
+                way.is_some.ensures.value ∙ way.if-is_some.is) (sym there ∙ sym way.in_span.ensures.value ∙ way.if-in_span.is))
+      | inr way ↦ way.value-is ∙ elim way.not-then-is_number.branch [
+          | inl it ↦ sym (not-first A B C (number ∙ it.if-is_number.is))
+          | inr (inl it) ↦ sym (not-second A B C (some-room a.it.now it.room.result it.is_some.result it.room.ensures.value it.is_some.ensures.value
+              ∙ it.if-is_some.is))
+          | inr (inr it) ↦
+              let there = same-span' it.span_for.ensures.value (it.zeros_before.ensures.value ∙ ap (48 -◌) it.len.ensures.value)
+                    (it.as_slice.ensures.value ∙ it.digits.ensures.value) in
+              sym (not-third A B C (sym there ∙ sym it.in_span.ensures.value ∙ it.if-in_span.is))
+        ]
+    ]
+  where
+    same-span' : {span span' : Span} {lead lead' : ℕ} {digits digits' : List ℕ} → span ≡ span' → lead ≡ lead' → digits ≡ digits'
+        → in_span span lead digits 0 ≡ in_span span' lead' digits' 0
+    same-span' {span' = span'} {lead = lead} {lead' = lead'} {digits = digits} one two three =
+        ap (λ s. in_span s lead digits 0) one ∙ ap (λ n. in_span span' n digits 0) two ∙ ap (λ xs. in_span span' lead' xs 0) three
+
+    some-room : (it : SoFar) (room : Option ℕ) (is_some : Bool) → room ≡ room_of it → is_some ≡ elim room [ some _ ↦ true | none ↦ false ]
+        → leb (used_bytes it) 48 ≡ is_some
+    some-room it room is_some one two = go (leb (used_bytes it) 48) refl
+      where
+        go : (small : Bool) → leb (used_bytes it) 48 ≡ small → leb (used_bytes it) 48 ≡ is_some
+        go true small =
+            let is : room ≡ some (48 - used_bytes it) = one ∙ ap (λ it'. cond it' (some (48 - used_bytes it)) none) small in
+            small ∙ sym (two ∙ ap (λ it. elim it [ some _ ↦ true | none ↦ false ]) is)
+        go false small =
+            let is : room ≡ none = one ∙ ap (λ it'. cond it' (some (48 - used_bytes it)) none) small in
+            small ∙ sym (two ∙ ap (λ it. elim it [ some _ ↦ true | none ↦ false ]) is)
+
+    all-three : (a b c : Bool) → a ≡ true → b ≡ true → c ≡ true → (a && (b && c)) ≡ true
+    all-three a b c x y z = rw (x, y, z) refl
+    not-first : (a b c : Bool) → a ≡ false → (a && (b && c)) ≡ false
+    not-first a b c x = rw (x) refl
+    not-second : (a b c : Bool) → b ≡ false → (a && (b && c)) ≡ false
+    not-second true b c x = rw (x) refl
+    not-second false b c x = refl
+    not-third : (a b c : Bool) → c ≡ false → (a && (b && c)) ≡ false
+    not-third true true c x = x
+    not-third true false c x = refl
+    not-third false b c x = refl

@@ -1,0 +1,173 @@
+-- Words that go through the links as they are.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Relay {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use if_none, talks_timely, timely, timely_later, timely_then
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Frame use HeardAs, IsStrange, MissedBy, frame_bytes
+from Rattle.links.specs.Relay use AreShort, Comes, any_of, replied
+from Rattle.links.specs.Round use Passed, Talks, and_then, nobody_yet
+from Rattle.links.specs.Talk use Talk
+from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted, relay-Next as Next, star-Links as Links
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use get_elem?, get_or, length, length-append
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## All replies
+
+-- One more socket at the end.
+replied_more : (turn : ℕ) (done : List ℕ) (lists : List (List ℕ)) (socket : ℕ) (words : List ℕ) → length lists ≡ length done
+    → replied turn (done ++ [ socket ]) (lists ++ [ words ])
+      ≡ replied turn done lists ++ [ record { socket = socket; went = []; came = frame_bytes turn 9 words } ]
+replied_more _ [] [] _ _ _ = refl
+replied_more _ [] (_ ∷ _) _ _ long = absurd (omega only long)
+replied_more _ (_ ∷ _) [] _ _ long = absurd (omega only long)
+replied_more turn (one ∷ done) (those ∷ lists) socket words long =
+    ap (record { socket = one; went = []; came = frame_bytes turn 9 those } ∷◌)
+      (replied_more turn done lists socket words (omega only long))
+
+short_more : (lists : List (List ℕ)) (words : List ℕ) → AreShort lists → AreWords words → length words ≤ 16777216
+    → AreShort (lists ++ [ words ])
+short_more [] _ _ small short = (small, short, tt)
+short_more (_ ∷ lists) words (one, size, are) small short = (one, size, short_more lists words are small short)
+
+pub relay-hear_replies-loop-socket-init : goal.relay-hear_replies-loop-socket-init-goal
+relay-hear_replies-loop-socket-init it =
+    ([], grind (it.into_iter.ensures.value), ap length it.new-lists.ensures.value,
+      subst AreShort (sym it.new-lists.ensures.value) tt,
+      subst (λ those. Talks it.args.deadline it.io.old (replied it.args.turn [] those) it.io.old) (sym it.new-lists.ensures.value)
+        nobody_yet)
+
+pub relay-hear_replies-take-words-always : goal.relay-hear_replies-take-words-always-goal
+relay-hear_replies-take-words-always it = own_steps λ _. timely_then (talks_timely it.loop-socket.invariant.4)
+
+pub relay-hear_replies-returns-else-take : goal.relay-hear_replies-returns-else-take-goal
+relay-hear_replies-returns-else-take it =
+    let (done, are, count, small, talks) = it.loop-socket.invariant in
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (came, talk, shape) = it.take-words.ensures.io in
+    record {
+      plain = record { size = tt };
+      io = record {
+        done = done;
+        lists = it.loop-socket.lists;
+        count = count;
+        socket = it.in-Some.field-0.now;
+        rest = it.borrow-next.new;
+        came = came;
+        are = ap (done ++◌) (sym step) ∙ are;
+        talks = and_then (record { socket = it.in-Some.field-0.now; went = []; came = came }) talks talk;
+        why = missing {wanted = any_of it.args.turn 9} it.in_default.is shape;
+      };
+    }
+  where
+    missing : {wanted : Wanted} {deadline : ℕ} {came : List ℕ} {now : List Exchange} {result : Heard}
+        → (record { is : result ≡ Heard.Nothing } ⊎ record { is : result ≡ Heard.Broken })
+        → HeardAs wanted deadline deadline came now result
+        → MissedBy deadline now ⊎ IsStrange wanted came
+    missing {wanted} {deadline} {came} {now} (inl nothing) shape =
+        inl (inl (subst (HeardAs wanted deadline deadline came now) nothing.is shape).1)
+    missing {wanted} {deadline} {came} {now} (inr broken) shape = subst (HeardAs wanted deadline deadline came now) broken.is shape
+
+pub relay-hear_replies-loop-socket-preserved : goal.relay-hear_replies-loop-socket-preserved-goal
+relay-hear_replies-loop-socket-preserved it =
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (done, are, count, small, talks) = it.loop-socket.invariant in
+    let (came, talk, shape) = it.take-words.ensures.io in
+    let socket = it.in-Some.field-0.now in
+    let ((_, most), words_small, came_is) = subst
+      (HeardAs (any_of it.args.turn 9) it.args.deadline it.args.deadline came it.take-words.io) it.in-Whole.is shape in
+    let words = it.in-Whole.field-0 in
+    let pushed : it.borrow-push.new ≡ it.loop-socket.lists ++ [ words ] = it.push.ensures.value in
+    let passed : Passed = record { socket = socket; went = []; came = frame_bytes it.args.turn 9 words } in
+    (done ++ [ socket ], append_assoc done [ socket ] it.borrow-next.new ∙ ap (done ++◌) (sym step) ∙ are,
+      ap length pushed ∙ length-append it.loop-socket.lists [ words ] ∙ ap (λ size. size + 1) count ∙ sym (length-append done [ socket ]),
+      subst AreShort (sym pushed) (short_more it.loop-socket.lists words small words_small most),
+      subst (λ those. Talks it.args.deadline it.io.old those it.take-words.io)
+        (sym (replied_more it.args.turn done it.loop-socket.lists socket words count)
+          ∙ ap (replied it.args.turn (done ++ [ socket ])) (sym pushed))
+        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io [] those it.take-words.io) came_is talk)))
+
+pub relay-impl-Links-heard-close-always : goal.relay-impl-Links-heard-close-always-goal
+relay-impl-Links-heard-close-always it =
+    own_steps λ _ closed. timely_then
+      (talks_timely (if_none it.hear_replies-lists.result it.in-None.is it.hear_replies-lists.ensures.io).talks)
+      (timely_later omega closed)
+
+-- ## One message
+
+socket_at : {copy sockets : List ℕ} {place socket : ℕ} → copy ≡ sockets → get_elem? copy place ≡ some socket
+    → socket ≡ get_or sockets place 0
+socket_at {copy} {place = place} {socket} same is = subst (λ those. socket ≡ get_or those place 0) same (at copy place is)
+  where
+    at : (copy : List ℕ) (place : ℕ) → get_elem? copy place ≡ some socket → socket ≡ get_or copy place 0
+    at [] zero found = absurd (grind only found)
+    at [] (suc _) found = absurd (grind only found)
+    at (_ ∷ _) zero found = grind only found
+    at (_ ∷ copy) (suc place) found = at copy place found
+
+is_there : (copy sockets : List ℕ) (place : ℕ) {socket : ℕ} → copy ≡ sockets → get_elem? copy place ≡ some socket
+    → suc place ≤ length sockets
+is_there copy sockets place {socket} same is = subst (λ those. suc place ≤ length those) same (inside copy place is)
+  where
+    inside : (copy : List ℕ) (place : ℕ) → get_elem? copy place ≡ some socket → suc place ≤ length copy
+    inside [] zero found = absurd (grind only found)
+    inside [] (suc _) found = absurd (grind only found)
+    inside (_ ∷ _) zero _ = omega
+    inside (_ ∷ copy) (suc place) found = let below = inside copy place found in omega only below
+
+pub relay-impl-Links-hear_at-close-always : goal.relay-impl-Links-hear_at-close-always-goal
+relay-impl-Links-hear_at-close-always it =
+    own_steps λ _ closed. timely_then (timely it.take.ensures.io.1) (timely_later omega closed)
+
+result_as : {first last kind place : ℕ} {old new : Links} {before now after : List Exchange} {result value : Next}
+    → result ≡ value → now ≡ after → Comes first last kind place old old new before now result
+    → Comes first last kind place old old new before after value
+result_as {first} {last} {kind} {place} {old} {new} {before} {now} {after} {value = value} is now_is comes =
+    subst (λ now. Comes first last kind place old old new before now value) now_is
+      (subst (Comes first last kind place old old new before now) is comes)
+
+pub relay-impl-Links-hear_at-returns : goal.relay-impl-Links-hear_at-returns-goal
+relay-impl-Links-hear_at-returns it =
+    let (came, talk, shape) = it.take.ensures.io in
+    let old = it.args.self.old in
+    let socket_is = socket_at {place = it.args.place} it.sockets-2.ensures.value it.element-value.is in
+    let there = is_there _ old.sockets it.args.place it.sockets-2.ensures.value it.element-value.is in
+    let heard : HeardAs (any_of old.turn it.args.kind) it.args.first it.args.last came it.take.io it.take.result =
+      subst (λ turn. HeardAs (any_of turn it.args.kind) it.args.first it.args.last came it.take.io it.take.result) it.turn.ensures.value
+        shape in
+    let talked : Talk (get_or old.sockets it.args.place 0) it.args.last it.io.old [] came it.take.io =
+      subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io) socket_is talk in
+    record {
+      plain = tt;
+      io = elim it.match-take.branch [
+        | inl way ↦
+            let ((_, most), small, came_is) =
+              subst (HeardAs (any_of old.turn it.args.kind) it.args.first it.args.last came it.take.io) way.in-Whole.is heard in
+            result_as (sym way.value-is) (sym way.io-is) (record {
+              outcome = (there, way.end-self, most, small,
+                subst (λ those. Talk (get_or old.sockets it.args.place 0) it.args.last it.io.old [] those it.take.io) came_is talked);
+            })
+        | inr (inl way) ↦
+            let (nothing, late) =
+              subst (HeardAs (any_of old.turn it.args.kind) it.args.first it.args.last came it.take.io) way.in-Nothing.is heard in
+            result_as (sym way.value-is) (sym way.io-is) (record {
+              outcome = (there, way.end-self,
+                subst (λ those. Talk (get_or old.sockets it.args.place 0) it.args.last it.io.old [] those it.take.io) nothing talked, late);
+            })
+        | inr (inr way) ↦
+            let why =
+              subst (HeardAs (any_of old.turn it.args.kind) it.args.first it.args.last came it.take.io) way.in-Broken.is heard in
+            result_as (sym way.value-is) (sym way.io-is) (record {
+              outcome = (way.close.ensures.plain.value, inr (it.take.io, (came, talked, why), way.close.ensures.io));
+            })
+      ];
+    }

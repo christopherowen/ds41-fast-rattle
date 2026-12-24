@@ -1,0 +1,428 @@
+//! The sockets of the server's clients, for the program of rank 0: the loop of `main` in `front/src/main.rs`.
+//!
+//! `desk` decides everything, and this makes the calls. One thread does all of it, and none of these calls waits. The
+//! program waits in `links::wait::ready`, for the files in `interests` and until `due`. Then it calls `turns`.
+//! `asked` says what the engine has to do.
+//!
+//! A step is short: it takes at most 64 KiB from each client, and reads the JSON of one request at most.
+//!
+//! What isn't proved here: that the bytes for a client are all that is written into its socket. `desk` says which they
+//! are.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from native.List use length };
+ghost { from Rattle.http.specs use endless };
+
+use desk::{Act, Desk, Hall};
+use drive::request::{News, Request};
+use gauges::Front;
+use links::wait::{Interest, READABLE, WRITABLE};
+use pace::rule::Rule;
+use seat::said::crowded;
+use std::os::linux;
+use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
+
+const DONT_WAIT: u32 = 0x40;
+const DONT_WAIT_NOR_SIGNAL: u32 = 0x4040;
+const AGAIN: isize = -11;
+const INTERRUPTED: isize = -4;
+/// So many clients come in one step at most.
+const AT_ONCE: usize = 16;
+/// There are never more connections than this.
+const MOST: usize = 8192;
+
+/// What the engine has to do.
+#[derive(Drop)]
+pub enum Asked {
+    /// A request. `entered` then says what became of it, with this key.
+    Request { key: u64, request: Request },
+    /// Nobody waits for the request with this number of the engine any more.
+    Cancel { id: u64 },
+    /// The text of `/metrics` is wanted. `page` gives it, with this key.
+    Page { key: u64 },
+}
+
+/// The socket of a connection.
+#[derive(Clone, Copy)]
+struct Line {
+    number: u64,
+    socket: u32,
+}
+
+#[derive(Drop)]
+pub struct Door {
+    listener: Option<u32>,
+    lines: Vec<Line>,
+    desk: Desk,
+    asked: Vec<Asked>,
+    ghost few: { length lines ≤ 8192 },
+}
+
+#[partial]
+#[never_panics]
+fn close(socket: u32)
+    always io { ⊤ }
+{
+    unsafe { linux::close(socket) };
+}
+
+/// A socket that waits for clients of this computer, or nothing if the port is taken.
+#[partial]
+#[never_panics]
+pub fn listen(port: u16) -> Option<u32>
+    always io { ⊤ }
+{
+    let answer = linux::socket(2, 0x80801, 0);
+    if answer < 0 {
+        return None;
+    }
+    let socket = answer as u32;
+    linux::setsockopt_reuseaddr(socket, 1, 2, Some(&[1, 0, 0, 0]), 4);
+    let [high, low] = port.to_be_bytes();
+    let address = [2, 0, high, low, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    if linux::bind(socket, Some(&address), 16) != 0 || linux::listen(socket, 128) != 0 {
+        close(socket);
+        return None;
+    }
+    Some(socket)
+}
+
+/// The next client that waits, if there is one.
+#[partial]
+#[never_panics]
+fn let_in(listener: u32) -> Option<u32>
+    always io { ⊤ }
+{
+    let mut address = [0; 128];
+    let answer = linux::accept4(listener, &mut address, &mut [128, 0, 0, 0], 0x80800);
+    if answer < 0 {
+        return None;
+    }
+    let socket = answer as u32;
+    linux::setsockopt_nodelay(socket, 6, 1, Some(&[1, 0, 0, 0]), 4);
+    Some(socket)
+}
+
+/// The time in seconds since 1970, and 0 if Linux doesn't know it.
+#[partial]
+#[never_panics]
+fn today() -> u64
+    always io { ⊤ }
+{
+    let mut raw = [0; 16];
+    if linux::clock_gettime(0, &mut raw) != 0 {
+        return 0;
+    }
+    let [a, b, c, d, e, f, g, h, _, _, _, _, _, _, _, _] = raw;
+    u64::from_le_bytes([a, b, c, d, e, f, g, h])
+}
+
+/// A random number, for a request that says no seed.
+#[partial]
+#[never_panics]
+fn chance() -> u64
+    always io { ⊤ }
+{
+    let mut raw = [0; 8];
+    linux::getrandom(&mut raw, 0);
+    u64::from_le_bytes(raw)
+}
+
+/// What came of a call for a socket.
+enum Went {
+    /// So many bytes.
+    Some(usize),
+    /// Nothing now.
+    Nothing,
+    /// The other end is gone, or the socket is broken.
+    Gone,
+}
+
+#[total]
+fn went(answer: isize) -> Went {
+    if answer > 0 {
+        return Went::Some(answer as usize);
+    }
+    if answer == AGAIN || answer == INTERRUPTED {
+        return Went::Nothing;
+    }
+    Went::Gone
+}
+
+#[total]
+fn is_there(there: &[bool], at: usize) -> bool {
+    at < there.len() && there[at]
+}
+
+impl Door {
+    /// `listener` is what `listen` gave.
+    #[total]
+    pub fn new(listener: u32, vocabulary: Vocabulary, hall: Hall, rule: Rule) -> Door
+        requires { hall.limits.request ≤ endless }
+    {
+        Door {
+            listener: Some(listener),
+            lines: Vec::new(),
+            // Nobody here makes pictures small.
+            desk: Desk::new(Hall { sees: false, ..hall }, vocabulary, rule),
+            asked: Vec::new(),
+        }
+    }
+
+    /// The files to wait for. There can be none after `closes`.
+    #[total]
+    pub fn interests(&self) -> Vec<Interest>
+        ensures { length result ≤ 8193 }
+    {
+        let mut all = Vec::new();
+        for line in self.lines.as_slice() {
+            let waits = self.desk.waiting(line.number).len() > 0;
+            all.push(Interest { file: line.socket, events: if waits { READABLE | WRITABLE } else { READABLE } });
+        }
+        // With so many connections, others have to wait in Linux.
+        if all.len() >= MOST {
+            return all;
+        }
+        if let Some(listener) = self.listener {
+            all.push(Interest { file: listener, events: READABLE });
+        }
+        all
+    }
+
+    /// When `turns` has to be called again at the latest, in nanoseconds of `links::clock`. It is the largest number if
+    /// nothing is due.
+    #[total]
+    pub fn due(&self) -> u64 {
+        if self.desk.has_whole() {
+            return 0;
+        }
+        match self.desk.due() {
+            Some(due) => due.saturating_mul(1_000),
+            None => u64::MAX,
+        }
+    }
+
+    /// Does what `desk` says.
+    #[partial]
+    #[never_panics]
+    fn acts(&mut self)
+        always io { ⊤ }
+    {
+        for act in self.desk.acts() {
+            match act {
+                Act::Close(number) => self.leave(number),
+                Act::Enter(key, request) => self.asked.push(Asked::Request { key, request }),
+                Act::Cancel(id) => self.asked.push(Asked::Cancel { id }),
+                Act::Page(key) => self.asked.push(Asked::Page { key }),
+                // `new` says that the model sees nothing, so `intake` refuses pictures.
+                Act::Look(_) => {}
+            }
+        }
+    }
+
+    /// Closes the socket of a connection.
+    #[partial]
+    #[never_panics]
+    fn leave(&mut self, number: u64)
+        always io { ⊤ }
+    {
+        let mut at = 0;
+        while at < self.lines.len() {
+            if self.lines[at].number == number {
+                let line = self.lines.remove(at);
+                close(line.socket);
+                return;
+            }
+            at += 1;
+        }
+    }
+
+    /// Lets clients in.
+    #[partial]
+    #[never_panics]
+    fn opens(&mut self, listener: u32, now: u64)
+        always io { ⊤ }
+    {
+        let mut left = AT_ONCE;
+        while left > 0 && self.lines.len() < MOST {
+            let Some(socket) = let_in(listener) else {
+                return;
+            };
+            match self.desk.open(now) {
+                Some(number) => self.lines.push(Line { number, socket }),
+                None => {
+                    linux::sendto(socket, crowded().as_slice(), DONT_WAIT_NOR_SIGNAL, None, 0);
+                    close(socket);
+                }
+            }
+            left -= 1;
+        }
+    }
+
+    /// Takes what a client has sent.
+    #[partial]
+    #[never_panics]
+    fn reads(&mut self, line: Line, now: u64)
+        always io { ⊤ }
+    {
+        let mut buffer = [0; 65536];
+        match went(linux::recvfrom_no_address(line.socket, &mut buffer, DONT_WAIT, 0)) {
+            Went::Some(count) => {
+                if count <= 65536 {
+                    self.desk.came(line.number, buffer.split_at(count).0, now);
+                }
+            }
+            Went::Nothing => {}
+            Went::Gone => self.desk.closed(line.number, now),
+        }
+    }
+
+    /// Gives a client what waits for it, as far as its socket takes it.
+    #[partial]
+    #[never_panics]
+    fn writes(&mut self, line: Line, now: u64)
+        always io { ⊤ }
+    {
+        let waiting = self.desk.waiting(line.number);
+        if waiting.len() == 0 {
+            return;
+        }
+        match went(linux::sendto(line.socket, waiting, DONT_WAIT_NOR_SIGNAL, None, 0)) {
+            Went::Some(count) => self.desk.took(line.number, count, now),
+            Went::Nothing => {}
+            Went::Gone => self.desk.closed(line.number, now),
+        }
+    }
+
+    #[partial]
+    #[never_panics]
+    fn writes_all(&mut self, now: u64)
+        always io { ⊤ }
+    {
+        let mut at = 0;
+        while at < self.lines.len() {
+            self.writes(self.lines[at], now);
+            at += 1;
+        }
+        self.acts();
+    }
+
+    /// Reads and writes what is ready, and reads one request that is there. It never waits. `there` is what
+    /// `links::wait::ready` said of the last `interests`. It is a hint: if connections came or went since then, some
+    /// are only read the next time.
+    #[partial]
+    #[never_panics]
+    pub fn turns(&mut self, there: &[bool], now: u64)
+        always io { ⊤ }
+    {
+        let now = now / 1_000;
+        let mut at = 0;
+        while at < self.lines.len() {
+            if is_there(there, at) {
+                self.reads(self.lines[at], now);
+            }
+            at += 1;
+        }
+        if let Some(listener) = self.listener {
+            if is_there(there, at) {
+                self.opens(listener, now);
+            }
+        }
+        if self.desk.has_whole() {
+            self.desk.prepare(now, today(), chance());
+        }
+        self.desk.tick(now);
+        self.writes_all(now);
+    }
+
+    /// What the engine has to do since the last time, in this order. Ask after `turns`, `entered`, `tells` and
+    /// `closes`.
+    #[total]
+    pub fn asked(&mut self) -> Vec<Asked> {
+        std::mem::replace(&mut self.asked, Vec::new())
+    }
+
+    /// What became of a request: the number that `Drive::enter` gave, or nothing if the engine refused it.
+    #[partial]
+    #[never_panics]
+    pub fn entered(&mut self, key: u64, id: Option<u64>, now: u64)
+        always io { ⊤ }
+    {
+        self.desk.entered(key, id, now / 1_000);
+        self.writes_all(now / 1_000);
+    }
+
+    /// The engine's news. The tokens go out at once, unless `pace` keeps them.
+    #[partial]
+    #[never_panics]
+    pub fn tells(&mut self, news: &[News], now: u64)
+        always io { ⊤ }
+    {
+        self.desk.news(news, now / 1_000);
+        self.writes_all(now / 1_000);
+    }
+
+    /// The engine is gone. Who waits for it gets an error, after the tokens that `pace` has kept.
+    ///
+    /// Then the program ends. What the sockets don't take at once is lost.
+    #[partial]
+    #[never_panics]
+    pub fn breaks(&mut self, now: u64)
+        always io { ⊤ }
+    {
+        self.desk.breaks(now / 1_000);
+        self.writes_all(now / 1_000);
+    }
+
+    /// How long the engine may give nobody a token, in microseconds. Nothing if no long prompt waits.
+    #[total]
+    pub fn slack(&self, now: u64) -> Option<u32> {
+        self.desk.slack(now / 1_000)
+    }
+
+    /// Whether the engine works. `/health` says so.
+    #[total]
+    pub fn state(&mut self, ready: bool) {
+        self.desk.state(ready);
+    }
+
+    /// The text of `/metrics`, with its head (`http::answer`).
+    #[partial]
+    #[never_panics]
+    pub fn page(&mut self, key: u64, answer: Vec<u8>, now: u64)
+        always io { ⊤ }
+    {
+        self.desk.say(key, answer, now / 1_000);
+        self.writes_all(now / 1_000);
+    }
+
+    /// No more clients come. Those whose request isn't there yet are sent away, and the others get their answers.
+    #[partial]
+    #[never_panics]
+    pub fn closes(&mut self)
+        always io { ⊤ }
+    {
+        if let Some(listener) = self.listener {
+            close(listener);
+            self.listener = None;
+        }
+        self.desk.close();
+        self.acts();
+    }
+
+    /// Nobody is connected.
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.desk.is_empty()
+    }
+
+    /// What the server has counted, for `gauges::page`.
+    #[total]
+    pub fn front(&self) -> &Front {
+        self.desk.front()
+    }
+}

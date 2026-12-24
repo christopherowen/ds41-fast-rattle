@@ -1,0 +1,59 @@
+-- From a schema to its grammar.
+from RattleGenerated.Prelude use ThisTarget
+mod Compiling {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.schema.crate.needs {𝓁} as goal
+from Rattle.grammar.specs use Accepts, GoodGrammar, from_of
+from Rattle.grammar.types use node-Grammar as Grammar, node-Node as Node
+from Rattle.schema.specs use Allows, GoodTable, Links, Proper, any_node, count_schemas, read
+from Rattle.schema.specs.Lemmas.Compiled use allowed-texts, first-table, good-grammar, no-texts, not-refused, proper-read
+from Rattle.schema.specs.Lemmas.Tables use length-more, same-some
+from Rattle.schema.types use json-Json as Json, tree-Schema as Schema
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub compile-compile-add-root-requires : goal.compile-compile-add-root-requires-goal
+compile-compile-add-root-requires known =
+    let is : known.borrow-push.new ≡ [ any_node ] =
+        grind only (known.push.ensures.value, known.new-nodes.ensures.value, known.any_node.ensures.value) in
+    (subst GoodTable (sym is) first-table, (let one = ap length is in omega only one),
+      proper-read known.args.schema.now 13 known.in_ok-tree.field-0 (sym known.read-tree.ensures.value ∙ known.in_ok-tree.is))
+
+pub compile-compile-returns-then-from_of-gt12-clause-refused : goal.compile-compile-returns-then-from_of-gt12-clause-refused-goal
+compile-compile-returns-then-from_of-gt12-clause-refused known =
+    let tree = known.in_ok-tree.field-0 in
+    let (_, _, _, table, link) = known.add-root.ensures.put known.in_ok-root.field-0 known.in_ok-root.is in
+    let far : 12 < from_of known.borrow-add.new known.in_ok-root.field-0 =
+        grind only (known.from_of.ensures.value, known.as_slice.ensures.value, known.if-from_of-gt12.is) in
+    let read-is : read known.args.schema.now 13 ≡ some tree = sym known.read-tree.ensures.value ∙ known.in_ok-tree.is in
+    ((λ _ schema is. inr (no-texts known.borrow-add.new table known.in_ok-root.field-0 schema
+        (subst (Links known.borrow-add.new known.in_ok-root.field-0) (same-some (sym read-is ∙ is)) link) far)), λ _. refl)
+
+pub compile-compile-returns-clause-refused : goal.compile-compile-returns-clause-refused-goal
+compile-compile-returns-clause-refused known =
+    let tree = known.in_ok-tree.field-0 in
+    let (_, _, _, table, link) = known.add-root.ensures.put known.in_ok-root.field-0 known.in_ok-root.is in
+    let near : from_of known.borrow-add.new known.in_ok-root.field-0 ≤ 12 =
+        grind only (known.from_of.ensures.value, known.as_slice.ensures.value, known.if-from_of-gt12.is) in
+    let read-is : read known.args.schema.now 13 ≡ some tree = sym known.read-tree.ensures.value ∙ known.in_ok-tree.is in
+    let is : known.borrow-push.new ≡ [ any_node ] =
+        grind only (known.push.ensures.value, known.new-nodes.ensures.value, known.any_node.ensures.value) in
+    let one = ap length is in
+    let both : length known.borrow-push.new + count_schemas tree ≤ 1024 = grind only (known.add-root.ensures.few, known.in_ok-root.is) in
+    ((λ never. absurd (grind_qf only never)),
+      λ refused. absurd (not-refused known.borrow-add.new table known.in_ok-root.field-0 tree link known.args.schema.now read-is
+        (omega only (one, both)) near refused))
+
+pub compile-compile-returns-clause-right : goal.compile-compile-returns-clause-right-goal
+compile-compile-returns-clause-right known g is =
+    let tree = known.in_ok-tree.field-0 in
+    let (_, _, _, table, link) = known.add-root.ensures.put known.in_ok-root.field-0 known.in_ok-root.is in
+    let near : from_of known.borrow-add.new known.in_ok-root.field-0 ≤ 12 =
+        grind only (known.from_of.ensures.value, known.as_slice.ensures.value, known.if-from_of-gt12.is) in
+    let read-is : read known.args.schema.now 13 ≡ some tree = sym known.read-tree.ensures.value ∙ known.in_ok-tree.is in
+    subst (λ g. GoodGrammar g × ((text : List ℕ) → Accepts g text ↔ Allows known.args.schema.now text)) (same-some is)
+      (good-grammar known.borrow-add.new table known.in_ok-root.field-0 tree link near,
+        allowed-texts known.borrow-add.new table known.in_ok-root.field-0 tree link known.args.schema.now read-is)

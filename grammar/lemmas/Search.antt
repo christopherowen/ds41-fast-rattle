@@ -1,0 +1,175 @@
+-- Going through a list from its start.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌*◌, ◌%◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take, drop_at
+from Rattle.grammar.specs use find_left, find_word, first_of, goes_on, is_left, look, nothing, same_bytes, whole_from, whole_name
+from Rattle.grammar.types use node-Name as Name, node-Node as Node, state-Like as Like, state-Used as Used
+from native.Bits use two-pow-lt-two-pow
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-none, length, length-take, take
+from native.Nat use mod-eq_of_lt, one-mul
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub nothing-left : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
+nothing-left [] zero _ = refl
+nothing-left [] (suc _) _ = refl
+nothing-left (_ ∷ _) zero never = absurd (omega only never)
+nothing-left (_ ∷ rest) (suc i) over = nothing-left rest i (omega only over)
+
+mod _ {A : Type 0} (fits : ℕ → A → Bool) (list : List A) (i : ℕ) where
+  pub first-here : {x : A} → get_elem? list i ≡ some x → fits i x ≡ true → first_of fits i (drop i list) ≡ some i
+  first-here {x} there fine = rw (drop_at list i there, fine) refl
+
+  pub first-later : {x : A} → get_elem? list i ≡ some x → fits i x ≡ false → {next : ℕ} → next ≡ i + 1
+      → first_of fits i (drop i list) ≡ first_of fits next (drop next list)
+  first-later {x} there not_it {next} is =
+      let same : next ≡ suc i = omega only is in rw (same, drop_at list i there, not_it) refl
+
+  pub first-nowhere : length list ≤ i → first_of fits i (drop i list) ≡ none
+  first-nowhere over = rw (nothing-left list i over) refl
+
+-- What a search says.
+mod _ {A : Type 0} (fits : ℕ → A → Bool) where
+  found-from : (i : ℕ) (list : List A) {found : ℕ} → first_of fits i list ≡ some found
+      → (k : ℕ) × (x : A) × (found ≡ i + k) × (get_elem? list k ≡ some x) × (fits found x ≡ true)
+  found-from i [] is = absurd (grind_qf only is)
+  found-from i (x ∷ rest) {found} is = go (λ later. found-from (suc i) rest later) (fits i x) refl is
+    where
+      Found : ℕ → List A → Type 0
+      Found from list = (k : ℕ) × (y : A) × (found ≡ from + k) × (get_elem? list k ≡ some y) × (fits found y ≡ true)
+
+      go : (first_of fits (suc i) rest ≡ some found → Found (suc i) rest) → (it : Bool) → it ≡ fits i x
+          → cond it (some i) (first_of fits (suc i) rest) ≡ some found → Found i (x ∷ rest)
+      go _ true good here =
+          let same : found ≡ i = grind_qf only here in
+          (0, x, omega only same, refl, subst (λ n. fits n x ≡ true) (sym same) (sym good))
+      go next false _ later = let (k, y, at, there, good) = next later in (suc k, y, omega only at, there, good)
+
+  none-from : (i : ℕ) (list : List A) → first_of fits i list ≡ none → (k : ℕ) (x : A) → get_elem? list k ≡ some x
+      → fits (i + k) x ≡ false
+  none-from i [] _ k x there = absurd (grind only there)
+  none-from i (y ∷ rest) nowhere k x there = go (λ later. none-from (suc i) rest later) (fits i y) refl nowhere k there
+    where
+      go : (first_of fits (suc i) rest ≡ none → (k : ℕ) (x : A) → get_elem? rest k ≡ some x → fits (suc i + k) x ≡ false)
+          → (it : Bool) → it ≡ fits i y → cond it (some i) (first_of fits (suc i) rest) ≡ none
+          → (k : ℕ) → get_elem? (y ∷ rest) k ≡ some x → fits (i + k) x ≡ false
+      go _ true _ never _ _ = absurd (grind_qf only never)
+      go _ false is _ zero there =
+          let same : y ≡ x = grind_qf only there in
+          let at : i ≡ i + 0 = omega in subst (λ n. fits n x ≡ false) at (subst (λ z. fits i z ≡ false) same (sym is))
+      go next false _ later (suc k) there =
+          let at : suc i + k ≡ i + suc k = omega in subst (λ n. fits n x ≡ false) at (next later k x there)
+
+  pub found : (list : List A) {i : ℕ} → first_of fits 0 list ≡ some i → (x : A) × (get_elem? list i ≡ some x) × (fits i x ≡ true)
+  found list {i} is =
+      let (k, x, at, there, good) = found-from 0 list is in
+      let same : k ≡ i = omega only at in (x, subst (λ n. get_elem? list n ≡ some x) same there, good)
+
+  pub nowhere : (list : List A) → first_of fits 0 list ≡ none → (i : ℕ) (x : A) → get_elem? list i ≡ some x → fits i x ≡ false
+  nowhere list is i x there =
+      let same : 0 + i ≡ i = omega in subst (λ n. fits n x ≡ false) same (none-from 0 list is i x there)
+
+pub inside : {A : Type 0} (fits : ℕ → A → Bool) (i : ℕ) (list : List A) {found : ℕ} → first_of fits i list ≡ some found
+    → found < i + length list
+inside fits i [] is = absurd (grind_qf only is)
+inside fits i (x ∷ rest) {found} is = go (λ later. inside fits (suc i) rest later) (fits i x) is
+  where
+    go : (first_of fits (suc i) rest ≡ some found → found < suc i + length rest) → (it : Bool)
+        → cond it (some i) (first_of fits (suc i) rest) ≡ some found → found < i + suc (length rest)
+    go _ true here = grind_qf only here
+    go next false later = omega only (next later)
+
+-- What a search finds is there.
+abbrev pub Inside : ℕ → Option ℕ → Type 0
+Inside _ none = Unit {0}
+Inside count (some found) = found < count
+
+all-inside : {A : Type 0} (fits : ℕ → A → Bool) (list : List A) (found : Option ℕ) → first_of fits 0 list ≡ found
+    → Inside (length list) found
+all-inside fits list none _ = tt
+all-inside fits list (some found) is = omega only (inside fits 0 list is)
+
+if-there : (short : Bool) {count : ℕ} (found : Option ℕ) → Inside count found → Inside count (cond short none found)
+if-there true _ _ = tt
+if-there false _ is = is
+
+pub word-inside : (like : List ℕ) (at byte : ℕ) (words : List (List ℕ)) → Inside (length words) (find_word like at byte words)
+word-inside like at byte words =
+    let fits = λ (_ : ℕ) (word : List ℕ). goes_on (take at like) byte word in
+    if-there (ltb (length like) at) (first_of fits 0 words) (all-inside fits words (first_of fits 0 words) refl)
+
+pub left-inside : (nodes : List Node) (names : List Name) (used : Used) (room : ℕ) (like : List ℕ) (at byte : ℕ)
+    → Inside (length names) (find_left nodes names used room like at byte)
+left-inside nodes names used room like at byte =
+    let fits = λ (i : ℕ) (name : Name). goes_on (take at like) byte name.written && is_left nodes used room i name in
+    if-there (ltb (length like) at) (first_of fits 0 names) (all-inside fits names (first_of fits 0 names) refl)
+
+pub whole-inside : (names : List Name) (like : Option Like) → Inside (length names) (whole_name names like)
+whole-inside names none = tt
+whole-inside names (some like) = go (get_elem? names like.name)
+  where
+    go : (it : Option Name) → Inside (length names) (whole_from names like it)
+    go none = tt
+    go (some it) =
+        let fits = λ (_ : ℕ) (name : Name). same_bytes (take like.at it.name) name.name in
+        if-there (ltb (length it.name) like.at) (first_of fits 0 names) (all-inside fits names (first_of fits 0 names) refl)
+
+-- ## `goes_on`
+
+pub too-short : (there : List ℕ) (byte : ℕ) (word : List ℕ) → length word ≤ length there → goes_on there byte word ≡ false
+too-short _ _ [] _ = refl
+too-short [] _ (_ ∷ _) never = absurd (omega only never)
+too-short (a ∷ there) byte (c ∷ word) short = rw (too-short there byte word (omega only short)) (grind only)
+
+pub other-byte : (there : List ℕ) (byte : ℕ) (word : List ℕ) {c : ℕ} → get_elem? word (length there) ≡ some c
+    → ¬ (c ≡ byte) → goes_on there byte word ≡ false
+other-byte _ _ [] _ _ = refl
+other-byte [] byte (c ∷ _) is differs = grind only (is, differs)
+other-byte (a ∷ there) byte (c ∷ word) is differs = rw (other-byte there byte word is differs) (grind only)
+
+-- After `i` bytes that are the same.
+pub same-so-far : (like : List ℕ) (at byte : ℕ) (word : List ℕ) (i : ℕ) {a c : ℕ} → i < at → get_elem? like i ≡ some a
+    → get_elem? word i ≡ some c
+    → goes_on (drop i (take at like)) byte (drop i word)
+      ≡ (eqb c a && goes_on (drop (suc i) (take at like)) byte (drop (suc i) word))
+same-so-far like at byte word i below is also =
+    rw (drop_at (take at like) i (at_take like at i below ∙ is), drop_at word i also) refl
+
+pub all-the-same : (like : List ℕ) (at byte : ℕ) (word : List ℕ) {c : ℕ} → at ≤ length like → get_elem? word at ≡ some c
+    → goes_on (drop at (take at like)) byte (drop at word) ≡ eqb c byte
+all-the-same like at byte word fits is =
+    rw (nothing-left (take at like) at (omega only (length-take at like)), drop_at word at is) refl
+
+-- ## `same_bytes`
+
+pub other-length : (there word : List ℕ) → ¬ (length word ≡ length there) → same_bytes there word ≡ false
+other-length [] [] differs = absurd (differs refl)
+other-length [] (_ ∷ _) _ = refl
+other-length (_ ∷ _) [] _ = refl
+other-length (a ∷ there) (c ∷ word) differs = rw (other-length there word λ is. differs (ap suc is)) (grind only)
+
+pub still-same : (like : List ℕ) (at : ℕ) (word : List ℕ) (i : ℕ) {a c : ℕ} → i < at → get_elem? like i ≡ some a
+    → get_elem? word i ≡ some c
+    → same_bytes (drop i (take at like)) (drop i word) ≡ (eqb c a && same_bytes (drop (suc i) (take at like)) (drop (suc i) word))
+still-same like at word i below is also = rw (drop_at (take at like) i (at_take like at i below ∙ is), drop_at word i also) refl
+
+pub all-same : (like : List ℕ) (at : ℕ) (word : List ℕ) → at ≤ length like → length word ≡ at
+    → same_bytes (drop at (take at like)) (drop at word) ≡ true
+all-same like at word fits is =
+    rw (nothing-left (take at like) at (omega only (length-take at like)), nothing-left word at (omega only is)) refl
+
+-- ## Nodes
+
+pub at-node : (nodes : List Node) (which : ℕ) {node : Node} → get_elem? nodes which ≡ some node → look nodes which ≡ node
+at-node nodes which is = rw (is) refl
+
+pub no-node : (nodes : List Node) (which : ℕ) → length nodes ≤ which → look nodes which ≡ nothing
+no-node nodes which over = rw (get_elem?-eq-none nodes over) refl
+
+-- ## Bits
+
+pub one-bit : (name : ℕ) → name < 64 → (1 * 2 ^ name) % 2 ^ 64 ≡ 2 ^ name
+one-bit name small = ap (λ it. it % 2 ^ 64) (one-mul (2 ^ name)) ∙ mod-eq_of_lt (two-pow-lt-two-pow name 64 small)

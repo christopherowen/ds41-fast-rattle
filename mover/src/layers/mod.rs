@@ -198,16 +198,14 @@ impl Layers {
         if half.form != Form::Many {
             return self.run_shared(on, half, weights, slots, pass);
         }
-        // For a few rows other kernels find the mixes after attention, in parts. They only do so if all rows go on.
-        let parted = count <= PARTED && kept == count;
+        let parted = half.is_parted();
         let whole = |layer: &Layer| layer.chooser.is_some();
         if half.starts && parted {
             rows.start(on, &layer.attention_mix, count, whole(layer))?;
         } else if half.starts {
             rows.start_wide(on, &layer.attention_mix, half.from, count, whole(layer))?;
         }
-        let projected = rows.projected;
-        if projected && kept > 0 {
+        if rows.projected && kept > 0 {
             rows.balance(on, &layer.attention_mix, half.first - half.from, 0, kept, false)?;
         } else if !parted && kept > 0 {
             rows.share(on, &layer.attention_mix, count, kept)?;
@@ -217,12 +215,8 @@ impl Layers {
             return Ok(());
         }
         if parted {
-            if !projected {
-                rows.share(on, &layer.attention_mix, count, count)?;
-            }
             rows.go_on(on, &layer.forward_mix, count, true)?;
             self.experts.run(on, half, weights, pass.images(), rows)?;
-            rows.share(on, &layer.forward_mix, count, count)?;
         } else {
             rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
             rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;

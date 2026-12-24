@@ -1,0 +1,299 @@
+-- What a table of nodes says stays right when more nodes come after them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs use
+    AtMost, GoodList, GoodNames, GoodNode, GoodObject, GoodOthers, Written, better, from_of, is_plain, list_from, look,
+    names_from, object_from, worse
+from Rattle.grammar.types use node-List as Items, node-Name as Name, node-Node as Node, node-Object as Object
+from Rattle.schema.specs.Table use AreLinked, GoodTable, Links, Within, any_node, list_node, node_of, object_node
+from Rattle.schema.specs.Tree use GoodProperties, IsNamed, Proper, count_schemas, count_values
+from Rattle.schema.specs.Lemmas.Namings use reads-back, same-text
+from Rattle.schema.specs.Words use escapes, written
+from Rattle.schema.types use
+    tree-Plain as Plain, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-back, tree-Property-list-cons,
+    tree-Property-list-nil, tree-Property-list-view, tree-Schema as Schema
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Places in a list
+
+mod _ {A : Type 0} where
+  pub same-some : {a b : A} → some a ≡ some b → a ≡ b
+  same-some is = grind_qf only is
+
+  pub there-more : (xs ys : List A) (i : ℕ) {x : A} → get_elem? xs i ≡ some x → get_elem? (xs ++ ys) i ≡ some x
+  there-more [] _ _ never = absurd (grind_qf only never)
+  there-more (_ ∷ _) _ zero is = is
+  there-more (_ ∷ xs) ys (suc i) is = there-more xs ys i is
+
+  pub there-small : (xs : List A) (i : ℕ) {x : A} → get_elem? xs i ≡ some x → i < length xs
+  there-small [] _ never = absurd (grind_qf only never)
+  there-small (_ ∷ _) zero _ = omega
+  there-small (_ ∷ xs) (suc i) is = let less = there-small xs i is in omega only less
+
+  pub small-there : (xs : List A) (i : ℕ) → i < length xs → (x : A) × (get_elem? xs i ≡ some x)
+  small-there [] _ never = absurd (omega only never)
+  small-there (x ∷ _) zero _ = (x, refl)
+  small-there (_ ∷ xs) (suc i) less = small-there xs i (omega only less)
+
+  pub at-end : (xs : List A) (y : A) → get_elem? (xs ++ [ y ]) (length xs) ≡ some y
+  at-end [] _ = refl
+  at-end (_ ∷ xs) y = at-end xs y
+
+  pub end-or-not : (xs : List A) (y : A) (i : ℕ) {x : A} → get_elem? (xs ++ [ y ]) i ≡ some x
+      → (get_elem? xs i ≡ some x) ⊎ ((i ≡ length xs) × (x ≡ y))
+  end-or-not [] y zero is = inr (refl, sym (same-some is))
+  end-or-not [] y (suc _) never = absurd (grind_qf only never)
+  end-or-not (_ ∷ _) _ zero is = inl is
+  end-or-not (_ ∷ xs) y (suc i) is = elim (end-or-not xs y i is) [
+    | inl it ↦ inl it
+    | inr (at, same) ↦ inr (ap suc at, same)
+  ]
+
+-- ## More nodes
+
+pub look-is : (nodes : List Node) (which : ℕ) {node : Node} → get_elem? nodes which ≡ some node → look nodes which ≡ node
+look-is nodes which is = rw (is) refl
+
+pub from-more : (nodes more : List Node) (which : ℕ) → which < length nodes → from_of (nodes ++ more) which ≡ from_of nodes which
+from-more nodes more which less =
+    let (node, is) = small-there nodes which less in
+    ap (λ it. it.from) (look-is (nodes ++ more) which (there-more nodes more which is) ∙ sym (look-is nodes which is))
+
+pub names-more : (nodes more : List Node) (names : List Name)
+    → ((i : ℕ) (name : Name) → get_elem? names i ≡ some name → name.value < length nodes)
+    → names_from (nodes ++ more) names ≡ names_from nodes names
+names-more nodes more [] _ = refl
+names-more nodes more (name ∷ names) less =
+    rw (from-more nodes more name.value (less 0 name refl), names-more nodes more names (λ i. less (suc i))) refl
+
+pub node-more : (nodes more : List Node) (node : Node) → GoodNode nodes node → Within (length nodes) node → GoodNode (nodes ++ more) node
+node-more nodes more node (from, texts, numbers, object, list) (inside, items) =
+    (from, texts, numbers, objects node.object refl object, lists node.list refl list)
+  where
+    others : (it : Option ℕ) → ((other : ℕ) → it ≡ some other → other < length nodes) → GoodOthers nodes it → GoodOthers (nodes ++ more) it
+    others none _ _ = tt
+    others (some other) less good = from-more nodes more other (less other refl) ∙ good
+    objects : (it : Option Object) → node.object ≡ it → GoodObject nodes it → GoodObject (nodes ++ more) it
+    objects none _ _ = tt
+    objects (some object) is (from, few, other, good) =
+        let (in-others, in-names) = inside object is in
+        (from ∙ ap suc (sym (names-more nodes more object.names in-names)), few, others object.others in-others other, good)
+    lists : (it : Option Items) → node.list ≡ it → GoodList nodes it → GoodList (nodes ++ more) it
+    lists none _ _ = tt
+    lists (some list) is (from, fine) =
+        (from ∙ ap (λ it. cond (eqb list.least 0) 1 (suc it)) (sym (from-more nodes more list.items (items list is))), fine)
+
+pub within-more : (few many : ℕ) (node : Node) → few ≤ many → Within few node → Within many node
+within-more few many node less (inside, items) =
+    (λ object is. let (others, names) = inside object is in
+        (λ other it. let small = others other it in omega only (small, less), λ i name it. let small = names i name it in omega only (small, less)),
+      λ list is. let small = items list is in omega only (small, less))
+
+pub length-more : {A : Type 0} (xs ys : List A) → length (xs ++ ys) ≡ length xs + length ys
+length-more [] _ = omega
+length-more (_ ∷ xs) ys = let is = length-more xs ys in omega only is
+
+-- A right table stays right with one more node.
+pub table-more : (nodes : List Node) (node : Node) → GoodTable nodes → GoodNode nodes node → Within (length nodes) node
+    → node.from ≤ 1001 + length nodes → GoodTable (nodes ++ [ node ])
+table-more nodes node (any, all) good within low = (there-more nodes [ node ] 0 any, each)
+  where
+    longer : length (nodes ++ [ node ]) ≡ length nodes + 1
+    longer = length-more nodes [ node ]
+    each : (which : ℕ) (it : Node) → get_elem? (nodes ++ [ node ]) which ≡ some it
+        → GoodNode (nodes ++ [ node ]) it × Within (length (nodes ++ [ node ])) it × (it.from ≤ 1000 + length (nodes ++ [ node ]))
+    each which it is = elim (end-or-not nodes node which is) [
+      | inl old ↦
+          let (g, w, l) = all which it old in
+          (node-more nodes [ node ] it g w, within-more (length nodes) (length (nodes ++ [ node ])) it (omega only longer) w, omega only (l, longer))
+      | inr (_, same) ↦
+          subst (λ it. GoodNode (nodes ++ [ node ]) it × Within (length (nodes ++ [ node ])) it × (it.from ≤ 1000 + length (nodes ++ [ node ])))
+            (sym same)
+            (node-more nodes [ node ] node good within, within-more (length nodes) (length (nodes ++ [ node ])) node (omega only longer) within,
+              omega only (low, longer))
+    ]
+
+-- ## Links
+
+pub links-there : (nodes : List Node) (which : ℕ) (schema : Schema) → get_elem? nodes 0 ≡ some any_node → Links nodes which schema → which < length nodes
+links-there nodes which Schema.Any any is = subst (λ it. it < length nodes) (sym is) (there-small nodes 0 any)
+links-there nodes which (Schema.Of _ _ _ _ _ _ _ _) _ (_, _, is, _, _) = there-small nodes which is
+
+pub linked-there : (nodes : List Node) (made : List Name) (names : Properties) → get_elem? nodes 0 ≡ some any_node → AreLinked nodes made names
+    → (i : ℕ) (name : Name) → get_elem? made i ≡ some name → name.value < length nodes
+linked-there nodes [] _ _ _ _ _ never = absurd (grind_qf only never)
+linked-there nodes (first ∷ _) (tree-Property-list-cons (Property.make _ _ value) _) any (_, link, _) zero name is =
+    subst (λ it. it.value < length nodes) (same-some is) (links-there nodes first.value value any link)
+linked-there nodes (_ ∷ made) (tree-Property-list-cons (Property.make _ _ _) names) any (_, _, rest) (suc i) name is =
+    linked-there nodes made names any rest i name is
+linked-there nodes (_ ∷ _) tree-Property-list-nil _ never _ _ _ = absurd never
+
+mod _ (nodes more : List Node) (any : get_elem? nodes 0 ≡ some any_node) where
+  -- A node says the same with more nodes behind it.
+  pub node-same : (plain : Plain) (object : Bool) (names : Properties) (many list : Bool) (items : Schema) (least : ℕ) (most : Option ℕ)
+      (made : List Name) → AreLinked nodes made names → (item : ℕ) → Links nodes item items
+      → node_of plain (cond object (some (object_node nodes made many)) none) (cond list (some (list_node nodes item least most)) none)
+        ≡ node_of plain (cond object (some (object_node (nodes ++ more) made many)) none)
+            (cond list (some (list_node (nodes ++ more) item least most)) none)
+  node-same plain object names many list items least most made linked item link =
+      ap (λ it. node_of plain (cond object (some (record { names = made; others = cond many (some 0) none; from = suc it; })) none)
+          (cond list (some (list_node nodes item least most)) none))
+        (sym (names-more nodes more made (linked-there nodes made names any linked)))
+      ∙ ap (λ it. node_of plain (cond object (some (object_node (nodes ++ more) made many)) none)
+          (cond list (some (record { items = item; least = least; most = most; from = cond (eqb least 0) 1 (suc it); })) none))
+        (sym (from-more nodes more item (links-there nodes item items any link)))
+
+  mutual
+    pub links-more : (which : ℕ) (schema : Schema) → Links nodes which schema → Links (nodes ++ more) which schema
+    links-more which Schema.Any is = is
+    links-more which (Schema.Of plain object names many list items least most) (made, item, is, linked, link) =
+        (made, item,
+          there-more nodes more which is ∙ ap some (node-same plain object names many list items least most made linked item link),
+          linked-more made names linked, links-more item items link)
+
+    pub linked-more : (made : List Name) (names : Properties) → AreLinked nodes made names → AreLinked (nodes ++ more) made names
+    linked-more [] tree-Property-list-nil _ = tt
+    linked-more (first ∷ made) (tree-Property-list-cons (Property.make _ _ value) names) (is, link, rest) =
+        (is, links-more first.value value link, linked-more made names rest)
+    linked-more [] (tree-Property-list-cons (Property.make _ _ _) _) never = absurd never
+    linked-more (_ ∷ _) tree-Property-list-nil never = absurd never
+
+-- One more name.
+pub linked-one : (nodes : List Node) (made : List Name) (done : List Property) (name : List ℕ) (required : Bool) (which : ℕ) (value : Schema)
+    → AreLinked nodes made (tree-Property-list-back done) → Links nodes which value
+    → AreLinked nodes (made ++ [ record { name = name; written = written name; required = required; value = which; } ])
+        (tree-Property-list-back (done ++ [ Property.make name required value ]))
+linked-one nodes [] [] name required which value _ link = (refl, link, tt)
+linked-one nodes (first ∷ made) (Property.make _ _ _ ∷ done) name required which value (is, old, rest) link =
+    (is, old, linked-one nodes made done name required which value rest link)
+linked-one nodes [] (Property.make _ _ _ ∷ _) _ _ _ _ never _ = absurd never
+linked-one nodes (_ ∷ _) [] _ _ _ _ never _ = absurd never
+
+-- ## A new node
+
+pub linked-names : (nodes : List Node) (made : List Name) (names : Properties) → AreLinked nodes made names → (i : ℕ) (name : Name)
+    → get_elem? made i ≡ some name → IsNamed (tree-Property-list-view names) i name.name × (name.written ≡ written name.name)
+linked-names nodes [] _ _ _ _ never = absurd (grind_qf only never)
+linked-names nodes (first ∷ _) (tree-Property-list-cons (Property.make name required value) names) (is, _, _) zero one there =
+    let same : one ≡ record { name = name; written = written name; required = required; value = first.value; } = sym (same-some there) ∙ is in
+    subst (λ it. IsNamed (Property.make name required value ∷ tree-Property-list-view names) 0 it.name × (it.written ≡ written it.name)) (sym same) ((required, value, refl), refl)
+linked-names nodes (_ ∷ made) (tree-Property-list-cons (Property.make _ _ _) names) (_, _, rest) (suc i) one there =
+    linked-names nodes made names rest i one there
+linked-names nodes (_ ∷ _) tree-Property-list-nil never _ _ _ = absurd never
+
+pub linked-length : (nodes : List Node) (made : List Name) (names : Properties) → AreLinked nodes made names
+    → length made ≡ length (tree-Property-list-view names)
+linked-length nodes [] tree-Property-list-nil _ = refl
+linked-length nodes (_ ∷ made) (tree-Property-list-cons (Property.make _ _ _) names) (_, _, rest) = ap suc (linked-length nodes made names rest)
+linked-length nodes [] (tree-Property-list-cons (Property.make _ _ _) _) never = absurd never
+linked-length nodes (_ ∷ _) tree-Property-list-nil never = absurd never
+
+good-names : (nodes : List Node) (made : List Name) (names : Properties) (many : Bool) → AreLinked nodes made names
+    → GoodProperties (tree-Property-list-view names) → GoodNames (cond many (some 0) none) made
+good-names nodes made names false linked (_, apart, _) = (differ, there)
+  where
+    differ : (i j : ℕ) (one other : Name) (more : List ℕ) → get_elem? made i ≡ some one → get_elem? made j ≡ some other
+        → other.written ≡ one.written ++ more → i ≡ j
+    differ i j one other more at-i at-j is =
+        let (named, wrote) = linked-names nodes made names linked i one at-i in
+        let (named', wrote') = linked-names nodes made names linked j other at-j in
+        let (same, _) = same-text one.name other.name more (ap (◌++ more) (sym wrote) ∙ sym is ∙ wrote') in
+        apart i j other.name (subst (IsNamed (tree-Property-list-view names) i) same named) named'
+    there : (i : ℕ) (name : Name) → get_elem? made i ≡ some name → 0 < length name.written
+    there i name is =
+        let long = ap length ((linked-names nodes made names linked i name is).1) in
+        let more = length-more (escapes name.name) [ 34 ] in
+        omega only (long, more)
+good-names nodes made names true linked (_, apart, texts) = (differ, right)
+  where
+    differ : (i j : ℕ) (one other : Name) → get_elem? made i ≡ some one → get_elem? made j ≡ some other → one.name ≡ other.name → i ≡ j
+    differ i j one other at-i at-j same =
+        apart i j other.name (subst (IsNamed (tree-Property-list-view names) i) same ((linked-names nodes made names linked i one at-i).0))
+          ((linked-names nodes made names linked j other at-j).0)
+    right : (i : ℕ) (name : Name) → get_elem? made i ≡ some name → Written name.name name.written
+    right i name is =
+        let (named, wrote) = linked-names nodes made names linked i name is in
+        subst (Written name.name) (sym wrote) (reads-back name.name (texts i name.name named))
+
+pub from-low : (nodes : List Node) → GoodTable nodes → (which : ℕ) → which < length nodes → from_of nodes which ≤ 1000 + length nodes
+from-low nodes (_, all) which less =
+    let (node, is) = small-there nodes which less in
+    let low = (all which node is).2 in
+    let same = ap (λ (it : Node). it.from) (look-is nodes which is) in
+    omega only (low, same)
+
+pub names-low : (nodes : List Node) → GoodTable nodes → (names : List Name)
+    → ((i : ℕ) (name : Name) → get_elem? names i ≡ some name → name.value < length nodes) → names_from nodes names ≤ 1000 + length nodes
+names-low nodes table [] _ = omega
+names-low nodes table (name ∷ names) less =
+    let here = from-low nodes table name.value (less 0 name refl) in
+    let rest = names-low nodes table names (λ i. less (suc i)) in
+    go (from_of nodes name.value) here (names_from nodes names) rest name.required
+  where
+    go : (a : ℕ) → a ≤ 1000 + length nodes → (b : ℕ) → b ≤ 1000 + length nodes → (needed : Bool) → worse (cond needed a 0) b ≤ 1000 + length nodes
+    go a low b low' true = grind_qf only (low, low')
+    go a _ b low' false = grind_qf only (low')
+
+pub node-new : (nodes : List Node) → GoodTable nodes → (plain : Plain) (object : Bool) (names : Properties) (many list : Bool) (items : Schema)
+    (least : ℕ) (most : Option ℕ) → Proper (Schema.Of plain object names many list items least most)
+    → (made : List Name) → AreLinked nodes made names → (item : ℕ) → Links nodes item items
+    → (node : Node) → node ≡ node_of plain (cond object (some (object_node nodes made many)) none) (cond list (some (list_node nodes item least most)) none)
+    → GoodNode nodes node × Within (length nodes) node × (node.from ≤ 1001 + length nodes)
+node-new nodes table plain object names many list items least most (texts, numbers, properties, fits, _, _) made linked item link node is =
+    subst (λ node. GoodNode nodes node × Within (length nodes) node × (node.from ≤ 1001 + length nodes)) (sym is)
+      ((refl, texts, numbers, good-object object, good-list list fits),
+        (in-object object, in-list list), low (is_plain it) object list)
+  where
+    it : Node
+    it = node_of plain (cond object (some (object_node nodes made many)) none) (cond list (some (list_node nodes item least most)) none)
+    values : (i : ℕ) (name : Name) → get_elem? made i ≡ some name → name.value < length nodes
+    values = linked-there nodes made names table.0 linked
+    item-there : item < length nodes
+    item-there = links-there nodes item items table.0 link
+    others-good : (many : Bool) → GoodOthers nodes (cond many (some 0) none)
+    others-good false = tt
+    others-good true = ap (λ (it : Node). it.from) (look-is nodes 0 table.0)
+    good-object : (is : Bool) → GoodObject nodes (cond is (some (object_node nodes made many)) none)
+    good-object false = tt
+    good-object true =
+        (refl, let few = properties.0 in let same = linked-length nodes made names linked in omega only (few, same),
+          others-good many, good-names nodes made names many linked properties)
+    good-list : (is : Bool) → (is ≡ true → AtMost most least) → GoodList nodes (cond is (some (list_node nodes item least most)) none)
+    good-list false _ = tt
+    good-list true fits = (refl, fits refl)
+    others-in : (many : Bool) (other : ℕ) → cond many (some 0) none ≡ some other → other < length nodes
+    others-in false _ never = absurd (grind_qf only never)
+    others-in true other is = subst (λ it. it < length nodes) (same-some is) (there-small nodes 0 table.0)
+    in-object : (is : Bool) (object : Object) → cond is (some (object_node nodes made many)) none ≡ some object
+        → ((other : ℕ) → object.others ≡ some other → other < length nodes)
+          × ((i : ℕ) (name : Name) → get_elem? object.names i ≡ some name → name.value < length nodes)
+    in-object false _ never = absurd (grind_qf only never)
+    in-object true object is =
+        subst (λ (object : Object). ((other : ℕ) → object.others ≡ some other → other < length nodes)
+            × ((i : ℕ) (name : Name) → get_elem? object.names i ≡ some name → name.value < length nodes)) (same-some is)
+          (others-in many, values)
+    in-list : (is : Bool) (list : Items) → cond is (some (list_node nodes item least most)) none ≡ some list → list.items < length nodes
+    in-list false _ never = absurd (grind_qf only never)
+    in-list true list is = subst (λ (list : Items). list.items < length nodes) (same-some is) item-there
+    names-few : names_from nodes made ≤ 1000 + length nodes
+    names-few = names-low nodes table made values
+    items-few : from_of nodes item ≤ 1000 + length nodes
+    items-few = from-low nodes table item item-there
+    low : (plain object list : Bool)
+        → cond plain 0 (better (object_from (cond object (some (object_node nodes made many)) none))
+            (list_from (cond list (some (list_node nodes item least most)) none))) ≤ 1001 + length nodes
+    low true _ _ = omega
+    low false object list = less (object_from (cond object (some (object_node nodes made many)) none))
+        (list_from (cond list (some (list_node nodes item least most)) none)) (objects object)
+      where
+        less : (a b : ℕ) → a ≤ 1001 + length nodes → better a b ≤ 1001 + length nodes
+        less a b fits = grind_qf only fits
+        objects : (object : Bool) → object_from (cond object (some (object_node nodes made many)) none) ≤ 1001 + length nodes
+        objects false = omega
+        objects true = omega only names-few

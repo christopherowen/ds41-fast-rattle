@@ -1,6 +1,6 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
-//! which rank this is, as for ds41-fast.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
+//! says which rank this is, as for ds41-fast.
 //!
 //! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank. With
 //! a map in `DS41_SPARKNET_MAP` that is a ring of cables.
@@ -65,6 +65,14 @@ impl Told {
         };
         Ok(())
     }
+
+    /// Runs what is for meanwhile, after a line that says that a sum is on its way. The next one stands for the kernels
+    /// that wait for it.
+    fn until_taken(&self, on: &Stream, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let Some(run) = meanwhile else { return Ok(()) };
+        run(on)?;
+        self.tell(Some(on), "sum_end", &[])
+    }
 }
 
 impl Ring for Told {
@@ -85,7 +93,7 @@ impl Ring for Told {
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_placed(
@@ -93,13 +101,13 @@ impl Ring for Told {
     ) -> Result<()> {
         let said = [At(values.cu_deviceptr()), Number(values.len() as u64), Number(halves.into())];
         self.tell(Some(on), "placed_sum", &said)?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_two_waves(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "two_waves_sum", &[At(values.cu_deviceptr()), Number(rows as u64)])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn begin_waves(&self, on: &Stream, rows: usize, halves: bool, overlaps: bool) -> Result<()> {
@@ -111,7 +119,7 @@ impl Ring for Told {
     ) -> Result<()> {
         let rows = values.len() / HIDDEN;
         self.tell(Some(on), "wave_sum", &[At(values.cu_deviceptr()), Number(rows as u64), Number(halves.into())])?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.until_taken(on, meanwhile)
     }
 
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
@@ -173,6 +181,11 @@ impl Ring for Told {
         check!(all.len() == 4 * own.len(), "quarters of {} bytes for {}", own.len(), all.len());
         let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
         self.tell(Some(on), "gather", &said)
+    }
+
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        let said = [At(values.cu_deviceptr()), At(own.cu_deviceptr()), Number(values.len() as u64)];
+        self.tell(Some(on), "sum_scatter", &said)
     }
 
     fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
@@ -271,6 +284,16 @@ impl Ring for Told {
 }
 
 impl Store for Told {
+    /// It keeps nothing. The driver of the original doesn't make its store either.
+    fn keep(&self, _: u64) -> Result<()> {
+        Ok(())
+    }
+
+    /// Nor does it compare tables.
+    fn agree(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn ahead(&self, fours: &[Four]) -> Result<()> {
         self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
     }
@@ -348,11 +371,20 @@ impl Engine {
 
     /// Rows of slots: which slot, from which position on, and how many.
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
+        // For prompts ds41-fast has the slots in a `std::unordered_map`. The last one comes first there, but right
+        // before one with the same hash. Those that were in it when it grew are in order again.
+        let (grown, hashes) = match rows.len() {
+            count if kind == Kind::Decode => (count, 1),
+            0..=13 => (0, 13),
+            _ => (13, 29),
+        };
+        let mut order: Vec<_> = rows[..grown].to_vec();
+        for (after, &row) in rows[grown..].iter().enumerate() {
+            let same = order[..after].iter().position(|other| other.0 % hashes == row.0 % hashes);
+            order.insert(same.unwrap_or(0), row);
+        }
         for source in 0..4 {
-            // For prompts ds41-fast has the slots in a map. The last one comes first there, and those that were in it
-            // when it grew are in order again.
-            let grown = if kind == Kind::Decode { rows.len() } else if rows.len() > 13 { 13 } else { 0 };
-            for &(slot, from, count) in rows[grown..].iter().rev().chain(&rows[..grown]) {
+            for &(slot, from, count) in &order {
                 self.reach(slot, source, entries(source, from + count));
             }
         }
@@ -396,9 +428,14 @@ impl Engine {
 
     /// A whole prompt, in chunks.
     fn prompt(&mut self, slot: u32, length: usize) -> Result<()> {
+        self.chunks(slot, length, ROWS)
+    }
+
+    /// A prompt in chunks of so many rows.
+    fn chunks(&mut self, slot: u32, length: usize, most: usize) -> Result<()> {
         self.reset(&[slot])?;
-        for from in (0..length).step_by(ROWS) {
-            let count = (length - from).min(ROWS);
+        for from in (0..length).step_by(most) {
+            let count = (length - from).min(most);
             let kind = if from + count == length { Kind::PromptEnd } else { Kind::Prompt };
             let work = self.work(kind, &[(slot, from, count)]);
             self.run(&work, length, SAMPLE)?;
@@ -559,6 +596,7 @@ struct Recorder {
     name: unsafe extern "C" fn(*const c_void, *const c_char),
     name_stream: unsafe extern "C" fn(*const c_void, *const c_char),
     name_event: unsafe extern "C" fn(*const c_void, *const c_char),
+    line: unsafe extern "C" fn(*const c_void, *const c_char),
     call: Call,
     write: unsafe extern "C" fn(*const c_char),
 }
@@ -589,6 +627,9 @@ impl Recorder {
                 name_event: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
                     find(c"trace_name_event")?,
                 ),
+                line: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
+                    find(c"trace_line")?,
+                ),
                 call: std::mem::transmute::<*mut c_void, Call>(find(c"trace_call")?),
                 write: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char)>(find(c"trace_write")?),
             })
@@ -616,6 +657,12 @@ impl Recorder {
                 Named::Event(at) => (self.name_event)(at as *const c_void, name),
             }
         }
+    }
+
+    fn line(self, line: &str) {
+        let line = text(line);
+        // SAFETY: the text lives until the call has ended, and there is no stream.
+        unsafe { (self.line)(std::ptr::null(), line.as_ptr()) };
     }
 
     fn write(self, path: &str) {
@@ -667,7 +714,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
-        move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+        move |device: &Device, kernels: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
             let told = Rc::new(Told::new(recorder, rank, device)?);
             match folder {
@@ -676,7 +723,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             }
         },
     );
-    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), connect));
+    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), Ok(connect)));
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
@@ -697,6 +744,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     for (from, to) in [(0, 5), (5, 12), (12, 40)] {
         (work.from, work.to) = (from, to);
         all.run(&work, 9000, SAMPLE)?;
+        if to < LAYERS as u32 {
+            // ds41-fast asks here whether something else is to run, and `original.cu` says so in the trace.
+            all.recorder.line(&format!("yield {to}"));
+        }
     }
 
     for again in ["", "_again"] {
@@ -780,6 +831,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    for count in [301, 1001, 5001, 9001] {
+        all.phase(&format!("prefill_2x{count}"));
+        all.chunks(51, 2 * count, count)?;
+    }
+    all.phase("prefill_301_and_50");
+    all.chunks(51, 351, 301)?;
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;
@@ -810,6 +867,13 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         let rows: Vec<_> = (0..count).map(|slot| (slot, all.length(slot), 1)).collect();
         let work = all.work(Kind::Decode, &rows);
         all.run(&work, 0, SAMPLE)?;
+    }
+    for length in [
+        1, 2, 3, 4, 8, 9, 16, 17, 32, 33, 48, 49, 64, 65, 96, 97, 128, 129, 159, 160, 192, 193, 256, 257, 512, 513, 639,
+        640, 641,
+    ] {
+        all.phase(&format!("prefill_{length}"));
+        all.prompt(52, length)?;
     }
     all.phase("map");
     all.order(Order::Map { slabs: vec![4] })?;

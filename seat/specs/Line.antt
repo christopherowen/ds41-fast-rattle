@@ -1,0 +1,46 @@
+-- What waits for a client.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.seat.types use line-Line as Line
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The same without the bytes that are gone.
+pub record Flow : Type 0 where
+  pub left : List ℕ
+  pub patience : ℕ
+  pub alive : ℕ
+
+abbrev pub left : Line → List ℕ
+left line = drop line.sent line.bytes
+
+abbrev pub view_line : Line → Flow
+view_line line = record { left = left line; patience = line.patience; alive = line.alive; }
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub is_none_left : Line → Bool
+is_none_left line = is_empty (left line)
+
+-- A time so much after another one, or the last one that there is.
+abbrev pub later : (now time : ℕ) → ℕ
+later now time = cond (ltb (18446744073709551615 - now) time) 18446744073709551615 (now + time)
+
+abbrev pub is_stuck : (now : ℕ) → Flow → Bool
+is_stuck now flow = not (is_empty flow.left) && leb flow.patience now
+
+abbrev pub took : (count until : ℕ) → Flow → Flow
+took count until flow = record flow { left = drop count flow.left; patience = until; }
+
+abbrev pub added : (now write alive : ℕ) (bytes : List ℕ) → Flow → Flow
+added _ _ _ [] flow = flow
+added now write alive (byte ∷ rest) flow = record {
+  left = flow.left ++ (byte ∷ rest);
+  patience = cond (is_empty flow.left) (later now write) flow.patience;
+  alive = later now alive;
+}

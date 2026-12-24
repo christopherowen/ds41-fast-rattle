@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌
+use Rattle.begin_run.crate.needs {𝓁} as goal
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
+from std.List use List, [], ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+is-item : {A : Type 0} (all : List A) (at : ℕ) {one : A} (other : A) → get_elem? all at ≡ Some one
+    → (at < length all) × (get_or all at other ≡ one)
+is-item [] _ _ never = absurd (grind only never)
+is-item (_ ∷ _) zero _ found = grind only found
+is-item (_ ∷ rest) (suc at) other found = let (inside, is) = is-item rest at other found in (omega only inside, is)
+
+pub are_inside-returns : goal.are_inside-returns-goal
+are_inside-returns it _ at part there =
+    it.loop-at.invariant at part (omega only
+        ((is-item it.args.parts.now at part there).0, it.loop-at-test.is, it.len.ensures.value)) there
