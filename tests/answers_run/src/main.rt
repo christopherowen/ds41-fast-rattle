@@ -69,6 +69,11 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
         advisory: names(input, at),
     };
     let seed = bytes(input, at);
+    let (mut custom, mut names_left) = (Vec::new(), next(input, at));
+    while 0 < names_left && *at < input.len() / 4 {
+        custom.push(characters(input, at));
+        names_left -= 1;
+    }
     let (kind, message) = (bytes(input, at), bytes(input, at));
     let (param, name) = (maybe(input, at), maybe(input, at));
     let (mut pieces, mut left) = (Vec::new(), next(input, at));
@@ -177,7 +182,7 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     text_stream::finish(&mut out, head, &end, wanted, &plain);
     put_bytes(output, out.as_slice());
 
-    respond(output, &envelope, seed, single, deltas.as_slice(), broken.as_slice(), code, &counts);
+    respond(output, &envelope, seed, single, custom, deltas.as_slice(), broken.as_slice(), code, &counts);
 
     // Errors.
     out.clear();
@@ -220,6 +225,7 @@ fn respond(
     envelope: &Envelope,
     seed: Vec<u8>,
     single: bool,
+    custom: Vec<Vec<char>>,
     steps: &[Vec<Delta>],
     broken: &[bool],
     code: u8,
@@ -229,7 +235,7 @@ fn respond(
 {
     let mut out = Vec::new();
     frames::push_head(&mut out);
-    let mut response = Output::new(seed, single);
+    let mut response = Output::new(seed, single, custom);
     response.begin(&mut out, envelope);
     let mut end = Status::InProgress;
     for place in 0..steps.len() {

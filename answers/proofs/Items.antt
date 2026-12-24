@@ -7,12 +7,13 @@ from Rattle.answers.crate.proofs.Lists use true_or_not
 from Rattle.answers.specs use
     all_one_line, all_quoted, ascii, Clean, error_member, escapes, frames, incomplete_member, is_completed, laters,
     listed, one_line, quoted, usage_or_null, yes_no
+from Rattle.answers.specs.Input use late, read
 from Rattle.answers.specs.ResponseStream use
-    Added, AllArgs, AllSaid, AllThought, args_told, begin_events, beginning_said, beginning_thought, call_item,
-    call_told, calling, closed, closing, closing_item, completed, counted, delta_told, Done, done_items, end_event,
-    is_said, is_thought, more_text, more_told, MoreArgs, MoreSaid, MoreThought, new_call, new_said, new_thought,
-    numbered, opening_said, opening_thought, PartAdded, PartDone, said_item, tells_of, thought_item, Told, told_frame,
-    with_said, with_thought
+    Added, AllArgs, AllInput, AllSaid, AllThought, args_told, begin_events, beginning_said, beginning_thought,
+    call_item, call_told, calling, closed, closing, closing_item, completed, counted, custom_item, custom_told,
+    delta_told, Done, done_items, end_event, input_told, is_among, is_said, is_thought, more_text, more_told, MoreArgs,
+    MoreInput, MoreSaid, MoreThought, new_call, new_custom, new_said, new_thought, new_use, numbered, opening_said,
+    opening_thought, PartAdded, PartDone, said_item, tells_of, thought_item, Told, told_frame, with_said, with_thought
 from Rattle.answers.specs.Responses use chosen_members, first_members, last_members, response, response_usage,
     status_name
 from Rattle.answers.types use
@@ -47,9 +48,11 @@ done-append (PartAdded _ _ _ ∷ one) other = done-append one other
 done-append (MoreThought _ _ _ ∷ one) other = done-append one other
 done-append (MoreSaid _ _ _ ∷ one) other = done-append one other
 done-append (MoreArgs _ _ _ ∷ one) other = done-append one other
+done-append (MoreInput _ _ _ ∷ one) other = done-append one other
 done-append (AllThought _ _ _ ∷ one) other = done-append one other
 done-append (AllSaid _ _ _ ∷ one) other = done-append one other
 done-append (AllArgs _ _ _ _ ∷ one) other = done-append one other
+done-append (AllInput _ _ _ ∷ one) other = done-append one other
 done-append (PartDone _ _ _ ∷ one) other = done-append one other
 done-append (Done _ item ∷ one) other = ap (item ∷◌) (done-append one other)
 
@@ -58,6 +61,7 @@ closing-few _ _ _ (Item.Thought _ _) = omega only
 closing-few _ _ _ (Item.Said _ _) = omega only
 closing-few _ _ _ Item.Nothing = omega only
 closing-few _ _ _ (Item.Call _ _ _) = omega only
+closing-few _ _ _ (Item.Custom _ _ _ _ _) = omega only
 
 pub closed-few : (status : List ℕ) (output : Output) → (closed status output).sequence ≤ output.sequence + 3
 unfolding closed
@@ -146,9 +150,23 @@ no-item text output = by output.item
     by (Item.Said _ _) = refl
     by Item.Nothing = refl
     by (Item.Call _ _ _) = refl
+    by (Item.Custom _ _ _ _ _) = refl
 
-pub call-few : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item) → length (call_told seed index whole item) ≤ 2
+-- What is told of a custom tool's input.
+
+pub input-few : (seed : List ℕ) (index n : ℕ) (text : List ℕ) → length (input_told seed index n text) ≤ 1
+input-few _ _ _ [] = omega only
+input-few _ _ _ (_ ∷ _) = omega only
+
+pub input-item : (seed : List ℕ) (index n : ℕ) (text : List ℕ) → done_items (input_told seed index n text) ≡ []
+input-item _ _ _ [] = refl
+input-item _ _ _ (_ ∷ _) = refl
+
+pub call-few : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item) → length (call_told seed index whole item) ≤ 3
 call-few _ _ true (Item.Call _ _ _) = omega only
+call-few seed index true (Item.Custom n name json input told) =
+    grind (length-append (input_told seed index n (late input told json))
+        (custom_told seed index n name (told ++ late input told json)), input-few seed index n (late input told json))
 call-few _ _ true (Item.Thought _ _) = omega only
 call-few _ _ true (Item.Said _ _) = omega only
 call-few _ _ true Item.Nothing = omega only
@@ -156,6 +174,7 @@ call-few _ _ false _ = omega only
 
 pub args-few : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item) → length (args_told seed index json item) ≤ 1
 args-few _ _ _ (Item.Call _ _ _) = omega only
+args-few seed index json (Item.Custom n _ _ input _) = input-few seed index n (read input json).0
 args-few _ _ _ (Item.Thought _ _) = omega only
 args-few _ _ _ (Item.Said _ _) = omega only
 args-few _ _ _ Item.Nothing = omega only
@@ -163,6 +182,7 @@ args-few _ _ _ Item.Nothing = omega only
 pub no-args-item : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item)
     → done_items (args_told seed index json item) ≡ []
 no-args-item _ _ _ (Item.Call _ _ _) = refl
+no-args-item seed index json (Item.Custom n _ _ input _) = input-item seed index n (read input json).0
 no-args-item _ _ _ (Item.Thought _ _) = refl
 no-args-item _ _ _ (Item.Said _ _) = refl
 no-args-item _ _ _ Item.Nothing = refl
@@ -193,9 +213,11 @@ plain-one at (PartAdded _ _ _) is = simp (plain-append, plain-escapes, plain-num
 plain-one at (MoreThought _ _ _) is = simp (plain-append, plain-escapes, plain-number)
 plain-one at (MoreSaid _ _ _) is = simp (plain-append, plain-escapes, plain-number)
 plain-one at (MoreArgs _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (MoreInput _ _ _) is = simp (plain-append, plain-escapes, plain-number)
 plain-one at (AllThought _ _ _) is = simp (plain-append, plain-escapes, plain-number)
 plain-one at (AllSaid _ _ _) is = simp (plain-append, plain-escapes, plain-number)
 plain-one at (AllArgs _ _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (AllInput _ _ _) is = simp (plain-append, plain-escapes, plain-number)
 plain-one at (PartDone _ _ _) is = simp (plain-append, plain-escapes, plain-number, is)
 plain-one at (Done _ _) is = simp (plain-append, plain-escapes, plain-number, is)
 
@@ -212,9 +234,11 @@ clean-done (PartAdded _ _ part ∷ all) is = clean-done all (both (one_line part
 clean-done (MoreThought _ _ _ ∷ all) is = clean-done all is
 clean-done (MoreSaid _ _ _ ∷ all) is = clean-done all is
 clean-done (MoreArgs _ _ _ ∷ all) is = clean-done all is
+clean-done (MoreInput _ _ _ ∷ all) is = clean-done all is
 clean-done (AllThought _ _ _ ∷ all) is = clean-done all is
 clean-done (AllSaid _ _ _ ∷ all) is = clean-done all is
 clean-done (AllArgs _ _ _ _ ∷ all) is = clean-done all is
+clean-done (AllInput _ _ _ ∷ all) is = clean-done all is
 clean-done (PartDone _ _ part ∷ all) is = clean-done all (both (one_line part) (all_clean all) is).1
 clean-done (Done _ item ∷ all) is =
     let (now, later) = both (one_line item) (all_clean all) is in grind only (now, clean-done all later)
@@ -226,6 +250,7 @@ clean-closing _ _ _ (Item.Thought _ _) = simp (plain-append, plain-escapes)
 clean-closing _ _ _ (Item.Said _ _) = simp (plain-append, plain-escapes)
 clean-closing _ _ _ Item.Nothing = refl
 clean-closing _ _ _ (Item.Call _ _ _) = refl
+clean-closing _ _ _ (Item.Custom _ _ _ _ _) = refl
 
 clean-opening-thought : (output : Output) → all_clean (opening_thought output) ≡ true
 unfolding opening_thought closing new_thought
@@ -255,25 +280,46 @@ clean-more _ _ _ (Item.Thought _ _) = refl
 clean-more _ _ _ (Item.Said _ _) = refl
 clean-more _ _ _ Item.Nothing = refl
 clean-more _ _ _ (Item.Call _ _ _) = refl
+clean-more _ _ _ (Item.Custom _ _ _ _ _) = refl
+
+clean-input : (seed : List ℕ) (index n : ℕ) (text : List ℕ) → all_clean (input_told seed index n text) ≡ true
+clean-input _ _ _ [] = refl
+clean-input _ _ _ (_ ∷ _) = refl
 
 clean-args : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item)
     → all_clean (args_told seed index json item) ≡ true
 clean-args _ _ _ (Item.Call _ _ _) = refl
+clean-args seed index json (Item.Custom n _ _ input _) = clean-input seed index n (read input json).0
 clean-args _ _ _ (Item.Thought _ _) = refl
 clean-args _ _ _ (Item.Said _ _) = refl
 clean-args _ _ _ Item.Nothing = refl
 
 clean-call : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item)
     → all_clean (call_told seed index whole item) ≡ true
-unfolding call_item
+unfolding call_item custom_item
 clean-call _ _ true (Item.Call _ _ _) = simp (plain-append, plain-escapes)
+clean-call seed index true (Item.Custom n name json input told) =
+    clean-append (input_told seed index n (late input told json))
+      (custom_told seed index n name (told ++ late input told json))
+      (clean-input seed index n (late input told json)) (simp (plain-append, plain-escapes))
 clean-call _ _ true (Item.Thought _ _) = refl
 clean-call _ _ true (Item.Said _ _) = refl
 clean-call _ _ true Item.Nothing = refl
 clean-call _ _ false _ = refl
 
+clean-use : (custom : Bool) (seed : List ℕ) (names : ℕ) (name : List ℕ)
+    → one_line (new_use custom seed names name) ≡ true
+unfolding new_call new_custom
+clean-use true _ _ _ = simp (plain-append, plain-escapes)
+clean-use false _ _ _ = simp (plain-append, plain-escapes)
+
+clean-calling : (name : List ℕ) (output : Output) → all_clean (calling name output) ≡ true
+unfolding calling
+clean-calling name output =
+    ap (λ is. is && true) (clean-use (is_among name output.custom) output.seed output.names name)
+
 clean-delta : (output : Output) (delta : Delta) → all_clean (delta_told output delta) ≡ true
-unfolding delta_told more_text closing calling new_call
+unfolding delta_told more_text closing
 clean-delta output (Delta.Thought text) =
     clean-append (opening_thought output) (more_text text (with_thought output)) (clean-opening-thought output)
       (clean-more (with_thought output).seed (length (with_thought output).items) text (with_thought output).item)
@@ -282,7 +328,8 @@ clean-delta output (Delta.Said text) =
       (clean-more (with_said output).seed (length (with_said output).items) text (with_said output).item)
 clean-delta output (Delta.Called _ name) =
     clean-append (closing completed output) (calling name (closed completed output))
-      (clean-closing completed output.seed (length output.items) output.item) (simp (plain-append, plain-escapes))
+      (clean-closing completed output.seed (length output.items) output.item)
+      (clean-calling name (closed completed output))
 clean-delta output (Delta.Args _ json) = clean-args output.seed (length output.items) json output.item
 clean-delta output (Delta.Ended _ whole) = clean-call output.seed (length output.items) whole output.item
 
