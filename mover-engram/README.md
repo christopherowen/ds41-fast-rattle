@@ -121,7 +121,8 @@ how long that takes for passes of 1 to 8192 tokens, and compares the bytes with 
 there. So far it has read files with holes, also in an emulated ARM64 computer with the Sparks' kernel, its `io_uring`
 and ext4, and with a stand-in that puts something into the holes. It noticed each of 4 reads with wrong bytes, tables
 that are mostly empty, and a system without `io_uring`. In the emulated computer `run.py right 1 4` was right too, with
-`REAL_DISK=1` and the tables in memory. [one-spark.md](../docs/one-spark.md#6-is-the-disk-quick-enough-for-the-engram)
+`REAL_DISK=1` and the tables in memory, and so was `right 2 4` with them on ext4, once an exchange was allowed to take
+600 s on the busy host. [one-spark.md](../docs/one-spark.md#6-is-the-disk-quick-enough-for-the-engram)
 says how to run it. The kernel has its own test:
 
 ### The rows on one GPU
