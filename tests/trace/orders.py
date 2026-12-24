@@ -29,9 +29,9 @@ def text(string):
 def load(rank=RANK, name=pack):
     return message(LOAD, rank, 16384, 819456, 2048, 0, *text(name))
 
-def give(data, fail='', out=out, program=program):
+def give(data, fail='', out=out, program=program, **more):
     """Sends all bytes and ends the pipe. The status, the answers, and what the mover printed last."""
-    env = {**os.environ, 'TRACE_FAIL': fail, 'TRACE_OUT': out}
+    env = {**os.environ, 'TRACE_FAIL': fail, 'TRACE_OUT': out, **more}
     done = run_once(program, input=data, env=env)
     answers, rest = [], done.stdout
     while rest:
@@ -183,7 +183,9 @@ none, more = 'the mover needs the paths of ', "the mover takes two paths, and do
 for given, why in [((), none), ((hash,), none), (('tables', folder), "tables isn't an absolute path"),
                    ((hash + '.', folder), f'there is no file {hash}.'), ((hash, hash), f'there is no folder {hash}'),
                    ((hash, folder, '--no'), more)]:
-    status, answers, _ = give(load(name='/nothing') + stop, program=[*mover, *given])
+    # `run.sh` has arguments of its own for a program without any.
+    nothing = {} if given else {'NOTHING': '1'}
+    status, answers, _ = give(load(name='/nothing') + stop, program=[*mover, *given], **nothing)
     fine = (status, [kind for kind, _ in answers]) == (1, [FAILED]) and why in answers[0][1]
     wrong += not fine
     print('ok  ' if fine else 'BAD ', f'the mover with {given}: status {status}, answers {answers}')
