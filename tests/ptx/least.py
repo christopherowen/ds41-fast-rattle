@@ -57,6 +57,8 @@ def least(relations, known, grid, steps):
             grid[k] = fits[0]
     return tuple(grid)
 
+def same(a, b): return a.reshape(-1).view(np.uint8) == b.reshape(-1).view(np.uint8)
+
 def once(path):
     """A module whose kernels go to the next round of so many blocks that it lies behind everything."""
     with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
@@ -101,7 +103,7 @@ def main(crate, *only):
                     if kernels(crate)[short][3].get(axis) == '0': mine[axis] = 'up to the launch'
                     elif any(f'grid.{axis}' in r for r in relations): smaller.append((at, k)); mine[axis] = 'contract'
                     elif short in free: mine[axis] = 'up to the launch'
-                    elif short in rounds and reads(it.name, 'ctaid', axis) or reads(it.name, 'nctaid', axis) or short in rounds and k == 0: it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'round'
+                    elif short in rounds and reads(it.name, 'ctaid', axis) or reads(it.name, 'nctaid', axis) or short in rounds and k == 0: it.grid, it.only = tuple(1 if i == k else size for i, size in enumerate(it.grid)), None; mine[axis] = 'round'
                     elif not reads(it.name, 'ctaid', axis): mine[axis] = 'one block does it'
                     elif grid[k] > 1: it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'one block does it'
                     else: mine.setdefault(axis, None); wider.append((at, k))
@@ -116,6 +118,16 @@ def main(crate, *only):
                 if mine is None or any(it not in loose and not np.array_equal(cpp[it], mine[it]) for it in buffers): found |= short_names
                 continue
             if mine is None: continue
+            if short_names & rounds and len(ours) == len(theirs) and any(it not in loose and not np.array_equal(cpp[it], mine[it]) for it in buffers):
+                # What some kernels leave depends on how many blocks there are: the order of a list, or what a block knows of the others. So this one has
+                # to leave what the C++ kernel does with as few, and nothing as it was that the C++ kernel changes with the test's grid.
+                grids_of_theirs = [(it.grid, it.only) for it in theirs]
+                for a, b in zip(theirs, ours): a.grid, a.only = b.grid, b.only
+                few_of_theirs = run(cuda[part], theirs, buffers, links)
+                for a, (grid, some) in zip(theirs, grids_of_theirs): a.grid, a.only = grid, some
+                for it in buffers:
+                    old = np.ascontiguousarray(buffers[it]); done = ~same(cpp[it], old)
+                    if it in how.get('by_grid', ()) or (done & same(mine[it], old)).sum() <= done.sum() / 64: cpp[it] = few_of_theirs[it]
             for it in buffers:
                 if it not in loose and not np.array_equal(cpp[it], mine[it]):
                     wrong.append(f'{sizes}: with the fewest blocks, {[call.grid for call in ours]}, {it} is {ptx.differ(cpp[it], mine[it], np.ascontiguousarray(buffers[it]))}')

@@ -453,6 +453,7 @@ macro_rules! bound_logits {
             $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 logits.len() == norms.len() * bounds.len(), most.len() == norms.len() * bounds.len(),
                 best.len() == norms.len(), found.len() == norms.len(), norms.len() <= grid.y,

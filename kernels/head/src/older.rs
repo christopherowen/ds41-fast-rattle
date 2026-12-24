@@ -190,6 +190,7 @@ pub mod bound_drafted {
     /// to be out of reach needs no logarithm: `noise` is off by far less than the 0.05 that this allows for.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all tokens are done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         logits.len() == norms.len() * bounds.len(), most.len() == norms.len() * bounds.len(),
         best.len() == norms.len(), found.len() == norms.len(), norms.len() <= grid.y,

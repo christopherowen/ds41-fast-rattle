@@ -239,8 +239,8 @@ class Pair:
         if written: return f'{written[0]} is marked as fixed, and the kernel writes to it'
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, and `pairs` why it doesn't matter what `pairs.py` can't tell. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, by_grid=()):
+        """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, and `pairs` why it doesn't matter what `pairs.py` can't tell. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:

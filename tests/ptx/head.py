@@ -140,7 +140,7 @@ for cpp_args, rust_name, how in (('8, 16, 2', 'scan_8_16w', dict(warps=16, size=
                                  ('32, 16, 2', 'scan_32', dict(warps=16, size=64, few=17, most=32)), ('48, 16, 2', 'scan_48', dict(warps=16, size=48, few=33, most=48)), ('64, 16, 2', 'scan_64', dict(warps=16, size=64, few=49, most=64))):
     def make(rng, rows, cpp=f'g16_stage1_kernel<{cpp_args}>', rust=rust_name, how=how):
         return scan(rng, cpp, rust, rows, how['warps'], 2048 // how['warps'], (0, 1880 % (2048 // how['warps'])), how['size'])
-    test(rust_name, cases=[dict(rows=how['few']), dict(rows=how['most'])], flips=8)(make)
+    test(rust_name, cases=[dict(rows=how['few']), dict(rows=how['most'])], flips=8, by_grid=('best',))(make)
 
 
 def scan_rests(rng, size, rust, rows, words, kb, count, finer=False, blocks=6):
