@@ -3,7 +3,8 @@
 
 DS41 is a checkout of ds41-fast at the commit in upstreams.json, and BIN is the folder of the built programs, bazel-bin. Build
 them first: `bazel build //tests/... //wire/check //passes`. It needs g++, gcc, rustc and python3, and nvcc for two comparisons
-with the page pool, which it calls skipped if there is none. `--more 10` asks ten times as much.
+with the page pool, which it calls skipped if there is none. `recall` and `shelf` write 100 MB
+into /dev/shm, of which Docker gives only 64 (`--shm-size 2g`). `--more 10` asks ten times as much.
 
 Each line has the first part of the SHA-256 of the program that was compared, so that nobody takes the result for one of
 another build. A comparison that ends with an error, or that can't be built, makes this one end with 1.
