@@ -290,3 +290,7 @@ gone.
 | `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
+
+To start it again, just run `start.sh`; `stop.sh` isn't needed first. If it says `this rank runs already`, a mover is still waiting
+for data of the rank that is gone. Its keeper kills it after 20 seconds, so try again then. In the test with four real movers,
+everything had ended 21 seconds after one of them was killed. On a Spark this wasn't measured.
