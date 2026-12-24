@@ -742,6 +742,11 @@ to do for it has the package's number:
   gather that all other moves use. ds41-fast has two kernels for that case, `rt_sp_ced_pack_h4_ranges_kernel` and
   `rt_sp_ced_unpack_h4_ranges_kernel`. None of the traced phases comes to that, but a chunk of 1000 rows does, if 2000
   tokens come after it.
+- When the whole text of a slot is there already, `Sample` copies the state behind its last token to its row. ds41-fast has a
+  kernel for that, `rt_gather_slots_last_hidden_h4_kernel`.
+- Rows of the last pass that the drafter's windows still lack are put side by side by one kernel, and coded by another,
+  before the draft's graph. In ds41-fast one kernel does both at the beginning of that graph,
+  `rt_act_quant_mxfp8_bf16_kernel<true>` in `seed_dspark_window_prologue_graphed`. No recorded phase has such a draft.
 - With a row at token 16,384 or later, the search of a decode pass has 96 blocks. ds41-fast takes 48 if the pass that
   recorded the graph had fewer than 16,384 entries in that source, and keeps them when the text grows. That only changes
   how many pages a block has. The usual traces have no text of such a length in a decode pass.
