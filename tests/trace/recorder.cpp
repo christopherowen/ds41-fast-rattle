@@ -353,6 +353,17 @@ bool spoils(const void* to) {
     return std::find(wanted.begin() + 1, wanted.end(), ++count) != wanted.end();
 }
 
+// A pack of `fake_pack.py` has numbers in few places, and memory that nobody has written to is zero. So for a big copy
+// to a new buffer it is enough to copy the pieces that aren't.
+void copy_numbers(void* to, const void* from, size_t bytes) {
+    static const std::vector<uint8_t> zeros(4096);
+    for (size_t at = 0; at < bytes; at += zeros.size()) {
+        const size_t count = std::min(zeros.size(), bytes - at);
+        const uint8_t* const piece = static_cast<const uint8_t*>(from) + at;
+        if (std::memcmp(piece, zeros.data(), count) != 0) std::memcpy(static_cast<uint8_t*>(to) + at, piece, count);
+    }
+}
+
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {
     // Memory that isn't a buffer is copied now, since it may be gone when a graph runs.
     std::vector<uint8_t> now;
@@ -372,6 +383,7 @@ void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, 
              if (!really_copied(bytes)) {
                  // The host must not see old bytes, so what it could read becomes zeros.
                  if (!known(to)) std::memset(to, 0, bytes);
+                 else if (*how == 'h' && alone && alone()) copy_numbers(to, from, bytes);
                  return;
              }
              std::memmove(to, now.empty() ? from : now.data(), bytes);

@@ -39,7 +39,7 @@ bool alone() {
 
 std::function<void()> told(const std::string& name, const void* const* addresses, const uint64_t* numbers, int count) {
     static uint64_t sums = 0;
-    if (!alone()) return {};
+    if (!alone() || count == 0) return {};
     void* const first = const_cast<void*>(addresses[0]);
     size_t values = 0;
     if (name == "ring sum_bf16" || name == "ring placed_sum") values = numbers[1];

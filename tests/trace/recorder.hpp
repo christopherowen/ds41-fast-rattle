@@ -90,7 +90,7 @@ std::function<void()> sent(const Launch& launch);
 // `sums.cpp`: what a call of the ring brings that is only told, or nothing. And whether these are wanted.
 __attribute__((weak)) std::function<void()> told(const std::string& name, const void* const* addresses,
                                                  const uint64_t* numbers, int count);
-bool alone();
+__attribute__((weak)) bool alone();
 
 // Whether this call is the one that shall fail: TRACE_FAIL=NAME:N lets the Nth call of NAME fail.
 bool fails(const char* call);
