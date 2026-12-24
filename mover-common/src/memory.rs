@@ -42,10 +42,13 @@ unsafe impl Memory for Pages {
     }
 }
 
+/// Where whole pages start on any computer that this runs on: those of a Spark have 64 KiB. `kSlabAlignBytes`.
+const PAGE: usize = 65536;
+
 impl Pages {
     /// `len` bytes, all `fill`. `len` is above 0.
     pub fn new(len: usize, fill: u8) -> Result<Self> {
-        let layout = Layout::from_size_align(len, 4096).ok().filter(|layout| layout.size() > 0);
+        let layout = Layout::from_size_align(len, PAGE).ok().filter(|layout| layout.size() > 0);
         let layout = layout.ok_or_else(|| crate::error::Error(format!("can't have a buffer of {len} bytes")))?;
         // SAFETY: the layout has a size above 0. The bytes are written before anybody can read them.
         let start = unsafe {

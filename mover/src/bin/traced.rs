@@ -2,8 +2,10 @@
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
 //! says which rank this is, as for ds41-fast.
 //!
-//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank. With
-//! a map in `DS41_SPARKNET_MAP` that is a ring of cables.
+//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
+//! With a map in `DS41_SPARKNET_MAP` that is a ring of cables.
+//!
+//! With `STAGE_RUN RUNS SEED` after these it compares the mover with `stage` instead: see `parts/stage.rs`.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -28,6 +30,9 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+#[path = "parts/stage.rs"]
+mod stage;
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
@@ -897,7 +902,13 @@ fn main() {
             recorder.write(out);
             done
         }),
-        _ => Err(Error::new("traced PACK OUT")),
+        [pack, out, program, runs, seed] => match (runs.parse(), seed.parse()) {
+            (Ok(runs), Ok(seed)) => {
+                Recorder::find().and_then(|recorder| stage::run(recorder, pack, out, program, runs, seed))
+            }
+            _ => Err(Error::new("RUNS and SEED are numbers")),
+        },
+        _ => Err(Error::new("traced PACK OUT [STAGE_RUN RUNS SEED]")),
     };
     if let Err(error) = done {
         eprintln!("{error}");

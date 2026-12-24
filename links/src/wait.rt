@@ -1,6 +1,6 @@
 //! Waiting for several sockets and pipes together. An engine has one thread, and it rests only here.
 
-ghost { from Rattle.links.specs.Wait use Readies, answers, entries };
+ghost { from Rattle.links.specs.Wait use Readies, answers, entries, time_left };
 ghost { from Rattle.links.specs.Talk use Timely };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
@@ -47,8 +47,19 @@ fn answers(raw: &[u8]) -> Vec<bool>
     found
 }
 
+/// How long to wait: until the deadline, and not at all if that is over, or if the clock shows no time.
+#[total]
+fn time_left(now: Option<u64>, deadline: u64) -> u64
+    ensures { result ≡ time_left now deadline }
+{
+    match now {
+        Some(now) if now < deadline => deadline - now,
+        _ => 0,
+    }
+}
+
 /// Waits until something happens to one of these, or the deadline is over. It says to which. If the deadline is over
-/// already, it says nothing of any.
+/// already, it doesn't wait, but it still looks: a caller that was busy until then has to hear what came meanwhile.
 #[partial]
 #[never_panics]
 pub fn ready(those: &[Interest], deadline: u64) -> Vec<bool>
@@ -58,11 +69,7 @@ pub fn ready(those: &[Interest], deadline: u64) -> Vec<bool>
     ensures io { Readies deadline those.now io.old io.new result }
 {
     let mut all = entries(those);
-    let now = match clock::now() {
-        Some(now) if now < deadline => now,
-        _ => return answers(all.as_slice()),
-    };
-    let mut span = clock::span(deadline - now);
+    let mut span = clock::span(time_left(clock::now(), deadline));
     linux::ppoll(all.as_mut_slice(), those.len() as u32, Some(&mut span), 0);
     answers(all.as_slice())
 }

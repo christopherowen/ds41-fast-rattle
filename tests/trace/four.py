@@ -11,9 +11,9 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
 - `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then TOKENS more, one after the other, or one.
-  Only those of the ring's kernels run that wait or signal, and `bells` in `live.cpp` rings for the other modules. So
-  the numbers mean nothing, but every order has to be answered, by all ranks alike. COUNT has to be more than 32. With
-  COPIES=1 the ring's other kernels run too, which takes long.
+  Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
+  the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
+  ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
 - `engram`: the mover itself runs prompts of all lengths and passes of slots that write. No kernel runs but a stand-in
   for the one that makes numbers of the Engram's rows. All rows that it gets are compared with those of ds41-fast, as
   each of the four ranks, and where they go. The tables need the rows of 7,400 tokens: `engram/tables.sh`.
@@ -30,6 +30,7 @@ All but `start` use `ringed bare`, which has the ring of the mover and no weight
 takes a minute on a free machine and ten on a busy one. WHOLE=1 loads them in every kind.
 """
 import collections, json, os, random, re, select, struct, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.append(f'{os.path.dirname(os.path.abspath(__file__))}/verbs')
 from ring_map import ring_map
@@ -40,6 +41,7 @@ if cables: sys.argv.remove('cables')
 folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
 count, first = int(sys.argv[3]) if len(sys.argv) > 3 else 60, int(sys.argv[4]) if len(sys.argv) > 4 else 0
 LOAD, MAP, WARM, RUN, KEEP, FORGET, STOP, OPEN = 1, 2, 4, 5, 10, 12, 17, 33
+NAMES = {LOAD: 'Load', MAP: 'Map', WARM: 'Warm', RUN: 'Run', KEEP: 'Keep', FORGET: 'Forget', STOP: 'Stop'}
 DONE, TOKENS, FAILED = 1, 3, 5
 NONE = 0xffffffff
 WHY = ['its mover failed', 'it says that it is another rank', 'its sizes differ', 'its address is taken']
@@ -154,8 +156,14 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
         nonlocal step, last
         if kill and kill[1] == step: ranks[kill[0]].run.kill()
         step += 1
+        start, kind = time.time(), words_of(messages[0][:4])[0]
         for rank, data in zip(ranks, messages): rank.give(data)
-        last = [rank.answer(patience) for rank in ranks]
+        def one(rank): return rank.answer(patience), time.time() - start
+        with ThreadPoolExecutor(4) as pool: answers = list(pool.map(one, ranks))
+        last = [answer for answer, _ in answers]
+        if os.environ.get('LOUD') and kind in NAMES:
+            took = ', '.join(f'{seconds:.1f}' for _, seconds in answers)
+            print(f'      {time.strftime("%T")} {NAMES[kind]}: answers after {took} s', flush=True)
         return last
     load = [message(LOAD, rank, most, 819456, 2048, 0, *text(f'{folder}/pack/rank{rank}.ds41')) for rank in range(4)]
     loaded = all_do(load, 1800)
@@ -200,8 +208,9 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
     return outcome, [reason(answer) for answer in last], codes, said
 
 # The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
+# RAN=FOLDER keeps a list of the kernels that ran in each mover: `live.cpp`.
 LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
-        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': '200'}
+        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': os.environ.get('RING_SLOW', '200')}
 bad = 0
 def judge(what, fine, result):
     global bad
@@ -283,16 +292,21 @@ elif kind == 'exam':
     judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
     print('\n'.join(result[3]))
 elif kind == 'prompt':
+    # The kernels of the experts and of the attention's last product don't run here: `sends.cpp` stands in for their
+    # sends and does nothing else of them. So this doesn't show that the real ones send.
     rows = int(sys.argv[3]) if len(sys.argv) > 3 else 100
     run, more = Slots().run, int(os.environ.get('TOKENS', 1))
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
     orders = [message(MAP, 2, 0, 1), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
     # The cards take their delays from the slow clock too.
-    much = os.environ.get('COPIES')
-    clock = {'RING_DELAY': '0'} if much else {'TRACE_NO_COPIES': '1', 'RING_SLOW': '10', 'RING_DELAY': '3'}
-    result = four('mover', LIVE | clock, orders=orders)
-    judge(f'a prompt of {rows} tokens, and {more} more', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+    slow = os.environ.get('RING_SLOW', '10')
+    clock = {'RING_DELAY': '0'} if 'COPIES' in os.environ else {'TRACE_NO_COPIES': '1', 'RING_SLOW': slow,
+                                                                'RING_DELAY': '3'}
+    ran = {rank: {'TRACE_RAN': f'{os.environ["RAN"]}/ran{rank}'} for rank in range(4)} if 'RAN' in os.environ else {}
+    result = four('mover', LIVE | clock, ran, orders=orders)
+    judge(f'a prompt of {rows} tokens, and {more} more (the sends of the experts\' kernels are stand-ins)',
+          result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'tables':
     # What is wrong with the tables of one rank, with which order it stops, and what it says.
     place = tempfile.mkdtemp(prefix='tables-', dir=os.environ.get('RING_TMP', '/tmp'))

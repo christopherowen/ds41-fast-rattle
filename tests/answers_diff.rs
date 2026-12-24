@@ -363,12 +363,14 @@ fn json(random: &mut Random, depth: u64) -> String {
     let blank = |random: &mut Random| random.pick(&["", "", "", " ", "\n", "\t ", "  "]);
     match random.below(if depth == 0 { 6 } else { 9 }) {
         0 => random.pick(&["true", "false", "null", "True", "nul", ""]).to_string(),
-        1 => random.pick(&["0", "-0", "12", "-7", "1.5", "1e3", "1E-2", "0.10", "01", "1.", "+1", "-", "1e999"]).to_string(),
+        1 => {
+            let numbers = ["0", "-0", "12", "-7", "1.5", "1e3", "1E-2", "0.10", "01", "1.", "+1", "-", "1e999"];
+            random.pick(&numbers).to_string()
+        }
         2 => format!("{}{}", random.number(), random.pick(&["", ".25", "e2", "000000000000000000"])),
         3 | 4 => {
-            let inside: String = (0..random.below(4))
-                .map(|_| random.pick(&["a", "\\n", "\\u00e9", "\\ud83d\\ude00", "\\ud800", "é", "\\\"", "\\/", "\n", "\\x"]))
-                .collect();
+            let parts = ["a", "\\n", "\\u00e9", "\\ud83d\\ude00", "\\ud800", "é", "\\\"", "\\/", "\n", "\\x"];
+            let inside: String = (0..random.below(4)).map(|_| random.pick(&parts)).collect();
             format!("\"{inside}\"")
         }
         5 => words(random, 3),
@@ -678,7 +680,8 @@ fn main() {
         }
         let all: Vec<Token> = case.pieces.iter().flatten().cloned().collect();
         let whole = dsml_parser::parse_completion(&marked(&all), case.thinks, case.tools);
-        // `calls` tells sooner that a call is broken. What `generate` makes of that is compared with the same knowledge.
+        // `calls` tells sooner that a call is broken. What `generate` makes of that is compared with the same
+        // knowledge.
         let sound = u32::from_le_bytes(next().try_into().unwrap()) as usize;
         assert!(!is_broken[..sound].contains(&true) && (sound < is_broken.len()) == whole.truncated_tool_call);
         sooner += is_broken[sound..].contains(&false) as u64;

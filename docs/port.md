@@ -62,10 +62,9 @@ Not in it yet:
 - Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
-- Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
-  and gets `DS41_SPARKNET_MAP`, which is off by default. The engine and the launcher have it: `cards`, `settings`,
-  `launch/start.sh`. The mover's part is being written: `mover-ring` calls the verbs itself, and expects that each rank
-  reaches every other one. A first start needs it, since the four Sparks that are there for that are cabled so.
+- Four Sparks in a ring of cables, without a switch, on real cards. The engine, the launcher and the `mover` have it, and
+  the mover calls SparkNet's library as ds41-fast does. Four movers have run a prompt that way, with that library, and
+  with stand-ins for the GPUs and the cards. Three Sparks in a triangle and SparkNet's other ways aren't there.
 
 ## Where it differs from the C++ on purpose
 
@@ -132,8 +131,11 @@ Not in it yet:
 - **`engram`, files.** A file that isn't as it should be is refused. The C++ also takes the released `safetensors` files,
   and takes any file without the mark of a header for one of the older kind. A header has to have the same heads as the
   hash, and its rows have to start at 4096.
-- **`engram`, the ranks compare their files before the first rows.** All four must have the same hash and share both tables out in
-  the same way. The C++ compares the hash, the kind of the files and their number of rows, and not who has which heads.
+- **`engram`, disks that can only be read slowly.** A file system without `O_DIRECT` or a system without `io_uring` is
+  refused at the start, with the file's name. The C++ says so in the log and reads in another way.
+- **`engram`, the ranks compare their files before the first rows.** All four must have the same hash and share both
+  tables out in the same way, and no two may have the same file. The C++ compares the hash, the kind of the files and
+  their number of rows, and not who has which heads.
 - **`engram`, memory that nobody can count.** If the system doesn't say how much is left, the store doesn't start. The
   C++ takes a fixed size.
 - **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one
@@ -217,7 +219,8 @@ Not in it yet:
 - **`recall`, reading.** The next blocks are read as soon as there is a place for them. The C++ waits until half of the
   memory is free. If a read never ends, it can go on once it does, and the C++ never reads again.
 - **`calls`, the end of a broken call.** It is told as soon as the call is known to be broken. The server's Rust waits for
-  the marker after it. What the client gets is the same.
+  the marker after it. What the client gets is the same, unless an error comes in between. Then a stream of `/v1/messages`
+  ends the block of that call before the error.
 - **`calls`, control tokens in pieces.** Every character of a control token is marked as such, so the token may be cut
   anywhere. The Rust marks where the token begins, and finds `</think>` only in one piece.
 - **`stops`, two stop sequences that begin at the same place.** The shortest one is named, since it is there first. The
@@ -332,6 +335,8 @@ Not in it yet:
 - **`desk`, what `pace` calls a long prompt.** The whole prompt counts, with the part that is there already.
 - **`desk`, when the engine is gone.** A request that the engine hasn't taken yet is told that the server is busy (503, or 529
   for `/v1/messages`). In the original it fails like those that run.
+- **`desk`, cached tokens when the engine is gone.** If the engine told nothing about a request, a stream says 0 cached
+  tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
 ## What a first start needs

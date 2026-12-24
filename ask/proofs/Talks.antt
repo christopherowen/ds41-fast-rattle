@@ -4,7 +4,6 @@ mod Talks where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
 from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp
-from Rattle.ask.crate.proofs.Orders use put
 from Rattle.ask.specs use Stated, blocks_of, colons, entry_in, has, last_place, place, pointed, with_value
 from Rattle.ask.types use Block
 from Rattle.http.specs use is_same
@@ -45,12 +44,6 @@ blocks-next zero _ _ _ _ _ never = absurd (omega only (never))
 blocks-next (suc levels) strip mark sees value pictures _ =
     let less : suc levels - 1 ≡ levels = omega only in
       ap (λ levels. with_value (blocks_of levels false true sees) strip mark sees value ([], pictures)) less
-
-pub put-set : (some : List (List Block)) (at : ℕ) (one : List Block) (block : Block) → get_elem? some at ≡ Some one
-    → set some at (one ++ [ block ]) ≡ put at block some
-put-set [] _ _ _ never = absurd (grind only (never))
-put-set (_ ∷ some) zero one block is = grind only (is)
-put-set (first ∷ some) (suc at) one block is = ap (λ rest. first ∷ rest) (put-set some at one block is)
 
 pub place-is : (ids : List (List ℕ)) (id : List ℕ) (at : ℕ) → 0 < length id → last_place id ids ≡ Some at
   → at ≡ place ids id

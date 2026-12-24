@@ -126,6 +126,21 @@ mod compares {
         (out, "requests")
     }
 
+    // `intake` never gives the probabilities of a prompt's tokens, and says so before it looks at what else is wrong in
+    // such a request. How much of `rest` that is, if this is one and the original refuses it too.
+    fn unscored(req: &str, said: &[u8], rest: &[u8]) -> Option<usize> {
+        let root = parse_json(req.split_once("\r\n\r\n")?.1).ok()?;
+        let isnt = |value: &JsonVal| matches!(value, JsonVal::Null | JsonVal::Bool(false));
+        let has = |name: &str| root.get(name).is_some_and(|value| !isnt(value));
+        let asks = has("prompt_logprobs") || has("echo") && has("logprobs");
+        let refused = said.get(8..).is_some_and(|said| said.starts_with(b"HTTP/1.1 400"));
+        let body = r#"{"error":{"type":"not_implemented","message":"loaded engine does not support prompt logprobs"}}"#;
+        let mut ours = Vec::new();
+        put(&mut ours, 0);
+        put_text(&mut ours, http_json_error("501 Not Implemented", body).as_bytes());
+        (asks && refused && rest.starts_with(&ours)).then_some(ours.len())
+    }
+
     #[test]
     fn compares() {
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
@@ -158,6 +173,11 @@ mod compares {
                 done += 1;
                 if rest.starts_with(said) {
                     rest = &rest[said.len()..];
+                    continue;
+                }
+                if let Some(size) = unscored(req, said, rest) {
+                    *seen.entry("without probabilities").or_default() += 1;
+                    rest = &rest[size..];
                     continue;
                 }
                 differ += 1;

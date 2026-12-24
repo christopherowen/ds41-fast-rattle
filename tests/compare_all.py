@@ -9,7 +9,7 @@ into /dev/shm, of which Docker gives only 64 (`--shm-size 2g`). `--more 10` asks
 Each line has the first part of the SHA-256 of the program that was compared, so that nobody takes the result for one of
 another build. A comparison that ends with an error, or that can't be built, makes this one end with 1.
 """
-import argparse, concurrent.futures, hashlib, os, pathlib, shutil, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, hashlib, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 # Name: how it is built, how much it is asked, and the program if it isn't NAME_run. `include` and `src` are folders of DS41.
@@ -25,10 +25,13 @@ CHECKS = {'crew': (['include'], ['2000']), 'links': (['include', 'src'], ['40'])
 CU = {'admit': 20000, 'slots': 20000}
 # In these the original's parts stand in lines `//! original`, `//@`, or it is linked, or the comparison goes to its end.
 NAMED = {'ask': 5000, 'decimal': 20000, 'http': 5000, 'http_answers': 5000, 'json': 20000, 'lists': 500, 'talk': 2000}
-PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300, 'stops': 5000}
+PUT = {'answers': 2000, 'calls': 5000, 'gauges': 2000, 'pace': 1000, 'replies': 300}
 LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
 ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000}
-OTHERS = {'schema': 5000, 'gallery': 200, 'pictures': 2000}
+OTHERS = {'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
+# The items of main.rs that `stops` is compared with.
+STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct ReasoningTokens', 'impl ReasoningTokens',
+         'fn decode_step_with_stop_filter', 'fn run_stream_to_completion_with_stops_and_pending')
 
 
 def build_and_run(name, ds41, programs, more, seed, made):
@@ -73,14 +76,24 @@ def build_and_run(name, ds41, programs, more, seed, made):
         return program, [rustc('--crate-type', 'lib', '--crate-name', 'original', root), rustc('--extern', 'original=liboriginal.rlib',
                          tests / f'{name}_diff.rs', '-o', 'diff'), ['./diff', count(LINKED[name]), seed, program]]
     if name in ENDS:
+        # One of its own tests reads ../testdata.
+        (made / 'src').mkdir(); os.symlink(front.parent / 'testdata', made / 'testdata')
         for file in front.iterdir():
-            if file.is_file(): shutil.copy(file, made)
-        (made / 'diff.rs').write_text(''.join(p.read_text() for p in (front / 'main.rs', tests / 'requests.rs', tests / f'{name}_diff.rs')))
-        return program, [rustc('--test', 'diff.rs', '-o', 'diff'),
+            if file.is_file(): shutil.copy(file, made / 'src')
+        (made / 'src/diff.rs').write_text(''.join(p.read_text() for p in (front / 'main.rs', tests / 'requests.rs', tests / f'{name}_diff.rs')))
+        return program, [['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', 'decode.o'],
+                         rustc('--test', 'src/diff.rs', '-C', 'link-arg=decode.o', '-o', 'diff'),
                          ['env', f'COUNT={count(ENDS[name])}', f'SEED={seed}', f'PROGRAM={program}', './diff', 'compares', '--nocapture']]
     if name == 'schema':
         for file in (front / 'json_schema.rs', tests / 'schema_diff.rs'): shutil.copy(file, made)
         return program, [rustc('schema_diff.rs', '-o', 'diff'), ['./diff', count(OTHERS[name]), seed, program]]
+    if name == 'stops':
+        os.symlink(front, made / 'original'); shutil.copy(tests / 'stops_diff.rs', made)
+        main = (front / 'main.rs').read_text()
+        parts = [re.findall(rf'^{re.escape(item)}.*?^}}\n', main, re.M | re.S) for item in STOPS]
+        if any(len(part) != 1 for part in parts): sys.exit(f'main.rs has not one each of {STOPS}')
+        (made / 'parts.rs').write_text(''.join(part for [part] in parts))
+        return program, [rustc('stops_diff.rs', '-o', 'diff'), ['./diff', count(OTHERS[name]), seed, program]]
     if name == 'gallery':
         return program, [['bash', f'{tests}/gallery_diff.sh', str(front.parent), program, seed, count(OTHERS[name])]]
     return str(HERE.parent / 'pictures/target/release/pictures'), [
