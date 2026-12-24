@@ -125,8 +125,8 @@ Then copy that file to the other three nodes, and compare the sums: all four nee
   of `cicc` took the patched file, and then it was stopped, after more than ten minutes of computing. So its machine code
   wasn't made, and **the library as a whole has never been built with the patch**. For the stand-ins its host part was
   compiled with g++, and runs. The patch changes no kernel.
-- **How long it takes** isn't known, but expect more than an hour. It uses only the CPU, and writes only into those three
-  folders. But a build beside a measurement disturbs it.
+- **How long it takes** isn't known: ds41-fast says nothing of it, and nobody has seen it end. It uses only the CPU, and
+  writes only into those three folders. But a build beside a measurement disturbs it.
 
 ## Without the server
 
