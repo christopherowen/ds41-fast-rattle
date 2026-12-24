@@ -5,9 +5,6 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, pieces_fit, pieces_said, texts_said
 from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
 from Rattle.chat.specs.Images use images_of, order_of_images, piece_images
-from Rattle.chat.specs.Order use
-    answers_keyed, blocks_of, by_place, fill, ids_at, in_order, kept, merged, others, pieces_of, pieces_of_block,
-    place_of, with_place
 from Rattle.chat.specs.Parts use add, add_all, dsml, is_empty, plain, says
 from Rattle.chat.specs.Prompt use any_tools, encoded, rest_encoded
 from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
@@ -152,85 +149,6 @@ prompt-same_text = record {
       (now.at ≤ length now.other.now) × (now.at ≤ length now.one.now)
       × (same (drop now.at now.one.now) (drop now.at now.other.now) ≡ same now.one.now now.other.now);
   loop-at-measure = λ now. length now.one - now.at;
-}
-
--- ## Messages in order
-
-abbrev pub order-image_order {𝓁} : given.order-image_order-given {𝓁, _}
-order-image_order = record {
-  loop-message = λ now. now.out ++ order_of_images now.message-iterator ≡ order_of_images now.messages.now;
-  loop-block = λ now.
-      now.out ++ (images_of now.block-iterator ++ order_of_images now.message-iterator)
-      ≡ order_of_images now.messages.now;
-}
-
-abbrev pub order-push_piece_images {𝓁} : given.order-push_piece_images-given {𝓁, _}
-order-push_piece_images = record {
-  loop-piece = λ now. now.out.old ++ piece_images now.piece-iterator ≡ now.args.out.old ++ piece_images now.pieces.now;
-}
-
-abbrev pub order-merged {𝓁} : given.order-merged-given {𝓁, _}
-order-merged = record {
-  loop-message = λ now. merged now.out now.message-iterator ≡ merged [] now.args.messages;
-}
-
-abbrev pub order-push_all {𝓁} : given.order-push_all-given {𝓁, _}
-order-push_all = record {
-  loop-block = λ now. now.out.old ++ now.block-iterator ≡ now.args.out.old ++ now.args.blocks;
-}
-
-abbrev pub order-pieces_of {𝓁} : given.order-pieces_of-given {𝓁, _}
-order-pieces_of = record {
-  loop-block = λ now. now.out ++ pieces_of now.block-iterator ≡ pieces_of now.args.blocks;
-}
-
-abbrev pub order-push_pieces {𝓁} : given.order-push_pieces-given {𝓁, _}
-order-push_pieces = record {
-  loop-piece = λ now. now.out.old ++ (now.piece-iterator ++ [ Piece.Close ]) ≡ now.args.out.old
-      ++ pieces_of_block now.args.block;
-}
-
-abbrev pub order-in_order {𝓁} : given.order-in_order-given {𝓁, _}
-order-in_order = record {
-  loop-message = λ now.
-      (now.out ++ in_order (ids_at now.out now.calls) now.message-iterator ≡ in_order [] now.args.messages)
-      × ((at : ℕ) → now.calls ≡ Some at → at < length now.out);
-}
-
-abbrev pub order-in_call_order {𝓁} : given.order-in_call_order-given {𝓁, _}
-order-in_call_order = record {
-  loop-block = λ now.
-      (now.kept ++ kept now.block-iterator ≡ kept now.args.blocks)
-      × (now.answers ++ answers_keyed now.ids.now now.block-iterator ≡ answers_keyed now.ids.now now.args.blocks);
-}
-
-abbrev pub order-call_place {𝓁} : given.order-call_place-given {𝓁, _}
-order-call_place = record {
-  loop-at = λ now.
-      place_of now.at now.found (drop now.at now.ids.now) now.id.now ≡ place_of 0 0 now.ids.now now.id.now;
-  loop-at-measure = λ now. length now.ids - now.at;
-}
-
-abbrev pub order-by_place {𝓁} : given.order-by_place-given {𝓁, _}
-order-by_place = record {
-  loop-place = λ now.
-      (now.place ≤ now.count)
-      × (now.out ++ by_place now.place (now.count - now.place) now.left ≡ by_place 0 now.count now.args.answers);
-  loop-place-measure = λ now. now.count - now.place;
-  loop-answer = λ now. now.out ++ blocks_of now.answer-iterator ≡ by_place 0 now.count now.args.answers;
-}
-
-abbrev pub order-take_place {𝓁} : given.order-take_place-given {𝓁, _}
-order-take_place = record {
-  loop-answer = λ now.
-      (now.left ++ others now.place now.answer-iterator ≡ others now.place now.args.answers)
-      × (now.out.old ++ with_place now.place now.answer-iterator ≡ now.args.out.old
-          ++ with_place now.place now.args.answers);
-}
-
-abbrev pub order-fill {𝓁} : given.order-fill-given {𝓁, _}
-order-fill = record {
-  loop-block = λ now. now.out ++ fill now.block-iterator now.blocks ≡ fill now.args.kept now.args.blocks;
 }
 
 -- ## Images where there is no place for them
