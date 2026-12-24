@@ -22,8 +22,6 @@ same.covers(DECODES, BOTH + r'|^(record|finish) ev_fwd_out')
 same.covers(DECODES, '^(capture|captured|ready|run) graph')
 same.covers(DECODES, r'^([|>] )?ring (\w+_mix|(placed|two_waves|wave)_sum|prefetch_after_join) ')
 same.covers(DECODES, r'^([|>] )?launch rt_(embed_mhc_init|mhc_pre_mix_rmsnorm|mhc_post_update)_kernel')
-for side in 'cpp', 'rust':
-    same.only(side, r'^captured graph', "where ds41-fast has a launch that signals an event, there are two steps here")
 
 for side in 'cpp', 'rust':
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')

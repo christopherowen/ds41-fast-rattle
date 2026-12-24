@@ -36,6 +36,7 @@ mod stage;
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
     recorder: Recorder,
+    rank: u32,
     memory: Memory,
 }
 
@@ -47,13 +48,13 @@ enum Given {
 use Given::{At, Number};
 
 impl Told {
-    fn new(recorder: Recorder, device: &Device) -> Result<Self> {
+    fn new(recorder: Recorder, rank: u32, device: &Device) -> Result<Self> {
         let made = |name| -> Result<_> {
             let bytes = device.zeros::<u8>(name, 1 << 16)?;
             device.settle()?;
             bytes.open()
         };
-        Ok(Self { recorder, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
+        Ok(Self { recorder, rank, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
     }
 
     fn tell(&self, on: Option<&Stream>, name: &str, given: &[Given]) -> Result<()> {
@@ -168,8 +169,8 @@ impl Ring for Told {
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
         check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
-        let at = At(all.cu_deviceptr());
-        self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+        let (at, each) = (all.cu_deviceptr(), all.len() as u64 / 4);
+        self.tell(Some(on), "gather", &[At(at + self.rank as u64 * each), At(at), Number(each)])
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
@@ -312,6 +313,7 @@ fn token(at: u32) -> u32 {
 /// long each slot is.
 struct Engine {
     recorder: Recorder,
+    rank: u32,
     mover: Mover,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The tables that each slot had in its last pass, as all ranks know them.
@@ -329,9 +331,9 @@ enum Ends {
 }
 
 impl Engine {
-    fn new(recorder: Recorder, mover: Mover) -> Self {
+    fn new(recorder: Recorder, rank: u32, mover: Mover) -> Self {
         let (tables, free, lengths) = Default::default();
-        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+        Self { recorder, rank, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
     }
 
     fn phase(&self, name: &str) {
@@ -428,8 +430,11 @@ impl Engine {
         let other = self.length(8);
         let beside = self.work(Kind::Decode, &[(8, other, 1)]);
         self.run(&beside, 0, SAMPLE)?;
-        let experts = self.order(Order::Experts)?;
-        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        // Only rank 0 has them, and the engine asks nobody else.
+        if self.rank == 0 {
+            let experts = self.order(Order::Experts)?;
+            check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        }
         self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
         (work.from, work.to) = (5, 12);
         self.run(&work, ROWS, SAMPLE)?;
@@ -437,8 +442,12 @@ impl Engine {
         self.go_back(9, 0);
         self.prompt(3, 1000)?;
         (work.from, work.to) = (12, 40);
-        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
-        Ok(())
+        // Another error isn't the refusal, and has to end the program.
+        match self.run(&work, ROWS, SAMPLE) {
+            Err(error) if error.to_string().contains("no pass has stopped before layer 12") => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(Error::new("a chunk goes on that was given up")),
+        }
     }
 
     /// A pass over so many rows, up to six for each slot.
@@ -663,14 +672,14 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let connect = Box::new(
         move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
-            let told = Rc::new(Told::new(recorder, device)?);
+            let told = Rc::new(Told::new(recorder, rank, device)?);
             match folder {
                 Some(folder) => Ok((Rc::new(real(device, kernels, rank, &folder)?), told)),
                 None => Ok((told.clone(), told)),
             }
         },
     );
-    let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
+    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), connect));
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;

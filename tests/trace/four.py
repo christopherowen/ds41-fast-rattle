@@ -79,6 +79,10 @@ class Rank:
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
+        if program == 'mover':
+            # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
+            env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
+            env['LD_PRELOAD'] = ':'.join([f'{folder}/libmemory.so', *filter(None, [env.get('LD_PRELOAD')])])
         self.rank, self.said, self.decides = rank, open(f'{place}/said{rank}', 'w+'), Decides()
         self.run = subprocess.Popen([f'{folder}/{program}', *how], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.said, env=env, bufsize=0)
@@ -111,7 +115,9 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
     step at which its process dies."""
-    how = [] if program == 'mover' or os.environ.get('WHOLE') else ['bare']
+    tables = f'{folder}/tables'
+    how = [f'{tables}/engram_hash_meta_1214.bin', tables] if program == 'mover' else (
+        [] if os.environ.get('WHOLE') else ['bare'])
     place = tempfile.mkdtemp(prefix='four-', dir=os.environ.get('RING_TMP', '/tmp'))
     ranks = [Rank(rank, place, program, how, {**settings, **each.get(rank, {})}) for rank in range(4)]
     step, last, outcome = 0, [None] * 4, None
