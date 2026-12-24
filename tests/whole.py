@@ -742,11 +742,14 @@ class Whole(unittest.TestCase):
         self.assertEqual(count[0], clients * each)
 
     def memory(self):
-        """How many KiB of its own each rank's engine has in memory."""
+        """How many KiB of its own each rank's engine has in memory: those in pages of the usual size, and those in huge
+        ones."""
         found = []
         for rank in range(4):
-            said = Path(f'/proc/{self.child(rank, "engine")}/status').read_text()
-            found.append(int(re.search(r'RssAnon:\s+(\d+) kB', said)[1]))
+            said = Path(f'/proc/{self.child(rank, "engine")}/smaps_rollup').read_text()
+            own, huge = (int(re.search(rf'^{name}:\s+(\d+) kB', said, re.M)[1])
+                         for name in ('Anonymous', 'AnonHugePages'))
+            found.append((own - huge, huge))
         return found
 
     def test_the_memory_stays_the_same(self):
@@ -758,8 +761,11 @@ class Whole(unittest.TestCase):
             seen.append(self.memory())
             print(f'after {(turn + 1) * 8 * count} requests: {seen[-1]} KiB', file=sys.stderr, flush=True)
         for rank in range(4):
-            grown = seen[-1][rank] - seen[2][rank]
-            self.assertLess(grown, 1024 + seen[2][rank] // 50, f'rank {rank}, in KiB: {[one[rank] for one in seen]}')
+            said = f'rank {rank}, in KiB: {[one[rank] for one in seen]}'
+            (before, huge), (after, more) = seen[2][rank], seen[-1][rank]
+            self.assertLess(after - before, 1024 + (before + huge) // 50, said)
+            # The allocator takes 2 MiB at once, and where they lie the kernel may give one page for all of them.
+            self.assertLessEqual(more - huge, 2048, said)
         self.stop()
 
     def test_the_same_start_again(self):
