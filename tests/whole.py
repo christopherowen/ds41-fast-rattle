@@ -847,6 +847,8 @@ class Whole(unittest.TestCase):
                 text = text_of(self.model.says(tokens, 90000, body['seed'], stop=1 << 31))
             found.append((kind, streams, Answer(path, body, limit=limit), text))
             if text and streams: found[-1][2].until(20)
+        # Rank 0 reads its clients in turn. When it has answered a later one, it has read all of these.
+        self.numbers()
         return found
 
     def hear_of_the_end(self, found):
