@@ -406,8 +406,9 @@ pub mod down_some {
     /// at a time and 64 outputs in two turns. A warp loads the weights of its 8 outputs into shared memory of its own.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
+    // No grid in the contract for the experts: only the launch says how many places have one.
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-        codes.len() == 2 * scales.len(), w.len() == s.len(),
+        codes.len() == 2 * scales.len(), w.len() == s.len(), width <= 64 * grid.x,
     ))]
     pub fn down_some(
         codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
@@ -550,9 +551,10 @@ pub mod rows_alone {
     /// has 32 outputs of an expert, and each warp takes 8 of them one after another, for up to four rows at a time.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
+    // No grid in the contract for the experts: only the launch says how many places have one.
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         x.len() == 2 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
-        w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
+        w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(), inner <= 32 * grid.x,
     ))]
     pub fn up_rows(
         x: &[u128], x_scale: &[u8], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32], w1: &[&[u128]],
@@ -666,8 +668,9 @@ pub mod rows_alone {
     /// Codes of up to 576 columns go to shared memory first.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 6)]
+    // No grid in the contract for the experts: only the launch says how many places have one.
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-        codes.len() == 2 * scales.len(), w.len() == s.len(),
+        codes.len() == 2 * scales.len(), w.len() == s.len(), width <= 64 * grid.x,
     ))]
     pub fn down_rows(
         codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
@@ -833,9 +836,10 @@ macro_rules! up_steps {
             use super::*;
 
             #[kernel(launch_context = launch)]
+            // No grid in the contract for the experts: only the launch says how many places have one.
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == 8 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
-                w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
+                w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(), inner <= $warps * 8 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u32], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
@@ -1011,8 +1015,9 @@ macro_rules! down_whole {
             use super::*;
 
             #[kernel(launch_context = launch)]
+            // No grid in the contract for the experts: only the launch says how many places have one.
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-                codes.len() == 2 * scales.len(), w.len() == s.len(),
+                codes.len() == 2 * scales.len(), w.len() == s.len(), width <= 256 * grid.x,
             ))]
             pub fn $name(
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
@@ -1100,8 +1105,9 @@ macro_rules! down_steps {
             use super::*;
 
             #[kernel(launch_context = launch)]
+            // No grid in the contract for the experts: only the launch says how many places have one.
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-                codes.len() == 2 * scales.len(), w.len() == s.len(),
+                codes.len() == 2 * scales.len(), w.len() == s.len(), width <= 256 * grid.x,
             ))]
             pub fn $name(
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],

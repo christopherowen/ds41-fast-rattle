@@ -33,9 +33,11 @@ macro_rules! up_wide {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(384, 1)]
+            // No grid in the contract for the tiles: a kernel before counts them, and only the launch knows the most.
             #[launch_contract(domain = 2, coordinates = u32, block = (384, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 8 * x_scale.len(), rows.len() == shares.len(), 2 * codes.len() == scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(), tile_experts.len() == tile_rows.len(),
+                inner <= 96 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u32], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],

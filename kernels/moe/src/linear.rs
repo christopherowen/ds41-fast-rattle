@@ -107,7 +107,7 @@ macro_rules! multiply {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
+                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n, n <= $columns * grid.x, m <= $rows * grid.y,
             ))]
             pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32) {
                 static mut X: SharedArray<u32, { 40 * $rows }, 16> = SharedArray::UNINIT;
@@ -227,7 +227,7 @@ macro_rules! column {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
+                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n, n <= 4 * grid.x,
             ))]
             pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32) {
                 let _ = launch;
@@ -286,8 +286,8 @@ macro_rules! any {
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                                                x.len() == 640 * m, y.len() == m * n,
-                                            ))]
+                x.len() == 640 * m, y.len() == m * n, n <= 4 * grid.x, m <= grid.y,
+            ))]
             pub fn $name(
                 x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32,
             ) {
@@ -337,7 +337,7 @@ macro_rules! decode {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
+                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n, n <= 8 * grid.x, m <= $rows * grid.y,
             ))]
             pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32) {
                 const WIDE: usize = $step * 2;

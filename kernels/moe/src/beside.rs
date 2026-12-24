@@ -137,7 +137,7 @@ macro_rules! score_and_gate {
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 2 * x_scale.len(), w1.len() == 64 * s1.len(), w3.len() == 64 * s3.len(),
-                codes.len() == 32 * scales.len(),
+                codes.len() == 32 * scales.len(), grid.x == 192,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
@@ -307,7 +307,8 @@ pub mod tables {
     /// each expert's words, or 0 for an expert without weights. A block has 256 rows of one expert.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        rows.len() == 384, words.len() == 384 * 5120, scales.len() == 384, offsets.len() == 384,
+        rows.len() == 384, words.len() == 384 * 5120, scales.len() == 384, offsets.len() == 384, 20 <= grid.x,
+        384 <= grid.y,
     ))]
     pub fn table_of_scales(
         mut rows: DisjointSlice<u64, Grid>, mut words: DisjointSlice<u32, Grid>, scales: &[&[u8]], offsets: &[&[u32]],

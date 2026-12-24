@@ -538,8 +538,10 @@ macro_rules! few {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(32, 16)]
+            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(
                 domain = 2, coordinates = u32, block = (32, 1, 1), dynamic_shared_range = (1024, 6432),
+                requires = (n <= 8 * grid.x, m <= 16 * grid.y),
             )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
@@ -903,8 +905,10 @@ macro_rules! many {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
+            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(
                 domain = 2, coordinates = u32, block = ($threads, 1, 1), dynamic_shared_range = (1024, 25728),
+                requires = (n <= $warps * 8 * grid.x, m <= $rows * grid.y),
             )]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
@@ -1053,8 +1057,10 @@ macro_rules! together {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
+            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(
                 domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared_range = (1536, 30720),
+                requires = (n <= 8 * grid.x, m <= 16 * grid.y),
             )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
@@ -1178,8 +1184,10 @@ macro_rules! few_codes {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(32, $blocks)]
+            // No grid in the contract for the groups: each has one row of blocks, and only the launch says how many.
             #[launch_contract(
                 domain = 2, coordinates = u32, block = (32, 1, 1), dynamic_shared_range = (2592, 6432),
+                requires = (n <= 8 * grid.x),
             )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
@@ -1288,6 +1296,7 @@ macro_rules! apart {
             #[launch_bounds(64, 8)]
             #[launch_contract(
                 domain = 1, coordinates = u32, block = (64, 1, 1), dynamic_shared_range = (64, 12864),
+                requires = (all <= 16 * grid.x),
             )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
@@ -1358,7 +1367,7 @@ pub mod packed {
     /// from the extra exponents. With `split` the outputs from there on go behind all rows of the others.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (all <= 8 * grid.x))]
     pub fn together_5120(
         x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
         all: u32, middle: &[u16], mut y: DisjointSlice<u32>, m: u32, split: u32,
@@ -1510,6 +1519,7 @@ macro_rules! beside_scores {
             #[launch_bounds(128, $blocks)]
             #[launch_contract(
                 domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared_range = (4224, 10368),
+                requires = (160 <= grid.x),
             )]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,

@@ -73,8 +73,9 @@ macro_rules! one {
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                                        x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
-                                    ))]
+                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
+                n <= 4 * grid.x, m <= grid.y,
+            ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out, Grid>, m: u32,
                 n: u32,
@@ -121,8 +122,9 @@ macro_rules! column {
             use super::*;
 
             #[kernel(launch_context = launch)]
+            // No grid in the contract for the groups: each has one row of blocks, and only the launch says how many.
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
+                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), n <= 4 * grid.x,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out, Grid>, m: u32,
@@ -200,8 +202,9 @@ macro_rules! small {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 4)]
+            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
+                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), n <= $columns * grid.x, m <= 16 * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out, Grid>, m: u32,
@@ -485,8 +488,10 @@ macro_rules! tiled {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
+            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
+                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), n <= $columns * grid.x,
+                m <= $rows * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8],
@@ -654,8 +659,10 @@ macro_rules! decode {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
+            // One group along y: each has blocks for its rows, and only the launch says how many groups there are.
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
-                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
+                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), n <= $across * $parts * 8 * grid.x,
+                m <= $down * 16 * grid.y,
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8],

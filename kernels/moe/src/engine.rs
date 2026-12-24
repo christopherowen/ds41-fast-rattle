@@ -62,7 +62,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        x.len() == 5120 * rows, out.len() == 5120 * rows, weights.len() == 5120,
+        x.len() == 5120 * rows, out.len() == 5120 * rows, weights.len() == 5120, rows <= grid.x,
     ))]
     pub fn norm_rows(x: &[f32], weights: &[u16], mut out: DisjointSlice<f32>, rows: u32, epsilon: f32) {
         static mut SUMS: SharedArray<f64, 256> = SharedArray::UNINIT;
@@ -104,7 +104,10 @@ pub mod kernels {
     /// of an expert. The codes `x` of 16 rows go to shared memory in steps of 128 inner elements, whose weights are
     /// loaded a step ahead.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (x.len() == 8 * x_scales.len()))]
+    // No grid in the contract for the experts: only the launch says how many places have one.
+    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
+        x.len() == 8 * x_scales.len(), 18 <= grid.x,
+    ))]
     pub fn up_from_slab(
         x: &[u128], x_scales: &[u32], rows: &[u32], starts: &[u32], active: &[u32], w1: &[u128], o1: &[u32], s1: &[u8],
         w3: &[u128], o3: &[u32], s3: &[u8], mut out: DisjointSlice<f32, Grid>,
@@ -179,7 +182,10 @@ pub mod kernels {
     /// `ds41_moe_blackwell_w2_smem_resident_kernel<1, 8, true>` (:359): the last layer times each row's share, for 256
     /// outputs of an expert in 8 turns. The codes of 16 rows are in shared memory for all turns.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (codes.len() == 2 * scales.len()))]
+    // No grid in the contract for the experts: only the launch says how many places have one.
+    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
+        codes.len() == 2 * scales.len(), 20 <= grid.x,
+    ))]
     pub fn down_from_slab(
         codes: &[u128], scales: &[u8], shares: &[f32], starts: &[u32], active: &[u32], w: &[u128], o: &[u32], s: &[u8],
         mut pairs: DisjointSlice<f32, Grid>,
@@ -272,7 +278,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        pairs.len() == 5120 * count, places.len() == 6 * most, out.len() == 5120 * most,
+        pairs.len() == 5120 * count, places.len() == 6 * most, out.len() == 5120 * most, 20 <= grid.x, most <= grid.y,
     ))]
     pub fn sum_by_pair(
         pairs: &[f32], places: &[u32], mut out: DisjointSlice<f32, Grid>, most: u32, count: u32, rows: &[u32],
