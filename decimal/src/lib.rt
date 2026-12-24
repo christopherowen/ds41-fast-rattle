@@ -1,5 +1,5 @@
-//! Numbers in decimal: whole numbers in a range, the bits of the nearest float, and the shortest text of a float and the
-//! one with six digits behind its point.
+//! Numbers in decimal: whole numbers in a range, the bits of the nearest float, and the shortest text of a float and
+//! the one with six digits behind its point.
 //!
 //! All of it is done with whole numbers. No float is ever computed with.
 #![targets("x86_64-linux")]
@@ -11,6 +11,7 @@ pub mod float;
 pub mod integer;
 pub mod nearest;
 pub mod number;
+pub mod plain;
 pub mod shortest;
 
 /// A number as both floats. `double` and `single` are their bits without the sign.
@@ -36,4 +37,23 @@ pub struct Size {
 pub struct Short {
     pub digits: u64,
     pub place: u32,
+}
+
+/// What an `f64` without its sign is written as.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Meant {
+    Zero,
+    /// Any number that is too large for a float.
+    Infinite,
+    /// The fewest digits that mean it.
+    Fewest(Short),
+}
+
+/// The `f64` of a text.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Written {
+    pub negative: bool,
+    pub meant: Meant,
 }
