@@ -414,7 +414,7 @@ The port does the same for now, so that both can be compared.
 
 ## 35. Small ones
 
-Most of these were found by reading. None of them makes an answer wrong with the default settings.
+Most of these were found by reading. The first could affect answers even with the default settings if one rank keeps an old pack. The others don't make an answer wrong with the default settings.
 
 | Where | What |
 |---|---|
