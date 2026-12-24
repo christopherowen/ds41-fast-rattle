@@ -67,7 +67,7 @@ research preview that its authors say isn't maintained or audited.
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
-| `masks` | `StagedGrammarMasks` and how the C++ sends them | 169,000 messages, right and spoiled, all the same but for 222 with a flag that only the C++ takes |
+| `masks` | `StagedGrammarMasks` and how the C++ sends them | 240,000 messages, right and spoiled, all the same but for 345 with a flag that only the C++ takes |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
 middle of files of thousands of lines. `share` and `lead` differ from the C++ on purpose. For all but `accept`, and for
