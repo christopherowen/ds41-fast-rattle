@@ -1,0 +1,161 @@
+//! How likely a draft is to be accepted, from the numbers that the drafter gives for it.
+//!
+//! A chance is a part of `SURE`. There are no floats here: a float comes in as its bits, and logarithms and powers are
+//! the first terms of their series. `specs` has these series, and `docs/port.md` says how far they are from the C++.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.chances.specs use Within, accept, decay, heat_of, lean, log_of, read, sigmoid, weights_of };
+
+/// The chance of what is certain.
+pub const SURE: u32 = 1_073_741_824;
+const ONE: u64 = 1_073_741_824;
+/// The natural logarithm of 2.
+const LN2: u64 = 744_261_118;
+/// Terms of the logarithm, and of the exponential.
+const LOG_TERMS: u32 = 8;
+const POWER_TERMS: u32 = 11;
+/// `1e-4f`: no nearer to 0 or 1 than this.
+const EDGE: u32 = 107_374;
+
+/// How the next tokens are chosen. The numbers of `accept` were fitted for each.
+#[derive(Clone, Copy)]
+pub enum Heat {
+    Greedy,
+    /// A temperature below 0.85.
+    Mild,
+    High,
+}
+
+/// The kind of a temperature, from the bits of the float.
+#[total]
+pub fn heat_of(temperature: u32) -> Heat
+    ensures { result ≡ heat_of temperature }
+{
+    if temperature == 0 || (0x8000_0000 <= temperature && temperature <= 0xff80_0000) {
+        Heat::Greedy
+    } else if temperature < 0x3f59_999a {
+        Heat::Mild
+    } else {
+        Heat::High
+    }
+}
+
+/// A float between 0 and 1 as a chance, rounded down. There is none for a float below 0, an infinite one, or one that
+/// is no number. More than 1 is `SURE`.
+#[total]
+pub fn read(bits: u32) -> Option<u32>
+    ensures { result ≡ read bits }
+{
+    let exponent = bits / 8_388_608 % 256;
+    if exponent == 255 || 0x8000_0000 < bits {
+        return None;
+    }
+    let digits = 8_388_608 + bits % 8_388_608;
+    if 127 <= exponent {
+        Some(SURE)
+    } else if 120 <= exponent {
+        Some(digits << (exponent - 120))
+    } else if 96 <= exponent {
+        Some(digits >> (120 - exponent))
+    } else {
+        Some(0)
+    }
+}
+
+/// The natural logarithm of `high / low`, as a part of `SURE`.
+#[total]
+fn log_of(high: u64, low: u64) -> u64
+    requires { 10737 ≤ low × low ≤ high × high ≤ 1073741824 }
+    ensures is { result ≡ log_of high low }
+    ensures few { result ≤ 14055661536 }
+{
+    let (mut near, mut count) = (low, 0);
+    while count < 16 && near * 2 <= high {
+        near *= 2;
+        count += 1;
+    }
+    let part = (high - near) * ONE / (high + near);
+    let square = part * part / ONE;
+    let (mut sum, mut left) = (0, LOG_TERMS);
+    while 0 < left {
+        left -= 1;
+        sum = ONE / (2 * left as u64 + 1) + sum * square / ONE;
+    }
+    count * LN2 + 2 * (part * sum / ONE)
+}
+
+/// How far a chance leans to yes: 14 and the logarithm of `chance / (1 - chance)`, as a part of `SURE`. A chance nearer
+/// to 0 or 1 than `edge` counts as `edge` away from it. The 14 keeps the result above 0.
+#[total]
+pub fn lean(chance: u32, edge: u32) -> u64
+    requires { 10737 ≤ edge × edge ≤ 536870912 }
+    ensures is { result ≡ lean chance edge }
+    ensures few { result ≤ 29088047072 }
+{
+    let yes = if chance < edge { edge } else if SURE - edge < chance { SURE - edge } else { chance };
+    let no = SURE - yes;
+    if no <= yes { 14 * ONE + log_of(yes as u64, no as u64) } else { 14 * ONE - log_of(no as u64, yes as u64) }
+}
+
+/// The exponential of `-time`, as a part of `SURE`.
+#[total]
+fn decay(time: u64) -> u64
+    requires { time < 46000000000 }
+    ensures is { result ≡ decay time }
+    ensures few { result ≤ 2147483648 }
+{
+    let rest = LN2 - time % LN2;
+    let (mut sum, mut term) = (ONE, POWER_TERMS);
+    while 0 < term {
+        sum = ONE + sum * rest / ONE / term as u64;
+        term -= 1;
+    }
+    sum >> (time / LN2 + 1) as u32
+}
+
+/// `1 / (1 + e^((contra - pro) / parts))`, where `pro` and `contra` are parts of `SURE`.
+#[total]
+pub fn sigmoid(pro: u64, contra: u64, parts: u64) -> u32
+    requires { 0 < parts × pro < 46000000000 * parts × contra < 46000000000 * parts }
+    ensures is { result ≡ sigmoid pro contra parts }
+    ensures within { result ≤ 1073741824 }
+{
+    if contra <= pro {
+        (ONE * ONE / (ONE + decay((pro - contra) / parts))) as u32
+    } else {
+        let less = decay((contra - pro) / parts);
+        (ONE * less / (ONE + less)) as u32
+    }
+}
+
+/// The weights of the two leanings, and what is taken off, in thousandths. The first draft of a slot has its own.
+#[total]
+fn weights_of(heat: Heat, first: bool) -> (u64, u64, u64)
+    ensures { result ≡ weights_of heat first }
+{
+    match heat {
+        Heat::Greedy => (518, 544, if first { 15097 } else { 15277 }),
+        Heat::Mild => (572, 458, if first { 15181 } else { 15026 }),
+        Heat::High => (760, 416, if first { 16785 } else { 16720 }),
+    }
+}
+
+/// `accept_probability`: how likely a draft is accepted if all before it are. `seen` is how likely the drafter thinks
+/// the token is, and `sure` how sure it is of itself.
+#[total]
+pub fn accept(seen: Option<u32>, sure: Option<u32>, heat: Heat, first: bool) -> u32
+    requires { Within seen × Within sure }
+    ensures is { result ≡ accept seen sure heat first }
+    ensures within { result ≤ 1073741824 }
+{
+    let Some(seen) = seen else {
+        return if let Some(sure) = sure { sure } else { 0 };
+    };
+    let Some(sure) = sure else {
+        return seen;
+    };
+    let (one, two, off) = weights_of(heat, first);
+    sigmoid(one * lean(seen, EDGE) + two * lean(sure, EDGE), off * ONE, 1000)
+}

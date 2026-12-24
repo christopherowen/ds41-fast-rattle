@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Below ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleGenerated.Prelude use ⊤
+from std.List use List, [], ◌∷◌
+
+abbrev pub All_below : List ℕ → ℕ → Type 0
+All_below [] _ = ⊤
+All_below (slot ∷ rest) count = (slot < count) × All_below rest count

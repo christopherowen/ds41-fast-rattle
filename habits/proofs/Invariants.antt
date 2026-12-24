@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.habits.crate.given as given
+use Rattle.habits.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, length
+from std.Bool use false, true
+from std.Path use ◌≡◌
+
+abbrev pub root {𝓁} : given.root-given {𝓁, _}
+root = record {
+  loop-low = λ now.
+      (now.low < now.high) × (now.high ≤ 32769) × (specs.is_below now.low now.chance now.degree ≡ true)
+        × (now.high < 32769 → specs.is_below now.high now.chance now.degree ≡ false);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub run {𝓁} : given.run-given {𝓁, _}
+run = record {
+  loop-at = λ now.
+      (now.at ≤ 5) × (now.last ≤ now.base) × (now.run ≤ now.at * 1073741824)
+        × (now.run + specs.beyond now.chances.now now.drafted now.base now.each now.at now.last (5 - now.at)
+            ≡ specs.run_of now.chances.now now.checked now.accepted);
+  loop-at-measure = λ now. 5 - now.at;
+}
+
+abbrev pub impl-Window-survive {𝓁} : given.impl-Window-survive-given {𝓁, _}
+impl-Window-survive = record {
+  loop-at = λ now.
+      let outcomes = now.self.now.outcomes in
+      (now.at ≤ length outcomes) × (now.risked ≤ now.at) × (now.failed ≤ now.risked)
+        × (now.risked + specs.risked (drop now.at outcomes) now.count ≡ specs.risked outcomes now.count)
+        × (now.failed + specs.failed (drop now.at outcomes) now.count ≡ specs.failed outcomes now.count);
+  loop-at-measure = λ now. length now.self.outcomes - now.at;
+}
+
+abbrev pub impl-Copying-choose {𝓁} : given.impl-Copying-choose-given {𝓁, _}
+impl-Copying-choose = record {
+  loop-count = λ now.
+      let copies = now.self.now.copies.outcomes in
+      (now.count ≤ now.cap) × (now.survives ≡ specs.survival copies now.count)
+        × (now.prior ≡ specs.prior now.at now.count)
+        × (now.expected ≡ specs.expected copies now.at now.count) × (now.best ≡ specs.best_of copies now.at now.count)
+        × (now.tokens ≡ specs.tokens_at copies now.at now.best) × (now.time ≡ specs.time_at now.at now.best)
+        × (now.survives ≤ 1073741824) × (now.prior ≤ 1073741824) × (now.expected ≤ (now.count + 1) * 1073741824)
+        × (now.tokens ≤ 9663676416) × (0 < now.time) × (now.time ≤ 153907200) × (now.best ≤ now.count);
+  loop-count-measure = λ now. now.cap - now.count;
+}
+
+abbrev pub impl-Copying-chances {𝓁} : given.impl-Copying-chances-given {𝓁, _}
+impl-Copying-chances = record {
+  loop-at = λ now.
+      let copies = now.self.now.copies.outcomes in
+      (now.at ≤ now.count) × (now.survives ≡ specs.survival copies now.at)
+        × (now.prior ≡ specs.own_prior (specs.part_of now.matched) now.at)
+        × (now.last ≡ specs.chance_at copies (specs.part_of now.matched) now.at)
+        × (now.chances ≡ specs.chances_of copies (specs.part_of now.matched) now.at)
+        × (now.survives ≤ 1073741824) × (now.prior ≤ 1073741824) × (length now.chances ≡ now.at);
+  loop-at-measure = λ now. now.count - now.at;
+}

@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.chances.crate.given as given
+use Rattle.chances.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌^◌
+from std.Path use ◌≡◌
+
+abbrev pub log_of {𝓁} : given.log_of-given {𝓁, _}
+log_of = record {
+  loop-count = λ now.
+      (now.count ≤ 16) × (now.low ≤ now.near) × (now.near ≤ now.high) × (now.near ≡ now.low * 2 ^ now.count)
+        × (now.count + specs.doublings (16 - now.count) now.high now.near ≡ specs.doublings 16 now.high now.low);
+  loop-count-measure = λ now. 16 - now.count;
+  loop-left = λ now.
+      (now.left ≤ 8) × (now.sum ≤ 2147483648) × (now.sum ≡ specs.odds now.square now.left (8 - now.left));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub decay {𝓁} : given.decay-given {𝓁, _}
+decay = record {
+  loop-term = λ now.
+      (now.term ≤ 11) × (now.sum ≤ 4294967296) × (now.sum ≡ specs.powers now.rest (suc now.term) (11 - now.term));
+  loop-term-measure = λ now. now.term;
+}

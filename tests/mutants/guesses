@@ -1,0 +1,124 @@
+self.beside[place].id != id
+=>
+self.beside[place].id == id
+----
+const ROWS: u32 = 192;
+=>
+const ROWS: u32 = 193;
+----
+const DRAFTS: u32 = 8;
+=>
+const DRAFTS: u32 = 9;
+----
+const ROWS_OF_TWO: u32 = 12;
+=>
+const ROWS_OF_TWO: u32 = 13;
+----
+const SEEN: usize = 64;
+=>
+const SEEN: usize = 63;
+----
+const ROW: u32 = 1750;
+=>
+const ROW: u32 = 1570;
+----
+    beside.id == writer.id && request.at() != 0 && 
+=>
+    request.at() != 0 && 
+----
+request.at() as usize + 1 == writer.text.len()
+=>
+request.at() as usize + 1 <= writer.text.len()
+----
+    if writer.can { writer.left } else { 0 }
+=>
+    if writer.can { writer.left } else { 1 }
+----
+{ 0 } else { (writer.text.len() - 1) as u32 };
+=>
+{ 0 } else { writer.text.len() as u32 };
+----
+        if writer.slot >= SLOTS || 
+=>
+        if writer.slot > SLOTS || 
+----
+(sample.top_p == 0x3f80_0000 && sample.top_k == 0)
+=>
+(sample.top_p == 0x3f80_0000 || sample.top_k == 0)
+----
+less(lesser(ROWS, limits.rows), 1)
+=>
+less(lesser(ROWS, limits.rows), 0)
+----
+                position: at_most(writer.text.len() - 1, 4_294_967_295),
+=>
+                position: at_most(writer.text.len(), 4_294_967_295),
+----
+        others = part(others, 2, others.len());
+=>
+        others = part(others, 1, others.len());
+----
+    let drawn = 0 < temperature && temperature < 0x8000_0000;
+=>
+    let drawn = 0 < temperature;
+----
+Some(guesses[index].one)
+=>
+Some(guesses[index].two)
+----
+                heard = part(heard, deep, heard.len());
+=>
+                heard = part(heard, 0, heard.len());
+----
+                if whole && own == counts[index] && 0 < own {
+=>
+                if whole && own != counts[index] && 0 < own {
+----
+    if right < all && 0 < tokens.len() {
+=>
+    if right < own && 0 < tokens.len() {
+----
++ ROW * (all - own);
+=>
++ ROW * own;
+----
+        self.turn = self.turn.wrapping_add(1);
+=>
+        self.turn = self.turn.wrapping_add(2);
+----
+        let whole = whole && asked.held <= 2;
+=>
+        let whole = whole && asked.held <= 3;
+----
+(if number == 1 { 2 * all } else { 0 })
+=>
+(if number == 1 { all } else { 0 })
+----
+        self.plans = Vec::new();
+        let Answer
+=>
+        let Answer
+----
+            rows = less(rows, at_most(drafts.len(), DRAFTS));
+=>
+            rows = less(rows, at_most(drafts.len(), 1));
+----
+lesser(lesser(DRAFTS, rows), 
+=>
+lesser(lesser(DRAFTS, writer.left), 
+----
+lesser(less(writer.left, 1), after)
+=>
+lesser(less(writer.left, 0), after)
+----
+less(less(self.limits.places, self.requests[place].at()), 1)
+=>
+less(less(self.limits.places, self.requests[place].at()), 0)
+----
+mem::replace(&mut self.plans[at], no_plan())
+=>
+mem::replace(&mut self.plans[0], no_plan())
+----
+        requests.push(Request::new(&[], Heat::Greedy, 0, 0));
+=>
+        requests.push(Request::new(&[], Heat::Greedy, 1, 0));
