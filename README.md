@@ -344,6 +344,12 @@ all ranks got the same orders, but for those of a `Map` without memory.
   computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
   One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
+  With the engine 3a969841… from 31981429, 32 of 33 passed in the same way.
+  - Two of these tests hold rank 0 for 30 ms before each `ppoll`, so that the movers' next answer is always there already.
+    Five streams run. With the repair, another client had its first word after one pass, 4 times of 4, and rank 0 heard the
+    word to stop before its second order. Without it, the client waited for 353 passes or got nothing within a minute, and the
+    stop came 3 to 11 seconds later than it should. `engine/src/look.rt` has a value that only the look at the clients makes
+    and that each order uses up, so the compiler refuses a loop that skips the clients.
 - The same test with the ARM64 engine on all four ranks (sha256 58ee65ca…, made from 34de140), in QEMU's user mode: 15
   of 18 tests passed. That was on a busy computer.
   - After twelve clients had left, the next one got a reset or an error instead of its answer. That came in the full

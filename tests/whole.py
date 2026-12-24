@@ -410,9 +410,9 @@ class Whole(unittest.TestCase):
 
     # ---- Rank 0, held at one of its calls
 
-    def hold(self, *holds, others=()):
+    def hold(self, *holds, others=(), shows=0):
         """From the next start on, strace writes down the calls of rank 0 and holds some of them: `holds` says which, as
-        its `inject` does. `others` is the same for the other ranks."""
+        its `inject` does. `others` is the same for the other ranks. Of lists and texts it writes `shows` items."""
         for rank in range(4):
             here = self.home(rank) / 'ds41-run'
             if not (here / 'held').exists(): (here / 'engine').rename(here / 'held')
@@ -420,7 +420,7 @@ class Whole(unittest.TestCase):
             (here / 'holds').write_text(' '.join(f'-e inject={one}' for one in (others if rank else holds)))
             # With -D the engine keeps its process and strace is another one, so signals go to the engine.
             self.write(here / 'engine', '#!/bin/bash\n'
-                f'here=$(dirname "$0")\nexec {STRACE} -D -s 0 $(< "$here/holds") -o "$here/calls" --argv0="$0" '
+                f'here=$(dirname "$0")\nexec {STRACE} -D -s {shows} $(< "$here/holds") -o "$here/calls" --argv0="$0" '
                 '-e trace=write,ppoll,getrandom,sendto,recvfrom,exit_group "$here/held" "$@"\n')
 
     def calls(self, rank=0):
@@ -1121,6 +1121,57 @@ class Whole(unittest.TestCase):
         self.works()
         self.at_once(6)
         self.stop()
+
+    def busy(self):
+        """Five streams, and the movers' next answer is always there already when rank 0 looks. In QEMU it is so slow by
+        itself. Natively each of its `ppoll`s begins 30 ms late, and the toys need less for an order."""
+        self.settings['DS41_MAX_SLOTS'] = '8'
+        if STRACE: self.hold('ppoll:delay_enter=30000', shows=32)
+        self.start()
+        streams = []
+        for number in range(5):
+            path, body, _, _ = self.request(random.Random(number), 'text', True, prompt=f'{number} streams', most=300,
+                                            sampled=False)
+            streams.append(Answer(path, {**body, 'max_tokens': 50000, 'ignore_eos': True}, limit=200 * SLOWER))
+        for stream in streams: stream.until(20)
+        return streams
+
+    @unittest.skipUnless(STRACE or SLOWER > 1, 'this needs strace, or an engine that is slow')
+    def test_a_client_while_rank_0_is_busy(self):
+        """Another client gets its first word after a few passes, though the movers' next answer is always there already."""
+        streams = self.busy()
+        path, body, tokens, want = self.request(random.Random(6), 'text', True, prompt='one more', most=20, sampled=False)
+        before, asked = streams[0].bytes.count(b'\n\n'), time.monotonic()
+        answer = Answer(path, body, limit=60 * SLOWER)
+        answer.until(1)
+        took = time.monotonic() - asked
+        # The first stream has had a token in each pass. Read what came until now, and one pass more.
+        streams[0].until(streams[0].bytes.count(b'\n\n') + 1)
+        passes = streams[0].bytes.count(b'\n\n') - before
+        print(f'after {passes} passes, {took:.2f} s ... ', end='', file=sys.stderr, flush=True)
+        self.assertLess(passes, 60, f'the first word came after {took:.1f} s')
+        self.check(answer.whole(), want, tokens, 'text', True)
+        for stream in streams: stream.leave()
+        self.works()
+        self.stop()
+
+    @unittest.skipUnless(STRACE or SLOWER > 1, 'this needs strace, or an engine that is slow')
+    def test_a_stop_while_rank_0_is_busy(self):
+        """Rank 0 hears the word to stop as well, before it gives more orders. The streams have 5 seconds more then, and
+        end with an error."""
+        streams = self.busy()
+        # Somebody has to read, or rank 0 gives the clients up.
+        for stream in streams: threading.Thread(target=stream.whole, daemon=True).start()
+        began = time.monotonic()
+        self.stop()
+        print(f'it took {time.monotonic() - began:.1f} s ... ', end='', file=sys.stderr, flush=True)
+        if not STRACE: return
+        calls = self.calls()
+        # The end of file 0 is that word, and the engine says in file 2 that it has heard it.
+        told = next(at for at, line in enumerate(calls) if line.startswith('ppoll(') and '{fd=0, revents=' in line)
+        heard = next(at for at, line in enumerate(calls) if at > told and line.startswith('write(2,'))
+        orders = sum(line.startswith('write(3,') for line in calls[told:heard])
+        self.assertLessEqual(orders, 1, 'it gave so many orders before it heard the word')
 
     @unittest.skipUnless(STRACE, 'this needs strace')
     def test_held_in_a_turn(self):
