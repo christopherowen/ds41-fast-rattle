@@ -107,13 +107,15 @@ CUresult cuGetErrorString(CUresult error, const char** out) { return cuGetErrorN
 
 CUresult cuModuleLoadDataEx(CUmodule* out, const void* image, unsigned, CUjit_option*, void**) {
     MAY_FAIL(CUDA_ERROR_INVALID_IMAGE);
-    // PTX is text that ends in a zero. Nothing else can say how big a kernel's arguments are.
+    // PTX is text that ends in a zero.
     const char* text = static_cast<const char*>(image);
-    if (!std::strstr(text, ".entry")) {
-        std::fprintf(stderr, "trace: a module isn't PTX\n");
-        return CUDA_ERROR_INVALID_IMAGE;
+    if (!read_cubin(text)) {
+        if (!std::strstr(text, ".entry")) {
+            std::fprintf(stderr, "trace: a module is neither PTX nor a cubin\n");
+            return CUDA_ERROR_INVALID_IMAGE;
+        }
+        read_ptx(text, std::strlen(text));
     }
-    read_ptx(text, std::strlen(text));
     *out = reinterpret_cast<CUmodule>(new int);
     return CUDA_SUCCESS;
 }

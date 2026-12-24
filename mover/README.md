@@ -78,8 +78,8 @@ program.mix_and_norm(
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
 `unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
-`cluster/ahead.rs` and the two programs in `bin`, and where kernels write to the ring's memory at the same time
-(`ring.rs`, `long/bands.rs`). A port of a phase needs none.
+`cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the ring's memory at
+the same time (`ring.rs`, `long/bands.rs`). A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -119,6 +119,9 @@ tests/trace/engram/build.sh ORIG ROWS                   # with `libmemory.so`, a
 tests/trace/engram/tables.sh ROWS TABLES
 SET="LD_PRELOAD=ROWS/libmemory.so TRACE_MEMINFO=TABLES/meminfo" python3 tests/trace/orders.py orders.{rank}.txt \
     rank{rank}.ds41 $R /dev/null mover/target/release/mover TABLES/engram_hash_meta_1214.bin TABLES
+bazel build //tests/stage_run                           # and where bazel can't run in this container, copy it here
+python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced rank{rank}.ds41 stage.{rank}.txt \
+    bazel-bin/tests/stage_run/stage_run RUNS SEED
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
@@ -171,6 +174,10 @@ of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRAC
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
+
+The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
+to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
+that is listed there, and in the comments of `stage`.
 
 The traces have no `Forget`, which asks nothing of CUDA. Only `orders.py` tries it. Nothing here tries `Load` for 8192
 rows.
@@ -246,6 +253,31 @@ without the other ranks, it would have to do this for each line above, with the 
 
 A bell that is missing should be named there with its kernel, rows and wave.
 
+### For the Sparks
+
+A Spark has an ARM64 processor, and memory pages of 64 KiB. `tools/mover-arm64.sh` builds the mover for it on an x86-64
+computer, without a network. No library of the Sparks is needed for that: the program names only `libc`, `libm` and
+`libgcc_s`, and opens `libcuda.so.1`, `libibverbs.so.1` and `libcublasLt.so.13` when it runs.
+
+```sh
+# In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
+ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
+# With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
+tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
+tests/trace/arm64.sh DIR rings X86 mixed 6
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 100
+tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
+```
+
+`check` compares the kernels in both programs, and they have to be the same text. The trace has to be the same as that
+of the x86-64 program too, line by line. Only the order of what the driver frees in the end may differ. QEMU runs on an
+x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
+or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
+
+In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
+too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
+but nobody has shown that this was it. If it comes again, keep the times of all four ranks.
+
 ## The pipes
 
 Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints
@@ -307,6 +339,7 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 33 to 39 | the ring's set-up |
 | 40 to 47 | images |
 | 48 to 55 | masks for grammars |
+| 56 to 63 | the drafter |
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
 The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
@@ -598,6 +631,8 @@ to do for it has the package's number:
 - Rows for the windows are sent from pinned memory, and in ds41-fast from vectors.
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
+- Threads on the host wait for the GPU and the cards with `yield`. So does ds41-fast by default. With `DS41_HOST_WFET=1`
+  its ring's thread sleeps with `WFET` after half a millisecond without work, which saves power. That isn't here.
 
 ## What the comparison found since
 

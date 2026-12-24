@@ -186,7 +186,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
 # The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
 # RAN=FOLDER keeps a list of the kernels that ran in each mover: `live.cpp`.
 LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
-        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': '200'}
+        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': os.environ.get('RING_SLOW', '200')}
 bad = 0
 def judge(what, fine, result):
     global bad
