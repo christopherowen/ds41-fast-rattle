@@ -7,7 +7,7 @@
 use crate::check;
 use crate::device::{Device, Stream};
 use crate::engram::fours::IMAGE;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, leaves_out};
 use crate::kernels::On;
 use crate::memory::{Buffer, Pinned, Read, Write};
 use crate::model::{ENGRAM_LAYERS, WINDOW};
@@ -312,8 +312,10 @@ impl Pass {
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
         (self.rows, self.is_few) = (rows, few);
+        // No order says yet which rows an image fills, and a token doesn't. The model can write this one like any other,
+        // and then it is text. Only the traced program says it with tokens, to compare the rest of such a pass.
         let is_image = |tokens: &[u32]| tokens.contains(&IMAGE);
-        self.has_images = work.parts.iter().any(|part| is_image(&part.tokens));
+        self.has_images = leaves_out() && work.parts.iter().any(|part| is_image(&part.tokens));
         check!(!(decodes && self.has_images), "an image in a decode pass");
         self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);

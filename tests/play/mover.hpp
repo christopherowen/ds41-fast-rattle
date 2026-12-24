@@ -346,7 +346,7 @@ public:
 private:
     int rank_ = 0;
     bool loaded_ = false, ended_ = false;
-    u32 most_ = 0, slab_ = 1, words_ = 2, few_ = kDecodes, memory_ = ~0u, mapped_ = 0, count_ = 0;
+    u32 most_ = 0, slab_ = 1, words_ = 2, image_ = 0, few_ = kDecodes, memory_ = ~0u, mapped_ = 0, count_ = 0;
     u32 pass_ = 0, running_ = 0;  // passes until now, and the one that runs, or 0
     std::vector<std::unique_ptr<Page>> pages_;
     std::array<Slot, kSlots> slots_;
@@ -363,7 +363,7 @@ private:
     std::map<u64, u32> says_;  // tokens that the model is to say, by the sums of all ranks
     u32 token_for(u64 sum) const {
         const auto told = says_.find(sum);
-        return told == says_.end() ? token_of(sum, words_) : told->second;
+        return told == says_.end() ? token_of(sum, words_, image_) : told->second;
     }
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
@@ -384,9 +384,9 @@ private:
         need(most_ == 8192 || most_ == 16384, "a pass has up to 8,192 or 16,384 rows");
         PLAY_NEED(slab_ > 0 && count_ > 0, "%u pages, and %u in a slab", count_, slab_);
         // How many tokens there are, how many rows a chunk may have that can't stop, how many slabs have
-        // memory, and how often a row has no numbers.
+        // memory, how often a row has no numbers and by what that is decided, and which part of the tokens is 129264.
         unsigned long long chance = this->chance;
-        need(sscanf(pack.c_str(), "toy %u %u %u %u %llu", &words_, &few_, &memory_, &bad_once, &chance) >= 1
+        need(sscanf(pack.c_str(), "toy %u %u %u %u %llu %u", &words_, &few_, &memory_, &bad_once, &chance, &image_) >= 1
             && words_ > 0, "no such model: " + pack);
         this->chance = chance;
         // More lines have a sum and the token that it means, for texts that the model is to say.
@@ -743,9 +743,8 @@ private:
                 "slot %u ends its prompt at %u of %u", part.slot, part.from + part.rows(), part.prompt);
             PLAY_NEED(!decodes || part.rows() <= kUnsure, "slot %u has %u rows in a decode pass", part.slot,
                 part.rows());
-            for (u32 token : part.tokens) PLAY_NEED(token < kVocabulary && (!decodes || token != kImage),
-                "%u isn't a token", token);
-            for (u32 token : part.drafts) PLAY_NEED(token < kVocabulary && token != kImage, "%u isn't a token", token);
+            for (u32 token : part.tokens) PLAY_NEED(token < kVocabulary, "%u isn't a token", token);
+            for (u32 token : part.drafts) PLAY_NEED(token < kVocabulary, "%u isn't a token", token);
             for (const List &table : part.tables) for (u32 number : table) page(number, "a table has");
             if (work.from == 0) {
                 PLAY_NEED(one.layer == 0, "slot %u starts a chunk, and its last one stopped before layer %u",
@@ -1127,7 +1126,8 @@ private:
             // The drafter is right three times of four, and surer when it is.
             const u64 guess = mix(mix(one.sample[0], one.at), 77);
             const bool wrong = guess % 4 == 0;
-            one.token = (token_of(sums[at], words_) + (wrong ? 1 : 0)) % words_;
+            const u32 right = token_of(sums[at], words_, image_);
+            one.token = wrong ? (right + 1) % words_ : right;
             one.made.push_back(one.token);
             one.sure.push_back(as_word((wrong ? 0.1f : 0.5f) + (guess >> 8) % 100 * 0.004f));
         }

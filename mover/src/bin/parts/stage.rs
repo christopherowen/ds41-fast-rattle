@@ -14,7 +14,7 @@ use mover::check;
 use mover::device::Device;
 use mover::engram::fours::IMAGE;
 use mover::engram::store::Store;
-use mover::error::{Error, Result, leave_out_what_is_missing};
+use mover::error::{Error, Result};
 use mover::kernels::Kernels;
 use mover::model::{LAYERS, PAGE};
 use mover::mover::Mover;
@@ -643,10 +643,8 @@ impl Run<'_> {
                 let holds = |part: &Rows| {
                     part.tables.iter().flatten().all(|page| seen.mapped.contains(&(page / SLAB)))
                 };
-                let is_image = |part: &Rows| part.tokens.iter().chain(&part.drafts).any(|&token| token == IMAGE);
                 add(of().any(|(part, _)| short(part)), "a table without a page for each entry");
                 add(of().any(|(part, _)| !holds(part)), "a page without memory");
-                add(of().any(|(part, _)| is_image(part)), "a row of an image, with nothing in it");
                 let left = |(part, asked): (&Rows, &Asked)| {
                     let known = seen.slot(part.slot);
                     known.whole > known.length && (decodes || asked.prompt < known.whole)
@@ -798,7 +796,6 @@ fn one(mover: &mut Mover, program: &str, seed: u64) -> Result<(BTreeMap<String, 
 
 /// All runs. It fails if one of them does.
 pub fn run(recorder: Recorder, pack: &str, out: &str, program: &str, runs: u64, seed: u64) -> Result<()> {
-    leave_out_what_is_missing();
     let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
         move |device: &Device, _: &Rc<Kernels>, rank: u32, _: usize| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
