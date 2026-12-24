@@ -558,6 +558,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures limits { self.new.limits ≡ self.old.limits }
         ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
+        ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
     {
         let mut at = 0;
