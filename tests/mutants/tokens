@@ -1,6 +1,10 @@
-return if more > 2 { 3 } else { 1 + more };
+return if third & NUMBER == 0 { 2 } else { 3 };
 =>
-return if more > 3 { 4 } else { 1 + more };
+return if third & NUMBER == 0 { 2 } else { 4 };
+----
+let Some((&third, _)) = rest.split_first() else { return 2 };
+=>
+let Some((&third, _)) = rest.split_first() else { return 1 };
 ----
 if kind & SIGN != 0 || kind & BLANK != 0 && run(rest, SIGN) > 0 {
 =>
