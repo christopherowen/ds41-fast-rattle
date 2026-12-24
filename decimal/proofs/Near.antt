@@ -2,13 +2,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Near where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.decimal.crate.proofs.Bigs use leb-common
 from Rattle.decimal.specs use Above, Below, IsNearest, infinity, scaled, units
 from RattleGenerated.Prelude use inl, inr, leb, not, ◌⊎◌
 from native.Bool use eqb, ltb
-from native.Nat use mul-le-mul, mul-le-mul_right, mul-lt-mul_of_pos_right
+from native.Nat use mul-le-mul, mul-le-mul_right, mul-lt-mul_of_pos_right, pow-add
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-eq_of_lt, mod-eq_of_lt
 from std.Bool use Bool, cond, false, true
+
+whole-power : (all by : ℕ) → by ≤ all → 2 ^ (all - by) * 2 ^ by ≡ 2 ^ all
+whole-power all by less = sym (pow-add 2 (all - by) by) ∙ ap (λ n. 2 ^ n) (omega only (less))
 
 mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
   pub units-small : (bits : ℕ) → bits < hidden → units hidden low ones bits ≡ bits
@@ -96,6 +100,94 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
           → units hidden low ones one ≤ units hidden low ones (suc other)
       go (inl same) _ = omega only (ap (units hidden low ones) same)
       go (inr still) before = omega only (before still, units-grow other)
+
+  pub units-next : (exponent left : ℕ) → left < hidden
+    → units hidden low ones (suc (left + hidden * suc exponent)) ≡ (hidden + left + 1) * 2 ^ exponent
+  units-next exponent left small = go (omega only (small))
+    where
+      go : (suc left < hidden) ⊎ (suc left ≡ hidden)
+        → units hidden low ones (suc (left + hidden * suc exponent)) ≡ (hidden + left + 1) * 2 ^ exponent
+      go (inl more) =
+          let same : hidden + suc left ≡ hidden + left + 1 = omega only in
+          let next : suc (left + hidden * suc exponent) ≡ suc left + hidden * suc exponent = omega only in
+          ap (units hidden low ones) next
+            ∙ (units-large (suc left) exponent more ∙ ap (λ n. n * 2 ^ exponent) same)
+      go (inr last) =
+          let next : suc (left + hidden * suc exponent) ≡ 0 + hidden * suc (suc exponent) = omega only (last) in
+          let doubled : (hidden + 0) * 2 ^ suc exponent ≡ (hidden + hidden) * 2 ^ exponent = omega only in
+          let whole : hidden + hidden ≡ hidden + left + 1 = omega only (last) in
+          ap (units hidden low ones) next
+            ∙ (units-large 0 (suc exponent) some ∙ (doubled ∙ ap (λ n. n * 2 ^ exponent) whole))
+
+  pub units-first : (bits : ℕ) → bits ≤ hidden → units hidden low ones bits ≡ bits
+  units-first bits less = go (omega only (less))
+    where
+      go : (bits < hidden) ⊎ (bits ≡ 0 + hidden * suc 0) → units hidden low ones bits ≡ bits
+      go (inl more) = units-small bits more
+      go (inr last) = ap (units hidden low ones) last ∙ (units-large 0 0 some ∙ omega only (last))
+
+  -- The digits of a float and of the next one, as multiples of the same power of two.
+  abbrev Pair : (bits digits twos : ℕ) → Type 0
+  Pair bits digits twos =
+      (units hidden low ones bits ≡ digits * 2 ^ twos) × (units hidden low ones (bits + 1) ≡ (digits + 1) * 2 ^ twos)
+
+  pub pair-small : (bits : ℕ) → bits < hidden → Pair bits bits 0
+  pair-small bits small =
+      (omega only (units-first bits (omega only (small))), omega only (units-first (bits + 1) (omega only (small))))
+
+  pub pair-large : (bits : ℕ) → hidden ≤ bits → Pair bits (hidden + bits % hidden) (bits / hidden - 1)
+  pair-large bits large =
+      (ap (units hidden low ones) is ∙ units-large (bits % hidden) (bits / hidden - 1) rest,
+        ap (units hidden low ones) next ∙ units-next (bits / hidden - 1) (bits % hidden) rest)
+    where
+      rest : bits % hidden < hidden
+      rest = native.Nat.mod-lt bits some
+      quotient : 0 < bits / hidden
+      quotient = native.Nat.div-pos large some
+      parts : hidden * (bits / hidden) + bits % hidden ≡ bits
+      parts = native.Nat.div-add-mod bits hidden
+      exponent : suc (bits / hidden - 1) ≡ bits / hidden
+      exponent = omega only (quotient)
+      is : bits ≡ bits % hidden + hidden * suc (bits / hidden - 1)
+      is = omega only (parts, ap (λ n. hidden * n) exponent)
+      next : bits + 1 ≡ suc (bits % hidden + hidden * suc (bits / hidden - 1))
+      next = omega only (is)
+
+  -- Both sides can be divided by the same power of two.
+  pub from-short : (bits digits twos by num den : ℕ) → Pair bits digits twos → by ≤ twos → by ≤ low
+    → leb (den * digits * 2 ^ (twos - by)) (num * 2 ^ (low - by))
+      ≡ leb (units hidden low ones bits * den) (num * 2 ^ low)
+  from-short bits digits twos by num den pair one other =
+      sym (leb-common (den * digits * 2 ^ (twos - by)) (num * 2 ^ (low - by)) (2 ^ by) (omega only))
+        ∙ (ap (λ n. leb n (num * 2 ^ (low - by) * 2 ^ by)) left ∙ ap (leb (units hidden low ones bits * den)) right)
+    where
+      left : den * digits * 2 ^ (twos - by) * 2 ^ by ≡ units hidden low ones bits * den
+      left = omega only (ap (λ n. den * digits * n) (whole-power twos by one), ap (λ n. n * den) pair.0)
+      right : num * 2 ^ (low - by) * 2 ^ by ≡ num * 2 ^ low
+      right = omega only (ap (λ n. num * n) (whole-power low by other))
+
+  mod _ (bits digits twos by num den both twice : ℕ) (pair : Pair bits digits twos) (one : by ≤ twos) (other : by ≤ low)
+    (both-is : both ≡ den * (2 * digits + 1) * 2 ^ (twos - by)) (twice-is : twice ≡ num * 2 * 2 ^ (low - by)) where
+    whole-both : both * 2 ^ by ≡ (units hidden low ones bits + units hidden low ones (bits + 1)) * den
+    whole-both =
+        omega only (ap (λ n. n * 2 ^ by) both-is, ap (λ n. den * (2 * digits + 1) * n) (whole-power twos by one),
+          ap (λ n. n * den) pair.0, ap (λ n. n * den) pair.1)
+
+    whole-twice : twice * 2 ^ by ≡ 2 * (num * 2 ^ low)
+    whole-twice =
+        omega only (ap (λ n. n * 2 ^ by) twice-is, ap (λ n. num * 2 * n) (whole-power low by other))
+
+    pub both-under : leb both twice
+      ≡ leb ((units hidden low ones bits + units hidden low ones (bits + 1)) * den) (2 * (num * 2 ^ low))
+    both-under =
+        sym (leb-common both twice (2 ^ by) (omega only)) ∙ (ap (λ n. leb n (twice * 2 ^ by)) whole-both
+          ∙ ap (leb ((units hidden low ones bits + units hidden low ones (bits + 1)) * den)) whole-twice)
+
+    pub both-over : leb twice both
+      ≡ leb (2 * (num * 2 ^ low)) ((units hidden low ones bits + units hidden low ones (bits + 1)) * den)
+    both-over =
+        sym (leb-common twice both (2 ^ by) (omega only)) ∙ (ap (λ n. leb n (both * 2 ^ by)) whole-twice
+          ∙ ap (leb (2 * (num * 2 ^ low))) whole-both)
 
   -- Only one float is the nearest.
   not-both : (num den one other : ℕ) → 0 < den → one < other → IsNearest hidden low ones num den one

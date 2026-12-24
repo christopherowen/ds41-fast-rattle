@@ -41,12 +41,12 @@ value-fits earlier (c ∷ rest) ((_, high), all) =
       {m₂ = 10 ^ length rest} (omega only (high)) (omega only) in
     omega only (value-fits (earlier * 10 + (c - 48)) rest all, more)
 
--- Nine zeros at once.
-pub tens-nine : (out left whole : ℕ) → 9 ≤ left → out * 10 ^ left ≡ whole
-  → (out * 1000000000 + 0) * 10 ^ (left - 9) ≡ whole
-tens-nine out left whole enough so-far =
-    let parts : left ≡ 9 + (left - 9) = omega only (enough) in
-    let split : 10 ^ left ≡ 10 ^ 9 * 10 ^ (left - 9) = ap (λ n. 10 ^ n) parts ∙ pow-add 10 9 (left - 9) in
+-- 19 zeros at once.
+pub tens-far : (out left whole : ℕ) → 19 ≤ left → out * 10 ^ left ≡ whole
+  → out * 10000000000000000000 * 10 ^ (left - 19) ≡ whole
+tens-far out left whole enough so-far =
+    let parts : left ≡ 19 + (left - 19) = omega only (enough) in
+    let split : 10 ^ left ≡ 10 ^ 19 * 10 ^ (left - 19) = ap (λ n. 10 ^ n) parts ∙ pow-add 10 19 (left - 19) in
     omega only (ap (λ n. out * n) split, so-far)
 
 pub value-some : (digits : List ℕ) (first : ℕ) (rest : List ℕ) → digits ≡ first ∷ rest → 48 < first

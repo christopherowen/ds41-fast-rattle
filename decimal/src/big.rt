@@ -97,8 +97,16 @@ pub fn shifted(number: &[u32], by: usize) -> Vec<u32>
 pub fn times_long(number: &[u32], by: u64) -> Vec<u32>
     ensures { big result ≡ big number.now * by }
 {
-    let high = shifted(&times(number, (by / LIMB) as u32, 0), 32);
-    plus(&times(number, (by % LIMB) as u32, 0), &high)
+    let mut out: Vec<u32> = Vec::with_capacity(number.len().saturating_add(2));
+    let mut carry: u64 = 0;
+    for &low in number {
+        let sum = low as u128 * by as u128 + carry as u128;
+        out.push((sum % LIMB as u128) as u32);
+        carry = (sum / LIMB as u128) as u64;
+    }
+    out.push((carry % LIMB) as u32);
+    out.push((carry / LIMB) as u32);
+    out
 }
 
 /// If `one` isn't above `other`.

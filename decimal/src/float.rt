@@ -9,7 +9,7 @@ ghost {
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.Option use some };
 
-use crate::big::times;
+use crate::big::{times, times_long};
 use crate::nearest::{guess, nearest, Format, DOUBLE, SINGLE};
 use crate::number::{read, Number};
 use crate::{Both, Size};
@@ -27,17 +27,17 @@ pub fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
 {
     let mut out = number;
     let mut left = by;
-    while left >= 9 {
-        out = times(&out, 1_000_000_000, 0);
-        left -= 9;
+    while left >= 19 {
+        out = times_long(&out, 10_000_000_000_000_000_000);
+        left -= 19;
     }
-    let mut scale: u32 = 1;
+    let mut scale: u64 = 1;
     let mut rest = left;
     while rest > 0 {
         scale *= 10;
         rest -= 1;
     }
-    times(&out, scale, 0)
+    times_long(&out, scale)
 }
 
 /// The value of the digits from a place on.

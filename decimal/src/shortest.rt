@@ -1,32 +1,51 @@
 //! The fewest digits that mean a float.
 
-ghost { from Rattle.decimal.specs use AreScales, IsShortest, big, found, low_at, picked, short_of, size, step, within };
-ghost { from RattleGenerated.Prelude use None, Some };
+ghost {
+    from Rattle.decimal.specs use
+        AreEnds, AreScales, IsShortest, big, found, picked, short_of, size, step, twos, unit
+};
+ghost { from RattleGenerated.Prelude use None, Some, leb };
 ghost { from std.Bool use cond, not };
 
-use crate::big::{at_most, plus, shifted, times, times_long};
+use crate::big::{at_most, shifted, times_long};
 use crate::float::tens;
-use crate::nearest::{guess_whole, units_of, DOUBLE};
+use crate::nearest::guess_whole;
 use crate::Short;
 use std::vec::Vec;
 
 /// The bits of 1 as an exponent.
 const HIDDEN: u64 = 4_503_599_627_370_496;
 
-/// What is compared at a place. All of it is `10 ^ more` times too large, so that `unit` can stay as it is.
+/// What is compared at a place, all of it divided by the same number, so that it is as short as can be.
 #[total]
 #[derive(Drop)]
 pub struct Scales {
     /// One digit at the place.
     pub unit: Vec<u32>,
-    /// The float.
-    pub value: Vec<u32>,
-    /// The sum of the float and the one before.
-    pub before: Vec<u32>,
-    /// The sum of the float and the one after.
-    pub after: Vec<u32>,
+    /// `2 ^ twos` least floats. The float and the ones beside it are less than `2 ^ 54` times that.
+    pub one: Vec<u32>,
     pub place: u32,
-    pub more: u32,
+}
+
+/// How often one number fits into another, and if nothing is left.
+#[total]
+#[derive(Clone, Copy)]
+struct Quotient {
+    whole: u64,
+    is_all: bool,
+}
+
+/// What decides which digits read as a float, counted in digits at a place.
+#[total]
+#[derive(Clone, Copy)]
+pub struct Ends {
+    /// Twice the float, without what is behind the point.
+    pub twice: u64,
+    /// Twice the least number that reads as the float.
+    pub first: u64,
+    /// Twice the largest one.
+    pub last: u64,
+    pub place: u32,
 }
 
 /// Near the place of the last one of 17 digits. It is only a guess, and nothing is claimed.
@@ -48,68 +67,118 @@ fn guess_place(bits: u64) -> u32
     if place > 692 { 692 } else { place as u32 }
 }
 
-/// The place of the last one of 17 digits. So many are always enough.
+/// What the float before the one with these bits is a multiple of, and so are this one and the next: 2 to the result.
 #[total]
-fn last_scales(bits: u64) -> Scales
+fn twos_of(bits: u64) -> u64
+    ensures { result ≡ twos bits }
+{
+    (bits.saturating_sub(1) / HIDDEN).saturating_sub(1)
+}
+
+/// How many times `2 ^ by` least floats the bits stand for.
+#[total]
+fn digits_over(bits: u64, by: u64) -> u64
+    requires { by ≤ bits / 4503599627370496 - 1 × bits / 4503599627370496 - 1 ≤ by + 1 }
+    ensures { (result * 2 ^ by ≡ unit bits) × (result < 2 ^ 54) }
+{
+    if bits < HIDDEN {
+        return bits;
+    }
+    let digits = HIDDEN + bits % HIDDEN;
+    if bits / HIDDEN - 1 > by { 2 * digits } else { digits }
+}
+
+/// `10 ^ by`
+#[total]
+fn power(by: u64) -> Vec<u32>
+    ensures { big result ≡ 10 ^ by }
+{
+    let mut one: Vec<u32> = Vec::new();
+    one.push(1);
+    tens(one, by)
+}
+
+#[total]
+fn scales_at(bits: u64, place: u32) -> Scales
+    ensures { AreScales bits result }
+    ensures place { result.place ≡ place }
+{
+    let twos = twos_of(bits);
+    let (by_ten, by_two) = (place.min(400), twos.min(1074));
+    Scales {
+        unit: shifted(&power((place - by_ten) as u64), (1074 - by_two) as usize),
+        one: shifted(&power((400 - by_ten) as u64), (twos - by_two) as usize),
+        place,
+    }
+}
+
+/// If the float with these bits has as many digits at the place. `digits` are what it stands for, in `scales.one`.
+#[total]
+fn reaches(bits: u64, digits: u64, scales: &Scales, many: u64) -> bool
+    requires { AreScales bits scales.now × digits * 2 ^ twos bits ≡ unit bits }
+    ensures { result ≡ leb (many * step scales.now.place) (size bits) }
+{
+    at_most(&times_long(&scales.unit, many), &times_long(&scales.one, digits))
+}
+
+/// A place where the float has 17 digits or 18.
+#[total]
+fn first_scales(bits: u64) -> Scales
     requires { 0 < bits × bits < 9218868437227405312 }
     ensures scaled { AreScales bits result }
     ensures place {
-        0 < result.place × result.place ≤ 692 × step (result.place + 16) ≤ size bits
-          × size bits < step (result.place + 17)
+        10 ^ 16 * step result.place ≤ size bits × size bits < 10 ^ 18 * step result.place × result.place ≤ 692
     }
 {
-    let mut one: Vec<u32> = Vec::new();
-    one.push(1);
-    let mut den = tens(one, 400);
-    let mut value = units_of(DOUBLE, bits, &den);
-    let mut place = guess_place(bits);
-    let mut one: Vec<u32> = Vec::new();
-    one.push(1);
-    let mut unit = shifted(&tens(one, place as u64), 1074);
-    while at_most(&times_long(&unit, 100_000_000_000_000_000), &value) {
-        unit = times(&unit, 10, 0);
-        place += 1;
+    let digits = digits_over(bits, twos_of(bits));
+    // The guess is right for each float, so that the loops only make sure of it.
+    let mut scales = scales_at(bits, guess_place(bits));
+    'up: while reaches(bits, digits, &scales, 1_000_000_000_000_000_000) {
+        scales = scales_at(bits, scales.place + 1);
     }
-    let mut more: u32 = 0;
-    'down: while !at_most(&times_long(&unit, 10_000_000_000_000_000), &value) {
-        value = times(&value, 10, 0);
-        den = times(&den, 10, 0);
-        place -= 1;
-        more += 1;
+    'down: while !reaches(bits, digits, &scales, 10_000_000_000_000_000) {
+        scales = scales_at(bits, scales.place - 1);
     }
-    let before = plus(&units_of(DOUBLE, bits - 1, &den), &value);
-    let after = plus(&value, &units_of(DOUBLE, bits + 1, &den));
-    Scales { unit, value, before, after, place, more }
+    scales
 }
 
-/// One place further to the left.
+/// How often `by` fits into `number`.
 #[total]
-fn coarser(scales: Scales) -> Scales
-    requires { scales.place < 1000 }
-    ensures place { result.place ≡ scales.place + 1 }
-    ensures scaled { (bits : ℕ) → AreScales bits scales → AreScales bits result }
+fn quotient(number: &[u32], by: &[u32]) -> Quotient
+    requires { big number.now < 10 ^ 19 * big by.now }
+    ensures fits { result.whole * big by.now ≤ big number.now }
+    ensures ends { big number.now < (result.whole + 1) * big by.now }
+    ensures all { result.is_all ≡ leb (big number.now) (result.whole * big by.now) }
 {
-    let unit = times(&scales.unit, 10, 0);
-    Scales {
-        unit,
-        value: scales.value,
-        before: scales.before,
-        after: scales.after,
-        place: scales.place + 1,
-        more: scales.more,
+    // It is one too many or one too few at most, so that both loops are short.
+    let mut whole = guess_whole(number, by).min(10_000_000_000_000_000_000);
+    'down: while whole > 0 && !at_most(&times_long(by, whole), number) {
+        whole -= 1;
     }
+    'up: while at_most(&times_long(by, whole + 1), number) {
+        whole += 1;
+    }
+    let is_all = at_most(number, &times_long(by, whole));
+    Quotient { whole, is_all }
 }
 
-/// If twice a number reads as the float with these bits. In the middle of two floats it is the one with even bits.
+/// What the search needs of the float.
 #[total]
-fn is_within(bits: u64, twice: &[u32], before: &[u32], after: &[u32]) -> bool
-    ensures { result ≡ within bits (big twice.now) (big before.now) (big after.now) }
+fn ends_of(bits: u64) -> Ends
+    requires { 0 < bits × bits < 9218868437227405312 }
+    ensures { AreEnds bits result }
 {
-    if bits % 2 == 1 {
-        !at_most(twice, before) && !at_most(after, twice)
-    } else {
-        at_most(before, twice) && at_most(twice, after)
-    }
+    let scales = first_scales(bits);
+    let twos = twos_of(bits);
+    let digits = digits_over(bits, twos);
+    let twice = quotient(&times_long(&scales.one, 2 * digits), &scales.unit);
+    let before = quotient(&times_long(&scales.one, digits_over(bits - 1, twos) + digits), &scales.unit);
+    let after = quotient(&times_long(&scales.one, digits + digits_over(bits + 1, twos)), &scales.unit);
+    // In the middle of two floats a number reads as the one with even bits.
+    let is_odd = bits % 2 == 1;
+    let first = if is_odd || !before.is_all { before.whole + 1 } else { before.whole };
+    let last = if is_odd && after.is_all { after.whole.saturating_sub(1) } else { after.whole };
+    Ends { twice: twice.whole, first, last, place: scales.place }
 }
 
 /// `low` or the next one, or neither. `is_nearer` says that `low` is the nearer one of them.
@@ -126,57 +195,46 @@ fn chosen(low: u64, is_below: bool, is_above: bool, is_nearer: bool) -> Option<u
     if is_above { Some(low + 1) } else { None }
 }
 
-/// The digits at this place that read as the float, if there are any.
+/// The digits that read as the float, if there are any where one digit is `tens` times as large as at `ends.place`.
 #[total]
-fn digits_at(bits: u64, scales: &Scales, low: u64) -> Option<u64>
-    requires { AreScales bits scales.now × low ≡ low_at bits scales.now.place × low < 10 ^ 18 }
-    ensures { result ≡ cond (found bits scales.now.place) (Some (picked bits scales.now.place)) None }
-{
-    let below = times_long(&scales.unit, 2 * low);
-    let middle = plus(&below, &scales.unit);
-    let above = plus(&middle, &scales.unit);
-    let is_below = is_within(bits, &below, &scales.before, &scales.after);
-    let is_above = is_within(bits, &above, &scales.before, &scales.after);
-    let is_nearer = !at_most(&middle, &times(&scales.value, 2, 0));
-    chosen(low, is_below, is_above, is_nearer)
-}
-
-/// The digits at a place that aren't above the float, if there are 17 of them.
-#[total]
-fn low_of(bits: u64, scales: &Scales) -> u64
-    requires { AreScales bits scales.now × size bits < 10 ^ 17 * step scales.now.place }
-    ensures { result ≡ low_at bits scales.now.place }
-{
-    // It is one too many or one too few at most, so that both loops are short.
-    let mut low = guess_whole(&scales.value, &scales.unit).min(100_000_000_000_000_000);
-    'down: while low > 0 && !at_most(&times_long(&scales.unit, low), &scales.value) {
-        low -= 1;
+fn digits_at(ends: &Ends, tens: u64) -> Option<u64>
+    requires { 0 < tens × tens ≤ 10 ^ 19 }
+    requires few { ends.now.twice < 2 * 10 ^ 18 × 0 < ends.now.first × ends.now.last < 10 ^ 19 }
+    ensures found {
+        (bits more : ℕ) → AreEnds bits ends.now → tens ≡ 10 ^ more
+          → result ≡ cond (found bits (ends.now.place + more)) (Some (picked bits (ends.now.place + more))) None
     }
-    while at_most(&times_long(&scales.unit, low + 1), &scales.value) {
-        low += 1;
-    }
-    low
+    ensures few { (digits : ℕ) → result ≡ Some digits → tens < 5 * 10 ^ 18 }
+{
+    let low = ends.twice / 2 / tens;
+    let below = 2 * low * tens;
+    // If this is too large for 64 bits, it is above `ends.last` anyway.
+    let above = below.saturating_add(tens).saturating_add(tens);
+    let is_below = ends.first <= below && below <= ends.last;
+    let is_above = ends.first <= above && above <= ends.last;
+    chosen(low, is_below, is_above, ends.twice < below + tens)
 }
 
 /// The shortest decimal number that reads as the `f64` with these bits, and the one nearest to it if there are several.
 ///
 /// `{:e}` of the original writes the same digits. 17 of them are always enough. If fewer are too, they are found one
-/// place after the other.
+/// place after the other. Only `ends_of` takes long numbers.
 #[total]
 pub fn shortest(bits: u64) -> Short
     requires { 0 < bits × bits < 9218868437227405312 }
     ensures value { result ≡ short_of bits }
     ensures fewest { IsShortest bits result }
 {
-    let mut scales = last_scales(bits);
-    let mut low = low_of(bits, &scales);
+    let ends = ends_of(bits);
+    let mut tens: u64 = 1;
+    let mut place = ends.place;
     let mut best = Short { digits: 0, place: 0 };
     'place: loop {
-        let Some(digits) = digits_at(bits, &scales, low) else {
+        let Some(digits) = digits_at(&ends, tens) else {
             return best;
         };
-        best = Short { digits, place: scales.place };
-        scales = coarser(scales);
-        low /= 10;
+        best = Short { digits, place };
+        tens *= 10;
+        place += 1;
     }
 }

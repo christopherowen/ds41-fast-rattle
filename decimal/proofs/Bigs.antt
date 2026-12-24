@@ -5,8 +5,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌
 from Rattle.decimal.specs use big, limb, weight
 from RattleGenerated.Prelude use None, Option, Some, leb
 from native.List use get_elem?, get_or, length, length-append, take, take_of_length-le
-from native.Nat use mul-le-mul, pow-add
-from std.Bool use false, true
+from native.Nat use mul-le-mul, mul-le-mul_right, mul-lt-mul_of_pos_right, pow-add
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -183,3 +183,47 @@ doubled scale (suc more) left _ small is =
     let most : 2 ^ left ≤ 2 ^ 31 = powers-rise left 31 (omega only (small)) in
     let fewer : suc more - 1 ≡ more = omega only in
     (omega only (same, least, most), ap (λ n. scale * 2 * 2 ^ n) fewer ∙ same)
+
+-- ---- Times 64 bits
+
+abbrev pub long : ℕ
+long = 18446744073709551616
+
+pub long-on : (out rest : List ℕ) (low by carry : ℕ) → low < limb → by < long → carry < long
+    → ((low * by + carry) / limb < long)
+      × (big (out ++ [ (low * by + carry) % limb ]) + weight (length (out ++ [ (low * by + carry) % limb ])) *
+        (big rest * by + (low * by + carry) / limb)
+        ≡ big out + weight (length out) * (big (low ∷ rest) * by + carry))
+long-on out rest low by carry low-fits by-fits carry-fits =
+    let product : low * by ≤ (limb - 1) * (long - 1) = mul-le-mul {n₁ = low} {m₁ = by} {n₂ = limb - 1} {m₂ = long - 1}
+      (omega only low-fits) (omega only by-fits) in
+    let split : low * by + carry ≡ limb * ((low * by + carry) / limb) + (low * by + carry) % limb = omega only in
+    let step : big out + weight (length out) * ((low * by + carry) % limb)
+        + limb * weight (length out) * (big rest * by + (low * by + carry) / limb)
+          ≡ big out + weight (length out) * ((low + limb * big rest) * by + carry) =
+        omega only (ap (λ sum. weight (length out) * sum) split) in
+    (omega only (product, carry-fits), grind only (step, big-pushed out ((low * by + carry) % limb),
+      length-append out [ (low * by + carry) % limb ]))
+
+pub long-end : (out : List ℕ) (carry : ℕ)
+  → big ((out ++ [ carry % limb ]) ++ [ carry / limb ]) ≡ big out + weight (length out) * (0 + carry)
+long-end out carry =
+    let first = big-pushed out (carry % limb) in
+    let last = big-pushed (out ++ [ carry % limb ]) (carry / limb) in
+    let len : weight (length (out ++ [ carry % limb ])) ≡ limb * weight (length out) = grind only
+      (length-append out [ carry % limb ]) in
+    let split : carry ≡ limb * (carry / limb) + carry % limb = omega only in
+    omega only (first, last, ap (λ n. n * (carry / limb)) len, ap (λ n. weight (length out) * n) split)
+
+-- ---- A common factor
+
+pub leb-common : (a b c : ℕ) → 0 < c → leb (a * c) (b * c) ≡ leb a b
+leb-common a b c more = go (leb a b) refl
+  where
+    go : (is : Bool) → leb a b ≡ is → leb (a * c) (b * c) ≡ is
+    go true is =
+        let less : a ≤ b = grind only (is) in
+        let product = mul-le-mul_right c less in grind only (product)
+    go false is =
+        let less : b < a = grind only (is) in
+        let product = mul-lt-mul_of_pos_right {k = c} less more in grind only (product)

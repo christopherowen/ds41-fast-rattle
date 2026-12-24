@@ -182,7 +182,8 @@ step-up bits = go (bits / half) (bits % half) (omega only) (omega only)
 -- ---- Few digits
 
 mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 1000000000000000) (last : 0 < digits % 10)
-  (low-place : 77 ≤ place) (high-place : place ≤ 692) (is : Reads bits digits place) where
+  (low-place : 77 ≤ place) (high-place : place ≤ 708)
+  (high : digits * 10 ^ (place - 692) < 17976931348623157) (is : Reads bits digits place) where
   abbrev s : ℕ
   s = step place
 
@@ -223,15 +224,30 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
       go (inl less) = less
       go (inr same) = absurd (never bits same is.1)
         where
-          most : s ≤ 10 ^ 692 * 2 ^ 1074
-          most = mul-le-mul_right (2 ^ 1074) (native.Nat.pow-le-pow_right {n = 10} (omega only) high-place)
-          known : 2 * (1000000000000000 * (10 ^ 692 * 2 ^ 1074)) < unit infinite * 10 ^ 400
+          -- As a number at the place 692 or more to the right.
+          moved : digits * 10 ^ place ≤ digits * 10 ^ (place - 692) * 10 ^ 692
+          moved =
+              let further : 10 ^ place ≤ 10 ^ (place - 692 + 692) =
+                  native.Nat.pow-le-pow_right {n = 10} (omega only) (omega only) in
+              let parts : 10 ^ place ≤ 10 ^ (place - 692) * 10 ^ 692 =
+                  subst (λ n. 10 ^ place ≤ n) (pow-add 10 (place - 692) 692) further in
+              omega only (mul-le-mul_left digits parts)
+          most : here ≤ 17976931348623156 * 10 ^ 692 * 2 ^ 1074
+          most =
+              let below : digits * 10 ^ (place - 692) * 10 ^ 692 ≤ 17976931348623156 * 10 ^ 692 =
+                  mul-le-mul_right (10 ^ 692) (omega only (high)) in
+              let all : digits * 10 ^ place * 2 ^ 1074 ≤ 17976931348623156 * 10 ^ 692 * 2 ^ 1074 =
+                  mul-le-mul_right (2 ^ 1074) (omega only (moved, below)) in
+              omega only (all)
+          known : 2 * (17976931348623156 * 10 ^ 692 * 2 ^ 1074) < (unit (infinite - 1) + unit infinite) * 10 ^ 400
           known = grind only
           never : (bits : ℕ) → bits ≡ infinite → Above half 1074 2047 (digits * 10 ^ place) (10 ^ 400) bits → ⊥
           never zero is _ = omega only (is)
           never (suc before) same above =
               let last-unit : unit (suc before) * ten ≡ unit infinite * ten = ap (λ n. unit n * ten) same in
-              omega only (above, last-unit, known, most, few-steps)
+              let other-unit : unit before * ten ≡ unit (infinite - 1) * ten =
+                  ap (λ n. unit n * ten) (omega only (same)) in
+              omega only (above, last-unit, other-unit, known, most)
 
   before-is : suc (bits - 1) ≡ bits
   before-is = omega only (some-bits)
@@ -392,15 +408,16 @@ plain-same digits zeros up down place is =
 
 pub is-plain : (seen : number-Number) (value zeros place : ℕ) → length seen.digits ≤ 1100
     → value * 10 ^ zeros ≡ value_after 0 seen.digits → 0 < value → value < 1000000000000000 → 0 < value % 10
-      → 77 ≤ place → place ≤ 692 → seen.exponent ≤ 1000000000000000 → seen.places ≤ 4294967296
+      → 77 ≤ place → place ≤ 708 → value * 10 ^ (place - 692) < 17976931348623157
+        → seen.exponent ≤ 1000000000000000 → seen.places ≤ 4294967296
         → place + (seen.places + cond seen.falls seen.exponent 0)
             ≡ 400 + zeros + cond seen.falls 0 seen.exponent
           → zeros ≤ 1100 → IsPlain seen (record { digits = value; place = place; })
-is-plain seen value zeros place short whole there few last low-place high-place most-exponent most-places at
+is-plain seen value zeros place short whole there few last low-place high-place high most-exponent most-places at
   most-zeros n sees =
-    (few-digits, some-bits value place bits there few last low-place high-place is,
-      finite-bits value place bits there few last low-place high-place is,
-      plain-short value place bits there few last low-place high-place is)
+    (few-digits, some-bits value place bits there few last low-place high-place high is,
+      finite-bits value place bits there few last low-place high-place high is,
+      plain-short value place bits there few last low-place high-place high is)
   where
     bits : ℕ
     bits = nearest_to (num n) (den n)
