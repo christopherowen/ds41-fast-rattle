@@ -130,15 +130,16 @@ std::function<void()> ran(const Launch& l) {
     std::string line, name;
     std::getline(lines, line);
     std::vector<uint8_t> params;
-    const bool only_waits = no_copies &&
-        (symbol == "wait_for_peers_and_fetch" || symbol == "wait_for_quarters_and_fetch");
+    const std::string fetches = "_and_fetch";
+    const bool only_waits = no_copies && symbol.size() > fetches.size() &&
+        symbol.compare(symbol.size() - fetches.size(), fetches.size(), fetches) == 0;
     for (size_t i = 0; std::getline(lines, line); ++i) {
         size_t at = 0, size = 0;
         std::istringstream(line) >> name >> at >> size;
         if (i >= l.kernel->sizes.size() || l.kernel->sizes[i] != size) stop(symbol + " has other parameters");
         params.resize(std::max(params.size(), at + size));
         std::memcpy(params.data() + at, l.arguments[i], size);
-        // The lengths of `first` and `second`, and `head_bytes`. A slice is an address and a length.
+        // The lengths of `first` and `second`, and `head_bytes` where there is one. A slice is an address and a length.
         if (only_waits && (i == 5 || i == 7 || i == 14)) std::memset(params.data() + at, 0, size);
     }
     const std::vector<int> grid(l.grid, l.grid + 3), block(l.block, l.block + 3);
