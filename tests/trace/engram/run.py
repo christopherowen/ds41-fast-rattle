@@ -4,7 +4,8 @@
     run.py PROGRAMS FOLDER KIND [COUNT] [SEED]
 
 PROGRAMS holds `libibverbs.so.1` (tests/trace/verbs), `libdisk.so` (tests/trace/disk), `files` (files.cpp) and
-`engram_rank` of `mover-engram`. FOLDER gets the tables, which take 300 MB for each of the two kinds.
+`engram_rank` of `mover-engram`. FOLDER gets the tables, which take 300 MB on a disk for each of the two kinds. In a file
+system in memory, with pages of 64 KiB, that is 5 GB.
 
 - `right` runs COUNT scripts that should end well, with other tables, sizes of the cache and delays. `io_uring` is a
   stand-in too. With CLOCKS=1 it says of each script at which fetch a rank was latest, and why.
@@ -12,7 +13,9 @@ PROGRAMS holds `libibverbs.so.1` (tests/trace/verbs), `libdisk.so` (tests/trace/
   for CUDA, and `libkernel.so` does what the kernel would do.
 - `broken` lets something go wrong in one rank, and looks at how all of them end.
 - `memory` looks at the memory of ranks that read COUNT times as many rows as their caches keep.
-- `gpu` is `right` followed by the two kernels on one GPU. Only the ranks get the stand-ins, not `gpu`."""
+- `gpu` is `right` followed by the two kernels on one GPU. Only the ranks get the stand-ins, not `gpu`.
+
+With REAL_DISK=1, `right` and `gpu` read FOLDER with the system's `io_uring`. A container may not have that."""
 import hashlib, os, random, re, shutil, struct, subprocess, sys, time
 
 programs, top, kind = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
@@ -183,8 +186,13 @@ def failed(what, said, codes, why):
     for text in said: print("    " + "\n    ".join(text.strip().splitlines()[-3:]))
 
 if kind == "gpu" and count < 1: sys.exit("the GPU test needs at least one script")
-folders = {version: make(version) for version in (1, 2)}
+# Those who compare rows take one kind for each script, and so may need only one.
+some_of = {seed % 2 + 1 for seed in range(seed0, seed0 + count)} if kind in ("right", "mover", "gpu") else {1, 2}
+folders = {version: make(version) for version in some_of}
 disk = {"LD_PRELOAD": f"{programs}/libdisk.so"}
+if os.environ.get("REAL_DISK"):
+    if kind not in ("right", "gpu"): sys.exit(f"{kind} needs the stand-in for the disk")
+    disk = {}
 if kind in ("right", "mover", "gpu"):
     rows = 0
     # `libkernel.so` finds the stand-in for CUDA only if that is there from the start.

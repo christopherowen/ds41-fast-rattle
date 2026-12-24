@@ -64,32 +64,69 @@ tests/digests/both.sh BUILT OBJ PTX TRACED FOLDER   # the mover and ds41-fast wi
 | :--- | :--- |
 | `four.py` | Four movers with the program `digests` agree in all rows of a prompt with 48 tokens, both times. If one rank has another bit after a layer, `first.py` names that rank, layer and row. Few kernels run there, so all other numbers are zero |
 | `mistakes.py` | `first.py` finds each of 21 mistakes that are put into such logs, or lets those pass that aren't any |
-| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer, and the mover and ds41-fast write the same digests |
+| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer. With prompts of 4, 48 and 1000 tokens the mover and ds41-fast write the same digests as each rank. Attention and the experts don't run there, so it says nothing about them. In the prompt of 1000 the ranks swap rows, and there each gets its own ones back, so it doesn't show that the right rows arrive |
 
 `both.sh` needs PTX of ds41-fast that is optimized as for a Spark. With what `tests/trace/build.sh` makes, some rows had one
 number that was rounded another way: there the compiler doesn't put a product and a sum into one step.
 
 ## Building the patched ds41-fast on a Spark
 
-From its `docs/running.md`. **Nobody has done it with the patch.**
+**This is untested on ARM64.** The steps are those of ds41-fast's `docs/running.md`, with the patch in between. They make
+`~/ds41-run/libds41_fast_digests.so`, and touch no other file there. First copy `tests/digests/ds41-fast.patch` from here into
+the home folder of one Spark. Then paste this there:
 
 ```sh
-git checkout d29e908 && git apply tests/digests/ds41-fast.patch      # the patch is from this repository
-make -B lib-cuda                                                     # makes build/libds41_fast.so
+(
+set -euo pipefail
+test "$(dpkg --print-architecture)" = arm64
+git clone https://github.com/knapcio/ds41-fast.git ~/ds41-fast-digests
+cd ~/ds41-fast-digests
+git checkout d29e9081ac8ccb073f81eedb3352386a85a781fa
+git apply ~/ds41-fast.patch
+
+# nvcc 13.5.79 in a folder of its own. /usr/local/cuda stays as it is.
+root=~/toolchains/ds41-cuda135; cuda=$root/root/usr/local/cuda-13.5
+if [ ! -x $cuda/bin/nvcc ]; then
+  mkdir -p $root/debs $root/root
+  (cd $root/debs && apt-get download cuda-nvcc-13-5=13.5.79-1 cuda-crt-13-5=13.5.79-1 libnvvm-13-5=13.5.79-1 \
+    libnvptxcompiler-13-5=13.5.79-1 cuda-cudart-13-5=13.5.76-1 cuda-cudart-dev-13-5=13.5.76-1 \
+    cuda-culibos-dev-13-5=13.5.76-1 cuda-driver-dev-13-5=13.5.76-1 cccl-13-5=13.3.5.0.6-1 \
+    cuda-cuobjdump-13-5=13.5.76-1 cuda-nvdisasm-13-5=13.5.76-1 cuda-nvtx-13-5=13.5.76-1 \
+    libcublas-13-5=13.11.0.59-1 libcublas-dev-13-5=13.11.0.59-1
+  for each in ./*.deb; do dpkg-deb -x "$each" $root/root; done)
+fi
+make cuda-toolchain-check CUDA_HOME=$cuda EXPECTED_NVCC=V13.5.79
+
+flags='-std=c++17 -O3 -gencode arch=compute_121a,code=sm_121a -I. -Iinclude'
+flags+=' --ftz=false --prec-div=true --prec-sqrt=true --fmad=true'
+# For a ring of cables, add SPARKNET_DIR=... with the folder of dgx-spark-networking to this line.
+make -B -j1 lib-cuda BUILD=build-135 CUDA_HOME=$cuda NVCC_FLAGS="$flags"
+grep -qa 'digest rows' build-135/libds41_fast.so      # else the patch isn't in it
+mkdir -p ~/ds41-run
+install -m 644 build-135/libds41_fast.so ~/ds41-run/libds41_fast_digests.so
+sha256sum ~/ds41-run/libds41_fast_digests.so
+)
 ```
 
-| What | Which |
-| :--- | :--- |
-| Compiler | nvcc 13.0.88 in `/usr/local/cuda`, which is its default |
-| For the numbers in its README | nvcc 13.5.79 beside it, from Debian packages, with `BUILD=build-135`, `CUDA_HOME` and `NVCC_FLAGS` as in `docs/running.md`. Some kernels exist only there |
-| Packages | `build-essential clang libibverbs-dev rdma-core`. With cables also SparkNet, and `SPARKNET_DIR=` for `make` |
-| While it runs | driver 595.91.07 and `libcublasLt.so.13`, from `DS41_CUDA_LIB_DIR`. CUDA's runtime is linked into the library |
-| Server | `ds41-serve`, which the patch doesn't change. One that is there already will do |
-| Memory | about 215 MB more on the GPU |
+Then copy that file to the other three nodes, and compare the sums: all four need the same one.
 
-How long it takes isn't known: ds41-fast says nothing of it, and nobody has measured it for this. `make -B` makes all of the
-library. The patch only changes what `src/ds41_tp4_runtime.cu` includes, so after a first build only that file is made again,
-but it has most of the kernels. Use the compiler of the library that is served otherwise: some kernels depend on it.
+- **Before:** the packages `build-essential clang libibverbs-dev rdma-core`, and NVIDIA's repository for `ubuntu2404/sbsa` in
+  apt, where the compiler comes from.
+- **The compiler matters.** The kernels here were ported from what nvcc 13.5.79 makes, and ds41-fast has some of them only
+  with that one. Its default is 13.0.88 in `/usr/local/cuda`. A plain `make -B lib-cuda` takes that and makes
+  `build/libds41_fast.so`. Its numbers were never compared with the mover's.
+- **While it runs** it needs `libcublasLt.so.13`. The block above brings 13.11.0.59 to
+  `~/toolchains/ds41-cuda135/root/usr/local/cuda-13.5/targets/sbsa-linux/lib`. Copy that folder to the same place on the
+  other nodes, and name it in `DS41_CUDA_LIB_DIR`. The mover needs the same version. CUDA's runtime is linked into the
+  library. ds41-fast was qualified with driver 595.91.07. Whether 580 takes these kernels isn't known.
+- **The server** is `ds41-serve`, which the patch doesn't change. One that is there already will do.
+- **What has been tried:** the same `make` for x86-64, with nvcc 13.5.79. Seven of the eight object files were made. The
+  eighth is `ds41_tp4_runtime.o`, which has nearly all of the patch and most of the kernels. There `cudafe++` and the front
+  of `cicc` took the patched file, and then it was stopped, after more than ten minutes of computing. So its machine code
+  wasn't made, and **the library as a whole has never been built with the patch**. For the stand-ins its host part was
+  compiled with g++, and runs. The patch changes no kernel.
+- **How long it takes** isn't known: ds41-fast says nothing of it, and nobody has seen it end. It uses only the CPU, and
+  writes only into those three folders. But a build beside a measurement disturbs it.
 
 ## Without the server
 

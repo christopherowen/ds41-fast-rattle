@@ -2,9 +2,10 @@
 # In the container: run.sh BUILT OBJ PACK TRACE [PROGRAM] runs the traced original as `scripts/cluster_4x_start.sh`
 # of ds41-fast would start it. BUILT is the folder that `build.sh` filled, and OBJ the one with `runtime.o.ptx`. PROGRAM
 # may have other arguments than the pack and the trace: run.sh BUILT OBJ PACK TRACE PROGRAM ARGUMENTS... starts it with
-# these.
+# these. With NOTHING=1 it gets none.
 built=$1; obj=$2; pack=$3; trace=$4; program=${5:-$built/original}
 if [ $# -gt 5 ]; then arguments=("${@:6}"); else arguments=("$pack" "$trace"); fi
+if [ -n "$NOTHING" ]; then arguments=(); fi
 [ -f "$pack" ] || python3 "$(dirname "$0")/fake_pack.py" "$pack" "${RANK:-0}"
 # What a Spark has left when the weights are loaded and the cache for Engram is full.
 meminfo=$(mktemp "$built/meminfo.XXXXXX")

@@ -72,6 +72,8 @@ def _(rng, offset, rows):
 
 
 SPANS = [dict(offset=0, rows=26), dict(offset=5, rows=29), dict(offset=6, rows=3)]
+# A chunk as the mover has it: at most 96 blocks, `BLOCKS` in mover/src/layers/attention/shared.rs, and more rows than fit in them once.
+MANY = dict(offset=258, rows=382, grid=96)
 
 
 @test('deal_middle', cases=SPANS)
@@ -94,16 +96,16 @@ def _(rng, offset, rows):
     return b, Call('rt_cyclic4_pack_f32_rows_kernel', 7, 256, ['values', 'packed', offset, rows, stride, HIDDEN]), Call('deal_wide', 4 * stride, 256, [Slice('values'), Slice('packed'), offset, rows, stride])
 
 
-@test('unpack_rows', cases=[dict(it, width=w) for it in SPANS for w in (640, 2560)], flips=12)
-def _(rng, offset, rows, width):
+@test('unpack_rows', cases=[dict(it, width=w) for it in SPANS for w in (640, 2560)] + [dict(offset=258, rows=790, width=33, grid=96)], flips=12)
+def _(rng, offset, rows, width, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, width)), values=quads(rng, (rows, width)))
-    return b, Call('rt_cyclic4_unpack_bf16_rows_kernel', 7, 256, ['packed', 'values', offset, rows, stride, width * 8]), Call('unpack_rows', blocks(rows * width), 256, [Slice('packed'), Slice('values'), offset, stride, width])
+    return b, Call('rt_cyclic4_unpack_bf16_rows_kernel', grid, 256, ['packed', 'values', offset, rows, stride, width * 8]), Call('unpack_rows', grid, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, width])
 
 
-@test('unpack_word_rows', cases=[dict(it, width=w) for it in SPANS for w in (1, 4, 512, 2048)], flips=12)
-def _(rng, offset, rows, width):
+@test('unpack_word_rows', cases=[dict(it, width=w) for it in SPANS for w in (1, 4, 512, 2048)] + [dict(MANY, width=2048)], flips=12)
+def _(rng, offset, rows, width, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=u32(rng, (4 * stride, width)), values=u32(rng, (rows, width)))
-    return b, Call('rt_cyclic4_unpack_i32_rows_kernel', 7, 256, ['packed', 'values', offset, rows, stride, width]), Call('unpack_word_rows', blocks(rows * width), 256, [Slice('packed'), Slice('values'), offset, stride, width])
+    return b, Call('rt_cyclic4_unpack_i32_rows_kernel', grid, 256, ['packed', 'values', offset, rows, stride, width]), Call('unpack_word_rows', grid, 256, [Slice('packed'), Slice('values'), offset, stride, width])
 
 
 @test('share_queries', cases=DEALS[1:])
@@ -112,15 +114,15 @@ def _(rng, offset, rows, rank):
     return b, Call('rt_cyclic4_gather_qr_kernel', 7, 256, ['codes', 'scales', 'my_codes', 'my_scales', offset, rank, n]), Call('share_queries', blocks(n, 2), 256, [Slice(k) for k in b] + [offset, rank, n])
 
 
-@test('pack_best', cases=[dict(cpp='rt_cyclic4_pack_idx_topk_kernel'), dict(cpp='rt_p15q_idx_a2a_pack_topk_kernel')])
-def _(rng, cpp, n=21):
-    b = dict(best=quads(rng, (n, 128)), counts=u32(rng, n), packed=quads(rng, (n, 129))); return b, Call(cpp, 7, 256, ['best', 'counts', 'packed', n]), Call('pack_best', blocks(n * 129), 256, [Slice(k) for k in b])
+@test('pack_best', cases=[dict(cpp='rt_cyclic4_pack_idx_topk_kernel'), dict(cpp='rt_p15q_idx_a2a_pack_topk_kernel'), dict(cpp='rt_cyclic4_pack_idx_topk_kernel', n=492, grid=96)])
+def _(rng, cpp, n=21, grid=7):
+    b = dict(best=quads(rng, (n, 128)), counts=u32(rng, n), packed=quads(rng, (n, 129))); return b, Call(cpp, grid, 256, ['best', 'counts', 'packed', n]), Call('pack_best', grid, 256, [Slice('best'), Slice('counts'), *quarters(b, 'packed')])
 
 
-@test('unpack_best', cases=[dict(it, cpp='rt_cyclic4_unpack_idx_topk_kernel') for it in SPANS] + [dict(offset=0, rows=27, cpp=k) for k in ('rt_p15q_idx_a2a_unpack_topk_kernel', 'rt_p15q_idx_ag_unperm_packed_topk_kernel')])
-def _(rng, cpp, offset, rows):
+@test('unpack_best', cases=[dict(it, cpp='rt_cyclic4_unpack_idx_topk_kernel') for it in SPANS + [MANY]] + [dict(offset=0, rows=27, cpp=k) for k in ('rt_p15q_idx_a2a_unpack_topk_kernel', 'rt_p15q_idx_ag_unperm_packed_topk_kernel')])
+def _(rng, cpp, offset, rows, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 129)), best=quads(rng, (rows, 128)), counts=u32(rng, rows))
-    return b, Call(cpp, 7, 256, ['packed', 'best', 'counts'] + [offset] * ('cyclic4' in cpp) + [rows, stride]), Call('unpack_best', blocks(rows, 2), 256, [Slice(k) for k in b] + [offset, stride])
+    return b, Call(cpp, grid, 256, ['packed', 'best', 'counts'] + [offset] * ('cyclic4' in cpp) + [rows, stride]), Call('unpack_best', grid, 256, [Slice('packed'), *quarters(b, 'best'), Slice('counts')] + [offset, stride])
 
 
 @test('deal_queries')
@@ -350,7 +352,7 @@ def _(rng, rank, rows=560, stride=140):
 @test('unpack_rows of the window', cases=SPANS, flips=12)
 def _(rng, offset, rows):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 33)), values=quads(rng, (rows, 33)))
-    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', blocks(rows * 33), 256, [Slice('packed'), Slice('values'), offset, stride, 33])
+    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', 2, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, 33])
 
 
 @test('turns', cases=[dict(copies=1), dict(copies=4)])
@@ -373,7 +375,7 @@ def _(rng, rows, layer=1, layers=3):
     b = dict(packed=np.concatenate([fp8(rng, (rows, 512)), scales(rng, (rows, 16))], 1), slots=np.full(rows, 2, np.int32), positions=i32(*range(1000, 1000 + rows)), ring=quads(rng, (n, 64)))
     b['packed'][-1, 512:515] = 0, 255, 254; b['slots'][-3:] = 0
     return b, Call('rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel', (1, count), 32, ['packed', 'slots', 'positions', 'ring', rows, layer, layers]), \
-        Call('commit_window', count, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
+        Call('commit_window', 128, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
 
 
 @test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)], pairs=ADDS_ZERO)
@@ -632,7 +634,8 @@ def ring_state(rank, sends, links, ok=(1, 1, 1)):
 def down(label, name, cpp, cases, tile=128, **how):
     """`cpp` makes the C++ kernel's name and arguments from what the test has chosen."""
     @test(label, cases=cases, **{'seeds': 1, 'flips': 12, 'handover': 'a row has a counter for each tile of columns, which says whose turn it is to add'} | how)
-    def _(rng, m=30, n=7, first=1, tiles=2, group=2, width=1280, blocks=2, shared='', ring=True, rank=2, which=4, split=0, turn=-1, half=None, in_place=False, ok=(1, 1, 1), two=False, header=0, stride=0, coded=False, **more):
+    def _(rng, m=30, n=7, first=1, tiles=2, group=2, width=1280, blocks=2, shared='', ring=True, rank=2, which=4, split=0, turn=-1, half=None, in_place=False, ok=(1, 1, 1), two=False, header=0, stride=0, column=None, coded=False, **more):
+        band_from = first * 256 if column is None else column
         it = Picks(rng, m, n, split, half, tile); b, links = it.b, it.links; columns = (first + tiles) * 256; second = split if half is not None else 0; rows = m if half is None else split if half == 0 else m - split; stride = stride or tiles * 256
         it.table('w', [raw(rng, (columns, 288)) for _ in it.kinds], 16); it.scales('s', columns, 576); b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)))
         if half == 1: b['rows'] = b['rows'] + 1000
@@ -642,13 +645,13 @@ def down(label, name, cpp, cases, tile=128, **how):
         if 'outside' in shared: b['outside'] = floats(rng, (rows, width))
         if coded: b |= dict(rest=junk(rng, 3 * q * stride, np.uint16), more=junk(rng, 3 * q * stride, np.uint16)); b['outside'][:, ::37] = np.tile([np.inf, np.nan, 1e-30, 1e-42, 0.0, -np.inf, 1e-9], width)[:b['outside'][:, ::37].shape[1]]
         if ring: b['slab'] = junk(rng, 4096 * 3 + 3 * 3 * q * stride * 4 + 4096, np.uint8); size = 4096 + 3 * q * stride * 4 // 4096 * 4096; links['ring'] = {}; b['ring'] = ring_state(rank, [('slab', 16 * i + i * 3 * q * stride * 4) for i in range(3)], links['ring'], ok)
-        how = dict(b=b, outside='outside' if 'outside' in shared else None, first=first, tiles=tiles, group=group, width=width, stride=stride, band_from=first * 256, in_band='band' in shared, ring='ring' if ring else None, which=which, q=q if ring else rows, split=at_second, parts=parts if at_second else [0, 0],
+        how = dict(b=b, outside='outside' if 'outside' in shared else None, first=first, tiles=tiles, group=group, width=width, stride=stride, band_from=band_from, in_band='band' in shared, ring='ring' if ring else None, which=which, q=q if ring else rows, split=at_second, parts=parts if at_second else [0, 0],
                    turn=turn, ends='ends' if half is not None else None, first_row=first_row, limit=more.pop('limit', 0), m=m, rows=rows, peer=(q * stride * 4 + 256) * (header > 0), codes=[2 * q * stride, 'rest', 'more'] if coded else [0, None, None], **more)
         if 'expert' in shared: b |= dict(shx=fp8(rng, (rows, 576)), shxs=scales(rng, (rows, 18)), shw=fp8(rng, (columns, 576)), shws=scales(rng, (columns // 32, 18)))
         flags = {it: more.get(it, False) for it in ('keep', 'early', 'one_fence', 'full_fence', 'in_own', 'drop')}; slice_or = lambda name, *size: Slice(name, *size) if name in b else NOTHING; size = {128: 65536, 64: 49152}[tile]; called, theirs = cpp(how)
-        return {k: v for k, v in b.items() if k != 'ends' or half is not None}, Call(called, blocks, 512, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert', 'tile_row', 'count', 'w_at', 'ss_at', 'so_at', how['outside'], None if in_place else 'band', 'turns', 'own', 'next', width, first, tiles, stride, first * 256, how['in_band'], *theirs], size), \
+        return {k: v for k, v in b.items() if k != 'ends' or half is not None}, Call(called, blocks, 512, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert', 'tile_row', 'count', 'w_at', 'ss_at', 'so_at', how['outside'], None if in_place else 'band', 'turns', 'own', 'next', width, first, tiles, stride, band_from, how['in_band'], *theirs], size), \
             Call(name, blocks, 512, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('ends') if half is not None else NOTHING, Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
-                slice_or('outside', rows * width // 4), how['limit'], how['in_band'], slice_or('band', rows * group * 64), Slice('turns', b['turns'].size), Slice('own', b['own'].size // 4), in_place, Slice('next', 1), first, tiles, group, width, stride, first * 256, first_row, u32s(parts[0] if two else how['q'], at_second, *how['parts'], turn & NEVER),
+                slice_or('outside', rows * width // 4), how['limit'], how['in_band'], slice_or('band', rows * group * 64), Slice('turns', b['turns'].size), Slice('own', b['own'].size // 4), in_place, Slice('next', 1), first, tiles, group, width, stride, band_from, first_row, u32s(parts[0] if two else how['q'], at_second, *how['parts'], turn & NEVER),
                 Slice('ring', 3, 256) if ring else NOTHING, which, slice_or('slab', b['slab'].size // 16 if ring else 0), header // 16, how['peer'] // 16, parts[0] * stride // 4 if two else 0, two, *flags.values(), slice_or('shx', rows * 36), slice_or('shxs', rows * 9), slice_or('shw', columns * 36), slice_or('shws', columns // 32 * 9), how['codes'][0], slice_or('rest', 3 * q * stride // 4), slice_or('more')]), size), (), links
 
 
@@ -673,6 +676,8 @@ def older(kernel, *forced):
     return lambda it: (kernel, [*(it['group'] for _ in forced), it['ends'], it['first_row'], it['m']])
 
 
+# A band with more than 9728 rows is made in two halves, by a launch each: `column` is where the whole band starts.
+down('down, half a band', 'down', raw_24a, [dict(shared='expert', first=first, tiles=1, group=1, stride=512, column=512, drop=True) for first in (2, 3)], flips=24)
 down('down', 'down', raw_24a, [dict(m=151, tiles=1, group=1, drop=True, keep=True), dict(shared='band', tiles=3, blocks=3, one_fence=True), dict(shared='band outside', limit=11, split=13, drop=True, early=True), dict(shared='outside', ring=False, one_fence=True, drop=True),
                                dict(turn=3, half=1, split=12), dict(half=0, split=17, early=True, ok=(1, 0, 1))])
 for name, how in (('', {}), (' early', dict(early=True)), (' with one fence', dict(one_fence=True))):

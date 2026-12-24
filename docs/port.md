@@ -118,6 +118,12 @@ Not in it yet:
   work of each pass: the copies, the tokens, and the page tables as far as they changed. So there is nothing that the
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
+- **`stage`, a cut that comes too late.** The state after each row of a pass is in one buffer for all slots, and the next
+  pass writes over it. So a cut that keeps rows has to come before the next pass, whichever slots that is for, and only
+  after a pass of slots that write. `stage` and the mover refuse any other. The C++ only looks whether the last pass had
+  that many rows (`commit_slot_tap_from_batch`, `commit_dspark_window_from_batch`), and not whose they are. There the
+  order of the calls makes sure of it: rank 0 cuts in the step that ran the pass, and the other ranks when that command
+  comes, or before anything else of the next draft or pass.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
 - **`engram`, who exchanges the rows.** The mover's thread does it when a pass fetches them. In the C++ the threads that
   read also exchange the rows of decode passes, a little earlier.
@@ -408,6 +414,23 @@ five times each, and the least counts:
 - **Many calls with their answers** took time with the square of their number until `5946711`. Reading and ordering
   32,768 of them now takes 0.12 s.
 - **An answer** costs 1.4 to 3.4 µs for each token, with 1,000 tokens as with 100,000.
+
+The table is with a small vocabulary. `tests/stall_diff.rs` measures whole requests with DeepSeek's `tokenizer.json`, and
+the original's functions beside them. Both ran on a busy host:
+
+| A text of the user | Bytes | Tokens | Port | Original |
+|---|---|---|---|---|
+| English words | 433 KB | 100,021 | 0.04 s | 0.04 s |
+| One word without an end | 800 KB | 100,007 | 0.38 s | 0.44 s |
+| Digits | 300 KB | 100,021 | 0.02 s | 0.02 s |
+| English words | 32 MB | 7,742,416 | 3.1 s | 3.4 s |
+| One word without an end | 32 MB | 4,193,822 | 25.8 s | 26.0 s |
+| Digits | 32 MB | 11,183,476 | 2.5 s | 2.4 s |
+
+**So one client can hold up all others for 25 s or more.** The original needs as long, but has a thread for each request.
+Such a prompt is far too long for the model, and gets refused, but only after all of it is in tokens. Of 1 MB, messages of
+the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of that is for the tokens,
+since each brings a long text of its own into the prompt.
 
 ## What a first start needs
 

@@ -10,10 +10,14 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `start`: the mover itself starts, does nothing, and stops.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
+- `refused`: `ringed` uses the ring in ways in which a rank could write into a slot that another one still reads. The
+  movers have to see that before anything goes out.
 - `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then TOKENS more, one after the other, or one.
   Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
   the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
   ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
+  With SHARES=FOLDER the kernels run too that put rows of all ranks together, and `shares.py` compares them with
+  ds41-fast's: FOLDER gets what each had and made, in `shares0` to `shares3`.
 - `digests`: `digests` runs such a prompt twice, each time with the token that comes after it, and `first.py` of
   `tests/digests` has to find that all ranks agree. Then a number changes on one rank, and it has to find that place.
   These prompts have SEED tokens, or 4. LOGS=FOLDER gets what the ranks wrote: `case0.0` to `case0.3` are
@@ -110,6 +114,8 @@ class Rank:
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
+        # With TRACE_OUT=FOLDER/{rank}.txt each rank leaves what it asked CUDA for, as `slots.py` reads it.
+        if 'TRACE_OUT' in os.environ: env['TRACE_OUT'] = os.environ['TRACE_OUT'].replace('{rank}', str(rank))
         if program != 'ringed':
             # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
             env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
@@ -313,6 +319,20 @@ elif kind == 'exam':
     result = four('ringed', LIVE, orders=[message(WARM)])
     judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
     print('\n'.join(result[3]))
+elif kind == 'refused':
+    # The first one is what the exam did until 24 December. In the others small bands are added up one band later.
+    late = 'operation {} on the ring, {}, would come into the slot of operation {}, {}, which another rank may still'
+    small, few = 'a band of 5120 x 4 bytes', 'a gather of 100 x 1 bytes'
+    for bands, why in [('600+7,4+2', late.format(4, few, 1, 'a band of 768000 x 4 bytes')),
+                       # The exam does all twice, and only the second time there is something in the slot.
+                       ('4*4', late.format(4, small, 1, small)), ('4*3', late.format(5, small, 2, small)),
+                       ('600*3,4', None)]:
+        # All see it, unless the others are gone before: then a rank only says that nothing comes from them. That takes
+        # seconds of the slow clock, so it is not as slow as in the exam.
+        result = four('ringed', {**LIVE, 'EXAM': f'bands:{bands}', 'RING_SLOW': '20'}, orders=[message(WARM)])
+        fine = result[0][0] == 'stopped' and result[2] == [0] * 4 if why is None else \
+            result[0] == ('failed', [0, 1, 2, 3]) and result[2] == [1] * 4 and any(why in it for it in result[1])
+        judge(f'the bands {bands}', fine, result)
 elif kind == 'prompt':
     # The kernels of the experts and of the attention's last product don't run here: `sends.cpp` stands in for their
     # sends and does nothing else of them. So this doesn't show that the real ones send.
@@ -321,7 +341,11 @@ elif kind == 'prompt':
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
     orders = [message(MAP, 2, 0, 1), message(WARM), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
-    result = four('mover', LIVE | FLAGS, RAN, orders=orders)
+    kernels, each = LIVE | FLAGS, {rank: dict(RAN.get(rank, {})) for rank in range(4)}
+    if 'SHARES' in os.environ:
+        kernels['TRACE_LIVE'] += ',pack_best,unpack_best,unpack_rows,unpack_word_rows'
+        for rank in range(4): each[rank]['TRACE_SHARES'] = f'{rank}:{os.environ["SHARES"]}/shares{rank}'
+    result = four('mover', kernels, each, orders=orders)
     judge(f'a prompt of {rows} tokens, and {more} more (the sends of the experts\' kernels are stand-ins)',
           result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'digests':
@@ -435,6 +459,10 @@ elif kind == 'engram':
         orders += [message(KEEP, 7, 128, 1), message(FORGET, 1, 1)]
         place = tempfile.mkdtemp(prefix='engram-', dir=os.environ.get('RING_TMP', '/tmp'))
         kernels = {'LD_PRELOAD': f'{folder}/tables/libkernel.so:{folder}/libcuda.so.1'}
+        # An emulated mover may come to an exchange more than 5 s after the others.
+        if 'RING_SLOW' in os.environ:
+            kernels['LD_PRELOAD'] += f':{folder}/verbs/libslow.so'
+            kernels['RING_SLOW'] = os.environ['RING_SLOW']
         result = four('mover', kernels, {rank: {'ENGRAM_OUT': f'{place}/{rank}'} for rank in range(4)}, orders,
                       most=most)
         judge('prompts and slots that write', result[0][0] == 'stopped' and result[2] == [0] * 4, result)

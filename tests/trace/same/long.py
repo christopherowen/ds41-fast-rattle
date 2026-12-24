@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|13001|16384|40000|sliced|2x9001)'
+LONG = 'prefill_(9000|13001|16384|36100|40000|sliced|2x9001)'
 no = same.nothing
 NEVER = -1
 
@@ -107,6 +107,12 @@ def mapped_two(l):
     return name, [x, down, keys, x_scales, 80 * m, down_scales, 1280 * 5120 // 2048, keys_scales, 512 * 5120 // 2048,
                   to, 160 * m, to_keys, 64 * m, *sizes]
 
+def behind_codes(codes, bytes, scales):
+    """Where the scales of `codes` are. In ds41-fast `d_moe_pair_out` starts 1536 bytes for each row behind
+    `d_o_mid_local`, in the middle of it. So the trace has this name for what is far in there."""
+    if scales == at('d_q_local', 16388 * 20480 + bytes - 16388 * 1536): return at(codes, bytes)
+    return scales
+
 @same.launch('rt_tma_256t_dense_kernel')
 def mapped_product(l):
     x, w, x_scales, w_scales, to, m, n, k = l[:8]
@@ -127,6 +133,7 @@ def mapped_product(l):
     assert (width, x_stride, y_stride) == ('4096', str(4096 * groups), str(1024 * groups)), l.arguments
     # Each rank has some of the eight groups, and the rows of the matrix that belong to them.
     assert int(w_row) in range(0, 8192, 1024 * groups), l.arguments
+    codes_scales = behind_codes(codes, 1024 * groups * rows, codes_scales)
     return 'mapped_codes', [x, w, x_scales, 64 * groups * rows, w_scales, 8192 * 4096 // 2048, codes,
                             256 * groups * rows, codes_scales, 32 * groups * rows, m, n, k, w_row, x_stride, x_group,
                             y_stride, y_group, w_group, high]
@@ -134,6 +141,7 @@ def mapped_product(l):
 @same.launch('rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel')
 def mapped_sum(l):
     x, w, x_scales, w_scales, to, m, *sizes = l.arguments
+    x_scales = behind_codes(x.strip('{}').split()[0], int(sizes[4]) * int(m), x_scales)
     return 'mapped_sum', [x, w, x_scales, 128 * int(m), w_scales, 5120 * 8192 // 2048, to, 640 * int(m), m, *sizes]
 
 # ---------------------------------------------------------------- attention.rs

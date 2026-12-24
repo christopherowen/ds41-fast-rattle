@@ -29,6 +29,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
 | `cluster.rs`, `cluster/`, `slab.rs` | the real one: it launches the kernels of `kernels/ring`, and `mover-ring` serves them |
+| `cluster/slots.rs` | refuses an operation that would write to a slot which another rank may still read |
 | `cards.rs` | the orders that connect the ranks |
 | `passes.rs`, `passes/prompt.rs`, `passes/decode.rs` | a pass from its tokens to the next ones, `Warm` and `Sample` |
 | `passes/graphs.rs` | the graphs of decode passes |
@@ -202,6 +203,39 @@ that is listed there, and in the comments of `stage`.
 The traces have no `Forget`, which asks nothing of CUDA. Only `orders.py` tries it. Nothing here tries `Load` for 8192
 rows.
 
+### What each check can't see
+
+No check here sees everything, and a mistake can lie between two of them. One did until 24 December 2026. ds41-fast
+launches `rt_cyclic4_unpack_idx_topk_kernel` with at most 96 blocks, and its threads go round until all rows are done.
+Ours, `unpack_best`, did two rows in each block and no more, and got the same 96 blocks. So in a prompt all rows after
+the 192nd kept what an earlier pass had left there. Three more kernels in `kernels/prefill/src/cyclic.rs` had the same
+mistake. Nothing failed:
+
+| Check | What it compares | What it can't see | Why it was silent |
+| :--- | :--- | :--- | :--- |
+| `compare.py` | each call and launch, with all arguments | what a kernel does with them | 96 blocks in both |
+| `tests/ptx` | what two kernels write | how the mover launches them, unless the test says the same | the test gave ours as many blocks as it needed |
+| `rules.py`, `zeros.py` | the arguments of both | the number of blocks | it isn't an argument |
+| a contract, `launch_contract` | the block's shape and the lengths of the buffers | what it doesn't say | nothing in it named the grid |
+| Lean, `verify` | that no index is outside, and no two threads write the same | places that nobody writes, without `writes_all_elems` | that clause was missing |
+| `four.py prompt` | that each send has its wait, and all ranks answer | numbers: most kernels don't run | the kernel didn't run |
+| `stage` | which orders are taken | what the answers are | but `pack_best` has `writes_all_elems`, so its launch was refused: that is how it was found, with random order 2009 as rank 2 |
+| `digests`, on GPUs | the rows of the ranks with each other | a mistake that all ranks make alike | it hadn't run |
+
+So a kernel is only right if its test launches it as the mover does. For the four kernels `shares.py` now compares what
+four movers really had, see below. In a prompt of 1,500 rows each rank launched `unpack_rows` nine times, and
+`pack_best` and `unpack_best` once. All wrote the same as ds41-fast's kernels with as many blocks. `unpack_word_rows`
+wasn't launched there: only a long text needs it, whose layer 20 has other rows than the layers after it. The phase
+`prefill_36100` launches it twice on each rank, with 2,314 rows of 2,048 words, and with as many of one word. That is
+ds41-fast's launch, with the same arguments and 96 blocks, which go round. Without going round they would have done 12
+rows of the first kind. No kernel runs in a trace, so what it writes there is only known from `tests/ptx`.
+
+In that phase the prompt has 36,100 tokens, in chunks of 9,000. None before it had a chunk that ends past 32,768 tokens
+with so few after it that the ranks don't share their rows. A mover from before the repair stops in it, since the
+launcher refuses 96 blocks for `pack_best`'s 578 rows. Recording it takes about 0.1 s of the 30 s for all phases, so it
+is in the default trace. All four ranks ask for the same as ds41-fast in it, with the stand-in for the ring and with
+the real one, through a switch and over cables.
+
 ### With four ranks
 
 `bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:
@@ -211,6 +245,7 @@ tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLE
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
+tests/trace/four.py FOUR refused                        # what could write to a slot too early must not go out
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
 tests/trace/four.py FOUR digests 48                     # they write digests, and a changed number has to be found
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
@@ -233,6 +268,8 @@ stand-in for libibverbs. ds41-fast uses the same one.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
+- In `refused` it sends bands in ways that break the rule of the slots. Before anything goes out, all four movers have to
+  say which two operations it is about. The unit tests of `cluster/slots.rs` have more such cases.
 - In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
   size. The kernels of the experts, of the attention's last product and of the streams don't run, since they are too
   slow for the interpreter. But they send their results themselves: the first two in decode passes, and the experts in
@@ -240,15 +277,23 @@ stand-in for libibverbs. ds41-fast uses the same one.
   `sends.cpp` does that part of them and nothing else. So `prompt` shows that each send has its wait on all ranks, and
   says nothing about the numbers. With `COPIES=1` the ring's other kernels run too, and those of the streams, which
   takes long. With `RAN=FOLDER` each rank keeps a list of the kernels that ran, with times.
+- With `SHARES=FOLDER`, `prompt` also runs the four kernels that put rows of all ranks together (`unpack_best` and those
+  beside it), as the mover launches them. What the others would have computed are numbers that look like chance, and the
+  ring really brings the ones for `unpack_best`. `CPP=/tmp/original tests/trace/shares.py FOLDER` then gives the same to
+  ds41-fast's kernels, with as many blocks, and compares every byte.
 - With CALLS=FOLDER each mover writes down what it asks SparkNet for. `verbs/run.py V like FOLDER cables` then lets
   ds41-fast do the same operations in the same ring, and compares every write.
 - `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
-  and with which arguments. No kernel runs there.
+  and with which arguments. No kernel runs there. Then `slots.py` looks in both traces whether a slot of the ring could be
+  written to while another rank still reads it: see
+  [Who may write into a slot](../mover-ring/README.md#who-may-write-into-a-slot).
 
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
 did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
-mutants haven't run yet.
+exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. Since the mover looks at
+the slots itself, the exam and `refused` passed again both ways, and all 744 phases of `MORE=1` ran over cables without a
+refusal. The mutants haven't run yet.
 
 ### Sends that no run on a GPU has shown yet
 
@@ -289,20 +334,23 @@ mover/target/release/bells FOLDER decode:9 prompt:33    # only these: passes of 
 What there is without a GPU:
 
 - `bells` with `tests/trace/live.cpp`, where the interpreter carries out the PTX of all kernels (`TRACE_LIVE='*'`).
-  A pass of 64 rows through one layer takes minutes there, so not all 63 cases ran like this. On 24 December:
+  A pass of 64 rows through one layer takes minutes there, so not all 63 cases ran like this. From 512 rows on it can't,
+  since kernels read through tensor maps then, and the stand-in's aren't ones that the interpreter reads. On 24 December:
 
   | Cases | Kernels | Result |
   | :--- | :--- | :--- |
-  | `decode` of 1 to 128 rows, `prompt` of 1 to 128 and of 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | `decode` of 1 to 192 rows, `prompt` of 1 to 193 rows | all but `pack_head` and three that check it | all right, with the right numbers in each send |
+  | With `--layer 2` or `--layer 20`: `decode` of 4 to 33 rows, `prompt` of 4 to 100 | the same | all right |
   | `whole-decode:1`, `whole-prompt:4`, `draft:1` | the same | right, with the right numbers in 200 of 220 sends. The others were checked for their bells |
-  | `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
-  | `decode:1`, `prompt:1` | all, with `bells` for ARM64 under QEMU | right, 20 sends |
+  | `prompt:600`, `whole-decode` of 8 to 64 rows, `whole-prompt` of 33 to 1000 rows, `draft` of 2 to 16 slots | those of the ring. `sends.cpp` does the others' part | all bells came, in the right order |
+  | `decode:1`, `decode:9`, `prompt:1`, `prompt:33` | all, with `bells` for ARM64 under QEMU | right, 28 sends. It also names a bell that is missing |
 
 - Mistakes in the PTX, one for each run (`TRACE_CHANGE`):
 
   | Mistake | Runs | What `bells` said |
   | :--- | ---: | :--- |
   | A bell is missing: in each kernel of the table in [one-spark.md](../docs/one-spark.md#what-it-covers) that rings in `decode` and `prompt`, but `project_share` | 22 | the kernel, its rows, and which waves |
+  | The same for `send_bf16_512` and `send_bytes_32` in `whole-decode:1` | 2 | that no bell came after the last kernel that it knows |
   | A wave's bell comes after its first part: `many_32`, `last_16_waves`, `last_32_waves` | 3 | the kernel, and that it rang too early |
   | A sum with a wrong sign: `down_early_8` | 1 | the kernel, and that its numbers are wrong |
   | A bell is missing in a way through a kernel that these passes don't take: `down_early_8`, `up_early_8`, `project_queries_8_wide_early`, `sent_64` | 4 | all is right |
@@ -310,6 +358,8 @@ What there is without a GPU:
 
   The last one is a gap of the interpreter: `project_share` and `project_queries_8_wide_early` run at the same time, and
   the last one rings for both. The interpreter runs them one after the other. On a GPU either can be the last.
+  Another one is the time, which stands still there. So `go_on_fetching` never ends there, and was left out. It fetches
+  weights ahead for some nanoseconds in decode passes of 17 to 32 rows, and doesn't ring.
 - `tests/ptx/moe.py` compares every byte of the control block with what ds41-fast's kernels leave there.
 - `03-last-rings-doorbell` in `tests/litmus` shows that the CPU sees the results once it sees the bell, for the same
   instructions in NVIDIA's memory model.
@@ -322,11 +372,12 @@ computer, without a network. No library of the Sparks is needed for that: the pr
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`. ARM64 is a folder with a toolchain and Ubuntu's files for ARM64.
-ARM64=DIR KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
+export ARM64=DIR ORIG=... SPARKNET=...                  # the trees of ds41-fast, and of dgx-spark-networking at v0.8.0
+KERNELS=mover/target/release/mover tools/mover-arm64.sh std build library parts check
 # With qemu-aarch64, and with qemu-system-aarch64 and a kernel of the Sparks.
 tests/trace/run.sh DIR/lib OBJ rank0.ds41 arm64.txt $(tests/trace/arm64.sh DIR program traced)
-tests/trace/arm64.sh DIR rings X86 mixed 6
-tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 100
+tests/trace/arm64.sh DIR rings X86 mixed 14 1 cables     # X86 is what tests/trace/verbs/build.sh makes
+tests/trace/arm64.sh DIR four CARDS_RUN PACKS TABLES prompt 48
 tests/trace/arm64.sh DIR machine 1019-nvidia-64k 'for test in parts/*-test; do $test; done'
 ```
 
@@ -337,7 +388,7 @@ or `Release`. For these there are only the comments at each atomic, and the runs
 
 In `four` the movers and the ring's threads are ARM64 code, and what stands for the GPU isn't: QEMU gives the kernels to
 the interpreter of `tests/ptx` outside of the emulation, see `tests/trace/outside.hpp`. That takes as long as on x86-64.
-Only loading is slow, so `PATIENCE=300` gives it more time. In the emulated computer everything is emulated.
+Only loading is slower, and takes a few minutes. In the emulated computer everything is emulated.
 
 In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
 too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
@@ -409,12 +460,14 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 56 to 63 | the drafter |
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
-The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
-other time it is an error, which ends the mover. The answer is a list, so its first word is how many follow: twelve for
-each row of that pass. The rows are in the order in which the pass had them: all of its first part, then all of its
-second one, and so on. A row's twelve words are three for layer 8, three for layer 16, three for layer 24 and three for
-layer 36. Each word has two numbers of experts, the first one in the low half. The six of a layer are in the order of
-their numbers, and 65535 stands for none, if the row had numbers that aren't any.
+The order has no words. It comes after a decode pass of up to 64 rows and before the next `Run`. At any other time it is
+an error, which ends the mover. All ranks get it, as `crew` gives each order to all, but only rank 0 reads the experts
+from the GPU, as ds41-fast does. The others answer for as many rows with 65535 everywhere, and nobody uses that. The
+answer is a list, so its first word is how many follow: twelve for each row of that pass. The rows are in the order in
+which the pass had them: all of its first part, then all of its second one, and so on. A row's twelve words are three
+for layer 8, three for layer 16, three for layer 24 and three for layer 36. Each word has two numbers of experts, the
+first one in the low half. The six of a layer are in the order of their numbers, and 65535 stands for none, if the row
+had numbers that aren't any.
 
 `Open`, `Connect` and `Start` come in this order after `Load`, and before anything that needs the other ranks. The package
 `cards` of the engine makes them (`docs/engine.md`, "How the ranks connect"), and `cards.rs` reads them. An offer has:
@@ -741,13 +794,14 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
-Long passes with images aren't done. They go in one batch, and two things here only know long passes in two:
+Long passes with images go in one batch, and all others in two. So with an image a rank has up to 4,096 rows at once and
+not 2,304. From 12,000 rows on, the experts' first step is `up_team` there too, and from 9,729 on a kernel makes only
+half a band. The phases `image_9000`, `image_13001` and `image_16383` compare this with ds41-fast. One thing isn't done:
 
-- `most_of_a_rank` in `products.rs` asks cuBLASLt for no more than 2,304 rows, a rank's part of the longest batch. So a
-  pass with images and more than 9,216 rows stops the mover when it makes entries: "cuBLASLt wasn't asked at the start".
-  ds41-fast runs it. This was tried with 13,001 rows.
-- From 12,000 rows on, ds41-fast multiplies with the experts by `rt_prefill_moe_w1w3_p24d_ws_kernel` in one batch too,
-  which is `up_team` here. `Experts::first_96` always launches `up_96`.
+- With exactly 16,384 rows, the first three layers that search the entries let the ranks take the rows by turns in
+  ds41-fast (`use_strided_enc_idx`), since a later row has more to search. Here each rank takes its quarter in one
+  piece. ds41-fast's comment says that both find the same, "strictly 0-ULP", so only the time differs. This takes two
+  swaps that the ring doesn't have yet, `alltoall_idx_q` and `alltoall_idx_topk`.
 
 Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.

@@ -83,7 +83,7 @@ impl Random {
     }
 
     fn order(&mut self) -> Order {
-        match self.below(18) {
+        match self.below(19) {
             0 => Order::Load {
                 rank: self.up_to(3),
                 rows: self.pick(&[8192, 16384, 16384, 0]),
@@ -153,8 +153,21 @@ impl Random {
                 let wanted = self.up_to(2);
                 Order::Follow { before: self.up_to(7), token: self.up_to(VOCABULARY - 1), wanted }
             }
+            17 => Order::Experts,
             _ => Order::Stop,
         }
+    }
+
+    /// Two experts in each word, and twelve words for a row. A few are wrong, and so are a few lengths.
+    fn experts(&mut self) -> Vec<u32> {
+        let count = self.pick(&[12, 12, 24, 120, 768, 0, 7, 780]);
+        let wrong = self.one_in(6);
+        let mut half = || match self.below(if wrong { 200 } else { 20 }) {
+            0..2 => 65_535,
+            199 => 384,
+            _ => self.below(384),
+        };
+        (0..count).map(|_| half() | half() << 16).collect()
     }
 
     fn guesses(&mut self) -> Vec<Guess> {
@@ -179,7 +192,7 @@ impl Random {
     }
 
     fn answer(&mut self) -> Answer {
-        match self.below(6) {
+        match self.below(7) {
             0 => Answer::Done,
             1 => Answer::Full,
             2 => Answer::Tokens(self.maybe_tokens()),
@@ -190,6 +203,7 @@ impl Random {
                 other: self.guesses(),
                 after: self.guesses(),
             }),
+            5 => Answer::Experts(self.experts()),
             _ => Answer::Failed(self.pick(&["", "a", "no", "GPU", "gone", "Spark", "the GPU is \u{fffd} broken", "zu heiß"]).into()),
         }
     }
@@ -255,12 +269,13 @@ fn guesses(said: &mut &[u8]) -> Vec<Guess> {
 }
 
 /// The kinds of orders, and where each has its counts. The first place is for all others.
-const KINDS: usize = 19;
+const KINDS: usize = 20;
 
 fn place(kind: u32) -> usize {
     match kind {
         1..=17 => kind as usize,
-        56 => 18,
+        32 => 18,
+        56 => 19,
         _ => 0,
     }
 }
@@ -342,16 +357,23 @@ fn both_sides_know_the_same_answers() {
             continue;
         }
         let here = pipe::read(&mut &came[..]).ok().flatten().and_then(|(kind, words)| Answer::read(kind, &words).ok());
-        let in_vocabulary = match &here {
+        // The engine knows how many tokens and experts there are.
+        let known = match &here {
             Some(Answer::Tokens(tokens)) => tokens.iter().flatten().all(|&token| token < VOCABULARY),
             Some(Answer::Drafts(drafts)) => {
                 let others = drafts.other.iter().chain(&drafts.after).map(|guess| guess.token);
                 drafts.tokens.iter().copied().chain(others).flatten().all(|token| token < VOCABULARY)
             }
+            Some(Answer::Experts(experts)) => {
+                let one = |half: u32| half < 384 || half == 65_535;
+                let count = experts.len();
+                let whole = (12..=768).contains(&count) && count % 12 == 0;
+                whole && experts.iter().all(|word| one(word % 65_536) && one(word >> 16))
+            }
             _ => true,
         };
         if result == 0 {
-            assert!(here.is_none() || !in_vocabulary, "the engine refuses {here:?}");
+            assert!(here.is_none() || !known, "the engine refuses {here:?}");
             continue;
         }
         assert_eq!((result, word(&mut said) as usize), (2, needed));
@@ -367,6 +389,12 @@ fn both_sides_know_the_same_answers() {
                 other: guesses(&mut said),
                 after: guesses(&mut said),
             }),
+            // The program gives each expert a word.
+            32 => {
+                let half = |of: Option<u32>| of.unwrap_or(65_535);
+                let experts = maybe_tokens(&mut said);
+                Answer::Experts(experts.chunks(2).map(|two| half(two[0]) | half(two[1]) << 16).collect())
+            }
             _ => {
                 let count = word(&mut said) as usize;
                 let (text, rest) = said.split_at(count);
@@ -382,7 +410,7 @@ fn both_sides_know_the_same_answers() {
             }
         };
         assert_eq!(suits == 1, matches!(there, Answer::Done | Answer::Failed(_)));
-        assert!(in_vocabulary);
+        assert!(known);
         assert_eq!(Some(there), here);
     }
     assert!(said.is_empty());
