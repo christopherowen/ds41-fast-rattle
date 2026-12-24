@@ -7,8 +7,8 @@ function states what it does, and the build fails unless a proof shows that it d
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
-haven't run together. What isn't there: the engine's drafts, its pictures, answers by a grammar, and the requests of
-`/v1/responses`. What there is:
+have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
+the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -353,14 +353,24 @@ all ranks got the same orders, but for those of a `Map` without memory.
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
     the Engram's tables have the right form and made-up numbers.
   - Of the kernels only those run that wait for the ring or signal to it, with the sums that they do meanwhile, and an
-    interpreter runs them. Those that also fetch weights meanwhile only wait here. For the kernels that multiply,
-    `tests/trace/sends.cpp` sends what happens to lie there. The others don't run at all.
+    interpreter runs them. For the kernels that multiply, `tests/trace/sends.cpp` sends what happens to lie there. The
+    others don't run at all.
+  - Seven of the ring's kernels ask the cache for the next weights while they wait. That part is left out here, since the
+    interpreter takes most of its time for it: `wait_for_peers_and_fetch`, `wait_for_quarters_and_fetch`,
+    `wait_for_four_waves_and_fetch`, `wait_for_four_waves_early_and_fetch`, `wait_for_two_waves_and_fetch`,
+    `wait_for_two_waves_early_and_fetch` and `wait_for_two_waves_then_early_and_fetch`. So their waiting has been here, as
+    far as a pass launched them, but not their fetching.
   - So nothing chooses a token, and each one is number 0. A wrong number in an order shows only if the mover refuses it.
+  - The drafter's tokens are 0 too, and so are its chances. Alone, a greedy request has all its drafts checked, whatever
+    their chances are, as in ds41-fast. Of two slots none is checked: two zeros count as a chance of 0.00004, and a row
+    isn't worth its time below 0.05 at the least. That rule is the original's too. Copies from the prompt count as 0.99
+    for each token, so they are checked there as well, and those in this test are wrong.
   - The movers' clock goes ten times slower, or the ring would give up on kernels that are interpreted. So no time here says
     anything about a Spark. After a kill the other movers were killed too, 20 seconds later, since they still waited. The
     ring gives up when nothing has come for 5 seconds of its own clock. How long that takes on a Spark wasn't measured.
   - A pass with 604 rows took 23 seconds at the switch and 43 in the ring. The engine waits 60 for an order, so
-    much longer prompts don't fit into this test.
+    much longer prompts don't fit into this test. It never has `Replay` and `Ahead` for that reason: like ds41-fast, the
+    engine runs rows of another slot again only for prompts of 5,100 tokens or more. `whole.py` has these, with its toys.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 

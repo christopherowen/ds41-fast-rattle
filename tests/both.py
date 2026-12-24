@@ -249,22 +249,19 @@ class Switch(whole.Whole):
         self.fine()
         self.went('Keep', 'Restore')
 
-    def test_the_other_orders(self):
-        """Memory for a long answer, which goes back when its client has left. A prompt that is like an earlier one up
-        to the middle. And more checkpoints than there is room for, which are two here."""
+    def test_memory_and_checkpoints(self):
+        """Three long answers at once need more memory than there is at first, and it goes back when their clients have
+        left. Then there are three prompts with a checkpoint, and room for two."""
         self.start(DS41_PREFIX_CKPT_HOST_MIB='16')
-        answer = Answer('/v1/completions', self.body('for long', 24000, True), limit=1500)
-        answer.until(1)
-        answer.leave()
+        three = [Answer('/v1/completions', self.body(f'for long {at}', 90000, True), limit=1500) for at in range(3)]
+        for answer in three:
+            while b'data: ' not in answer.bytes: self.assertTrue(answer.more(), answer.bytes)
+        for answer in three: answer.leave()
         dice = random.Random(3)
-        text = words(dice, 560)
-        self.ask(text, 2, 'a long one')
-        part = self.ask(text[:450] + words(dice, 100), 2, 'like it up to the middle')
-        self.assertGreater(part['prompt_tokens_details']['cached_tokens'], 256)
-        for _ in range(2): self.ask(words(dice, 560), 2, 'another long one')
+        for _ in range(3): self.ask(words(dice, 560), 2, 'a long one')
         self.stop()
         self.fine()
-        self.went('Unmap', 'Replay', 'Ahead', 'Forget')
+        self.went('Unmap', 'Forget')
 
     def test_drafts(self):
         """Requests that write for longer, alone and two at once. The drafter's drafts are all right here, since they
