@@ -150,7 +150,7 @@ std::function<void()> ran(const Launch& l) {
     if (modules.empty()) return {};
     static const bool no_copies = std::getenv("TRACE_NO_COPIES") != nullptr;
     if (found == modules.end() || (no_copies && flags_only.count(l.kernel->symbol) == 0)) {
-        auto send = alone() ? nullptr : sent(l);
+        auto send = alone && alone() ? nullptr : sent(l);
         if (!send) return {};
         return [send, symbol = l.kernel->symbol] {
             note("starts", symbol, 0);
