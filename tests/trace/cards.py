@@ -3,25 +3,27 @@
 package `cards`, but nothing about it is proved. `cards.py CARDS_RUN` asks both, and stops if their answers differ."""
 import struct, subprocess, sys
 
-OFFER, NONE = 105, 0xffffffff
-COUNTS, KINDS = {'open': OFFER, 'connect': 4, 'start': 0, 'ended': 0}, {'open': 33, 'connect': 34, 'start': 35}
+NONE = 0xffffffff
+COUNTS, KINDS = {'connect': 4, 'start': 0, 'ended': 0}, {'connect': 34, 'start': 35}
 
 def words(data): return list(struct.unpack(f'<{len(data) // 4}I', data))
 def packed(*all): return struct.pack(f'<{len(all)}I', *all)
 def listed(all): return packed(len(all), *all)
 
 class Meeting:
-    def __init__(self, cpu): self.cpu, self.phase, self.messages = cpu, 'open', 0
+    def __init__(self, cpu, cables):
+        self.cpu, self.phase, self.messages = cpu, 'open', 0
+        self.counts, self.kinds = {'open': 207 if cables else 105, **COUNTS}, {'open': 36 if cables else 33, **KINDS}
 
     def tell(self, answer):
-        count = COUNTS[self.phase]
-        if self.phase != 'ended' and len(answer) == 2 + count and answer[:2] == [KINDS[self.phase], count]:
+        count = self.counts[self.phase]
+        if self.phase != 'ended' and len(answer) == 2 + count and answer[:2] == [self.kinds[self.phase], count]:
             return [1, *answer[2:]]
         return [2] + [0] * count
 
     def hear(self, all):
         phase, self.phase = self.phase, 'ended'
-        count = COUNTS[phase]
+        count = self.counts[phase]
         told = [all[(1 + count) * rank:][:1 + count] for rank in range(4)]
         troubles = [(rank, 0) for rank in range(4) if told[rank][:1] != [1]]
         parts = [one[1:] for one in told]
@@ -29,7 +31,7 @@ class Meeting:
         if troubles or phase == 'ended': return packed(3, len(troubles), *(word for one in troubles for word in one))
         if phase == 'open':
             self.phase = 'connect'
-            return packed(1) + listed([34, 4 * OFFER, *(word for one in parts for word in one)])
+            return packed(1) + listed([34, 4 * count, *(word for one in parts for word in one)])
         if phase == 'connect':
             self.phase = 'start'
             self.messages = int(all_yes(parts))
@@ -53,6 +55,11 @@ def rails(body):
     text = [word for name in names for word in [len(name), *words(name + b'\0' * (-len(name) % 4))]]
     return listed([33, 1 + len(text), index % 256, *text])
 
+def cables(path):
+    if not 0 < len(path) < 4096 or 0 in path: return packed(0)
+    text = [len(path), *words(path + b'\0' * (-len(path) % 4))]
+    return listed([36, len(text), *text])
+
 def front(data):
     if len(data) < 8: return packed(1, 8)
     size = 8 + 4 * words(data[4:8])[0]
@@ -65,11 +72,13 @@ def answer(kind, body):
     if kind == 0: return rails(body)
     if kind == 1: return front(body)
     if kind == 2:
-        meeting = Meeting(words(body)[0])
+        cpu, by_cable = words(body)
+        meeting = Meeting(cpu, by_cable == 1)
         return b''
+    if kind == 5: return cables(body)
     return listed(meeting.tell(words(body))) if kind == 3 else meeting.hear(words(body))
 
-meeting, stream = Meeting(NONE), sys.stdin.buffer
+meeting, stream = Meeting(NONE, False), sys.stdin.buffer
 both = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE) if sys.argv[1:] else None
 while len(head := stream.read(8)) == 8:
     kind, count = struct.unpack('<2I', head)

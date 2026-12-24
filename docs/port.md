@@ -116,6 +116,12 @@ Not in it yet:
   work of each pass: the copies, the tokens, and the page tables as far as they changed. So there is nothing that the
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
+- **`stage`, a cut that comes too late.** The state after each row of a pass is in one buffer for all slots, and the next
+  pass writes over it. So a cut that keeps rows has to come before the next pass, whichever slots that is for, and only
+  after a pass of slots that write. `stage` and the mover refuse any other. The C++ only looks whether the last pass had
+  that many rows (`commit_slot_tap_from_batch`, `commit_dspark_window_from_batch`), and not whose they are. There the
+  order of the calls makes sure of it: rank 0 cuts in the step that ran the pass, and the other ranks when that command
+  comes, or before anything else of the next draft or pass.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
 - **`engram`, who exchanges the rows.** The mover's thread does it when a pass fetches them. In the C++ the threads that
   read also exchange the rows of decode passes, a little earlier.
@@ -183,6 +189,45 @@ Not in it yet:
   wait, and nothing elsewhere. Here it is nothing everywhere.
 - **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and
   prefill without the shortcut for the last 20 layers (`DS41_CED_PREFILL=0`).
+- **`copies`, a text that grows.** It keeps the tokens in one list with a link for each, and the C++ in a ring of 65,536.
+  Both look at the same tokens. The list takes 8 bytes for each token of the answer.
+- **`shares`, whole numbers.** Chances are parts of 2^30, and times are in units of 10 ns. The C++ counts in floats.
+  Where two ways to share the rows are as good as each other up to rounding, the answers could differ. In 100,000 passes
+  none did.
+- **`shares`, what it leaves out.** The sweep over all sizes for measurements (`DS41_PROFILED_BUDGET_SWEEP`), and other
+  prices than the default ones.
+- **`chances`, whole numbers.** Logarithms and powers are sums of 8 and 11 terms, in parts of 2^30. For 1.5 million pairs
+  of numbers the chance is at most 0.0000011 from the formula in doubles, and at most 0.000023 from the C++. The C++ is
+  that far off itself, as a float has few digits near 0 and 1.
+- **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
+  rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
+  32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
+  and in 300,000 questions each copy is as long as in the C++.
+- **`drafts`, what a pass checks.** `habits`, `chances` and `shares` count in whole numbers, so where two copies or two
+  ways to share the rows are as good as each other up to rounding, the answers could differ. In 95,971 passes one did: a
+  mean run lay within 0.0003 of the bound for deeper drafts.
+- **`drafts`, what it leaves out.** For greedy slots the C++ also guesses what follows from tables of what followed what
+  (`query_draft` in `ds41_tage_ras.hpp`). Here such a slot gets drafts from the drafter.
+- **`alone`, whole numbers.** Chances are parts of 2^30, times are microseconds, and the rate of the last passes is tokens
+  for each millisecond in parts of 2^30. The C++ counts in doubles.
+- **`alone`, what it leaves out.** The trees and the line of eight drafts, other limits than the default ones
+  (`DS41_C1_DUAL_CONF_C` and the like), and tails from a corpus.
+- **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005
+  apart. If the second and the third token are as likely as each other, either may come first.
+- **`guesses`, a request that sits out a `plan`.** What was learnt about it is gone, and it begins anew from its text. In
+  the C++ it stays with the request. The loop names every slot that writes in each `plan`, so none of them sits out.
+- **`guesses`, numbers that aren't any.** If the drafter has no token at some place, the slot's drafts end there. If its
+  answer hasn't as many numbers as were asked for, the pass has no drafts.
+- **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
+  slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
+  counter goes on with each pass in which slots write, so it may be another slot's turn.
+- **`guesses`, one slot that writes.** The C++ then plans a tree, which may also check fewer of the drafter's tokens. Here
+  all are checked but for the unlikely ones.
+- **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
+  words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
+- **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
+  was. If either has changed before the pass runs, the slot has none.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that

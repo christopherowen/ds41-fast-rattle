@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.misses.crate.given as given
+use Rattle.misses.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Miss-learn {𝓁} : given.impl-Miss-learn-given {𝓁, _}
+impl-Miss-learn = record {
+  loop-index = λ now.
+      let tokens = now.self.old.tokens in
+      (length tokens ≤ 4)
+        × (tokens ++ take (4 - length tokens) (drop now.index now.chosen.now)
+          ≡ take 4 (drop (now.accepted + 1) now.chosen.now));
+  loop-index-measure = λ now. length now.chosen - now.index;
+}
+
+abbrev pub impl-Miss-raise {𝓁} : given.impl-Miss-raise-given {𝓁, _}
+impl-Miss-raise = record {
+  loop-depth = λ now.
+      let rest = specs.raised_all now.self.now now.at now.depth now.drawn (drop now.depth now.guesses.now) in
+      (now.depth ≤ length now.guesses.now) × (length now.all ≡ now.depth) × (specs.Each_within now.all)
+        × (now.all ++ rest ≡ specs.raised_all now.self.now now.at 0 now.drawn now.guesses.now);
+  loop-depth-measure = λ now. length now.guesses - now.depth;
+}

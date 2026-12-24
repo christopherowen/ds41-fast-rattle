@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs misses for tests/misses_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "misses_run",
+    deps = [
+        "//misses",
+        "@rattle//library/std",
+    ],
+)

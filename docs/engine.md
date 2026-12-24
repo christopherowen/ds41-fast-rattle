@@ -19,10 +19,10 @@ prompts begin anew after that.
 ## One order at a time
 
 Rank 0 decides, and says it as an order (`orders`). It sends every other rank the very words that it gives its own mover.
-So all four movers get the same orders in the same sequence, but for two. The first one, `Load`, names the rank and its
-pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides
-anything that another one could decide differently. In ds41-fast each rank keeps tables of its own and decides alike, and
-much of its protocol checks that they still agree.
+So all four movers get the same orders in the same sequence. Only the first one, `Load`, differs: it names the rank and
+its pack. `Experts` goes to all as well, but only rank 0's mover knows the answer, and the others say that they have
+none. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
+and decides alike, and much of its protocol checks that they still agree.
 
 - Rank 0 writes the order to the links and to its own mover, and goes on serving HTTP.
 - Its own mover can't end a pass before the others take part in it. If the GPU of any rank hangs, those of all others wait
@@ -38,11 +38,11 @@ much of its protocol checks that they still agree.
 - The answers of the other ranks have no tokens, since only rank 0 has the last word on them. They say how much memory
   is available there.
 
-`crew` decides this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
-them hasn't got yet, but for `Load`, `Experts`, and each `Map` that one of them had no memory for, with its `Unmap`. After
-those two all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the others. Their
-contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders that `crew` gives
-it. `pipes` has the calls for that.
+`crew` decides this. Its contract: what the movers of any two ranks were given is the same, up to the last order that
+one of them hasn't got yet, but for `Load`, and each `Map` that one of them had no memory for, with its `Unmap`. After
+those two all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the
+others. Their contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders
+that `crew` gives it. `pipes` has the calls for that.
 
 A rank that has done `Stop` ends, perhaps before others have answered. So nobody listens to it any more, and its closed
 socket isn't an error.
@@ -85,7 +85,7 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 ## What an engine knows
 
 `drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
-for plain text. Drafts, branches, grammars and images aren't in it yet.
+for plain text. Branches, grammars and images aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -100,9 +100,11 @@ Between two orders it does these things, in this order:
 2. Admits requests from the queue, first come first served. `begin` says what each can start from, `serve::submit` picks
    the first choice that fits, and `slabs` which memory has to be there. The orders that follow from it are queued.
 3. Sends what is queued: `Unmap` and `Map`, `Forget`, `Reset`, `Restore`, `Replay`, `Cut`, `Keep`, `Sample`, `Ahead`.
-4. Otherwise asks `step` what runs. If that is a pass with slots that write, `Draft` comes first. `drafts` says how many
-   each slot gets, and which of them are verified. Then comes `Run`, with the message that `lead` writes, and after it
-   `Cut` or `Join`.
+4. Otherwise, if a slot writes, and one has written since this was last asked, `guesses` says what the next pass may check:
+   copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
+   writes again, whatever comes between: requests that come and go, or some layers of a long prompt.
+5. Then asks `step` what runs, with these drafts. `Run` goes out, with the message that `lead` writes, and after it
+   `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
 
 If nothing is queued and nobody runs, it gives memory back (`slabs`), and waits for the next event.
 
@@ -120,6 +122,7 @@ These orders depend on others before them:
 | Order | When |
 | :--- | :--- |
 | `Fork` | The slot has no open drafts. The next pass has the slot, with the drafts before each branch, and all rows of all branches. `Join` comes after it, or instead of it |
+| `Shorten` that keeps rows | After a pass of slots that write, and before the next pass of any slot. That one writes over what the mover needs for it |
 | `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
 | `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
 | The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |

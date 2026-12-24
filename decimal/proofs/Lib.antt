@@ -6,6 +6,7 @@ from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 pub mod Bigs
 pub mod Digits
+pub mod Ends
 pub mod Fixed
 pub mod Floats
 pub mod Goals

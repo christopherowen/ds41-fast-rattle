@@ -344,6 +344,9 @@ pub trait Ring {
 
     /// Sends what was reserved as the first band from here on, and says in which of the ring's slots it is, so that
     /// another stream can wait for it while this one goes on with the next. `w2_direct_mr_signal_tx_decoupled`.
+    ///
+    /// Each other rank must get more than 512 KiB. And before the third operation after this one begins, its sum has to
+    /// be done: this stream has to wait for that.
     fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
         missing("send a band")
     }

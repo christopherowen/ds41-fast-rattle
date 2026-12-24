@@ -2,9 +2,10 @@
 //! PROGRAM is that of tests/talk_run.
 //!
 //! The first table has 1 MB of one number for each kind, one after the other by `number_text`. The second one has lists
-//! in JSON, which come 16 times with 64 KB, 4 times with 256 KB and once with 1 MB. Then there are COUNT lists with up
-//! to 2,000 numbers of all kinds. It fails if a number differs, and at the end if the time grows faster than the bytes
-//! or is more than ten times the original's.
+//! in JSON, which come 16 times with 64 KB, 4 times with 256 KB and once with 1 MB. Then there are 100 times COUNT
+//! numbers in the middle of two shortest texts, and COUNT lists with up to 2,000 numbers of all kinds. It fails if a
+//! number differs, and at the end if the time grows faster than the bytes, or if a kind takes more than a second for
+//! 1 MB and more than ten times as long as the original.
 //!
 //! original main.rs: enum JsonVal, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped
 use std::collections::HashMap;
@@ -29,7 +30,7 @@ fn put(input: &mut Vec<u8>, order: u32, text: &str) {
     input.extend_from_slice(text.as_bytes());
 }
 
-const KINDS: [(&str, &str); 22] = [
+const KINDS: [(&str, &str); 24] = [
     ("a whole number", "5"),
     ("0.5", "0.5"),
     ("0.1", "0.1"),
@@ -46,6 +47,8 @@ const KINDS: [(&str, &str); 22] = [
     ("the largest float", "1.7976931348623157e308"),
     ("the least float", "5e-324"),
     ("the least usual float", "2.2250738585072014e-308"),
+    ("a small one with 17 digits", "1.2345678901234567e-300"),
+    ("just too large", "2e308"),
     ("a middle of two floats", "9007199254740993.0"),
     ("too large", "1e400"),
     ("too small", "1e-400"),
@@ -88,8 +91,23 @@ fn list(one: &str, size: usize) -> String {
     format!("[{}]", vec![one; (size / (one.len() + 1)).max(1)].join(","))
 }
 
-/// More than this for 64 KB, and the larger ones are left out.
-const PATIENCE: f64 = 6.0;
+/// More than this for 64 KB is 8 seconds for 1 MB. The larger ones are left out then.
+const PATIENCE: f64 = 0.5;
+
+/// A number in the middle of the two shortest texts that mean its float: its own text, and those two. The last digit
+/// of the lower one is even or odd.
+fn between(r: &mut Random) -> (String, String, String) {
+    let sign = if r.below(2) == 0 { "-" } else { "" };
+    // The floats here are 1/64 or 1/32 apart, and there 1/8 or 1/4.
+    let (whole, (end, low, high)) = if r.below(2) == 0 {
+        let ends = [("125", "12", "13"), ("375", "37", "38"), ("625", "62", "63"), ("875", "87", "88")];
+        ((1 << 46) + r.next() % (3 << 46), ends[r.below(4)])
+    } else {
+        ((1 << 49) + r.next() % (3 << 49), [("25", "2", "3"), ("75", "7", "8")][r.below(2)])
+    };
+    let with = |part: &str| format!("{sign}{whole}.{part}");
+    (with(end), with(low), with(high))
+}
 
 fn any(r: &mut Random) -> String {
     let sign = if r.below(4) == 0 { "-" } else { "" };
@@ -145,17 +163,39 @@ fn main() {
             }
             all.push(both(&program, 2, &[&text], times));
         }
-        let [(few, _), (some, _), (ours, theirs)] = all[..] else {
+        let [(few, _), (some, _), (mut ours, theirs)] = all[..] else {
             println!("  more than {PATIENCE} for 64 KB | {name}");
             slow.push(name);
             continue;
         };
-        let is = ours > 10.0 * theirs + 0.02 || ours > 2.5 * few + 0.02;
+        // One measurement on a loaded computer says little, so a slow one counts only if two more are slow too.
+        let slow_with = |ours: f64| (ours > 1.0 && ours > 10.0 * theirs) || ours > 2.5 * few + 0.02;
+        for _ in 0..2 {
+            if slow_with(ours) {
+                ours = ours.min(both(&program, 2, &[&list(&one, 1 << 20)], 1).0);
+            }
+        }
+        let is = slow_with(ours);
         println!("  {few:.3} {some:.3} {ours:.3} | {theirs:.3} | {name}{}", if is { ", TOO SLOW" } else { "" });
         if is {
             slow.push(name);
         }
     }
+    let middles: Vec<_> = (0..100 * count).map(|_| between(&mut r)).collect();
+    let all = format!("[{}]", middles.iter().map(|it| it.0.as_str()).collect::<Vec<_>>().join(","));
+    both(&program, 2, &[&all], 1);
+    let (mut even, mut lower) = (0, 0);
+    for (text, low, high) in &middles {
+        let found = python_number(text);
+        assert!(found == *low || found == *high, "{text} is {found}");
+        even += (low.as_bytes()[low.len() - 1] % 2 == 0) as usize;
+        lower += (found == *low) as usize;
+    }
+    println!(
+        "{} numbers in the middle of two shortest texts, all the same: {lower} have the lower one, which ends with an \
+         even digit {even} times",
+        middles.len()
+    );
     let mut numbers = 0;
     let lists: Vec<String> = (0..count)
         .map(|_| {

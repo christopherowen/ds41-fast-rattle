@@ -372,7 +372,8 @@ elif kind == "library":
     cases = {"none": (None, "cannot open shared object file"),
         "one without a version": (says(0).replace("sparknet_version_number", "other"), 'no "sparknet_version_number"'),
         "0.7.0": (says(700), "are (700, 0, 0, 0, 0) instead of (800, "),
-        "0.9.0": (says(900), "are (900, 0, 0, 0, 0) instead of (800, ")}
+        "0.9.0": (says(900), "are (900, 0, 0, 0, 0) instead of (800, "),
+        "0.8.0 with other sizes": (says(800), "are (800, 0, 0, 0, 0) instead of (800, ")}
     for what, (code, why) in cases.items():
         # Not in RING_TMP, which may be memory that no program can run from.
         with tempfile.TemporaryDirectory() as place:

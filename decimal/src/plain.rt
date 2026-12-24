@@ -13,14 +13,16 @@ use crate::{Meant, Short, Written};
 
 /// So many digits are always the shortest ones, if the first and the last one aren't 0.
 const FEW: u64 = 1_000_000_000_000_000;
+/// The first 17 digits of the largest float. Its place is 692.
+const LARGEST: u64 = 17_976_931_348_623_157;
 /// The bits of infinity.
 const INFINITE: u64 = 9_218_868_437_227_405_312;
 
-/// `value * 10 ^ by`, if it has few digits.
+/// `value * 10 ^ by`, if it is below `most`.
 #[total]
-fn few_tens(value: u64, by: usize) -> Option<u64>
-    requires { value < 1000000000000000 }
-    ensures { (n : ℕ) → result ≡ Some n → (n ≡ value * 10 ^ by) × (n < 1000000000000000) }
+fn tens_below(value: u64, by: usize, most: u64) -> Option<u64>
+    requires { value < most × most < 100000000000000000 }
+    ensures { (n : ℕ) → result ≡ Some n → (n ≡ value * 10 ^ by) × (n < most) }
 {
     if value == 0 {
         return Some(0);
@@ -28,7 +30,7 @@ fn few_tens(value: u64, by: usize) -> Option<u64>
     let mut out = value;
     let mut left = by;
     while left > 0 {
-        if out >= FEW / 10 {
+        if out > (most - 1) / 10 {
             return None;
         }
         out *= 10;
@@ -39,7 +41,7 @@ fn few_tens(value: u64, by: usize) -> Option<u64>
 
 /// The shortest digits of the number's float, if they are simply its own ones without the zeros at both ends.
 ///
-/// It takes no long numbers. There is nothing for more than 15 digits, and near the largest and the least floats.
+/// It takes no long numbers. There is nothing for more than 15 digits, and near the least floats.
 #[total]
 fn plain(number: &Number) -> Option<Short>
     requires { AreDigits number.now.digits × number.now.places ≤ 2 ^ 32 × number.now.exponent ≤ 1000000000000000 }
@@ -59,7 +61,7 @@ fn plain(number: &Number) -> Option<Short>
         if digit == 0 {
             zeros += 1;
         } else {
-            value = few_tens(value, zeros + 1)? + digit;
+            value = tens_below(value, zeros + 1, FEW)? + digit;
             zeros = 0;
         }
     }
@@ -71,10 +73,15 @@ fn plain(number: &Number) -> Option<Short>
     } else {
         (400 + zeros as u64 + number.exponent, number.places as u64)
     };
-    if up < down + 77 || up > down + 692 {
+    if up < down + 77 || up > down + 708 {
         return None;
     }
-    Some(Short { digits: value, place: (up - down) as u32 })
+    let place = up - down;
+    if place > 692 {
+        // The number has to be below the largest float.
+        tens_below(value, (place - 692) as usize, LARGEST)?;
+    }
+    Some(Short { digits: value, place: place as u32 })
 }
 
 /// The float that is nearest to a number's text, as the fewest digits that mean it. There is nothing for a text that

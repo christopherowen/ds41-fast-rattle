@@ -325,6 +325,7 @@ impl Cluster {
         let Some(slot) = slot else {
             return self.ring(on, op::PREFILL_SCATTER, values, 4, flags, at as i32);
         };
+        waits_for_all(values)?;
         let (slot, Parts { control, state, .. }) = (band_slot(slot)?, self.parts()?);
         launch!(self, on, 1 x 1, send.prepare_signal_band,
             signal_band(&control, &state, op::PREFILL_SCATTER, values as u64, 4, flags, at as i32, slot));
@@ -340,6 +341,9 @@ impl Cluster {
         let Columns { row, count, from, split, lag } = columns;
         let small = [row, count, from, split].iter().all(|&number| number <= i32::MAX as usize);
         check!(small && own.len() == values, "a band of {values} numbers with {} here, in {columns:?}", own.len());
+        if lag > 0 {
+            waits_for_all(values)?;
+        }
         let Parts { control, state, slab } = self.parts()?;
         // `direct_mr_comm_blocks`
         let (blocks, mut nowhere) = (for_words(values, if is_main(on) { 32 } else { 16 }), on.nothing_mut()?);
@@ -366,6 +370,19 @@ impl Cluster {
 fn band_slot(slot: usize) -> Result<u32> {
     check!(slot < 8, "there is no slot {slot} for a band");
     Ok(slot as u32)
+}
+
+/// A band that is added up after other operations have begun has to go in phases. Only then no rank gets the next thing
+/// in the same slot before it says that it is done with this one: see "Who may write into a slot" in
+/// `mover-ring/README.md`. `can_use_w2_decoupled_tx_split_ab`, and `dmr_lag1`.
+fn waits_for_all(values: usize) -> Result<()> {
+    let bytes = values * size_of::<f32>();
+    check!(
+        bytes as u64 > ONE_PHASE,
+        "a band with {bytes} bytes for each rank has to be added up right after it was sent. Only with more than \
+         {ONE_PHASE} may something else come before that"
+    );
+    Ok(())
 }
 
 /// Whether each rank's part of a band fits into a slot.

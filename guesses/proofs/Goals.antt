@@ -1,0 +1,814 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.guesses.crate.needs {𝓁} as goal
+use Rattle.alone.specs as alone-specs
+from Rattle.alone.types use Alone
+from Rattle.copies.specs use copied as found_by
+from Rattle.copies.types use Copy, Text
+use Rattle.drafts.specs as drafts-specs
+from Rattle.drafts.specs use
+    All_there, Each_few, One_there, Whole, drafting, is_drafter, picked, room_of
+from Rattle.drafts.types use Cut, Limits, Request, Source
+from Rattle.guesses.crate.proofs.Steps use
+    after, all-more, all-there, and-false, append-on, back-on, both-true, done-next, drafting-next, drafting-on,
+    drop-all, drop-few, drop-next, elem-past, eqb-no, eqb-yes, few-drafts, first-is, fits-at, guess-is, guessed-length,
+    inside, inside-more, known-few, ltb-no, matching-none, matching-on, most-writers, nothing-ready, one-asked,
+    one-inside, one-more, one-ran, or_copy, other-id, pick-one, pick-two, place-first, place-here, place-none, place-on,
+    plan-first, plan-here, plan-none, plan-on, plan_from, plans-on, push-each, push-on, ready-is, ready-on, same-next,
+    same-ran, set-each, set-length, short-text, slots-few, slots-length, some-same, split-true, tail-none, tail-some,
+    take-all, take-few, take-length, there, whole-at, whole-in, zero-most
+from Rattle.guesses.specs use
+    All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right,
+    Right_beside, Served_at, all_of, base_of, drafting_of, drafting_one, first_depth, first_most, fits, guessed,
+    is_same, is_there, known, lesser, matching, no_plan, not, of_writer, one_ready, place_of, plan_at, plan_of,
+    plan_or_none, plans_from, ready_from, same_back, slots_of, tail_from, tail_of, without, writer_at
+from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Plan, Writer
+from Rattle.misses.types use Guess
+from Rattle.orders.types use Likely
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## Lists
+
+pub part-returns : goal.part-returns-goal
+part-returns _ it =
+    let all = it.args.all.now in
+    let from = it.args.from in
+    let rest-is : it.if-from-len.rest.now ≡ drop from all = elim it.if-from-len.branch [
+        | inl way ↦ grind only (way.rest-is, way.split_at-rest.ensures.rest)
+        | inr way ↦
+            let none : it.if-from-len.rest.now ≡ drop way.len-else-from-len.result all =
+                grind only (way.rest-is, way.split_at-rest-else-from-len.ensures.rest) in
+            none ∙ drop-all all way.len-else-from-len.result (omega only way.len-else-from-len.ensures.value)
+              ∙ sym (drop-all all from (omega only (way.if-from-len.is, it.len.ensures.value)))
+      ] in
+    elim it.if-count-len.branch [
+      | inl way ↦
+          let cut : it.if-count-len.value.now ≡ take it.args.count it.if-from-len.rest.now =
+              grind only (way.value-is, way.split_at.ensures.front) in
+          cut ∙ ap (take it.args.count) rest-is
+      | inr way ↦
+          let whole : it.if-count-len.value.now ≡ it.if-from-len.rest.now = grind only way.value-is in
+          whole ∙ sym (take-all it.if-from-len.rest.now it.args.count
+              (omega only (way.if-count-len.is, it.len-2.ensures.value)))
+            ∙ ap (take it.args.count) rest-is
+    ]
+
+pub place_of-returns-then-slot-slot-clause-is : goal.place_of-returns-then-slot-slot-clause-is-goal
+place_of-returns-then-slot-slot-clause-is it =
+    let (_, same) = it.loop-at.invariant in
+    sym (place-here it.args.writers.now it.args.slot it.loop-at.at it.element-writers.is it.if-slot-slot.is) ∙ same
+
+pub place_of-loop-at-preserved : goal.place_of-loop-at-preserved-goal
+place_of-loop-at-preserved it =
+    let (writers, slot, at) : List Writer × ℕ × ℕ = (it.args.writers.now, it.args.slot, it.loop-at.at) in
+    let (_, same) = it.loop-at.invariant in
+    let more : it.at.result ≡ suc at = omega only it.at.is in
+    (omega only (it.at.is, it.loop-at-test.is, it.len.ensures.value),
+      ap (λ n. place_of slot n (drop n writers)) more
+        ∙ sym (place-on writers slot at it.element-writers.is it.if-slot-slot.is) ∙ same)
+
+pub plan_of-returns-then-slot-slot-clause-is : goal.plan_of-returns-then-slot-slot-clause-is-goal
+plan_of-returns-then-slot-slot-clause-is it =
+    let (_, same) = it.loop-at.invariant in
+    sym (plan-here it.args.plans.now it.args.slot it.loop-at.at it.element-plans.is it.if-slot-slot.is) ∙ same
+
+pub plan_of-loop-at-preserved : goal.plan_of-loop-at-preserved-goal
+plan_of-loop-at-preserved it =
+    let (plans, slot, at) : List Plan × ℕ × ℕ = (it.args.plans.now, it.args.slot, it.loop-at.at) in
+    let (_, same) = it.loop-at.invariant in
+    let more : it.at.result ≡ suc at = omega only it.at.is in
+    (omega only (it.at.is, it.loop-at-test.is, it.len.ensures.value),
+      ap (λ n. plan_of slot n (drop n plans)) more
+        ∙ sym (plan-on plans slot at it.element-plans.is it.if-slot-slot.is) ∙ same)
+
+-- ## Which request a slot has
+
+pub ends_same-returns-then-own-text : goal.ends_same-returns-then-own-text-goal
+ends_same-returns-then-own-text it =
+    let (own, text, left) : List ℕ × List ℕ × ℕ = (it.args.own.now, it.args.text.now, it.loop-left.left) in
+    let (_, _, same) = it.loop-left.invariant in
+    let one = subst (λ n. get_elem? own (n - left) ≡ Some it.element-own.value) it.len-3.ensures.value
+        it.element-own.is in
+    let two = subst (λ n. get_elem? text (n - left) ≡ Some it.element-text.value) it.len-4.ensures.value
+        it.element-text.is in
+    let step = back-on own text left it.loop-left-test.is one two in
+    sym (step ∙ ap (λ b. b && same_back own text (left - 1)) (eqb-no it.if-own-text.is)) ∙ same
+
+pub ends_same-loop-left-preserved : goal.ends_same-loop-left-preserved-goal
+ends_same-loop-left-preserved it =
+    let (own, text, left) : List ℕ × List ℕ × ℕ = (it.args.own.now, it.args.text.now, it.loop-left.left) in
+    let (few, few-too, same) = it.loop-left.invariant in
+    let one = subst (λ n. get_elem? own (n - left) ≡ Some it.element-own.value) it.len-3.ensures.value
+        it.element-own.is in
+    let two = subst (λ n. get_elem? text (n - left) ≡ Some it.element-text.value) it.len-4.ensures.value
+        it.element-text.is in
+    let step = back-on own text left it.loop-left-test.is one two in
+    (omega only (it.left.is, few), omega only (it.left.is, few-too),
+      ap (same_back own text) it.left.is
+        ∙ sym (step ∙ ap (λ b. b && same_back own text (left - 1)) (eqb-yes it.if-own-text.is)) ∙ same)
+
+-- ## Where the drafts of one stream come from
+
+pub first_source-returns-clause-is : goal.first_source-returns-clause-is-goal
+first_source-returns-clause-is it =
+    let (request, alone, limits) : Request × Alone × Limits =
+        (it.args.request.now, it.args.alone.now, it.args.limits) in
+    let most-is : it.lesser-most.result ≡ first_most request limits =
+        it.lesser-most.ensures.value
+          ∙ ap (lesser 8) (it.lesser-2.ensures.value ∙ ap (λ n. lesser n it.less.result) it.room.ensures.value
+            ∙ ap (lesser (room_of limits.places request))
+              (it.less.ensures.value ∙ ap (λ n. n - 1) it.lesser.ensures.value)) in
+    let extra-is = it.extra_of-extra.ensures.is ∙ ap alone-specs.extra_of it.at.ensures.value in
+    let depth-is : it.depth-depth.result ≡ first_depth request alone limits =
+        it.depth-depth.ensures.is
+          ∙ ap (λ n. alone-specs.depth alone n it.extra_of-extra.result)
+            (it.lesser-3.ensures.value ∙ ap (λ n. lesser n limits.heads) most-is)
+          ∙ ap (alone-specs.depth alone (lesser (first_most request limits) limits.heads)) extra-is in
+    let depth = it.depth-depth.result in
+    let copy-is =
+        it.propose-copy.ensures.is
+          ∙ ap (λ (t : Text). found_by t.tokens (drop (length t.tokens - 64) t.tokens) depth) it.text.ensures.value in
+    let copy = it.propose-copy.result in
+    let count-is = it.copy-count.ensures.is ∙ ap (alone-specs.copy alone copy.count copy.matched depth) extra-is in
+    let source-is : it.if-count-eq0.value ≡ or_copy copy depth it.copy-count.result =
+        elim it.if-count-eq0.branch [
+          | inl way ↦ way.value-is ∙ sym (pick-one (eqb-yes way.if-count-eq0.is))
+          | inr way ↦ way.value-is ∙ sym (pick-two (eqb-no way.if-count-eq0.is))
+        ] in
+    first-is request alone it.args.sample limits depth-is it.if-depth-eq0.is
+      (sym it.plain.ensures.value ∙ it.if-not-plain.is) copy-is count-is source-is
+
+-- ## What the drafter is asked, and what it says
+
+pub drafting_of-loop-index-preserved : goal.drafting_of-loop-index-preserved-goal
+drafting_of-loop-index-preserved it =
+    let (writers, sources) : List Writer × List Source = (it.args.writers.now, it.args.sources.now) in
+    let (writer, source, at) : Writer × Source × ℕ =
+        (it.element-writers.value, it.element-sources.value, it.loop-index.index) in
+    let (_, same) = it.loop-index.invariant in
+    let slots = it.loop-index.slots in
+    let own : it.after-match-sources.slots ≡ slots ++ drafting_one writer source =
+        elim it.after-match-sources.branch [
+          | inl way ↦
+              let last = subst (λ n. get_elem? writer.text.now (n - 1) ≡ Some way.element-writer-text.value)
+                  way.len-then-len.ensures.value way.element-writer-text.is in
+              let place = way.at_most.ensures.value
+                  ∙ ap (λ n. lesser (n - 1) 4294967295) way.len-then-len-2.ensures.value in
+              way.slots-is ∙ way.push.ensures.value
+                ∙ ap (λ l. slots ++ l) (one-asked writer way.in-Drafter.is
+                  (omega only (way.if-len.is, way.len-in-Drafter.ensures.value)) last place)
+          | inr way ↦
+              let nothing : drafting_one writer source ≡ [] = elim way.not-in-Drafter.branch [
+                  | inl other ↦ elim other.in_default.is [
+                      | inl so ↦ ap (drafting_one writer) so.is
+                      | inr so ↦ ap (drafting_one writer) so.is
+                    ]
+                  | inr other ↦ ap (drafting_one writer) other.in-Drafter.is
+                      ∙ pick-two (ltb-no {a = 0} {b = length writer.text.now}
+                        (omega only (other.if-len.is, other.len-in-Drafter.ensures.value)))
+                ] in
+              way.slots-is ∙ sym (append-nil slots) ∙ ap (λ l. slots ++ l) (sym nothing)
+        ] in
+    (omega only (it.index.is, it.loop-index-test.is, it.len.ensures.value),
+      append-on own (drafting-on writers sources at it.element-writers.is it.element-sources.is it.index.is) same)
+
+pub guessed-loop-token-preserved : goal.guessed-loop-token-preserved-goal
+guessed-loop-token-preserved it =
+    let (own, rest) : ℕ × List ℕ = (it.in-Some.field-0.now, it.borrow-next.new) in
+    let (seen, others) : List ℕ × List Likely = (it.loop-token.seen.now, it.loop-token.others.now) in
+    let next : it.loop-token.token-iterator ≡ own ∷ rest = grind (it.next.ensures.value, it.in-Some.is) in
+    let seen-is : it.part-seen.result.now ≡ drop 1 seen =
+        it.part-seen.ensures.value
+          ∙ take-all (drop 1 seen) it.len.result (omega only (drop-few seen 1, it.len.ensures.value)) in
+    let others-is : it.part-others.result.now ≡ drop 2 others =
+        it.part-others.ensures.value
+          ∙ take-all (drop 2 others) it.len-2.result (omega only (drop-few others 2, it.len-2.ensures.value)) in
+    let one = guess-is own seen others it.part-one.ensures.value it.part-two.ensures.value it.part-three.ensures.value
+        it.token_in.ensures.value it.token_in-2.ensures.value it.chance_in.ensures.value it.likely_in.ensures.value
+        it.likely_in-2.ensures.value in
+    let all = it.borrow-push.new in
+    ap (λ l. all ++ guessed rest l it.part-others.result.now) seen-is
+      ∙ ap (λ l. all ++ guessed rest (drop 1 seen) l) others-is
+      ∙ push-on (it.push.ensures.value ∙ ap (λ g. it.loop-token.all ++ (g ∷ [])) one)
+        (ap (λ l. guessed l seen others) next) it.loop-token.invariant
+
+pub stay-keep-requires : goal.stay-keep-requires-goal
+stay-keep-requires it =
+    let (drafts, sure) : List ℕ × List ℕ = (it.args.drafts.now, it.args.sure.now) in
+    let count : ℕ = it.len-count.result in
+    let enough : count ≤ length sure = omega only (it.if-len-count.is, it.len.ensures.value) in
+    let own : length it.as_slice-2.result.now ≡ count =
+        ap length it.as_slice-2.ensures.value ∙ it.numbers-sure.ensures.count ∙ ap length it.part.ensures.value
+          ∙ take-length sure count enough in
+    let first : length it.as_slice-4.result.now ≡ count =
+        ap length it.as_slice-4.ensures.value ∙ it.raised.ensures.count ∙ ap length it.as_slice-3.ensures.value
+          ∙ it.raise-guesses.ensures.count ∙ ap length it.as_slice.ensures.value
+          ∙ ap length it.guessed.ensures.value ∙ guessed-length drafts it.args.seen.now it.args.others.now
+          ∙ sym it.len-count.ensures.value in
+    (omega only (own, it.if-count.is), first ∙ sym own)
+
+-- ## The drafts
+
+pub base_of-returns-clause-few : goal.base_of-returns-clause-few-goal
+base_of-returns-clause-few it =
+    let count = it.args.count in
+    elim it.match-source.branch [
+      | inl way ↦ omega only (ap length (way.value-is ∙ way.new.ensures.value))
+      | inr (inl way) ↦
+          let few = take-few (drop way.in-Copy.field-0.from way.tokens.result.now) count in
+          omega only (ap length (way.value-is ∙ way.copied.ensures.value ∙ way.part.ensures.value), few)
+      | inr (inr way) ↦
+          let few = take-few it.args.heard.now count in
+          let fewer = known-few (take count it.args.heard.now) in
+          let is = way.value-is ∙ way.known.ensures.value ∙ ap known way.part-in-Drafter.ensures.value in
+          omega only (ap length is, few, fewer)
+    ]
+
+-- ## After a pass
+
+pub matching-returns-else-chosen-clause-is : goal.matching-returns-else-chosen-clause-is-goal
+matching-returns-else-chosen-clause-is it =
+    let (drafts, chosen, at) : List ℕ × List (Option ℕ) × ℕ =
+        (it.args.drafts.now, it.args.chosen.now, it.loop-right.right) in
+    let (_, same) = it.loop-right.invariant in
+    let (draft, found) = there drafts at (omega only (it.if-right-len.is, it.len.ensures.value)) in
+    let none : matching (drop at drafts) (drop at chosen) ≡ 0 =
+        matching-on drafts chosen at found (it.element-chosen.is ∙ ap Some it.in-None.is) in
+    omega only (none, same)
+
+pub matching-returns-then-token-drafts-clause-is : goal.matching-returns-then-token-drafts-clause-is-goal
+matching-returns-then-token-drafts-clause-is it =
+    let (drafts, chosen, at) : List ℕ × List (Option ℕ) × ℕ =
+        (it.args.drafts.now, it.args.chosen.now, it.loop-right.right) in
+    let (_, same) = it.loop-right.invariant in
+    let none : matching (drop at drafts) (drop at chosen) ≡ 0 =
+        matching-on drafts chosen at it.element-drafts.is (it.element-chosen.is ∙ ap Some it.in-Some.is)
+          ∙ pick-two (eqb-no it.if-token-drafts.is) in
+    omega only (none, same)
+
+pub matching-loop-right-preserved : goal.matching-loop-right-preserved-goal
+matching-loop-right-preserved it =
+    let (drafts, chosen, at) : List ℕ × List (Option ℕ) × ℕ =
+        (it.args.drafts.now, it.args.chosen.now, it.loop-right.right) in
+    let (_, same) = it.loop-right.invariant in
+    let more : it.right.result ≡ suc at = omega only it.right.is in
+    let step = matching-on drafts chosen at it.element-drafts.is (it.element-chosen.is ∙ ap Some it.in-Some.is)
+        ∙ pick-one (eqb-yes it.if-token-drafts.is) in
+    let on : suc at + matching (drop (suc at) drafts) (drop (suc at) chosen) ≡ matching drafts chosen =
+        omega only (step, same) in
+    (omega only (more, it.if-right-len.is, it.len.ensures.value),
+      ap (λ n. n + matching (drop n drafts) (drop n chosen)) more ∙ on)
+
+pub matching-returns-clause-is : goal.matching-returns-clause-is-goal
+matching-returns-clause-is it =
+    let (drafts, chosen, at) : List ℕ × List (Option ℕ) × ℕ =
+        (it.args.drafts.now, it.args.chosen.now, it.loop-right.right) in
+    let (_, same) = it.loop-right.invariant in
+    let none : matching (drop at drafts) (drop at chosen) ≡ 0 = elim it.not-then-right-len.branch [
+        | inl way ↦
+            ap (λ l. matching l (drop at chosen))
+              (drop-all drafts at (omega only (way.if-right-len.is, it.len.ensures.value)))
+        | inr way ↦
+            ap (matching (drop at drafts))
+                (drop-all chosen at
+                  (omega only (way.if-right-len-then-right-len.is, way.len-then-right-len.ensures.value)))
+              ∙ matching-none (drop at drafts)
+      ] in
+    omega only (none, same)
+
+pub drafters-loop-index-preserved : goal.drafters-loop-index-preserved-goal
+drafters-loop-index-preserved it =
+    let (sources, at, next) : List Source × ℕ × ℕ = (it.args.sources.now, it.loop-index.index, it.index.result) in
+    let (_, few, same) = it.loop-index.invariant in
+    let rest = drafting (drop next sources) in
+    let step = drafting-next sources at it.element-sources.is it.index.is in
+    let inside : next ≤ length sources = omega only (it.index.is, it.loop-index-test.is, it.len.ensures.value) in
+    elim it.after-match-sources.branch [
+      | inl way ↦
+          let one : drafting (drop at sources) ≡ suc rest =
+              step ∙ ap (λ s. cond (is_drafter s) (suc rest) rest) way.in-Drafter.is in
+          (inside, omega only (few, way.count-is, way.count.is, it.index.is),
+            omega only (one, same, way.count-is, way.count.is))
+      | inr way ↦
+          let one : drafting (drop at sources) ≡ rest = elim way.in_default.is [
+              | inl so ↦ step ∙ ap (λ s. cond (is_drafter s) (suc rest) rest) so.is
+              | inr so ↦ step ∙ ap (λ s. cond (is_drafter s) (suc rest) rest) so.is
+            ] in
+          (inside, omega only (few, way.count-is, it.index.is), omega only (one, same, way.count-is))
+    ]
+
+-- ## The plans
+
+pub impl-Asked-plans-in_bounds-requests : goal.impl-Asked-plans-in_bounds-requests-goal
+impl-Asked-plans-in_bounds-requests it =
+    let (requests, who, at) : List Request × List ℕ × ℕ =
+        (it.args.requests.now, it.args.self.now.who, it.loop-index.index) in
+    let found : get_elem? who at ≡ Some it.element-value.value =
+        ap (λ l. get_elem? l at) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    one-inside requests it.element-value.value (whole-in requests who at it.requires.0 found)
+
+pub impl-Asked-plans-tail_from-tail-requires : goal.impl-Asked-plans-tail_from-tail-requires-goal
+impl-Asked-plans-tail_from-tail-requires it =
+    let (requests, who, at) : List Request × List ℕ × ℕ =
+        (it.args.requests.now, it.args.self.now.who, it.loop-index.index) in
+    let found : get_elem? who at ≡ Some it.element-value.value =
+        ap (λ l. get_elem? l at) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    whole-at requests it.element-value.value (whole-in requests who at it.requires.0 found) it.element-requests.is
+
+pub impl-Asked-plans-loop-index-preserved : goal.impl-Asked-plans-loop-index-preserved-goal
+impl-Asked-plans-loop-index-preserved it =
+    let (asked, limits, whole) : Asked × Limits × Bool = (it.args.self.now, it.args.limits, it.args.whole) in
+    let (who, sources, counts) : List ℕ × List Source × List ℕ = (asked.who, asked.sources, it.args.counts.now) in
+    let (requests, chances) : List Request × List ℕ = (it.args.requests.now, it.loop-index.chances.now) in
+    let (heard, at, next) : List (Option ℕ) × ℕ × ℕ =
+        (it.loop-index.heard.now, it.loop-index.index, it.index.result) in
+    let (slot, count, rows, deep) : ℕ × ℕ × ℕ × ℕ =
+        (it.element-value.value, it.element-counts.value, it.loop-index.rows, it.deep.result) in
+    let (request, source) : Request × Source = (it.element-requests.value, it.element-value-2.value) in
+    let (_, same) = it.loop-index.invariant in
+    let after = it.after-match-source in
+    let found-slot : get_elem? who at ≡ Some slot =
+        ap (λ l. get_elem? l at) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let found-slot-too : get_elem? who at ≡ Some it.element-value-3.value =
+        ap (λ l. get_elem? l at) (sym it.deref-2.ensures.value) ∙ it.element-value-3.is in
+    let found-source : get_elem? sources at ≡ Some source =
+        ap (λ l. get_elem? l at) (sym it.deref-source.ensures.value) ∙ it.element-value-2.is in
+    let lonely = eqb asked.held 1 && eqb (length who) 1 in
+    let lonely-is : it.after-if-held-eq1.value ≡ lonely = elim it.after-if-held-eq1.branch [
+        | inl way ↦
+            way.value-is ∙ sym (both-true (eqb-yes way.if-held-eq1.is)
+              (eqb-yes (sym way.len-then-held-eq1.ensures.value ∙ way.if-len-eq1-then-held-eq1.is)))
+        | inr way ↦ elim way.not-then-held-eq1.branch [
+            | inl other ↦ way.value-is ∙ ap (λ b. b && eqb (length who) 1) (sym (eqb-no other.if-held-eq1.is))
+            | inr other ↦
+                let many : ¬ (length who ≡ 1) =
+                    λ one. other.if-len-eq1-then-held-eq1.is (other.len-then-held-eq1.ensures.value ∙ one) in
+                way.value-is ∙ sym (and-false (eqb asked.held 1))
+                  ∙ ap (λ b. eqb asked.held 1 && b) (sym (eqb-no many))
+          ]
+      ] in
+    -- The drafts, what is left of the rows and what the drafter said for the others.
+    let base : List ℕ = it.base_of-drafts.result in
+    let own-is : it.at_most-own.result ≡ lesser (length base) 4294967295 =
+        it.at_most-own.ensures.value ∙ ap (λ n. lesser n 4294967295) it.len-4.ensures.value in
+    let tail : List ℕ = tail_of request source count base limits rows whole in
+    let nothing-off : rows ≡ rows - lesser 0 4294967295 = omega only in
+    let ends : (tail ≡ []) → (base ≡ base ++ tail) × (rows ≡ rows - lesser (length tail) 4294967295) =
+        λ none. (sym (append-nil base) ∙ ap (λ l. base ++ l) (sym none),
+          nothing-off ∙ ap (λ l. rows - lesser (length l) 4294967295) (sym none)) in
+    let (drafts-is, rows-is, heard-is) : (after.drafts ≡ base ++ tail)
+          × (after.rows ≡ rows - lesser (length tail) 4294967295)
+          × (after.heard.now ≡ drop (cond (is_drafter source) deep 0) heard) = elim after.branch [
+        | inl way ↦
+            let drafted : is_drafter source ≡ true = ap is_drafter way.in-Drafter.is in
+            let part-is : after.heard.now ≡ way.part-heard.result.now = grind only way.heard-is in
+            let rest = part-is ∙ way.part-heard.ensures.value
+                ∙ take-all (drop deep heard) way.len-in-Drafter.result
+                  (omega only (drop-few heard deep, way.len-in-Drafter.ensures.value))
+                ∙ ap (λ b. drop (cond b deep 0) heard) (sym drafted) in
+            elim way.after-if-whole.branch [
+              | inl on ↦
+                  let tail-is : on.tail_from-tail.result ≡ tail =
+                      on.tail_from-tail.ensures.is
+                        ∙ ap (λ l. tail_from request l limits rows) on.as_slice-then-own.ensures.value
+                        ∙ sym (tail-some request source count base limits rows whole drafted on.if-whole.is
+                          (sym own-is ∙ on.if-own-counts.is) (subst (λ n. 0 < n) own-is on.if-own.is)) in
+                  let left-is = on.less-rows-then-own.ensures.value
+                      ∙ ap (λ n. rows - n) (on.at_most-then-own.ensures.value
+                        ∙ ap (λ n. lesser n 4294967295) (on.len-then-own.ensures.value ∙ ap length tail-is)) in
+                  (way.drafts-is ∙ on.drafts-is ∙ on.extend_from_copies.ensures.value
+                      ∙ ap (λ l. base ++ l) (on.as_slice-then-own-2.ensures.value ∙ tail-is),
+                    way.rows-is ∙ on.rows-is ∙ left-is, rest)
+              | inr off ↦
+                  let none : tail ≡ [] = tail-none request source count base limits rows whole
+                      (elim off.not-then-whole.branch [
+                        | inl other ↦ inr (inl other.if-whole.is)
+                        | inr (inl other) ↦ inr (inr (inl (λ all. other.if-own-counts.is (own-is ∙ all))))
+                        | inr (inr other) ↦ inr (inr (inr (subst (λ n. n ≤ 0) own-is other.if-own.is)))
+                      ]) in
+                  let (one, two) = ends none in
+                  (way.drafts-is ∙ off.drafts-is ∙ one, way.rows-is ∙ off.rows-is ∙ two, rest)
+            ]
+        | inr way ↦
+            let other : is_drafter source ≡ false = elim way.in_default.is [
+                | inl so ↦ ap is_drafter so.is
+                | inr so ↦ ap is_drafter so.is
+              ] in
+            let (one, two) = ends (tail-none request source count base limits rows whole (inl other)) in
+            let whole-is : after.heard.now ≡ heard = grind only way.heard-is in
+            (way.drafts-is ∙ one, way.rows-is ∙ two,
+              whole-is ∙ ap (λ b. drop (cond b deep 0) heard) (sym other))
+      ] in
+    let chances-is : it.part-chances.result.now ≡ drop 8 chances =
+        it.part-chances.ensures.value
+          ∙ take-all (drop 8 chances) it.len-5.result (omega only (drop-few chances 8, it.len-5.ensures.value)) in
+    -- With the drafts as the contract of `base_of` has them.
+    let right : List ℕ = base_of request source count heard in
+    let right-is : base ≡ right = it.base_of-drafts.ensures.is in
+    let tails : List ℕ → List ℕ = λ l. tail_of request source count l limits rows whole in
+    let left : ℕ = rows - lesser (length (tails right)) 4294967295 in
+    let left-is : after.rows ≡ left = rows-is ∙ ap (λ l. rows - lesser (length (tails l)) 4294967295) right-is in
+    let plan-is : plan_from it.element-value-3.value source it.after-if-held-eq1.value after.drafts
+            it.at_most-own.result it.copied.result
+          ≡ plan_from slot source lonely (right ++ tails right) (lesser (length right) 4294967295) (take 8 chances) =
+        ap (λ n. plan_from n source it.after-if-held-eq1.value after.drafts it.at_most-own.result it.copied.result)
+            (some-same (sym found-slot-too ∙ found-slot))
+          ∙ ap (λ b. plan_from slot source b after.drafts it.at_most-own.result it.copied.result) lonely-is
+          ∙ ap (λ l. plan_from slot source lonely l it.at_most-own.result it.copied.result)
+            (drafts-is ∙ ap (λ l. l ++ tails l) right-is)
+          ∙ ap (λ n. plan_from slot source lonely (right ++ tails right) n it.copied.result)
+            (own-is ∙ ap (λ l. lesser (length l) 4294967295) right-is)
+          ∙ ap (plan_from slot source lonely (right ++ tails right) (lesser (length right) 4294967295))
+            (it.copied.ensures.value ∙ it.part.ensures.value) in
+    let step = plans-on limits lonely whole deep rows requests who sources counts chances heard at found-slot
+        it.element-requests.is found-source it.element-counts.is it.index.is in
+    let later : ℕ → List ℕ → List (Option ℕ) → List Plan = λ n l h.
+        plans_from limits lonely whole deep n (picked requests (drop next who)) (drop next who) (drop next sources)
+          (drop next counts) l h in
+    let all = it.borrow-push.new in
+    (omega only (it.index.is, it.loop-index-test.is, it.len-3.ensures.value),
+      ap (λ n. all ++ later n it.part-chances.result.now after.heard.now) left-is
+        ∙ ap (λ l. all ++ later left l after.heard.now) chances-is
+        ∙ ap (λ h. all ++ later left (drop 8 chances) h) heard-is
+        ∙ push-on (it.push.ensures.value ∙ ap (λ p. it.loop-index.plans ++ (p ∷ [])) plan-is) step same)
+
+-- ## The whole
+
+pub impl-Guesses-new-loop-slot-preserved : goal.impl-Guesses-new-loop-slot-preserved-goal
+impl-Guesses-new-loop-slot-preserved it =
+    let (requests, beside, slot) : List Request × List Beside × ℕ =
+        (it.loop-slot.requests, it.loop-slot.beside, it.loop-slot.slot) in
+    let (_, long, wide, each, right, nobody) = it.loop-slot.invariant in
+    (omega only (it.slot.is, it.loop-slot-test.is),
+      ap length it.push.ensures.value ∙ one-more requests it.new-3.result ∙ omega only (long, it.slot.is),
+      ap length it.push-2.ensures.value ∙ omega only (one-more beside _, wide, it.slot.is),
+      push-each One_there requests it.new-3.result slot it.push.ensures.value long it.slot.is each
+        it.new-3.ensures.whole,
+      push-each Right_beside beside _ slot it.push-2.ensures.value wide it.slot.is right it.new-4.ensures.right,
+      push-each Nobody requests it.new-3.result slot it.push.ensures.value long it.slot.is nobody
+        (ap (λ (r : Request). r.at) it.new-3.ensures.is))
+
+pub impl-Guesses-serve-serve-requires : goal.impl-Guesses-serve-serve-requires-goal
+impl-Guesses-serve-serve-requires it =
+    let (writers, slot, at) : List Writer × ℕ × ℕ = (it.args.writers.now, it.loop-slot.slot, it.in-Some.field-0) in
+    let (_, right, _, _, _, _, _, _) = it.loop-slot.invariant in
+    let (_, _, each, besides, _) = right in
+    let one : get_elem? it.loop-slot.self-requests slot ≡ Some it.element-value.value =
+        ap (λ l. get_elem? l slot) (sym it.deref_mut.ensures.before) ∙ it.element-value.is in
+    let two : get_elem? it.loop-slot.self-beside slot ≡ Some it.element-value-2.value =
+        ap (λ l. get_elem? l slot) (sym it.deref_mut-2.ensures.before) ∙ it.element-value-2.is in
+    let less = it.loop-slot-test.is in
+    let (_, good) = it.requires in
+    let (_, all) = split-true (leb (length writers) (lesser 64 it.args.self.old.limits.rows)) good in
+    (whole-at it.loop-slot.self-requests slot (each slot less) one, subst Right_beside two (besides slot less),
+      short-text it.element-writers.value (fits-at writers at all it.element-writers.is))
+
+pub impl-Guesses-serve-loop-slot-preserved : goal.impl-Guesses-serve-loop-slot-preserved-goal
+impl-Guesses-serve-loop-slot-preserved it =
+    let (old, writers, slot) : Guesses × List Writer × ℕ =
+        (it.args.self.old, it.args.writers.now, it.loop-slot.slot) in
+    let now : Guesses = after old it.loop-slot.self-requests it.loop-slot.self-beside old.plans in
+    let new : Guesses = after old it.borrow-deref_mut.new it.borrow-deref_mut-3.new old.plans in
+    let (request, beside) : Request × Beside = (it.borrow-deref_mut-2.new, it.borrow-deref_mut-4.new) in
+    let (_, right, done, same, _, _, _, _) = it.loop-slot.invariant in
+    let (long, wide, each, besides, was) = right in
+    let one : get_elem? now.requests slot ≡ Some it.element-value.value =
+        ap (λ l. get_elem? l slot) (sym it.deref_mut.ensures.before) ∙ it.element-value.is in
+    let two : get_elem? now.beside slot ≡ Some it.element-value-2.value =
+        ap (λ l. get_elem? l slot) (sym it.deref_mut-2.ensures.before) ∙ it.element-value-2.is in
+    let requests-is : new.requests ≡ set now.requests slot request =
+        sym it.deref_mut.ensures.after ∙ it.end-value-2
+          ∙ ap (λ l. set l slot request) it.deref_mut.ensures.before in
+    let beside-is : new.beside ≡ set now.beside slot beside =
+        sym it.deref_mut-2.ensures.after ∙ it.end-value ∙ ap (λ l. set l slot beside) it.deref_mut-2.ensures.before in
+    let (whole, good, served) : Whole request × Right_beside (Some beside)
+          × Served_at (writer_at slot writers) it.element-value.value it.element-value-2.value request beside =
+        elim it.after-match-place_of.branch [
+          | inl way ↦
+              let writer = place-first slot writers way.in-Some.field-0
+                  (sym it.place_of.ensures.is ∙ way.in-Some.is) way.element-writers.is in
+              (way.serve.ensures.whole, way.serve.ensures.right,
+                subst (λ w. Served_at w it.element-value.value it.element-value-2.value request beside) (sym writer)
+                  way.serve.ensures.is)
+          | inr way ↦
+              let nobody = place-none slot 0 writers (sym it.place_of.ensures.is ∙ way.in-None.is) in
+              (way.leave.ensures.whole, way.leave.ensures.right,
+                subst (λ w. Served_at w it.element-value.value it.element-value-2.value request beside) (sym nobody)
+                  way.leave.ensures.is)
+        ] in
+    let less = it.loop-slot-test.is in
+    (omega only (it.slot.is, less),
+      (ap length requests-is ∙ set-length now.requests slot request ∙ long,
+        ap length beside-is ∙ set-length now.beside slot beside ∙ wide,
+        subst Each_there (sym requests-is)
+          (set-each One_there now.requests slot request 64 each whole (omega only (less, long))),
+        subst Each_beside (sym beside-is)
+          (set-each Right_beside now.beside slot beside 64 besides good (omega only (less, wide))), was),
+      done-next writers old now new slot it.slot.is one two requests-is beside-is same served done,
+      same-next old now new slot it.slot.is requests-is beside-is same, refl, refl, refl, refl)
+
+pub impl-Guesses-serve-returns-clause-is : goal.impl-Guesses-serve-returns-clause-is-goal
+impl-Guesses-serve-returns-clause-is it =
+    let (old, writers) : Guesses × List Writer = (it.args.self.old, it.args.writers.now) in
+    let (_, _, done, _, _, _, _, _) = it.loop-slot.invariant in
+    let ((long, _, _, _, _), _) = it.requires in
+    subst (All_served writers old) (sym it.end-self) (λ at a b c d one two three four.
+      done at a b c d (omega only (inside old.requests at one, long, it.loop-slot-test.is)) one two three four)
+
+pub impl-Guesses-ready-loop-slot-preserved : goal.impl-Guesses-ready-loop-slot-preserved-goal
+impl-Guesses-ready-loop-slot-preserved it =
+    let (self, writers) : Guesses × List Writer = (it.args.self.now, it.args.writers.now) in
+    let (slot, rows, places) : ℕ × ℕ × ℕ = (it.loop-slot.slot, it.loop-slot.rows, self.limits.places) in
+    let (all, new, drafts) : List (List ℕ) × List (List ℕ) × List ℕ =
+        (it.loop-slot.all, it.borrow-push.new, it.match-place_of.drafts) in
+    let (_, long, free, same, each) = it.loop-slot.invariant in
+    let (is, few, own) : (drafts ≡ of_writer self (writer_at slot writers) slot rows) × (length drafts ≤ lesser 8 rows)
+          × Inside_at places (writer_at slot writers) drafts = elim it.match-place_of.branch [
+        | inl way ↦
+            let writer = place-first slot writers way.in-Some.field-0
+                (sym it.place_of.ensures.is ∙ way.in-Some.is) way.element-writers.is in
+            (way.drafts-is ∙ way.of-drafts.ensures.is ∙ ap (λ w. of_writer self w slot rows) (sym writer),
+              subst (λ (l : List ℕ). length l ≤ lesser 8 rows) (sym way.drafts-is) way.of-drafts.ensures.few,
+              subst (λ w. Inside_at places w drafts) (sym writer)
+                (subst (Inside places way.element-writers.value) (sym way.drafts-is) way.of-drafts.ensures.inside))
+        | inr way ↦
+            let nobody = place-none slot 0 writers (sym it.place_of.ensures.is ∙ way.in-None.is) in
+            let nothing : drafts ≡ [] = way.drafts-is ∙ way.new-drafts.ensures.value in
+            (nothing ∙ ap (λ w. of_writer self w slot rows) (sym nobody),
+              subst (λ (l : List ℕ). length l ≤ lesser 8 rows) (sym nothing) (zero-most (lesser 8 rows)),
+              subst (λ w. Inside_at places w drafts) (sym nobody) nothing)
+      ] in
+    let left-is : it.less-rows-2.result ≡ rows - lesser (length drafts) 8 =
+        it.less-rows-2.ensures.value
+          ∙ ap (λ n. rows - n) (it.at_most-2.ensures.value ∙ ap (λ n. lesser n 8) it.len-2.ensures.value) in
+    let (all-count, fewer) = few-drafts {rows = rows} few in
+    let more : it.slot.result ≡ suc slot = omega only it.slot.is in
+    let left : ℕ = rows - lesser (length drafts) 8 in
+    (omega only (it.slot.is, it.loop-slot-test.is),
+      ap length it.push.ensures.value ∙ one-more all drafts ∙ omega only (long, it.slot.is),
+      omega only (ap all_of it.push.ensures.value, all-more all drafts, free, left-is, all-count, fewer),
+      ap (λ n. new ++ ready_from self writers n (64 - n) it.less-rows-2.result) more
+        ∙ ap (λ n. new ++ ready_from self writers (suc slot) (64 - suc slot) n) left-is
+        ∙ push-on it.push.ensures.value (ready-on self writers slot rows it.loop-slot-test.is is) same,
+      subst (Each_inside places writers 0) (sym it.push.ensures.value)
+        (inside-more places writers 0 slot all drafts (omega only long) each own))
+
+pub impl-Guesses-plan-settle-plans-requires : goal.impl-Guesses-plan-settle-plans-requires-goal
+impl-Guesses-plan-settle-plans-requires it =
+    let writers = it.args.writers.now in
+    let (few, all) = split-true (leb (length writers) (lesser 64 it.args.self.old.limits.rows))
+        (sym it.slots_fit.ensures.value ∙ it.if-not-slots_fit.is) in
+    let who-is = it.slots_of-who.ensures.value in
+    let long = slots-length writers in
+    (it.serve.ensures.right, (subst All_below (sym who-is) (slots-few writers all),
+      it.sources-sources.ensures.count ∙ sym (ap length who-is ∙ long),
+      omega only (ap length who-is, long, most-writers {rows = it.args.self.old.limits.rows} few),
+      it.sources-sources.ensures.few))
+
+pub impl-Guesses-plan-returns-clause-right : goal.impl-Guesses-plan-returns-clause-right-goal
+impl-Guesses-plan-returns-clause-right it =
+    let writers = it.args.writers.now in
+    let (few, all) = split-true (leb (length writers) (lesser 64 it.args.self.old.limits.rows))
+        (sym it.slots_fit.ensures.value ∙ it.if-not-slots_fit.is) in
+    let who-is = it.slots_of-who.ensures.value in
+    let long = slots-length writers in
+    let (many, wide, each, beside, _) = it.serve.ensures.right in
+    subst Right (sym it.end-self)
+      (many, wide, each, beside, (subst All_below (sym who-is) (slots-few writers all),
+        it.sources-sources.ensures.count ∙ sym (ap length who-is ∙ long),
+        omega only (ap length who-is, long, most-writers {rows = it.args.self.old.limits.rows} few),
+      it.sources-sources.ensures.few))
+
+pub impl-Guesses-sources-returns-then-len-eq1-clause-few
+    : goal.impl-Guesses-sources-returns-then-len-eq1-clause-few-goal
+impl-Guesses-sources-returns-then-len-eq1-clause-few it =
+    let is = it.push.ensures.value ∙ ap (λ l. l ++ (it.first_source.result ∷ [])) it.new-one.ensures.value in
+    subst Each_few (sym is) (it.first_source.ensures.few, tt)
+
+pub impl-Guesses-sources-plan-requires : goal.impl-Guesses-sources-plan-requires-goal
+impl-Guesses-sources-plan-requires it =
+    let (writers, who) : List Writer × List ℕ = (it.args.writers.now, it.args.who.now) in
+    let (right, who-is, good) = it.requires in
+    let (_, _, each, _, _) = right in
+    let (few, all) = split-true (leb (length writers) (lesser 64 it.args.self.now.limits.rows)) good in
+    (subst (λ l. All_there l who) (sym it.as_slice.ensures.value)
+        (subst (All_there it.args.self.now.requests) (sym who-is)
+          (all-there it.args.self.now.requests (slots_of writers) each (slots-few writers all))),
+      grind only (few, ap length who-is, slots-length writers))
+
+pub impl-Guesses-sources-returns-clause-count : goal.impl-Guesses-sources-returns-clause-count-goal
+impl-Guesses-sources-returns-clause-count it =
+    let (_, who-is, _) = it.requires in
+    it.plan.ensures.count ∙ ap length who-is ∙ slots-length it.args.writers.now
+
+pub impl-Guesses-counted-cut-counts-requires : goal.impl-Guesses-counted-cut-counts-requires-goal
+impl-Guesses-counted-cut-counts-requires it =
+    let ((_, _, there-all, _, _), (below, same, few, each)) = it.requires in
+    let (requests, who) : List Request × List ℕ = (it.args.self.now.requests, it.args.asked.now.who) in
+    let who-is = it.as_slice-else-len-eq1-2.ensures.value in
+    let sources-is = it.as_slice-else-len-eq1-3.ensures.value in
+    (subst (λ l. All_there l it.as_slice-else-len-eq1-2.result.now) (sym it.as_slice-else-len-eq1.ensures.value)
+        (subst (All_there requests) (sym who-is) (all-there requests who there-all below)),
+      omega only (ap length who-is, few), ap length sources-is ∙ same ∙ sym (ap length who-is),
+      subst Each_few (sym sources-is) each)
+
+abbrev counted_by : Cut → Counted
+counted_by cut = record { counts = cut.counts; chances = cut.chances; whole = true; }
+
+pub impl-Guesses-counted-returns-else-len-eq1-clause-is : goal.impl-Guesses-counted-returns-else-len-eq1-clause-is-goal
+impl-Guesses-counted-returns-else-len-eq1-clause-is it =
+    let (_, (_, same, _, _)) = it.requires in
+    let (self, asked) : Guesses × Asked = (it.args.self.now, it.args.asked.now) in
+    let (sure, seen, turn) : List ℕ × List ℕ × ℕ = (it.args.sure.now, it.args.seen.now, self.turn % 4294967296) in
+    let (who, sources) : List ℕ × List Source =
+        (it.as_slice-else-len-eq1-2.result.now, it.as_slice-else-len-eq1-3.result.now) in
+    let others : ¬ (length asked.who ≡ 1) = elim it.not-then-len-eq1.branch [
+        | inl way ↦ λ one. way.if-len-eq1.is (ap length it.as_slice.ensures.value ∙ one)
+        | inr way ↦ λ one. way.if-len-eq1-then-len-eq1.is (ap length it.as_slice-2.ensures.value ∙ same ∙ one)
+      ] in
+    let is : it.cut-counts.result ≡ drafts-specs.cut self.requests asked.who asked.sources seen sure self.limits turn =
+        it.cut-counts.ensures.is
+          ∙ ap (λ l. drafts-specs.cut l who sources seen sure self.limits turn)
+            it.as_slice-else-len-eq1.ensures.value
+          ∙ ap (λ l. drafts-specs.cut self.requests l sources seen sure self.limits turn)
+            it.as_slice-else-len-eq1-2.ensures.value
+          ∙ ap (λ l. drafts-specs.cut self.requests asked.who l seen sure self.limits turn)
+            it.as_slice-else-len-eq1-3.ensures.value in
+    ap counted_by is ∙ sym (pick-two (eqb-no others))
+
+pub impl-Guesses-settle-plans-requires : goal.impl-Guesses-settle-plans-requires-goal
+impl-Guesses-settle-plans-requires it =
+    let ((_, _, there-all, _, _), (below, same, _, _)) = it.requires in
+    let (requests, who) : List Request × List ℕ = (it.args.self.now.requests, it.args.asked.now.who) in
+    (subst (λ l. All_there l who) (sym it.as_slice.ensures.value) (all-there requests who there-all below), same,
+      ap length it.as_slice-2.ensures.value ∙ it.counted-counts.ensures.count)
+
+pub impl-Guesses-of-returns-else-plan_of-clause-is : goal.impl-Guesses-of-returns-else-plan_of-clause-is-goal
+impl-Guesses-of-returns-else-plan_of-clause-is it =
+    let (self, slot) : Guesses × ℕ = (it.args.self.now, it.args.slot) in
+    let none : plan_of slot 0 self.plans ≡ None =
+        ap (λ n. plan_of n 0 self.plans) (sym it.place.is)
+          ∙ ap (plan_of it.place.result 0) (sym it.as_slice.ensures.value) ∙ sym it.plan_of-at.ensures.is
+          ∙ it.in-None.is in
+    let (request, beside) : Option Request × Option Beside =
+        (get_elem? self.requests slot, get_elem? self.beside slot) in
+    let (writer, rows) : Writer × ℕ = (it.args.writer.now, it.args.rows) in
+    it.new.ensures.value ∙ sym (nothing-ready self.limits request beside writer rows)
+      ∙ sym (ap (λ p. one_ready self.limits request beside p writer rows) (plan-none slot 0 self.plans none).0)
+
+pub impl-Guesses-of-returns-clause-is : goal.impl-Guesses-of-returns-clause-is-goal
+impl-Guesses-of-returns-clause-is it =
+    let (self, slot) : Guesses × ℕ = (it.args.self.now, it.args.slot) in
+    let (at, plan) : ℕ × Plan = (it.in-Some.field-0, it.element-value-4.value) in
+    let place = it.place.is in
+    let one : get_elem? self.requests slot ≡ Some it.element-value-3.value =
+        ap (get_elem? self.requests) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref-3.ensures.value) ∙ it.element-value-3.is in
+    let two : get_elem? self.beside slot ≡ Some it.element-value-2.value =
+        ap (get_elem? self.beside) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref-2.ensures.value) ∙ it.element-value-2.is in
+    let here : get_elem? self.requests slot ≡ Some it.element-value.value =
+        ap (get_elem? self.requests) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let same : it.element-value.value ≡ it.element-value-3.value = some-same (sym here ∙ one) in
+    let planned : plan_of slot 0 self.plans ≡ Some at =
+        ap (λ n. plan_of n 0 self.plans) (sym place)
+          ∙ ap (plan_of it.place.result 0) (sym it.as_slice.ensures.value) ∙ sym it.plan_of-at.ensures.is
+          ∙ it.in-Some.is in
+    let found : get_elem? self.plans at ≡ Some plan =
+        ap (λ l. get_elem? l at) (sym it.deref-4.ensures.value) ∙ it.element-value-4.is in
+    let three = (plan-first slot self.plans at planned found).0 in
+    let good = ap (λ r. fits r it.element-value-2.value it.args.writer.now) (sym same) ∙ sym it.fits.ensures.value
+        ∙ it.if-not-fits.is in
+    let most-is : it.lesser-most.result
+          ≡ lesser (lesser 8 it.args.rows)
+            (lesser (it.args.writer.now.left - 1) (self.limits.places - it.element-value-3.value.at - 1)) =
+        it.lesser-most.ensures.value ∙ ap (λ n. lesser n it.lesser-2.result) it.lesser.ensures.value
+          ∙ ap (lesser (lesser 8 it.args.rows))
+            (it.lesser-2.ensures.value ∙ ap (λ n. lesser n it.less-after.result) it.less-2.ensures.value
+              ∙ ap (lesser (it.args.writer.now.left - 1))
+                (it.less-after.ensures.value ∙ ap (λ n. n - 1)
+                  (it.less.ensures.value ∙ ap (λ n. self.limits.places - n) it.at.ensures.value))) in
+    it.copied.ensures.value ∙ it.part.ensures.value ∙ ap (take it.lesser-most.result) it.as_slice-2.ensures.value
+      ∙ ready-is self it.args.writer.now slot it.args.rows one two three good most-is
+
+pub impl-Guesses-ran-returns-then-at-eq0-clause-is : goal.impl-Guesses-ran-returns-then-at-eq0-clause-is-goal
+impl-Guesses-ran-returns-then-at-eq0-clause-is it =
+    let (old, slot, id) : Guesses × ℕ × ℕ = (it.args.self.old, it.args.slot, it.args.id) in
+    let place = it.place.is in
+    let nobody : is_there (get_elem? old.requests slot) (get_elem? old.beside slot) id ≡ false =
+        elim it.after-if-slot-2.branch [
+          | inl other ↦ elim other.after-if-slot-3.branch [
+              | inl way ↦
+                  let (long, _, _, _, _) = it.requires in
+                  let past = elem-past old.requests slot (omega only (long, way.if-slot.is)) in
+                  ap (λ r. is_there r (get_elem? old.beside slot) id) past
+              | inr way ↦
+                  let two : get_elem? old.beside slot ≡ Some way.element-value.value =
+                      ap (get_elem? old.beside) (sym place)
+                        ∙ ap (λ l. get_elem? l it.place.result) (sym way.deref.ensures.value)
+                        ∙ way.element-value.is in
+                  ap (λ b. is_there (get_elem? old.requests slot) b id) two
+                    ∙ other-id (get_elem? old.requests slot) way.element-value.value id way.if-id-id.is
+            ]
+          | inr way ↦
+              let two : get_elem? old.beside slot ≡ Some way.element-value.value =
+                  ap (get_elem? old.beside) (sym place)
+                    ∙ ap (λ l. get_elem? l it.place.result) (sym way.deref.ensures.value) ∙ way.element-value.is in
+              let one : get_elem? old.requests slot ≡ Some way.element-value-2.value =
+                  ap (get_elem? old.requests) (sym place)
+                    ∙ ap (λ l. get_elem? l it.place.result) (sym way.deref-else-id-id.ensures.value)
+                    ∙ way.element-value-2.is in
+              let zero-is : way.element-value-2.value.at ≡ 0 = sym way.at.ensures.value ∙ way.if-at-eq0.is in
+              ap (λ r. is_there r (get_elem? old.beside slot) id) one
+                ∙ ap (λ b. is_there (Some way.element-value-2.value) b id) two
+                ∙ ap (λ b. eqb way.element-value.value.id id && not b) (eqb-yes zero-is)
+                ∙ and-false (eqb way.element-value.value.id id)
+        ] in
+    same-ran old it.args.self.new slot id it.args.checked it.args.chosen.now it.args.tokens.now it.args.more
+      it.end-self nobody
+
+pub impl-Guesses-ran-returns-clause-right : goal.impl-Guesses-ran-returns-clause-right-goal
+impl-Guesses-ran-returns-clause-right it =
+    let (old, slot) : Guesses × ℕ = (it.args.self.old, it.args.slot) in
+    let (many, wide, each, beside, asked) = it.requires in
+    let place = it.place.is in
+    let requests-is : it.borrow-deref_mut-2.new ≡ set old.requests slot it.borrow-learn.new =
+        sym it.deref_mut-2.ensures.after ∙ it.end-value-2
+          ∙ ap (λ l. set l it.place.result it.borrow-learn.new) it.deref_mut-2.ensures.before
+          ∙ ap (λ n. set old.requests n it.borrow-learn.new) place in
+    let beside-is : it.borrow-deref_mut-3.new ≡ set old.beside slot it.borrow-learn-2.new =
+        sym it.deref_mut-3.ensures.after ∙ it.end-value
+          ∙ ap (λ l. set l it.place.result it.borrow-learn-2.new) it.deref_mut-3.ensures.before
+          ∙ ap (λ n. set old.beside n it.borrow-learn-2.new) place in
+    let less = it.if-slot.is in
+    subst Right (sym it.end-self)
+      (ap length requests-is ∙ set-length old.requests slot it.borrow-learn.new ∙ many,
+        ap length beside-is ∙ set-length old.beside slot it.borrow-learn-2.new ∙ wide,
+        subst Each_there (sym requests-is)
+          (set-each One_there old.requests slot it.borrow-learn.new 64 each it.learn.ensures.whole
+            (omega only (less, many))),
+        subst Each_beside (sym beside-is)
+          (set-each Right_beside old.beside slot it.borrow-learn-2.new 64 beside it.learn.ensures.right
+            (omega only (less, wide))), asked)
+
+pub impl-Guesses-ran-returns-clause-is : goal.impl-Guesses-ran-returns-clause-is-goal
+impl-Guesses-ran-returns-clause-is it =
+    let (old, slot) : Guesses × ℕ = (it.args.self.old, it.args.slot) in
+    let place = it.place.is in
+    let requests-is : it.borrow-deref_mut-2.new ≡ set old.requests slot it.borrow-learn.new =
+        sym it.deref_mut-2.ensures.after ∙ it.end-value-2
+          ∙ ap (λ l. set l it.place.result it.borrow-learn.new) it.deref_mut-2.ensures.before
+          ∙ ap (λ n. set old.requests n it.borrow-learn.new) place in
+    let beside-is : it.borrow-deref_mut-3.new ≡ set old.beside slot it.borrow-learn-2.new =
+        sym it.deref_mut-3.ensures.after ∙ it.end-value
+          ∙ ap (λ l. set l it.place.result it.borrow-learn-2.new) it.deref_mut-3.ensures.before
+          ∙ ap (λ n. set old.beside n it.borrow-learn-2.new) place in
+    let of-old : plan_of it.place.result 0 it.as_slice.result.now ≡ plan_of slot 0 old.plans =
+        ap (plan_of it.place.result 0) it.as_slice.ensures.value ∙ ap (λ n. plan_of n 0 old.plans) place in
+    let (plan-is, plans-is) : (it.match-plan_of.plan ≡ plan_or_none (plan_at slot old.plans))
+          × (it.match-plan_of.self-plans ≡ without slot old.plans) = elim it.match-plan_of.branch [
+        | inl way ↦
+            let at = way.in-Some.field-0 in
+            let before = way.deref_mut.ensures.before in
+            let found : get_elem? old.plans at ≡ Some way.element-value-3.value =
+                ap (λ l. get_elem? l at) (sym before) ∙ way.element-value-3.is in
+            let (planned, others) =
+                plan-first slot old.plans at (sym of-old ∙ sym it.plan_of.ensures.is ∙ way.in-Some.is) found in
+            let gone : way.borrow-replace.new ≡ no_plan =
+                grind only (way.replace-plan.ensures, way.no_plan.ensures.value) in
+            (way.plan-is ∙ way.replace-plan.ensures.value ∙ sym (ap plan_or_none planned),
+              way.self-plans-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                ∙ ap (λ l. set l at way.borrow-replace.new) before ∙ ap (set old.plans at) gone ∙ others)
+        | inr way ↦
+            let (none, others) = plan-none slot 0 old.plans (sym of-old ∙ sym it.plan_of.ensures.is ∙ way.in-None.is) in
+            (way.plan-is ∙ way.no_plan-plan.ensures.value ∙ sym (ap plan_or_none none), way.self-plans-is ∙ sym others)
+      ] in
+    let one : get_elem? old.requests slot ≡ Some it.element-value-3.value =
+        ap (get_elem? old.requests) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref_mut-2.ensures.before) ∙ it.element-value-3.is in
+    let two : get_elem? old.beside slot ≡ Some it.element-value-4.value =
+        ap (get_elem? old.beside) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref_mut-3.ensures.before) ∙ it.element-value-4.is in
+    let one-too : get_elem? old.requests slot ≡ Some it.element-value-2.value =
+        ap (get_elem? old.requests) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref-else-id-id.ensures.value) ∙ it.element-value-2.is in
+    let two-too : get_elem? old.beside slot ≡ Some it.element-value.value =
+        ap (get_elem? old.beside) (sym place)
+          ∙ ap (λ l. get_elem? l it.place.result) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let same-id = ap (λ (b : Beside). b.id) (some-same (sym two ∙ two-too)) ∙ it.if-id-id.is in
+    let at-is = ap (λ (r : Request). r.at) (some-same (sym one-too ∙ one)) in
+    let is = it.end-self
+        ∙ ap (λ l. after old l it.borrow-deref_mut-3.new it.match-plan_of.self-plans) requests-is
+        ∙ ap (λ l. after old (set old.requests slot it.borrow-learn.new) l it.match-plan_of.self-plans) beside-is
+        ∙ ap (after old (set old.requests slot it.borrow-learn.new) (set old.beside slot it.borrow-learn-2.new))
+          plans-is in
+    one-ran old it.args.self.new slot it.args.id it.args.checked it.args.chosen.now it.args.tokens.now it.args.more one
+      two same-id (λ none. it.if-at-eq0.is (it.at.ensures.value ∙ at-is ∙ none)) is plan-is it.learn.ensures.is
