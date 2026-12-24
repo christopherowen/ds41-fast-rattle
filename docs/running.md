@@ -37,6 +37,13 @@ They go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks for `libcu
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
 13.0 and 13.11.0.59 of CUDA 13.5. All nodes need the same one.
 
+Before anything else is prepared, one Spark can tell if its driver takes the kernels. This needs no weights and takes
+seconds, but it uses the GPU, so nothing else may be measured there meanwhile:
+
+```sh
+python3 tests/try_kernels.py ~/ds41-run/mover
+```
+
 ## 3. How the Sparks are connected
 
 - **With a switch**: `DS41_PEERS` has their addresses, `DS41_VERBS` both network cards.
@@ -72,8 +79,8 @@ differs. If a rank ends, all end, and it shows the last lines of each. The logs 
 
 ## What to look at the first time
 
-1. **Does the driver take the kernels?** The mover loads all of them before it reads the weights. If one is refused, it says
-   which, and every rank ends within seconds.
+1. **Does the driver take the kernels?** `tests/try_kernels.py` has shown it before. The mover loads all of them before it
+   reads the weights. If a set is refused, it says which, and every rank ends within seconds.
 2. **Do the cards find each other?** If not, rank 0 names the rank and the step, and all end.
 3. **Is the first answer sensible?** With `temperature` 0 it has to be the same each time.
 4. **Is it the same as ds41-fast's?** Same weights, same prompt, `temperature` 0, and in ds41-fast no drafts
