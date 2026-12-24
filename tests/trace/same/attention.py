@@ -621,7 +621,13 @@ def project_queries(l):
     word = 8 if is_wide else 1
     assert (for_queries, for_keys, width, zero) == ('320', '128', '5120', '0')
     # The drafter gives the kernel only this rank's rows of its matrices.
-    parts = 1 if q.startswith('mtp.') else 4
+    parts = 4
+    if q.startswith('mtp.'):
+        at = lambda name, bytes: f'{name}+{bytes}' if bytes else name
+        q_row, k_row = map(int, starts)
+        q, q_scale = at(q, q_row * 5120), at(q_scale, q_row * 5)
+        k, k_scale = at(k, k_row * 5120), at(k_scale, k_row * 5)
+        parts, starts = 1, (0, 0)
     # The ring's memory gets the numbers, and nobody reads the buffer that ds41-fast names too.
     return f'project_queries_{room}' + '_wide' * is_wide + '_early' * (early == 'true'), [
         x, 320 * m, scales, 160 * m // word, q, parts * 320 * 320, q_scale, parts * 320 * 5 // word, k,

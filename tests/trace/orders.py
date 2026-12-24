@@ -12,7 +12,7 @@ from failures import calls_of, each_failure
 LOAD, MAP, UNMAP, WARM, RUN, DRAFT, CUT, BRANCH, JOIN = range(1, 10)
 KEEP, RESTORE, FORGET, RESET, REPLAY, SAMPLE, AHEAD, STOP = range(10, 18)
 DONE, FULL, TOKENS, DRAFTS, FAILED = range(1, 6)
-EXPERTS = 32
+EXPERTS, FOLLOW = 32, 56
 
 RANK = ranks.each()
 out, pack, program = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3:]
@@ -58,6 +58,11 @@ def branch(slot, base, *branches):
 # Slot 3 has 256 tokens' pages from another slot and runs again from 128 on. No pass has run yet.
 shares = load() + message(RESET, 3, 3, 4, 5) + message(REPLAY, 3, 128, 256)
 splits = shares + branch(3, 128, (4, 1, 3), (5, 0, 1))
+def draft(count, *slots):
+    """Guesses for slots. Of each: its number, its last token, that one's place, and how many it wants."""
+    return message(DRAFT, count, len(slots), *(word for one in slots for word in (*one, 42, 0, 0, 0, 0)))
+def follow(before, token, wanted):
+    return message(FOLLOW, before, token, wanted)
 def copied(page, to):
     """What the copy of a page has to be: its entries and its keys."""
     return [rf'^copy-async d2d range\d+\+{to * size} <- range\d+\+{page * size} {size} '
@@ -73,6 +78,10 @@ cases = [
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
      + branch(3, 100, (5, 7, 1)) + message(JOIN, 3, NONE, 0) + message(RESET, 1, 3) + message(REPLAY, 3, 256, 384)
      + stop, '', 0, [DONE] * 11),
+    # Between a draft and what follows it, slabs may come and go.
+    ('drafts, and guesses after another token', shares + draft(3, (3, 7, 128, 3)) + work[0] + follow(0, 9, 2)
+     + follow(1, 9, 1) + message(REPLAY, 4, 128, 256) + draft(5, (3, 7, 128, 5), (4, 8, 128, 2)) + stop, '', 0,
+     [DONE] * 3 + [DRAFTS, DONE, DRAFTS, DRAFTS, DONE, DRAFTS, DONE]),
     ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 7 + [FULL, DONE]),
 ]
 for what, data, answers in [
@@ -123,11 +132,26 @@ for what, data, answers in [
         ('a branch starts over', splits + message(RESET, 1, 5) + stop, 4),
         ('a slot goes back to more', shares + message(CUT, 1, 3, 129, 0) + stop, 3),
         ('rows stay that did not run', shares + message(CUT, 1, 3, 128, 1) + stop, 3),
+        ('drafts for no slot', load() + draft(5) + stop, 1),
+        ('nine guesses', shares + draft(9, (3, 7, 128, 9)) + stop, 3),
+        ('a slot that wants more than all', shares + draft(3, (3, 7, 128, 4)) + stop, 3),
+        ('two drafts for a slot', shares + draft(3, (3, 7, 128, 3), (3, 8, 128, 3)) + stop, 3),
+        ('a draft after no token', shares + draft(3, (3, 129280, 128, 3)) + stop, 3),
+        ('a draft in the middle of a slot', shares + draft(3, (3, 7, 127, 3)) + stop, 3),
+        ('guesses that follow no draft', load() + follow(0, 9, 1) + stop, 1),
+        ('three more guesses', load() + follow(0, 9, 3) + stop, 1),
         ('no such slot to start over', load() + message(RESET, 1, 64) + stop, 1),
         ('a slot with tokens gets others', shares + message(REPLAY, 3, 128, 256) + stop, 3),
         ('it runs again from the middle of a page', load() + message(REPLAY, 3, 64, 256) + stop, 1),
         ('it runs nothing again', load() + message(REPLAY, 3, 256, 256) + stop, 1)]:
     cases.append((what, data, '', 1, [DONE] * answers + [FAILED]))
+# What may not follow a draft.
+one, two = draft(3, (3, 7, 128, 3)), draft(3, (3, 7, 128, 3), (4, 7, 128, 3))
+for what, orders in [('a guess past the last one', [one, follow(2, 9, 1)]),
+                     ('guesses after a draft for two slots', [message(REPLAY, 4, 128, 256), two, follow(0, 9, 1)]),
+                     ('guesses after a slot has started over', [one, message(RESET, 1, 4), follow(0, 9, 1)])]:
+    answers = [DRAFTS if order in (one, two) else DONE for order in orders[:-1]]
+    cases.append((what, shares + b''.join(orders) + stop, '', 1, [DONE] * 3 + answers + [FAILED]))
 # Two slots share a page, and one of them writes into it.
 cases.append(('shared pages are copied', load() + work[0] + run_12(0, (5, 4095), (4095, 6)) + stop, '', 1,
               [DONE, DONE, FAILED], copied(5, 4095) + copied(4095, 6) + [r'^copy-async h2d device\d+ <- pinned\d+ 4 ']))

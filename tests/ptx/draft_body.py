@@ -728,7 +728,7 @@ for rows, warps, tile, wide in HEADS:
             dict(count=12), dict(count=12, clean=8, race=4, adapted=True, scaled=True, mixed=True), dict(count=4, clean=4, race=4, parts=1, fewer=True, base_scale=0.7, whole=True),
             dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True),
             # With one part each kernel goes through its tiles more than once.
-            dict(count=12, parts=1), dict(count=12, clean=8, race=4, parts=1), dict(count=2, parts=1), dict(count=1, clean=4, race=4, parts=1)])
+            dict(count=12, parts=1), dict(count=12, clean=8, race=4, parts=1), dict(count=2, parts=1), dict(count=1), dict(count=1, clean=4, race=4, parts=1)])
         def _(rng, count, clean=None, race=0, name=name, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, parts=2, fewer=False, mixed=False, bare=False, tiny=False, base_scale=1.0, whole=False, vocabulary=1501, depths=3, depth=1, scaled=False, **how):
             drafts = rows + 2 * (rows > 4) - (fewer and rows > 2); first = 500 if whole else 64640; clean = clean or count
             b = head(rng, drafts, wide, int8, vocabulary, first, depths, scaled=scaled, whole=whole, **how) | dict(temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts).astype(np.float32), out=junk(rng, (drafts, parts, 28), np.uint32))

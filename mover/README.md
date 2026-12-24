@@ -468,6 +468,9 @@ to do for it has the package's number:
   `wo_a` (1), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and
   does so anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
 - **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
+  `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
+  then, on this rank alone.
 - **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
   one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
   different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
@@ -601,6 +604,8 @@ Notes for them:
   when rows stay.
 - The rows that a draft leaves in `Rows::shared` and its scores are what `Follow` reads. `Drafter::moves_on` forgets
   them, and `mover.rs` calls it before each order that may write there.
+- A draft for up to 32 slots writes each token into `Batch::mail` as soon as it is chosen. Nobody reads that yet. In
+  ds41-fast the Engram does, and prefetches the rows of the guesses for the next pass.
 - The products of packed matrices have their rules in `tests/trace/same/products.py`, for the experts, the Engram, the
   drafter and attention. A buffer that has another name only in some phases gets it by `same.name(..., phases=...)`.
 - `Slots` has the states after the rows of a pass, `pass_last` and `pass_taps`, which the end of a pass fills (3).
