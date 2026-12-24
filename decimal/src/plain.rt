@@ -2,6 +2,7 @@
 
 ghost { from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after };
 ghost { from Rattle.decimal.specs use IsPlain, meant_in };
+ghost { from Rattle.decimal.types use Short };
 ghost { from RattleGenerated.Prelude use Some };
 
 use crate::float::{size_bits, MOST_BYTES, MOST_DIGITS};

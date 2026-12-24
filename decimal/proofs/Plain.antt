@@ -4,19 +4,20 @@ mod Plain where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.decimal.crate.proofs.Digits use Reads-as, from-nearest, short-here, short-lower
 from Rattle.decimal.crate.proofs.Near use units-grow, units-large, units-rise, units-small
-from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
 from Rattle.decimal.specs use
     Above, Below, IsNearest, IsPlain, Parts, Reads, Sees, den, downs, found, infinite, infinity, is_below, low_at,
-    nearest_to, num, picked, reads, scaled, short_of, significant, size, step, unit, units, ups
+    meant_in, nearest_to, num, number, picked, reads, scaled, short_of, significant, size, size_in, step, unit, units,
+    ups, written_size
 from Rattle.decimal.specs.Shortest use first_below, short_from
-from Rattle.decimal.types use Short, number-Number
-from RattleGenerated.Prelude use Some, inl, inr, not, ◌&&◌, ◌||◌, ◌⊎◌
+from Rattle.decimal.types use Fewest, Short, Size, Written, number-Number
+from RattleGenerated.Prelude use None, Some, inl, inr, not, ◌&&◌, ◌||◌, ◌⊎◌
 from native.Bool use eqb, ltb
 from native.List use length
 from native.Nat use lt_of_mul-lt-mul_right, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_right, pow-add
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev half : ℕ
@@ -25,7 +26,7 @@ half = 4503599627370496
 -- ---- Each number has a nearest float
 
 -- The search ends at the first bits whose upper middle isn't below the number, or at its last ones.
-Ends : (num den last best : ℕ) → Type 0
+abbrev Ends : (num den last best : ℕ) → Type 0
 Ends num den last best =
     (best ≤ last) × ((c : ℕ) → c < best → is_below num den c ≡ false)
       × ((best ≡ last) ⊎ (is_below num den best ≡ true))
@@ -33,36 +34,37 @@ Ends num den last best =
 first-ends : (num den left at : ℕ) → ((c : ℕ) → c < at → is_below num den c ≡ false)
     → Ends num den (at + left) (first_below num den left at)
 unfolding first_below
-unfolding Ends
-first-ends num den zero at none = (omega only, none, inl (omega only))
-first-ends num den (suc left) at none = go (is_below num den at) refl
+first-ends num den zero at clear = (omega only, clear, inl (omega only))
+first-ends num den (suc left) at clear = go (is_below num den at) refl (first-ends num den left (suc at))
   where
     last : suc at + left ≡ at + suc left
     last = omega only
     go : (is : Bool) → is_below num den at ≡ is
+        → (((c : ℕ) → c < suc at → is_below num den c ≡ false)
+          → Ends num den (suc at + left) (first_below num den left (suc at)))
         → Ends num den (at + suc left) (cond (is_below num den at) at (first_below num den left (suc at)))
-    unfolding Ends
-    go true is = subst (λ b. Ends num den (at + suc left) (cond b at (first_below num den left (suc at)))) (sym is)
-        (omega only, none, inr is)
-    go false is = subst (λ b. Ends num den (at + suc left) (cond b at (first_below num den left (suc at)))) (sym is)
+    go true is _ = subst (λ b. Ends num den (at + suc left) (cond b at (first_below num den left (suc at)))) (sym is)
+        (omega only, clear, inr is)
+    go false is later =
+        subst (λ b. Ends num den (at + suc left) (cond b at (first_below num den left (suc at)))) (sym is)
         (subst (λ last. Ends num den last (first_below num den left (suc at))) last
-          (first-ends num den left (suc at) more))
+          (later more))
       where
         more : (c : ℕ) → c < suc at → is_below num den c ≡ false
         more c less = one (omega only (less))
           where
             one : (c ≡ at) ⊎ (c < at) → is_below num den c ≡ false
             one (inl same) = subst (λ c. is_below num den c ≡ false) (sym same) is
-            one (inr before) = none c before
+            one (inr before) = clear c before
 
 pub nearest-some : (num den : ℕ) → IsNearest half 1074 2047 num den (nearest_to num den)
 nearest-some num den = go (nearest_to num den) (first-ends num den infinite 0 (λ c never. absurd (omega only (never))))
   where
     above : (bits : ℕ) → ((c : ℕ) → c < bits → is_below num den c ≡ false) → Above half 1074 2047 num den bits
     above zero _ = tt
-    above (suc before) none =
+    above (suc before) clear =
         let far : (unit before + unit (suc before)) * den < 2 * (num * 2 ^ 1074) + before % 2 =
-            grind only (none before (omega only)) in
+            grind only (clear before (omega only)) in
         let parity : ((before % 2 ≡ 0) × (suc before % 2 ≡ 1)) ⊎ ((before % 2 ≡ 1) × (suc before % 2 ≡ 0)) =
             omega only in
         by_parity parity far
@@ -73,8 +75,7 @@ nearest-some num den = go (nearest_to num den) (first-ends num den infinite 0 (�
         by_parity (inl (even, odd)) far = omega only (even, odd, far)
         by_parity (inr (odd, even)) far = omega only (even, odd, far)
     go : (bits : ℕ) → Ends num den (0 + infinite) bits → IsNearest half 1074 2047 num den bits
-    unfolding Ends
-    go bits (inside, none, ends) = (omega only (inside), above bits none, end ends)
+    go bits (inside, clear, ends) = (omega only (inside), above bits clear, end ends)
       where
         end : (bits ≡ 0 + infinite) ⊎ (is_below num den bits ≡ true)
             → (bits ≡ infinity half 1074 2047) ⊎ Below half 1074 2047 num den bits
@@ -140,8 +141,8 @@ same-nearest a b c d bits b-some d-some same (inside, above, below) = (inside, o
 two : 1 < half
 two = omega only
 
-some : 0 < half
-some = omega only
+half-some : 0 < half
+half-some = omega only
 
 -- From one float to the next it is at most a part in 2 ^ 52 of it, or the least float.
 step-up : (bits : ℕ) → half * unit (suc bits) ≤ half * unit bits + unit bits + half
@@ -149,31 +150,31 @@ step-up bits = go (bits / half) (bits % half) (omega only) (omega only)
   where
     go : (exponent left : ℕ) → bits ≡ left + half * exponent → left < half
         → half * unit (suc bits) ≤ half * unit bits + unit bits + half
-    go zero left is small = first (omega only (small))
+    go zero left is small = first (omega only (is, small))
       where
         here : unit bits ≡ bits
-        here = units-small half 1074 2047 some bits (omega only (is, small))
+        here = units-small half 1074 2047 half-some bits (omega only (is, small))
         first : (suc bits < half) ⊎ (suc bits ≡ 0 + half * suc 0)
             → half * unit (suc bits) ≤ half * unit bits + unit bits + half
-        first (inl more) = omega only (here, units-small half 1074 2047 some (suc bits) more)
+        first (inl more) = omega only (here, units-small half 1074 2047 half-some (suc bits) more)
         first (inr last) =
-            omega only (here, last, ap unit last ∙ units-large half 1074 2047 some 0 0 some)
+            omega only (here, last, ap unit last ∙ units-large half 1074 2047 half-some 0 0 half-some)
     go (suc exponent) left is small = next (omega only (small))
       where
         here : unit bits ≡ (half + left) * 2 ^ exponent
-        here = ap unit is ∙ units-large half 1074 2047 some left exponent small
+        here = ap unit is ∙ units-large half 1074 2047 half-some left exponent small
         least : half * 2 ^ exponent ≤ (half + left) * 2 ^ exponent
         least = mul-le-mul_right (2 ^ exponent) (omega only)
         next : (suc left < half) ⊎ (suc left ≡ half) → half * unit (suc bits) ≤ half * unit bits + unit bits + half
         next (inl more) =
             let after : suc bits ≡ suc left + half * suc exponent = omega only (is) in
             let there : unit (suc bits) ≡ (half + suc left) * 2 ^ exponent =
-                ap unit after ∙ units-large half 1074 2047 some (suc left) exponent more in
+                ap unit after ∙ units-large half 1074 2047 half-some (suc left) exponent more in
             omega only (here, there, least)
         next (inr last) =
             let after : suc bits ≡ 0 + half * suc (suc exponent) = omega only (is, last) in
             let there : unit (suc bits) ≡ (half + 0) * 2 ^ suc exponent =
-                ap unit after ∙ units-large half 1074 2047 some 0 (suc exponent) some in
+                ap unit after ∙ units-large half 1074 2047 half-some 0 (suc exponent) half-some in
             let whole : (half + left + 1) * 2 ^ exponent ≡ (half + half) * 2 ^ exponent =
                 ap (λ n. n * 2 ^ exponent) (omega only (last)) in
             omega only (here, there, least, whole)
@@ -211,9 +212,9 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
       go (suc _) _ = omega only
       go zero (_, _, inl never) = absurd (omega only (never))
       go zero (_, _, inr below) =
-          let none : unit 0 ≡ 0 = grind only in
+          let zero-unit : unit 0 ≡ 0 = grind only in
           let first : unit 1 ≡ 1 = grind only in
-          absurd (omega only (below, none, first, wide, one-step))
+          absurd (omega only (below, zero-unit, first, wide, one-step))
 
   pub finite-bits : bits < infinite
   finite-bits = go (omega only (is.0))
@@ -227,7 +228,7 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
           known : 2 * (1000000000000000 * (10 ^ 692 * 2 ^ 1074)) < unit infinite * 10 ^ 400
           known = grind only
           never : (bits : ℕ) → bits ≡ infinite → Above half 1074 2047 (digits * 10 ^ place) (10 ^ 400) bits → ⊥
-          never zero no _ = omega only (no)
+          never zero is _ = omega only (is)
           never (suc before) same above =
               let last-unit : unit (suc before) * ten ≡ unit infinite * ten = ap (λ n. unit n * ten) same in
               omega only (above, last-unit, known, most, few-steps)
@@ -344,26 +345,44 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
 -- Zeros in front don't count.
 pub significant-most : (digits : List ℕ) → length (significant digits) ≤ length digits
 significant-most [] = omega only
-significant-most (c ∷ rest) = go (eqb c 48) refl
+significant-most (c ∷ rest) = go (eqb c 48) refl (significant-most rest)
   where
-    go : (is : Bool) → eqb c 48 ≡ is → length (significant (c ∷ rest)) ≤ length (c ∷ rest)
-    go true is = grind only (is, significant-most rest)
-    go false is = grind only (is)
+    go : (is : Bool) → eqb c 48 ≡ is → length (significant rest) ≤ length rest
+      → length (significant (c ∷ rest)) ≤ length (c ∷ rest)
+    go true is more = grind only (is, more)
+    go false is _ = grind only (is)
 
--- One more digit behind `zeros` zeros.
-pub digit-on : (value zeros c : ℕ) (digits rest : List ℕ) (whole : ℕ) → digits ≡ c ∷ rest
-    → value_after (value * 10 ^ zeros) digits ≡ whole
-      → (value_after (value * 10 ^ (zeros + 1) + (c - 48)) rest ≡ whole)
-digit-on value zeros c digits rest whole is known =
-    let next : value * 10 ^ zeros * 10 + (c - 48) ≡ value * 10 ^ (zeros + 1) + (c - 48) =
-        omega only (ap (λ n. value * n) (pow-add 10 zeros 1)) in
-    sym (ap (λ n. value_after n rest) next) ∙ (sym (ap (value_after (value * 10 ^ zeros)) is) ∙ known)
+-- One more digit behind `zeros` zeros. `n` is the value with one zero more.
+mod _ (value zeros c n : ℕ) (digits rest : List ℕ) (whole : ℕ) (is : digits ≡ c ∷ rest) (all : AreDigits digits)
+  (known : value_after (value * 10 ^ zeros) digits ≡ whole) where
+  digit-after : value_after (value * 10 ^ zeros * 10 + (c - 48)) rest ≡ whole
+  digit-after = sym (ap (value_after (value * 10 ^ zeros)) is) ∙ known
+
+  tens-after : value * 10 ^ (zeros + 1) ≡ value * 10 ^ zeros * 10
+  tens-after = omega only (ap (λ n. value * n) (pow-add 10 zeros 1))
+
+  pub digits-after : AreDigits rest
+  digits-after = (subst AreDigits is all).1
+
+  pub zero-on : c - 48 ≡ 0 → value_after (value * 10 ^ (zeros + 1)) rest ≡ whole
+  zero-on is-zero =
+      let same : value * 10 ^ zeros * 10 + (c - 48) ≡ value * 10 ^ (zeros + 1) = omega only (is-zero, tens-after) in
+      sym (ap (λ n. value_after n rest) same) ∙ digit-after
+
+  pub digit-on : n ≡ value * 10 ^ (zeros + 1) → ¬ (c - 48 ≡ 0) → n < 1000000000000000
+    → (value_after ((n + (c - 48)) * 10 ^ 0) rest ≡ whole) × (n + (c - 48) < 1000000000000000)
+      × (0 < (n + (c - 48)) % 10)
+  digit-on n-is more small =
+      let digit : c ≤ 57 = (subst AreDigits is all).0.1 in
+      let same : value * 10 ^ zeros * 10 + (c - 48) ≡ (n + (c - 48)) * 10 ^ 0 = omega only (n-is, tens-after) in
+      (sym (ap (λ n. value_after n rest) same) ∙ digit-after, omega only (n-is, tens-after, small, digit),
+        omega only (n-is, tens-after, more, digit))
 
 -- The digits with their place are the number itself.
 plain-same : (digits zeros up down place : ℕ) → place + down ≡ 400 + zeros + up
     → digits * 10 ^ place * 10 ^ (down - up) ≡ digits * 10 ^ zeros * 10 ^ (up - down) * 10 ^ 400
 plain-same digits zeros up down place is =
-    ap (λ n. digits * n) left ∙ omega only
+    omega only (ap (λ n. digits * n) left)
   where
     left : 10 ^ place * 10 ^ (down - up) ≡ 10 ^ zeros * (10 ^ (up - down) * 10 ^ 400)
     left =
@@ -411,3 +430,22 @@ is-plain seen value zeros place short whole there few last low-place high-place 
     is : Reads bits value place
     is = same-nearest (num n) (den n) (value * 10 ^ place) (10 ^ 400) bits (omega only) (omega only) same
       (nearest-some (num n) (den n))
+
+-- ---- What a text is written as
+
+pub plain-is : (found : Option Parts) (seen : number-Number) (text : List ℕ) (short : Short) → number text ≡ found
+  → Sees found (Some seen) → IsPlain seen short → length text ≤ 4294967296
+    → Some (record { negative = seen.negative; meant = Fewest short; }) ≡ meant_in text
+plain-is none _ _ _ _ never _ _ = absurd never
+plain-is (some n) seen text short found is plain few-bytes =
+    let (few, positive, inside, digits) = plain n is in
+    let sign : seen.negative ≡ n.negative = is.0 in
+    let long : ltb 4294967296 (length text) ≡ false = grind only (few-bytes) in
+    let many : ltb 1100 (length (significant n.digits)) ≡ false = grind only (few) in
+    let zero-isnt : eqb (nearest_to (num n) (den n)) 0 ≡ false = grind only (positive) in
+    let large-isnt : eqb (nearest_to (num n) (den n)) infinite ≡ false = grind only (inside) in
+    grind only (found, long, many, sign, zero-isnt, large-isnt, digits)
+
+pub meant-is : (text : List ℕ) (size : Size) → Some size ≡ size_in text → Some (written_size size) ≡ meant_in text
+meant-is text size is =
+    ap (λ found. elim found [ None ↦ None | Some size ↦ Some (written_size size) ]) is

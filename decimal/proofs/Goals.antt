@@ -3,29 +3,34 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.decimal.crate.needs {𝓁} as goal
 from Rattle.decimal.crate.proofs.Bigs use
-    big-append, doubled, get-is, get-none, limb-more, minus-end, minus-on, plus-end, plus-on, times-end, times-on
+    big-append, doubled, get-is, get-none, limb-more, minus-end, minus-on, most-end, most-on,
+    plus-end, plus-on, times-end, times-on
 from Rattle.decimal.crate.proofs.Digits use
-    fits-scaled, low-is, low-small, nearer-scaled, not-last, place-less, reads-scaled, short-here, short-lower,
-    shortest-is, size-least, size-most, skipped, step-more, step-next
+    ended, enough, fits-scaled, low-is, low-small, nearer-scaled, place-less, reads-scaled, size-least, size-most,
+    step-more, step-next, went-on
 from Rattle.decimal.crate.proofs.Fixed use
     big-dropped, big-odd, big-part-less, big-split, divided-on, double-is, double-size, half-scaled, high-least,
     high-pushed, natural-more, natural-one, natural-short, parted, quotient-is, six-are, six-short, up-is
 from Rattle.decimal.crate.proofs.Floats use
     both-digits, both-is, both-isnt, float-is, float-isnt, float-long, front-digits, size-bound, size-is, size-isnt,
-    size-long, sized-huge, sized-tiny, value-fits, value-some
+    size-long, sized-huge, sized-tiny, tens-nine, value-fits, value-some
 from Rattle.decimal.crate.proofs.Near use settled
+from Rattle.decimal.crate.proofs.Plain use
+    digit-on, digits-after, is-plain, meant-is, plain-is, zero-on
 from Rattle.decimal.crate.proofs.Texts use
     capped, digits-next, exponent-more, exponent-none, exponent-on, fraction-none, fraction-on, one-dropped,
     sign-begins, some-off, some-on
 from Rattle.decimal.crate.proofs.Whole use integer-utf8, natural-utf8
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.core.specs.Numbers.Decimal use of_natural, value_after
+from Rattle.decimal.types use Short
+from Rattle.core.specs.Numbers.Decimal use AreDigits, of_natural, value_after
 from Rattle.decimal.specs.Shortest use short_from
 from Rattle.decimal.specs use
-    IsShortest, found, low_at, significant, size_in, picked, reads, short_of, size, step, Parts, Sees, SizeOf, behind,
+    IsPlain, IsShortest, Parts, Sees, SizeOf, found, low_at, significant, size_in, picked, reads, short_of, size, step,
+    behind,
     drop_one, front, high_first, is_e, millionths, six_places, unit, is_minus, is_sign, number, with_exponent, big,
     limb, weight
-from RattleGenerated.Prelude use Err, None, Ok, false, leb, not, true, Some, inl, inr
+from RattleGenerated.Prelude use Err, None, Ok, cond, false, leb, not, true, Some, inl, inr, ◌⊎◌
 from native.Bool use ltb
 from native.List use drop, drop-take, drop_of_length-le, length, length-append, length-drop, take
 from native.Nat use div-mul-le_self, mul_assoc, mul_comm
@@ -54,6 +59,29 @@ big-minus-loop-at-preserved it =
 
 pub big-minus-returns : goal.big-minus-returns-goal
 big-minus-returns it = grind (minus-end it.loop-at.out it.args.from.now it.args.what.now it.loop-at.borrow)
+
+pub big-at_most-loop-at-preserved : goal.big-at_most-loop-at-preserved-goal
+big-at_most-loop-at-preserved it =
+    let one = it.args.one.now in let other = it.args.other.now in let at = it.loop-at.at in
+    let a = it.limb_at.result in let b = it.limb_at-then-at-len.result in
+    let next : it.at.result ≡ suc at = omega in
+    let step = most-on one other at a b (omega) (omega) (grind) (grind) (grind) (grind) in
+    let is : it.if-left-right.is ≡ leb (big (take (suc at) one)) (big (take (suc at) other)) =
+          elim it.if-left-right.branch [
+            | inl way ↦
+                let order : (a < b) ⊎ (b < a) = omega only (way.if-left-right.is) in
+                elim order [
+                  | inl less ↦ grind only (way.is-is, way.is.is, less, step.3 less)
+                  | inr more ↦ grind only (way.is-is, way.is.is, more, step.4 more)
+                ]
+            | inr way ↦ way.is-is ∙ (it.loop-at.invariant.2 ∙ sym (step.2 way.if-left-right.is))
+          ] in
+    (subst (λ n. big (take n one) < weight n) (sym next) step.0,
+      subst (λ n. big (take n other) < weight n) (sym next) step.1,
+      is ∙ ap (λ n. leb (big (take n one)) (big (take n other))) (sym next))
+
+pub big-at_most-returns : goal.big-at_most-returns-goal
+big-at_most-returns it = grind (most-end it.args.one.now it.args.other.now it.loop-at.at (grind) (grind))
 
 pub big-plus-loop-at-preserved : goal.big-plus-loop-at-preserved-goal
 big-plus-loop-at-preserved it =
@@ -150,6 +178,10 @@ pub number-read-returns-clause-digits : goal.number-read-returns-clause-digits-g
 number-read-returns-clause-digits it = grind (front-digits, both-digits, drop-take)
 
 -- ---- Floats
+
+pub float-tens-loop-left-preserved : goal.float-tens-loop-left-preserved-goal
+float-tens-loop-left-preserved it =
+    grind (tens-nine (big it.loop-left.out) it.loop-left.left (big it.args.number * 10 ^ it.args.by))
 
 pub float-size_bits-returns-then-rise-ge310 : goal.float-size_bits-returns-then-rise-ge310-goal
 float-size_bits-returns-then-rise-ge310 it = λ n sees.
@@ -291,7 +323,174 @@ shortest-digits_at-returns it =
             (big it.times.result)) in
     grind (below, above, nearer)
 
--- SEARCH
+pub shortest-last_scales-loop-unit-preserved : goal.shortest-last_scales-loop-unit-preserved-goal
+shortest-last_scales-loop-unit-preserved it =
+    let bits = it.args.bits in let place = it.loop-unit.place in
+    let value : big it.units_of-value.result ≡ size bits = grind in
+    let first : step (place + 17) ≤ size bits = grind (value, step-more place 17) in
+    let small : place + 17 < 709 = place-less (place + 17) 709 (size bits) first (size-most bits (grind)) in
+    grind (small, step-next place)
+
+pub shortest-last_scales-down-preserved : goal.shortest-last_scales-down-preserved-goal
+shortest-last_scales-down-preserved it =
+    let bits = it.args.bits in let place = it.down.place in let more = it.down.more in
+    let fits = fits-scaled (size bits) (10 ^ 16) place more (big it.loop-unit.unit) (big it.times_long-2.result)
+      (big it.down.value) (grind) (grind) (grind) in
+    let less : size bits < 10 ^ 16 * step place = grind (fits) in
+    let lower : size bits < step (place + 16) = omega only (less, step-more place 16) in
+    let there : 17 < place + 16 = place-less 17 (place + 16) (size bits) (size-least bits (grind)) lower in
+    let next : (place - 1) + 17 ≡ place + 16 = omega only (there) in
+    let above : size bits < step (place - 1 + 17) = subst (λ n. size bits < step n) (sym next) lower in
+    let whole : (place - 1) + (more + 1) ≡ place + more = omega only (there) in
+    grind (above, there, whole)
+
+pub shortest-last_scales-returns-clause-place : goal.shortest-last_scales-returns-clause-place-goal
+shortest-last_scales-returns-clause-place it =
+    let bits = it.args.bits in let place = it.down.place in let more = it.down.more in
+    let fits = fits-scaled (size bits) (10 ^ 16) place more (big it.loop-unit.unit) (big it.times_long-2.result)
+      (big it.down.value) (grind) (grind) (grind) in
+    let first : 10 ^ 16 * step place ≤ size bits = grind (fits) in
+    let lower : step (place + 16) ≤ size bits = omega only (first, step-more place 16) in
+    grind (lower)
+
+pub shortest-low_of-loop-scales-init : goal.shortest-low_of-loop-scales-init-goal
+shortest-low_of-loop-scales-init it =
+    let scales = it.args.scales.now in
+    elim it.not-then-low-gt0.branch [
+      | inl way ↦ let none : it.down.low ≡ 0 = omega only (way.if-low-gt0.is) in grind (none)
+      | inr way ↦
+          let fits = fits-scaled (size it.args.bits) it.down.low scales.place scales.more (big scales.unit)
+            (big way.times_long.result) (big scales.value) (grind) (grind) (grind) in
+          grind (fits)
+    ]
+
+pub shortest-low_of-loop-scales-preserved : goal.shortest-low_of-loop-scales-preserved-goal
+shortest-low_of-loop-scales-preserved it =
+    let scales = it.args.scales.now in let low = it.loop-scales.low in
+    let fits = fits-scaled (size it.args.bits) (low + 1) scales.place scales.more (big scales.unit)
+      (big it.times_long-2.result) (big scales.value) (grind) (grind) (grind) in
+    let under : (low + 1) * step scales.place ≤ size it.args.bits = grind (fits) in
+    let above : size it.args.bits < 10 ^ 17 * step scales.place = grind in
+    let small : low + 1 < 10 ^ 17 = native.Nat.lt_of_mul-lt-mul_right (step scales.place) (omega only (under, above)) in
+    grind (under, small)
+
+pub shortest-low_of-returns : goal.shortest-low_of-returns-goal
+shortest-low_of-returns it =
+    let scales = it.args.scales.now in
+    let fits = fits-scaled (size it.args.bits) (it.loop-scales.low + 1) scales.place scales.more (big scales.unit)
+      (big it.times_long-2.result) (big scales.value) (grind) (grind) (grind) in
+    low-is it.args.bits scales.place it.loop-scales.low (grind) (grind (fits))
+
+pub shortest-shortest-place-init : goal.shortest-shortest-place-init-goal
+shortest-shortest-place-init it =
+    let bits = it.args.bits in let place = it.last_scales-scales.result.place in
+    let first : step (place + 16) ≤ size bits = grind in
+    let above : size bits < step (place + 17) = grind in
+    let under : low_at bits place * step place ≤ size bits = div-mul-le_self (size bits) (step place) in
+    let small : low_at bits place < 10 ^ 17 = low-small (size bits) (low_at bits place) place (place + 17) under above
+      (omega only) in
+    (it.last_scales-scales.ensures.scaled, (it.low_of-low.ensures.value, grind (small), grind,
+      inl (enough bits (grind) (grind) place first)))
+
+pub shortest-shortest-returns-else-digits_at : goal.shortest-shortest-returns-else-digits_at-goal
+shortest-shortest-returns-else-digits_at it =
+    (ended it.args.bits (grind) (grind) it.place.scales.place it.place.low it.place.best it.place.invariant.1 (grind)).0
+
+pub shortest-shortest-returns-else-digits_at-clause-fewest :
+  goal.shortest-shortest-returns-else-digits_at-clause-fewest-goal
+shortest-shortest-returns-else-digits_at-clause-fewest it =
+    (ended it.args.bits (grind) (grind) it.place.scales.place it.place.low it.place.best it.place.invariant.1 (grind)).1
+
+pub shortest-shortest-place-preserved : goal.shortest-shortest-place-preserved-goal
+shortest-shortest-place-preserved it =
+    let bits = it.args.bits in let place = it.place.scales.place in
+    let here : found bits place ≡ true = grind in
+    let digits : it.in-Some.field-0 ≡ picked bits place = grind (here) in
+    let on = went-on bits (grind) (grind) place it.place.low (it.place.invariant.1.0) (it.place.invariant.1.1) here in
+    (it.coarser-scales.ensures.scaled bits it.place.invariant.0, grind (on, digits))
+
+-- ---- Few digits
+
+pub plain-plain-loop-at-preserved : goal.plain-plain-loop-at-preserved-goal
+plain-plain-loop-at-preserved it =
+    let digits = it.args.number.now.digits in let at = it.loop-at.at in let c = it.element-value.value in
+    let value = it.loop-at.value in let zeros = it.loop-at.zeros in let whole = value_after 0 digits in
+    let next : drop at digits ≡ c ∷ drop (suc at) digits = grind (drop_next digits at) in
+    let so-far : value_after (value * 10 ^ zeros) (drop at digits) ≡ whole = grind in
+    let all : AreDigits (drop at digits) = grind in
+    let rest = digits-after value zeros c 0 (drop at digits) (drop (suc at) digits) whole next all so-far in
+    elim it.if-digit-eq0.branch [
+      | inl way ↦
+          grind (rest, zero-on value zeros c 0 (drop at digits) (drop (suc at) digits) whole next all so-far)
+      | inr way ↦
+          let n = way.in_ok-few_tens.field-0 in
+          let is = way.few_tens.ensures.value n way.in_ok-few_tens.is in
+          let some : ¬ (c - 48 ≡ 0) = grind in
+          grind (rest, digit-on value zeros c n (drop at digits) (drop (suc at) digits) whole next all so-far is.0 some
+            is.1)
+    ]
+
+pub plain-plain-returns : goal.plain-plain-returns-goal
+plain-plain-returns it = λ short is.
+    let seen = it.args.number.now in let value = it.loop-at.value in let zeros = it.loop-at.zeros in
+    let place = it.if-falls.value-field-0 - it.if-falls.value-field-1 in
+    let mine : Short = record { digits = value; place = place; } in
+    let same : mine ≡ short = grind only (is) in
+    let whole : value * 10 ^ zeros ≡ value_after 0 seen.digits = grind (drop_of_length-le seen.digits) in
+    let there : place + (seen.places + cond seen.falls seen.exponent 0) ≡ 400 + zeros + cond seen.falls 0 seen.exponent
+          = elim it.if-falls.branch [
+      | inl way ↦ grind (way)
+      | inr way ↦ grind (way)
+    ] in
+    subst (IsPlain seen) same (is-plain seen value zeros place (grind) whole (omega) (grind) (grind) (omega) (omega)
+      (grind) (grind) there (grind))
+
+pub plain-written-returns-in-Some : goal.plain-written-returns-in-Some-goal
+plain-written-returns-in-Some it =
+    let text = it.args.text.now in let seen = it.in_ok-number.field-0 in
+    let sees : Sees (number text) (Some seen) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    plain-is (number text) seen text it.in-Some.field-0 refl sees
+      (it.plain.ensures.value it.in-Some.field-0 it.in-Some.is) (grind)
+
+pub plain-written-returns-then-bits-eq0 : goal.plain-written-returns-then-bits-eq0-goal
+plain-written-returns-then-bits-eq0 it =
+    let text = it.args.text.now in let seen = it.in_ok-number.field-0 in let bits = it.in_ok-bits.field-0 in
+    let sees : Sees (number text) (Some seen) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    let known = size-is (number text) seen text bits refl sees
+      (λ n is. subst (SizeOf 4503599627370496 1074 2047 n) it.in_ok-bits.is (it.size_bits-bits.ensures.value n is))
+      (grind) (grind) in
+    let there = meant-is text (record { negative = seen.negative; bits = bits; }) known in
+    grind only (there, it.if-bits-eq0.is)
+
+pub plain-written-returns-then-bits-eq9218868437227405312 :
+  goal.plain-written-returns-then-bits-eq9218868437227405312-goal
+plain-written-returns-then-bits-eq9218868437227405312 it =
+    let text = it.args.text.now in let seen = it.in_ok-number.field-0 in let bits = it.in_ok-bits.field-0 in
+    let sees : Sees (number text) (Some seen) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    let known = size-is (number text) seen text bits refl sees
+      (λ n is. subst (SizeOf 4503599627370496 1074 2047 n) it.in_ok-bits.is (it.size_bits-bits.ensures.value n is))
+      (grind) (grind) in
+    let there = meant-is text (record { negative = seen.negative; bits = bits; }) known in
+    grind only (there, it.if-bits-eq9218868437227405312.is)
+
+pub plain-written-shortest-requires : goal.plain-written-shortest-requires-goal
+plain-written-shortest-requires it =
+    let sees : Sees (number it.args.text.now) (Some it.in_ok-number.field-0) = grind only
+      (it.read-number.ensures.value, it.in_ok-number.is) in
+    let bound = size-bound 4503599627370496 1074 2047
+      (number it.args.text.now) it.in_ok-number.field-0 sees it.size_bits-bits.result it.size_bits-bits.ensures.value
+        it.in_ok-bits.field-0 it.in_ok-bits.is in
+    omega (bound)
+
+pub plain-written-returns : goal.plain-written-returns-goal
+plain-written-returns it =
+    let text = it.args.text.now in let seen = it.in_ok-number.field-0 in let bits = it.in_ok-bits.field-0 in
+    let sees : Sees (number text) (Some seen) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    let known = size-is (number text) seen text bits refl sees
+      (λ n is. subst (SizeOf 4503599627370496 1074 2047 n) it.in_ok-bits.is (it.size_bits-bits.ensures.value n is))
+      (grind) (grind) in
+    let there = meant-is text (record { negative = seen.negative; bits = bits; }) known in
+    grind only (there, it.if-bits-eq0.is, it.if-bits-eq9218868437227405312.is, it.shortest.ensures.value)
 
 -- ---- A text as a float
 

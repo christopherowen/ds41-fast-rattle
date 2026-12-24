@@ -122,6 +122,11 @@ most-on one other at a b a-fits b-fits a-is b-is one-small other-small =
         let is : big (take (suc at) other) < big (take (suc at) one) = omega only
           (one-next, other-next, step, other-small) in grind only (is))
 
+pub most-end : (one other : List ℕ) (at : ℕ) → length one ≤ at → length other ≤ at
+    → leb (big (take at one)) (big (take at other)) ≡ leb (big one) (big other)
+most-end one other at one-ends other-ends =
+    grind only (take_of_length-le one one-ends, take_of_length-le other other-ends)
+
 -- One step of `plus`.
 pub plus-on : (out one other : List ℕ) (carry a b : ℕ) → a < limb → b < limb → carry ≤ 1
     → get_or one (length out) 0 ≡ a → get_or other (length out) 0 ≡ b
