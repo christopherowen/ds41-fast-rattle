@@ -386,8 +386,9 @@ five times each, and the least counts:
 
   The original does that in a thread for each connection, so its other streams go on. Sending the conversation whole
   costs a tenth more. In the whole engine (`tests/gaps.py`), rank 0 ran for 2.5, 21 and 79 ms for such a request with
-  1,183, 31,671 and 126,684 tokens. That is how long another stream stands still if rank 0 has a processor for itself.
-  The computer was busy, so there it stood still for 3.4, 37 and 193 ms in the middle, and 1.2 s once.
+  1,183, 31,671 and 126,684 tokens. Another stream should stand still for about as long if rank 0 has a processor for
+  itself. That wasn't measured: the computer was busy, and the stream stood still for 3.4, 37 and 193 ms in the middle,
+  and once for 1.2 s.
 
 ## What a first start needs
 
