@@ -3,7 +3,8 @@
 If the mover and ds41-fast give different tokens for the same prompt, this says in which layer their rows part. Both write a
 digest of the rows after the embedding, after each layer, and of what goes into the head. `first.py` compares them.
 
-**None of this has been built or run yet**, neither here nor on a Spark. The patch applies to ds41-fast at `d29e908`.
+**No Spark has run any of this yet.** Without a GPU both programs have: see [below](#without-a-spark). The patch applies to
+ds41-fast at `d29e908`.
 
 - `mover/src/digests.rs` has the lines and what they mean. The program `digests` is the mover, and writes them. `mover` never
   does.
@@ -16,12 +17,7 @@ difference is the easiest to look at. After each prompt there is one pass with i
 ## Running it
 
 `docs/running.md` has the commands for four Sparks, under "Which layer differs first". Both programs need all four, one after
-the other, and no other requests meanwhile. Without a Spark:
-
-```sh
-tests/trace/four.py FOUR digests 48              # four movers with stand-ins, see `mover/README.md`
-tests/digests/mistakes.py LOG{rank} 48           # does first.py notice what it should? With the logs of that
-```
+the other, and no other requests meanwhile.
 
 In ds41-fast `DS41_SPEC_K=0` means no drafts. The engine here makes none yet. If it does one day, they have to be off for
 this.
@@ -55,6 +51,23 @@ is a difference too.
 In passes of up to 192 rows of slots that write, the copies are in CUDA's graphs. What a graph makes of a copy between two
 kernels that may overlap is documented nowhere. If ds41-fast can't capture one, it says "falling back", and is refused here.
 The mover stops.
+
+## Without a Spark
+
+```sh
+LOGS=OUT tests/trace/four.py FOUR digests 48        # four movers that talk to each other, see `mover/README.md`
+tests/digests/mistakes.py 'OUT/case0.{rank}' 48     # does first.py notice what it should? With the logs of that
+tests/digests/both.sh BUILT OBJ PTX TRACED FOLDER   # the mover and ds41-fast with the patch, each rank on its own
+```
+
+| | What it shows |
+| :--- | :--- |
+| `four.py` | Four movers with the program `digests` agree in all rows of a prompt with 48 tokens, both times. If one rank has another bit after a layer, `first.py` names that rank, layer and row. Few kernels run there, so all other numbers are zero |
+| `mistakes.py` | `first.py` finds each of 21 mistakes that are put into such logs, or lets those pass that aren't any |
+| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer, and the mover and ds41-fast write the same digests |
+
+`both.sh` needs PTX of ds41-fast that is optimized as for a Spark. With what `tests/trace/build.sh` makes, some rows had one
+number that was rounded another way: there the compiler doesn't put a product and a sum into one step.
 
 ## Building the patched ds41-fast on a Spark
 
