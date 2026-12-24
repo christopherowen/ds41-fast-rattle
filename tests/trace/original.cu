@@ -68,6 +68,7 @@ extern "C" FILE* fopen(const char* path, const char* mode) {
 
 // With `mesh.cu` the hooks that work on a stream are those of ds41-fast. The others ask the hosts of the other ranks.
 Tp4CommHooks real_ring(int rank) __attribute__((weak));
+void real_ring_stream(cudaStream_t stream) __attribute__((weak));
 static Tp4CommHooks with_ring(Tp4CommHooks hooks, int rank) {
     if (!real_ring) return hooks;
     auto real = real_ring(rank);
@@ -346,6 +347,7 @@ int main(int argc, char** argv) {
     static auto hooks = with_ring(trace::hooks(rank), rank);
     static auto engram = trace::engram();
     need(rt.init(&weights, config, hooks, engram, &error), "init");
+    if (real_ring_stream) real_ring_stream(rt.stream());
     rt.set_vision_enabled(true);
     rt.set_gumbel_top8_config(gumbel_top8::parse_top8_switch_config_env(), bverify::SpecVerifyMode::Gumbel);
     phase("warm");
@@ -444,6 +446,12 @@ int main(int argc, char** argv) {
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
     // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
     run("prefill_13001", [] { prefill(51, 13001, 16384); });
+    // Two chunks with an odd number of rows: the second one starts with the second row of a pair. The longest ones go in
+    // two batches, and those of 5001 leave out rows between two layers.
+    for (int count : {301, 1001, 5001, 9001})
+        run("prefill_2x" + std::to_string(count), [&] { prefill(51, 2 * count, count); });
+    // The prompt's last 128 rows are in both chunks.
+    run("prefill_301_and_50", [] { prefill(51, 351, 301); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });
@@ -478,6 +486,10 @@ int main(int argc, char** argv) {
         for (int s = 0; s < slots; ++s) add(r, s, rt.kv_pool().slot_seq_len(s), 1);
         forward(r, {});
     });
+    // Short prompts on both sides of each number of rows at which some kernel, its grid or an order changes.
+    for (int length : {1, 2, 3, 4, 8, 9, 16, 17, 32, 33, 48, 49, 64, 65, 96, 97, 128, 129, 159, 160, 192, 193, 256,
+                       257, 512, 513, 639, 640, 641})
+        run("prefill_" + std::to_string(length), [&] { prefill(52, length, 16384); });
     // One more slab of pages than at the start, and its memory goes back again.
     run("map", [] { need(rt.kv_pool().vmm_map_slabs({4}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
     run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({4}, rt.stream()), "unmap"); });

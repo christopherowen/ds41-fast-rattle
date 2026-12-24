@@ -118,7 +118,7 @@ impl Cluster {
     }
 
     /// Lets the CPUs of all ranks exchange something.
-    fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
+    pub(crate) fn hosts<T>(&self, work: impl FnOnce(&mut Hosts<'_>) -> mover_common::error::Result<T>) -> Result<T> {
         match &mut *self.stage.borrow_mut() {
             Stage::Running(mesh) => Ok(mesh.hosts(work)?),
             stage => Err(Error::new(format!("the ring {}", stage.name()))),
@@ -274,6 +274,10 @@ impl Ring for Cluster {
 
     fn swap(&self, on: &Stream, from: &Read<'_, u8>, to: &mut Write<'_, u8>) -> Result<()> {
         self.together(|| self.swap_bytes(on, from, to))
+    }
+
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        self.together(|| self.sum_quarters(on, values, own))
     }
 
     fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {

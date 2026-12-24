@@ -133,6 +133,11 @@ impl Engram {
         })
     }
 
+    /// `Order::Warm`, which comes before the first pass.
+    pub fn agree(&self) -> Result<()> {
+        self.store.agree()
+    }
+
     /// A pass begins. `fours` is what its rows look up, and `first` how many of them are in the first half of a long
     /// prompt. If the pass stops between two layers, this comes before its first piece only.
     pub fn begin(&mut self, on: On<'_>, fours: Vec<Four>, form: Form, first: Option<usize>) -> Result<()> {

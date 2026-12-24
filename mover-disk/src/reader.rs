@@ -18,6 +18,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
+use std::thread::ScopedJoinHandle;
 use std::time::{Duration, Instant};
 
 /// Bytes that the disk reads at once: `kDefaultMdtsBytes`.
@@ -552,6 +553,11 @@ impl Readers {
         self.readers.len()
     }
 
+    /// What holds for one reader holds for all: it's the same file.
+    pub fn any(&self) -> &Reader {
+        &self.readers[0]
+    }
+
     /// The first reader, for what doesn't need several.
     pub fn first(&mut self) -> &mut Reader {
         &mut self.readers[0]
@@ -571,16 +577,17 @@ impl Readers {
         let (Some((first, others)), Some((own, rest))) = (self.readers.split_first_mut(), parts.split_first()) else {
             return Ok(());
         };
-        let all_read = std::thread::scope(|scope| {
+        let done = std::thread::scope(|scope| {
             let threads = others.iter_mut().zip(rest).map(|(reader, part)| scope.spawn(|| reader.read(part, to)));
             let threads: Vec<_> = threads.collect();
             let own = first.read(own, to);
-            threads.into_iter().fold(own.is_ok(), |fine, thread| matches!(thread.join(), Ok(Ok(()))) && fine)
+            let one = |thread: ScopedJoinHandle<'_, _>| {
+                thread.join().unwrap_or_else(|_| Err(Error("a thread that reads has ended".into())))
+            };
+            threads.into_iter().map(one).fold(own, Result::and)
         });
-        if all_read {
-            return Ok(());
-        }
-        check!(!self.has_lost(), "the disk didn't answer, and may still write into the buffer");
+        let Err(error) = done else { return Ok(()) };
+        check!(!self.has_lost(), "{error}, and may still write into the buffer");
         self.first().read(&parts.concat(), to)
     }
 }
