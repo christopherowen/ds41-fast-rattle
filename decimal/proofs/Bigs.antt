@@ -3,9 +3,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod Bigs where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.decimal.specs use big, limb, weight
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use None, Option, Some, leb
 from native.List use get_elem?, get_or, length, length-append, take, take_of_length-le
 from native.Nat use mul-le-mul, pow-add
+from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -92,6 +93,34 @@ minus-end out from what borrow one small from-ends what-ends so-far =
           = grind only (so-far, take_of_length-le from from-ends, take_of_length-le what what-ends) in
     (λ none. grind only (both, none), λ some. let is : borrow ≡ 1 = omega only (one, some) in
       omega only (ap (λ borrow. weight (length out) * borrow) is, both, small))
+
+-- One step of a comparison. The limb that is read last counts more than all before it.
+pub most-on : (one other : List ℕ) (at a b : ℕ) → a < limb → b < limb → get_or one at 0 ≡ a → get_or other at 0 ≡ b
+    → big (take at one) < weight at → big (take at other) < weight at
+      → (big (take (suc at) one) < weight (suc at)) × (big (take (suc at) other) < weight (suc at))
+        × (a ≡ b → leb (big (take (suc at) one)) (big (take (suc at) other))
+          ≡ leb (big (take at one)) (big (take at other)))
+        × (a < b → leb (big (take (suc at) one)) (big (take (suc at) other)) ≡ true)
+        × (b < a → leb (big (take (suc at) one)) (big (take (suc at) other)) ≡ false)
+most-on one other at a b a-fits b-fits a-is b-is one-small other-small =
+    let one-next : big (take (suc at) one) ≡ big (take at one) + weight at * a = omega only
+      (big-take one at, ap (λ n. weight at * n) a-is) in
+    let other-next : big (take (suc at) other) ≡ big (take at other) + weight at * b = omega only
+      (big-take other at, ap (λ n. weight at * n) b-is) in
+    let one-top : weight at * (a + 1) ≤ weight at * limb = native.Nat.mul-le-mul_left (weight at)
+      (omega only (a-fits)) in
+    let other-top : weight at * (b + 1) ≤ weight at * limb = native.Nat.mul-le-mul_left (weight at)
+      (omega only (b-fits)) in
+    (omega only (one-next, one-top, one-small), omega only (other-next, other-top, other-small),
+      λ same. grind only (one-next, other-next, ap (λ n. weight at * n) same),
+      λ less. let step : weight at * (a + 1) ≤ weight at * b = native.Nat.mul-le-mul_left (weight at)
+          (omega only (less)) in
+        let is : big (take (suc at) one) ≤ big (take (suc at) other) = omega only
+          (one-next, other-next, step, one-small) in grind only (is),
+      λ more. let step : weight at * (b + 1) ≤ weight at * a = native.Nat.mul-le-mul_left (weight at)
+          (omega only (more)) in
+        let is : big (take (suc at) other) < big (take (suc at) one) = omega only
+          (one-next, other-next, step, other-small) in grind only (is))
 
 -- One step of `plus`.
 pub plus-on : (out one other : List ℕ) (carry a b : ℕ) → a < limb → b < limb → carry ≤ 1

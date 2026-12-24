@@ -1,0 +1,103 @@
+//! Numbers with few digits, which are the shortest text of their own float.
+
+ghost { from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after };
+ghost { from Rattle.decimal.specs use IsPlain, meant_in };
+ghost { from RattleGenerated.Prelude use Some };
+
+use crate::float::{size_bits, MOST_BYTES, MOST_DIGITS};
+use crate::nearest::DOUBLE;
+use crate::number::{read, Number};
+use crate::shortest::shortest;
+use crate::{Meant, Short, Written};
+
+/// So many digits are always the shortest ones, if the first and the last one aren't 0.
+const FEW: u64 = 1_000_000_000_000_000;
+/// The bits of infinity.
+const INFINITE: u64 = 9_218_868_437_227_405_312;
+
+/// `value * 10 ^ by`, if it has few digits.
+#[total]
+fn few_tens(value: u64, by: usize) -> Option<u64>
+    requires { value < 1000000000000000 }
+    ensures { (n : ℕ) → result ≡ Some n → (n ≡ value * 10 ^ by) × (n < 1000000000000000) }
+{
+    if value == 0 {
+        return Some(0);
+    }
+    let mut out = value;
+    let mut left = by;
+    while left > 0 {
+        if out >= FEW / 10 {
+            return None;
+        }
+        out *= 10;
+        left -= 1;
+    }
+    Some(out)
+}
+
+/// The shortest digits of the number's float, if they are simply its own ones without the zeros at both ends.
+///
+/// It takes no long numbers. There is nothing for more than 15 digits, and near the largest and the least floats.
+#[total]
+fn plain(number: &Number) -> Option<Short>
+    requires { AreDigits number.now.digits × number.now.places ≤ 2 ^ 32 × number.now.exponent ≤ 1000000000000000 }
+    ensures { (short : Short) → result ≡ Some short → IsPlain number.now short }
+{
+    let digits = &number.digits;
+    if digits.len() > MOST_DIGITS {
+        return None;
+    }
+    let mut value: u64 = 0;
+    // So many zeros were read behind `value`.
+    let mut zeros: usize = 0;
+    let mut at = 0;
+    while at < digits.len() {
+        let digit = digits[at].saturating_sub(48) as u64;
+        at += 1;
+        if digit == 0 {
+            zeros += 1;
+        } else {
+            value = few_tens(value, zeros + 1)? + digit;
+            zeros = 0;
+        }
+    }
+    if value == 0 {
+        return None;
+    }
+    let (up, down) = if number.falls {
+        (400 + zeros as u64, number.places as u64 + number.exponent)
+    } else {
+        (400 + zeros as u64 + number.exponent, number.places as u64)
+    };
+    if up < down + 77 || up > down + 692 {
+        return None;
+    }
+    Some(Short { digits: value, place: (up - down) as u32 })
+}
+
+/// The float that is nearest to a number's text, as the fewest digits that mean it. There is nothing for a text that
+/// isn't a number, and for one with too many digits.
+///
+/// It is `size_in` and `shortest` in one, and much faster for numbers with up to 15 digits.
+#[total]
+pub fn written(text: &[u8]) -> Option<Written>
+    ensures { result ≡ meant_in text.now }
+{
+    let number = read(text)?;
+    if text.len() > MOST_BYTES {
+        return None;
+    }
+    let negative = number.negative;
+    if let Some(short) = plain(&number) {
+        return Some(Written { negative, meant: Meant::Fewest(short) });
+    }
+    let bits = size_bits(DOUBLE, &number)?;
+    if bits == 0 {
+        return Some(Written { negative, meant: Meant::Zero });
+    }
+    if bits == INFINITE {
+        return Some(Written { negative, meant: Meant::Infinite });
+    }
+    Some(Written { negative, meant: Meant::Fewest(shortest(bits)) })
+}
