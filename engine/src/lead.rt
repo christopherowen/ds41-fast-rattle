@@ -167,7 +167,8 @@ fn hear(guide: &mut Guide, there: &[bool]) -> Heard
         Some(now) => now,
         None => u64::MAX,
     };
-    // Rank 0 may have been busy itself until after the deadline. As long as something can be read, nobody is late.
+    // Rank 0 may have been busy itself until after the deadline. `ready` has looked even so, and as long as something can be
+    // read, nobody is late.
     if now < guide.due() || is_any(there) {
         return Heard::Nothing;
     }

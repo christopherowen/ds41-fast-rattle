@@ -17,7 +17,8 @@
 //! 11, two times: 1 and the words that came, 2 if none did, or 0.
 //! 12, a time, words: 1 if this worker replied that, or 0. 13, a time: 1 and for each worker how many words it replied,
 //! and these, or 0.
-//! 14, a time: the same as 11 and 13, but the rank waits with `ready`, and takes what is there: 2 if not all came.
+//! 14, a time: the same as 11 and 13, but the rank waits with `ready`, and takes what is there: 2 if not all came. If the
+//! time is over already, it has to see what came before.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -271,7 +272,7 @@ fn words_of_next(next: Next) -> Vec<u32> {
     }
 }
 
-/// Which links are ready, once some are. None at the deadline.
+/// Which links are ready, once some are, or at the deadline. If that is over already, those that are ready now.
 fn which(links: &Links, deadline: u64) -> Vec<bool>
     always io { ⊤ }
 {
