@@ -381,7 +381,10 @@ never: for packed matrices of up to 1152 rows (include/ds41_z2b_mxfp8_cuda.cuh:2
   moe: together_8 together_8_early together_16 together_16_early together_8_any together_8_any_early together_16_any together_16_any_early
 
 never: only if its number is forced, and nobody does (include/ds41_z2b_mxfp8_cuda.cuh:2502)
-  moe: few_16 few_16_early few_8_any few_8_any_early few_16_any few_16_any_early many_16_any many_16_any_early
+  moe: few_16 few_16_early
+
+never: for up to 16 rows of input and a packed matrix with an odd number of panels, and the only such matrix has a kernel of its own there (include/ds41_z2b_mxfp8_cuda.cuh:2907)
+  moe: few_8_any few_8_any_early few_16_any few_16_any_early many_16_any many_16_any_early
 
 never: for other inner columns than 576 (include/ds41_z2b_runtime_bridge.cuh:134)
   moe: apart_1280 apart_2048 apart_4096 together_5120
