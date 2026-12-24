@@ -926,7 +926,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.chunk(52, rows, 0, rows / 4..rows / 4 + rows / 2)?;
     }
     // The model has written the token of an image itself, and this isn't an image, but text like any other: in a short
-    // prompt and a long one, at the end of a chunk and the start of the next, in passes that decode, among drafts, and in
+    // prompt and a long one, at the end of a chunk and the start of the next, in passes that decode, among drafts, in
     // rows that run again for a request that shares them, and in the three before these.
     all.phase("written_100");
     all.wrote(&[52], &[0, 40, 41, 99]);

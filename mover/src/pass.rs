@@ -22,9 +22,9 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// Whether the token 129264 says which rows an image fills.
 static MARKED: AtomicBool = AtomicBool::new(false);
 
-/// No order says yet which rows an image fills, and the token doesn't: the model can write it like any other, and then it
-/// is text. `bin/traced.rs` says it with this token all the same, to compare the rest of such a pass, and only for the
-/// passes that have an image in ds41-fast too. The mover never calls this.
+/// No order says yet which rows an image fills, and the token doesn't: the model can write it like any other, and then
+/// it is text. `bin/traced.rs` says it with this token all the same, to compare the rest of such a pass, and only for
+/// the passes that have an image in ds41-fast too. The mover never calls this.
 pub fn mark_images(by_token: bool) {
     MARKED.store(by_token, Relaxed);
 }
