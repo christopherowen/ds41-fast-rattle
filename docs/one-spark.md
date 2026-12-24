@@ -1,25 +1,28 @@
 # The first time on one Spark
 
 **Nobody has done this yet.** These steps show on a single Spark what no computer without its GPU can: whether the driver
-takes the kernels, and whether a mover starts there. They need no weights. The four Sparks come after that, in
+takes the kernels, whether those that send to the other Sparks say so, and whether a mover starts there. They need no
+weights. The four Sparks come after that, in
 [running.md](running.md).
 
-Both tests ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages of 64 KiB, io_uring
-and a disk with ext4), with stand-ins for the driver and the network cards. So new on the Spark are the driver, the cards
-and the processor.
+The first and the last test ran in an emulated ARM64 computer with the Sparks' kernel (`7.0.0-1019-nvidia-64k`, pages of
+64 KiB, io_uring and a disk with ext4), with stand-ins for the driver and the network cards. The second one ran as in
+[the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet). So new on the Spark are the driver,
+the GPU, the cards and the processor.
 
 ## Before
 
 - If others use the Sparks too, this one has to be yours first, by the rules that they have for that.
-- Nobody may measure anything there meanwhile. The first test uses the GPU for seconds and little memory. The second one takes
-  nearly all memory, so the engine that is there now has to be stopped for it.
+- Nobody may measure anything there meanwhile. The first test uses the GPU for seconds and little memory, and the second
+  one for a minute or so and 3 GB. The third one takes nearly all memory, so the engine that is there now has to be
+  stopped for it.
 - Nothing is installed or changed. All files go into `~/ds41-run`, and removing that folder undoes everything.
 
 ## 1. The files
 
 | File | From | Size |
 | :--- | :--- | ---: |
-| `mover` | `tools/mover-arm64.sh`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB |
+| `mover`, `bells` | `tools/mover-arm64.sh`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
 | `try_kernels.py`, `try_one.py` | `tests/` | |
 | `fake_pack.py` | `tests/trace/` | |
 | `tables/engram_hash_meta_1214.bin`, `tables/engram_L1_rank0.bin`, `tables/engram_L14_rank0.bin` | ds41-fast's `pack/export_aux_tables_1214.py`, or made up by `tests/trace/engram/tables.sh` | 52 GB, or 430 MB |
@@ -34,14 +37,14 @@ tar -S -C TABLES -cf - engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_
 Then on the Spark, in `~/ds41-run`:
 
 ```sh
-sha256sum mover                                             # has to be that of the build
+sha256sum mover bells                                       # have to be those of the build
 uname -r; getconf PAGESIZE                                  # 65536
 nvidia-smi --query-gpu=driver_version --format=csv,noheader # 580 or newer
 ldd ./mover                                                 # libgcc_s, libm, libc, and none "not found"
 ldconfig -p | grep -E 'libcuda.so.1|libibverbs.so.1'        # both
 ls /usr/local/cuda/lib64/libcublasLt.so.13                  # or in the folder of DS41_CUDA_LIB_DIR
 cat /proc/sys/kernel/io_uring_disabled                      # 0
-free -g; df -h .                                            # 100 GB of memory available for the second test
+free -g; df -h .                                            # 100 GB of memory available for the third test
 ibv_devinfo -l                                              # rocep1s0f0 and roceP2p1s0f0
 ```
 
@@ -61,7 +64,80 @@ It should print `PASS: the driver took all kernels, in N seconds`. The emulated 
 | `"libcuda.so.1" is too old: it has no [...]` | The driver lacks these functions, which the mover calls |
 | `there is no "libcuda.so.1"` | The driver isn't installed, or its library isn't where the system looks for one |
 
-## 3. Does a mover start?
+## 3. Do the kernels ring?
+
+Kernels that send to the other Sparks write their numbers into the memory that the network cards read, and then ring a
+bell for the CPU there. If a bell never comes, four Sparks end with an error that may blame another one. If it comes
+before the numbers, they compute nonsense. `bells` tries this on one Spark. It launches the kernels as the mover does,
+with made-up weights, and a thread of it does what the other three Sparks would. It needs no tables and no cards.
+
+```sh
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64
+mkdir -p bells-files && timeout 240 ./bells bells-files; echo "ended with $?"
+```
+
+It writes 200 MB of weights into the folder and removes them in the end. It prints a line for each of its cases:
+
+```
+loaded in 1.0 s
+decode:1: 12 sends, with the right numbers in 12, 0.100 s
+decode:3: 12 sends, with the right numbers in 12, 0.100 s
+...
+draft:16: 14 sends, with the right numbers in 0, 0.100 s
+63 of 63 cases are right, with 3300 sends, in 60.0 s
+ended with 0
+```
+
+That is how it looks. The times and the number of all sends are made up, since it hasn't run on a GPU yet. `decode:9` is
+a decode pass of nine rows, and `prompt:33` a prompt of 33. These run layer 0 four times. `whole-...` runs all layers, and
+`draft` the drafter. **It is right if the last line says `63 of 63`, and it ended with 0.** After 180 seconds it ends by
+itself in any case.
+
+A case that isn't right says so in its line, and the others still run. All cases but the biggest ones of `whole-...` have
+run without a GPU, but some of these only for their bells. So if `decode` and `prompt` are right, and only a `whole-...`
+says that numbers are wrong, then the mistake may as well be in `bells`.
+
+| It prints | What it means |
+| :--- | :--- |
+| ``WRONG: up_early_8 and down_early_8, 4 rows, layer 0: no bell for 2.0 s, neither `ready` nor a wave`` | These kernels ran, or still do, and the CPU saw no bell of theirs |
+| ``... no bell for wave 2 of 4 in 2.0 s. `ready` came, and the bells of waves: 0, 1, 3`` | Only this wave's bell is missing |
+| `... no bell, and a kernel that waits has given up, with fault 5` | The same, but a kernel noticed it first |
+| `... rang too early, or misses numbers` or `... bytes changed after the bell` | The CPU saw the bell before all numbers. That is worse than no bell: four Sparks wouldn't notice |
+| `... numbers are wrong at the bell` | All is there, but it isn't what the CPU has computed. If the same numbers are wrong each time, then it isn't about the bell |
+| `WRONG: 180 s are over, and ... still` | A kernel hangs, or loading took too long. Try `./bells bells-files decode:1` |
+
+`./bells bells-files CASE` runs one case again. Two runs with the same line are worth more than one. Then look for the
+kernel's name in [the mover's README](../mover/README.md#sends-that-no-run-on-a-gpu-has-shown-yet).
+
+### What it covers
+
+| Kernels that ring | For | Cases |
+| :--- | :--- | :--- |
+| `up_early_8` with `down_early_8` | the experts of up to 8 rows | `decode:1` to `decode:8`, `prompt:4`, `prompt:8` |
+| `up_early` with `down_early_16` or `down_early_32` | the experts of 9 to 32 rows, and up to 64 in decode passes | `decode:9` to `decode:64`, `prompt:9` to `prompt:32` |
+| `begin_waves` with `last_16_waves` or `last_32_waves` | the experts of 33 to 192 rows in prompts, and of 65 to 192 in decode passes | `prompt:33` to `prompt:192`, `decode:65` to `decode:192` |
+| `few_8_early`, and `begin_waves` with `many_16_early`, `many_32`, `many_48` or `sent_64` | the attention of decode passes | all of `decode` |
+| `project_share`, `project_queries_8_wide_early` to `project_queries_64_wide_early`, `project_queries_32` | the queries and keys of decode passes | all of `decode` |
+| `send_floats_512`, `send_floats_1024`, and `stage_floats` with `signal` | all other sums of prompts | all of `prompt` |
+| `all_last_layers_8_to_ring_early`, `all_last_layers_16_to_ring_early`, `last_layers_16_to_ring`, `last_layers_32_to_ring` | the drafter's experts | `draft:1`, `draft:2`, `draft:4`, `draft:16`: only their bells, and not their numbers |
+| `send_bf16_512`, `send_bytes_32`, `send_bytes_256`, `send_bytes_512` | what comes in between and at the end of a pass | `whole-...` and `draft`: only that all of them come |
+
+"All is well" says nothing about these:
+
+- Prompts of more than 1000 rows. From 7168 rows on, a layer works on two batches at a time, and only then `signal_band`
+  rings.
+- The numbers in prompts from 640 rows on, where each rank has its own rows: `reserve` with `signal` is only checked for
+  its bells.
+- What the other Sparks send. The thread answers with zeros and with this Spark's own numbers, through no network card.
+- Ways through the kernels that the mover never takes. `up_early_8` and `down_early_8` could also send in two waves, but the
+  mover sends up to eight rows at once. In `project_queries_...` and `sent_64` a block without work could be the last
+  one, and then rings from another place in the code. The mover launches exactly as many blocks as have work. So no pass
+  gets there, and no case can.
+- `project_share` alone. It runs at the same time as `project_queries_8_wide_early`, and the last of the two rings for both.
+  Which one that is, is up to the GPU. The cases with up to eight rows run dozens of times, but nothing says who rang.
+- Whether the numbers are those of the real weights, and how fast anything is.
+
+## 4. Does a mover start?
 
 The pack has zeros for weights. It takes 22 MB on the disk, and 83 GB once it is loaded.
 
@@ -104,7 +180,7 @@ through the CPU. All other steps should take less than a second or two. The test
 This shows that the weights' memory, the pages, the cards and the disk work. It says nothing about any number that a kernel
 computes. The kernels run here only for what the start computes, and nobody looks at the result.
 
-## 4. With the real tables
+## 5. With the real tables
 
 If the Engram's tables of a rank are already there, the same command with their folder and `RANK` at the end of the line
 reads real rows. The pack has to be of the same rank: `python3 fake_pack.py rankN.ds41 N`.

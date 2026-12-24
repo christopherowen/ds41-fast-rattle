@@ -4,9 +4,26 @@
 [port.md](port.md#what-a-first-start-needs). Until the last step the Sparks only hold files, and what runs there now keeps
 running.
 
+## What you need
+
+- The folder `ds41-run`, with `engine`, `mover`, `ring_rank`, `launch/`, the small tests `try_kernels.py` and
+  `try_ring.txt`, and `SHA256SUMS`. In this repository the tests are in `tests/`. All commands below run in that folder, if
+  they don't say where.
+- Four Sparks, and one computer to start them from. That can be one of the four. `ssh HOST true` has to work from there for
+  all four without asking for anything, also for the one that it runs on: the scripts reach each rank like that.
+- The weights, see the next step, and for a ring of cables [one more library](#the-library-for-a-ring-of-cables) and a map.
+
 ## 1. The weights
 
-The engine reads the files that ds41-fast's own programs make of DeepSeek's checkpoint, version 1214. They run once:
+The engine reads the files that ds41-fast's own programs make of DeepSeek's checkpoint, version 1214. They run once, in a
+checkout of ds41-fast. The commit is the one in `upstreams.json`. The last of them needs all four packages:
+
+```sh
+git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d29e9081ac8ccb073f81eedb3352386a85a781fa
+python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
+```
+
+The second step of its `docs/running.md` has the command that downloads the checkpoint. Then:
 
 ```sh
 MODEL=~/models/DeepSeek-V4.1-Flash-1214 PACK=~/models/ds41-pack-tp4      # the 48 files of the checkpoint, and an empty folder
@@ -28,6 +45,17 @@ check it on each node. It has to name six files there, the three of all nodes an
 ```sh
 cd "$PACK" && sha256sum pack_manifest.json tokenizer.json *.bin rank?.ds41 >SHA256SUMS     # where they were made
 cd "$PACK" && sha256sum --ignore-missing -c SHA256SUMS                                    # on each node
+```
+
+This copies to each node what it needs, from the computer where `$PACK` is. The hosts are in the order of the ranks:
+
+```sh
+hosts=(spark-01 spark-02 spark-03 spark-04)
+for rank in 0 1 2 3; do
+  ssh "${hosts[$rank]}" mkdir -p models/ds41-pack-tp4
+  rsync -a "$PACK"/{SHA256SUMS,pack_manifest.json,tokenizer.json,engram_hash_meta_1214.bin} \
+    "$PACK"/{rank$rank.ds41,engram_L1_rank$rank.bin,engram_L14_rank$rank.bin} "${hosts[$rank]}:models/ds41-pack-tp4/"
+done
 ```
 
 If the checkpoint is in a cache of Hugging Face, `MODEL` is the folder below `snapshots`. The conversion reads all of it and
@@ -55,13 +83,27 @@ The programs go to `~/ds41-run/engine` and `~/ds41-run/mover`. The mover asks fo
 driver and Ubuntu bring, and for `libcublasLt.so.13` in `DS41_CUDA_LIB_DIR`. ds41-fast was qualified with 13.1.1.3 of CUDA
 13.0 and 13.11.0.59 of CUDA 13.5. All nodes need the same one.
 
+From the folder above `ds41-run`, this copies it to all four and compares the files there. It leaves out `tables`: these are
+made-up ones for the first try on one Spark, and `scp` or `rsync` would make 52 GB of them.
+
+```sh
+for host in spark-01 spark-02 spark-03 spark-04; do
+  tar --exclude=ds41-run/tables -cf - ds41-run | ssh $host 'tar -xf - && cd ds41-run &&
+    sha256sum --quiet --ignore-missing -c SHA256SUMS && sha256sum /usr/local/cuda/lib64/libcublasLt.so.13' || echo "$host isn't right"
+done
+```
+
+`SHA256SUMS` is about the programs here, and the file of the same name beside the weights is about these.
+
 [one-spark.md](one-spark.md) has the steps for a first try on a single Spark, which needs no weights. Before anything
 else is prepared, that Spark can tell if its driver takes the kernels. This needs no weights and takes
 seconds, but it uses the GPU, so nothing else may be measured there meanwhile:
 
 ```sh
-python3 tests/try_kernels.py ~/ds41-run/mover
+cd ~/ds41-run && timeout 180 python3 try_kernels.py ./mover        # on that Spark
 ```
+
+It has to print `PASS: the driver took all kernels, in N seconds`.
 
 NVIDIA promises that a driver of CUDA 13.0 runs what a compiler of 13.5 makes. Nobody has a record of driver 580 doing so
 with machine code of 13.5: ds41-fast ran its own on driver 595. If 580 refuses, NVIDIA's package `cuda-compat-13-5` has a
@@ -71,7 +113,9 @@ watched with it.
 
 ## 3. How the Sparks are connected
 
-- **With a switch**: `DS41_PEERS` has their addresses, `DS41_VERBS` both network cards.
+- **With a switch**: `DS41_PEERS` has their addresses, `DS41_VERBS` both network cards. The `3` in `rocep1s0f0:3` is the
+  index of the card's address, and `show_gids` on a Spark lists it: the line with the IPv4 address and `v2`. Both cards
+  need the same index, and all four Sparks too.
 - **With cables in a ring**: `DS41_PEERS` has the addresses of the management network, because rank 2 has no cable to rank 0.
   Each node needs `libsparknet_roce.so` of [SparkNet](https://github.com/christopherowen/dgx-spark-networking) 0.8.0 in
   `~/ds41-run`, and the same file with the map of the cables, such as `nodes-ring4.local.json`. `DS41_SPARKNET_MAP` names that
@@ -114,7 +158,7 @@ The map is one file, the same on all four, with a whole path that is the same to
 - A map of SparkNet for these four fits as it is. One for three Sparks in a triangle doesn't: each rank there has a cable to
   both others. From a triangle to a ring of four, one cable moves and one is added.
 - `sparknet topology discover HOST1 HOST2 HOST3 HOST4 --out DIR` reads how the Sparks are cabled, writes the map and the files
-  for the network, and changes nothing on them.
+  for the network, and changes nothing on them. `python3 -m pip install` of a checkout of SparkNet brings that command.
 
 Each Spark also needs unlimited locked memory in a session of SSH that runs a command (`ssh HOST 'ulimit -l'` says
 `unlimited`), and with kernel 7.0 `kho=off` in `/proc/cmdline`. Without these the cards may refuse the memory.
@@ -155,12 +199,14 @@ this port: the steps are from the docs of ds41-fast and SparkNet 0.8.0.
 
 ### The library for a ring of cables
 
-It is built once, on one Spark. That needs Ubuntu's `libibverbs-dev`, and a checkout of SparkNet that has the tag `v0.8.0`:
+It is built once, on one Spark. That needs Ubuntu's `libibverbs-dev`, and a checkout of SparkNet that has the tag `v0.8.0`.
+`MAP` is the path of the map there:
 
 ```sh
+git clone https://github.com/christopherowen/dgx-spark-networking
 mkdir sparknet && git -C dgx-spark-networking archive v0.8.0 | tar -x -C sparknet && make -C sparknet lib
 cp sparknet/build/libsparknet_roce.so ~/ds41-run/        # and copy this file to the other three
-sha256sum ~/ds41-run/libsparknet_roce.so "$DS41_SPARKNET_MAP"        # on each node: all four have to say the same
+sha256sum ~/ds41-run/libsparknet_roce.so MAP        # on each node: all four have to say the same
 ```
 
 It compiles two C files with `-O2 -std=gnu11 -Wall -Wextra -Werror -fPIC`, the flags that ds41-fast has for it, and links them
@@ -169,10 +215,16 @@ stand-in of the tests. The mover refuses any other version than 0.8.0.
 
 ### Trying the network before the engine
 
+**Not settled yet: a wrong sum over cables.** In one of 14 long runs of the ring's own test, two ranks got a wrong sum in an exchange
+("bands"), without an error at that moment. It had stand-ins for the cards, and a computer with far too much to do. Until the cause
+is known, don't trust an answer that came over a ring of cables. Nobody has seen this through a switch, but there it hasn't been
+run as often.
+
 The mover can't try the cables by itself. It makes the ring when it loads the weights, and the engine's processes carry the
 cards from one mover to the others. But `ring_rank` can. It has the mover's own ring, with the same library, the same map and
 real cards, and plays the kernels on the CPU. So it needs no GPU, no weights and no engine. `tools/mover-arm64.sh parts` builds
-it. It goes to `~/ds41-run` on all four nodes, with `tests/try_ring.txt`, and then all four start within three minutes:
+it. It is in `~/ds41-run` on all four nodes, with `try_ring.txt`. This takes the nodes from `cluster.conf`, so
+[write that](#4-the-settings) first. All four have to start within three minutes:
 
 ```sh
 . ./cluster.conf
@@ -202,23 +254,46 @@ the search for a wrong address end with `Connection timed out`, as Linux does af
 ## 4. The settings
 
 ```sh
-cp launch/cluster.conf.example cluster.conf      # and write the four nodes into it
+cp launch/cluster.conf.example cluster.conf      # and change the lines below
 launch/start.sh --config cluster.conf --dry-run  # says what it would start, and starts nothing
 ```
 
-`launch/start.sh --help` has all settings. For the first time, `DS41_MAX_SLOTS=4` and `DS41_KV_TOKENS=1048576` leave the most
-memory free.
+| Line | The first time |
+| :--- | :--- |
+| `DS41_HOSTS=(…)` | The four names for `ssh`, rank 0 first |
+| `DS41_PEERS=…` | Their addresses in the same order, each with `:29610`. The example's are refused, but not by `--dry-run` |
+| `DS41_VERBS=…` | With a switch: both cards, with the index of their address |
+| `DS41_SPARKNET_MAP=…` | With cables in a ring: the whole path of the map, without the `#` in front |
+| `DS41_MAX_SLOTS=4`, `DS41_KV_TOKENS=1048576` | Leave the most memory free |
+| `DS41_HEALTH_TIMEOUT=900` | Isn't in the example, so add it. `start.sh` waits 180 seconds for the first token otherwise, and then stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
+| `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
+
+What stands in the file goes before what the shell has. `launch/start.sh --help` has all settings.
 
 ## 5. The start
 
 Anything else that uses the GPUs has to be stopped first, on all four nodes. Memory is shared between the CPU and the GPU,
-and the weights take most of it.
+and the weights take most of it: `free -g` has to show 100 GB or more as available on each.
 
 ```sh
 launch/start.sh --config cluster.conf
+```
+
+It prints for each rank how much memory is free, then its process and its log. It is ready with the line
+`it answers after N seconds: http://127.0.0.1:8199/v1/chat/completions on` and the name of rank 0's Spark. The engine
+listens only there, and only for that computer itself. So the first question is asked **on rank 0's Spark**:
+
+```sh
 curl -s http://127.0.0.1:8199/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model": "deepseek-v4.1-flash-1214", "messages": [{"role": "user", "content": "Say hello."}], "temperature": 0, "max_tokens": 64}'
-launch/stop.sh --config cluster.conf
+  -d '{"model": "deepseek-v4.1-flash-1214", "messages": [{"role": "user", "content": "Say hello."}],
+       "temperature": 0, "reasoning_effort": 0, "max_tokens": 64}'
+```
+
+The answer is one line of JSON, and its text is in `choices`, `message`, `content`. Without `"reasoning_effort": 0` the model
+thinks first. That is in `reasoning_content`, and 64 tokens may not be enough to get beyond it.
+
+```sh
+launch/stop.sh --config cluster.conf        # where start.sh ran
 ```
 
 `start.sh` compares the programs, the weights' manifest, the tokenizer and the map on all nodes, and starts nothing if one

@@ -359,7 +359,7 @@ void fill(Stream* s, void* to, int value, size_t bytes, size_t unit, bool waits)
          + std::to_string(bytes) +
                 (unit == 1 ? "" : " unit " + std::to_string(unit)),
          [=] {
-             if (bytes <= kReallyCopied && unit == 1) { std::memset(to, value, bytes); return; }
+             if (really_copied(bytes) && unit == 1) { std::memset(to, value, bytes); return; }
              if (value != 0) return;
              const uint64_t start = (reinterpret_cast<uint64_t>(to) + page() - 1) / page() * page();
              const uint64_t end = (reinterpret_cast<uint64_t>(to) + bytes) / page() * page();
