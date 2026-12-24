@@ -10,7 +10,7 @@ use Rattle.tokens.crate.needs {𝓁} as goal
 from Rattle.tokens.specs.Prompt use
     is_image, many, misfit_of, part_tokens, placed, places, prompt_tokens, with_images, within
 from Rattle.tokens.specs.Split use split
-from Rattle.tokens.specs.Words use Vocabulary, all_tokens, word_tokens
+from Rattle.tokens.specs.Words use Vocabulary, all_tokens, filled, word_tokens
 from Rattle.tokens.types use
     More, Only, prompt-Misfit as Misfit, prompt-Part as Part, prompt-WithImages as WithImages
 from RattleGenerated.Prelude use Err, None, Ok, Some, leb
@@ -126,6 +126,13 @@ wrong vocabulary most parts (size ∷ sizes) misfit some is =
         grind only (is, too-few vocabulary none parts (size ∷ sizes) (grind only (few, many)))
     by_count false _ few many is = grind only (is, too-many vocabulary none parts (size ∷ sizes) (grind only (few)))
 
+-- A word is added only while there are too few tokens.
+one-more : (vocabulary : Vocabulary) (most : ℕ) (tokens word : List ℕ) (later : List (List ℕ))
+    → leb most (length tokens) ≡ false
+    → filled vocabulary most tokens (word ∷ later)
+      ≡ filled vocabulary most (tokens ++ word_tokens vocabulary word) later
+one-more vocabulary most tokens word later few = grind only (few)
+
 -- If a part makes it too many tokens, all parts do.
 full : (out more rest : List ℕ) {whole : List ℕ} {most : ℕ} → false ≡ not (leb most (length (out ++ more)))
     → out ++ (more ++ rest) ≡ whole → most ≤ length whole
@@ -178,7 +185,7 @@ within-impl-Vocabulary-push_text_within-loop-at-preserved it =
     let (small, in_text, next) = next-piece codes it.loop-at.at
         it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
         it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
-    let (_, same) = it.loop-at.invariant in
+    let (_, same, soon) = it.loop-at.invariant in
     let word = take it.piece-len.result (drop it.loop-at.at codes) in
     let count : (it.loop-at.at + it.piece-len.result) - it.loop-at.at ≡ it.piece-len.result = omega in
     let one : it.borrow-push_word.new ≡ it.loop-at.tokens ++ word_tokens vocabulary word =
@@ -192,7 +199,14 @@ within-impl-Vocabulary-push_text_within-loop-at-preserved it =
           (all_tokens vocabulary (split (drop it.at.result codes))) one
         (ap (λ at. it.loop-at.tokens ++ (word_tokens vocabulary word
             ++ all_tokens vocabulary (split (drop at codes)))) it.at.is
-          ∙ ap (λ words. it.loop-at.tokens ++ all_tokens vocabulary words) (sym next) ∙ same))
+          ∙ ap (λ words. it.loop-at.tokens ++ all_tokens vocabulary words) (sym next) ∙ same),
+      ap (λ tokens. filled vocabulary it.args.most tokens (split (drop it.at.result codes))) one
+        ∙ ap (λ at. filled vocabulary it.args.most (it.loop-at.tokens ++ word_tokens vocabulary word)
+            (split (drop at codes))) it.at.is
+        ∙ sym (one-more vocabulary it.args.most it.loop-at.tokens word
+            (split (drop (it.loop-at.at + it.piece-len.result) codes))
+            (grind only (it.if-len-most.is, it.len-2.ensures.value)))
+        ∙ ap (filled vocabulary it.args.most it.loop-at.tokens) (sym next) ∙ soon)
 
 pub within-impl-Vocabulary-push_text_within-loop-at-smaller :
   goal.within-impl-Vocabulary-push_text_within-loop-at-smaller-goal

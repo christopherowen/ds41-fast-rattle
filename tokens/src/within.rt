@@ -6,7 +6,9 @@
 ghost {
     from Rattle.tokens.specs.Prompt use is_image, misfit_of, part_tokens, places, prompt_tokens, with_images, within
 };
-ghost { from Rattle.tokens.specs.Words use text_tokens };
+ghost { from Rattle.tokens.specs.Split use split };
+ghost { from Rattle.tokens.specs.Utf8 use read };
+ghost { from Rattle.tokens.specs.Words use filled, text_tokens };
 ghost { from RattleGenerated.Prelude use leb };
 ghost { from native.List use length };
 ghost { from std.Bool use false, not, true };
@@ -39,13 +41,15 @@ fn misfit_of(parts: &[Part], images: usize) -> Option<Misfit>
 }
 
 impl Vocabulary {
-    /// Adds the tokens of a text, and says if there are fewer than `most` then. If there aren't, some may be missing.
+    /// Adds the tokens of a text, and says if there are fewer than `most` then. If there aren't, those after the word
+    /// that filled it are missing.
     ///
-    /// It looks after each word. So a text of one long word is read to its end.
+    /// So a text of one long word is read to its end.
     #[total]
     pub fn push_text_within(&self, text: &[u8], most: usize, tokens: &mut Vec<u32>) -> bool
         ensures { result ≡ not (leb most (length (tokens.old ++ text_tokens self.now text.now))) }
         ensures all { result ≡ true → tokens.new ≡ tokens.old ++ text_tokens self.now text.now }
+        ensures soon { tokens.new ≡ filled self.now most tokens.old (split (read text.now)) }
     {
         let codes = characters(text);
         let kinds = kinds_of(&codes);

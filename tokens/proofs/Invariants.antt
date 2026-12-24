@@ -20,7 +20,7 @@ from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tr
 from Rattle.tokens.specs.Vocabulary use
     Holds, find, hash, named, put, same, starts_of, with_merges, with_specials, with_starts,
     with_texts
-from Rattle.tokens.specs.Words use all_tokens, token_of
+from Rattle.tokens.specs.Words use all_tokens, filled, token_of
 from RattleGenerated.Prelude use Some
 from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, get_elem?, length, take
@@ -250,7 +250,9 @@ within-impl-Vocabulary-push_text_within = record {
   loop-at = λ now.
       (now.at ≤ length now.codes)
       × (now.tokens.old ++ all_tokens now.self.now (split (drop now.at now.codes))
-          ≡ now.args.tokens.old ++ all_tokens now.self.now (split now.codes));
+          ≡ now.args.tokens.old ++ all_tokens now.self.now (split now.codes))
+      × (filled now.self.now now.most now.tokens.old (split (drop now.at now.codes))
+          ≡ filled now.self.now now.most now.args.tokens.old (split now.codes));
   loop-at-measure = λ now. length now.codes - now.at;
 }
 
