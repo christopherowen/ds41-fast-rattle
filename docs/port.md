@@ -310,6 +310,8 @@ Not in it yet:
 
 ## What a first start needs
 
+[running.md](running.md) has the steps.
+
 - The weights in ds41-fast's own files, `rank0.ds41` to `rank3.ds41`, and the tables beside them. Its programs in `pack/`
   make them from DeepSeek's. They run once, and aren't ported.
 - The engine and the `mover` for ARM64. `tools/arm64.sh` makes the engine. The `mover` has to hold the kernels as machine

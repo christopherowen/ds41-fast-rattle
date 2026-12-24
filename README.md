@@ -73,6 +73,7 @@ answers by a grammar. What there is:
 | `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |
 
 [docs/port.md](docs/port.md) has what comes next, and what is left of ds41-fast.
+[docs/running.md](docs/running.md) has the steps to a first start on four Sparks.
 [docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
 
 ## What "proved down to its ARM64 machine code" means
