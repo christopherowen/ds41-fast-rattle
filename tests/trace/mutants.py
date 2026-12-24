@@ -50,7 +50,7 @@ def check():
     for words in checks:
         if words.startswith("maps.py"):
             put(target / "map_table", f"{out}/map_table")
-            done = run(root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table", *words.split()[1:])
+            done = run("python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table", *words.split()[1:])
         else: done = run(root / "tests/trace" / script, out, *words.split())
         if done.returncode != 0:
             lines = [line.strip()[:160] for line in done.stdout.splitlines() if line.strip() and not line.startswith("ok ")]

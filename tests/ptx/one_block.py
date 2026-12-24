@@ -249,7 +249,11 @@ class Seen:
         self.differs = [it or not n and other for it, n, other in zip(self.differs, same, apart)]
 
 
-def one_short(cpp, rust, make, cases):
+# In what the blocks left over leave, a list that is in the order in which they finished. The whole launch empties it: buffer, and where the list begins.
+FINISHED = {name: ('counts', 400) for name in ('both_16', 'both_32', 'both_full', 'both_8_down', 'both_8_up', 'both_8', 'both_512_16', 'both_512_32', 'both_512_full')}
+
+
+def one_short(cpp, rust, make, cases, name):
     """Leaves out the first block of each launch. If a kernel lets the last block do something for all, then nobody may do it. It has to be as in
     the C++. The first block has the same work in both, also if one counts the rest in another order. Returns how many launches were compared,
     how many don't end in either, since the others wait for that block, and how many have another number of blocks there."""
@@ -262,7 +266,9 @@ def one_short(cpp, rust, make, cases):
         ends = ends_of(lambda calls, limit: run(calls, buffers, links, without={k: 0}, limit=limit)[0], theirs, theirs[:k] + ours[k:k + 1] + theirs[k + 1:], limit)
         if all(hangs(it) for it in ends): wait += 1; continue
         done += 1
-        a, b = whole_ones(ends); it = next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
+        a, b = whole_ones(ends)
+        if name in FINISHED: which, at = FINISHED[name]; a[which][at:].sort(); b[which][at:].sort()
+        it = next((it for it in buffers if it not in loose and not np.array_equal(a[it], b[it])), None)
         if it: raise ptx.Wrong(f'without the first of {n} blocks it does something else than the C++: {it}: {ptx.differ(a[it], b[it], np.ascontiguousarray(buffers[it]))}')
     return done, wait, other
 
@@ -344,7 +350,7 @@ def main():
             else:
                 for what, leaves, differs in zip(('one block', 'one row of blocks'), seen.leaves, seen.differs):
                     if leaves and differs: raise ptx.Wrong(f'with {what} it leaves something out, as in the case {leaves}, and the C++ does something else, as in the {differs}')
-            short = [n + it for n, it in zip(short, one_short(cpp[part], rust, make, cases) if how.get('handover') else (0, 0, 0))]
+            short = [n + it for n, it in zip(short, one_short(cpp[part], rust, make, cases, name) if how.get('handover') else (0, 0, 0))]
             if seen.stops: stop.append(name)
             elif seen.hangs: hang.append(name)
             elif any(seen.leaves) and OTHER in may.get(name, (OTHER,)): both[name] = {it.name for _, _, _, ours, *_ in cases_of(make, cases[:1]) for it in ours}
