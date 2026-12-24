@@ -30,6 +30,13 @@ is_used = record {
   loop-place = λ now. specs.is_used now.id now.places.now ≡ specs.is_used now.id now.place-iterator;
 }
 
+abbrev pub last_ones {𝓁} : given.last_ones-given {𝓁, _}
+last_ones = record {
+  loop-place = λ now.
+      now.out ++ specs.last_ones (specs.view_places now.place-iterator)
+        ≡ specs.last_ones (specs.view_places now.places.now);
+}
+
 -- ---- What is counted
 
 abbrev pub tally-asked_at {𝓁} : given.tally-asked_at-given {𝓁, _}
@@ -126,6 +133,26 @@ impl-Desk-ticks = record {
       let tally = specs.tick_tally old.vocabulary old.hall.limits here.now in
       let all = tick (specs.view_places old.places) in
       let more = tick (specs.view_places here.place-iterator) in
+      (specs.all_seated here.self.old.places ≡ true)
+      × (here.self.old ≡ record old {
+          places = here.self.old.places;
+          acts = here.self.old.acts;
+          tally = here.self.old.tally;
+        })
+      × (specs.view_places here.self.old.places ++ more.0 ≡ all.0)
+      × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1)
+      × (tally (specs.view_places here.place-iterator) here.self.old.tally
+        ≡ tally (specs.view_places old.places) old.tally);
+}
+
+abbrev pub impl-Desk-fails {𝓁} : given.impl-Desk-fails-given {𝓁, _}
+impl-Desk-fails = record {
+  loop-place = λ here.
+      let old = here.args.self.old in
+      let fail = specs.break_all old.vocabulary old.hall.limits old.ready here.now in
+      let tally = specs.break_tally old.vocabulary old.hall.limits old.ready here.now in
+      let all = fail (specs.view_places old.places) in
+      let more = fail (specs.view_places here.place-iterator) in
       (specs.all_seated here.self.old.places ≡ true)
       × (here.self.old ≡ record old {
           places = here.self.old.places;

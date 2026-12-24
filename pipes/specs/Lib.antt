@@ -30,6 +30,6 @@ Took file before after none = Reads file 65536 before after
 -- `/proc/meminfo` is opened, read once and closed.
 pub data Asking (before : List Exchange) : (now : List Exchange) → Type 0 where
   not_yet : Asking before before
-  opened : {now : List Exchange} (call : Exchange) → Asking before now → call.request.name ≡ "open" → Asking before (now ++ [ call ])
+  opened : {now : List Exchange} (call : Exchange) → Asking before now → call.request.name ≡ "openat" → Asking before (now ++ [ call ])
   has_read : {now after : List Exchange} (file size : ℕ) → Asking before now → Reads file size now after → Asking before after
   closed : {now : List Exchange} (call : Exchange) → Asking before now → call.request.name ≡ "close" → Asking before (now ++ [ call ])

@@ -94,6 +94,11 @@ fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
                 ended = 4;
                 continue;
             }
+            259 => {
+                job.fail(Fault::Gone, &mut out);
+                ended = 4;
+                continue;
+            }
             code => Some((code % 256) as u8),
         };
         match job.take(vocabulary, tokens.as_slice(), done, &mut out) {

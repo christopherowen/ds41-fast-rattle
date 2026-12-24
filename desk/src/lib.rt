@@ -341,6 +341,40 @@ fn settle(number: u64, after: After, places: &mut Vec<Place>, acts: &mut Vec<Act
     }
 }
 
+/// The requests of the engine, as `pace` learns that they are over.
+#[total]
+fn last_ones(places: &[Place]) -> Vec<Paced>
+    ensures { result ≡ specs.last_ones (view_places places.now) }
+{
+    let mut out = Vec::new();
+    for place in places {
+        if let Some(seat) = &place.seat {
+            if let Some(id) = seat.number() {
+                out.push(Paced { id, tokens: Vec::new(), over: true });
+            }
+        }
+    }
+    out
+}
+
+/// What becomes of a connection when the engine is gone.
+#[total]
+fn broken(vocabulary: &Vocabulary, limits: &Limits, ready: bool, seat: Seat, now: u64) -> After
+    ensures { view_after result ≡ specs.break_one vocabulary.now limits.now ready now (view seat) }
+{
+    let refusal = match seat.asks() {
+        Some(work) => Some(no_room(work, ready)),
+        None => None,
+    };
+    if let Some(refusal) = refusal {
+        return seat.step(vocabulary, Event::Say(refusal), now, limits);
+    }
+    if seat.number().is_none() {
+        return After { seat: Some(seat), cancel: None };
+    }
+    seat.step(vocabulary, Event::News(&[], Some(Done::Fails(Fault::Gone)), 0), now, limits)
+}
+
 /// What a connection's seat makes of the tokens that go out now.
 #[total]
 fn share(vocabulary: &Vocabulary, limits: &Limits, seat: Seat, sent: &[Sent], news: &[News], now: u64) -> After
@@ -585,6 +619,23 @@ impl Desk {
         }
     }
 
+    /// Every connection that waits for the engine gets an error.
+    #[total]
+    fn fails(&mut self, now: u64)
+        ensures { view_desk self.new ≡ specs.fail now (view_desk self.old) }
+    {
+        let places = std::mem::replace(&mut self.places, Vec::new());
+        for place in places {
+            let Place { number, seat } = place;
+            let Some(seat) = seat else {
+                continue;
+            };
+            let after = broken(&self.vocabulary, &self.hall.limits, self.ready, seat, now);
+            self.tally.goes(number, false, false, works_after(&after), Outcome::Failed, now);
+            settle(number, after, &mut self.places, &mut self.acts);
+        }
+    }
+
     /// Tokens for the requests, and which of them are over.
     ///
     /// Each connection gets the tokens of its own request, when `pace` lets them go. If a request is over, its last
@@ -594,9 +645,32 @@ impl Desk {
         requires { now ≤ 2 ^ 62 }
         ensures { view_desk self.new ≡ specs.hear news.now now (view_desk self.old) }
     {
+        self.passes(paced(news).as_slice(), news, now);
+    }
+
+    /// Each connection gets the tokens that `pace` lets go.
+    #[total]
+    fn passes(&mut self, paced: &[Paced], news: &[News], now: u64)
+        requires { now ≤ 2 ^ 62 }
+        ensures { view_desk self.new ≡ specs.pass_on paced.now news.now now (view_desk self.old) }
+    {
         let mut sent = Vec::new();
-        self.pace.step(paced(news).as_slice(), now, &mut sent);
+        self.pace.step(paced, now, &mut sent);
         self.shares(sent.as_slice(), news, now);
+    }
+
+    /// The engine is gone. Who waits for it gets the tokens that `pace` has held, and then an error.
+    ///
+    /// `quiet`: after that nobody waits for the engine.
+    #[total]
+    pub fn breaks(&mut self, now: u64)
+        requires { now ≤ 2 ^ 62 }
+        ensures then { view_desk self.new ≡ specs.breaks now (view_desk self.old) }
+        ensures quiet { specs.is_quiet (view_desk self.new).spots ≡ true }
+    {
+        let last = last_ones(self.places.as_slice());
+        self.passes(last.as_slice(), &[], now);
+        self.fails(now);
     }
 
     /// It is this late. `due` says when this has to come.

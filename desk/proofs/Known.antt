@@ -3,8 +3,9 @@
 from Prim.Native.Nat use suc, ℕ, ◌≤◌
 from Rattle.desk.specs.State use Spot, rising
 from Rattle.desk.specs.Step use
-    IsKnown, each_tally, find, gone_tally, is_ask, moved, read_ones, share_all, share_gets, share_one, share_outcome,
-    share_tally, spot_after, tick_all, tick_one, tick_outcome, tick_tally, told, told_tally, without, works_after
+    IsKnown, break_all, break_one, break_tally, each_tally, find, gone_tally, is_ask, is_quiet, moved, read_ones,
+    share_all, share_gets, share_one, share_outcome, share_tally, spot_after, tick_all, tick_one, tick_outcome,
+    tick_tally, told, told_tally, without, works_after
 from Rattle.desk.specs.Tally use
     all_but, asked_at, asks_for, awaited, begins, ends, goes, is_known, with_token
 from Rattle.desk.types use tally-Run as Run, tally-Tally as Tally
@@ -14,11 +15,11 @@ from Rattle.http.specs use finished, run
 from Rattle.http.types use Request as Asked, Why
 from Rattle.pace.types use stream-Sent as Sent
 from Rattle.seat.specs use
-    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took,
-    drafted, requested, step, works
+    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, drafted,
+    requested, step, works
 from Rattle.seat.specs.Line use Flow
 from Rattle.seat.specs.Meaning use true_or_not
-from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Stage, Whole
+from Rattle.seat.types use Answer, Asks, Ends, Fresh, Limits, Looks, Open, Probe, Reads, Runs, Stage, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use eqb
@@ -357,6 +358,65 @@ tick-known vocabulary limits now next spots tally rises known =
       (tick-to vocabulary limits now spots)
       (all-known (tick_one vocabulary limits now) (λ _. false) (tick_outcome now) now next spots tally
         (tick-kept vocabulary limits now) rises known)
+
+break-to : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (spots : List Spot)
+    → all_to (break_one vocabulary limits ready now) spots ≡ (break_all vocabulary limits ready now spots).0
+break-to _ _ _ _ [] = refl
+break-to vocabulary limits ready now (_ ∷ rest) = grind only (break-to vocabulary limits ready now rest)
+
+break-kept : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (stage : Stage) (line : Flow)
+    → (until : ℕ)
+    → works_after
+        (break_one vocabulary limits ready now (record { stage = stage; line = line; until = until; })).0 ≡ true
+    → works stage ≡ true
+break-kept _ _ _ _ (Reads _ _) _ _ is = is
+break-kept _ _ _ _ (Whole _) _ _ is = is
+break-kept _ _ _ _ Open _ _ is = is
+break-kept _ _ _ _ (Looks _) _ _ is = is
+break-kept _ _ _ _ (Asks _) _ _ _ = refl
+break-kept _ _ _ _ (Runs _ _) _ _ _ = refl
+break-kept _ _ _ _ Ends _ _ is = is
+
+pub break-known : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now next : ℕ) (spots : List Spot)
+    → (tally : Tally) → rising 0 next spots ≡ true → IsKnown tally.runs spots
+    → IsKnown (break_tally vocabulary limits ready now spots tally).runs
+        (break_all vocabulary limits ready now spots).0
+break-known vocabulary limits ready now next spots tally rises known =
+    subst (λ all. IsKnown (break_tally vocabulary limits ready now spots tally).runs all)
+      (break-to vocabulary limits ready now spots)
+      (all-known (break_one vocabulary limits ready now) (λ _. false) (λ _. Outcome.Failed) now next spots tally
+        (λ place. break-kept vocabulary limits ready now place.stage place.line place.until) rises known)
+
+-- ## After the end of the engine
+
+break-quiet-one : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (stage : Stage) (line : Flow)
+    → (until : ℕ)
+    → works_after
+        (break_one vocabulary limits ready now (record { stage = stage; line = line; until = until; })).0 ≡ false
+break-quiet-one _ _ _ _ (Reads _ _) _ _ = refl
+break-quiet-one _ _ _ _ (Whole _) _ _ = refl
+break-quiet-one _ _ _ _ Open _ _ = refl
+break-quiet-one _ _ _ _ (Looks _) _ _ = refl
+break-quiet-one _ _ _ _ (Asks _) _ _ = grind
+break-quiet-one _ _ _ _ (Runs _ (Fresh _)) _ _ = grind
+break-quiet-one _ _ _ _ (Runs _ (Answer _)) _ _ = grind
+break-quiet-one _ _ _ _ (Runs _ Probe) _ _ = grind
+break-quiet-one _ _ _ _ Ends _ _ = refl
+
+pub break-quiet : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (spots : List Spot)
+    → is_quiet (break_all vocabulary limits ready now spots).0 ≡ true
+break-quiet _ _ _ _ [] = refl
+break-quiet vocabulary limits ready now (spot ∷ rest) =
+    by (break_one vocabulary limits ready now spot.place).0 refl
+      (break-quiet-one vocabulary limits ready now spot.place.stage spot.place.line spot.place.until)
+      (break-quiet vocabulary limits ready now rest)
+  where
+    by : (after : Option Seated) → (break_one vocabulary limits ready now spot.place).0 ≡ after
+        → works_after (break_one vocabulary limits ready now spot.place).0 ≡ false
+        → is_quiet (break_all vocabulary limits ready now rest).0 ≡ true
+        → is_quiet (break_all vocabulary limits ready now (spot ∷ rest)).0 ≡ true
+    by None none _ more = grind (none, more)
+    by (Some _) some quiet more = grind (some, quiet, more)
 
 -- ## Who comes and goes
 

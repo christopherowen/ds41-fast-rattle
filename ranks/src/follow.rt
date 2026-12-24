@@ -37,6 +37,7 @@ pub enum End {
 pub fn run(links: &mut Links, pipes: Pipes, follower: &mut Follower, limit: u64, only_first: bool) -> End
     requires worker { links.old.rank ≡ 0 → ⊥ }
     ensures rank { links.new.rank ≡ links.old.rank }
+    ensures first { is_loaded result ≡ true → only_first ≡ true }
     always io { Own (Passed pipes.orders follower.old io.old) io.log }
     ensures io {
         (left : List ℕ) × (is_loaded result ≡ true → left ≡ [])
@@ -74,6 +75,7 @@ fn from_mover(
     links: &mut Links, pipes: Pipes, follower: &mut Follower, inbox: &mut Inbox, limit: u64, only_first: bool,
 ) -> Option<End>
     ensures rank { links.new.rank ≡ links.old.rank }
+    ensures first { (end : _) → result ≡ Some end → is_loaded end ≡ true → only_first ≡ true }
     always io { Own (Silent io.old) io.log }
     ensures io { Goes pipes.orders follower.old follower.new io.old io.new [] }
 {

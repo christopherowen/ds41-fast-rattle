@@ -46,7 +46,8 @@ mod compares {
             .map(|_| random.pick(&["stop", "END", "ab", "é", "\n\n", "🦀1", "word", "<"]).to_string())
             .collect();
         let tokens = answer(random, thinks);
-        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4]);
+        // 5 stands for an engine that is gone after the last step.
+        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4, 5]);
         // The steps, and after which one it is too late.
         let mut steps: Vec<Vec<i32>> = Vec::new();
         let mut rest = &tokens[..];
@@ -68,8 +69,8 @@ mod compares {
         let late = (random.below(10) == 0).then(|| 1 + random.below(steps.len() as u64) as usize);
         let count = steps.len();
         let results = steps.iter().enumerate().map(|(at, step)| {
-            let records: Vec<ffi::Ds41StepToken> = step.iter().enumerate().map(|(place, token)| {
-                let ends = at + 1 == count && place + 1 == step.len();
+            let records = step.iter().enumerate().map(|(place, token)| {
+                let ends = at + 1 == count && place + 1 == step.len() && last != 5;
                 ffi::Ds41StepToken {
                     request_id: 1,
                     token_id: *token,
@@ -81,7 +82,11 @@ mod compares {
             });
             Ok(StepBatch::from_slice(&records.collect::<Vec<_>>()))
         });
-        let engine = Script::new(results.collect(), random.below(9) as u32);
+        let mut results: Vec<StepResult> = results.collect();
+        if last == 5 {
+            results.push(Err(ffi::DS41_ERR_INTERNAL));
+        }
+        let engine = Script::new(results, random.below(9) as u32);
 
         // The request.
         let listed: Vec<String> = stops.iter().map(|stop| format!("\"{}\"", json_escape(stop))).collect();
@@ -152,16 +157,21 @@ mod compares {
         stops.iter().for_each(|stop| put_text(input, stop));
         put_text(input, &echo_text);
         put_tokens(input, &echo_tokens);
-        put(input, count as u32);
+        put(input, count as u32 + (last == 5) as u32);
         for (at, step) in steps.iter().enumerate() {
             put_tokens(input, step);
             put(input, match (late.is_some_and(|late| late <= at), at + 1 == count, last) {
                 (true, _, _) => 256,
                 (_, true, 3) => 258,
                 (_, true, 4) => 257,
+                (_, true, 5) => 0,
                 (_, true, code) => code as u32,
                 _ => 0,
             });
+        }
+        if last == 5 {
+            put_tokens(input, &[]);
+            put(input, if late.is_some() { 256 } else { 259 });
         }
         Case { said: format!("{body}\nsteps {steps:?}, end {last}, late {late:?}"), expected }
     }

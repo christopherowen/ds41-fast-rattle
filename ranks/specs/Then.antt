@@ -29,7 +29,7 @@ reads_is_silent it = record { same = λ other. read_adds_no_output it other ∙ 
 
 pub asking_is_silent : {before now : List Exchange} → Asking before now → Silent before now
 asking_is_silent {before} not_yet = nothing_done before
-asking_is_silent (opened call earlier is) = silent_then (asking_is_silent earlier) (silent_named _ call "open" is (λ _. refl))
+asking_is_silent (opened call earlier is) = silent_then (asking_is_silent earlier) (silent_named _ call "openat" is (λ _. refl))
 asking_is_silent (has_read _ _ earlier it) = silent_then (asking_is_silent earlier) (reads_is_silent it)
 asking_is_silent (closed call earlier is) = silent_then (asking_is_silent earlier) (silent_named _ call "close" is (λ _. refl))
 

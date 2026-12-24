@@ -47,7 +47,8 @@ waits() {
   local end=$((SECONDS + $1))
   while is_ours "$PID" "$START"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.2; done
 }
-kill -TERM "$PID" 2>/dev/null || fail "can not signal process $PID"
+# Rank 0 stops the other ranks too. So this one can end just before its signal.
+kill -TERM "$PID" 2>/dev/null || ! is_ours "$PID" "$START" || fail "can not signal process $PID"
 if ! waits $((GRACE * 2 + 5)); then
   # It has a session of its own, so this reaches all that it has started.
   kill -KILL -- "-$PID" 2>/dev/null

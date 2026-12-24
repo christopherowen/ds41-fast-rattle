@@ -246,12 +246,24 @@ fn warm(guide: Guide, drive: Drive) -> Option<(Guide, Drive)>
     }
 }
 
-/// Serves the clients until somebody tells the engine to stop. Nothing if it can't go on. Nobody waits for an order then.
+/// Serves the clients until somebody tells the engine to stop. Nothing if it can't go on. Who still waits for an answer then
+/// gets an error.
 fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<Guide>
     always io { ⊤ }
 {
-    let (mut guide, mut drive, mut door) = (guide, drive, door);
-    // The door doesn't count its requests yet.
+    let mut door = door;
+    let served = serve_until(settings, guide, drive, &mut door);
+    if let Some(now) = clock::now() {
+        door.breaks(now);
+    }
+    served
+}
+
+/// The same, but for the errors. If it gives the ranks back, they have done all orders.
+fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door) -> Option<Guide>
+    always io { ⊤ }
+{
+    let (mut guide, mut drive) = (guide, drive);
     // Whether an order is on its way, since when, whether there is nothing to do, and when the engine ends.
     let (mut out, mut began, mut rests, mut end) = (false, 0, false, None);
     loop {
@@ -301,7 +313,7 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
         if files.len() > 65536 {
             return None;
         }
-        let there = ready(files.as_slice(), until(&guide, &door, end, out, rests, now));
+        let there = ready(files.as_slice(), until(&guide, &*door, end, out, rests, now));
         match hear(&mut guide, first(there.as_slice(), count)) {
             Heard::Nothing => (),
             Heard::Answer(answer) => {
