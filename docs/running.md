@@ -61,6 +61,8 @@ for rank in 0 1 2 3; do
 done
 ```
 
+From one Spark to the three others at once, over the fast network, copying took 4 minutes, and reading back 1.5 minutes.
+
 Then this reads them back from the disk on each node, and compares. An ordinary `sha256sum -c` may read what the copy has left
 in memory, and `iflag=direct` doesn't. It has to call six files right, the three of all nodes and the three of its rank. Don't
 start anything before that:
