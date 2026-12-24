@@ -736,6 +736,72 @@ class Whole(unittest.TestCase):
         self.ask(dice, 'message', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
         self.stop()
 
+    def response(self, answer, streams):
+        """The response that a client got, and what a stream says has to be the same."""
+        self.assertEqual(answer.status, 200, answer.bytes)
+        if not streams: return json.loads(answer.bytes)
+        events = answer.events()
+        for at, (name, data) in enumerate(events):
+            self.assertEqual((name, data['sequence_number']), (data['type'], at))
+        names = [name for name, _ in events]
+        self.assertEqual(names[:2], ['response.created', 'response.in_progress'])
+        last = events[-1][1]['response']
+        self.assertEqual(names[-1], f'response.{last["status"]}')
+        self.assertEqual([data['item'] for name, data in events if name == 'response.output_item.done'], last['output'])
+        text = ''.join(data['delta'] for name, data in events if name == 'response.output_text.delta')
+        self.assertEqual(text, ''.join(part['text'] for item in last['output'] for part in item['content']))
+        return last
+
+    def test_responses(self):
+        """`/v1/responses`: a conversation whose answers the server keeps, whole and as streams. Then a client cancels
+        one that is over, deletes one, and goes on from the others."""
+        self.start()
+        dice, turns, made = random.Random(7), [], []
+        for at in range(8):
+            streams, said, most = at % 2 == 1, words(dice, dice.choice([5, 700, 6000])), dice.choice([40, 120, 300])
+            turns.append(('user', said))
+            tokens = talk(self.marks, turns)
+            want = Wanted(self.model.says(tokens, most), most)
+            body = {'input': said, 'stream': streams, 'max_output_tokens': most, 'temperature': 0,
+                    'reasoning': {'effort': 'none'}, **({'previous_response_id': made[-1]['id']} if made else {})}
+            one = self.response(Answer('/v1/responses', body).whole(), streams)
+            text = ''.join(part['text'] for item in one['output'] for part in item['content'])
+            # Blanks at both ends are cut, as in `check`.
+            status = 'completed' if want.why == 'stop' else 'incomplete'
+            self.assertEqual((text, one['status']), (want.text.strip(BLANKS), status))
+            usage = one['usage']
+            self.assertEqual((usage['input_tokens'], usage['output_tokens']), (len(tokens), len(want.tokens)))
+            # It is there as soon as its client has it.
+            self.assertEqual(Answer(f'/v1/responses/{one["id"]}').json(), one)
+            made.append(one)
+            # An answer without a text leaves nothing in the conversation.
+            if text: turns.append(('assistant', text))
+        self.assertEqual(len({one['id'] for one in made}), len(made))
+
+        first, second, last = made[0]['id'], made[1]['id'], made[-1]['id']
+        no = Answer(f'/v1/responses/{first}/cancel', {}).whole()
+        self.assertEqual(no.status, 400)
+        self.assertIn(b'Only background responses can be cancelled', no.bytes)
+        gone = Answer(f'/v1/responses/{second}', method='DELETE').json()
+        self.assertEqual((gone['id'], gone['deleted']), (second, True))
+        for answer in (Answer(f'/v1/responses/{second}'), Answer(f'/v1/responses/{second}', method='DELETE'),
+                       Answer('/v1/responses', {'input': 'and?', 'previous_response_id': second})):
+            self.assertIn(answer.whole().status, (400, 404))
+            self.assertIn(second.encode(), answer.bytes)
+        # The later ones still have all of the conversation.
+        turns.append(('user', 'and?'))
+        tokens = talk(self.marks, turns)
+        want = Wanted(self.model.says(tokens, 60), 60)
+        body = {'input': 'and?', 'previous_response_id': last, 'max_output_tokens': 60, 'temperature': 0,
+                'reasoning': {'effort': 'none'}}
+        one = self.response(Answer('/v1/responses', body).whole(), False)
+        text = ''.join(part['text'] for item in one['output'] for part in item['content'])
+        self.assertEqual(text, want.text.strip(BLANKS))
+        self.assertEqual(one['usage']['input_tokens'], len(tokens))
+        self.assertEqual(Answer(f'/v1/responses/{first}').json(), made[0])
+        self.works()
+        self.stop()
+
     def test_bytes_that_are_no_letters(self):
         self.start(words=ALL)
         dice = random.Random(2)
