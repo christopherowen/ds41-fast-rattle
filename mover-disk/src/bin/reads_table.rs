@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use mover_disk::rules::{Answer, Batch, Heard, Read, covering, fillers_for, scale_row, split};
+use mover_disk::rules::{Answer, Batch, Heard, Read, covering, evictions, fillers_for, outside, scale_row, split};
 use std::io::{Read as _, Write as _};
 
 struct Words(std::vec::IntoIter<u32>);
@@ -55,6 +55,17 @@ fn main() -> std::io::Result<()> {
                 let size = scale_row(words.next(), words.next(), words.long()).unwrap_or(0);
                 output.extend([size as u32, (size >> 32) as u32]);
             }
+            5 => {
+                let all = words.many(Words::next);
+                let keep = words.many(Words::next);
+                let found = outside(&all, &keep);
+                output.push(found.len() as u32);
+                output.extend(found);
+            }
+            6 => match evictions(words.next(), words.next(), words.next(), words.next()) {
+                None => output.push(0),
+                Some(n) => output.extend([1, n]),
+            },
             _ => {
                 let (first, fillers) = (words.long(), words.next());
                 let pieces = words.many(|words| Read { from: 0, to: 0, len: words.next() });

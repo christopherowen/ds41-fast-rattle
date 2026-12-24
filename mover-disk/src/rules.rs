@@ -20,6 +20,19 @@ pub struct Read {
     pub len: u32,
 }
 
+/// How many of the unprotected experts to evict. See `reads::evictions`.
+pub fn evictions(room: u32, used: u32, misses: u32, spare: u32) -> Option<u32> {
+    let free = room.checked_sub(used)?;
+    let take = misses.saturating_sub(free);
+    (spare <= used && take <= spare).then_some(take)
+}
+
+/// Keep the order of `keys` and skip every occurrence of the protected keys. See `reads::outside`.
+pub fn outside(keys: &[u32], keep: &[u32]) -> Vec<u32> {
+    let held: std::collections::HashSet<_> = keep.iter().copied().collect();
+    keys.iter().copied().filter(|key| !held.contains(key)).collect()
+}
+
 /// Bytes of one hybrid scale row, including the tag. See `reads::scale_row`.
 pub fn scale_row(mode: u32, columns: u32, room: u64) -> Option<u64> {
     let n = u64::from(columns);

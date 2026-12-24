@@ -9,6 +9,22 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
+-- Taking away every spare would leave only protected keys. Demand must fit beside those.
+abbrev pub evictions : (room used misses spare : ℕ) → Option ℕ
+evictions room used misses spare =
+    cond (leb used room && (leb spare used && leb (used - spare + misses) room))
+      (some (used + misses - room)) none
+
+abbrev pub holds : List ℕ → ℕ → Bool
+holds [] _ = false
+holds (key ∷ more) wanted = cond (eqb key wanted) true (holds more wanted)
+
+-- The difference in the order of the first list. The second list names what must be left alone.
+abbrev pub outside : List ℕ → List ℕ → List ℕ
+outside [] _ = []
+outside (key ∷ more) keep =
+    cond (holds keep key) (outside more keep) (key ∷ outside more keep)
+
 -- One tag, then either the scales or a base and the changes from it packed into bytes.
 abbrev pub scale_row : (mode columns room : ℕ) → Option ℕ
 scale_row mode columns room =

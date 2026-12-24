@@ -31,6 +31,51 @@ pub struct Read {
     pub len: u32,
 }
 
+/// How many of the unprotected experts must go. If they do not suffice, refuse before the first read.
+#[total]
+pub fn evictions(room: u32, used: u32, misses: u32, spare: u32) -> Option<u32>
+    ensures { result ≡ specs.evictions room used misses spare }
+    ensures enough {
+        (n : ℕ) → result ≡ Some n → (n ≤ spare) × (n ≤ misses) × (used - n + misses ≤ room)
+    }
+{
+    if used > room || spare > used {
+        return None;
+    }
+    let free = room - used;
+    if misses <= free {
+        return Some(0);
+    }
+    let take = misses - free;
+    if take > spare { None } else { Some(take) }
+}
+
+#[total]
+fn holds(keys: &[u32], wanted: u32) -> bool
+    ensures { result ≡ specs.holds keys.now wanted }
+{
+    for key in keys {
+        if *key == wanted {
+            return true;
+        }
+    }
+    false
+}
+
+/// In request order this gives the reads that miss. In eviction order it gives only unprotected keys.
+#[total]
+pub fn outside(keys: &[u32], keep: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.outside keys.now keep.now }
+{
+    let mut found = Vec::new();
+    for key in keys {
+        if !holds(keep, *key) {
+            found.push(*key);
+        }
+    }
+    found
+}
+
 /// Bytes to the next row of hybrid scales, counting the tag. Nothing for an unknown tag or a short row.
 #[total]
 pub fn scale_row(mode: u32, columns: u32, room: u64) -> Option<u64>
