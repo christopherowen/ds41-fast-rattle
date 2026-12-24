@@ -262,13 +262,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 66 of 66, older rule | |
+| `desk` | 66 of 66 | |
 | `job` | 29 of 29 | |
 | `intake` | 44 of 44 | |
 | `clerk` | 21 of 21 | |
 | `door` | 17 of 17 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
-| `seat` | 41 of 41, older rule | |
-| `talks` | 20 of 20, older rule | |
+| `seat` | 41 of 41 | |
+| `talks` | 20 of 20 | |
 | `links` | 61 of 61, older rule | |
 | `rounds` | 42 of 42, older rule | |
 | `pace` | 30 of 30, older rule | |
