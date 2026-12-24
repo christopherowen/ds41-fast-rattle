@@ -62,9 +62,13 @@ less(lesser(ROWS, limits.rows), 0)
 =>
     let drawn = 0 < temperature;
 ----
-Some(guesses[index].one)
+        all.push(Some(guess.one));
 =>
-Some(guesses[index].two)
+        all.push(Some(guess.two));
+----
+        all.push(Some(guess.one));
+=>
+        all.push(if guess.one == 0 { None } else { Some(guess.one) });
 ----
                 heard = part(heard, deep, heard.len());
 =>
