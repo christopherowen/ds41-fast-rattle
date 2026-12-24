@@ -1,0 +1,272 @@
+-- The tools of a request.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from Rattle.ask.specs use field_of, given, or_empty, text_in, text_of
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.http.specs use is_same
+from Rattle.json.specs use ascii
+from Rattle.json.types use
+    Arr, Bool as Truth, Entry, Entry-list-back, Entry-list-view, Json, Json-list-back, Json-list-view, Obj, Str, make
+from Rattle.responses.specs.Fields use is_text, other_field
+from Rattle.responses.specs.Words use in_list, member, told, wrong
+from Rattle.responses.types use
+    Unsupported, Value, Wrong, fields-Group as Group, tools-Choice as Choice, tools-Tool as Tool
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Said : Type 0 → Type 0
+Said T = Result T Wrong
+
+abbrev pub object : List Entry → Json
+object entries = Obj (Entry-list-back entries)
+
+abbrev pub plain_entry : (name : List ℕ) → Json → Entry
+plain_entry name value = make name value
+
+abbrev pub text_entry : (name text : List ℕ) → Entry
+text_entry name text = make name (Str text)
+
+abbrev pub entry : (name : String) → Json → Entry
+entry name value = plain_entry (ascii name) value
+
+abbrev pub word_entry : (name text : String) → Entry
+word_entry name text = text_entry (ascii name) (ascii text)
+
+-- ---- One tool
+
+abbrev pub is_kind : (tool : Json) (kind : String) → Bool
+is_kind tool kind = is_same (or_empty (text_of "type" tool)) (ascii kind)
+
+abbrev pub named_as : (path name : List ℕ) (is_custom : Bool) → Said (Bool × List ℕ)
+named_as path [] _ = Err (told Value (member path (ascii "name")) "Expected a non-empty string")
+named_as _ (c ∷ name) is_custom = Ok (is_custom, c ∷ name)
+
+-- If it is a custom tool, and its name.
+abbrev pub kind_and_name : (path : List ℕ) → Json → Said (Bool × List ℕ)
+kind_and_name path tool =
+    cond (is_kind tool "custom" || is_kind tool "function")
+      (named_as path (or_empty (text_of "name" tool)) (is_kind tool "custom"))
+      (Err (wrong Unsupported (member path (ascii "type")) (ascii "Tool type '" ++ (or_empty (text_of "type" tool)
+        ++ ascii "' is not supported; only 'function' and 'custom' tools, run by the client, are"))))
+
+-- The arguments of a custom tool: one text.
+abbrev pub custom_schema : Json
+custom_schema = object [
+  word_entry "type" "object",
+  entry "properties" (object [
+    entry "input" (object [ word_entry "type" "string", word_entry "description" "Raw tool input" ])
+  ]),
+  entry "required" (Arr (Json-list-back [ Str (ascii "input") ]))
+]
+
+abbrev pub Grammar : Type 0
+Grammar = Option (List ℕ × List ℕ)
+
+abbrev pub no_grammar : (path : List ℕ) → Said Grammar
+no_grammar path =
+    Err (told Value (member path (ascii "format")) "Expected type 'text', or 'grammar' with syntax and definition")
+
+abbrev pub grammar_with : (path : List ℕ) (syntax definition : Option (List ℕ)) → Said Grammar
+grammar_with _ (Some syntax) (Some definition) = Ok (Some (syntax, definition))
+grammar_with path _ _ = no_grammar path
+
+abbrev pub grammar_in : (path : List ℕ) → Json → Said Grammar
+grammar_in path form =
+    cond (is_text (field_of "type" form) (ascii "text")) (Ok None)
+      (cond (is_text (field_of "type" form) (ascii "grammar"))
+        (grammar_with path (text_of "syntax" form) (text_of "definition" form)) (no_grammar path))
+
+abbrev pub grammar_of : (path : List ℕ) → Json → Said Grammar
+grammar_of path tool = elim (given "format" tool) [ None ↦ Ok None | Some form ↦ grammar_in path form ]
+
+abbrev pub with_gap : List ℕ → List ℕ
+with_gap [] = []
+with_gap (c ∷ text) = (c ∷ text) ++ [ 10, 10 ]
+
+abbrev pub shown_description : (tool : Json) (syntax definition : List ℕ) → List ℕ
+shown_description tool syntax definition =
+    with_gap (or_empty (text_of "description" tool)) ++ (ascii "The input must match this "
+      ++ (syntax ++ (ascii " grammar:\n" ++ definition)))
+
+abbrev pub perhaps : (name : String) → Option Json → List Entry
+perhaps name (Some value) = [ entry name value ]
+perhaps _ None = []
+
+-- A tool as `/v1/chat/completions` has it.
+abbrev pub chat_tool : (name : List ℕ) (description schema : Option Json) → Json
+chat_tool name description schema = object [
+  word_entry "type" "function",
+  entry "function" (object
+    (text_entry (ascii "name") name ∷ (perhaps "description" description ++ perhaps "parameters" schema)))
+]
+
+abbrev pub is_on : Json → Bool
+is_on (Truth is) = is
+is_on _ = false
+
+abbrev pub says_strict : List Entry → Bool
+says_strict [] = false
+says_strict (make key value ∷ rest) = (is_same key (ascii "strict") && is_on value) || says_strict rest
+
+abbrev pub is_strict : Json → Bool
+is_strict (Obj entries) = says_strict (Entry-list-view entries)
+is_strict _ = false
+
+abbrev pub without_strict : List Entry → List Entry
+without_strict [] = []
+without_strict (make key value ∷ rest) =
+    cond (is_same key (ascii "strict")) (without_strict rest) (make key value ∷ without_strict rest)
+
+-- A function as the client gets it back: with `strict` off, whatever it said.
+abbrev pub echo_of : Json → Json
+echo_of (Obj entries) = object (without_strict (Entry-list-view entries) ++ [ entry "strict" (Truth false) ])
+echo_of value = value
+
+abbrev pub function_tool : (name : List ℕ) (tool : Json) → Tool
+function_tool name tool = record {
+  name = name;
+  is_custom = false;
+  is_strict = is_strict tool;
+  has_grammar = false;
+  shown = chat_tool name (given "description" tool) (given "parameters" tool);
+  echo = echo_of tool;
+}
+
+abbrev pub custom_tool : (name : List ℕ) (tool : Json) → Grammar → Tool
+custom_tool name tool None = record {
+  name = name;
+  is_custom = true;
+  is_strict = false;
+  has_grammar = false;
+  shown = chat_tool name (given "description" tool) (Some custom_schema);
+  echo = tool;
+}
+custom_tool name tool (Some (syntax, definition)) = record {
+  name = name;
+  is_custom = true;
+  is_strict = false;
+  has_grammar = true;
+  shown = chat_tool name (Some (Str (shown_description tool syntax definition))) (Some custom_schema);
+  echo = tool;
+}
+
+abbrev pub unless_wrong : {T : Type 0} → Option Wrong → Said T → Said T
+unless_wrong (Some wrong) _ = Err wrong
+unless_wrong None said = said
+
+abbrev pub tool_of : (path : List ℕ) (is_custom : Bool) (name : List ℕ) (tool : Json) → Said Tool
+tool_of path false name tool = unless_wrong (other_field path tool Group.Function) (Ok (function_tool name tool))
+tool_of path true name tool = unless_wrong (other_field path tool Group.Custom)
+  (elim (grammar_of path tool) [ Ok grammar ↦ Ok (custom_tool name tool grammar) | Err wrong ↦ Err wrong ])
+
+-- ---- All of them
+
+-- If the tool with this name is a custom one.
+abbrev pub kind_in : (name : List ℕ) → List Tool → Option Bool
+kind_in _ [] = None
+kind_in name (tool ∷ rest) = cond (is_same tool.name name) (Some tool.is_custom) (kind_in name rest)
+
+abbrev pub Agrees : List Tool → List (List ℕ × Bool) → Type 0
+Agrees tools kinds = (name : List ℕ) → lookup (text_cmp name) kinds ≡ kind_in name tools
+
+abbrev pub twice : (path name : List ℕ) → Wrong
+twice path name = wrong Value (member path (ascii "name")) (ascii "Duplicate tool name '" ++ (name ++ [ 39 ]))
+
+abbrev pub next_tool : (done : List Tool) (path : List ℕ) (tool : Json) → Said Tool
+next_tool done path tool = elim (kind_and_name path tool) [
+  | Err wrong ↦ Err wrong
+  | Ok (is_custom, name) ↦ elim (kind_in name done) [
+    | Some _ ↦ Err (twice path name)
+    | None ↦ tool_of path is_custom name tool
+  ]
+]
+
+abbrev pub with_tool : (done : List Tool) → Said Tool → Said (List Tool)
+with_tool _ (Err wrong) = Err wrong
+with_tool done (Ok tool) = Ok (done ++ [ tool ])
+
+abbrev pub tools_from : Said (List Tool) → List Json → Said (List Tool)
+tools_from (Err wrong) _ = Err wrong
+tools_from (Ok done) [] = Ok done
+tools_from (Ok done) (tool ∷ rest) =
+    tools_from (with_tool done (next_tool done (in_list (ascii "tools") (length done)) tool)) rest
+
+abbrev pub read_tools : Option Json → Said (List Tool)
+read_tools None = Ok []
+read_tools (Some (Arr items)) = tools_from (Ok []) (Json-list-view items)
+read_tools (Some _) = Err (told Value (ascii "tools") "Expected an array")
+
+-- ---- The choice
+
+abbrev pub choice_for : (name : List ℕ) → Json
+choice_for name =
+    object [ word_entry "type" "function", entry "function" (object [ text_entry (ascii "name") name ]) ]
+
+abbrev pub made_choice : (shown : Json) (is_advice : Bool) → Choice
+made_choice shown is_advice = record { shown = shown; is_advice = is_advice; }
+
+abbrev pub no_choice : Said Choice
+no_choice = Err (told Value (ascii "tool_choice") "Expected auto, none, required or a named tool")
+
+abbrev pub is_of_kind : (is_custom : Bool) → Option Bool → Bool
+is_of_kind _ None = false
+is_of_kind true (Some is) = is
+is_of_kind false (Some is) = not is
+
+abbrev pub named_choice : (choice : Json) → List Tool → Said Choice
+named_choice choice tools =
+    let kind = or_empty (text_of "type" choice) in let name = or_empty (text_of "name" choice) in
+    cond (is_kind choice "custom" || is_kind choice "function")
+      (cond (is_of_kind (is_kind choice "custom") (kind_in name tools)) (Ok (made_choice (choice_for name) true))
+        (Err (wrong Value (ascii "tool_choice") (ascii "Tool choice '" ++ (name
+          ++ (ascii "' does not match a declared " ++ (kind ++ ascii " tool")))))))
+      (Err (wrong Unsupported (ascii "tool_choice")
+        (ascii "tool_choice type '" ++ (kind ++ ascii "' is not supported"))))
+
+abbrev pub read_choice : Option Json → List Tool → Said Choice
+read_choice None _ = Ok (made_choice (Str (ascii "auto")) false)
+read_choice (Some (Str text)) _ =
+    cond (is_same text (ascii "required") || (is_same text (ascii "auto") || is_same text (ascii "none")))
+      (Ok (made_choice (Str text) (is_same text (ascii "required")))) no_choice
+read_choice (Some (Obj entries)) tools = named_choice (Obj entries) tools
+read_choice (Some _) _ = no_choice
+
+-- ---- What the model gets, and what the answer says
+
+abbrev pub all_shown : List Tool → List Json
+all_shown [] = []
+all_shown (tool ∷ rest) = tool.shown ∷ all_shown rest
+
+abbrev pub all_echoes : List Tool → List Json
+all_echoes [] = []
+all_echoes (tool ∷ rest) = tool.echo ∷ all_echoes rest
+
+abbrev pub shown_tools : List Tool → Json
+shown_tools tools = Arr (Json-list-back (all_shown tools))
+
+abbrev pub echoes : List Tool → Json
+echoes tools = Arr (Json-list-back (all_echoes tools))
+
+abbrev pub custom_names : List Tool → List (List ℕ)
+custom_names [] = []
+custom_names (tool ∷ rest) = cond tool.is_custom [ tool.name ] [] ++ custom_names rest
+
+abbrev pub tool_place : (at : ℕ) (name : String) → List ℕ
+tool_place at name = member (in_list (ascii "tools") at) (ascii name)
+
+-- `at` is the place of the first of these tools.
+abbrev pub ignored_tools : (at : ℕ) → List Tool → List (List ℕ)
+ignored_tools _ [] = []
+ignored_tools at (tool ∷ rest) = cond tool.is_strict [ tool_place at "strict" ] [] ++ ignored_tools (suc at) rest
+
+abbrev pub advised_tools : (at : ℕ) → List Tool → List (List ℕ)
+advised_tools _ [] = []
+advised_tools at (tool ∷ rest) = cond tool.has_grammar [ tool_place at "format" ] [] ++ advised_tools (suc at) rest
+
+abbrev pub advised : List Tool → Choice → List (List ℕ)
+advised tools choice = advised_tools 0 tools ++ cond choice.is_advice [ ascii "tool_choice" ] []

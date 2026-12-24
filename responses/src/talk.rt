@@ -1,0 +1,536 @@
+//! The conversation of a request: the items of earlier responses, and then its own.
+//!
+//! What the model writes in one go is one message: its thoughts, its texts and its calls. The items of a request have
+//! them one by one, so a message of the model stays open while such items come.
+
+ghost {
+    from Rattle.responses.specs use
+        call_params, closed, content_of, heard, is_call, is_output, item_kind, items_of, params_from, place_of, pushed,
+        state_after, text_item, thought, thoughts_of, turn_of, with_call, with_item, with_message, with_output,
+        with_part, with_thoughts, wrong_answers
+};
+
+use crate::fields::is_text;
+use crate::words::{in_list, joined, member, words, wrong};
+use crate::{Reason, Wrong};
+use ask::block::{list_in, push_all, push_picture, text_or_empty};
+use ask::message::{finish, join, plain_message, with_tools};
+use ask::order::{ordered_messages, shown_in};
+use ask::params::{field, given, text_in};
+use ask::text::trimmed_text;
+use ask::tool::{params_of, tools_block};
+use ask::{Block, Call, Message, Param};
+use http::bytes::is_same;
+use json::read::parse_json;
+use json::{Entry, Json};
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+/// The messages of a conversation.
+#[derive(Drop)]
+#[total]
+pub struct Heard {
+    pub messages: Vec<Message>,
+    pub seen: Seen,
+    /// The numbers of the pictures in the order in which the prompt shows them.
+    pub shown: Vec<usize>,
+}
+
+/// The pictures of a conversation.
+#[derive(Drop)]
+#[total]
+pub struct Seen {
+    /// The files, as they came in the request.
+    pub pictures: Vec<Vec<u8>>,
+    /// Where each one stands in the request, for a client whose picture can't be read.
+    pub places: Vec<Vec<u8>>,
+    /// One asks for a detail, which it doesn't get.
+    pub asks_detail: bool,
+}
+
+/// The conversation up to an item.
+#[derive(Drop)]
+#[total]
+struct State {
+    done: Vec<Message>,
+    /// The last message, which can still get more.
+    last: Option<Message>,
+    /// What the model writes, after the last message.
+    turn: Option<Message>,
+    seen: Seen,
+}
+
+// ---- Items
+
+/// What an item is. One with a role and without a type is a message.
+#[total]
+fn item_kind(item: &Json) -> Vec<u8>
+    ensures { result ≡ item_kind item.now }
+{
+    if let Some(kind) = text_in(field(item, b"type")) {
+        return words(kind);
+    }
+    if field(item, b"role").is_some() { words(b"message") } else { Vec::new() }
+}
+
+#[total]
+fn is_call(kind: &[u8]) -> bool
+    ensures { result ≡ is_call kind.now }
+{
+    is_same(kind, b"function_call") || is_same(kind, b"custom_tool_call")
+}
+
+#[total]
+fn is_output(kind: &[u8]) -> bool
+    ensures { result ≡ is_output kind.now }
+{
+    is_same(kind, b"function_call_output") || is_same(kind, b"custom_tool_call_output")
+}
+
+/// A text of the user.
+#[total]
+fn text_item(text: Vec<u8>) -> Json
+    ensures { result ≡ text_item text }
+{
+    let mut out = Vec::new();
+    out.push(Entry { key: words(b"type"), value: Json::Str(words(b"message")) });
+    out.push(Entry { key: words(b"role"), value: Json::Str(words(b"user")) });
+    out.push(Entry { key: words(b"content"), value: Json::Str(text) });
+    Json::Obj(out)
+}
+
+/// The items of `input`.
+#[total]
+pub fn items_of(input: Option<Json>) -> Vec<Json>
+    ensures { result ≡ items_of input }
+{
+    match input {
+        Some(Json::Str(text)) => {
+            let mut out = Vec::new();
+            out.push(text_item(text));
+            out
+        }
+        Some(Json::Arr(items)) => items,
+        _ => Vec::new(),
+    }
+}
+
+/// Where an item stands. The first `known` are from earlier responses.
+#[total]
+fn place_of(known: usize, at: usize) -> Vec<u8>
+    ensures { result ≡ place_of known at }
+{
+    if at < known { words(b"previous_response_id") } else { in_list(b"input", at - known) }
+}
+
+/// `check_tool_outputs`: each answer of a tool belongs to an earlier call.
+#[total]
+fn wrong_answers(items: &[Json], known: usize) -> Option<Wrong>
+    ensures { result ≡ wrong_answers known [] items.now }
+{
+    let mut calls: BTreeMap<Vec<u8>, bool> = BTreeMap::new();
+    let mut at = 0;
+    for item in items {
+        let kind = item_kind(item);
+        let calls_tool = is_call(&kind);
+        if calls_tool || is_output(&kind) {
+            let id = text_or_empty(item, b"call_id");
+            if id.is_empty() {
+                let place = member(&place_of(known, at), b"call_id");
+                return Some(wrong(Reason::Value, &place, b"Expected a non-empty string"));
+            }
+            if calls_tool {
+                calls.insert(id, true);
+            } else if calls.get(&id).is_none() {
+                let message = joined(b"No tool call found for tool output with call_id '", &id, b"'.");
+                return Some(wrong(Reason::Value, &place_of(known, at), &message));
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
+// ---- Pieces of messages
+
+/// Adds a picture. It is read as in `/v1/chat/completions`.
+#[total]
+fn push_image(
+    blocks: &mut Vec<Block>,
+    seen: &mut Seen,
+    path: &[u8],
+    part: &Json,
+    sees: bool,
+) -> Result<(), Wrong>
+    ensures {
+        elim result [ Ok _ ↦ Ok (blocks.new, seen.new) | Err wrong ↦ Err wrong ]
+        ≡ specs.with_image path.now part.now sees (blocks.old, seen.old)
+    }
+{
+    if text_in(field(part, b"image_url")).is_none() {
+        let message: &[u8] = b"Expected 'image_url' with a base64 PNG or JPEG data URL; file_id is not supported";
+        return Err(wrong(Reason::Unsupported, path, message));
+    }
+    let detail = given(part, b"detail");
+    if detail.is_some() && !is_text(detail, b"auto") {
+        seen.asks_detail = true;
+    }
+    match push_picture(blocks, &mut seen.pictures, sees, b"image_url", part) {
+        Ok(_) => {
+            seen.places.push(words(path));
+            Ok(())
+        }
+        Err(message) => Err(wrong(Reason::Value, path, &message)),
+    }
+}
+
+/// Adds a part of a message. `shows` says that there can be pictures.
+#[total]
+fn push_part(
+    blocks: &mut Vec<Block>,
+    seen: &mut Seen,
+    path: &[u8],
+    part: &Json,
+    shows: bool,
+    sees: bool,
+) -> Result<(), Wrong>
+    ensures {
+        elim result [ Ok _ ↦ Ok (blocks.new, seen.new) | Err wrong ↦ Err wrong ]
+        ≡ with_part path.now part.now shows sees (blocks.old, seen.old)
+    }
+{
+    let kind = text_or_empty(part, b"type");
+    let refuses = is_same(&kind, b"refusal");
+    if refuses || is_same(&kind, b"input_text") || is_same(&kind, b"output_text") || is_same(&kind, b"text") {
+        let name: &[u8] = if refuses { b"refusal" } else { b"text" };
+        return match text_in(field(part, name)) {
+            Some(text) => {
+                blocks.push(Block::Text(words(text)));
+                Ok(())
+            }
+            None => Err(wrong(Reason::Value, &member(path, name), b"Expected a string")),
+        };
+    }
+    if is_same(&kind, b"input_image") {
+        if shows {
+            return push_image(blocks, seen, path, part, sees);
+        }
+        let message: &[u8] = b"Images are only supported in user messages and tool outputs";
+        return Err(wrong(Reason::Unsupported, path, message));
+    }
+    let message = joined(b"Content type '", &kind, b"' is not supported");
+    Err(wrong(Reason::Unsupported, path, &message))
+}
+
+/// `Conversation::content`: a text, or parts.
+#[total]
+fn content_of(
+    content: Option<&Json>,
+    seen: &mut Seen,
+    path: &[u8],
+    shows: bool,
+    sees: bool,
+) -> Result<Vec<Block>, Wrong>
+    ensures {
+        elim result [ Ok blocks ↦ Ok (blocks, seen.new) | Err wrong ↦ Err wrong ]
+        ≡ content_of (elim content [ Some value ↦ Some value.now | None ↦ None ]) path.now shows sees seen.old
+    }
+{
+    let mut blocks = Vec::new();
+    match content {
+        Some(Json::Str(text)) => {
+            blocks.push(Block::Text(words(text)));
+            Ok(blocks)
+        }
+        Some(Json::Arr(parts)) => {
+            let mut at = 0;
+            for part in parts {
+                push_part(&mut blocks, seen, &in_list(path, at), part, shows, sees)?;
+                at += 1;
+            }
+            Ok(blocks)
+        }
+        _ => Err(wrong(Reason::Value, path, b"Expected a string or an array of content parts")),
+    }
+}
+
+/// Thoughts with more of them, after an empty line.
+#[total]
+fn thought(before: Option<Vec<u8>>, text: &[u8]) -> Vec<u8>
+    ensures { result ≡ thought before text.now }
+{
+    let Some(before) = before else { return words(text) };
+    let mut all = before;
+    all.push(b'\n');
+    all.push(b'\n');
+    all.extend_from_copies(text);
+    all
+}
+
+/// The texts of a list's parts as one.
+#[total]
+fn thoughts_in(item: &Json, name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.thoughts_in item.now name.now }
+{
+    let mut thoughts: Option<Vec<u8>> = None;
+    for part in list_in(field(item, name)) {
+        let Some(text) = text_in(field(part, b"text")) else { continue };
+        thoughts = Some(thought(thoughts, text));
+    }
+    thoughts
+}
+
+/// `reasoning_text`: all thoughts if the client has kept them, and otherwise the summary.
+#[total]
+fn thoughts_of(item: &Json, path: &[u8]) -> Result<Vec<u8>, Wrong>
+    ensures { result ≡ thoughts_of item.now path.now }
+{
+    if let Some(text) = thoughts_in(item, b"content") {
+        return Ok(text);
+    }
+    if let Some(text) = thoughts_in(item, b"summary") {
+        return Ok(text);
+    }
+    if given(item, b"encrypted_content").is_some() {
+        let message: &[u8] = b"Encrypted reasoning comes from another provider and cannot be read; remove the item";
+        return Err(wrong(Reason::Unsupported, &member(path, b"encrypted_content"), message));
+    }
+    Ok(Vec::new())
+}
+
+/// `function_params`: the arguments of an earlier call. Nothing for a text that isn't an object.
+#[total]
+fn params_from(arguments: Option<&Vec<u8>>) -> Option<Vec<Param>>
+    ensures { result ≡ params_from (elim arguments [ Some text ↦ Some text.now | None ↦ None ]) }
+{
+    let arguments = arguments?;
+    if trimmed_text(arguments).is_empty() {
+        return Some(Vec::new());
+    }
+    let parsed = parse_json(arguments).ok()?;
+    match &parsed {
+        Json::Obj(_) => Some(params_of(Some(&parsed))),
+        _ => None,
+    }
+}
+
+/// The arguments of an earlier call of any tool.
+#[total]
+fn call_params(item: &Json, path: &[u8], is_custom: bool) -> Result<Vec<Param>, Wrong>
+    ensures { result ≡ call_params item.now path.now is_custom }
+{
+    if !is_custom {
+        return match params_from(text_in(field(item, b"arguments"))) {
+            Some(params) => Ok(params),
+            None => {
+                let place = member(path, b"arguments");
+                Err(wrong(Reason::Value, &place, b"Expected a string holding a JSON object"))
+            }
+        };
+    }
+    match text_in(field(item, b"input")) {
+        Some(input) => {
+            let mut params = Vec::new();
+            params.push(Param { name: words(b"input"), is_string: true, value: words(input) });
+            Ok(params)
+        }
+        None => Err(wrong(Reason::Value, &member(path, b"input"), b"Expected a string")),
+    }
+}
+
+// ---- The conversation grows
+
+/// The message that the model writes, or a new one.
+#[total]
+fn turn_of(turn: Option<Message>) -> Message
+    ensures { result ≡ turn_of turn }
+{
+    match turn {
+        Some(turn) => turn,
+        None => plain_message(b"assistant", Vec::new()),
+    }
+}
+
+impl State {
+    /// The model's message is over.
+    #[total]
+    fn closed(self) -> State
+        ensures { result ≡ closed self }
+    {
+        let State { done, last, turn, seen } = self;
+        let Some(turn) = turn else {
+            return State { done, last, turn: None, seen };
+        };
+        let mut done = done;
+        let last = Some(join(&mut done, last, turn));
+        State { done, last, turn: None, seen }
+    }
+
+    #[total]
+    fn pushed(self, message: Message) -> State
+        ensures { result ≡ pushed self message }
+    {
+        let State { done, last, turn, seen } = self.closed();
+        let mut done = done;
+        let last = Some(join(&mut done, last, message));
+        State { done, last, turn, seen }
+    }
+
+    /// An item `message`.
+    #[total]
+    fn with_message(self, item: &Json, path: &[u8], sees: bool) -> Result<State, Wrong>
+        ensures { result ≡ with_message self item.now path.now sees }
+    {
+        let role = text_or_empty(item, b"role");
+        let (is_user, is_model) = (is_same(&role, b"user"), is_same(&role, b"assistant"));
+        if !is_user && !is_model && !is_same(&role, b"system") && !is_same(&role, b"developer") {
+            let message: &[u8] = b"Expected user, assistant, system or developer";
+            return Err(wrong(Reason::Value, &member(path, b"role"), message));
+        }
+        let State { done, last, turn, mut seen } = self;
+        let path = member(path, b"content");
+        let blocks = content_of(field(item, b"content"), &mut seen, &path, is_user, sees)?;
+        if !is_model {
+            return Ok(State { done, last, turn, seen }.pushed(plain_message(&role, blocks)));
+        }
+        let mut message = turn_of(turn);
+        push_all(&mut message.blocks, blocks);
+        Ok(State { done, last, turn: Some(message), seen })
+    }
+
+    /// An item `reasoning`. The model thinks before it writes, so thoughts begin a new message.
+    #[total]
+    fn with_thoughts(self, item: &Json, path: &[u8]) -> Result<State, Wrong>
+        ensures { result ≡ with_thoughts self item.now path.now }
+    {
+        let text = thoughts_of(item, path)?;
+        if text.is_empty() {
+            return Ok(self);
+        }
+        let has_begun = match &self.turn {
+            Some(turn) => !turn.blocks.is_empty() || !turn.calls.is_empty(),
+            None => false,
+        };
+        let state = if has_begun { self.closed() } else { self };
+        let State { done, last, turn, seen } = state;
+        let mut message = turn_of(turn);
+        message.reasoning = Some(thought(message.reasoning.take(), &text));
+        Ok(State { done, last, turn: Some(message), seen })
+    }
+
+    /// An earlier call of a tool.
+    #[total]
+    fn with_call(self, item: &Json, path: &[u8], is_custom: bool) -> Result<State, Wrong>
+        ensures { result ≡ with_call self item.now path.now is_custom }
+    {
+        let name = text_or_empty(item, b"name");
+        if name.is_empty() {
+            return Err(wrong(Reason::Value, &member(path, b"name"), b"Expected a non-empty string"));
+        }
+        if given(item, b"namespace").is_some() {
+            let place = member(path, b"namespace");
+            return Err(wrong(Reason::Unsupported, &place, b"Tool namespaces are not supported"));
+        }
+        let params = call_params(item, path, is_custom)?;
+        let State { done, last, turn, seen } = self;
+        let mut message = turn_of(turn);
+        message.calls.push(Call { name, params });
+        message.call_ids.push(text_or_empty(item, b"call_id"));
+        Ok(State { done, last, turn: Some(message), seen })
+    }
+
+    /// What a tool has answered.
+    #[total]
+    fn with_output(self, item: &Json, path: &[u8], sees: bool) -> Result<State, Wrong>
+        ensures { result ≡ with_output self item.now path.now sees }
+    {
+        let State { done, last, turn, mut seen } = self;
+        let path = member(path, b"output");
+        let blocks = content_of(field(item, b"output"), &mut seen, &path, true, sees)?;
+        let mut message = plain_message(b"tool", blocks);
+        message.call_id = text_or_empty(item, b"call_id");
+        Ok(State { done, last, turn, seen }.pushed(message))
+    }
+
+    /// `Conversation::item`
+    #[total]
+    fn with_item(self, item: &Json, path: &[u8], sees: bool) -> Result<State, Wrong>
+        ensures { result ≡ with_item self item.now path.now sees }
+    {
+        let kind = item_kind(item);
+        if is_same(&kind, b"message") {
+            return self.with_message(item, path, sees);
+        }
+        if is_same(&kind, b"reasoning") {
+            return self.with_thoughts(item, path);
+        }
+        if is_call(&kind) {
+            return self.with_call(item, path, is_same(&kind, b"custom_tool_call"));
+        }
+        if is_output(&kind) {
+            return self.with_output(item, path, sees);
+        }
+        let message = joined(b"Input item type '", &kind, b"' is not supported");
+        Err(wrong(Reason::Unsupported, path, &message))
+    }
+}
+
+/// The conversation after the instructions and all items.
+#[total]
+fn state_after(items: &[Json], known: usize, instructions: Option<&Vec<u8>>, sees: bool) -> Result<State, Wrong>
+    ensures {
+        result ≡ state_after items.now known (elim instructions [ Some text ↦ Some text.now | None ↦ None ]) sees
+    }
+{
+    let seen = Seen { pictures: Vec::new(), places: Vec::new(), asks_detail: false };
+    let mut state = State { done: Vec::new(), last: None, turn: None, seen };
+    if let Some(text) = instructions {
+        let mut blocks = Vec::new();
+        blocks.push(Block::Text(words(text)));
+        state = state.pushed(plain_message(b"system", blocks));
+    }
+    let mut at = 0;
+    for item in items {
+        state = state.with_item(item, &place_of(known, at), sees)?;
+        at += 1;
+    }
+    Ok(state)
+}
+
+/// `build_conversation`: the messages in the form in which the model gets them.
+///
+/// The first `known` items are from earlier responses. `chat` has the tools as `/v1/chat/completions` has them, and
+/// `sees` is false for a model without vision.
+#[total]
+pub fn heard(
+    items: &[Json],
+    known: usize,
+    instructions: Option<&Vec<u8>>,
+    chat: &Json,
+    sees: bool,
+) -> Result<Heard, Wrong>
+    ensures {
+        result ≡ heard items.now known (elim instructions [ Some text ↦ Some text.now | None ↦ None ]) chat.now sees
+    }
+{
+    if items.is_empty() {
+        return Err(wrong(Reason::Missing, b"input", b"Missing required parameter: 'input'."));
+    }
+    if let Some(wrong) = wrong_answers(items, known) {
+        return Err(wrong);
+    }
+    let State { done, last, seen, .. } = state_after(items, known, instructions, sees)?.closed();
+    let mut done = done;
+    finish(&mut done, last);
+    let mut messages = ordered_messages(done);
+    let tools = match tools_block(chat) {
+        Ok(tools) => tools,
+        Err(message) => return Err(wrong(Reason::Value, b"tools", &message)),
+    };
+    if messages.is_empty() && tools.is_some() {
+        messages.push(plain_message(b"system", Vec::new()));
+    }
+    let messages = with_tools(tools, messages);
+    let shown = shown_in(&messages);
+    Ok(Heard { messages, seen, shown })
+}

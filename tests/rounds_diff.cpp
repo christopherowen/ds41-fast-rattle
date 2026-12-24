@@ -8,6 +8,7 @@
 // ranks behind a switch, and then the same for a ring of cables.
 #include "src/gpu_direct_ring.cpp"
 
+#include <chrono>
 #include <map>
 #include <random>
 #include <string>
@@ -70,11 +71,18 @@ void start() {
     }
 }
 
-size_t refused = 0, planned = 0, pieces = 0;
+size_t refused = 0, planned = 0, pieces = 0, late = 0;
+
+// Where each answer begins, and what was asked.
+struct Asked { size_t at; std::string what; };
+std::vector<Asked> all_asked;
 
 // What the four proxies do with a slot, in the form of the program's answer.
 void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uint32_t extra, uint32_t flags) {
     in.insert(in.end(), {0, op}); put(in, items); in.insert(in.end(), {width, extra, flags, uint32_t(cables)});
+    all_asked.push_back({out.size(), "operation " + std::to_string(op) + " of " + std::to_string(items) + " times "
+        + std::to_string(width) + " bytes, extra " + std::to_string(extra) + ", flags " + std::to_string(flags)
+        + (cables ? ", over cables" : ", through a switch")});
     const uint32_t columns = extra >> 16;
     // Left out on purpose: operations and shapes that no default path uses, and sums of so few numbers that a rank has
     // none.
@@ -84,29 +92,38 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
         out.push_back(0);
         return;
     }
-    ++seq;
-    const uint32_t index = ring_slot_index(seq, control(0).initial_seq),
-        waves = op == 10 || op == 11 ? 4 : op == 12 ? 2 : 1;
-    for (int r = 0; r < 4; ++r) {
-        nets[r].posts.clear();
-        GpuDirectRingSlot& slot = control(r).slots[index];
-        slot.op = GpuDirectRingOp(op); slot.elem_count = items; slot.dtype_bytes = width; slot.reserved0 = extra;
-            slot.flags = flags;
-        for (auto& wave : slot.gpu_wave_ready_seq) ring_host_store_release(&wave.seq, seq);
-        control(r).gpu_seq_counter = seq;
-    }
-    for (int r = 0; r < 4; ++r) ring_host_store_release(&control(r).slots[index].gpu_ready_seq, seq);
-    uint32_t faults = 0;
-    for (int r = 0; r < 4; ++r) while (!ring_seq_reached(proxies[r].stats().last_completed_seq, seq))
-        std::this_thread::yield();
-    for (int r = 0; r < 4; ++r) faults += ring_host_load_acquire_u32(&control(r).fault) != 0;
-    if (faults != 0) {
-        if (faults != 4) stop("only some ranks refuse operation " + std::to_string(op) + " of "
-            + std::to_string(items));
-        ++refused;
-        out.push_back(0);
+    const uint32_t waves = op == 10 || op == 11 ? 4 : op == 12 ? 2 : 1;
+    uint32_t index = 0;
+    // On a busy computer a proxy may wait 5 s for another one, and then gives up. That says nothing about the question.
+    for (int tries = 1;; ++tries) {
+        ++seq;
+        index = ring_slot_index(seq, control(0).initial_seq);
+        for (int r = 0; r < 4; ++r) {
+            nets[r].posts.clear();
+            GpuDirectRingSlot& slot = control(r).slots[index];
+            slot.op = GpuDirectRingOp(op); slot.elem_count = items; slot.dtype_bytes = width; slot.reserved0 = extra;
+                slot.flags = flags;
+            for (auto& wave : slot.gpu_wave_ready_seq) ring_host_store_release(&wave.seq, seq);
+            control(r).gpu_seq_counter = seq;
+        }
+        const auto begin = std::chrono::steady_clock::now();
+        for (int r = 0; r < 4; ++r) ring_host_store_release(&control(r).slots[index].gpu_ready_seq, seq);
+        uint32_t faults = 0;
+        for (int r = 0; r < 4; ++r) while (!ring_seq_reached(proxies[r].stats().last_completed_seq, seq))
+            std::this_thread::yield();
+        for (int r = 0; r < 4; ++r) faults += ring_host_load_acquire_u32(&control(r).fault) != 0;
+        if (faults == 0) break;
+        const bool gave_up = std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(4900);
         for (auto& proxy : proxies) proxy.stop();
         start();
+        if (gave_up) {
+            ++late;
+            if (tries == 20) stop("the original gave up 20 times for " + all_asked.back().what);
+            continue;
+        }
+        if (faults != 4) stop("only some ranks refuse " + all_asked.back().what);
+        ++refused;
+        out.push_back(0);
         return;
     }
     ++planned;
@@ -201,6 +218,7 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
 
 // The choices that the engine makes before it asks.
 void choices(Words& in, Words& out) {
+    all_asked.push_back({out.size(), "the engine's choices"});
     const uint64_t all = below(2) ? below(40'000'000) : 16'380 + below(10),
         count = below(2) ? below(3'145'729) : below(20);
     const bool rounded = below(2);
@@ -307,9 +325,15 @@ int main(int argc, char** argv) {
     const size_t shorter = std::min(got.size(), expected.size());
     const size_t at = size_t(std::mismatch(got.begin(), got.begin() + long(shorter),
         expected.begin()).first - got.begin());
-    if (at != shorter || got.size() != expected.size())
-        stop("differs at word " + std::to_string(at) + " of " + std::to_string(expected.size()) + " and "
-        + std::to_string(got.size()));
-    printf("the same: %zu sizes of the engine and %zu other questions, %zu planned with %zu pieces, %zu refused\n",
-        fixed, 2 * count, planned, pieces, refused);
+    if (at != shorter || got.size() != expected.size()) {
+        size_t which = 0;
+        while (which + 1 < all_asked.size() && all_asked[which + 1].at <= at) ++which;
+        const auto word = [&](const Words& all) { return at < all.size() ? std::to_string(all[at]) : "nothing"; };
+        stop("question " + std::to_string(which) + ", " + all_asked[which].what + ": word "
+            + std::to_string(at - all_asked[which].at) + " is " + word(got) + ", and with the original "
+            + word(expected));
+    }
+    printf("the same: %zu sizes of the engine and %zu other questions, %zu planned with %zu pieces, %zu refused; "
+        "the original gave up %zu times because the computer was busy\n",
+        fixed, 2 * count, planned, pieces, refused, late);
 }

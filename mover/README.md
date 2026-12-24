@@ -285,6 +285,10 @@ of the x86-64 program too, line by line. Only the order of what the driver frees
 x86-64 processor, which keeps more order between two threads than ARM64 does. So no run here shows a missing `Acquire`
 or `Release`. For these there are only the comments at each atomic, and the runs on a Spark.
 
+In `four` the movers and the ring's threads are ARM64 code, and what stands for the GPU isn't: QEMU gives the kernels to
+the interpreter of `tests/ptx` outside of the emulation, see `tests/trace/outside.hpp`. That takes as long as on x86-64.
+Only loading is slow, so `PATIENCE=300` gives it more time. In the emulated computer everything is emulated.
+
 In the emulated computer with pages of 64 KiB, one of the first six rings of `verbs/run.py` ended with "an exchange took
 too long": it took more than 5 s. The same six went well twice after that. The cause isn't known. The emulation is slow,
 but nobody has shown that this was it. If it comes again, keep the times of all four ranks.

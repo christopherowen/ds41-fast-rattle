@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# What a request of `/v1/responses` asks for, and its answer.
+rattle_library(
+    name = "responses",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//answers",
+        "//ask",
+        "//decimal",
+        "//http",
+        "//json",
+        "@rattle//library/std",
+    ],
+)

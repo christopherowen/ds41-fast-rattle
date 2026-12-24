@@ -1,0 +1,138 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+use Rattle.responses.crate.given as given
+use Rattle.responses.specs as specs
+from Rattle.json.specs use size, size_entries, size_items
+from Rattle.json.types use Entry-list-back, Entry-list-view, Json, Json-list-back, Json-list-view
+from Rattle.std.specs.Collections.BTree use entries
+from RattleGenerated.Prelude use None, Ok, Option, Some
+from RattleOwnership.References use MutValue, RefValue
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub words-copy_of-size : (value : RefValue Json) → ℕ
+words-copy_of-size value = size value.now
+
+abbrev pub words-copy_of {𝓁} : given.words-copy_of-given {𝓁, _}
+words-copy_of = record {
+  loop-item = λ now. (now.out ++ now.item-iterator ≡ now.items.now)
+      × (size_items (Json-list-back now.item-iterator) ≤ size_items (Json-list-back now.items.now));
+  loop-entry = λ now. (now.out ++ now.entry-iterator ≡ now.entries.now)
+      × (size_entries (Entry-list-back now.entry-iterator) ≤ size_entries (Entry-list-back now.entries.now));
+}
+
+-- ---- Fields
+
+abbrev pub fields-other_field {𝓁} : given.fields-other_field-given {𝓁, _}
+fields-other_field = record {
+  loop-entry = λ now. specs.other_entry now.path.now now.entry-iterator now.group
+    ≡ specs.other_entry now.path.now now.entries.now now.group;
+}
+
+abbrev pub fields-characters {𝓁} : given.fields-characters-given {𝓁, _}
+fields-characters = record {
+  loop-c = λ now. (now.count + specs.characters now.c-iterator ≡ specs.characters now.text.now)
+    × (now.count + length now.c-iterator ≤ length now.text.now);
+}
+
+abbrev pub fields-wrong_metadata {𝓁} : given.fields-wrong_metadata-given {𝓁, _}
+fields-wrong_metadata =
+    record { loop-entry = λ now. specs.fine_pairs now.entry-iterator ≡ specs.fine_pairs now.entries.now; }
+
+abbrev pub fields-wrong_include {𝓁} : given.fields-wrong_include-given {𝓁, _}
+fields-wrong_include =
+    record { loop-item = λ now. specs.wrong_included now.item-iterator ≡ specs.wrong_included now.items.now; }
+
+abbrev pub fields-wrong_request {𝓁} : given.fields-wrong_request-given {𝓁, _}
+fields-wrong_request = record {
+  loop-entry = λ now. specs.wrong_in now.entry-iterator now.stores ≡ specs.wrong_in now.entries.now now.stores;
+}
+
+abbrev pub fields-push_ignored {𝓁} : given.fields-push_ignored-given {𝓁, _}
+fields-push_ignored = record {
+  loop-item = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ specs.included now.item-iterator ≡ now.args.out.old ++ specs.included now.items.now);
+}
+
+abbrev pub fields-ignored_in {𝓁} : given.fields-ignored_in-given {𝓁, _}
+fields-ignored_in = record {
+  loop-entry = λ now. now.out ++ specs.ignored_from now.entry-iterator ≡ specs.ignored_from now.entries.now;
+}
+
+-- ---- Tools
+
+abbrev pub tools-is_strict {𝓁} : given.tools-is_strict-given {𝓁, _}
+tools-is_strict =
+    record { loop-entry = λ now. specs.says_strict now.entry-iterator ≡ specs.says_strict now.entries.now; }
+
+abbrev pub tools-echo_of {𝓁} : given.tools-echo_of-given {𝓁, _}
+tools-echo_of = record {
+  loop-entry = λ now. now.out ++ specs.without_strict now.entry-iterator ≡ specs.without_strict now.entries.now;
+}
+
+abbrev pub tools-read_tools {𝓁} : given.tools-read_tools-given {𝓁, _}
+tools-read_tools = record {
+  loop-item = λ now. (now.at ≡ length now.list) × specs.Agrees now.list (entries now.kinds)
+    × (specs.tools_from (Ok now.list) now.item-iterator ≡ specs.tools_from (Ok []) now.items.now)
+    × (now.at + length now.item-iterator ≡ length now.items.now);
+}
+
+abbrev pub tools-shown_tools {𝓁} : given.tools-shown_tools-given {𝓁, _}
+tools-shown_tools = record {
+  loop-tool = λ now. (now.shown ++ specs.all_shown now.tool-iterator ≡ specs.all_shown now.args.tools)
+    × (now.echo ++ specs.all_echoes now.tool-iterator ≡ specs.all_echoes now.args.tools);
+}
+
+abbrev pub tools-custom_names {𝓁} : given.tools-custom_names-given {𝓁, _}
+tools-custom_names = record {
+  loop-tool = λ now. now.out ++ specs.custom_names now.tool-iterator ≡ specs.custom_names now.tools.now;
+}
+
+abbrev pub tools-push_ignored {𝓁} : given.tools-push_ignored-given {𝓁, _}
+tools-push_ignored = record {
+  loop-tool = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ specs.ignored_tools now.at now.tool-iterator
+      ≡ now.args.out.old ++ specs.ignored_tools 0 now.tools.now)
+    × (now.at + length now.tool-iterator ≡ length now.tools.now);
+}
+
+abbrev pub tools-advised {𝓁} : given.tools-advised-given {𝓁, _}
+tools-advised = record {
+  loop-tool = λ now. (now.out ++ specs.advised_tools now.at now.tool-iterator ≡ specs.advised_tools 0 now.tools.now)
+    × (now.at + length now.tool-iterator ≡ length now.tools.now);
+}
+
+-- ---- The conversation
+
+abbrev pub talk-wrong_answers {𝓁} : given.talk-wrong_answers-given {𝓁, _}
+talk-wrong_answers = record {
+  loop-item = λ now. let before = take now.at now.items.now in
+    (now.item-iterator ≡ drop now.at now.items.now) × ((now.at ≤ length now.items.now)
+      × (specs.Called (entries now.calls) before
+      × (specs.wrong_answers now.known before now.item-iterator ≡ specs.wrong_answers now.known [] now.items.now)));
+}
+
+abbrev pub talk-content_of {𝓁} : given.talk-content_of-given {𝓁, _}
+talk-content_of = record {
+  loop-part = λ now. (now.seen.new ≡ now.args.seen.new)
+    × ((specs.with_parts now.path.now now.at now.part-iterator now.shows now.sees (Ok (now.blocks, now.seen.old))
+      ≡ specs.with_parts now.path.now 0 now.parts.now now.shows now.sees (Ok ([], now.args.seen.old)))
+    × (now.at + length now.part-iterator ≡ length now.parts.now));
+}
+
+abbrev pub talk-thoughts_in {𝓁} : given.talk-thoughts_in-given {𝓁, _}
+talk-thoughts_in = record {
+  loop-part = λ now.
+    specs.thoughts_from now.thoughts now.part-iterator ≡ specs.thoughts_in now.item.now now.name.now;
+}
+
+abbrev pub talk-state_after {𝓁} : given.talk-state_after-given {𝓁, _}
+talk-state_after = record {
+  loop-item = λ now. (specs.items_from now.known now.at now.item-iterator now.sees (Ok now.state)
+      ≡ specs.state_after now.items.now now.known
+        (elim now.args.instructions [ Some text ↦ Some text.now | None ↦ None ]) now.sees)
+    × (now.at + length now.item-iterator ≡ length now.items.now);
+}

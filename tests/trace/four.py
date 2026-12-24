@@ -299,7 +299,7 @@ elif kind == 'prompt':
     rows = int(sys.argv[3]) if len(sys.argv) > 3 else 100
     run, more = Slots().run, int(os.environ.get('TOKENS', 1))
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
-    orders = [message(MAP, 2, 0, 1), run(1, [(0, 0, rows, 0)], rows)]
+    orders = [message(MAP, 2, 0, 1), message(WARM), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
     # The cards take their delays from the slow clock too.
     slow = os.environ.get('RING_SLOW', '10')
