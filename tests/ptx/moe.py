@@ -464,9 +464,10 @@ rescore('rescore_32_rows', '32, 256, 8, 2', [dict(m=32, pool=29, pdl=True), dict
 
 # ---------------------------------------------------------------- packed.rs
 def squeezed(rng, n, k, kind=1, paired=True, few=0.1):
-    """Weights as `z2b::encode` packs them, but random: signs and mantissas, the choice of each exponent, and the extra ones, of which there are a part of `few`. No weight is a NaN."""
-    rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]
-    choice = rng.choice(4, (rows, count, 32, 16), p=[(1 - few) * 0.6, (1 - few) * 0.3, (1 - few) * 0.1, few])
+    """Weights as `z2b::encode` packs them, but random: signs and mantissas, the choice of each exponent, and the extra ones, of which there are a part of `few`, or for each eight rows a part of their own. No weight is a NaN."""
+    rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]; shape = rows, count, 32, 16
+    if np.ndim(few): choice = np.where(rng.random(shape) < np.resize(few, rows)[:, None, None, None], 3, rng.choice(3, shape, p=[0.6, 0.3, 0.1]))
+    else: choice = rng.choice(4, shape, p=[(1 - few) * 0.6, (1 - few) * 0.3, (1 - few) * 0.1, few])
     words = [-(-int((choice[r, first[g]:first[g + 1]] == 3).sum()) // 8) for r in range(rows) for g in range(4)]; starts = np.concatenate([[0], np.cumsum(words)]).astype(np.uint32)
     panels = junk(rng, (rows, count, 96), np.uint32); panels[..., 64:] = (choice.astype(np.uint32) << 2 * np.arange(16, dtype=np.uint32)).sum(-1, dtype=np.uint32)
     if paired:
@@ -587,7 +588,9 @@ def apart(k, cases):
         return b, Call(f'wide<{k}u, false>', n * groups // 16, 64, ['x', 'xs', view, 'y', m, room, groups], shared=8 * room), port(b, f'apart_{k}', n * groups // 16, 64, [*map(Slice, names), FREQUENT, n * groups, Slice('y'), m, room, groups], memory=8 * room, x=4)
 
 
-for k in 576, 1280, 2048, 4096: apart(k, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2 if k < 4096 else 0.1)])
+# Eight rows of the real weights have up to 1273 words of extra exponents, and of 576 columns up to 458. The last of these have as many as there can be: all.
+MANY = [0.02, 0.52, 0.65, 0.8, 0.9, 0.97, 0.995, 1.0]
+for k in 576, 1280, 2048, 4096: apart(k, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2 if k < 4096 else 0.1)] + [dict(m=8, few=MANY), dict(m=1, few=MANY)] * (k == 576))
 
 
 @test('together_5120', cases=[dict(m=5), dict(m=8, split=32, few=0.02), dict(m=1, split=40)], seeds=1, flips=16)
@@ -623,6 +626,30 @@ def unpacked(w, n, k, paired):
                     for m, i in slots:
                         low = its[m // 2] >> 8 * i + 4 * (m % 2) & 15; out[8 * r + lane // 4, 64 * p + 16 * m + 4 * (lane % 4) + i] = (low & 8) << 4 | got[m, i] << 3 | low & 7
     return out.view(np.uint32).reshape(n, k // 4)
+
+
+def as_plain(name, rust, theirs, head, k, room, cases, n, soon, **how):
+    """For up to 16 rows ds41-fast has no packed kernel if eight rows of the matrix have more words of extra exponents than 640, or 320 if k is 576. It takes one for plain weights then. Ours takes these matrices too, and has to give the same bits."""
+    out, wide = np.uint16 if head else np.uint32, 32 if head else 16
+    @test(f'{name}, as from plain weights', cases=cases, seeds=2, flips=16, **how)
+    def _(rng, m, few=MANY):
+        w = squeezed(rng, n, k, 1, True, few); most = w.pop('most'); del w['bases']; assert (320 if k == 576 else 640) < most and most + 8 <= room, most
+        b = {name: fixed(it) for name, it in (w | dict(plain=unpacked(w, n, k, True))).items()} | dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), y=junk(rng, (m, n), out)); turned = ['positions', 'speeds'] if head else [None, None]
+        if head: b |= dict(positions=rng.integers(0, 300000, m).astype(np.int32), speeds=(10000.0 ** (-np.arange(32) / 32)).astype(np.float32))
+        cpp = Call(f'rt_linear_mxfp8_tc_decode_p12_kernel<{theirs}>', n // wide, 128 if head else 64, ['x', 'xs', 'plain', 'small', 'y', m, n, k, 0, 0, k, k, 0, n, 0, 0, *turned, None, None, None, None, bytes(40)])
+        ours = [*map(Slice, ('x', 'xs', 'panels', 'extra', 'starts')), *EMPTY, Slice('small'), FREQUENT, k, 1, True, Slice('y', b['y'].nbytes // 4), bool(head), m, n, k, k, n, n, room, False, *EMPTY * 4, 0, 0, 0, False]
+        ours += [*map(Slice, turned)] if head else EMPTY * 2
+        return b, cpp, port(b, rust, (n // 32, 1), 128, [*ours, head, *EMPTY * 4], early=soon, memory=16 * room, x=16)
+
+
+LATE = dict(early='ds41-fast doesn\'t start its kernel for plain weights early')
+LOAD = '(ds41::decode_fused::DenseLoad)'
+for rows, sizes, tide in (8, [dict(m=8), dict(m=1)], 'tide_8'), (16, [dict(m=16), dict(m=9)], 'tide_16'):
+    as_plain(f'{tide} of the index', tide, f'true, 1, 4, 8, 2, 1, 128, false, 16, {LOAD}0, false', 128, 1280, 1288, sizes, 256, True, **LATE)
+    # Which one the drafter takes is up to `DS41_P41B_DENSE`: 2 if nobody says anything.
+    for load, stages in (2, 2), (0, 3), *([(1, 3)] if rows == 8 else []):
+        as_plain(f'{tide} of the drafter ({load})', tide, f'true, 1, 4, 8, {stages}, 1, 512, true, {rows}, {LOAD}{load}, false', 512, 1280, 1288, sizes, 512, True)
+as_plain('tide_16_odd of the shared experts', 'tide_16_odd', f'false, 1, 2, 6, 2, 0, 512, true, 16, {LOAD}0, false', 0, 576, 584, [dict(m=16), dict(m=9)], 256, True)
 
 
 for rows, rooms, blocks, name in (8, (264,), 6, '8_dense'), (8, (456, 648), 4, '8'), (16, (264, 456, 648), 4, '16'):
