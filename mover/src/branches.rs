@@ -267,7 +267,10 @@ impl Slots {
             );
         }
         for one in &branches {
-            if self.known[one.slot as usize].length > 0 {
+            // A slot that was to run a text again, and was cut to nothing before that, still has the positions to do so.
+            // `stage` refuses that cut, so the engine can't leave one like that. ds41-fast looks only at the length.
+            let known = &self.known[one.slot as usize];
+            if known.length > 0 || known.again.is_some() {
                 self.reset(stream, one.slot as usize)?;
             }
         }

@@ -29,6 +29,10 @@ if slab as usize >= this.mapped.len() {
 =>
 known.unsure
 ----
+known.kept == 0 || 0 < one.length
+=>
+true
+----
             let is_there = (one.slot as usize) < this.slots.len() && !in_fork(&this.forked, one.slot);
 =>
             let is_there = (one.slot as usize) < this.slots.len();

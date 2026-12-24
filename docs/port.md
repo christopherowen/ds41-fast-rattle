@@ -478,6 +478,35 @@ since each brings a long text of its own into the prompt.
 - **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of
   milliseconds, and not for moving data.
 
+## Which cuda-oxide
+
+`upstreams.json` has the commit: `06dbe7a` of the branch `requires-grid` in our fork. The kernels need these of its commits,
+which NVIDIA's `main` doesn't have:
+
+| What | Why |
+| :--- | :--- |
+| Rules for `verify`: `mma` with registers, indices of several digits, writes after a barrier, lanes that have to meet | Without them Lean refuses kernels that it now proves |
+| `.sys` on updates of system scope, and `convert::cvt_f32_bf16` | The network cards and the CPU read these words, and the instruction is that of the C++ |
+| `CUDA_OXIDE_PTX_VERSION`, `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
+| `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
+
+**Open: Lean can't follow a kernel that goes round until all rows are done.** `unpack_rows`, `unpack_word_rows`, `pack_best` and
+`unpack_best` do that. A block takes the rows `block`, `block + grid.x`, `block + 2 * grid.x` and so on, and that no two blocks
+write the same place (`disjoint_writes`) isn't proved. The tests in `tests/ptx` show it for their cases, with a detector for races.
+Two things are missing in cuda-oxide:
+
+- Its model of a launch doesn't say that a block's number is below the number of blocks (`validThread`). Without that, block 5 of
+  4 would write where block 1 does in its next round.
+- Its rule for products (`tryMulOrderSplit`) wants factors that come from the thread's own numbers. Here one is the round, which
+  is the variable of a loop.
+
+The kernels would also have to compute a row's place from the round in each round, where they now add to the last one. Lean forgets
+what such a sum was. This changes their PTX, so all three come after the first start.
+
+That they stay within their buffers (`no_oob_idx`) can't be proved alone either. They write through a `DisjointSlice`, whose check
+ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no trap, and then cuda-oxide wants the proof of
+`disjoint_writes` as well. So the check stays in these kernels, and stops one that would write past the end.
+
 ## Rules
 
 1. A part is done when its proofs check, it matches the C++ in a differential test, and deliberate bugs make the
@@ -495,5 +524,7 @@ since each brings a long text of its own into the prompt.
    With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.
    NVIDIA's accepted kernels that can hang there. It still can't see a lane that never leaves a loop. That the lanes of a
    warp get the same result from a vote is an assumption.
+   A contract also says how many blocks the kernel needs (`rows <= 2 * grid.x`), or a launch with too few leaves rows as
+   they were. That happened, see [the mover's README](../mover/README.md#what-each-check-cant-see).
 6. A bug in the original goes into [ds41-fast-bugs.md](ds41-fast-bugs.md), with its place, its effect, and how you know.
 7. When something can't be written or proved, extend Rattle, its ARM64 backend or cuda-oxide, in our forks.

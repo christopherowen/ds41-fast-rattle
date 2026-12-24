@@ -72,7 +72,9 @@ pub mod maps {
     /// take the values in one line, so that Lean sees that no two threads share one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (bias.len() >= 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        bias.len() >= 1, values.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(values, bias), disjoint_writes(values))]
     pub fn add_bias(values: &mut [u16], bias: &[u16]) {
         let _ = launch;
@@ -88,7 +90,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        branch.len() == to.len(), columns >= 1,
+        branch.len() == to.len(), columns >= 1, to.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(to, branch, bias), disjoint_writes(to))]
     pub fn add_branch(to: &mut [u16], branch: &[u16], bias: &[u16], columns: u32) {
@@ -106,7 +108,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        from.len() == to.len(), columns >= 1,
+        from.len() == to.len(), columns >= 1, to.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(from, bias, to), disjoint_writes(to))]
     pub fn cast_add_bias(from: &[f32], bias: &[u16], to: &mut [u16], columns: u32) {
@@ -164,7 +166,7 @@ pub mod maps {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        both.len() == 2 * out.len(), columns >= 1,
+        both.len() == 2 * out.len(), columns >= 1, out.len() <= 256 * grid.x,
     ))]
     #[verify(no_oob_idx(both, out), disjoint_writes(out))]
     pub fn swiglu(both: &[u16], out: &mut [u16], columns: u32) {
@@ -182,7 +184,9 @@ pub mod maps {
     /// `gelu_erf_bias_inplace_kernel` (:602): the exact GELU, after a bias if there is one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (columns >= 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        columns >= 1, values.len() <= 256 * grid.x,
+    ))]
     #[verify(no_oob_idx(values, bias), disjoint_writes(values))]
     pub fn gelu(values: &mut [u16], bias: &[u16], columns: u32) {
         let _ = launch;
