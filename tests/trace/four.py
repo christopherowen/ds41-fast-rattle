@@ -104,6 +104,8 @@ class Rank:
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
+        # With TRACE_OUT=FOLDER/{rank}.txt each rank leaves what it asked CUDA for, as `slots.py` reads it.
+        if 'TRACE_OUT' in os.environ: env['TRACE_OUT'] = os.environ['TRACE_OUT'].replace('{rank}', str(rank))
         if program == 'mover':
             # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
             env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
