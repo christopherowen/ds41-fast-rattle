@@ -739,6 +739,7 @@ struct Run {
     template <class V> void compare_sum(Ins& i, u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, const u64* made, bool ask);
     explicit Run(Program& p) : p(p) {}
     std::atomic<bool> waits{false}, goes{false};  // Some lane waited for the kernel before (`griddepcontrol.wait`), or let the next one start.
+    int scales[2] = {0, 0}; std::atomic<int> differ{0};  // See `px_scales` and `px_differ`.
     std::atomic<u64> hinted{0};  // A sum over the cache lines that were prefetched, whose order doesn't matter.
     void hint(u64 a, u64 n) {
         for (u64 line = a / 128; line * 128 < a + n; ++line) {
@@ -1248,10 +1249,18 @@ void Run::sync(Block& b, Warp& w, Ins& i, u32 m) {
                 for (int r = 0; r < nb; ++r) { u32 x = u32(S(na + r)[l]); for (int q = 0; q < per; ++q) B[gr][per * th + r * 4 * per + q] = value(tb, bits == 32 ? x : x >> (bits * q) & ((1u << bits) - 1)); } }
             double sa[16][2], sb[8][2]; bool scaled = !i.extra.empty(); int vec = i.sat ? 2 : 1;
             if (scaled) {
-                // Lanes 4g and 4g + 1 have the scales of rows g and g + 8, and lanes 4g those of column g. The other lanes should agree.
+                // Lanes 4g and 4g + 1 have the scales of rows g and g + 8, and so have lanes 4g + 2 and 4g + 3. All four have those of column g.
+                // Nobody says which of them a GPU reads if they disagree. `px_scales` chooses, and `px_differ` tells if it matters.
                 const u64 *x = &w.r[size_t(i.extra[0]) * 32], *y = &w.r[size_t(i.extra[1]) * 32]; int ia = int(w.r[size_t(i.extra[2]) * 32]) & 3, ib = int(w.r[size_t(i.extra[4]) * 32]) & 3; if (vec == 2) { ia &= 1; ib &= 1; }
-                for (int l = 0; l < 32; ++l) { if (u32(x[l]) != u32(x[l & ~2])) note("lanes disagree on the scales of A"); if (u32(y[l]) != u32(y[l & ~3])) note("lanes disagree on the scales of B"); }
-                for (int gr = 0; gr < 8; ++gr) for (int q = 0; q < vec; ++q) { int k = ia * vec + q, h = ib * vec + q; sa[gr][q] = small(UE8M0, u32(x[4 * gr]) >> (8 * k) & 255); sa[gr + 8][q] = small(UE8M0, u32(x[4 * gr + 1]) >> (8 * k) & 255); sb[gr][q] = small(UE8M0, u32(y[4 * gr]) >> (8 * h) & 255); }
+                const u32 used = vec == 2 ? 0xFFFF : 0xFF;
+                for (int l = 0; l < 32; ++l) {
+                    if (u32 other = u32(x[l]) ^ u32(x[l & ~2])) { bool matters = other >> (8 * vec * ia) & used; if (matters) differ |= 1; note(matters ? "lanes disagree on the scales of A" : "lanes disagree on bytes beside the scales of A"); }
+                    if (u32 other = u32(y[l]) ^ u32(y[l & ~3])) { bool matters = other >> (8 * vec * ib) & used; if (matters) differ |= 2; note(matters ? "lanes disagree on the scales of B" : "lanes disagree on bytes beside the scales of B"); }
+                }
+                for (int gr = 0; gr < 8; ++gr) for (int q = 0; q < vec; ++q) {
+                    int k = ia * vec + q, h = ib * vec + q; const u64 *xs = x + 4 * gr + scales[0], *ys = y + 4 * gr + scales[1];
+                    sa[gr][q] = small(UE8M0, u32(xs[0]) >> (8 * k) & 255); sa[gr + 8][q] = small(UE8M0, u32(xs[1]) >> (8 * k) & 255); sb[gr][q] = small(UE8M0, u32(ys[0]) >> (8 * h) & 255);
+                }
             }
             // The operands are read before any result is written: a result's register may be one of the sums that go in.
             u64 olds[4][32]; for (int r = 0; r < 4; ++r) memcpy(olds[r], S(na + nb + r), sizeof olds[r]);
@@ -1303,17 +1312,23 @@ void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
 // With 3, `px_ways` says which.
 static int g_fuse = 0;
 void px_fuse(int which) { g_fuse = which; }
+// Which lane of each four a matrix product takes its scales from in the next launch: 0 to 3 for B. For A it's 0 or 2, and the lane after it has
+// those of the other rows.
+static int g_scales[2] = {0, 0}, g_differ = 0;
+void px_scales(int a, int b) { g_scales[0] = a & 2; g_scales[1] = b & 3; }
+// Whether the lanes disagreed on scales in the last launch, in the bytes that a product uses: 1 for A, 2 for B, 3 for both.
+int px_differ() { return g_differ; }
 // Returns 0, or 1 with px_error. `out` gets the count of instructions.
 int px_run(void* m, const char* kernel, const int* grid, const int* block, const void* params, u64 nparams, u64 dyn, const u64* bufs, int nbufs, const char* names, int jobs, u64 limit, int flip, int reverse, int races, u64 seed, u64* out) {
     try {
         Module& M = *static_cast<Module*>(m); Program& p = M.program(kernel); Run r(p); memcpy(r.grid, grid, 12); memcpy(r.block, block, 12);
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
-        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
+        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); for (int q = 0; q < 2; ++q) r.scales[q] = std::exchange(g_scales[q], 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
         if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); shadow.all.push_back(q.wrote); shadow.all.push_back(q.read); }
-        r.go(); *out = r.done_ins; g_hinted = r.hinted; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
+        r.go(); *out = r.done_ins; g_hinted = r.hinted; g_differ = r.differ; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
         if (!r.error.empty()) { g_error = r.error; return 1; } return 0;
     } catch (std::exception& e) { g_error = e.what(); return 1; }
 }

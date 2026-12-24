@@ -131,6 +131,9 @@ fn push_meant(out: &mut Vec<u8>, meant: Meant)
 
 /// `python_number`: `repr` of the number that Python reads from a text.
 ///
+/// If two shortest texts are as near to it, this is the upper one, as in the original. Python takes the one with an
+/// even last digit.
+///
 /// The text of a number without a point and an exponent stays. So does one with more than 1100 digits, which the
 /// original rounds.
 #[total]

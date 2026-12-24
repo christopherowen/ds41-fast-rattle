@@ -8,7 +8,14 @@ function states what it does, and the build fails unless a proof shows that it d
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`. What there is:
+the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+
+Until 24 December 2026, four kernels of the prefill left rows out in long prompts, and nothing reported it. They are
+repaired. One of them, `unpack_word_rows`, is only launched for certain long texts. No recording has such a text yet, so
+only its own tests have run it. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could
+go unnoticed.
+
+What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -140,6 +147,7 @@ research preview that its authors say isn't maintained or audited.
 | `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
 | `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64`, `{:.6}`, and the fewest digits that read as an `f64` | 1,000,000 texts, 1,000,000 floats and 1,000,000 quotients, and the fewest digits of 2,000,000 texts, all the same |
+| `numbers` | `python_number` and `to_python_json` for numbers, by `tests/talk_run` | 4,000 lists with 3,993,080 numbers, and 40,000 numbers in the middle of two shortest texts, all the same. 1 MB of one number took at most 1 s for each of 24 kinds. The dearest is `5e-324` |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
@@ -191,8 +199,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `drive` | 18 of 18 | |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
-| `stage` | 62 of 62 | |
-| `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `stage` | 64 of 64 | |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |
@@ -207,13 +215,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gauges` | 26 of 26 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
-| `chat` | 30 of 30 | That was with `order`, which is gone from `chat`. The 23 that are left haven't run without it |
+| `chat` | 23 of 23 | |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
 | `lists` | 26 of 26 | |
 | `json` | 24 of 24 | |
-| `decimal` | 53 of 53 | That was before the ways without long numbers. The bugs for the present code are written, but they haven't run |
+| `decimal` | 86 of 86 | |
 | `http` | 33 of 33 | |
 | `responses` | not yet run: 34 are written | |
 | `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
@@ -307,9 +315,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - **One crash isn't explained.** At the beginning of the test with hardly any CPU, the emulated computer's process 1, a
     `busybox` shell, once died of a memory fault, and the kernel stopped: `Attempted to kill init! exitcode=0x0000000b`.
     It happened in the first of the three tries, and not in the two after it.
-  - The third try was cut off by our own limit after more than 40 minutes in that test. The one that passed took 7. The
-    test waits until an answer has lain unread for 35 seconds, for up to 40 minutes. So rank 0 may have looked too often,
-    or something stood still. The logs were lost with the computer, so nobody can tell.
+  - **One stand-still isn't explained yet.** The third try was cut off by our own limit after more than 50 minutes in that
+    test. The starving ends after 40 minutes at most, and then the test would have failed. So something else waited: a
+    script, the engine, the test, or the emulated computer. The logs were lost with it.
 - The engine's memory doesn't grow with the requests: in 6,400 requests of 8 clients (x86-64), rank 0 had 7,760 KiB of
   its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens

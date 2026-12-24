@@ -15,10 +15,12 @@ Environment: `SLOWER=5` gives everything five times as long, as an engine in QEM
 directory with `mover` and `alone`, if they are compiled already. `REQUESTS=4000` is how many requests the test of the
 memory sends. `STARVE=20,1000` lets rank 0 run for 20 ms and halts it for 1000, again and again, in the test in which
 it gets no CPU. That one runs only if everything has longer. `STRACE` is how to call strace, for the tests that hold
-rank 0 at one of its calls. Without strace they are left out, and in QEMU they can't work."""
+rank 0 at one of its calls. Without strace they are left out, and in QEMU they can't work. With `TALK=1` the test says
+when each request begins and ends, and every four minutes where each of its own threads waits."""
 
 import codecs
 import contextlib
+import faulthandler
 import json
 import os
 import random
@@ -50,9 +52,11 @@ SSH = '''#!/bin/bash
 export HOME="$NODES/$1"
 cd "$HOME" && exec bash -c "$2"
 '''
-# What the launcher gives a mover comes after the ring. A node with a file `silent` has one that never answers.
+# What the launcher gives a mover comes after the ring. A node with a file `silent` has one that never answers. A file
+# `last` says how many seconds it needs for the last order.
 MOVER = '''#!/bin/bash
 [ ! -e "$HOME/silent" ] || exec sleep 3600
+[ ! -e "$HOME/last" ] || export LAST="$(< "$HOME/last")"
 exec "$NODES/bin/mover" "$NODES/ring" "$@"
 '''
 
@@ -396,6 +400,7 @@ class Whole(unittest.TestCase):
         # Rank 0 stops the others too, so one may have ended before its own signal. None has to be killed.
         ends = said.count('has ended') + said.count('had ended already')
         self.assertEqual((status, ends), (0, 4), said + self.logs())
+        self.assertNotIn('with an error', said, self.logs())
         for rank in range(4): self.assertIn('the mover ended with 0, the engine with 0', self.log(rank), self.logs())
         self.nothing_runs()
 
@@ -580,6 +585,43 @@ class Whole(unittest.TestCase):
         at('it has stopped')
         print(self.logs(), file=sys.stderr, flush=True)
 
+    @unittest.skipIf(SLOWER > 1, 'the engine has its times in seconds, and an emulated one needs more')
+    def test_a_slow_last_order(self):
+        """The mover of one rank needs long for the last order, in which a real one closes its network cards. All ends well
+        if there is time for it. If there isn't, the client is gone long before, rank 0 says who was late and at what, and
+        nothing runs any more."""
+        # As it is if nobody sets it.
+        self.settings['DS41_STOP_TIMEOUT'] = '10'
+        for rank in 0, 2:
+            last = self.home(rank) / 'last'
+            for seconds in 0, 6:
+                last.write_text(f'{seconds}')
+                self.start()
+                self.works()
+                self.stop()
+            last.write_text('60')
+            self.start()
+            path, body, _, _ = self.request(random.Random(2), 'text', True, prompt='one', most=30, sampled=False)
+            answer = Answer(path, {**body, 'max_tokens': 90000, 'ignore_eos': True})
+            answer.until(1)
+            began, gone = time.monotonic(), []
+            thread = threading.Thread(target=lambda: (answer.whole(), gone.append(time.monotonic() - began)))
+            thread.start()
+            status, said = self.call('stop.sh')
+            took = time.monotonic() - began
+            thread.join()
+            print(f'rank {rank}: the client was gone after {gone} s, and all ranks after {took:.1f} s', file=sys.stderr)
+            self.assertIn(b'event: error', answer.bytes)
+            self.assertLess(gone[0], 10, self.logs())
+            self.assertEqual((status, said.count('has ended')), (0, 4), said + self.logs())
+            # Rank 0 is the one that says so, and it ends with an error too.
+            wrong = [int(line.split()[1]) for line in said.splitlines() if 'has ended, with an error: see ' in line]
+            self.assertEqual(wrong, sorted({0, rank}), said + self.logs())
+            seconds = '1[01]' if rank == 0 else '[89]'
+            self.assertRegex(self.log(0), f"rank {rank} doesn't answer\nengine: it had {seconds} s to close its network ")
+            self.nothing_runs()
+            last.unlink()
+
     def test_pages(self):
         self.start()
         self.assertEqual(Answer('/health_generate').whole().status, 200)
@@ -739,10 +781,14 @@ class Whole(unittest.TestCase):
 
         def client(number):
             dice = random.Random(100 + number)
-            for _ in range(each):
+            for turn in range(each):
                 kind, streams = dice.choice(['text', 'chat', 'message']), dice.random() < 0.5
+                thinks = kind != 'text' and dice.random() < 0.3
                 try:
-                    self.ask(dice, kind, streams, thinks=kind != 'text' and dice.random() < 0.3)
+                    path, body, tokens, want = self.request(dice, kind, streams, thinks=thinks)
+                    who = (f'client {number}, request {turn}, {kind}, stream {streams}, {len(tokens)} tokens and '
+                           f'{len(want.tokens)} more')
+                    self.check(self.patient(path, body, who), want, tokens, kind, streams, thinks)
                     count[0] += 1
                 except Exception as wrong:
                     failures.append(f'client {number}, {kind}, stream {streams}: {type(wrong).__name__} {wrong}'[:600])
@@ -752,6 +798,30 @@ class Whole(unittest.TestCase):
         for one in threads: one.join()
         self.assertEqual(failures, [], self.logs())
         self.assertEqual(count[0], clients * each)
+
+    def patient(self, path, body, who):
+        """The whole answer. If nothing comes for too long, that is an error. But first this says what the engine does,
+        and whether the answer comes at all: a slow computer and a request that is forgotten look alike until then."""
+        def say(what):
+            print(f'{time.strftime("%T")} {who}: {what}', file=sys.stderr, flush=True)
+
+        began, answer = time.monotonic(), Answer(path, body)
+        if 'TALK' in os.environ: say(f'from port {answer.socket.getsockname()[1]}')
+        try:
+            answer.whole()
+        except TimeoutError:
+            say(f'nothing for {SOON} s, {len(answer.bytes)} bytes before that, port {answer.socket.getsockname()[1]}')
+            for _ in range(2):
+                with contextlib.suppress(OSError):
+                    say({name: value for name, value in self.numbers().items() if value and 'bucket' not in name})
+                time.sleep(5)
+            answer.socket.settimeout(10 * SOON)
+            try: answer.whole()
+            except TimeoutError: say(f'nothing for {10 * SOON} s more')
+            else: say(f'it came after {time.monotonic() - began:.0f} s in all')
+            raise
+        if 'TALK' in os.environ: say(f'{time.monotonic() - began:.1f} s')
+        return answer
 
     def memory(self):
         """How many KiB of its own each rank's engine has in memory: those in pages of the usual size, and those in huge
@@ -901,13 +971,19 @@ class Whole(unittest.TestCase):
         # Rank 0 has a port for each other rank.
         pid, links = self.child(0, 'engine'), tuple(f':{MEETING + 100 + rank:04X}' for rank in (1, 2, 3))
         began, since, before, longest = time.time(), None, None, 0
+        halts, lay, looks, said = 0, 0, 0, 0
         try:
             while longest < enough and time.time() - began < most:
+                if time.time() - began >= said:
+                    print(f'after {time.time() - began:.0f} s: halted {halts} times, an answer lay there {lay} times, '
+                          f'rank 0 looked {looks} times, {longest:.0f} s at most', file=sys.stderr, flush=True)
+                    said += 60
                 os.kill(pid, signal.SIGSTOP)
                 # Rank 0 reads its own mover's answers in the same look. As long as it reads nothing, it hasn't looked.
                 read = Path(f'/proc/{pid}/io').read_text().split('syscr: ')[1].split()[0]
                 rows = [line.split() for line in Path('/proc/net/tcp').read_text().splitlines()[1:]]
                 waits = any(row[1].endswith(links) and row[3] == '01' and int(row[4].split(':')[1], 16) for row in rows)
+                halts, lay, looks = halts + 1, lay + waits, looks + (read != before)
                 if not waits or read != before: since = time.time() if waits else None
                 before = read
                 time.sleep(halted)
@@ -1130,4 +1206,5 @@ def words(dice, count):
 if __name__ == '__main__':
     if len(sys.argv) < 2: sys.exit(__doc__)
     ENGINE = Path(sys.argv.pop(1)).resolve()
+    if 'TALK' in os.environ: faulthandler.dump_traceback_later(240, repeat=True)
     unittest.main()

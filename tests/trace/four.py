@@ -16,6 +16,8 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
   Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
   the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
   ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
+  With SHARES=FOLDER the kernels run too that put rows of all ranks together, and `shares.py` compares them with
+  ds41-fast's: FOLDER gets what each had and made, in `shares0` to `shares3`.
 - `digests`: `digests` runs such a prompt twice, each time with the token that comes after it, and `first.py` of
   `tests/digests` has to find that all ranks agree. Then a number changes on one rank, and it has to find that place.
   These prompts have SEED tokens, or 4. LOGS=FOLDER gets what the ranks wrote: `case0.0` to `case0.3` are
@@ -339,7 +341,11 @@ elif kind == 'prompt':
     # A message says how many pages the pass before it had, so they are made in the order in which they go.
     orders = [message(MAP, 2, 0, 1), message(WARM), run(1, [(0, 0, rows, 0)], rows)]
     orders += [run(2, [(0, rows + i, 1, 0)]) for i in range(more)]
-    result = four('mover', LIVE | FLAGS, RAN, orders=orders)
+    kernels, each = LIVE | FLAGS, {rank: dict(RAN.get(rank, {})) for rank in range(4)}
+    if 'SHARES' in os.environ:
+        kernels['TRACE_LIVE'] += ',pack_best,unpack_best,unpack_rows,unpack_word_rows'
+        for rank in range(4): each[rank]['TRACE_SHARES'] = f'{rank}:{os.environ["SHARES"]}/shares{rank}'
+    result = four('mover', kernels, each, orders=orders)
     judge(f'a prompt of {rows} tokens, and {more} more (the sends of the experts\' kernels are stand-ins)',
           result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'digests':
@@ -453,6 +459,10 @@ elif kind == 'engram':
         orders += [message(KEEP, 7, 128, 1), message(FORGET, 1, 1)]
         place = tempfile.mkdtemp(prefix='engram-', dir=os.environ.get('RING_TMP', '/tmp'))
         kernels = {'LD_PRELOAD': f'{folder}/tables/libkernel.so:{folder}/libcuda.so.1'}
+        # An emulated mover may come to an exchange more than 5 s after the others.
+        if 'RING_SLOW' in os.environ:
+            kernels['LD_PRELOAD'] += f':{folder}/verbs/libslow.so'
+            kernels['RING_SLOW'] = os.environ['RING_SLOW']
         result = four('mover', kernels, {rank: {'ENGRAM_OUT': f'{place}/{rank}'} for rank in range(4)}, orders,
                       most=most)
         judge('prompts and slots that write', result[0][0] == 'stopped' and result[2] == [0] * 4, result)

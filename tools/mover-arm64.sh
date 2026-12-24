@@ -3,18 +3,20 @@
 # the container of cuda-oxide and needs no network. The steps, in this order:
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
-#   mover    only the mover and `bells`, which takes a minute if no kernel has changed
+#   mover    only the mover, `bells` and `digests`, which takes two minutes if no kernel has changed
 #   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run.
 #            If ORIG is the tree of ds41-fast, also what `four.py engram` needs. If SPARKNET is that of
 #            dgx-spark-networking at v0.8.0, also its library for a ring of cables
 #   parts    the tests of the disk, the ring and the Engram, and their programs, without kernels
+#   rows     after these two, with ORIG and the kernels of `streams` in STREAMS: what `tests/trace/engram/run.py gpu` needs
+#            on a Spark, and `try_tables`
 #   check    what the programs need of a computer, and whether their kernels are those of KERNELS, a program built here
 #
 # ARM64 is a folder with
 #   rustup   a toolchain with its sources: lib/rustlib/src. `std` adds the library for ARM64 to it
 #   sysroot  usr/aarch64-linux-gnu and usr/lib/gcc-cross/aarch64-linux-gnu of Ubuntu's packages gcc-aarch64-linux-gnu
 #            and libc6-dev-arm64-cross
-# It gets `target` with the programs, `lib` and `live` with the stand-ins, and `parts`. CUDA_OXIDE_BACKEND is as for other builds.
+# It gets `target` with the programs, `lib` and `live` with the stand-ins, `parts` and `rows`. CUDA_OXIDE_BACKEND is as for other builds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); at=$(realpath "$ARM64"); host=aarch64-unknown-linux-gnu; version=1.99.1
 export RUSTUP_HOME=$at/rustup RUSTC_BOOTSTRAP=1
@@ -52,7 +54,7 @@ build() {
   cargo +$version oxide build --arch sm_121a --cargo-target-dir "$at/target" -- --release --target $host --offline "$@"
 }
 
-mover() { build --bin mover --bin bells; }
+mover() { build --bin mover --bin bells --bin digests; }
 
 library() {
   # Ubuntu's packages have libstdc++ for ARM64, but its headers only for this computer. They are the same.
@@ -117,9 +119,25 @@ parts() {
   ls "$at/parts"
 }
 
+rows() {
+  local made=$at/rows trace=$here/tests/trace/engram x86 cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6
+  x86=$(mktemp -d); rm -rf "$made"; mkdir -p "$made"
+  # The two kernels are the same for every processor.
+  bash "$trace/build.sh" "$ORIG" "$x86" "${STREAMS:-$here/kernels/streams/ds41_streams.ptx}"
+  cp "$x86"/{cpp,rust}.cubin "$at/live"/{files,libdisk.so} "$at/live/verbs/libibverbs.so.1" \
+    "$at/parts"/{engram_rank,try_tables} "$trace/run.py" "$made/"
+  # CUDA has an empty library with the driver's names for this computer. This makes the same for ARM64.
+  nm -D --defined-only /usr/local/cuda/lib64/stubs/libcuda.so | awk '$2 == "T" { print "void " $3 "(void) {}" }' > "$x86/names.c"
+  clang $cross -fuse-ld=lld -shared -fPIC -Wl,-soname,libcuda.so.1 "$x86/names.c" -o "$x86/libcuda.so.1"
+  clang++ $cross -fuse-ld=lld -std=c++20 -O2 -Wall -Wextra -nostdinc++ -isystem /usr/include/c++/13 \
+    -isystem /usr/include/x86_64-linux-gnu/c++/13 -nostdlib++ -isystem /usr/local/cuda/include -I"$x86" \
+    "$trace/gpu.cpp" "$cpp" -L"$x86" -l:libcuda.so.1 -o "$made/gpu"
+  rm -rf "$x86"; ls "$made"
+}
+
 check() {
   local each made=$at/target/$host/release
-  for each in "$made"/{mover,traced,bells}; do
+  for each in "$made"/{mover,traced,bells,digests}; do
     echo "$each needs $(readelf -d "$each" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
       "$(readelf -V "$each" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
     python3 "$here/tests/ptx/same.py" "$KERNELS" "$each"

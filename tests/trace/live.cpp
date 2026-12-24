@@ -19,6 +19,13 @@
 // TRACE_LIVE has the names of kernels, for those of ds41-fast without what nvcc adds to them. A template's name stands
 // for all that are made of it.
 //
+// TRACE_SHARES=RANK:FILE is for the kernels that share rows out among the ranks and put them together again. They have to
+// be in TRACE_LIVE. No kernel before them has run, so what they read gets numbers here that look like chance: on each
+// rank other ones for `pack_best`, and the same for those whose rows come from all ranks. What `unpack_best` reads has
+// come over the ring, whose copies run between the two, also with TRACE_NO_COPIES. What a kernel writes gets such
+// numbers too, so that a place that it leaves out shows. FILE gets all of that, and what the kernel made of it.
+// `shares.py` does the same with the kernels of ds41-fast and compares.
+//
 // TRACE_RAN=FILE gets a line when such a kernel starts, and one when it has ended: the time in seconds, and its name.
 #include "recorder.hpp"
 
@@ -28,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -54,6 +62,55 @@ std::mutex one_at_a_time;               // the interpreter keeps its last error 
 [[noreturn]] void stop(const std::string& what) {
     std::fprintf(stderr, "live: %s\n", what.c_str());
     std::_Exit(3);
+}
+
+// The kernels for TRACE_SHARES: the bytes of an element of each slice, how many slices it reads, and whether these get
+// numbers here.
+struct Shares {
+    std::vector<size_t> bytes;
+    size_t reads;
+    bool filled;
+};
+const std::map<std::string, Shares> shares = {
+    {"pack_best", {{16, 4, 16}, 2, true}},
+    {"unpack_best", {{16, 16, 4}, 1, false}},
+    {"unpack_rows", {{16, 16}, 1, true}},
+    {"unpack_word_rows", {{4, 4}, 1, true}},
+};
+
+// Runs such a kernel between two notes in the file. A slice is an address and a length, each a parameter of its own.
+void share(const std::string& name, uint64_t turn, unsigned blocks, const std::vector<uint64_t>& words,
+           const std::function<void()>& run) {
+    static const std::string told = std::getenv("TRACE_SHARES");
+    static const uint64_t rank = std::stoul(told);
+    static std::FILE* const file = std::fopen(told.substr(told.find(':') + 1).c_str(), "wb");
+    if (!file) stop("no file for TRACE_SHARES");
+    const Shares& its = shares.at(name);
+    const auto each = [&](size_t from, size_t to, const auto& what) {
+        for (size_t i = from; i < to; ++i) what(i, reinterpret_cast<uint8_t*>(words[2 * i]), words[2 * i + 1] * its.bytes[i]);
+    };
+    const auto keep = [&](size_t, const uint8_t* at, size_t length) {
+        if (std::fwrite(at, 1, length, file) != length) stop("no space for TRACE_SHARES");
+    };
+    each(its.filled ? 0 : its.reads, its.bytes.size(), [&](size_t i, uint8_t* at, size_t length) {
+        uint64_t x = turn << 8 | i << 4 | (name == "pack_best" ? rank : 0);
+        for (size_t to = 0; to < length; to += 4) {
+            x += 0x9e3779b97f4a7c15u;
+            uint64_t y = (x ^ x >> 30) * 0xbf58476d1ce4e5b9u;
+            y = (y ^ y >> 27) * 0x94d049bb133111ebu;
+            const uint32_t word = static_cast<uint32_t>(y >> 32);
+            std::memcpy(at + to, &word, 4);
+        }
+    });
+    std::fprintf(file, "%s %u", name.c_str(), blocks);
+    for (size_t i = 0; i < words.size(); ++i) {
+        if (i >= 2 * its.bytes.size() || i % 2 == 1) std::fprintf(file, " %lu", static_cast<unsigned long>(words[i]));
+    }
+    std::fputc('\n', file);
+    each(0, its.bytes.size(), keep);
+    run();
+    each(its.reads, its.bytes.size(), keep);
+    std::fflush(file);
 }
 
 void note(const char* what, const std::string& symbol, uint64_t instructions) {
@@ -149,7 +206,15 @@ std::function<void()> ran(const Launch& l) {
     const auto found = modules.find(l.kernel->symbol);
     if (modules.empty()) return {};
     static const bool no_copies = std::getenv("TRACE_NO_COPIES") != nullptr;
-    if (found == modules.end() || (no_copies && flags_only.count(l.kernel->symbol) == 0)) {
+    // Kernels are launched in the same order on all ranks.
+    static const bool with_shares = std::getenv("TRACE_SHARES") != nullptr;
+    static uint64_t turns = 0;
+    static bool between = false;
+    const bool is_shared = with_shares && shares.count(l.kernel->symbol) != 0;
+    if (is_shared) between = l.kernel->symbol == "pack_best";
+    const bool brings = between && (l.kernel->symbol.rfind("stage_bytes", 0) == 0 ||
+                                    l.kernel->symbol.rfind("gather_bytes", 0) == 0);
+    if (found == modules.end() || (no_copies && !brings && flags_only.count(l.kernel->symbol) == 0)) {
         auto send = alone && alone() ? nullptr : sent(l);
         if (!send) return {};
         return [send, symbol = l.kernel->symbol] {
@@ -172,6 +237,7 @@ std::function<void()> ran(const Launch& l) {
     std::string line, name;
     std::getline(lines, line);
     std::vector<uint8_t> params;
+    std::vector<uint64_t> words;
     const std::string fetches = "_and_fetch";
     const bool only_waits = no_copies && symbol.size() > fetches.size() &&
         symbol.compare(symbol.size() - fetches.size(), fetches.size(), fetches) == 0;
@@ -181,10 +247,13 @@ std::function<void()> ran(const Launch& l) {
         if (i >= l.kernel->sizes.size() || l.kernel->sizes[i] != size) stop(symbol + " has other parameters");
         params.resize(std::max(params.size(), at + size));
         std::memcpy(params.data() + at, l.arguments[i], size);
+        words.push_back(0);
+        std::memcpy(&words.back(), l.arguments[i], std::min<size_t>(size, 8));
         // The lengths of `first` and `second`, and `head_bytes` where there is one. A slice is an address and a length.
         if (only_waits && (i == 5 || i == 7 || i == 14)) std::memset(params.data() + at, 0, size);
     }
     const std::vector<int> grid(l.grid, l.grid + 3), block(l.block, l.block + 3);
+    const uint64_t turn = is_shared ? ++turns : 0;
     return [=, shared = l.shared] {
         std::vector<uint64_t> places;
         std::string names;
@@ -196,11 +265,14 @@ std::function<void()> ran(const Launch& l) {
         const int jobs = std::min<int>(2, grid[0] * grid[1] * grid[2]);
         std::lock_guard<std::mutex> guard(one_at_a_time);
         note("starts", symbol, 0);
-        if (px_run(module, symbol.c_str(), grid.data(), block.data(), params.data(), params.size(), shared,
-                   places.data(), static_cast<int>(places.size() / 3), names.c_str(), jobs, uint64_t{1} << 40, -1, 0,
-                   0, 0, &count) != 0) {
-            stop(symbol + ": " + px_error());
-        }
+        const auto run = [&] {
+            if (px_run(module, symbol.c_str(), grid.data(), block.data(), params.data(), params.size(), shared,
+                       places.data(), static_cast<int>(places.size() / 3), names.c_str(), jobs, uint64_t{1} << 40, -1,
+                       0, 0, 0, &count) != 0) {
+                stop(symbol + ": " + px_error());
+            }
+        };
+        if (is_shared) share(symbol, turn, grid[0], words, run); else run();
         note("ended", symbol, count);
     };
 }
