@@ -373,7 +373,7 @@ def _(rng, rows, layer=1, layers=3):
     b = dict(packed=np.concatenate([fp8(rng, (rows, 512)), scales(rng, (rows, 16))], 1), slots=np.full(rows, 2, np.int32), positions=i32(*range(1000, 1000 + rows)), ring=quads(rng, (n, 64)))
     b['packed'][-1, 512:515] = 0, 255, 254; b['slots'][-3:] = 0
     return b, Call('rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel', (1, count), 32, ['packed', 'slots', 'positions', 'ring', rows, layer, layers]), \
-        Call('commit_window', count, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
+        Call('commit_window', 128, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
 
 
 @test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)], pairs=ADDS_ZERO)
