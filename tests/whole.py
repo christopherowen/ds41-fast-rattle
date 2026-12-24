@@ -11,8 +11,8 @@ What a client should get is computed apart: `tests/play/alone.cpp` runs the toy 
 script writes the prompts, reads the tokens and cuts the text by itself. So nothing here asks the engine what is
 right.
 
-Environment: `SLOWER=5` gives everything five times as long. `STAND_INS` is a directory with `mover` and `alone`, if they
-are compiled already."""
+Environment: `SLOWER=5` gives everything five times as long. `STAND_INS` is a directory with `mover` and `alone`, if
+they are compiled already."""
 
 import codecs
 import contextlib
@@ -94,6 +94,12 @@ def tokens_of(text):
     return [TOKEN_OF[byte] for byte in text.encode()]
 
 
+def marked(marks, text):
+    """The same, but the names of marks are the marks."""
+    parts = re.split('(' + '|'.join(map(re.escape, marks)) + ')', text)
+    return [token for part in parts for token in ([marks[part]] if part in marks else tokens_of(part))]
+
+
 def text_of(tokens):
     """What the tokens say. Bytes that are no UTF-8 become U+FFFD, also if the text ends in the middle of a letter."""
     return codecs.decode(b''.join(SAYS[token] for token in tokens if token != END), 'utf-8', 'replace')
@@ -115,6 +121,40 @@ def talk(marks, messages, effort=None):
     return out
 
 
+# What a prompt says about tools, from `render_tools` of ds41-fast.
+TOOLS = '''
+
+## Tools
+
+You have access to a set of tools to help answer the user's question. You can invoke tools by writing a \
+"<｜DSML｜ calls>" block like the following:
+
+<｜DSML｜ calls>
+<｜DSML｜ invoke name="$TOOL_NAME">
+<｜DSML｜ parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</｜DSML｜ parameter>
+...
+</｜DSML｜ invoke>
+<｜DSML｜ invoke name="$TOOL_NAME2">
+...
+</｜DSML｜ invoke>
+</｜DSML｜ calls>
+
+String parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, \
+objects), pass the value in JSON format and set `string="false"`.
+
+If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> \
+BEFORE any tool calls or final response.
+
+Otherwise, output directly after </think> with tool calls or final response.
+
+### Available Tool Schemas
+
+%s
+
+You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.
+'''
+
+
 class Model:
     """The toy model, one token at a time."""
 
@@ -127,10 +167,12 @@ class Model:
         self.process.stdout.close()
         self.process.wait()
 
-    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END):
-        """The tokens that a request gets, with the one that ends them."""
+    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END, told=None):
+        """The tokens that a request gets, with the one that ends them. If the toy is `told` what to say, then the
+        numbers that make it do so."""
         bits = [struct.unpack('<I', struct.pack('<f', one))[0] for one in (temperature, top_p)]
         line = [self.words, most, stop, seed & 0xffffffff, seed >> 32, *bits, top_k, *prompt]
+        if told: line += [':', *told]
         with self.lock:
             print(*line, file=self.process.stdin, flush=True)
             return [int(one) for one in self.process.stdout.readline().split()]
@@ -282,24 +324,34 @@ class Whole(unittest.TestCase):
                               capture_output=True, text=True, timeout=limit)
         return done.returncode, done.stdout + done.stderr
 
+    def shifted(self):
+        """The marks have neither the numbers of DeepSeek's file nor the built-in ones. The engine has 0 and 1 for the
+        start and the end of a text and 129264 for a part of an image as constants, as ds41-fast does."""
+        fixed = (START, END, PAD, 129264)
+        self.give({name: token if token in fixed else token + (7 if token < 129000 else 1)
+                   for name, token in MARKS.items()})
+
     def give(self, marks):
         """All ranks get a vocabulary with these marks."""
         self.marks = marks
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
 
-    def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, **settings):
+    def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, told=(), **settings):
         """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. Of 100 drafts so many are
         right and so many are missing, and `manner` is how the drafter says how sure it is (see `tests/play/mover.hpp`).
-        """
+        `told` has pairs of a prompt and what the toy says after it."""
+        self.model = Model(self.built / 'alone', words)
+        self.addCleanup(self.model.close)
+        # Each answer is a line of sums and tokens.
+        numbers = [self.model.says(prompt, 0, told=tokens) for prompt, tokens in told]
+        says = ''.join(' '.join(map(str, line)) + '\n' for line in numbers)
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
-                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}\n')
+                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}\n{says}')
         status, said = self.call('start.sh', **settings)
         self.assertEqual(status, 0, said + self.logs())
         self.assertIn('it answers', said)
-        self.model = Model(self.built / 'alone', words)
-        self.addCleanup(self.model.close)
         return said
 
     def keeper(self, rank):
@@ -515,11 +567,7 @@ class Whole(unittest.TestCase):
         self.stop()
 
     def test_marks_with_other_numbers(self):
-        # Neither those of DeepSeek's file nor the built-in ones. The engine has 0 and 1 for the start and the end of a
-        # text and 129264 for a part of an image as constants, as ds41-fast does.
-        fixed = (START, END, PAD, 129264)
-        self.give({name: token if token in fixed else token + (7 if token < 129000 else 1)
-                   for name, token in MARKS.items()})
+        self.shifted()
         self.start()
         dice = random.Random(11)
         for kind in 'text', 'chat', 'message':
@@ -530,6 +578,86 @@ class Whole(unittest.TestCase):
         turns = [('system', 'be kind'), ('user', 'yes?'), ('assistant', 'no'), ('user', 'why?')]
         for kind in 'chat', 'message': self.ask(dice, kind, True, prompt=turns, most=60)
         self.stop()
+
+    def test_tool_calls(self):
+        self.shifted()
+        schema = {'type': 'object', 'properties': {'name': {'type': 'string'}, 'id': {'type': 'integer'}}}
+        tool = {'name': 'look_up', 'description': 'Finds a "thing"', 'parameters': schema}
+        prompt = [START, self.marks['<｜System｜>'], *marked(self.marks, TOOLS % json.dumps(tool)),
+                  self.marks['<｜User｜>'], *tokens_of('Which one?'), self.marks['<｜Assistant｜>'], self.marks['</think>']]
+        # The same characters without the mark are no call.
+        text = ('I look.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="look_up">\n'
+                '<｜DSML｜ parameter name="name" string="true">an "übel" \\ <b>\n</｜DSML｜ parameter>\n'
+                '<｜DSML｜ parameter name="id" string="false">42</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n'
+                '<｜DSML｜ invoke name="look_up">\n<｜DSML｜ parameter name="id" string="false">[1, {"a": null}]'
+                '</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>')
+        calls = [('look_up', {'name': 'an "übel" \\ <b>\n', 'id': 42}), ('look_up', {'id': [1, {'a': None}]})]
+        plain = [*prompt[:-3], *tokens_of('!'), *prompt[-2:]]
+        self.start(told=[(prompt, [*marked(self.marks, text), END]), (plain, [*tokens_of(text), END])])
+        for asks, tokens, want in ('Which one?', prompt, ('I look.', calls)), ('Which one!', plain, (text, [])):
+            for kind in 'chat', 'message':
+                for streams in False, True:
+                    with self.subTest(asks=asks, kind=kind, streams=streams):
+                        body = {'model': 'toy', 'max_tokens': 2000, 'stream': streams, 'temperature': 0.0,
+                                'messages': [{'role': 'user', 'content': asks}]}
+                        if kind == 'chat':
+                            path, body['reasoning_effort'] = '/v1/chat/completions', 'none'
+                            body['tools'] = [{'type': 'function', 'function': tool}]
+                            if streams: body['stream_options'] = {'include_usage': True}
+                        else:
+                            path = '/v1/messages'
+                            body['tools'] = [{**{name: tool[name] for name in ('name', 'description')},
+                                              'input_schema': schema}]
+                        answer = Answer(path, body).whole()
+                        self.assertEqual(answer.status, 200, answer.bytes)
+                        said, found, why, used = getattr(self, f'calls_{kind}')(answer, streams)
+                        self.assertEqual((said, found), want)
+                        self.assertEqual(why, 'stop' if not want[1] else 'tool_calls' if kind == 'chat' else 'tool_use')
+                        self.assertEqual(used, len(tokens))
+        self.stop()
+
+    def calls_chat(self, answer, streams):
+        """The text of a chat's answer, the calls in it, why it ends, and how long the prompt was."""
+        if not streams:
+            body = json.loads(answer.bytes)
+            said, why = body['choices'][0]['message'], body['choices'][0]['finish_reason']
+            calls = [call['function'] for call in said.get('tool_calls') or []]
+            return (said.get('content') or '', [(call['name'], json.loads(call['arguments'])) for call in calls], why,
+                    body['usage']['prompt_tokens'])
+        events = [data for _, data in answer.events()]
+        self.assertEqual(events.pop(), '[DONE]')
+        text, calls, why, used = '', [], None, None
+        for event in events:
+            if event.get('usage'): used = event['usage']['prompt_tokens']
+            for choice in event['choices']:
+                why = choice['finish_reason'] or why
+                text += choice['delta'].get('content') or ''
+                for call in choice['delta'].get('tool_calls') or []:
+                    if call['index'] == len(calls): calls.append([call['function']['name'], ''])
+                    self.assertEqual(call['index'], len(calls) - 1)
+                    calls[-1][1] += call['function'].get('arguments') or ''
+        return text, [(name, json.loads(arguments)) for name, arguments in calls], why, used
+
+    def calls_message(self, answer, streams):
+        """The same of a message."""
+        why = {'end_turn': 'stop'}
+        if not streams:
+            body = json.loads(answer.bytes)
+            text = ''.join(block['text'] for block in body['content'] if block['type'] == 'text')
+            calls = [(block['name'], block['input']) for block in body['content'] if block['type'] == 'tool_use']
+            ends = why.get(body['stop_reason'], body['stop_reason'])
+            return text, calls, ends, self.message_usage(body['usage'])['prompt']
+        text, calls, ends, usage = '', [], None, {}
+        for name, data in answer.events():
+            if name == 'message_start': usage.update(data['message']['usage'])
+            if name == 'message_delta': usage.update(data['usage']); ends = data['delta']['stop_reason']
+            if name == 'content_block_start' and data['content_block']['type'] == 'tool_use':
+                calls.append([data['content_block']['name'], ''])
+            if name == 'content_block_delta':
+                if data['delta']['type'] == 'text_delta': text += data['delta']['text']
+                else: calls[-1][1] += data['delta']['partial_json']
+        calls = [(name, json.loads(arguments)) for name, arguments in calls]
+        return text, calls, why.get(ends, ends), self.message_usage(usage)['prompt']
 
     def test_drafts(self):
         # Whatever the drafter says, the answers are the same.
