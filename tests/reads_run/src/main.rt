@@ -12,10 +12,11 @@
 //! - 4, a scale row tag, column count and long room. Returns a long size, zero for a bad row.
 //! - 5, two counted lists of keys. Returns the first without keys in the second, also counted.
 //! - 6, room, used, misses and spare. Returns 0 or 1 and the number to evict.
+//! - 7, long end, size and room. Returns 0 or 1 and long start and end of the next tensor.
 
 #![targets("x86_64-linux")]
 
-use reads::{covering, evictions, fillers_for, outside, scale_row, split, Answer, Batch, Heard, Read};
+use reads::{covering, evictions, fillers_for, outside, place, scale_row, split, Answer, Batch, Heard, Read};
 use std::io;
 use std::vec::Vec;
 
@@ -65,6 +66,16 @@ fn main() -> u8 {
                 Some(n) => {
                     put(&mut output, 1);
                     put(&mut output, n);
+                }
+            }
+        } else if kind == 7 {
+            let (end, bytes, room) = (long(&input, &mut at), long(&input, &mut at), long(&input, &mut at));
+            match place(end, bytes, room) {
+                None => put(&mut output, 0),
+                Some((begin, after)) => {
+                    put(&mut output, 1);
+                    output.extend_from_copies(&begin.to_le_bytes());
+                    output.extend_from_copies(&after.to_le_bytes());
                 }
             }
         } else {

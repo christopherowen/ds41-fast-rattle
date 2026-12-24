@@ -177,3 +177,23 @@ if holds(keep, *key)
 found.push(*key);
 =>
 found.push(0);
+----
+let pad = (256 - end % 256) % 256;
+=>
+let pad = 0;
+----
+bytes == 0 || end > room
+=>
+end > room
+----
+if bytes > room - at
+=>
+if bytes >= room - at
+----
+Some((at, at + bytes))
+=>
+Some((end, at + bytes))
+----
+Some((at, at + bytes))
+=>
+Some((at, room))
