@@ -621,6 +621,8 @@ impl Run<'_> {
                 let decodes = work.kind == Kind::Decode as u32;
                 add(work.to < LAYERS as u32, "a chunk that stops where the engine never stops one");
                 add(seen.forked.is_some(), "a pass beside branches that isn't theirs");
+                let guesses = work.parts.iter().any(|part| !part.drafts.is_empty());
+                add(!decodes && guesses, "drafts in a pass of prompts, which the engine never sends");
                 let of = || work.parts.iter().zip(asked);
                 let short = |part: &Rows| {
                     let known = seen.slot(part.slot);
@@ -661,7 +663,8 @@ impl Run<'_> {
 
     fn step(&mut self) -> Result<()> {
         let mut given = self.order();
-        if self.random.one_in(4) {
+        let wrong = self.random.one_in(4);
+        if wrong {
             given = self.mistake(given);
         }
         let name = format!("{:?}", given.order);
@@ -700,6 +703,7 @@ impl Run<'_> {
                 let taken = apart(|| order.and_then(|order| mover.obey(order)).is_ok())?;
                 match (taken, self.reasons(&given).first()) {
                     (None, _) => self.count(format!("the mover panics: {name}")),
+                    (Some(false), _) if wrong => self.count(format!("both refuse a mistake: {name}")),
                     (Some(false), _) => self.count(format!("both refuse it: {name}")),
                     (Some(true), Some(reason)) => self.count(format!("only the mover takes it: {name}: {reason}")),
                     (Some(true), None) => return Err(Error::new("only the mover takes the last one, and why?")),
