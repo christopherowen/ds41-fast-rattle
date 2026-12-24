@@ -250,7 +250,9 @@ impl-Union-fresh-loop-at-preserved it =
       ],
       λ rows marked-on.
         let mark-is = marked-on.1 expert it.expert-expert.ensures.few in
-        let mark-on = mark-found marks expert it.element-marks.is in
+        let mark-on =
+            mark-found marks expert
+              (ap (λ l. get_elem? l expert) (sym it.deref.ensures.value) ∙ it.element-value.is) in
         let both = used-both routes beside rows expert in
         counted (used routes rows expert) (used routes beside expert) it.loop-at.found it.after-if-not-deref.found both
           (elim it.after-if-not-deref.branch [
