@@ -1122,6 +1122,51 @@ class Whole(unittest.TestCase):
         self.at_once(6)
         self.stop()
 
+    def busy(self):
+        """Five streams, for which rank 0 needs longer than the movers for a pass: each answer is there before rank 0 has
+        written the last tokens to its clients. In QEMU it is that slow by itself. Natively each `sendto` takes 10 ms."""
+        self.settings['DS41_MAX_SLOTS'] = '8'
+        if STRACE: self.hold('sendto:delay_exit=10000')
+        self.start()
+        streams = []
+        for number in range(5):
+            path, body, _, _ = self.request(random.Random(number), 'text', True, prompt=f'{number} streams', most=300,
+                                            sampled=False)
+            streams.append(Answer(path, {**body, 'max_tokens': 50000, 'ignore_eos': True}, limit=200 * SLOWER))
+        for stream in streams: stream.until(20)
+        return streams
+
+    @unittest.skipUnless(STRACE or SLOWER > 1, 'this needs strace, or an engine that is slow')
+    def test_a_client_while_rank_0_is_busy(self):
+        """Another client gets its first word after a few passes, though the movers' next answer is always there already."""
+        streams = self.busy()
+        path, body, tokens, want = self.request(random.Random(6), 'text', True, prompt='one more', most=20, sampled=False)
+        before, asked = streams[0].bytes.count(b'\n\n'), time.monotonic()
+        answer = Answer(path, body, limit=60 * SLOWER)
+        answer.until(1)
+        took = time.monotonic() - asked
+        # The first stream has had a token in each pass. Read what came until now, and one pass more.
+        streams[0].until(streams[0].bytes.count(b'\n\n') + 1)
+        passes = streams[0].bytes.count(b'\n\n') - before
+        print(f'after {passes} passes, {took:.2f} s ... ', end='', file=sys.stderr, flush=True)
+        self.assertLess(passes, 60, f'the first word came after {took:.1f} s')
+        self.check(answer.whole(), want, tokens, 'text', True)
+        for stream in streams: stream.leave()
+        self.works()
+        self.stop()
+
+    @unittest.skipUnless(STRACE or SLOWER > 1, 'this needs strace, or an engine that is slow')
+    def test_a_stop_while_rank_0_is_busy(self):
+        """A stop comes through as well. The streams have 5 seconds more, and then an error."""
+        streams = self.busy()
+        # Somebody has to read, or rank 0 gives the clients up.
+        for stream in streams: threading.Thread(target=stream.whole, daemon=True).start()
+        began = time.monotonic()
+        self.stop()
+        took = time.monotonic() - began
+        print(f'it took {took:.1f} s ... ', end='', file=sys.stderr, flush=True)
+        self.assertLess(took, 12 * SLOWER)
+
     @unittest.skipUnless(STRACE, 'this needs strace')
     def test_held_in_a_turn(self):
         """Rank 0 is held for 35 seconds while it prepares a request and the others work on an order. They have 30 for
