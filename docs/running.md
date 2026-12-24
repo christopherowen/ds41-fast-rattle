@@ -23,6 +23,9 @@ git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d
 python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
 ```
 
+An image for containers that has these packages already does as well. The programs need no network then, and the checkpoint
+can be mounted so that nothing can write to it.
+
 The second step of its `docs/running.md` has the command that downloads the checkpoint. Then:
 
 ```sh
@@ -33,7 +36,9 @@ cp "$MODEL/tokenizer.json" "$PACK/tokenizer.json"
 python3 -B pack/export_engram_hash_1214.py --tokenizer "$PACK/tokenizer.json" --out-dir "$PACK"
 ```
 
-ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes. Every node needs
+On a Spark with the checkpoint on its own disk, the packs of all four ranks took 5 minutes, and the tables as long. The
+programs needed less than 400 MiB of memory and no GPU. Together it is 530 GB, and what one node needs is 132 GB. ds41-fast
+plans with 600 GB, and 150 GB on each of the other nodes. Every node needs
 `pack_manifest.json`, `tokenizer.json` and `engram_hash_meta_1214.bin`, and of the large files those of its rank:
 `rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
 mover makes the same from the pack when it starts.
