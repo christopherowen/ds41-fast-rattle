@@ -74,21 +74,21 @@ at: 0, len: len / 2 }
     me ^ area
 
 ----
-    let to = (me + step + 1) % 4;
+    let to = (me + far) % 4;
 =>
-    let to = (me + step) % 4;
+    let to = (me + 4 - far) % 4;
 ----
-        return (partner(me, step), step);
+        Way::Phases => (partner(me, step), step),
 =>
-        return (partner(me, step), 2 - step);
+        Way::Phases => (partner(me, step), 2 - step),
 ----
 Some((me ^ rank) - 1) }
 =>
 Some((me ^ rank) % 3) }
 ----
-    flags % 2 == 1 && len >= BOTH_RAILS
+    flags % 2 == 1 && len >= if cables { BOTH_CABLES } else { BOTH_RAILS }
 =>
-    flags % 2 == 1 && len > BOTH_RAILS
+    flags % 2 == 1 && len > if cables { BOTH_CABLES } else { BOTH_RAILS }
 ----
         Some(Piece { from: piece.from + half,
 =>
@@ -133,3 +133,51 @@ len: half }),
     } else {
         me ^ 3
     }
+----
+len >= if cables { BOTH_CABLES } else { BOTH_RAILS }
+=>
+len >= if cables { BOTH_RAILS } else { BOTH_CABLES }
+----
+        if cables { Way::TwoPhases } else { Way::Phases }
+=>
+        if cables { Way::Phases } else { Way::Phases }
+----
+cables && op != 4 && op != 6 && op != 8 {
+=>
+cables && op != 4 && op != 6 {
+----
+Way::Turns => after(me, step + 1),
+=>
+Way::Turns => after(me, 3 - step),
+----
+if step == 0 { 2 } else if step == 1 { 1 } else { 3 }
+=>
+if step == 0 { 2 } else if step == 1 { 3 } else { 1 }
+----
+if step == 0 { 0 } else if step == 1 { 2 } else { 1 }
+=>
+if step == 0 { 0 } else if step == 1 { 1 } else { 2 }
+----
+            (partner(me, area), area)
+=>
+            (partner(me, area), step)
+----
+    op == 8 && in_phases && cables && both
+=>
+    op == 8 && in_phases && cables
+----
+((me + 3) % 4, (me + step) % 4)
+=>
+((me + 3) % 4, (me + 4 - step) % 4)
+----
+((me + 1) % 4, (me + 4 - step) % 4)
+=>
+((me + 2) % 4, (me + 4 - step) % 4)
+----
+    (to, (to ^ from) - 1, source(me, from))
+=>
+    (to, (to ^ me) - 1, source(me, from))
+----
+(to ^ from) - 1, source(me, from))
+=>
+(to ^ from) - 1, source(me, to))

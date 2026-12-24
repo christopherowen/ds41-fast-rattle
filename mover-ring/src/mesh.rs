@@ -7,14 +7,16 @@
 
 #![forbid(unsafe_code)]
 
+use crate::cables;
 use crate::error::{During, Error, Result};
-use crate::hosts::Hosts;
+use crate::hosts::{Hosts, Pairs};
 use crate::layout::{PEERS, RANKS, SLAB, checksum, fault};
-use crate::link::{Card, Cards, Gid, Link, Messages, PATIENCE, Patience};
+use crate::link::{self, Card, Cards, Gid, Link, PATIENCE, Patience};
 use crate::memory::Memory;
 use crate::rounds::{BOTH_RAILS, ONE_PHASE, partner};
-use crate::serve::{Counts, Cpus, Server};
+use crate::serve::{Counts, Cpus, Server, Wires};
 use crate::slab::Slab;
+use crate::sparknet::{self, Host, Writer};
 use crate::{check, drive};
 use std::sync::Arc;
 
@@ -138,11 +140,19 @@ impl Opened {
     }
 }
 
+/// What connects a rank with the others, beside what the ring's thread has.
+enum Net {
+    /// Links to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, through a switch.
+    Switch([Link; PEERS]),
+    /// Cables to the rank before and the one after. The first field goes first when this ends.
+    Cables(sparknet::Messages, Box<Host>),
+}
+
 /// One rank of the running ring.
 pub struct Mesh {
     me: u32,
     server: Option<Server>,
-    links: [Link; PEERS],
+    net: Net,
     slab: Arc<Slab>,
 }
 
@@ -150,10 +160,27 @@ impl Mesh {
     /// Starts the thread that serves the kernels. `links` lead to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, and both ends
     /// of each are connected and bound to each other's slabs.
     pub fn start(me: u32, mut links: [Link; PEERS], slab: Arc<Slab>, cpus: Option<Cpus>) -> Result<Self> {
+        for (area, link) in links.iter_mut().enumerate() {
+            link.leads_to(partner(me, area as u32));
+        }
         let direct = links.iter_mut().filter_map(Link::take_direct).collect::<Vec<_>>();
-        let Ok(direct) = direct.try_into() else { return Err(Error("a link is in use".into())) };
-        let server = Server::start(me, slab.clone(), direct, cpus)?;
-        Ok(Self { me, server: Some(server), links, slab })
+        let Ok(direct) = <[_; PEERS]>::try_from(direct) else { return Err(Error("a link is in use".into())) };
+        let direct = Box::new(direct);
+        let server = Server::start(me, slab.clone(), Wires::Switch(direct), cpus)?;
+        Ok(Self { me, server: Some(server), net: Net::Switch(links), slab })
+    }
+
+    /// The same for a ring of cables. All three parts of its net are connected and run.
+    pub fn with_cables(
+        me: u32,
+        writer: Writer,
+        messages: sparknet::Messages,
+        host: Host,
+        slab: Arc<Slab>,
+        cpus: Option<Cpus>,
+    ) -> Result<Self> {
+        let server = Server::start(me, slab.clone(), Wires::Cables(writer), cpus)?;
+        Ok(Self { me, server: Some(server), net: Net::Cables(messages, Box::new(host)), slab })
     }
 
     pub fn me(&self) -> u32 {
@@ -164,12 +191,32 @@ impl Mesh {
         &self.slab
     }
 
+    /// Fails if the ring has stopped, and says why: `check_ring_fault`.
+    ///
+    /// The threads that pass things on for other ranks may find a broken cable that this rank's own writes don't need.
+    /// Then this stops the ring.
+    pub fn is_well(&self) -> Result<()> {
+        if let Net::Cables(messages, host) = &self.net
+            && let Some(why) = messages.trouble().or_else(|| host.trouble())
+        {
+            self.slab.note(why);
+            self.slab.stop_for(fault::NETWORK);
+        }
+        self.slab.is_well()
+    }
+
     /// Lets the CPUs of all ranks exchange something. If it fails, then the ring stops too, because the ranks no longer
     /// agree.
     pub fn hosts<T>(&mut self, work: impl FnOnce(&mut Hosts<'_>) -> Result<T>) -> Result<T> {
-        self.slab.is_well()?;
-        let done = work(&mut Hosts { me: self.me, links: &mut self.links });
+        self.is_well()?;
+        let me = self.me;
+        let done = work(&mut match &mut self.net {
+            Net::Switch(links) => Hosts::Pairs(Pairs { me, links }),
+            Net::Cables(_, host) => Hosts::Ring(cables::Ring { me, host }),
+        });
         if let Err(error) = &done {
+            // The thread may have stopped the ring before. Then that is the reason.
+            self.slab.is_well()?;
             self.slab.note(error.0.clone());
             self.slab.stop_for(fault::NETWORK);
         }
@@ -185,20 +232,20 @@ impl Mesh {
         if !messages {
             return Ok(());
         }
-        // One of each pair sends. A queue pair that takes its answers works in both directions.
-        let none = |rank| Error(format!("there are no messages to rank {rank}"));
-        for rank in me + 1..RANKS as u32 {
-            self.messages(rank).ok_or_else(|| none(rank))?.send(&me.to_le_bytes(), 0)?;
+        // One of each pair sends. A queue pair that takes its answers works in both directions. With cables only rank 0
+        // has something to say.
+        let senders = if let Net::Switch(_) = self.net { RANKS as u32 } else { 1 };
+        let to = if me < senders { me + 1..RANKS as u32 } else { 0..0 };
+        for rank in to.clone() {
+            self.send(rank, &me.to_le_bytes(), 0)?;
         }
-        for rank in me + 1..RANKS as u32 {
-            let link = self.messages(rank).ok_or_else(|| none(rank))?;
-            link.sent()?;
-            link.answered();
+        for rank in to {
+            self.sent(rank, 0)?;
+            self.answered(rank)?;
         }
-        for rank in 0..me {
-            let (link, mut heard) = (self.messages(rank).ok_or_else(|| none(rank))?, Vec::new());
-            let mut patience = Patience::new(PATIENCE);
-            while !link.take(0, &mut heard)? {
+        for rank in 0..me.min(senders) {
+            let (mut patience, mut heard) = (Patience::new(PATIENCE), Vec::new());
+            while !self.take(rank, 0, &mut heard)? {
                 check!(patience.lasts(), "no message came from rank {rank}");
             }
             check!(heard == rank.to_le_bytes(), "the message of rank {rank} says {heard:?}");
@@ -206,10 +253,53 @@ impl Mesh {
         Ok(())
     }
 
-    /// The queue pair for messages to or from another rank, if this rank could set it up. See `Link::messages` for what
-    /// the ranks have to agree on first.
-    pub fn messages(&mut self, rank: u32) -> Option<&mut Messages> {
-        self.links.get_mut(((self.me ^ rank) as usize).checked_sub(1)?)?.messages()
+    /// The link to another rank for messages, if this rank could set it up. See `Link::messages` for what the ranks
+    /// have to agree on first.
+    fn link(links: &mut [Link; PEERS], me: u32, rank: u32) -> Result<&mut link::Messages> {
+        let link = ((me ^ rank) as usize).checked_sub(1).and_then(|area| links.get_mut(area));
+        link.and_then(Link::messages).ok_or_else(|| Error(format!("there are no messages to rank {rank}")))
+    }
+
+    /// The most bytes of a message.
+    pub fn longest_message(&self) -> usize {
+        if let Net::Switch(_) = self.net { link::MESSAGE } else { sparknet::MESSAGE }
+    }
+
+    /// Sends a message to another rank. They are numbered from 0 on, for each rank by itself. With cables only rank 0
+    /// can send any.
+    pub fn send(&mut self, to: u32, text: &[u8], seq: u32) -> Result<()> {
+        match &mut self.net {
+            Net::Switch(links) => Self::link(links, self.me, to)?.send(text, seq),
+            Net::Cables(messages, _) => messages.send(to, text, seq),
+        }
+    }
+
+    /// Waits until the last message to a rank has gone out, which was number `seq`.
+    pub fn sent(&mut self, to: u32, seq: u32) -> Result<()> {
+        match &mut self.net {
+            Net::Switch(links) => Self::link(links, self.me, to)?.sent(),
+            Net::Cables(messages, _) => messages.sent(to, seq),
+        }
+    }
+
+    /// A rank has answered all messages up to now.
+    pub fn answered(&mut self, rank: u32) -> Result<()> {
+        match &mut self.net {
+            Net::Switch(links) => Self::link(links, self.me, rank)?.answered(),
+            Net::Cables(messages, _) => messages.answered(rank)?,
+        }
+        Ok(())
+    }
+
+    /// Takes message `seq` of another rank if it is there, and puts it into `to`.
+    pub fn take(&mut self, from: u32, seq: u32, to: &mut Vec<u8>) -> Result<bool> {
+        match &mut self.net {
+            Net::Switch(links) => Self::link(links, self.me, from)?.take(seq, to),
+            Net::Cables(messages, _) => {
+                check!(from == 0, "no messages come from rank {from}");
+                messages.take(seq, to)
+            }
+        }
     }
 
     /// Waits until all that the kernels asked for has gone out.
@@ -224,13 +314,17 @@ impl Mesh {
     /// Ends the thread and all connections, and returns the slab. No card uses it any more. The kernels have to be done
     /// before it goes.
     pub fn close(mut self) -> Arc<Slab> {
+        if let Net::Cables(_, host) = &mut self.net {
+            host.part();
+        }
         self.end();
         self.slab.clone()
     }
 
     fn end(&mut self) {
-        if let Some(direct) = self.server.take().and_then(Server::stop) {
-            for (link, direct) in self.links.iter_mut().zip(direct) {
+        let wires = self.server.take().and_then(Server::stop);
+        if let (Some(Wires::Switch(direct)), Net::Switch(links)) = (wires, &mut self.net) {
+            for (link, direct) in links.iter_mut().zip(*direct) {
                 link.return_direct(direct);
             }
         }

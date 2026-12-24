@@ -1,6 +1,7 @@
 // The sends of the kernels that don't run in a stand-in with `live.cpp`: those that multiply rows with the weights of
 // the experts and of the attention's last product, and then tell the ring's thread that the results are in the slab.
-// They are too slow to be interpreted. Without their sends, the next kernel of the ring waits until it gives up.
+// They are too slow to be interpreted. Without their sends, the next kernel of the ring waits until it gives up. With
+// TRACE_NO_COPIES, `project_queries_*` of the streams is one of them too.
 //
 // Here they only do that last part, as `kernels/moe/src/wire.rs` has it. They send what lies in the slab, so that this
 // shows who sends and who waits, and nothing about the numbers.
@@ -19,7 +20,7 @@
 namespace {
 
 constexpr uint64_t kSlots = 3, kHidden = 5120;
-constexpr uint32_t kTwoWaves = 12, kEarlyReader = 1u << 31;
+constexpr uint32_t kGatherHalves = 7, kTwoWaves = 12, kEarlyReader = 1u << 31;
 
 // A word at `offset`. The offsets are those that `kernels/ring/src/state.rs` checks for `Control`, `Slot` and `State`.
 template <class T> T& word(uint64_t start, size_t offset) { return *reinterpret_cast<T*>(start + offset); }
@@ -55,14 +56,17 @@ struct Ring {
 
     // `State::signal`, and `Wire::begin` for two waves.
     void order(uint32_t op, uint32_t flags, uint32_t rows, uint32_t split) const {
+        order(op, flags, rows, split, rows * kHidden, 4);
+    }
+    void order(uint32_t op, uint32_t flags, uint32_t rows, uint32_t split, uint64_t count, uint32_t width) const {
         const uint64_t next = seq() + 1;
         if (!has_room(next)) { failed() = 1; return; }
         const size_t at = slot_of(next);
         const uint64_t slot = this->slot(at);
         word<uint32_t>(slot, 256) = op;
         word<uint32_t>(slot, 260) = flags & ~kEarlyReader;
-        word<uint64_t>(slot, 264) = rows * kHidden;
-        word<uint32_t>(slot, 272) = 4;
+        word<uint64_t>(slot, 264) = count;
+        word<uint32_t>(slot, 272) = width;
         word<uint32_t>(state, 168 + 4 * at) = op;
         word<uint32_t>(state, 180 + 4 * at) = flags;
         if (op == kTwoWaves) {
@@ -115,10 +119,13 @@ const std::map<std::string, Sends>& all() {
     static const Sends packed = [](const Arguments& it) {
         if (it[40] & 1) it.ring(29).order(it[38], it[39], it[21], 0); else it.ring(29).waves(4);
     };
+    // These may also run without the ring.
+    static const Sends at_once_or_not = [](const Arguments& it) { if (it[32] == 1 && it[36] == 1) at_once(it); };
+    static const Sends packed_or_not = [](const Arguments& it) { if (it[30] == 1) packed(it); };
     static const std::map<std::string, Sends> those = {
-        {"last_16_waves", began}, {"up_early", begins}, {"down_early_8", at_once}, {"down_early_16", both},
-        {"down_early_32", both}, {"few_8_early", packed}, {"many_16_early", packed}, {"many_32", packed},
-        {"many_48", packed},
+        {"last_16_waves", began}, {"last_32_waves", began}, {"up_early", begins}, {"down_early_8", at_once},
+        {"down_8", at_once_or_not}, {"down_early_16", both}, {"down_early_32", both}, {"few_8_early", packed},
+        {"few_8", packed_or_not}, {"many_16_early", packed}, {"many_32", packed}, {"many_48", packed},
     };
     return those;
 }
@@ -128,15 +135,23 @@ const std::map<std::string, Sends>& all() {
 namespace trace {
 
 std::function<void()> sent(const Launch& l) {
+    // `project_share` counts its blocks together with these, and whichever is last sends. Here it is always this one.
+    // Its rows are of BF16 numbers, and it may run without the ring.
+    static const Sends queries = [](const Arguments& it) {
+        if (it[17] != 1) return;
+        const uint64_t count = it.values[24] ? it.values[24] : uint64_t{it[27]} * (it[28] + it[29]);
+        it.ring(14).order(kGatherHalves, it[22], 0, 0, count, 2);
+    };
     const auto found = all().find(l.kernel->symbol);
-    if (found == all().end()) return {};
+    const bool asks = l.kernel->symbol.rfind("project_queries_", 0) == 0;
+    if (found == all().end() && !asks) return {};
     Arguments it;
     for (size_t i = 0; i < l.kernel->sizes.size(); ++i) {
         uint64_t value = 0;
         std::memcpy(&value, l.arguments[i], std::min<size_t>(l.kernel->sizes[i], 8));
         it.values.push_back(value);
     }
-    return [send = found->second, it] { send(it); };
+    return [send = asks ? queries : found->second, it] { send(it); };
 }
 
 }  // namespace trace
