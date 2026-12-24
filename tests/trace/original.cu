@@ -482,6 +482,10 @@ int main(int argc, char** argv) {
         for (int s = 0; s < slots; ++s) add(r, s, rt.kv_pool().slot_seq_len(s), 1);
         forward(r, {});
     });
+    // Short prompts on both sides of each number of rows at which some kernel, its grid or an order changes.
+    for (int length : {1, 2, 3, 4, 8, 9, 16, 17, 32, 33, 48, 49, 64, 65, 96, 97, 128, 129, 159, 160, 192, 193, 256,
+                       257, 512, 513, 639, 640, 641})
+        run("prefill_" + std::to_string(length), [&] { prefill(52, length, 16384); });
     // One more slab of pages than at the start, and its memory goes back again.
     run("map", [] { need(rt.kv_pool().vmm_map_slabs({4}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
     run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({4}, rt.stream()), "unmap"); });

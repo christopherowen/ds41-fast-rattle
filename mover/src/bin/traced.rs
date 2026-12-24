@@ -1,6 +1,6 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
-//! which rank this is, as for ds41-fast.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
+//! says which rank this is, as for ds41-fast.
 //!
 //! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
 
@@ -817,6 +817,13 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         let rows: Vec<_> = (0..count).map(|slot| (slot, all.length(slot), 1)).collect();
         let work = all.work(Kind::Decode, &rows);
         all.run(&work, 0, SAMPLE)?;
+    }
+    for length in [
+        1, 2, 3, 4, 8, 9, 16, 17, 32, 33, 48, 49, 64, 65, 96, 97, 128, 129, 159, 160, 192, 193, 256, 257, 512, 513, 639,
+        640, 641,
+    ] {
+        all.phase(&format!("prefill_{length}"));
+        all.prompt(52, length)?;
     }
     all.phase("map");
     all.order(Order::Map { slabs: vec![4] })?;

@@ -26,6 +26,8 @@ const FEW: usize = 16;
 /// Prompts with so many rows have both steps of the experts at the same time. `kLptMinM` and `kLptAutoMaxM`.
 const LEAST: usize = 4;
 const AT_ONCE: usize = 32;
+/// Up to so many rows, the second step takes 16 rows of an expert at once, and for more rows 32.
+const NARROW: usize = 48;
 /// Up to so many rows, kernels start before the one in front of them has ended. `decode_pdl_enabled`.
 const EARLY: usize = 16;
 /// From so many rows on, the experts with many rows are apart from those with few.
@@ -504,20 +506,26 @@ impl Experts {
                 )?
             }};
         }
-        match waves {
-            Some(quarters) => {
+        macro_rules! launch_with_waves {
+            ($name:ident, $prepare:ident, $blocks:literal, $quarters:expr) => {{
                 let memory = ring.memory()?;
                 launch!(
-                    last_16_waves,
-                    prepare_last_16_waves,
-                    144,
+                    $name,
+                    $prepare,
+                    $blocks,
                     memory.control()?,
                     memory.state()?,
                     memory.waves()?,
                     memory.slab()?,
-                    quarters
-                );
+                    $quarters
+                )
+            }};
+        }
+        match waves {
+            Some(quarters) if count <= NARROW => {
+                launch_with_waves!(last_16_waves, prepare_last_16_waves, 192, quarters);
             }
+            Some(quarters) => launch_with_waves!(last_32_waves, prepare_last_32_waves, 144, quarters),
             None if count < LEAST => {
                 launch!(
                     last_8_early,
@@ -532,8 +540,8 @@ impl Experts {
             }
             None => {
                 launch!(
-                    last_16,
-                    prepare_last_16,
+                    last_32,
+                    prepare_last_32,
                     144,
                     stream.nothing_mut::<u8>()?.shared()?,
                     stream.nothing_mut::<u8>()?.shared()?,
