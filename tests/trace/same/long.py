@@ -86,6 +86,8 @@ def update_twice(l):
     streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, stride = l.arguments
     m = int(rows)
     assert (width, bands) == ('5120', '0') and stride in ('0', rows)
+    # For `deal_streams` in `same/moves.py`.
+    same.block = streams, m
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
                             second_after, 4 * m, second_matrix, 16 * m, 640, m]
 
@@ -114,17 +116,21 @@ def mapped_product(l):
     if l.template[:2] == ['128', '128']:
         # A rank makes its own heads for all rows, or all heads for its own rows.
         assert n in ('8192', '32768') and k == '1280', l.arguments
-        assert l[8:18] == ['0', '0', '1280', '1280', '0', n, '0', '0', '0', '0']
+        assert l[9:18] == ['0', '1280', '1280', '0', n, '0', '0', '0', '0']
+        first = int(l[8])
+        assert first % 8192 == 0 and first + int(n) <= 32768, l.arguments
         return 'mapped_queries', [x, w, x_scales, 20 * rows, w_scales, 32768 * 1280 // 2048, to, int(n) // 8 * rows, m,
-                                  n, k, 0, l[19], rows, l[20], 32]
+                                  n, k, first, l[19], rows, l[20], 32]
     assert l.template == '128, 256, 128, 2, 1, true, true, false, false, false'.split(', ') and to == '0'
     # The groups are in the third dimension of the grid, and here they are in the second.
     x_blocks, high, groups = map(int, l.grid.split('x'))
     l.grid = f'{x_blocks}x{high * groups}'
     w_row, _, width, x_stride, x_group, y_stride, y_group, w_group, codes, codes_scales = l[8:18]
-    assert (w_row, width, x_stride, y_stride) == ('0', '4096', str(4096 * groups), str(1024 * groups)), l.arguments
+    assert (width, x_stride, y_stride) == ('4096', str(4096 * groups), str(1024 * groups)), l.arguments
+    # Each rank has some of the eight groups, and the rows of the matrix that belong to them.
+    assert int(w_row) in range(0, 8192, 1024 * groups), l.arguments
     return 'mapped_codes', [x, w, x_scales, 64 * groups * rows, w_scales, 8192 * 4096 // 2048, codes,
-                            256 * groups * rows, codes_scales, 32 * groups * rows, m, n, k, 0, x_stride, x_group,
+                            256 * groups * rows, codes_scales, 32 * groups * rows, m, n, k, w_row, x_stride, x_group,
                             y_stride, y_group, w_group, high]
 
 @same.launch('rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel')
