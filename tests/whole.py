@@ -9,7 +9,10 @@ wouldn't take. It needs neither a GPU nor network cards.
 
 What a client should get is computed apart: `tests/play/alone.cpp` runs the toy model one token at a time, and this
 script writes the prompts, reads the tokens and cuts the text by itself. So nothing here asks the engine what is
-right."""
+right.
+
+Environment: `SLOWER=5` gives everything five times as long. `STAND_INS` is a directory with `mover` and `alone`, if they
+are compiled already."""
 
 import codecs
 import contextlib
@@ -33,8 +36,10 @@ HERE = Path(__file__).resolve().parent
 LAUNCH = HERE.parent / 'launch'
 ENGINE = None
 PORT, MEETING = 18299, 29710
+# An emulated computer needs more time for everything: so many times as much.
+SLOWER = int(os.environ.get('SLOWER', 1))
 # The time for things that take a moment. The machine may be busy.
-SOON = 60
+SOON = 60 * SLOWER
 
 SSH = '''#!/bin/bash
 # HOST COMMAND: the host is a directory.
@@ -216,6 +221,9 @@ def runs(pid):
 class Whole(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if 'STAND_INS' in os.environ:
+            cls.built = Path(os.environ['STAND_INS']).resolve()
+            return
         cls.built = Path(tempfile.mkdtemp(prefix='whole-'))
         cls.addClassCleanup(shutil.rmtree, cls.built, ignore_errors=True)
         for name, source in ('mover', 'process'), ('alone', 'alone'):
@@ -244,7 +252,8 @@ class Whole(unittest.TestCase):
             'DS41_HOSTS': 'node0 node1 node2 node3', 'DS41_SSH': str(self.nodes / 'ssh'), 'NODES': str(self.nodes),
             'DS41_PEERS': ','.join([f'127.0.0.1:{MEETING}'] * 4), 'DS41_PORT': str(PORT), 'DS41_PREBOOT_COMPACT': '0',
             'DS41_MAX_SLOTS': '6', 'DS41_KV_TOKENS': '400000', 'DS41_MAX_MODEL_LEN': '100000',
-            'DS41_KV_FLOOR_MIB': '3072', 'DS41_STOP_TIMEOUT': '20', 'DS41_HEALTH_TIMEOUT': '180',
+            'DS41_KV_FLOOR_MIB': '3072', 'DS41_STOP_TIMEOUT': str(20 * SLOWER),
+            'DS41_HEALTH_TIMEOUT': str(180 * SLOWER),
         }
         self.model = None
 
@@ -267,7 +276,7 @@ class Whole(unittest.TestCase):
     def logs(self):
         return ''.join(f'\n---- rank {rank}\n{self.log(rank)[-3000:]}' for rank in range(4))
 
-    def call(self, script, *args, limit=600, **settings):
+    def call(self, script, *args, limit=600 * SLOWER, **settings):
         env = {name: value for name, value in os.environ.items() if not name.startswith('DS41_')}
         done = subprocess.run(['bash', LAUNCH / script, *args], env={**env, **self.settings, **settings},
                               capture_output=True, text=True, timeout=limit)
@@ -317,7 +326,7 @@ class Whole(unittest.TestCase):
                     with contextlib.suppress(ProcessLookupError): os.kill(pid, signal.SIGKILL)
 
     def ends(self, pid, seconds):
-        end = time.time() + seconds
+        end = time.time() + seconds * SLOWER
         while runs(pid) and time.time() < end: time.sleep(0.05)
         self.assertFalse(runs(pid), f'process {pid} still runs' + self.logs())
 
@@ -341,7 +350,7 @@ class Whole(unittest.TestCase):
         """Compares an answer with what it should be. `cached` is how many tokens may have been there, at least."""
         if answer.status is None:
             # The engine is gone. The keepers soon write how it ended.
-            time.sleep(5)
+            time.sleep(5 * SLOWER)
             self.fail(self.logs())
         self.assertEqual(answer.status, 200, answer.bytes)
         text, thought, why, usage = getattr(self, f'{kind}_{"stream" if streams else "whole"}')(answer)
@@ -752,7 +761,7 @@ class Whole(unittest.TestCase):
 
     def test_a_mover_that_hangs(self):
         self.start()
-        found = self.open_ones(limit=200)
+        found = self.open_ones(limit=200 * SLOWER)
         os.kill(self.child(2, 'mover'), signal.SIGSTOP)
         self.fails_together(150)
         self.hear_of_the_end(found)
@@ -761,7 +770,8 @@ class Whole(unittest.TestCase):
         (self.home(2) / 'silent').touch()
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text('toy 99 639 9999 0 1\n')
-        status, said = self.call('start.sh', DS41_HEALTH_TIMEOUT='25', DS41_STOP_TIMEOUT='5')
+        status, said = self.call('start.sh', DS41_HEALTH_TIMEOUT=str(25 * SLOWER),
+                                 DS41_STOP_TIMEOUT=str(5 * SLOWER))
         self.assertEqual(status, 1, said)
         self.assertIn('is stopped again', said)
         self.nothing_runs()
