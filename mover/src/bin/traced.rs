@@ -914,6 +914,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("prefill_301_and_50");
     all.chunks(51, 351, 301)?;
+    all.phase("prefill_36100");
+    all.chunks(51, 36100, 9000)?;
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;

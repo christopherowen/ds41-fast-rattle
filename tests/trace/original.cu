@@ -501,6 +501,10 @@ int main(int argc, char** argv) {
         run("prefill_2x" + std::to_string(count), [&] { prefill(51, 2 * count, count); });
     // The prompt's last 128 rows are in both chunks.
     run("prefill_301_and_50", [] { prefill(51, 351, 301); });
+    // 100 tokens come after the fourth chunk. So in the upper layers it has too few rows for the ranks to share, and they
+    // tell each other what layers 20 to 32 have chosen. From 32768 tokens on layer 20 also chooses the blocks of entries
+    // that those after it search, and these go around too.
+    run("prefill_36100", [] { prefill(51, 36100, 9000); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });
