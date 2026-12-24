@@ -4,10 +4,10 @@ from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌
 use Rattle.rounds.crate.needs {𝓁} as goal
 from Rattle.rounds.crate.proofs.Order use is-safe
 from Rattle.rounds.crate.proofs.Ranks use
-    alone, differ, each-once, halves-land, held-once, hop-back, lands, partner-back, scattered-fits, scattered-once,
+    alone, differ, each-once, halves-land, held-once, hop-back, lands, pair-once, partner-back, scattered-fits, scattered-once,
       source-there, turn-from-me
 from Rattle.rounds.crate.proofs.Shares use all-chunks, all-shares, first-fits, second-fits
-from Rattle.rounds.specs use Piece_fits, first, hop, landed, partner, piece, posts_of, second, source, span, turn
+from Rattle.rounds.specs use Piece_fits, count, first, held, hop, landed, partner, piece, posts_of, second, source, span, turn
 from RattleGenerated.Prelude use Some, inl, inr
 from std.Bool use false, true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -118,6 +118,16 @@ hop-returns-clause-back it =
     let (here, few) = it.requires.inside in
     let is : hop it.args.me it.args.step ≡ it.if-step-eq0.value = grind_qf in
     subst (λ to. hop to it.args.step ≡ it.args.me) is (hop-back it.args.me here it.args.step few)
+
+pub host_steps-returns-clause-pair : goal.host_steps-returns-clause-pair-goal
+host_steps-returns-clause-pair it pair here rank few =
+    let is : 1 ≡ it.if-me-ranks.value = grind_qf in
+    subst (λ n. count rank (held n it.args.me) ≡ 1) is (pair-once it.args.me here rank few)
+
+pub host_steps-returns-clause-four : goal.host_steps-returns-clause-four-goal
+host_steps-returns-clause-four it four here rank few =
+    let is : 2 ≡ it.if-me-ranks.value = grind_qf in
+    subst (λ n. count rank (held n it.args.me) ≡ 1) is (held-once it.args.me here rank few)
 
 pub hop-returns-clause-each_once : goal.hop-returns-clause-each_once-goal
 hop-returns-clause-each_once it = held-once it.args.me it.requires.inside.0

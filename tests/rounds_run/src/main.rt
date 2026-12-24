@@ -13,12 +13,13 @@
 //! - 3, a long `len`. The answer is whether the next operation may be asked for ahead.
 //! - 4, `me`. The answer is whom it exchanges with, first and then, and the quarters that it sends.
 //! - 5, `me`, `rank`. The answer is where `me` has the piece of `rank`, or 3 if that is its own.
+//! - 6, `ranks`, `me`. The number of host exchanges, then each peer and block (sent, received, length in ranks).
 
 #![targets("x86_64-linux")]
 
 use rounds::{
-    around, both_rails, check, chunk, goes_around, halves, hop, may_overlap, op_for_sum, quarter_sent, source, turn,
-    way, Job, Piece,
+    around, both_rails, check, chunk, goes_around, halves, hop, host_block, host_steps, may_overlap, op_for_sum,
+    quarter_sent, source, turn, way, Job, Piece,
 };
 use std::io;
 use std::vec::Vec;
@@ -49,6 +50,16 @@ fn main() -> u8 {
             put(&mut output, quarter_sent(me, 0));
             put(&mut output, quarter_sent(me, 1));
             put(&mut output, quarter_sent(me, 2));
+        } else if kind == 6 {
+            let (ranks, me) = (next(&input, &mut at), next(&input, &mut at));
+            let steps = host_steps(ranks, me);
+            put(&mut output, steps);
+            if steps > 0 {
+                exchange(&mut output, me, 0);
+            }
+            if steps == 2 {
+                exchange(&mut output, me, 1);
+            }
         } else {
             let (me, rank) = (next(&input, &mut at) % 4, next(&input, &mut at) % 4);
             put(&mut output, match source(me, rank) {
@@ -58,6 +69,16 @@ fn main() -> u8 {
         }
     }
     write_output(output.as_slice())
+}
+
+fn exchange(output: &mut Vec<u8>, me: u32, step: u32)
+    requires inside { (me < 4) × (step < 2) }
+{
+    let (from, to, count) = host_block(me, step);
+    put(output, hop(me, step));
+    put(output, from);
+    put(output, to);
+    put(output, count);
 }
 
 fn plan(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {

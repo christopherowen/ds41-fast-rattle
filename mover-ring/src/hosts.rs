@@ -1,10 +1,11 @@
-//! What the CPUs of the four ranks exchange with each other: the functions of `ClusterMesh` in `06_cluster_mesh.cuh`
+//! What the CPUs of the ranks exchange with each other: the functions of `ClusterMesh` in `06_cluster_mesh.cuh`
 //! whose names start with `hypercube`, and `exchange_engram_sparse_a2a_268b`.
 //!
 //! All ranks call the same functions in the same order with the same sizes. If one of them fails, then the ranks no
 //! longer agree about what comes next, so the link refuses everything after it.
 //!
-//! `Pairs` does it here for ranks behind a switch, and `Ring` in `cables.rs` for a ring of cables.
+//! `Pairs` does it here for four ranks behind a switch, and `Ring` in `cables.rs` for a ring of cables.
+//! Two CPUs need only one link for a small gather or for argmax. See `Pair`.
 
 #![forbid(unsafe_code)]
 
@@ -12,7 +13,7 @@ use crate::cables::Ring;
 use crate::check;
 use crate::error::Result;
 use crate::link::{BUFFER, Exchanged, Link};
-use crate::rounds::{chunk, hop, partner, quarter_sent};
+use crate::rounds::{chunk, hop, host_block, host_steps, partner, quarter_sent};
 
 /// Bytes of a row of the Engram table, and the same with its number before it: `kPhysicalRowBytes` and
 /// `kSparseA2aEntryBytes`.
@@ -77,7 +78,7 @@ impl Hosts<'_> {
     /// `hypercube_allreduce_argmax`.
     pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
         match self {
-            Self::Pairs(pairs) => pairs.best(mine),
+            Self::Pairs(pairs) => pairs.cube()?.best(mine),
             Self::Ring(ring) => ring.best(mine),
         }
     }
@@ -85,7 +86,7 @@ impl Hosts<'_> {
     /// Everybody gets a few bytes of each rank, in the order of the ranks: `hypercube_allgather_host_small`.
     pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
         match self {
-            Self::Pairs(pairs) => pairs.small(mine),
+            Self::Pairs(pairs) => pairs.cube()?.small(mine),
             Self::Ring(ring) => ring.small(mine),
         }
     }
@@ -298,17 +299,90 @@ impl Pairs<'_> {
         Ok(())
     }
 
+    // Of the three links only those to me ^ 1 and me ^ 2 take part.
+    fn cube(&mut self) -> Result<Cube<'_, Link>> {
+        Cube::new(self.me, &mut self.links[..2])
+    }
+}
+
+/// Two CPUs with one connected link, to the other rank. Neither needs a GPU slab.
+/// Both must make the same calls in the same order. After an error the pair stops.
+pub struct Pair {
+    me: u32,
+    link: Link,
+    stopped: bool,
+}
+
+impl Pair {
+    /// Call on both sides after both have connected. Check the rank numbers before the first exchange of data.
+    pub fn start(me: u32, mut link: Link) -> Result<Self> {
+        check!(host_steps(2, me) == 1, "no rank {me} in a pair");
+        link.leads_to(me ^ 1);
+        let mut pair = Self { me, link, stopped: false };
+        let heard = pair.small(&me.to_le_bytes())?;
+        check!(heard.iter().copied().eq((0..2u32).flat_map(u32::to_le_bytes)), "the links cross: {heard:?}");
+        Ok(pair)
+    }
+
+    fn exchange<T>(&mut self, work: impl FnOnce(&mut Cube<'_, Link>) -> Result<T>) -> Result<T> {
+        check!(!self.stopped, "the pair stopped");
+        self.stopped = true;
+        let result = work(&mut Cube::new(self.me, std::slice::from_mut(&mut self.link))?)?;
+        self.stopped = false;
+        Ok(result)
+    }
+
+    /// As in `Hosts::best`, with one comparison per row.
+    pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
+        self.exchange(|cube| cube.best(mine))
+    }
+
+    /// Rank 0's bytes followed by rank 1's, as in `Hosts::small`.
+    pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
+        self.exchange(|cube| cube.small(mine))
+    }
+}
+
+trait Peer {
+    fn outgoing(&mut self) -> Result<&mut [u8]>;
+    fn trade(&mut self, len: usize) -> Result<&[u8]>;
+}
+
+impl Peer for Link {
+    fn outgoing(&mut self) -> Result<&mut [u8]> {
+        Link::outgoing(self)
+    }
+
+    fn trade(&mut self, len: usize) -> Result<&[u8]> {
+        Ok(self.exchange(len, false)?.got)
+    }
+}
+
+// One link per step, in order. Link i goes to me ^ (1 << i).
+struct Cube<'a, L> {
+    me: u32,
+    ranks: usize,
+    links: &'a mut [L],
+}
+
+impl<'a, L: Peer> Cube<'a, L> {
+    fn new(me: u32, links: &'a mut [L]) -> Result<Self> {
+        check!(matches!(links.len(), 1 | 2), "expected one or two links");
+        let ranks = 1 << links.len();
+        check!(host_steps(ranks, me) as usize == links.len(), "no rank {me} among {ranks}");
+        Ok(Self { me, ranks: ranks as usize, links })
+    }
+
     fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
         check!(mine.len() <= BUFFER / 16, "too many rows: {}", mine.len());
         if mine.is_empty() {
             return Ok(());
         }
-        for step in 0..2 {
-            let link = self.to(hop(self.me, step));
+        for link in &mut *self.links {
             for (to, candidate) in link.outgoing()?.as_chunks_mut::<16>().0.iter_mut().zip(mine.iter()) {
                 candidate.put(to);
             }
-            let got = link.exchange(16 * mine.len(), false)?.got;
+            let got = link.trade(16 * mine.len())?;
             for (candidate, from) in mine.iter_mut().zip(got.as_chunks::<16>().0) {
                 candidate.or(from);
             }
@@ -318,20 +392,73 @@ impl Pairs<'_> {
 
     fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
         let (me, each) = (self.me as usize, mine.len());
-        check!(2 * each <= BUFFER, "{each} bytes are too many");
-        let mut all = vec![0; 4 * each];
+        check!(each <= BUFFER / (self.ranks / 2), "{each} bytes are too many");
+        let mut all = vec![0; self.ranks * each];
         if each == 0 {
             return Ok(all);
         }
         all[me * each..(me + 1) * each].copy_from_slice(mine);
-        for step in 0..2 {
-            // In step 1 both have the bytes of two ranks, which lie side by side.
-            let wide = each << step;
-            let (from, to) = (me >> step, (me >> step) ^ 1);
-            let link = self.to(hop(self.me, step));
-            link.outgoing()?[..wide].copy_from_slice(&all[from * wide..(from + 1) * wide]);
-            all[to * wide..(to + 1) * wide].copy_from_slice(link.exchange(wide, false)?.got);
+        for (step, link) in self.links.iter_mut().enumerate() {
+            let (from, to, count) = host_block(self.me, step as u32);
+            let (from, to, wide) = (from as usize * each, to as usize * each, count as usize * each);
+            link.outgoing()?[..wide].copy_from_slice(&all[from..from + wide]);
+            all[to..to + wide].copy_from_slice(link.trade(wide)?);
         }
         Ok(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Other {
+        send: Vec<u8>,
+        expect: Vec<u8>,
+        reply: Vec<u8>,
+    }
+
+    impl Other {
+        fn new(expect: &[u8], reply: &[u8]) -> Self {
+            Self { send: vec![0; expect.len()], expect: expect.to_vec(), reply: reply.to_vec() }
+        }
+    }
+
+    impl Peer for Other {
+        fn outgoing(&mut self) -> Result<&mut [u8]> {
+            Ok(&mut self.send)
+        }
+
+        fn trade(&mut self, len: usize) -> Result<&[u8]> {
+            assert_eq!(len, self.reply.len());
+            assert_eq!(self.send, self.expect);
+            Ok(&self.reply)
+        }
+    }
+
+    #[test]
+    fn a_gather_sends_a_pair_only_with_four_ranks() {
+        let mut links = [Other::new(&[3], &[2]), Other::new(&[2, 3], &[0, 1])];
+        assert!(Cube::new(2, &mut links[..1]).is_err());
+        assert!(Cube::new(4, &mut links).is_err());
+        assert_eq!(Cube::new(1, &mut links[..1]).unwrap().small(&[3]).unwrap(), [2, 3]);
+        assert_eq!(Cube::new(3, &mut links).unwrap().small(&[3]).unwrap(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_second_comparison_gets_the_winner_of_the_first() {
+        let row = |token| Candidate { score: 1.0, token };
+        let bytes = |token| {
+            let mut out = [0; 16];
+            row(token).put(&mut out);
+            out
+        };
+        let mut links = [Other::new(&bytes(7), &bytes(5)), Other::new(&bytes(5), &bytes(3))];
+        let mut mine = [row(7)];
+        Cube::new(0, &mut links[..1]).unwrap().best(&mut mine).unwrap();
+        assert_eq!(mine, [row(5)]);
+        mine[0] = row(7);
+        Cube::new(0, &mut links).unwrap().best(&mut mine).unwrap();
+        assert_eq!(mine, [row(3)]);
     }
 }

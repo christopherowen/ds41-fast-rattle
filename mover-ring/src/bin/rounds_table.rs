@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 
 use mover_ring::rounds::{
-    Piece, around, both_rails, check, chunk, goes_around, halves, hop, may_overlap, op_for_sum, quarter_sent, source,
-    turn, way,
+    Piece, around, both_rails, check, chunk, goes_around, halves, hop, host_block, host_steps, may_overlap, op_for_sum,
+    quarter_sent, source, turn, way,
 };
 use std::io::{Read, Write};
 
@@ -92,6 +92,15 @@ fn main() -> std::io::Result<()> {
             4 => {
                 let me = input.next();
                 output.extend([hop(me, 0), hop(me, 1), quarter_sent(me, 0), quarter_sent(me, 1), quarter_sent(me, 2)]);
+            }
+            6 => {
+                let (ranks, me) = (input.next(), input.next());
+                let steps = host_steps(ranks, me);
+                output.push(steps);
+                for step in 0..steps {
+                    let (from, to, count) = host_block(me, step);
+                    output.extend([hop(me, step), from, to, count]);
+                }
             }
             _ => output.push(source(input.next(), input.next()).unwrap_or(3)),
         }

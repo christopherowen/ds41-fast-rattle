@@ -262,6 +262,23 @@ int main(int argc, char** argv) {
         if (!slabs[r].allocate_ring_slab(config)) stop("no memory");
     }
     Words in, expected;
+    // hypercube_allgather_host_small sends one rank at first, then a contiguous pair for four ranks.
+    for (uint32_t ranks : {0u, 1u, 2u, 3u, 4u, 5u, UINT32_MAX}) {
+        for (uint32_t me : {0u, 1u, 2u, 3u, 4u, UINT32_MAX}) {
+            all_asked.push_back({expected.size(), "host exchanges of rank " + std::to_string(me)
+                + " of " + std::to_string(ranks)});
+            in.insert(in.end(), {6, ranks, me});
+            if ((ranks != 2 && ranks != 4) || me >= ranks) {
+                expected.push_back(0);
+                continue;
+            }
+            expected.insert(expected.end(), {ranks / 2, me ^ 1, me, me ^ 1, 1});
+            if (ranks == 4) {
+                const uint32_t pair = me & ~1u;
+                expected.insert(expected.end(), {me ^ 2, pair, pair ^ 2, 2});
+            }
+        }
+    }
     size_t fixed = 0;
     for (const bool ring : {false, true}) {
         cables = ring;
