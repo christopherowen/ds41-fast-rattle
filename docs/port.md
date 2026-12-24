@@ -118,6 +118,12 @@ Not in it yet:
   work of each pass: the copies, the tokens, and the page tables as far as they changed. So there is nothing that the
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
+- **`stage`, a cut that comes too late.** The state after each row of a pass is in one buffer for all slots, and the next
+  pass writes over it. So a cut that keeps rows has to come before the next pass, whichever slots that is for, and only
+  after a pass of slots that write. `stage` and the mover refuse any other. The C++ only looks whether the last pass had
+  that many rows (`commit_slot_tap_from_batch`, `commit_dspark_window_from_batch`), and not whose they are. There the
+  order of the calls makes sure of it: rank 0 cuts in the step that ran the pass, and the other ranks when that command
+  comes, or before anything else of the next draft or pass.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
 - **`engram`, who exchanges the rows.** The mover's thread does it when a pass fetches them. In the C++ the threads that
   read also exchange the rows of decode passes, a little earlier.
