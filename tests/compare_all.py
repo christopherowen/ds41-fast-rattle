@@ -86,8 +86,10 @@ def build_and_run(name, ds41, programs, more, seed, made):
         # `responses` goes to the end of responses.rs, and the others to that of main.rs.
         (made / 'src/diff.rs').write_text((front / 'main.rs').read_text() + (tests / 'requests.rs').read_text())
         with open(made / 'src' / ('responses.rs' if name == 'responses' else 'diff.rs'), 'a') as end: end.write((tests / f'{name}_diff.rs').read_text())
-        return program, [['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', 'decode.o'],
-                         rustc('--test', 'src/diff.rs', '-C', 'link-arg=decode.o', '-o', 'diff'),
+        # `responses` has its own pictures in place of the original's decoder.
+        decoder = name != 'responses'
+        return program, [['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', 'decode.o']] * decoder + [
+                         rustc('--test', 'src/diff.rs', *['-C', 'link-arg=decode.o'] * decoder, '-o', 'diff'),
                          ['env', f'COUNT={count(ENDS[name])}', f'SEED={seed}', f'PROGRAM={program}', './diff', 'compares', '--nocapture']]
     if name == 'schema':
         for file in (front / 'json_schema.rs', tests / 'schema_diff.rs'): shutil.copy(file, made)
