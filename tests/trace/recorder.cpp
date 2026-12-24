@@ -266,8 +266,8 @@ std::string digest(const void* from, size_t bytes) {
         uint64_t start = 0;
         size_t size;
         int number;
-        const bool is = word >> 40 && word >> 47 == 0 &&
-                        whole(reinterpret_cast<const void*>(word), &start, &size, &number);
+        // A registered buffer can be above bit 47 on a Linux ARM64 host. Let the buffer table decide.
+        const bool is = word >> 40 && whole(reinterpret_cast<const void*>(word), &start, &size, &number);
         places.push_back(is ? word - start : word);
         some += word != 0;
         addresses += is;
