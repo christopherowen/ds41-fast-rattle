@@ -335,6 +335,31 @@ all ranks got the same orders, but for those of a `Map` without memory.
   its own after 800 of them and 7,860 KiB in the end, and the other ranks 2,676 and 2,700 KiB.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
+- `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.
+  In no other test do both meet. It is about the orders and their answers, and says nothing about the tokens.
+
+  | | At a switch | In a ring of cables |
+  |---|---|---|
+  | A short prompt, one of 53 tokens, a stream, two at once that begin alike, the stop | passed | passed |
+  | A prompt of 604 tokens, the same with more after it, and the same again: `Keep` and `Restore` | passed | passed |
+  | A killed mover, `start.sh` right after it, and once more when all have ended | passed | passed |
+  | Rank 1 has the pack of rank 2 | refused, as it should be | refused, as it should be |
+
+  - Each ran once like that, with the engine 684645f8…, which orders no drafts. No mover refused an order but the one with
+    the wrong pack, and no answer was one that the engine didn't expect.
+  - These orders haven't been there yet: `Draft`, `Cut`, `Branch`, `Join`, `Forget`, `Follow` and `Experts`.
+  - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
+    with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
+    the Engram's tables have the right form and made-up numbers.
+  - Of the kernels only those run that wait for the ring or signal to it, with the sums that they do meanwhile, and an
+    interpreter runs them. Two that fetch weights while they wait only wait here. For the kernels that multiply,
+    `tests/trace/sends.cpp` sends what happens to lie there. The others don't run at all.
+  - So nothing chooses a token, and each one is number 0. A wrong number in an order shows only if the mover refuses it.
+  - The movers' clock goes ten times slower, or the ring would give up on kernels that are interpreted. So no time here says
+    anything about a Spark. After a kill the other movers were killed too, 20 seconds later, since they still waited. The
+    ring gives up when nothing has come for 5 seconds of its own clock. How long that takes on a Spark wasn't measured.
+  - A pass with 604 rows took 23 seconds at the switch and 43 in the ring. The engine waits 60 for an order, so
+    much longer prompts don't fit into this test.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
