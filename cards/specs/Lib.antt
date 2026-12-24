@@ -4,7 +4,7 @@
 -- that means.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
-from Rattle.cards.types use Meeting, Net, Phase, Rails, Step, Trouble, What
+from Rattle.cards.types use Meeting, Net, Phase, Rails, Ranks, Step, Trouble, What
 from Rattle.orders.specs use each_fits, text_words
 from Rattle.wire.specs use starts_with, word
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -13,6 +13,15 @@ from native.List use drop, get_or, length, take
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
+
+-- ## How many ranks
+
+abbrev pub ranks_of : (count : ℕ) → Option Ranks
+ranks_of count = cond (eqb count 2) (Some Ranks.Two) (cond (eqb count 4) (Some Ranks.Four) None)
+
+abbrev pub many : Ranks → ℕ
+many Ranks.Two = 2
+many Ranks.Four = 4
 
 -- ## The first order
 
@@ -50,9 +59,11 @@ path_fits path = ltb 0 (length path) && (ltb (length path) 4096 && each_fits is_
 abbrev pub cables_words : (map : List ℕ) → List ℕ
 cables_words map = 36 ∷ length (text_words map) ∷ text_words map
 
-abbrev pub open_order : Net → Option (List ℕ)
-open_order (Net.Switch rails) = cond (rails_fit rails) (Some (open_words rails)) None
-open_order (Net.Cables map) = cond (path_fits map) (Some (cables_words map)) None
+-- Only four ranks can have cables.
+abbrev pub open_order : Net → Ranks → Option (List ℕ)
+open_order (Net.Switch rails) _ = cond (rails_fit rails) (Some (open_words rails)) None
+open_order (Net.Cables _) Ranks.Two = None
+open_order (Net.Cables map) Ranks.Four = cond (path_fits map) (Some (cables_words map)) None
 
 -- ## A mover's answer
 
@@ -70,28 +81,28 @@ kind_of Phase.Ended = 0
 abbrev pub offer_of : (cables : Bool) → ℕ
 offer_of cables = cond cables 207 105
 
-abbrev pub count_of : Phase → ℕ
-count_of (Phase.Open cables) = offer_of cables
-count_of Phase.Connect = 4
-count_of (Phase.Start _) = 0
-count_of Phase.Ended = 0
+abbrev pub count_of : Ranks → Phase → ℕ
+count_of _ (Phase.Open cables) = offer_of cables
+count_of ranks Phase.Connect = many ranks
+count_of _ (Phase.Start _) = 0
+count_of _ Phase.Ended = 0
 
 abbrev pub has_ended : Phase → Bool
 has_ended Phase.Ended = true
 has_ended _ = false
 
-abbrev pub suits : Phase → (answer : List ℕ) → Bool
-suits phase answer =
-    not (has_ended phase) && (eqb (length answer) (2 + count_of phase)
-      && (eqb (get_or answer 0 0) (kind_of phase) && eqb (get_or answer 1 0) (count_of phase)))
+abbrev pub suits : Ranks → Phase → (answer : List ℕ) → Bool
+suits ranks phase answer =
+    not (has_ended phase) && (eqb (length answer) (2 + count_of ranks phase)
+      && (eqb (get_or answer 0 0) (kind_of phase) && eqb (get_or answer 1 0) (count_of ranks phase)))
 
 abbrev pub zeros : (count : ℕ) → List ℕ
 zeros zero = []
 zeros (suc count) = 0 ∷ zeros count
 
 -- What a rank tells the others: 1 and what its mover said, or 2 and as many zeros.
-abbrev pub tells : Phase → (answer : List ℕ) → List ℕ
-tells phase answer = cond (suits phase answer) (1 ∷ drop 2 answer) (2 ∷ zeros (count_of phase))
+abbrev pub tells : Ranks → Phase → (answer : List ℕ) → List ℕ
+tells ranks phase answer = cond (suits ranks phase answer) (1 ∷ drop 2 answer) (2 ∷ zeros (count_of ranks phase))
 
 -- ## What all told
 
@@ -110,6 +121,13 @@ failures count all =
       ++ (unless (went all count 1) 1 What.Failed
       ++ (unless (went all count 2) 2 What.Failed
       ++ unless (went all count 3) 3 What.Failed))
+
+abbrev pub two_failures : (count : ℕ) → (all : List ℕ) → List Trouble
+two_failures count all = unless (went all count 0) 0 What.Failed ++ unless (went all count 1) 1 What.Failed
+
+abbrev pub failures_in : Ranks → (count : ℕ) → (all : List ℕ) → List Trouble
+failures_in Ranks.Two count all = two_failures count all
+failures_in Ranks.Four count all = failures count all
 
 abbrev pub meets : (one other : List ℕ) → Bool
 meets one other =
@@ -137,6 +155,20 @@ misfits_of none one two three =
 abbrev pub misfits : (offer : ℕ) → (all : List ℕ) → List Trouble
 misfits offer all = misfits_of (part all offer 0) (part all offer 1) (part all offer 2) (part all offer 3)
 
+abbrev pub two_misfits_of : (none one : List ℕ) → List Trouble
+two_misfits_of none one =
+    unless (is_rank none 0) 0 What.Rank
+      ++ (unless (is_rank one 1) 1 What.Rank
+      ++ (unless (same_sizes one none) 1 What.Sizes
+      ++ unless (not (meets one none)) 1 What.Address))
+
+abbrev pub two_misfits : (offer : ℕ) → (all : List ℕ) → List Trouble
+two_misfits offer all = two_misfits_of (part all offer 0) (part all offer 1)
+
+abbrev pub misfits_in : Ranks → (offer : ℕ) → (all : List ℕ) → List Trouble
+misfits_in Ranks.Two offer all = two_misfits offer all
+misfits_in Ranks.Four offer all = misfits offer all
+
 abbrev pub yes_to : (all : List ℕ) → (rank one two three : ℕ) → Bool
 yes_to all rank one two three =
     let told = part all 4 rank in
@@ -145,27 +177,42 @@ yes_to all rank one two three =
 abbrev pub all_yes : (all : List ℕ) → Bool
 all_yes all = yes_to all 0 1 2 3 && (yes_to all 1 0 2 3 && (yes_to all 2 0 1 3 && yes_to all 3 0 1 2))
 
+-- Each of two ranks told whether messages can go to rank 0, and whether they can go to rank 1.
+abbrev pub two_yes : (all : List ℕ) → Bool
+two_yes all = eqb (get_or (part all 2 0) 1 0) 1 && eqb (get_or (part all 2 1) 0 0) 1
+
+abbrev pub all_yes_in : Ranks → (all : List ℕ) → Bool
+all_yes_in Ranks.Two all = two_yes all
+all_yes_in Ranks.Four all = all_yes all
+
 -- ## What comes next
 
 abbrev pub connect_words : (offer : ℕ) → (all : List ℕ) → List ℕ
 connect_words offer all =
     34 ∷ 4 * offer ∷ (part all offer 0 ++ (part all offer 1 ++ (part all offer 2 ++ part all offer 3)))
 
+abbrev pub two_connect_words : (offer : ℕ) → (all : List ℕ) → List ℕ
+two_connect_words offer all = 34 ∷ 2 * offer ∷ (part all offer 0 ++ part all offer 1)
+
+abbrev pub connect_in : Ranks → (offer : ℕ) → (all : List ℕ) → List ℕ
+connect_in Ranks.Two offer all = two_connect_words offer all
+connect_in Ranks.Four offer all = connect_words offer all
+
 abbrev pub start_words : (messages : Bool) → (cpu : Option ℕ) → List ℕ
 start_words messages cpu = [ 35, 2, cond messages 1 0, word cpu ]
 
 abbrev pub goes_on : Meeting → Phase → (all : List ℕ) → Step × Meeting
 goes_on it (Phase.Open cables) all =
-    cond (eqb (length (misfits (offer_of cables) all)) 0)
-      (Step.Give (connect_words (offer_of cables) all), record it { phase = Phase.Connect })
-      (Step.Stop (misfits (offer_of cables) all), record it { phase = Phase.Ended })
+    cond (eqb (length (misfits_in it.ranks (offer_of cables) all)) 0)
+      (Step.Give (connect_in it.ranks (offer_of cables) all), record it { phase = Phase.Connect })
+      (Step.Stop (misfits_in it.ranks (offer_of cables) all), record it { phase = Phase.Ended })
 goes_on it Phase.Connect all =
-    (Step.Give (start_words (all_yes all) it.cpu), record it { phase = Phase.Start (all_yes all) })
+    (Step.Give (start_words (all_yes_in it.ranks all) it.cpu), record it { phase = Phase.Start (all_yes_in it.ranks all) })
 goes_on it (Phase.Start messages) _ = (Step.Ready messages, record it { phase = Phase.Ended })
 goes_on it Phase.Ended _ = (Step.Stop [], record it { phase = Phase.Ended })
 
 -- The next step of a rank, and where it stands then.
 abbrev pub hears : Meeting → (all : List ℕ) → Step × Meeting
 hears it all =
-    let failed = failures (count_of it.phase) all in
+    let failed = failures_in it.ranks (count_of it.ranks it.phase) all in
     cond (eqb (length failed) 0) (goes_on it it.phase all) (Step.Stop failed, record it { phase = Phase.Ended })

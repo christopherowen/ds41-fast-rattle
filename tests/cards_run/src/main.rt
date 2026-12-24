@@ -1,4 +1,4 @@
-//! Asks the package `cards`, for a comparison with the mover, and for tests with four of them.
+//! Asks the package `cards`, for a comparison with the mover, and for tests with two or four of them.
 //!
 //! All numbers have four bytes, the lowest first. A question is a kind, how many bytes follow, and these. Each gets its
 //! answer before the next one is read. A list is its length and its words.
@@ -6,22 +6,25 @@
 //! - 0: the index, two lengths and two names. The answer is the order that `open` makes, as a list, or an empty one.
 //! - 1: the bytes that came through a pipe. The answer is 0 if no answer begins so, 1 and how many bytes are needed if
 //!   more have to come, and 2, how many bytes the answer has, and its words as a list.
-//! - 2: a CPU, or 2^32 - 1 for none, and 1 if cables connect the ranks. A new meeting begins. No answer.
+//! - 2: a CPU, or 2^32 - 1 for none, and 1 if cables connect the ranks, and an optional rank count (2 or 4).
+//!   Without a count there are four. A new meeting begins. No answer.
 //! - 3: the words of the mover's answer. The answer is the list that all ranks have to hear.
 //! - 4: what all ranks told. The answer is 1 and the next order as a list, or 2 and if there are messages, or 3, how
 //!   many troubles there are, and for each its rank and what it is.
-//! - 5: the path of a map. The answer is as for 0.
+//! - 5: the path of a map, for four ranks. The answer is as for 0.
+//! - 6: the same for two ranks.
+//! - 7: as for 0, with two ranks.
 
 #![targets("x86_64-linux")]
 
-use cards::{front, open, Front, Meeting, Net, Rails, Step, What};
+use cards::{front, open, ranks_of, Front, Meeting, Net, Rails, Ranks, Step, What};
 use std::io;
 use std::vec::Vec;
 use wire::words::{from_bytes, number};
 
 #[unconfined]
 fn main() -> u8 {
-    let mut meeting = Meeting::new(None, false);
+    let mut meeting = Meeting::new(None, Ranks::Four, false);
     loop {
         let Some(head) = read(8) else {
             return 0;
@@ -32,13 +35,21 @@ fn main() -> u8 {
         let (kind, body) = (word(head.as_slice(), 0), body.as_slice());
         let mut output = Vec::new();
         match kind {
-            0 => rails(&mut output, body),
+            0 | 7 => rails(&mut output, body, if kind == 7 { Ranks::Two } else { Ranks::Four }),
             1 => answer(&mut output, body),
-            2 => meeting = Meeting::new(number(word(body, 0)), word(body, 4) == 1),
-            5 => {
+            2 => {
+                if body.len() != 8 && body.len() != 12 {
+                    return 1;
+                }
+                let Some(ranks) = ranks_of(if body.len() == 8 { 4 } else { word(body, 8) }) else {
+                    return 1;
+                };
+                meeting = Meeting::new(number(word(body, 0)), ranks, word(body, 4) == 1);
+            }
+            5 | 6 => {
                 let mut map = Vec::new();
                 map.extend_from_copies(body);
-                order(&mut output, Net::Cables(map));
+                order(&mut output, Net::Cables(map), if kind == 6 { Ranks::Two } else { Ranks::Four });
             }
             3 => {
                 if let Some(words) = from_bytes(body) {
@@ -57,7 +68,7 @@ fn main() -> u8 {
     }
 }
 
-fn rails(output: &mut Vec<u8>, body: &[u8]) {
+fn rails(output: &mut Vec<u8>, body: &[u8], ranks: Ranks) {
     let (index, one, two) = (word(body, 0) % 256, word(body, 4) as usize, word(body, 8) as usize);
     let (mut first, mut second) = (Vec::new(), Vec::new());
     let mut at = 12;
@@ -69,11 +80,11 @@ fn rails(output: &mut Vec<u8>, body: &[u8]) {
         }
         at += 1;
     }
-    order(output, Net::Switch(Rails { first, second, index: index as u8 }));
+    order(output, Net::Switch(Rails { first, second, index: index as u8 }), ranks);
 }
 
-fn order(output: &mut Vec<u8>, net: Net) {
-    match open(&net) {
+fn order(output: &mut Vec<u8>, net: Net, ranks: Ranks) {
+    match open(&net, ranks) {
         Some(words) => put_list(output, words.as_slice()),
         None => put(output, 0),
     }

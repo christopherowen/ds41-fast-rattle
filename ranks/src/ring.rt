@@ -16,7 +16,7 @@ use std::vec::Vec;
 /// Why there is no ring.
 #[derive(Drop)]
 pub enum Apart {
-    /// No network cards have such names, or no file has such a path.
+    /// No network cards have such names, or no file has such a path, or so many ranks can't connect that way.
     Names,
     /// Some rank is gone.
     NoLinks,
@@ -35,13 +35,16 @@ pub fn connect(links: &mut Links, pipes: Pipes, net: &Net, cpu: Option<u32>, lim
     }
     always io { ⊤ }
 {
-    let Some(first) = cards::open(net) else {
+    let Some(ranks) = cards::ranks_of(links.ranks()) else {
+        return Err(Apart::Names);
+    };
+    let Some(first) = cards::open(net, ranks) else {
         return Err(Apart::Names);
     };
     if !begin(links, after(limit)) {
         return Err(Apart::NoLinks);
     }
-    let (mut meeting, mut order) = (Meeting::new(cpu, has_cables(net)), first);
+    let (mut meeting, mut order) = (Meeting::new(cpu, ranks, has_cables(net)), first);
     loop {
         let answer = if pipes::give(pipes, order.as_slice()) { answer(pipes, after(limit)) } else { Vec::new() };
         // The others may have begun this step later, by as much as a mover may need.
