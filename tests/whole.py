@@ -589,6 +589,15 @@ class Whole(unittest.TestCase):
         at('it has stopped')
         print(self.logs(), file=sys.stderr, flush=True)
 
+    def test_the_sizes_of_the_launcher(self):
+        """The other tests have few slots and little memory, so that both run out. Here `start.sh` chooses, with 52 times as
+        much memory, and a long prompt needs several slabs of it at once."""
+        for name in 'MAX_SLOTS', 'KV_TOKENS', 'MAX_MODEL_LEN', 'KV_FLOOR_MIB': del self.settings[f'DS41_{name}']
+        self.start()
+        self.ask(random.Random(12), 'text', True, prompt='one stream', most=40)
+        self.ask(random.Random(13), 'text', True, prompt='a long text ' * 10000, most=40)
+        self.stop()
+
     @unittest.skipIf(SLOWER > 1, 'the engine has its times in seconds, and an emulated one needs more')
     def test_a_slow_last_order(self):
         """The mover of one rank needs long for the last order, in which a real one closes its network cards. All ends well

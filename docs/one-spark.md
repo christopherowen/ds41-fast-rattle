@@ -30,13 +30,23 @@ and the processor.
 | `tables/engram_hash_meta_1214.bin`, `tables/engram_L1_rank0.bin`, `tables/engram_L14_rank0.bin` | ds41-fast's `pack/export_aux_tables_1214.py`, or made up by `tests/trace/engram/tables.sh` | 52 GB, or 430 MB |
 
 The made-up tables need the rows of 256 tokens or more (`tables.sh ROWS TABLES 256`). They are files with holes, and
-`tar -S` keeps these:
+`tar -S` keeps these. This copies the real ones too, with their checksums:
 
 ```sh
-tar -S -C TABLES -cf - engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin | ssh SPARK 'mkdir -p ds41-run/tables && tar -C ds41-run/tables -xf -'
+cd TABLES && sha256sum engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin >SHA256SUMS
+tar -S -cf - SHA256SUMS engram_hash_meta_1214.bin engram_L1_rank0.bin engram_L14_rank0.bin | ssh SPARK 'mkdir -p ds41-run/tables && tar -C ds41-run/tables -xf -'
 ```
 
-Then on the Spark, in `~/ds41-run`:
+On the Spark this reads them back from the disk and compares. An ordinary `sha256sum -c` may read what the copy has left in
+memory, and `iflag=direct` doesn't. Nothing may read these tables before all three are right:
+
+```sh
+cd ~/ds41-run/tables && while read -r sum file; do
+  [ "$(dd if="$file" iflag=direct bs=16M status=none | sha256sum)" = "$sum  -" ] && echo "$file: right" || echo "$file: WRONG"
+done <SHA256SUMS
+```
+
+Then in `~/ds41-run`:
 
 ```sh
 sha256sum mover bells                                       # have to be those of the build
