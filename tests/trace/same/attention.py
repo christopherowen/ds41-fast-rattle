@@ -148,7 +148,7 @@ def tile_scales_of_rows(l): return tile_scales(l, 1)
 @same.launch('sb_swizzle_sfb_blk32_kernel')
 def tile_scales_of_a_matrix(l): return tile_scales(l, 32)
 
-same.only('cpp', r'^launch sb_swizzle_sfb_blk32_kernel .*\.(attn\.w\w+|shared_experts\.w\d)\.scale, ',
+same.only('cpp', r'^launch sb_swizzle_sfb_blk32_kernel .*\.(attn\.w\w+|shared_experts\.w\d)\.scale(\+\d+)?, ',
           "cuBLASLt never multiplies with these, since prompts of so many rows have other kernels", 'start')
 for side, ours in ('cpp', 'sb_swizzle_sfa_kernel'), ('rust', r'tile_scales .*\(d_act_scale'):
     same.only(side, f'^(multiply |launch {ours})',

@@ -10,8 +10,9 @@ import os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 import ranks
 
-# What may follow a failure: nothing that starts work or moves bytes.
-CLEANING = re.compile(r'(free|ask|finish|unmap|release|destroy) |== end$')
+# What may follow a failure: nothing that starts work or moves bytes. A graph that was being recorded is ended, since its
+# stream can't be waited for before, but it may be neither made ready nor run.
+CLEANING = re.compile(r'(free|ask|finish|unmap|release|destroy|captured) |== end$')
 # Nothing depends on these any more when they are called, so nobody is told if they fail.
 QUIET = {
     'cuMemFree_v2': 'the buffer is gone for the mover, and its memory stays taken',
