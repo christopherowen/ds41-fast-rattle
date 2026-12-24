@@ -236,7 +236,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 38 of 38 | |
+| `pool` | 43 of 43 | In 14 of these the first error is only that a proof no longer fits the code |
 | `admit` | 95 of 95 | |
 | `resume` | 55 of 55 | |
 | `begin` | 50 of 50 | |
@@ -249,11 +249,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
-| `drive` | 18 of 18 | |
+| `drive` | 21 of 21 | 18 ran with the drafts in it, and the three of `spare` before those were merged. In one of the three the first error is only that a proof no longer fits the code |
 | `guesses` | 34 of 34 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
-| `stage` | 64 of 64 | |
+| `stage` | 65 of 65 | |
 | `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22 | |
