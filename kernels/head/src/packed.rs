@@ -311,6 +311,7 @@ macro_rules! scan_all {
             #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 1)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(
                 domain = 1, coordinates = u32, block = ($threads, 1, 1), dynamic_shared = $bytes,
                 requires = (
@@ -408,6 +409,7 @@ macro_rules! scan_rests {
             #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 640 * norms.len(), logits.len() == 32320 * norms.len(), best.len() == norms.len(),
                 seeds.len() == norms.len(), positions.len() == norms.len(), temperatures.len() == norms.len(),

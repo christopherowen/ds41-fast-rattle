@@ -180,6 +180,7 @@ pub mod multiply_weights {
     /// and the key in f32. `inexact` counts those that f32 can't hold.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (inexact.len() == 1))]
     pub fn multiply_weights(
         query: &[f32], query_bf16: &[u16], key: &[f32], key_bf16: &[u16], mut products: DisjointSlice<f32>,

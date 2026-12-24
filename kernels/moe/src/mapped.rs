@@ -622,6 +622,7 @@ pub mod down_mapped {
     /// 0. `drop_sums` discards what nobody reads again. `stacked` is as for `up_mapped`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 73984, requires = (
         x.len() == 1, x_short.len() == 1, rows.len() == slots.len(), tile_experts.len() == tile_rows.len(),
         tiles.len() == 1, across > 0,

@@ -760,6 +760,7 @@ pub mod mapped_output {
     /// another. The sums of the first slices go to `kept`, in which each block has two times 128 x 128.
     #[kernel(launch_context = launch)]
     #[launch_bounds(288, 1)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (288, 1, 1), dynamic_shared = 99968)]
     pub fn mapped_sum_kept(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],

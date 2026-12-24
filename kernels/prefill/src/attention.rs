@@ -524,6 +524,7 @@ macro_rules! half_rows {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 1)]
+            // Any grid: the blocks share all rows among them, unless each takes four, which `needs` says then.
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 100928, requires = (
                 slots.len() == positions.len(), queries.len() == 4096 * positions.len(),
                 codes.len() == 2048 * positions.len(), scales.len() == 64 * positions.len(), layer < layers,

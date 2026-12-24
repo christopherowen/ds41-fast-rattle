@@ -246,6 +246,7 @@ pub mod sum_in_slab {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn sum_in_slab(
         x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad>,
@@ -315,6 +316,7 @@ pub mod sum_in_shared {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98832)]
     pub fn sum_in_shared(
         x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32,

@@ -587,6 +587,7 @@ macro_rules! rescore {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 6)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1))]
             pub fn $by_token(
                 x: &[Quad], heads: &[i32], next: &[i32], w: &[$word], low: &[u64], scales: &[f32],
@@ -728,6 +729,7 @@ pub mod kernels {
     /// `dspark_svd_union_init_kernel` (:1177): no token is on a list yet.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn forget_lists(mut heads: DisjointSlice<i32>) {
         let _ = launch;

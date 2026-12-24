@@ -243,6 +243,7 @@ pub mod kernels {
     /// lists those that are far. `far` gets such an element's place in `list`, and the float.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         count.len() == 1, far_count.len() == 1,
     ))]
@@ -387,6 +388,7 @@ pub mod kernels {
     /// far.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (far_count.len() == 1))]
     pub fn sum_far(floats: &[f32], far: &[u32], far_at: &[u32], far_count: &[u32], mut out: DisjointSlice<u16>) {
         let _ = launch;

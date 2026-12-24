@@ -282,6 +282,7 @@ pub mod whole {
     /// its own rows `own_second` times 16 bytes further on in `own`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 96848, requires = (
         rows.len() == slots.len(), next.len() == 1, w.len() == w_scales.len(), tiles > 0,
     ))]

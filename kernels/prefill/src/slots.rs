@@ -42,6 +42,7 @@ pub mod few {
     /// take tasks of 64 columns of an expert from `next`. The weights stay in registers until the block needs them.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         rows.len() == slots.len(), count.len() == 1, next.len() == 1, w.len() == w_scales.len(), width > 0,
     ))]

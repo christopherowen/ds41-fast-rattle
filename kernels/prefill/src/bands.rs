@@ -343,6 +343,7 @@ pub mod kernels {
     /// there are `map_words`. A warp does 32 elements at a time, and loads the largest exponents of 32 such groups.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn sum_band(
         state: &[State], slab: &[Word<u8>], own: &[f32], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
@@ -420,6 +421,7 @@ pub mod kernels {
     /// `p16l_reduce_fp32_tail_direct_kernel` (line 549): the sums of a band that came as floats.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn sum_band_of_floats(
         state: &[State], slab: &[Word<u8>], own: &[Quad], mut out: DisjointSlice<u16>, mut out_b: DisjointSlice<u16>,
@@ -725,6 +727,7 @@ pub mod kernels {
     /// rank's floats, the codes that `sum_band` kept, and the lost bits.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, numbers.len() >= 1,
     ))]

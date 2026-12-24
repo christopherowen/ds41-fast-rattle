@@ -189,6 +189,7 @@ pub mod refine_likely {
     /// rows at a time.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 4)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 2560 * rows, weights.len() == 640 * tokens, ids.len() == tokens, masks.len() == tokens,
         count.len() == 1, logits.len() == rows * tokens, known.len() == rows * words, rows <= 64,

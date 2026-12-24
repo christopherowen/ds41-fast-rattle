@@ -349,6 +349,7 @@ pub mod kernels {
     /// of the ranks' `stride` rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
     pub fn unpack_rows(packed: &[u128], mut values: DisjointSlice<u128>, offset: u32, stride: u32, width: u32) {
         let _ = launch;
@@ -363,6 +364,7 @@ pub mod kernels {
     /// `rt_cyclic4_unpack_i32_rows_kernel` (ds41_prefill_cyclic4_ced.cuh:582): the same with rows of `width` words.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (width > 0))]
     pub fn unpack_word_rows(packed: &[u32], mut values: DisjointSlice<u32>, offset: u32, stride: u32, width: u32) {
         let _ = launch;
@@ -405,6 +407,7 @@ pub mod kernels {
     /// (04_prefill_wire_philox.cuh:184): puts each row's count after its 512 best positions, and 12 zero bytes.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         best.len() == 128 * counts.len(), packed.len() == 129 * counts.len(),
     ))]
@@ -424,6 +427,7 @@ pub mod kernels {
     /// packed rows each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         packed.len() == 516 * stride, best.len() == 128 * counts.len(),
     ))]

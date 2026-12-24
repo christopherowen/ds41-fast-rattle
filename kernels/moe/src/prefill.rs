@@ -263,6 +263,7 @@ macro_rules! down_wide {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 codes.len() == 2 * scales.len(), rows.len() == slots.len(), w.len() == s.len(),
                 tile_experts.len() == tile_rows.len(),

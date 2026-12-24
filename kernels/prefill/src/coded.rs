@@ -170,6 +170,7 @@ pub mod kernels {
     /// their order. `counts` gets how many it has, and `is_full` 1 if that was too many.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks share all groups among them.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn sum_codes(
         state: &[State], slab: &[Word<u8>], codes: &[u16], largest: &[u8], mut out: DisjointSlice<u16>,
@@ -285,6 +286,7 @@ pub mod kernels {
     /// used again before the lost bits are there.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
     pub fn save_codes(
         state: &[State], slab: &[Word<u8>], is_full: &[u32], mut saved: DisjointSlice<Quad>, part_bytes: u64,

@@ -460,6 +460,7 @@ macro_rules! project_and_norm {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 2560 * rows, premix.len() == 4 * rows, norm.len() == 640, mixes.len() == 24 * rows,
                 x.len() == 640 * rows, codes.len() == 640 * rows, scales.len() == 160 * rows,
@@ -505,6 +506,7 @@ macro_rules! update_and_norm {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 before.len() == 2560 * rows, post.len() == 4 * rows, mix.len() == 16 * rows, premix.len() == 4 * rows,
                 norm.len() == 640, mixes.len() == 24 * rows, x.len() == 640 * rows,
@@ -638,6 +640,7 @@ macro_rules! update_twice_and_norm {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 2560 * rows, attention.len() == 640 * rows, first_post.len() == 4 * rows,
                 first_mix.len() == 16 * rows, post.len() == 4 * rows, mix.len() == 16 * rows, premix.len() == 4 * rows,

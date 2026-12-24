@@ -22,6 +22,7 @@ macro_rules! scan_draft {
             #[doc = $doc]
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(
                 domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes,
                 requires = (x.len() == 640 * rows, logits.len() == 32320 * rows)

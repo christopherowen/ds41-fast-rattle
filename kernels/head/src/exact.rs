@@ -355,6 +355,7 @@ macro_rules! score_list {
             #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 640 * norms.len(), seeds.len() == norms.len(), positions.len() == norms.len(),
                 temperatures.len() == norms.len(), masks.len() == ids.len(),

@@ -168,6 +168,7 @@ pub mod kernels {
     /// in the prompt. The first to count a token puts it on the list `touched`, whose length is `listed`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (touched.len() == counts.len()))]
     pub fn count_prompt(
         tokens: &[u32], counts: &[DeviceAtomicU32], mut touched: DisjointSlice<u32>, listed: &[DeviceAtomicU32],

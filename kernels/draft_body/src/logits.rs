@@ -129,6 +129,7 @@ pub mod kernels {
     /// `rt_scale_f32_inplace_kernel` (src/runtime/18_dspark_kernels.cuh:1016).
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn scale_logits(mut logits: DisjointSlice<f32>, scale: f32) {
         let _ = launch;
@@ -139,6 +140,7 @@ pub mod kernels {
     /// GPU's memory. An empty `scales` counts as one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn scale_logits_by(mut logits: DisjointSlice<f32>, scales: &[Scales]) {
         let _ = launch;

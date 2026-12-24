@@ -47,6 +47,7 @@ macro_rules! up_tiles {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 2 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
@@ -219,6 +220,7 @@ macro_rules! down_tiles {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
+            // Any grid: a block takes tasks until there are none.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 codes.len() == 2 * scales.len(), w.len() == s.len(),
             ))]

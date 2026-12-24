@@ -584,6 +584,7 @@ pub mod start {
     /// types exactly.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 2)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         streams.len() == 2560 * rows, premix.len() == 4 * rows, weights.len() == 184320, norm.len() == 640,
         factors.len() == 3, offsets.len() == 24, x.len() == 640 * rows,
@@ -637,6 +638,7 @@ macro_rules! between {
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
+            // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 2560 * rows, sub.len() == 640 * rows, after.len() == 4 * rows,
                 matrix.len() == 16 * rows, premix.len() == 4 * rows, weights.len() == 184320, norm.len() == 640,
@@ -739,6 +741,7 @@ pub mod end {
     /// `band_rows` rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 2)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         streams.len() == 2560 * rows, sub.len() == 640 * rows, after.len() == 4 * rows, matrix.len() == 16 * rows,
         second_after.len() == 4 * rows, second_matrix.len() == 16 * rows, premix.len() == 4 * rows,
