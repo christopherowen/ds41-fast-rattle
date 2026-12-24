@@ -4,12 +4,12 @@ Rank 0 decides before each decode pass where drafts come from, how many each slo
 This is a list of these decisions in ds41-fast at d29e908, with what runs by default. The lines are of
 `src/engine/12_step_tp4.cuh` where no file is named. "Ported" names the package here.
 
-"By default" means what `scripts/cluster_4x_start.sh` starts: four ranks, 64 slots, and the switches it sets itself. One
-of them decides about drafts: `DS41_SPEC_K=5`. Without the script the engine's own default is 0
-(`src/engine/14_c_api.cuh:709`), and then nothing is drafted at all, not even copies. `CliConfig` has no option for it.
-The script also sets `DS41_CONC_UNIFY`, `DS41_C1_TREE_COST_V2` and `DS41_C1_DUAL_CONF_CUTOFF` to 1, which is what the code
-does without them. The values below were printed by a small program that calls each `from_env` of the original with no
-`DS41_*` set.
+"By default" means what `scripts/cluster_4x_start.sh` starts: four ranks, 64 slots, and the switches it sets itself.
+One of them decides about drafts: `DS41_SPEC_K=5`. Without the script the engine's own default is 0
+(`src/engine/14_c_api.cuh:709`), and then nothing is drafted at all, not even copies. `CliConfig` has no option for
+it. The script also sets `DS41_CONC_UNIFY`, `DS41_C1_TREE_COST_V2` and `DS41_C1_DUAL_CONF_CUTOFF` to 1, which is what
+the code does without them. The values below were printed by a small program that calls each `from_env` of the
+original with no `DS41_*` set.
 
 ## The kinds of passes
 
@@ -158,8 +158,8 @@ These it leaves out, and they change nothing with the script's settings:
 | 4000, 4073 | `DS41_MARGIN_IRLS`, and `survival_curve` where the drafter gave no numbers | The first is off. The second isn't reached, since `plan` always has the second number |
 | 4123–4165 | Other budgets than `profiled_budget::plan` | It comes first for 2 to 64 slots |
 
-And these it leaves out although they do change something. In all of them ds41-fast checks other drafts than the port, so
-"the same drafts" in the README is meant without them:
+And these it leaves out although they do change something. In all of them ds41-fast checks other drafts than the port,
+so "the same drafts" in the README is meant without them:
 
 | Lines | What | For whom | What it changes |
 |---|---|---|---|
@@ -174,8 +174,8 @@ And these it leaves out although they do change something. In all of them ds41-f
 ## What branches need from the loop
 
 None of this is written yet. A branch tries another token in place of a draft. Only a slot that writes alone has any,
-and only without a copy or a grammar. The packages for the trees choose it, `Stepper::branch` finds a slot and pages for it,
-and the mover has the orders `Follow`, `Fork` and `Join`.
+and only without a copy or a grammar. The packages for the trees choose it, `Stepper::branch` finds a slot and pages
+for it, and the mover has the orders `Follow`, `Fork` and `Join`.
 
 `guesses` would get two more questions, and one of its functions would hear more:
 
@@ -198,12 +198,20 @@ The loop would do this for a pass:
    slot's own. A pass with forks isn't cut into pieces.
 4. If the temperature is above 0, `Experts`, before anything else runs.
 5. `Stepper::take_branched` in place of `take`, with the tokens of the slot's rows and of each branch. It says who won.
-6. `Join` with the winner, or none, and how many rows the slot keeps. It has to come after every `Fork`, also if nobody
-   won. It takes the place of `Shorten` for this slot.
+6. `Join` with the winner, or none, and how many of the winner's rows the slot keeps. It has to come after every `Fork`,
+   before anything else about these slots. With a winner it takes the place of `Shorten` for this slot. Without one the
+   slot's own drafts are still open, so `Shorten` comes right after it.
 7. `ran`, with the winner.
 
-If the request ends or is cancelled between `Fork` and `Join`, the `Join` still has to come first, without a winner. The
-other ranks need the forks too, so `share` has to carry them with the pass.
+`Fork`, `Run` and what comes after it belong to one turn, and `prepare` only ends requests between turns. So nobody can
+cancel a request between `Fork` and `Join`, if `land` queues the `Join` before all its other orders. All ranks get the
+order `Fork`. In the message of the pass a fork is one more part, with its own slot and pages (`lead::add_branches` on
+the branch `engine-serve`), so `share` stays as it is.
+
+A fork needs a slot that is empty. Here each request that ends stays in its slot for the next one that begins alike. So
+once as many requests have ended as there are slots, there may be none. ds41-fast then gives up the oldest of these
+slots, if there are at most two requests (2839 to 2866). The loop has to do the same, or a server that has run for a
+while makes no more forks.
 
 ## Not reached by default
 
