@@ -199,9 +199,12 @@ items, room: 0, most: count,
 =>
     let want = match read(root, true) {
 ----
-encode_with_images_within(parts, sizes, most as usize)
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
 =>
-encode_with_images_within(parts, sizes, most as usize + 1)
+    if made.is_none() {
+        return Task::Say(full(kind));
+    }
+    if let Some(name) = unfit(&aim.options, sizes.len()) {
 ----
 encode_with_images_within(parts, sizes, most as usize)
 =>
@@ -239,4 +242,4 @@ push_text_within(text, if most == 0 { 1 } else { most - 1 }, &mut tokens)
 ----
     let prompt = prompt_of(vocabulary, root, most as usize)?;
 =>
-    let prompt = prompt_of(vocabulary, root, most as usize + 1)?;
+    let prompt = prompt_of(vocabulary, root, most as usize / 2)?;

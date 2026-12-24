@@ -11,10 +11,11 @@
 //
 // With LARGE=1 it measures requests of 400 KB, of 100,000 tokens and of 32 MB. ONLY=one_word+digits takes the kinds
 // with one of these texts in their names. DESK=./desk_run also gives each request of 1 MB to a whole desk, which has a
-// small vocabulary of its own.
+// small vocabulary of its own. Each request comes once more as if there was room for 1,048,576 tokens. MB are the most
+// memory that each side had meanwhile, without what it had before, and then what ours has kept.
 //
-// With LONG=TEXT it stores conversations of about 1,000, 30,000 and 128,000 tokens and measures a small request that
-// goes on from them. TEXT is a file from which their messages, calls and answers of tools are cut.
+// With LONG=TEXT it stores conversations of about 1,000, 30,000, 128,000 and 950,000 tokens and measures a small request
+// that goes on from them, and reading the tokens of its prompt from bytes. TEXT is a file from which their messages, calls and answers of tools are cut.
 #[cfg(test)]
 mod compares {
     use super::*;
@@ -26,7 +27,7 @@ mod compares {
 
     impl EngineBackend for Notes {
         fn max_model_len(&self) -> usize {
-            MOST
+            ROOM.load(Ordering::Relaxed)
         }
         fn submit_request<'a>(&'a self, params: &ffi::Ds41ReqParams, prompt: Vec<i32>) -> Result<StepRecv<'a>, i32> {
             self.submit_request_ex(params, prompt, ffi::Ds41SubmitOpts::default())
@@ -45,7 +46,8 @@ mod compares {
         }
     }
 
-    const MOST: usize = 1 << 28;
+    // For so many tokens there is room.
+    static ROOM: AtomicUsize = AtomicUsize::new(1 << 28);
     // How far the program goes with a request.
     const WAYS: [(u32, &str); 4] = [(1, "HTTP"), (2, "JSON"), (3, "messages"), (4, "tokens")];
     const PIECE: u32 = 65536;
@@ -65,6 +67,27 @@ mod compares {
 
     extern "C" {
         fn getrusage(who: i32, used: *mut [i64; 18]) -> i32;
+    }
+
+    // The memory of a process in MB, as Linux tells it: what it has now (`VmRSS`), or the most that it had since
+    // `forget` (`VmHWM`). 0 is this one.
+    fn memory(process: u32, name: &str) -> f64 {
+        let process = if process == 0 { "self".to_string() } else { process.to_string() };
+        let status = std::fs::read_to_string(format!("/proc/{process}/status")).unwrap();
+        let line = status.lines().find(|line| line.starts_with(name)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse::<f64>().unwrap() / 1024.0
+    }
+
+    extern "C" {
+        fn malloc_trim(left: usize) -> i32;
+    }
+
+    // Gives the memory back that isn't used here, and begins to look for the most again. What there is now.
+    fn forget(process: u32) -> f64 {
+        unsafe { malloc_trim(0) };
+        let name = if process == 0 { "self".to_string() } else { process.to_string() };
+        std::fs::write(format!("/proc/{name}/clear_refs"), "5").unwrap();
+        memory(process, "VmRSS")
     }
 
     // The processor time of the programs that have ended, without what the system did for them.
@@ -125,9 +148,12 @@ mod compares {
         }
         // The answer to a request, and the seconds that it took.
         fn ask(&mut self, way: u32, piece: u32, request: &str) -> (Answer, f64) {
+            self.ask_bytes(way, piece, request.as_bytes())
+        }
+        fn ask_bytes(&mut self, way: u32, piece: u32, request: &[u8]) -> (Answer, f64) {
             let before = used(self.child.id());
-            self.put(&[way, piece, MOST as u32, request.len() as u32]);
-            self.stdin.write_all(request.as_bytes()).unwrap();
+            self.put(&[way, piece, ROOM.load(Ordering::Relaxed) as u32, request.len() as u32]);
+            self.stdin.write_all(request).unwrap();
             let code = self.number();
             let mut bytes = vec![0; self.number() as usize];
             self.stdout.read_exact(&mut bytes).unwrap();
@@ -755,7 +781,7 @@ mod compares {
         const TIMES: usize = 30;
         const NEW: &str = "Please go on with that, and tell me when you are done.";
         println!("Milliseconds of {TIMES} times: the middle one (the largest)");
-        for tokens in [1_000, 30_000, 128_000] {
+        for tokens in [1_000, 30_000, 128_000, 950_000] {
             let items = items(tokenizer, text, tokens);
             let all = JsonVal::Arr(items.clone()).to_json_string();
             let stored = post("/v1/responses", &format!("{{\"input\":{all}}}"));
@@ -778,6 +804,7 @@ mod compares {
             assert!(prompt.0 == 1 && prompt == theirs(&next).0 && prompt == theirs(&whole).0);
             assert!(prompt == program.ask(4, PIECE, &whole).0);
 
+            let back = usual((0..TIMES).map(|_| program.ask_bytes(7, PIECE, &prompt.1).1).collect());
             let mut ours = |way: u32, request: &str| {
                 usual((0..TIMES).map(|_| program.ask(way, PIECE, request).1).collect())
             };
@@ -791,8 +818,9 @@ mod compares {
                 done.0 - drafted.0, original[0].0, original[0].1,
             );
             println!(
-                "  sent whole instead: {:.1} ({:.1}), of these the tokens {:.1}. The original {:.1} ({:.1})",
-                sent.0, sent.1, sent.0 - sent_draft.0, original[1].0, original[1].1,
+                "  sent whole instead: {:.1} ({:.1}), of these the tokens {:.1}. The original {:.1} ({:.1}). The tokens \
+                 read from bytes {:.2} ({:.2})",
+                sent.0, sent.1, sent.0 - sent_draft.0, original[1].0, original[1].1, back.0, back.1,
             );
         }
     }
@@ -815,11 +843,22 @@ mod compares {
                     // Both servers refuse it by its length alone, which `original` doesn't look at.
                     continue;
                 }
+                let id = program.child.id();
+                let before = forget(id);
                 let (answer, time) = program.ask(4, PIECE, &request);
+                let (most, kept) = (memory(id, "VmHWM") - before, memory(id, "VmRSS") - before);
+                let before = forget(0);
                 let theirs = original(tokenizer, &request);
+                let their_most = memory(0, "VmHWM") - before;
                 assert!(answer == theirs.0, "{name}");
+                let room = ROOM.swap(1 << 20, Ordering::Relaxed);
+                let (short, short_time) = program.ask(4, PIECE, &request);
+                assert!(short == original(tokenizer, &request).0, "{name}, with less room");
+                ROOM.store(room, Ordering::Relaxed);
                 println!(
-                    "{name}: {} bytes, {} tokens, {:.3} s, the original {:.3} s of all its threads; in ms: {}",
+                    "{name}: {} bytes, {} tokens, {:.3} s, the original {:.3} s of all its threads; with room for \
+                     1,048,576 tokens {short_time:.3} s; {most:.0} MB, the original {their_most:.0} MB, and {kept:.0} \
+                     MB are kept; in ms: {}",
                     request.len(),
                     if answer.0 == 1 { answer.1.len() / 4 } else { 0 },
                     time,
