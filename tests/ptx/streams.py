@@ -740,10 +740,14 @@ def _(rng):
     return it, Call('rt_engram_gather_quant_mxfp8_kernel', n * k // 512 + 1, 128, ['x', 'which', 'codes', 'scales', n, k]), Call('gather_coded', n * k // 512 + 1, 128, [Slice('x'), Slice('which'), Slice('codes', n * k // 4), Slice('scales'), k // 32])
 
 
-@test('decode_rows', module='engine')
-def _(rng):
-    rows = raw(rng, (4, 264)); rows[0, :256] = np.arange(256); rows[0, 256:] = 127; rows[1, :256] = np.arange(256); rows[1, 256:] = [0, 1, 255, 254, 100, 120, 140, 135]
-    return dict(rows=rows, out=junk(rng, (4, 256), np.uint16)), Call('rt_engram_dequant_264b_to_bf16_kernel', 5, 256, ['rows', 'out', np.uint64(4)]), Call('decode_rows', 5, 256, [Slice('rows'), Slice('out', 1024), 4])
+@test('decode_rows', module='engine', cases=[dict(), dict(every=True)])
+def _(rng, every=False):
+    n = 256 if every else 4; rows = raw(rng, (n, 264))
+    # `every` scale with every code: 32 codes for eight scales in each row.
+    if every: at = np.arange(256)[:, None]; rows[:, :256] = at % 8 * 32 + np.arange(256) % 32; rows[:, 256:] = at // 8 * 8 + np.arange(8)
+    else: rows[0, :256] = np.arange(256); rows[0, 256:] = 127; rows[1, :256] = np.arange(256); rows[1, 256:] = [0, 1, 255, 254, 100, 120, 140, 135]
+    return dict(rows=rows, out=junk(rng, (n, 256), np.uint16)), Call('rt_engram_dequant_264b_to_bf16_kernel', n + 1, 256, ['rows', 'out', np.uint64(n)]), \
+        Call('decode_rows', n + 1, 256, [Slice('rows'), Slice('out', n * 256), n])
 
 
 # ---------------------------------------------------------------- early.rs
