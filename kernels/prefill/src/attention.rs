@@ -516,7 +516,7 @@ fn half_products(desk: &Desk, room: *mut HalfRoom, tile: *mut Tile, low: &[[u32;
 }
 
 macro_rules! half_rows {
-    ($(#[$doc:meta])* $name:ident, window only: $alone:literal) => {
+    ($(#[$doc:meta])* $name:ident, window only: $alone:literal, needs $($need:tt)*) => {
         $(#[$doc])*
         #[cuda_module]
         pub mod $name {
@@ -527,7 +527,7 @@ macro_rules! half_rows {
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 100928, requires = (
                 slots.len() == positions.len(), queries.len() == 4096 * positions.len(),
                 codes.len() == 2048 * positions.len(), scales.len() == 64 * positions.len(), layer < layers,
-                positions.len() <= 4 * grid.x,
+                $($need)*
             ))]
             pub fn $name(
                 queries: &[Quad], coded: &[Coded], wide: &[Quad], ring: &[Quad], entries: &[Entry], found: &[i32],
@@ -745,12 +745,12 @@ macro_rules! half_rows {
 half_rows! {
     /// `rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel<4, 1, *>` (:2259): all heads of four rows a block. A tile of
     /// keys is loaded while the one before is worked on. If `found` is empty, there are no compressed keys.
-    attend_rows, window only: false
+    attend_rows, window only: false, needs positions.len() <= 4 * grid.x,
 }
 
 half_rows! {
     /// The same with `<0, 1, *>`, for a layer without compressed keys: the blocks share all rows among them.
-    attend_window, window only: true
+    attend_window, window only: true, needs
 }
 
 /// The shared memory of a block that keeps all queries there. The results replace them.
