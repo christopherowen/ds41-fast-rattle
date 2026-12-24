@@ -4,12 +4,13 @@ The file has holes, so it takes a few megabytes on disk. The scales are stored r
 zero in front of a row says that it isn't compressed.
 
 With OUT RANK LENGTHS, as in `4,48`, the tokens of the prompts of `tests/digests` with these lengths have an embedding,
-and the last norm isn't zero either.
+and the last norm isn't zero either. Use --gate-width 512 for one compressor score per channel in layers 2, 8 and 14.
+The default makes one score per token.
 
 The types matter: ds41-fast chooses kernels by them, and says nothing. A pack keeps those of the checkpoint. The weights
 that mix the streams (`hc_*`) are F32 there, all other dense ones BF16, but for biases and sinks.
 """
-import os, random, struct, sys
+import argparse, os, random, struct, sys
 
 sys.path.append(f'{os.path.dirname(os.path.abspath(__file__))}/../digests')
 from first import prompt
@@ -17,8 +18,14 @@ from first import prompt
 F32, BF16, FP8, UE8, FP4, HYBRID = range(6)
 SIZE = {F32: 4, BF16: 2, FP8: 1, UE8: 1, FP4: 1, HYBRID: 1}
 H, HEADS, LAYERS = 5120, 64, 40
-out, rank, world = sys.argv[1], int(sys.argv[2]), 4
-lengths = [int(length) for length in sys.argv[3].split(',')] if len(sys.argv) > 3 else []
+parser = argparse.ArgumentParser()
+parser.add_argument('out')
+parser.add_argument('rank', type=int)
+parser.add_argument('lengths', nargs='?')
+parser.add_argument('--gate-width', type=int, choices=(1, 512), default=1)
+args = parser.parse_args()
+out, rank, world = args.out, args.rank, 4
+lengths = [int(length) for length in args.lengths.split(',')] if args.lengths is not None else []
 tensors = []
 
 def add(name, dtype, *shape, stored=None):
@@ -58,7 +65,7 @@ for l in range(LAYERS):
     if l in (2, 8, 14, 20):
         add(a + 'compressor.wkv.weight', BF16, 512, H); add(a + 'compressor.norm.weight', BF16, 512)
         add(a + 'indexer.wk.weight', BF16, 128, 512); add(a + 'indexer.k_norm.weight', BF16, 128)
-        if l != 20: add(a + 'compressor.wgate.weight', BF16, 1, H)
+        if l != 20: add(a + 'compressor.wgate.weight', BF16, args.gate_width, H)
     if l in (2, 8, 14, 20, 24, 28, 32, 36):
         fp8(a + 'indexer.wq_b', 4096, 1280); add(a + 'indexer.weights_proj.weight', BF16, 32, H)
     if l in (1, 14):

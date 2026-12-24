@@ -295,30 +295,30 @@ def number_of(number):
 def pool_with_carry(l):
     keys, weights, slots, positions, even, carry, carry_weights, carry_at, pooled, rows, source, width = l.arguments
     m = int(rows)
-    return 'pool_with_carry', [keys, 512 * m, weights, m, slots, m, positions, m, even, m, carry, CARRY, carry_weights,
-                               CARRY, carry_at, WAITING, pooled, 512 * m, m, source, width]
+    return 'pool_with_carry', [keys, 512 * m, weights, m * int(width), slots, m, positions, m, even, m,
+                               carry, CARRY, carry_weights, CARRY, carry_at, WAITING, pooled, 512 * m, m, source, width]
 
 @same.launch('rt_csa2_check_even_carry_kernel')
 def check_carry(l):
     keys, weights, slots, positions, rows, width, bad, bad_from, passes, number, slot, position = l.arguments
     m = int(rows)
     each = lambda pointer: no if pointer == '0' else (pointer, m)
-    return 'check_carry', [keys, 512 * m, weights, m, *each(slots), *each(positions), m, width, bad, 64, bad_from, 64,
-                           *(no if passes == '0' else (passes, 1)), number_of(number), slot, position]
+    return 'check_carry', [keys, 512 * m, weights, m * int(width), *each(slots), *each(positions), m, width, bad,
+                           64, bad_from, 64, *(no if passes == '0' else (passes, 1)), number_of(number), slot, position]
 
 @same.launch('rt_csa2_save_even_carry_kernel')
 def keep_even(l):
     keys, weights, slots, positions, waits, carry, carry_weights, carry_at, rows, source, width = l.arguments
     m = int(rows)
-    return 'keep_even', [keys, 512 * m, weights, m, slots, m, positions, m, waits, m, carry, CARRY, carry_weights,
-                         CARRY, carry_at, WAITING, m, source, width]
+    return 'keep_even', [keys, 512 * m, weights, m * int(width), slots, m, positions, m, waits, m,
+                         carry, CARRY, carry_weights, CARRY, carry_at, WAITING, m, source, width]
 
 @same.launch('rt_csa2_record_spec_even_kernel')
 def record_evens(l):
     keys, weights, slots, positions, bases, pairs, pair_weights, pairs_at, rows, source, width = l.arguments
     m = int(rows)
-    return 'record_evens', [keys, 512 * m, weights, m, slots, m, positions, m, bases, 64, pairs, '~', pair_weights, '~',
-                            pairs_at, '~', m, source, width]
+    return 'record_evens', [keys, 512 * m, weights, m * int(width), slots, m, positions, m, bases, 64, pairs,
+                            '~', pair_weights, '~', pairs_at, '~', m, source, width]
 
 @same.launch('rt_fork_sync_prefix_comp_kv_kernel')
 def share_entries(l):
@@ -364,18 +364,20 @@ def pooling(l, rows, pairs, first, step, weight, weight_step, width, many):
     across, high, _ = two(l)
     l.grid = str(across * high)
     keys, weights, out = rows
-    return 'pool_pairs', [keys, many * 512, weights, many, out, pairs * 512, first, step, weight, weight_step, width]
+    return 'pool_pairs', [keys, many * 512, weights, many * int(width), out, pairs * 512, first, step, weight,
+                          weight_step, width]
 
 @same.launch('rt_prefill_csa2_local_pool_2to1_kernel')
 def pool_pairs(l):
     keys, weights, out, pairs, width = l.arguments
-    return pooling(l, (keys, weights, out), int(pairs), 0, 512, 0, 1, width, 2 * int(pairs))
+    return pooling(l, (keys, weights, out), int(pairs), 0, 512, 0, int(width), width, 2 * int(pairs))
 
 @same.launch('rt_prefill_csa2_local_pool_2to1_off_kernel')
 def pool_pairs_from(l):
     # There may be a row before the pairs, and one after them, which the original doesn't say.
     keys, weights, out, first, pairs, width = l.arguments
-    name, given = pooling(l, (keys, weights, out), int(pairs), int(first) * 512, 512, int(first), 1, width, 0)
+    name, given = pooling(l, (keys, weights, out), int(pairs), int(first) * 512, 512,
+                          int(first) * int(width), int(width), width, 0)
     given[1] = given[3] = '~'
     return name, given
 
@@ -390,15 +392,15 @@ def pool_pairs_apart(l):
 @same.launch('rt_prefill_csa2_pack_raw_row_kernel')
 def pack_row(l):
     keys, weights, to, row, width = l.arguments
-    return 'pack_row', [keys, '~', weights, '~', to, 513, row, width]
+    return 'pack_row', [keys, '~', weights, '~', to, 512 + int(width), row, width]
 
 @same.launch('rt_prefill_csa2_save_trailer_carry_kernel')
 def keep_row(l):
     row, carry, weights, at, slot, source, width, position = l.arguments
     place = int(slot) * 3 + int(source)
     behind = lambda name, more: f'{name}+{more}' if more else name
-    return 'keep_row', [row, 513, behind(carry, place * 2048), 512, behind(weights, place * 2048), 1,
-                        behind(at, place * 4), 1, position]
+    return 'keep_row', [row, 512 + int(width), behind(carry, place * 2048), 512,
+                        behind(weights, place * 2048), int(width), behind(at, place * 4), 1, position]
 
 @same.launch('rt_prefill_csa2_pack_356b_local_kernel')
 def pack_entries(l):

@@ -21,10 +21,8 @@ use std::ops::Range;
 const EXACT: usize = 2048;
 /// From so many rows of a longer pass on, a block of the kernel writes eight entries, and codes their keys twice.
 const EIGHT: usize = 129;
-/// The bytes of an entry on its way to the other ranks, and the numbers of a row that has not become one yet: its key
-/// and its weight.
+/// The bytes of an entry on its way to the other ranks.
 const ENTRY: usize = 356;
-const RAW: usize = HEAD_WIDTH + 1;
 /// The entries of a page.
 const PAGE: usize = 64;
 
@@ -49,8 +47,8 @@ impl Places {
         self.keys + rows.start * HEAD_WIDTH * 4..self.keys + rows.end * HEAD_WIDTH * 4
     }
 
-    fn weights(&self, rows: Range<usize>) -> Range<usize> {
-        self.weights + rows.start * 4..self.weights + rows.end * 4
+    fn weights(&self, rows: Range<usize>, width: usize) -> Range<usize> {
+        self.weights + rows.start * width * 4..self.weights + rows.end * width * 4
     }
 
     /// `rows` of what becomes entries, in bf16.
@@ -69,6 +67,8 @@ pub fn source_of(layer: usize) -> Result<usize> {
 struct Making<'a> {
     on: On<'a>,
     compressor: &'a Compressor,
+    /// Scores per row before pooling, one or one per key dimension. Unpooled layers have none.
+    width: usize,
     layer: usize,
     source: usize,
     /// Which rows of the pass.
@@ -145,11 +145,33 @@ struct Pairs {
     bytes: usize,
 }
 
-/// The bytes of a row as it is.
-const PLAIN: usize = (RAW * 4).next_multiple_of(16);
+fn row_stride(width: usize) -> usize {
+    ((HEAD_WIDTH + width) * 4).next_multiple_of(16)
+}
+
+#[test]
+fn scalar_and_channel_scores() {
+    let places = Places { keys: 0, weights: 16384, pooled: 32768 };
+    assert_eq!(places.weights(2..5, 1), 16392..16404);
+    assert_eq!(places.weights(2..5, 512), 20480..26624);
+    assert_eq!(places.weights(8..8, 512), 32768..32768);
+    for (width, bytes) in [(1, 2064), (512, 4096)] {
+        let stride = row_stride(width);
+        assert_eq!(stride, bytes);
+        // Four ranks share three rows each, except the last, which has two.
+        // One row crosses a rank boundary and one waits for the next pass.
+        let pairs = Pairs::new(11, 3, stride).unwrap();
+        assert_eq!(pairs.counts, [1, 1, 1, 0]);
+        assert_eq!(pairs.waits, Some(1));
+        assert_eq!(pairs.bytes, pairs.plain + 2 * bytes);
+        assert_eq!(pairs.edges.unwrap().1, [1, 4]);
+        let even = Pairs::new(16, 4, stride).unwrap();
+        assert_eq!(even.bytes, 2 * ENTRY);
+    }
+}
 
 impl Pairs {
-    fn new(m: usize, each: usize) -> Result<Self> {
+    fn new(m: usize, each: usize, stride: usize) -> Result<Self> {
         let last = m.checked_sub((RANKS - 1) * each).filter(|&last| last >= 1 + each % 2 * (m % 2));
         let last = last.ok_or_else(|| Error::new(format!("the last rank has no row of a pair among {m}")))?;
         let (split, odd) = (each % 2 == 1, m % 2 == 1);
@@ -170,7 +192,7 @@ impl Pairs {
             waits: odd.then(|| last - 1),
             most,
             plain,
-            bytes: plain + extra * PLAIN,
+            bytes: plain + extra * stride,
         })
     }
 }
@@ -181,7 +203,8 @@ impl<'a> Making<'a> {
     ) -> Result<Self> {
         let compressor = layer.compressor.as_ref();
         let compressor = compressor.ok_or_else(|| Error::new(format!("layer {number} makes no entries")))?;
-        Ok(Self { on, compressor, layer: number, source: source_of(number)?, rows, speeds })
+        let width = compressor.gate.as_ref().map_or(0, |gate| gate.len() / HIDDEN);
+        Ok(Self { on, compressor, width, layer: number, source: source_of(number)?, rows, speeds })
     }
 
     /// Makes the keys of some rows, counted from the first one here, and the weights if there are any. Just these rows
@@ -206,7 +229,12 @@ impl<'a> Making<'a> {
             products::plain(on, &mut rows.large, keys, &self.compressor.keys, to)?;
         }
         let x = stream.read(&rows.input, x)?;
-        products::plain(on, &mut rows.large, x, gate, stream.write(&mut rows.shared, places.weights(own))?)
+        let to = stream.write(&mut rows.shared, places.weights(own, self.width))?;
+        if few {
+            products::plain_few(on, &mut rows.large, x, gate, to)
+        } else {
+            products::plain(on, &mut rows.large, x, gate, to)
+        }
     }
 
     /// Makes what becomes entries from the keys of all rows here.
@@ -223,7 +251,7 @@ impl<'a> Making<'a> {
         let part = |part| pass.read_rows(stream, part, self.rows.clone());
         // Partners are counted from the first row here on, and stand at the front. A decode pass has all its rows here.
         let partners = |part| pass.read_rows(stream, part, 0..m);
-        let (keys, weights) = (places.keys(0..m), places.weights(0..m));
+        let (keys, weights) = (places.keys(0..m), places.weights(0..m, self.width));
         let blocks = [2, m];
         let program = &kernels.attention.pool_with_carry;
         {
@@ -243,7 +271,7 @@ impl<'a> Making<'a> {
                 &mut *pooled.of()?,
                 count,
                 self.source as u32,
-                1,
+                self.width as u32,
             )?;
         }
         {
@@ -258,7 +286,7 @@ impl<'a> Making<'a> {
                 &*part(Part::Slots)?,
                 &*part(Part::Positions)?.of()?,
                 count,
-                1,
+                self.width as u32,
                 &*told.bad,
                 &*told.from,
                 // A graph runs in many passes, so its kernels read the number of the one that runs.
@@ -281,7 +309,7 @@ impl<'a> Making<'a> {
                 &mut *stream.write(&mut slots.carry_at, ..)?,
                 count,
                 self.source as u32,
-                1,
+                self.width as u32,
             )?;
         }
         if pass.alike().is_ok_and(|alike| alike.drafts != Drafts::No) {
@@ -300,7 +328,7 @@ impl<'a> Making<'a> {
             stream,
             &*kernels.two([2, m], [256, 1], |shape| program.prepare_record_evens(shape))?,
             &*stream.read(&rows.shared, places.keys(0..m))?.of()?,
-            &*stream.read(&rows.shared, places.weights(0..m))?.of()?,
+            &*stream.read(&rows.shared, places.weights(0..m, self.width))?.of()?,
             &*pass.read(stream, Part::Slots)?,
             &*pass.read(stream, Part::Positions)?.of()?,
             &*stream.read(&unsure.base, ..)?,
@@ -309,7 +337,7 @@ impl<'a> Making<'a> {
             &mut *stream.write(&mut unsure.pairs_at, ..)?,
             m as u32,
             self.source as u32,
-            1,
+            self.width as u32,
         )?;
         Ok(())
     }
@@ -455,8 +483,11 @@ impl<'a> Making<'a> {
     ) -> Result<()> {
         let On { kernels, stream, .. } = self.on;
         let (places, m, rank) = (Places::of(rows), self.rows.len(), ways.rank);
-        let (pairs, first) = (Pairs::new(m, ways.each)?, text.from / 2);
-        let (keys, weights) = (places.keys(ways.own.clone()), places.weights(ways.own.clone()));
+        // Each unpaired row has 512 key values and one or 512 scores. Only the wire stride includes padding.
+        let raw = HEAD_WIDTH + self.width;
+        let stride = row_stride(self.width);
+        let (pairs, first) = (Pairs::new(m, ways.each, stride)?, text.from / 2);
+        let (keys, weights) = (places.keys(ways.own.clone()), places.weights(ways.own.clone(), self.width));
         let own = rank * pairs.most..rank * pairs.most + pairs.counts[rank];
         let pool = |on: &mut Rows, from: [Range<usize>; 2], to: Range<usize>, places: [usize; 4]| -> Result<()> {
             let count = to.len() / (HEAD_WIDTH * 2);
@@ -472,13 +503,13 @@ impl<'a> Making<'a> {
                 step as u32,
                 weight_at as u32,
                 weight_step as u32,
-                1,
+                self.width as u32,
             )?;
             Ok(())
         };
         if !own.is_empty() {
             let start = pairs.starts[rank];
-            let steps = [start * HEAD_WIDTH, HEAD_WIDTH, start, 1];
+            let steps = [start * HEAD_WIDTH, HEAD_WIDTH, start * self.width, self.width];
             pool(rows, [keys.clone(), weights.clone()], places.pooled(own.clone()), steps)?;
         }
         // The rows that are sent as they are wait behind the pairs, because the entries take the place of all rows.
@@ -487,20 +518,20 @@ impl<'a> Making<'a> {
         let waits = pairs.waits.map(|row| (rank == RANKS - 1).then_some(row));
         let mut extra = 0;
         for row in [edge, waits].into_iter().flatten() {
-            let to = aside + extra..aside + extra + RAW * 4;
+            let to = aside + extra..aside + extra + raw * 4;
             let ([keys, weights], [to]) =
                 stream.parts(&mut rows.shared, [keys.clone(), weights.clone()], [to])?;
             let program = &kernels.prefill.encode_rows;
             program.pack_row(
                 stream,
-                &*kernels.one(RAW.div_ceil(256), 256, |shape| program.prepare_pack_row(shape))?,
+                &*kernels.one(raw.div_ceil(256), 256, |shape| program.prepare_pack_row(shape))?,
                 &*keys.of()?,
                 &*weights.of()?,
                 &mut *to.of()?,
                 row.map_or(-1, |row| row as i32),
-                1,
+                self.width as u32,
             )?;
-            extra += PLAIN;
+            extra += stride;
         }
         let sent = places.keys + rank * pairs.bytes;
         if !own.is_empty() {
@@ -533,8 +564,8 @@ impl<'a> Making<'a> {
             }
         }
         if pairs.waits.is_some() {
-            let at = all.end - PLAIN;
-            self.keep(text.slot, slots, rows, at..at + RAW * 4, text.from + m - 1)?;
+            let at = all.end - stride;
+            self.keep(text.slot, slots, rows, at..at + raw * 4, text.from + m - 1)?;
         }
         Ok(())
     }
@@ -544,7 +575,7 @@ impl<'a> Making<'a> {
     fn share_plain(&self, ways: &Ways<'_>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows) -> Result<()> {
         let (places, own) = (Places::of(rows), &ways.own);
         if halves(self.layer) {
-            let parts = [(places.keys, ways.each * HEAD_WIDTH * 4), (places.weights, ways.each * 4)];
+            let parts = [(places.keys, ways.each * HEAD_WIDTH * 4), (places.weights, ways.each * self.width * 4)];
             self.share(ways, rows, parts)?;
             self.pool(slots, pass, rows)?;
         } else {
@@ -618,7 +649,7 @@ impl<'a> Making<'a> {
                 &*stream.nothing()?,
                 &*stream.nothing()?,
                 1,
-                1,
+                self.width as u32,
                 &*told.bad,
                 &*told.from,
                 &*stream.nothing()?,
@@ -635,7 +666,7 @@ impl<'a> Making<'a> {
             &*kernels.one(HEAD_WIDTH.div_ceil(256), 256, |shape| program.prepare_keep_row(shape))?,
             &*row,
             &mut *stream.write(&mut slots.carry, numbers.clone())?,
-            &mut *stream.write(&mut slots.carry_weight, numbers.start..numbers.start + 1)?,
+            &mut *stream.write(&mut slots.carry_weight, numbers.start..numbers.start + self.width)?,
             &mut *stream.write(&mut slots.carry_at, at..at + 1)?,
             position as i32,
         )?;

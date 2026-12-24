@@ -49,7 +49,7 @@ pub struct Attention {
 pub struct Compressor {
     pub keys: Fixed<u16>,
     pub norm: Fixed<u16>,
-    /// How two tokens are weighed that share an entry.
+    /// One score per token or a separate score for each of the 512 key channels.
     pub gate: Option<Fixed<u16>>,
     pub index_keys: Fixed<u16>,
     pub index_norm: Fixed<u16>,
@@ -378,13 +378,35 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
     })
 }
 
+fn gate_shape(shape: &[usize]) -> bool {
+    matches!(shape, [1 | HEAD_WIDTH, HIDDEN])
+}
+
+#[test]
+fn gate_shapes() {
+    for rows in [1, 512] {
+        assert!(gate_shape(&[rows, 5120]));
+        assert!(!gate_shape(&[rows, 5121]));
+        assert!(!gate_shape(&[rows, 5120, 1]));
+    }
+    for rows in [0, 2, 511, 513, usize::MAX] {
+        assert!(!gate_shape(&[rows, 5120]));
+    }
+    assert!(!gate_shape(&[5120]));
+}
+
 fn bind_layer<E>(pack: &Pack, kernels: &Kernels, number: usize, bind: Bind<E>) -> Result<Layer<E>> {
     let layer = format!("layers.{number}.");
     let at = |name: &str| format!("{layer}attn.{name}");
     let (attention_mix, forward_mix) = (mix(pack, &layer, "attn")?, mix(pack, &layer, "ffn")?);
     let attention = attention(pack, &layer)?;
     let compressor = if SOURCES.contains(&number) {
-        let gate = || pack.tensor(&at("compressor.wgate.weight"), Kind::Bf16, &[1, HIDDEN]);
+        let gate = || {
+            let name = at("compressor.wgate.weight");
+            let shape = pack.shape(&name)?;
+            check!(gate_shape(shape), "invalid compressor gate `{name}` of {shape:?}");
+            pack.tensor(&name, Kind::Bf16, shape)
+        };
         Some(Compressor {
             keys: pack.tensor(&at("compressor.wkv.weight"), Kind::Bf16, &[HEAD_WIDTH, HIDDEN])?,
             norm: pack.tensor(&at("compressor.norm.weight"), Kind::Bf16, &[HEAD_WIDTH])?,
