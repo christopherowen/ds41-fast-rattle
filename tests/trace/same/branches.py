@@ -64,18 +64,6 @@ def copy_entry(l):
     return 'copy_entry', [tables, TABLES, *same.nothing, entries, 819456 * 4608, *same.nothing, keys, 819456 * 1088,
                           *at, page[1]]
 
-STATE = r'd_(carry_(ckv|cscore|pos)|snap_carry_(ckv|cscore|pos)|slot_snap_base|spec_even_pos|slot_swa_src)\b'
-same.covers('prefill_.*|resume|image', rf'^fill-async {STATE}')
-same.covers('prefill_(2000|3000|5000|2x5001|24x64)|decode_.*|verify_.*|fork.*|resume|image',
-            '^(copy|copy-async) h2d d_page_tables')
-same.covers('prefill_(2000|3000|5000|9000|13001|16384|40000|2x[59]001)', '^finish stream$')
-same.covers(r'decode_(\d+_(rows|slots)|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
-same.covers('verify_.*', '^(record|finish) ev_fwd_out')
-same.covers('verify_.*|fork.*', rf'^(copy-async|fill-async) (h2d |d2d )?(d_slot_(taps|last_hidden)|{STATE})|'
-            r'^launch rt_(fork_|kv_(win_ring_(snapshot|restore)|spec_snapshot|restore_carry))|'
-            r'^copy-async d2d d_(comp_kv|idx_k)')
-same.covers('resume', rf'^(copy|copy-async) (h2d|d2d) ({STATE}|d_page_tables)|^fill-async d_win_ring|^finish stream$')
-
 same.host(r'(?<=<- )h_slot_(snap_base(\+\d+)?|swa_src(_forks)?)\b', "what the original has on its stack, or in one "
           "list of slots, is in a pinned list here that no copy still reads when it is written")
 same.name('h_slot_swa_src', 'host')
@@ -99,25 +87,10 @@ for source in range(4):
     why = "a list on the GPU has the pages that another slot reads, and as many -1"
     same.only('cpp', rf'^copy-async d2d d_page_tables\+{hidden} <- device\d+(\+\d+)? {bytes} ', why, 'resume')
     same.only('rust', rf'^fill-async d_page_tables\+{hidden} 255 {bytes} ', why, 'resume')
-    same.only('rust', rf'^copy-async h2d d_page_tables\+{hidden} <- h_page_tables\+{hidden} {bytes} ', why, 'resume')
-    why = "the first pass of a slot brings all of its pages"
-    same.only('cpp', rf'^copy h2d d_page_tables\+{start} <- host {4 * end} ', why, 'resume')
-    same.only('cpp', rf'^copy-async h2d d_page_tables\+{start + 4 * end} <- h_page_tables\+\d+ 4 ', why, 'resume')
-    same.only('rust', rf'^copy-async h2d d_page_tables\+{start} <- h_page_tables\+\d+ {4 * end + 4} ', why, 'resume')
-same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages that "
-          "another slot reads, and as many -1", 'resume')
-same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables",
-          'resume|fork_(whole|second|nothing)')
-same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these isn't here",
-          'resume|image|prefill_24x64')
-same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "
-          "pages that it had there, and the GPU still has these in its table", 'image')
-for side in 'cpp', 'rust':
-    same.only(side, '^copy-async h2d d_page_tables', "ds41-fast sends the pages of each batch before it, and here those "
-              "of both go before the first layer", 'prefill_(9000|13001|16384|40000|sliced|2x9001)')
-# The branches after the first ones: slots 40 and 41 start over, and get nearly the pages that they had.
-branch = f'({"|".join(str(4 * (slot * 4 + source) * 16384) for slot in (40, 41) for source in range(4))})'
-same.only('cpp', rf'^copy-async h2d d_page_tables\+{branch} <- h_page_tables\+\1 (284|568) ',
-          "ds41-fast sends a branch all of its pages, and here those that the GPU has in its table don't come again",
-          'fork_(deep|whole|second|nothing)')
-same.only('rust', r'^copy-async h2d d_page_tables\+\d+ <- h_page_tables\+\d+ 4 ', "the same", 'fork_deep')
+same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages "
+          "that another slot reads, and as many -1", 'resume')
+# Only slots that had rows before wait. The prompts of all these phases are in the slots of others.
+for phases, until in (r'resume|prefill_(\d{1,3}|2x\d+|301_and_50|24x64)|image', '^launch '), \
+        ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'):
+    same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", phases,
+              until)

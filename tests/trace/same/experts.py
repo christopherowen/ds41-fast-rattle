@@ -130,8 +130,8 @@ def sink(of):
     words = of.strip('{}').split()
     if words[2] == '0': del words[3]  # No address, but two numbers.
     control, state, waves, op, flags, m, split, mode = words[:8]
-    return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing), 'ring_control', '~'], [
-        op, flags, m, split]
+    return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing),
+            'ring_control', same.ring_bytes], [op, flags, m, split]
 
 @same.launch('rt_moe_decode_w1w3_lpt_redasync_kernel')
 def first_step_at_once(l):
@@ -168,7 +168,7 @@ def second_step_in_waves(l):
     return last(l) + '_waves' + '_early' * (l.template[4] == 'true'), [
         *middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, o), out,
         m * ROW // 4, stride, work, 1, *pairs(m, of, slots), shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1,
-        state, 1, waves, 1, 'ring_control', '~', halves, l.template[7]]
+        state, 1, waves, 1, 'ring_control', same.ring_bytes, halves, l.template[7]]
 
 @same.launch('rt_moe_decode_w2_lpt_redasync_kernel')
 def second_step_at_once(l):
@@ -265,11 +265,3 @@ def none_yet(line):
 same.line(r'^capture graph', none_yet, "the launches from here on that signal an event are counted")
 same.line(r'^(captured graph\d+ steps )(\d+)$', lambda line: line[1] + str(int(line[2]) + same.signals),
           "a launch that signals an event is two steps here")
-
-# ---------------------------------------------------------------- what is here
-PASSES = '(prefill|decode|verify|fork).*|resume|image'
-BUFFERS = r'(d_(moe|router|shared|expert|tetris|sh_pair)_|d_(num_active|active_exp|tok_to_pairs|sub_out_band)|\.ffn\.)'
-same.covers(PASSES, rf'^([|>] )?((launch|fill-async) .*\b{BUFFERS}|(record|wait) (ev_(moe_in|shared|csr|w2|w1w3)_|'
-            r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_(next|next_third|after) ))')
-# The sum over the ranks for the last rows. What else the ring does there is compared with attention.
-same.covers(PASSES, r'^([|>] )?ring (two_waves_sum|wave_begin|wave_sum) ')

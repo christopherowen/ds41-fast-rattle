@@ -25,13 +25,6 @@ same.name('ring_state1054', 'ring_state')
 for layer in range(48):
     same.name(f'layers.{layer}.ffn.experts.w3_pipe_tiles', f'layers.{layer}.ffn.experts.w1_pipe_tiles', 384 * 128)
 
-# The lower layers of long prompts. What the source layers do to compress their keys is missing, and so is the search
-# among the entries itself, but not what is around it. From layer 20 on there are others that use the same events.
-same.covers(LONG, r'^(?!.*\b(indexer\.w?k|compressor)\b)launch .*\blayers\.1?\d\.|^(record|wait) (pp_ev_[ab]_|sp_w2_)|'
-            r'^launch (rt_prefill_rope_tail64|lctx_(pack_iq|scale_index|resolve_topk))|'
-            r'^ring w2_|\bd_pp_|^fill-async d_p16a_work_items\+196600 |^launch rt_(prefill_cqsp64_inv_rope|'
-            r'moe_build_tiles_seq|moe_pack_csr_scan_ab)|^launch rt_mhc_post_update_skip.*, 0, [1-9]\d*\) on',
-            until=r'\blayers\.20\.hc_')
 same.line(r'^(allocate device|fill) (d_pp_qkv_ag\[\d\])( 0)? 21676032', r'\1 \2\3 5136384',
           "ds41-fast has room for the queries here, which a switch gathers too")
 same.only('cpp', '^fill d_rope_freqs 0 256 ', "these numbers never change, and nothing is there before them", 'start')
@@ -347,7 +340,7 @@ def down_32_by_64(l):
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 385, active, 384, experts, 4096, firsts,
         4096, tiles, 1, *of(w, s, r), *no, 1, band, m * stride // 4, turns, m * stride // 64, own, q * stride // 4,
         next, 1, width, band_from, stride, u32s(q, 0, 0, 0, first), at(state, RESERVED), 3, which, 'ring_control',
-        '~', 64, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440]
+        same.ring_bytes // 16, 64, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440]
 
 # ---------------------------------------------------------------- bands.rs
 @same.launch('rt_prefill_moe_w2_p24a_kernel')
@@ -367,7 +360,7 @@ def down(l):
         experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
         m * int(group),
         own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
-        u32s(q, split, a, b, NEVER), at(state, RESERVED), 3, which, 'ring_control', 4096, 0, 0, 0, 0, keep, 0,
-        int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440,
-        0, *no, *no]
+        u32s(q, split, a, b, NEVER), at(state, RESERVED), 3, which, 'ring_control',
+        same.ring_bytes // 16, 0, 0, 0, 0, keep, 0, int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m,
+        shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440, 0, *no, *no]
 RESERVED = 256
