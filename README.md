@@ -214,7 +214,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `recall` | 46 of 46 | |
 | `lists` | 26 of 26 | |
 | `json` | 24 of 24 | |
-| `decimal` | 53 of 53 | That was before the ways without long numbers. The bugs for the present code are written, but they haven't run |
+| `decimal` | 86 of 86 | |
 | `http` | 33 of 33 | |
 | `responses` | not yet run: 34 are written | |
 | `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
