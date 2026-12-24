@@ -1,0 +1,110 @@
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device6, 5120, 1, 5120, 3840, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal grid 1 block 1 (range1, 1, device2, 1, 6, 5120, 4, 13, 1) on stream3
+launch wait_for_floats grid 1 block 32 (range1, 1, device2, 1, 5120, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows grid 5 block 256 (device2, 1, range1, 235962368, device6, 5120, device7, 5120, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device8, 81920, 1, 81920, 80640, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal grid 1 block 1 (range1, 1, device2, 1, 6, 81920, 4, 13, 1) on stream3
+launch wait_for_floats grid 1 block 32 (range1, 1, device2, 1, 81920, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows grid 16 block 256 (device2, 1, range1, 235962368, device8, 81920, device9, 81920, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device10, 768000, 1, 768000, 766720, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal grid 1 block 1 (range1, 1, device2, 1, 6, 768000, 4, 13, 1) on stream3
+launch wait_for_floats grid 1 block 32 (range1, 1, device2, 1, 768000, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows grid 16 block 256 (device2, 1, range1, 235962368, device10, 768000, device11, 768000, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device12, 81920, 1, 81920, 80640, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal_band grid 1 block 1 (range1, 1, device2, 1, 6, 81920, 4, 13, 1, 0) on stream3
+launch send_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device14, 100, 8, 5) on stream3
+launch wait_and_gather_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device15, 400, 100, 100, 0, 0x2625a00) on stream3
+launch wait_for_band grid 1 block 32 (range1, 1, device2, 1, 81920, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows_of_band grid 16 block 256 (device2, 1, range1, 235962368, device12, 81920, device13, 81920, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device16, 768000, 1, 768000, 766720, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal_band grid 1 block 1 (range1, 1, device2, 1, 6, 768000, 4, 13, 1, 7) on stream3
+launch send_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device18, 100, 8, 5) on stream3
+launch wait_and_gather_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device19, 400, 100, 100, 0, 0x2625a00) on stream3
+launch wait_for_band grid 1 block 32 (range1, 1, device2, 1, 768000, 7, 0x2625a00) on stream3
+launch add_quarter_to_rows_of_band grid 16 block 256 (device2, 1, range1, 235962368, device16, 768000, device17, 768000, 2, 0, 1280, 1280, 0, 0, 7) on stream3
+finish stream2
+finish stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device20, 5120, 1, 5120, 3840, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal_band grid 1 block 1 (range1, 1, device2, 1, 6, 5120, 4, 13, 1, 2) on stream3
+launch send_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device22, 100, 8, 5) on stream3
+launch wait_and_gather_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device23, 400, 100, 100, 0, 0x2625a00) on stream3
+launch wait_for_band grid 1 block 32 (range1, 1, device2, 1, 5120, 2, 0x2625a00) on stream3
+launch add_quarter_to_rows_of_band grid 5 block 256 (device2, 1, range1, 235962368, device20, 5120, device21, 5120, 2, 0, 1280, 1280, 0, 0, 2) on stream3
+finish stream2
+finish stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device24, 5120, 1, 5120, 3840, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal grid 1 block 1 (range1, 1, device2, 1, 6, 5120, 4, 13, 1) on stream3
+launch wait_for_floats grid 1 block 32 (range1, 1, device2, 1, 5120, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows grid 5 block 256 (device2, 1, range1, 235962368, device24, 5120, device25, 5120, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device26, 81920, 1, 81920, 80640, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal grid 1 block 1 (range1, 1, device2, 1, 6, 81920, 4, 13, 1) on stream3
+launch wait_for_floats grid 1 block 32 (range1, 1, device2, 1, 81920, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows grid 16 block 256 (device2, 1, range1, 235962368, device26, 81920, device27, 81920, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device28, 768000, 1, 768000, 766720, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal grid 1 block 1 (range1, 1, device2, 1, 6, 768000, 4, 13, 1) on stream3
+launch wait_for_floats grid 1 block 32 (range1, 1, device2, 1, 768000, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows grid 16 block 256 (device2, 1, range1, 235962368, device28, 768000, device29, 768000, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device30, 81920, 1, 81920, 80640, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal_band grid 1 block 1 (range1, 1, device2, 1, 6, 81920, 4, 13, 1, 0) on stream3
+launch send_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device32, 100, 8, 5) on stream3
+launch wait_and_gather_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device33, 400, 100, 100, 0, 0x2625a00) on stream3
+launch wait_for_band grid 1 block 32 (range1, 1, device2, 1, 81920, 0, 0x2625a00) on stream3
+launch add_quarter_to_rows_of_band grid 16 block 256 (device2, 1, range1, 235962368, device30, 81920, device31, 81920, 2, 0, 1280, 1280, 0, 0, 0) on stream3
+finish stream2
+finish stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device34, 768000, 1, 768000, 766720, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal_band grid 1 block 1 (range1, 1, device2, 1, 6, 768000, 4, 13, 1, 7) on stream3
+launch send_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device36, 100, 8, 5) on stream3
+launch wait_and_gather_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device37, 400, 100, 100, 0, 0x2625a00) on stream3
+launch wait_for_band grid 1 block 32 (range1, 1, device2, 1, 768000, 7, 0x2625a00) on stream3
+launch add_quarter_to_rows_of_band grid 16 block 256 (device2, 1, range1, 235962368, device34, 768000, device35, 768000, 2, 0, 1280, 1280, 0, 0, 7) on stream3
+finish stream2
+finish stream3
+finish stream2
+finish stream3
+launch reserve grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device38, 5120, 1, 5120, 3840, 1280, 8, 0, 0x1312d00) on stream3
+finish stream3
+launch signal_band grid 1 block 1 (range1, 1, device2, 1, 6, 5120, 4, 13, 1, 2) on stream3
+launch send_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device40, 100, 8, 5) on stream3
+launch wait_and_gather_bytes_32 grid 1 block 32 (range1, 1, device2, 1, range1, 235962368, device41, 400, 100, 100, 0, 0x2625a00) on stream3
+launch wait_for_band grid 1 block 32 (range1, 1, device2, 1, 5120, 2, 0x2625a00) on stream3
+launch add_quarter_to_rows_of_band grid 5 block 256 (device2, 1, range1, 235962368, device38, 5120, device39, 5120, 2, 0, 1280, 1280, 0, 0, 2) on stream3
+finish stream2
+finish stream3
+finish stream2
+finish stream3
+finish stream2
+finish device

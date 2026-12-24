@@ -51,6 +51,54 @@ The names of the two cards and their GID index are settings (`Cards`), as `DS41_
 A rank goes on if it can't set up a queue pair for messages, as in the C++, and `connect` says which it has. Before any
 rank uses `messages`, all have to know that each has its own.
 
+## Who may write into a slot
+
+The slab has three slots for what arrives, so operation s + 3 lands where s was. A rank knows when its own cards have
+read what it sends. But nobody tells it when the others have added up or copied what they got. So this has to follow
+from something else:
+
+> Before a rank sends operation s + 3, it has waited for something that each other rank sent after it was done with s.
+
+- If a rank does all its operations in one stream, that is always so. It sends s + 1 after it has read s, and the others
+  wait for s + 1 before they get to s + 3.
+- A piece of more than 512 KiB goes in phases. Both sides first say that they have begun the same operation. So a rank
+  that begins s + 3 only when it is done with s is safe, whatever the others know.
+- A smaller piece is written at once. If a band is added up after something else was sent, and small operations follow,
+  then the third one can land in a slot that a slower rank still adds up. Nothing notices that: the flags are there, and
+  only the sum is wrong.
+
+So `Ring::send_band_in`, and `sum_band` for the band before the last one, refuse bands of 512 KiB or less. ds41-fast
+keeps to the same bound (`can_use_w2_decoupled_tx_split_ab` and `dmr_lag1`). All bands that `long/plan.rs` makes are
+larger, 2,361,344 bytes at least, and a unit test goes through all lengths. The ring itself doesn't look at each
+operation yet, so a new sequence can still break the rule.
+
+**The exam broke it until 24 December**, and no pass did. `ringed` sent a band of 600 rows, 100 bytes, a band of 4 rows
+and 100 bytes, before the first band had to be added up everywhere. In 3 of 19 runs on a busy computer a sum was wrong.
+If one sum starts 8 s late, it is wrong each time, in 25 places: the 100 bytes. With one band less, or with a second
+small band in place of the last 100 bytes, all sums are right in spite of the delay.
+
+`tests/trace/slots.py` looks for such places in a recorded pass, with the streams, events and CPU threads of all four
+ranks. It finds those of the old exam, which `slots_test.py` keeps, and `real.sh` runs both. Now the exam keeps to the
+rule, and the mover refuses the old bands. On 24 December:
+
+| Recording | Operations of each rank | Reads that were checked | Too early |
+| :--- | ---: | ---: | ---: |
+| The mover | 19,891 | 463,256 | 0 |
+| ds41-fast | 19,398 | 453,640 | 0 |
+| The old exam's bands | 18 | 212 | 24 |
+
+This holds for what was recorded, through a switch and over cables, with the same counts:
+
+- decode passes of 1 to 192 rows: 1 to 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192, and of 1 to 64
+  slots;
+- prompts of 1 to 40,000 tokens, 41 lengths. The passes have up to 16,384 rows. From 7,168 rows on there are two batches,
+  whose bands go together up to 8,192 rows and apart above that;
+- prompts in two chunks (2 of 301, 1,001, 5,001 and 9,001 tokens, and 301 and 50), several prompts at once (3 of 300 and
+  24 of 64), and a prompt of 9,000 rows that stops twice between layers;
+- prompts of 1,200, 9,000, 13,001 and 16,383 rows with a picture. These run in one batch, however long they are;
+- the drafter with 1 to 56 slots and up to 7 tokens, and the passes that check its tokens;
+- forks, a checkpoint that is restored, a prompt that shares 4,096 tokens, and the Engram's rows in all of these.
+
 ## A ring of cables
 
 Each Spark has a cable to the one before it and to the one after it, and there is no switch. What is for the opposite
@@ -78,8 +126,11 @@ ds41-fast compiles the same `_roce_proxy.c` with the same flags into its own lib
 
 `sparknet/build/libsparknet_roce.so` has to be where the loader looks, for example in a folder of `LD_LIBRARY_PATH`. It
 is under the Apache License 2.0, and nothing of it is in this repository. A rank asks the library for its version, the
-versions of its layouts and the sizes of its two cards (272 and 472 bytes), and refuses anything but v0.8.0. In v0.9.0
-the thread that passes things on sleeps in another way, which nobody has tried with this.
+versions of its layouts and the sizes of its two cards (272 and 472 bytes), and refuses anything but v0.8.0. From
+v0.9.0 on, the thread that passes things on can sleep until its own rank wakes it, and what a neighbour sends doesn't.
+In v0.8.0 it naps for 50 µs and looks again (`mesh_relay_main`, line 4018 of `_roce_proxy.c`), so a rank that sends
+late is passed on. Whoever takes a v0.9.x has to leave out `roce_set_host_wake(1)`, as ds41-fast does there, or needs a
+patch of the library: a wait with a limit in that thread, which v0.9.4 doesn't have yet.
 
 Before `roce_mesh_create`, ds41-fast sets one thing in v0.8.0: `roce_set_host_wake(1)`. So does this.
 
@@ -130,8 +181,10 @@ neighbour that hands it over. So a message has the rank, and the cable with its 
 
 Its thread `sparknet-proxy` sleeps without a limit once the CPUs have had nothing to exchange for 0.5 s. This is the
 only such sleep: `sparknet-mesh` and this package's own thread nap for 0.05 to 1 ms at most. So a lost wake would
-stop an exchange until this rank begins the next one. By the code of v0.8.0 none is lost, on ARM64 either. The lines
-are those of `_roce_proxy.c`, and the instructions what GCC 13 makes of them:
+stop an exchange until this rank begins the next one. By the code of v0.8.0 none is lost, on ARM64 either. This is
+SparkNet's code, and nothing of ds41-fast's or ours. The lines are those of `_roce_proxy.c`. The instructions are what
+`aarch64-linux-gnu-gcc` 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) makes of them with the options of SparkNet's Makefile,
+`-O2 -std=gnu11 -Wall -Wextra -Werror -fPIC`:
 
 | The thread, `proxy_main` | | Whoever wakes it, `roce_host_op` and `roce_wake_all` | |
 | :--- | :--- | :--- | :--- |
@@ -141,12 +194,22 @@ are those of `_roce_proxy.c`, and the instructions what GCC 13 makes of them:
 | S4, 2016: is there a new number? | `ldar` | W4, 1828: takes "I sleep" back | `swpal` |
 | S5, 2028: `futex` sleeps only if S1 still stands | system call | W5, 1829: `futex` wakes it | system call |
 
-- ARM64 lets a load pass an older store. But no `ldar` passes an older `stlr` or `ldaddal`. So S3 stays behind S2, and W3
-  behind W2. Then either S3 sees the wake, or W3 sees the sleeper. Without the LSE instructions both `ldaddal` are
+- ARM64 lets a load pass an older store. But no `ldar` passes an older `stlr` or `ldaddal`. So S3 stays behind S2, and
+  W3 behind W2. Then either S3 sees the wake, or W3 sees the sleeper. Without the LSE instructions both `ldaddal` are
   `ldaxr` and `stlxr`, and the same holds.
 - If W3 sees the sleeper, then it saw S2, and S1 is older than that. So W4 finds "I sleep" and takes it back. The kernel
   compares under a lock: the thread either doesn't sleep at all, or W5 finds it.
 - If S3 sees the wake, the thread looks at the number again. W1 is older than W2, so the new one is there.
+- `roce_stop` (2142) doesn't count a wake. It says "stop" (`swpal`), takes "I sleep" back (`stlr`) and wakes the
+  thread. If S1 comes after that, the thread looks at "stop" behind S1 and S2 (`ldar`, 2017), and finds it. If S1
+  comes before, the kernel compares as above. By the rules of C alone the second look wouldn't have to find it, since
+  it is no `seq_cst` one, but the instructions leave no other way.
+
+The GCC of a Spark may be another one. `python3 tests/sparknet_sleep.py libsparknet_roce.so` reads the finished library
+there, and says YES if the instructions of these steps are the same or keep the same order. `sparknet_sleep_check.py`
+has tried it on 38 libraries. 15 are right ones, with `-O0` to `-O3` and for older and newer CPUs, and it said YES to
+all of them. In the others a step was weaker, was gone or had changed its place, or the names were taken out, and it
+said NO to each.
 
 x86-64 would hide a missing order, so running it there proves nothing about that. What a test there can show is each
 order in time. `run.py V asleep cables` holds both sides at nine places for up to 1 ms (`held.py`, a changed copy of
