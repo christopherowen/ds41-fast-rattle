@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, and `links` the TCP connections: the start, votes, gathers and commands. Left: the same over RDMA |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `engram` has the rules of the Engram's store, and `mover-engram` what moves its rows: [engram.md](engram.md). `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 577 of the 612 that ds41-fast can reach. What is left is 34 of the MoE's, and one of the drafter's that does nothing. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `intake` says what a request wants, `job` what its client gets for its tokens, and `seat` what happens on its connection. `desk` has all connections, and `door` their sockets. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -57,8 +57,9 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
-- Values of tool parameters that aren't text. `answers` leaves them to a trait, `Tidy`, which the package that reads JSON
-  has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
+- `/v1/responses`. `answers` writes its answers and `replies` keeps them, but `intake` doesn't read its requests yet, nor
+  those that fetch, delete or cancel an answer. They get 404.
+- Forms for an answer. `intake` only tells the model what `response_format` asks for.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
 - Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
@@ -224,6 +225,8 @@ Not in it yet:
   there the name depends on how the tokens came. The text that is sent is the same.
 - **`answers`, a broken call in `/v1/responses`.** Since `calls` knows it sooner, such an answer can end as `failed` where
   the server's Rust still waits, runs out of tokens and says `incomplete`.
+- **`answers`, a custom tool with two inputs.** The model may write the parameter `input` twice. Then the client gets the
+  first one, piece by piece and in the end. The server's Rust streams the first and says in the end that it was the last.
 - **`answers`, streams that aren't streams.** The Rust can also write a whole answer in the form of a stream. No request
   gets there but those of its tests, so that is left out.
 - **`pace`, when the last long prompt has its first token.** All tokens that are held go out at once. In the server a
@@ -307,6 +310,14 @@ Not in it yet:
 - **`ask`, pictures.** They are only taken out of the request here. Whoever makes the pixels counts their tokens then, and
   says if a file is broken. So with two mistakes in a request, the answer may name the other one.
 - **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
+- **`intake`, what isn't there.** A request that asks for the probabilities of its prompt's tokens gets 501.
+- **`job`, tokens that come with a fault.** They still reach the client, before the error. The original drops them.
+- **`job`, `created`.** In a whole answer it is when the request came, as in a stream. The original takes the time when it
+  writes the answer.
+- **`desk`, what `pace` calls a long prompt.** The whole prompt counts, with the part that is there already.
+- **`desk`, when the engine is gone.** A request that the engine hasn't taken yet is told that the server is busy (503, or 529
+  for `/v1/messages`). In the original it fails like those that run.
+- **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
 ## What Rattle and its ARM64 backend still lack for this
 
