@@ -249,9 +249,10 @@ class Switch(whole.Whole):
         drafts."""
         self.start()
         self.ask('once upon a time', 24, 'alone')
+        # The numbers of single bytes.
         def again(at): return [*range(at, at + 12), 0, *range(at + 20, at + 32), *range(at, at + 12)]
-        self.ask(again(1000), 6, 'alone, with a wrong copy')
-        for prompts in ('one', 'the other one'), (again(2000), again(3000)):
+        self.ask(again(50), 6, 'alone, with a wrong copy')
+        for prompts in ('one', 'the other one'), (again(100), again(150)):
             both = [Answer('/v1/completions', self.body(prompt, 12), limit=1500) for prompt in prompts]
             for answer in both: self.gets(answer, 12, 'one of two')
         self.stop()
