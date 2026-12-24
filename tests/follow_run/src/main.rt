@@ -236,7 +236,7 @@ fn frame(input: &Vec<u8>, at: &mut usize) -> Vec<u32> {
 fn checked_frame(input: &Vec<u8>, at: &mut usize) -> Option<Vec<u32>> {
     let mut check = *at;
     let count = next(input, &mut check) as usize;
-    if *at > input.len() || input.len() - *at < 4 || count > (input.len() - check) / 4 {
+    if *at > input.len() || input.len() - *at < 4 || check > input.len() || count > (input.len() - check) / 4 {
         *at = input.len();
         return None;
     }
@@ -273,9 +273,14 @@ fn passes(
                 Some(session)
             }
             Ok(taken) => {
+                let count = taken.tokens.len();
+                if count > 9 || taken.accepted > count {
+                    put(output, 6);
+                    break;
+                }
                 put(output, 0);
                 put(output, taken.accepted as u32);
-                put(output, taken.tokens.len() as u32);
+                put(output, count as u32);
                 for token in &taken.tokens {
                     put(output, *token);
                 }
