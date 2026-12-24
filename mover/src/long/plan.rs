@@ -96,6 +96,8 @@ pub struct Bands {
     /// The columns of a band, and how many tiles of `TILE` that is.
     pub columns: usize,
     pub tiles: usize,
+    /// How many of these a kernel makes at once.
+    pub made: usize,
     /// How many rows each rank gets. The ranks in `short`, a bit for each, have so many fewer.
     pub rows: usize,
     pub missing: usize,
@@ -106,14 +108,19 @@ pub struct Bands {
 
 impl Bands {
     /// `plan_w2_direct_mr_bands`. More rows go in more and smaller bands, so that the sums of one stay in the cache.
+    /// Only a pass with a picture has more than 9,728 in one batch. A kernel makes half a band of these.
     fn new(rows: usize, part: usize, split: Option<[usize; 3]>) -> Self {
-        let (count, tiles) = if rows <= 4608 { (5, 4) } else { (10, 2) };
+        let (count, tiles, made) = match rows {
+            ..=4608 => (5, 4, 4),
+            ..=9728 => (10, 2, 2),
+            _ => (10, 2, 1),
+        };
         let columns = tiles * TILE;
         const { assert!(HIDDEN == 20 * TILE) };
         // Only the last rank has fewer rows.
         let missing = part * RANKS - rows;
         let short = if missing > 0 { 1 << (RANKS - 1) } else { 0 };
-        Self { count, columns, tiles, rows: part, missing, short, split }
+        Self { count, columns, tiles, made, rows: part, missing, short, split }
     }
 
     /// `None` if there are too many rows to take both together. Then each batch has bands of its own.
@@ -198,12 +205,19 @@ mod tests {
     }
 
     #[test]
+    fn a_long_batch_is_made_in_halves() {
+        let made = |rows| Bands::of(&Batch::one(rows, 0).unwrap()).made;
+        assert_eq!([4608, 4609, 9728, 9729, 16384].map(made), [4, 2, 2, 1, 1]);
+    }
+
+    #[test]
     fn up_to_8192_rows_go_together() {
         let bands = Bands::of_both(&Batch::both(7232, 0).unwrap()).unwrap();
         assert_eq!(bands, Bands {
             count: 10,
             columns: 512,
             tiles: 2,
+            made: 2,
             rows: 1808,
             missing: 0,
             short: 0,
