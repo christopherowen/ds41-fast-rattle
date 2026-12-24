@@ -191,6 +191,45 @@ Not in it yet:
   wait, and nothing elsewhere. Here it is nothing everywhere.
 - **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and
   prefill without the shortcut for the last 20 layers (`DS41_CED_PREFILL=0`).
+- **`copies`, a text that grows.** It keeps the tokens in one list with a link for each, and the C++ in a ring of 65,536.
+  Both look at the same tokens. The list takes 8 bytes for each token of the answer.
+- **`shares`, whole numbers.** Chances are parts of 2^30, and times are in units of 10 ns. The C++ counts in floats.
+  Where two ways to share the rows are as good as each other up to rounding, the answers could differ. In 100,000 passes
+  none did.
+- **`shares`, what it leaves out.** The sweep over all sizes for measurements (`DS41_PROFILED_BUDGET_SWEEP`), and other
+  prices than the default ones.
+- **`chances`, whole numbers.** Logarithms and powers are sums of 8 and 11 terms, in parts of 2^30. For 1.5 million pairs
+  of numbers the chance is at most 0.0000011 from the formula in doubles, and at most 0.000023 from the C++. The C++ is
+  that far off itself, as a float has few digits near 0 and 1.
+- **`chances`, a slot without numbers.** If the drafter gives none for a slot, its drafts have the chance 0 and get no
+  rows. The C++ takes an older estimate from what was accepted before (`ew_estimator.survival_curve`).
+- **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
+  32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
+  and in 300,000 questions each copy is as long as in the C++.
+- **`drafts`, what a pass checks.** `habits`, `chances` and `shares` count in whole numbers, so where two copies or two
+  ways to share the rows are as good as each other up to rounding, the answers could differ. In 95,971 passes one did: a
+  mean run lay within 0.0003 of the bound for deeper drafts.
+- **`drafts`, what it leaves out.** For greedy slots the C++ also guesses what follows from tables of what followed what
+  (`query_draft` in `ds41_tage_ras.hpp`). Here such a slot gets drafts from the drafter.
+- **`alone`, whole numbers.** Chances are parts of 2^30, times are microseconds, and the rate of the last passes is tokens
+  for each millisecond in parts of 2^30. The C++ counts in doubles.
+- **`alone`, what it leaves out.** The trees and the line of eight drafts, other limits than the default ones
+  (`DS41_C1_DUAL_CONF_C` and the like), and tails from a corpus.
+- **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005
+  apart. If the second and the third token are as likely as each other, either may come first.
+- **`guesses`, a request that sits out a `plan`.** What was learnt about it is gone, and it begins anew from its text. In
+  the C++ it stays with the request. The loop names every slot that writes in each `plan`, so none of them sits out.
+- **`guesses`, numbers that aren't any.** If the drafter has no token at some place, the slot's drafts end there. If its
+  answer hasn't as many numbers as were asked for, the pass has no drafts.
+- **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
+  slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
+  counter goes on with each pass in which slots write, so it may be another slot's turn.
+- **`guesses`, one slot that writes.** The C++ then plans a tree, which may also check fewer of the drafter's tokens. Here
+  all are checked but for the unlikely ones.
+- **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
+  words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
+- **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
+  was. If either has changed before the pass runs, the slot has none.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that
@@ -376,6 +415,23 @@ five times each, and the least counts:
   32,768 of them now takes 0.12 s.
 - **An answer** costs 1.4 to 3.4 µs for each token, with 1,000 tokens as with 100,000.
 
+The table is with a small vocabulary. `tests/stall_diff.rs` measures whole requests with DeepSeek's `tokenizer.json`, and
+the original's functions beside them. Both ran on a busy host:
+
+| A text of the user | Bytes | Tokens | Port | Original |
+|---|---|---|---|---|
+| English words | 433 KB | 100,021 | 0.04 s | 0.04 s |
+| One word without an end | 800 KB | 100,007 | 0.38 s | 0.44 s |
+| Digits | 300 KB | 100,021 | 0.02 s | 0.02 s |
+| English words | 32 MB | 7,742,416 | 3.1 s | 3.4 s |
+| One word without an end | 32 MB | 4,193,822 | 25.8 s | 26.0 s |
+| Digits | 32 MB | 11,183,476 | 2.5 s | 2.4 s |
+
+**So one client can hold up all others for 25 s or more.** The original needs as long, but has a thread for each request.
+Such a prompt is far too long for the model, and gets refused, but only after all of it is in tokens. Of 1 MB, messages of
+the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of that is for the tokens,
+since each brings a long text of its own into the prompt.
+
 ## What a first start needs
 
 [running.md](running.md) has the steps.
@@ -407,6 +463,19 @@ which NVIDIA's `main` doesn't have:
 | `.sys` on updates of system scope, and `convert::cvt_f32_bf16` | The network cards and the CPU read these words, and the instruction is that of the C++ |
 | `CUDA_OXIDE_PTX_VERSION`, `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
 | `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
+
+**Open: Lean can't follow a kernel that goes round until all rows are done.** `unpack_rows`, `unpack_word_rows`, `pack_best` and
+`unpack_best` do that. A block takes the rows `block`, `block + grid.x`, `block + 2 * grid.x` and so on, and that no two blocks
+write the same place (`disjoint_writes`) isn't proved. The tests in `tests/ptx` show it for their cases, with a detector for races.
+Two things are missing in cuda-oxide:
+
+- Its model of a launch doesn't say that a block's number is below the number of blocks (`validThread`). Without that, block 5 of
+  4 would write where block 1 does in its next round.
+- Its rule for products (`tryMulOrderSplit`) wants factors that come from the thread's own numbers. Here one is the round, which
+  is the variable of a loop.
+
+The kernels would also have to compute a row's place from the round in each round, where they now add to the last one. Lean forgets
+what such a sum was. This changes their PTX, so all three come after the first start.
 
 ## Rules
 

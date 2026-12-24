@@ -6,6 +6,8 @@
 # Settings are those of `start.sh`: DS41_HOSTS, DS41_RUN_DIR, DS41_STOP_TIMEOUT and DS41_SSH. Rank 0 gives its clients 5
 # seconds to get the rest of their answers, and then stops all ranks. A rank that still runs after DS41_STOP_TIMEOUT
 # seconds is killed. With --only, ranks of any other start stay as they are.
+#
+# It ends with 0 if nothing is left running. A rank can have ended with an error all the same, and then its line says so.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
@@ -37,11 +39,16 @@ STOP='RUN_DIR_IN="$1"; RANK="$2"; GRACE="$3"; ONLY="$4"
 private_dir
 lock 10
 look
+# The last line of the keeper says how the mover and the engine have ended.
+how() {
+  grep "^keeper: .* the mover ended with " "$LOG" 2>/dev/null | tail -n 1 | grep -q " with 0, the engine with 0\$" ||
+    echo ", with an error: see $LOG"
+}
 [ -z "$ONLY" ] || [ "$STATE" = none ] || [ "$NAME" = "$ONLY" ] || { echo "another start has this rank. It stays"; exit 0; }
 case "$STATE" in
   none) echo "nothing runs"; exit 0 ;;
   unclear) fail "$FILE makes no sense. Nothing was stopped" ;;
-  gone) rm -f "$FILE"; echo "process $PID had ended already"; exit 0 ;;
+  gone) rm -f "$FILE"; echo "process $PID had ended already$(how)"; exit 0 ;;
 esac
 waits() {
   local end=$((SECONDS + $1))
@@ -55,7 +62,7 @@ if ! waits $((GRACE * 2 + 5)); then
   waits 5 || fail "process $PID does not end"
   echo "process $PID was killed"
 else
-  echo "process $PID has ended"
+  echo "process $PID has ended$(how)"
 fi
 rm -f "$FILE"
 '

@@ -8,6 +8,7 @@ rattle_binary(
         "//cards",
         "//crew",
         "//cut",
+        "//decimal",
         "//desk",
         "//door",
         "//drive",

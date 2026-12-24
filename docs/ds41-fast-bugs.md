@@ -50,6 +50,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Open |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open |
+| 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Open |
 
 ## 1. Some long continuations are refused
 
@@ -447,7 +448,7 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
 | `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.16.0 has the same. The port leaves these two parts out |
 | `front/src/main.rs:423` | **Confirmed** by running it beside Python 3.12. `python_number` takes its digits from Rust's `{:e}`. If a float is as near to one shortest text as to the other, Rust takes the upper one, and Python the one with an even last digit. Of 20,003 such numbers, 10,054 differed, all of those where the lower text ends with an even digit. So `268932996858768.125` becomes `268932996858768.13`, and `json.dumps` writes `.12`. It takes a number with at least 16 digits. By reading, such a number gets into the prompt from the arguments of an earlier call (`:853`), the schema of a tool (`:926`) or a `response_format` (`:1062`). There the model reads another last digit than from DeepSeek's template, which uses `tojson`. The port does the same for now |
-| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured there. The port did the same at first, and took 2.4 s for 32,768 of both |
+| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With thousands of both in one request that takes long. **Confirmed** by `tests/stall_diff.rs`: a request of 1 MB with 8,594 calls, and their answers in another order, took 7.5 s on a busy host. The time grows with the square of the number. The port did the same at first, and now takes 0.11 s |
 | `front/src/responses.rs:815`, `:1049` | If the model writes the argument `input` of a custom tool twice, the pieces of the stream are those of the first one, and `done` and the finished call have the last one. A client that puts the pieces together calls the tool with something else than one that waits |
 | `src/runtime/37_early_work.cuh:274` | If one rank can't record the graph for the rows after a decode pass, it launches these kernels one by one from then on. All four ranks work in step, so all become slower, but only that rank prints a line. The start doesn't compare it. The text stays the same |
 | `src/runtime/32_dspark_draft.cuh:1735` | The same for the graph of a draft of one shape, until the graphs are made anew. Nothing is printed, only a counter of the profile goes up |
@@ -455,6 +456,7 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `include/ds41_z2b_runtime_bridge.cuh:824`, `:789` | If a computer has too little free memory for the drafter's packed matrices, its rank does without all of them. That slows down all four, and nothing is printed |
 | `include/ds41_z2b_runtime_bridge.cuh:419`, `:426` | The same for the packed matrices of the layers, which count more. With too little free memory a rank packs only some of them, and nothing is printed, or none, and then only rank 0 prints a line. If it is another rank, all four are slower and no log says why |
 | `include/ds41_decode_moe_opt.cuh:654`, `:674`, `src/runtime/13_moe_decode.cuh:492`, `:509` | One thread fetches a block's next task, and the others read it after a barrier. If the task's expert has no rows, all go on to the next one without another barrier, so a slow thread could read that one instead. The experts in the list always have rows, so it can't happen today |
+| `src/runtime/21_kv_pool.cuh:1093`, `:904` | A slot that took entries from another one has a note not to write these again (`arm_resume_redirect`, `:1682`). `reset_slot` removes the note (`:727`), and `truncate_slot` doesn't. `prepare_fork_slots` resets a slot only if it has tokens. So one that was cut to nothing before that would become a branch and still have the note, and what the branch writes at those positions would be lost without a word. No request brings that about. The engine cuts a slot to where the rows began that it checks, plus those that stay (`src/engine/12_step_tp4.cuh:5850`), or to a checkpoint, and neither is ever 0. Random orders found the same gap in the port. It is closed there, and `stage` refuses such a cut too |
 | `include/ds41_sparknet_transport.cuh:197` | Only with cables in a ring. `DS41_SPARKNET_SINGLE_LANE_MAX_BYTES` takes `24576x` for 24576, and a value above 1 MiB leaves the default in place without a word. If the ranks differ then, they do refuse to start |
 | `include/ds41_sparknet_transport.cuh:203`, `include/ds41_sparknet_config.hpp:78` | **Confirmed** by a comparison of 100,000 maps. If a name or an address in the map has a byte 0 in it, what follows is cut off without a word |
 | `include/ds41_sparknet_config.hpp:296` | The reader stops at the end of `nodes`, and takes the first of two fields with the same name. So a map that is broken behind that, or has a second `nodes`, is accepted. JSON readers in general take the last one |
@@ -487,6 +489,21 @@ scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kerne
 [The comparison](../mover-engram/README.md#the-rows-on-one-gpu) also checks the stand-in, which used to follow the CPU.
 
 **Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
+
+## 38. Special tokens in an answer take minutes
+
+**Confirmed** by `tests/stall_diff.rs`. An earlier answer of the model may contain eight special tokens, such as `<｜box｜>`.
+`push_assistant_content` (`front/src/encoding1214.rs:54`) searches for all eight, takes the first one that it finds, and
+begins anew behind it. Those that don't occur are searched up to the end of the text each time. So the time grows with the
+square of the length.
+
+A request of 1 MB, with a text and thoughts of the model that consist of `<｜box｜><｜/box｜>` only, took 59.7 s on a busy
+host. The port took 0.16 s. With 256 KB it was 3.7 s. The names and values in the arguments of earlier calls take the same
+way (`:456`, `:458`). With one such value of 1 MB it was 244.5 s, and 0.42 s in the port. Up to 32 MB are accepted, and
+the length of the prompt is only checked after this. That would take about 1,000 times as long as 1 MB, but nobody has run
+it. Each request has a thread of its own, so the others go on, with one core less for each such request.
+
+A fix: go through the text once, and look at each place that begins with `<` if one of the eight stands there.
 
 ## Kernels that nothing launches
 

@@ -1,0 +1,193 @@
+-- How deep one stream drafts, and when it copies. Chances are in parts of 2^30, and times in microseconds.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.alone.types use Alone
+use Rattle.habits.specs as habits-specs
+from Rattle.habits.specs use added, blend, survival
+from Rattle.habits.types use Outcome
+from Rattle.copies.specs use copied
+from Rattle.copies.types use Copy
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub one : ℕ
+one = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+abbrev pub between : (part whole low high : ℕ) → ℕ
+between part whole low high = ((whole - part) * low + part * high + whole / 2) / whole
+
+abbrev pub extra_of : (at : ℕ) → ℕ
+extra_of at =
+    cond (leb at 8192) 0 (cond (leb at 16384) (between (at - 8192) 8192 0 15000)
+      (cond (leb at 32768) (between (at - 16384) 16384 15000 29000)
+        (cond (leb at 65536) (between (at - 32768) 32768 29000 51000)
+          (cond (leb at 131072) (between (at - 65536) 65536 51000 93000) 93000))))
+
+abbrev pub Right : Alone → Type 0
+Right self =
+    habits-specs.Right self.drafts × habits-specs.Right self.copies
+      × (5 ≤ self.depth) × (self.depth ≤ 8) × (self.fives ≤ 2) × (self.sevens ≤ 2) × (self.lows ≤ 2) × (self.wait ≤ 2)
+      × (self.copy_wait ≤ 2) × (self.rate ≤ 3272356035)
+
+-- ## What a pass costs and brings
+
+unfoldable pub prices : List ℕ
+prices = 21000 ∷ 23420 ∷ 25890 ∷ 27780 ∷ 29850 ∷ 31770 ∷ 33590 ∷ 34870 ∷ 38500 ∷ []
+
+abbrev pub price : (drafts extra : ℕ) → ℕ
+price drafts extra = get_or prices drafts 0 + extra
+
+abbrev pub power : (prior count : ℕ) → ℕ
+power prior zero = one
+power prior (suc count) = power prior count * prior / one
+
+-- One token is certain, and each draft counts with the chance that it and all before it are right.
+abbrev pub expected : List Outcome → (prior count : ℕ) → ℕ
+expected outcomes prior zero = one
+expected outcomes prior (suc count) =
+    expected outcomes prior count
+      + blend (length outcomes) (power prior (suc count)) (survival outcomes (suc count))
+
+-- ## How deep
+
+-- 858993459 is 0.8. As long as there never were eight drafts, the eighth has to bring 5% more tokens for the time.
+abbrev pub eighth_pays : Alone → (extra : ℕ) → Bool
+eighth_pays self extra =
+    ltb (expected self.drafts.outcomes 858993459 7 * (price 8 extra + 250) * cond self.tested 20 21)
+      (expected self.drafts.outcomes 858993459 8 * price 7 extra * 20)
+
+abbrev pub depth : Alone → (most extra : ℕ) → ℕ
+depth self most extra =
+    lesser (cond (ltb 0 self.wait) 5 (cond (eqb self.depth 8 && cond (eighth_pays self extra) false true) 7 self.depth))
+      most
+
+-- ## When a copy is better
+
+abbrev pub copy_prior : (matched : ℕ) → ℕ
+copy_prior matched = (84 + lesser (matched - 4) 10) * one / 100
+
+-- Tokens for the time, with the copy and with the drafter: a * d ≥ b * c in place of a / c ≥ b / d.
+abbrev pub copy_pays : Alone → (count matched most extra : ℕ) → Bool
+copy_pays self count matched most extra =
+    let time = price count extra - (2100 + 250 * most) in
+    let tokens = expected self.copies.outcomes (copy_prior matched) count in
+    let more = cond (eqb count most) 20 21 in
+    cond (eqb self.rate 0)
+      (leb (expected self.drafts.outcomes 858993459 most * time * more) (tokens * price most extra * 20))
+      (leb (self.rate * time * more) (tokens * 1000 * 20))
+
+-- At least three tokens after at least six that are the same, or sixteen after two bad copies. The first whole copy is
+-- always taken. A shorter one needs eight that are the same.
+abbrev pub copy : Alone → (there matched most extra : ℕ) → ℕ
+copy self there matched most extra =
+    let count = lesser there most in
+    cond (ltb count 3 || ltb matched 6 || (ltb 0 self.copy_wait && ltb matched 16)) 0
+      (cond (leb most there && cond self.copied false true) count
+        (cond (cond (leb most there) false (ltb matched 8)) 0
+          (cond (copy_pays self count matched most extra) count 0)))
+
+-- ## What is learnt
+
+abbrev pub next_rate : (rate count tokens extra : ℕ) → ℕ
+next_rate rate count tokens extra =
+    let now = lesser tokens 64 * 1000 * one / price count extra in
+    cond (eqb tokens 0) rate (cond (eqb rate 0) now ((4 * rate + now) / 5))
+
+abbrev pub next_depth : (depth accepted : ℕ) (twice whole : Bool) → ℕ
+next_depth depth accepted twice whole =
+    cond (ltb accepted 5) 5
+      (cond (eqb depth 5) 7
+        (cond (eqb depth 6) (cond (twice && leb 6 accepted) 7 6)
+          (cond (eqb depth 7) (cond whole 8 (cond (twice && leb 6 accepted) 7 6))
+            (cond (leb 7 accepted) 8 (accepted + 1)))))
+
+abbrev pub next_fives : (fives accepted : ℕ) → ℕ
+next_fives fives accepted = cond (leb 5 accepted) (lesser (fives + 1) 2) 0
+
+abbrev pub next_sevens : (sevens count accepted : ℕ) → ℕ
+next_sevens sevens count accepted = cond (leb 7 count && leb 7 accepted) (lesser (sevens + 1) 2) 0
+
+-- Two passes in a row with two or fewer drafts right: the next two passes are as usual.
+abbrev pub next_wait : Alone → (accepted : ℕ) → ℕ
+next_wait self accepted =
+    cond (leb accepted 2)
+      (cond (leb 1 self.lows) 2 (cond (eqb self.depth 5) (self.wait - 1) self.wait))
+      (self.wait - 1)
+
+abbrev pub drafted : Alone → (count accepted tokens extra : ℕ) → Alone
+drafted self count accepted tokens extra =
+    let fives = next_fives self.fives accepted in
+    let sevens = next_sevens self.sevens count accepted in
+    record {
+      drafts = added self.drafts count accepted;
+      copies = self.copies;
+      depth = cond (leb accepted 2 || ltb 0 self.wait) 5 (next_depth self.depth accepted (eqb fives 2) (eqb sevens 2));
+      fives = fives;
+      sevens = sevens;
+      lows = cond (leb accepted 2) (lesser (self.lows + 1) 2) 0;
+      wait = next_wait self accepted;
+      low_copy = self.low_copy;
+      copy_wait = self.copy_wait - 1;
+      tested = self.tested || eqb count 8;
+      copied = self.copied;
+      rate = next_rate self.rate count tokens extra;
+    }
+
+abbrev pub copied_one : Alone → (count accepted : ℕ) → Alone
+copied_one self count accepted =
+    record {
+      drafts = self.drafts;
+      copies = added self.copies count accepted;
+      depth = self.depth;
+      fives = self.fives;
+      sevens = self.sevens;
+      lows = self.lows;
+      wait = self.wait;
+      low_copy = cond (leb 2 accepted) false (cond self.low_copy false true);
+      copy_wait = cond (leb 2 accepted) 0 (cond self.low_copy 2 self.copy_wait);
+      tested = self.tested;
+      copied = true;
+      rate = self.rate;
+    }
+
+-- ## Which of the drafter's tokens are checked
+
+abbrev pub all_known : List (Option ℕ) → Bool
+all_known [] = true
+all_known (None ∷ _) = false
+all_known (Some _ ∷ rest) = all_known rest
+
+-- The drafts end at the first one, but not at the very first, where all up to it are right with a chance below 0.2 and
+-- the model draws it with a chance below 0.75. `right` is the chance that all before `at` are right.
+abbrev pub keep_from : (right at : ℕ) → (sure first : List (Option ℕ)) → ℕ
+keep_from right at (Some own ∷ sure) (Some chance ∷ first) =
+    let next = right * lesser own one / one in
+    cond (ltb 0 at && (ltb next 214748365 && ltb chance 805306368)) at (keep_from next (at + 1) sure first)
+keep_from _ at _ _ = at
+
+-- 1060320067 is the float next to 0.700001. There is no cut without a temperature, or if a number is missing.
+abbrev pub keep : (sure first : List (Option ℕ)) → (temperature : ℕ) → ℕ
+keep sure first temperature =
+    cond (leb 1 temperature && leb temperature 1060320067 && all_known sure && all_known first)
+      (keep_from one 0 sure first) (length sure)
+
+-- ## What follows the drafter's tokens
+
+abbrev pub tail_of : (text drafts : List ℕ) → List ℕ
+tail_of text drafts = drop (length text - 65) text ++ drafts
+
+abbrev pub room_after : (count most rows : ℕ) → ℕ
+room_after count most rows = lesser 4 (lesser (lesser 8 most - count) rows)
+
+abbrev pub go_on : (text drafts : List ℕ) → (most rows : ℕ) → Copy
+go_on text drafts most rows =
+    let room = room_after (length drafts) most rows in
+    let found = copied text (tail_of text drafts) room in
+    cond (eqb (length drafts) 0 || ltb room 2 || ltb found.count 2) (record { from = 0; count = 0; matched = 0; }) found

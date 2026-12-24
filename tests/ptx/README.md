@@ -21,6 +21,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `least.py` | Takes the smallest grid that a kernel's contract lets through, which has to be enough, and one block less, which may not be |
 | `contracts.py` | Reads in the sources what each contract says of the number of blocks |
 | `rounds.py` | Lists what each kernel does whose C++ asks for the number of blocks. The result is in `kernels/rounds.txt` |
+| `tested.py` | Says which kernels have the PTX that all this passed with. Its list is in `kernels/tested.txt` |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -29,12 +30,21 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/core.py [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME...]   # needs ptxas and nvdisasm
 CPP=/tmp/original RUST=kernels python3 tests/ptx/least.py core [PART-OF-A-NAME...]
 CPP=/tmp/original RUST=kernels python3 tests/ptx/rounds.py core streams prefill      # --write makes the list anew
+RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 ```
 
 **A test chooses how many blocks it launches, and the mover chooses for itself.** A test that gives ours enough of them says
 nothing about a launch with fewer. That hid four kernels that did their work only once, where ds41-fast's go round. So there are
 two more questions, and each kernel needs an answer to one: `one_block.py` shows that a kernel goes round, and `least.py` that
-its contract refuses every grid that is too small. `least.py` takes the conditions from the sources of the kernels.
+its contract refuses every grid that is too small. `least.py` takes the conditions from the sources of the kernels, and
+`SHIFT=1`, `SHIFT=-1` and `LOOPS=0` try whether it finds a contract that is off by one block, and a kernel that no longer goes round.
+
+A contract that asks for too much is worse than one that asks for too little: the mover stops in the middle of a request. No byte
+test can see that, because it doesn't know the mover's launches.
+
+**A kernel whose PTX is the same needn't be tested again.** `kernels/tested.txt` has a checksum of each kernel's PTX for that, and
+`tested.py` compares it with a build, also with the mover's own. When the tests of a kernel have passed, `tested.py --write COMMIT
+CRATE KERNEL` puts its new checksum in. After a change to the tests or the interpreter, run them for all kernels.
 
 What a test does, for each of its cases:
 

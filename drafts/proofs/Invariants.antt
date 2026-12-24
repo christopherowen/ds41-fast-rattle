@@ -1,0 +1,103 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.drafts.crate.given as given
+use Rattle.drafts.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.copies.specs use Right
+from native.List use drop, length
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub depths {𝓁} : given.depths-given {𝓁, _}
+depths = record {
+  loop-index = λ now.
+      let rest = specs.picked now.all.now (drop now.index now.who.now) in
+      (now.index ≤ length now.who.now) × (now.means ≤ now.index * 5368709120)
+        × (now.means + specs.means_of rest ≡ specs.means_of (specs.picked now.all.now now.who.now));
+  loop-index-measure = λ now. length now.who - now.index;
+  loop-index-2 = λ now.
+      let rest = specs.picked now.all.now (drop now.index now.who.now) in
+      let slots = length now.who.now in
+      let means = specs.means_of (specs.picked now.all.now now.who.now) in
+      (now.index ≤ slots) × (length now.depths ≡ now.index)
+        × (now.depths ++ specs.depths_from slots means now.limits now.turn now.index rest
+          ≡ specs.depths now.all.now now.who.now now.limits now.turn);
+  loop-index-2-measure = λ now. length now.who - now.index;
+}
+
+abbrev pub plan {𝓁} : given.plan-given {𝓁, _}
+plan = record {
+  loop-index = λ now.
+      (now.index ≤ length now.depths) × (now.ahead ≤ 8 * now.index)
+        × (now.ahead + specs.rows_of (drop now.index now.depths) ≡ specs.rows_of now.depths);
+  loop-index-measure = λ now. length now.depths - now.index;
+  loop-index-2 = λ now.
+      let slots = length now.who.now in
+      let requests = specs.picked now.all.now (drop now.index now.who.now) in
+      (now.index ≤ slots) × (length now.sources ≡ now.index)
+        × (now.ahead ≡ specs.rows_of (drop now.index now.depths))
+        × (now.used + (slots - now.index) ≤ specs.lesser 192 now.limits.rows)
+        × (now.sources ++ specs.sources_from now.limits slots now.used (drop now.index now.depths) requests
+          ≡ specs.sources_from now.limits slots 0 now.depths (specs.picked now.all.now now.who.now));
+  loop-index-2-measure = λ now. length now.who - now.index;
+}
+
+abbrev pub drafting {𝓁} : given.drafting-given {𝓁, _}
+drafting = record {
+  loop-index = λ now.
+      (now.index ≤ length now.sources.now) × (now.count ≤ now.index)
+        × (now.count + specs.drafting (drop now.index now.sources.now) ≡ specs.drafting now.sources.now);
+  loop-index-measure = λ now. length now.sources - now.index;
+}
+
+abbrev pub flat {𝓁} : given.flat-given {𝓁, _}
+flat = record {
+  loop-index = λ now.
+      (now.index ≤ length now.sources)
+        × (now.flat ++ specs.flat_all now.most (drop now.index now.sources) ≡ specs.flat_all now.most now.sources);
+  loop-index-measure = λ now. length now.sources - now.index;
+}
+
+abbrev pub deepest {𝓁} : given.deepest-given {𝓁, _}
+deepest = record {
+  loop-index = λ now.
+      (now.index ≤ length now.sources.now)
+        × (specs.greater now.most (specs.deepest (drop now.index now.sources.now)) ≡ specs.deepest now.sources.now);
+  loop-index-measure = λ now. length now.sources - now.index;
+}
+
+abbrev pub put_chances {𝓁} : given.put_chances-given {𝓁, _}
+put_chances = record {
+  loop-at = λ now.
+      (now.at ≤ 8) × (now.chances.old ++ specs.filled now.own now.at (8 - now.at)
+        ≡ now.args.chances.old ++ specs.filled now.own 0 8);
+  loop-at-measure = λ now. 8 - now.at;
+  loop-at-2 = λ now.
+      let from = specs.chances_from now.source now.request.now.heat now.seen.now now.sure.now now.from in
+      (now.at ≤ 8) × (now.all ≤ 1073741824)
+        × (now.chances.old ++ from now.at now.all (8 - now.at) ≡ now.args.chances.old ++ from 0 1073741824 8);
+  loop-at-2-measure = λ now. 8 - now.at;
+}
+
+abbrev pub cut {𝓁} : given.cut-given {𝓁, _}
+cut = record {
+  loop-index = λ now.
+      let requests = specs.picked now.all.now in
+      let chances = specs.all_chances now.wide now.seen.now now.sure.now now.deep in
+      (now.index ≤ length now.who.now) × (now.from ≤ now.index * 8) × (now.places ≤ now.index * 4294967295)
+        × (length now.chances ≡ 8 * now.index)
+        × (now.places + specs.places_of (requests (drop now.index now.who.now))
+          ≡ specs.places_of (requests now.who.now))
+        × (now.chances ++ chances now.from (requests (drop now.index now.who.now)) (drop now.index now.sources.now)
+          ≡ chances 0 (requests now.who.now) now.sources.now);
+  loop-index-measure = λ now. length now.who - now.index;
+}
+
+abbrev pub add_all {𝓁} : given.add_all-given {𝓁, _}
+add_all = record {
+  loop-index = λ now.
+      Right now.text.old × (now.index ≤ length now.tokens.now)
+        × (specs.added now.text.old.tokens (drop now.index now.tokens.now)
+          ≡ specs.added now.args.text.old.tokens now.tokens.now);
+  loop-index-measure = λ now. length now.tokens - now.index;
+}

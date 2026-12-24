@@ -85,7 +85,7 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 ## What an engine knows
 
 `drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
-for plain text. Drafts, branches, grammars and images aren't in it yet.
+for plain text. Branches, grammars and images aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -100,9 +100,11 @@ Between two orders it does these things, in this order:
 2. Admits requests from the queue, first come first served. `begin` says what each can start from, `serve::submit` picks
    the first choice that fits, and `slabs` which memory has to be there. The orders that follow from it are queued.
 3. Sends what is queued: `Unmap` and `Map`, `Forget`, `Reset`, `Restore`, `Replay`, `Cut`, `Keep`, `Sample`, `Ahead`.
-4. Otherwise asks `step` what runs. If that is a pass with slots that write, `Draft` comes first. `drafts` says how many
-   each slot gets, and which of them are verified. Then comes `Run`, with the message that `lead` writes, and after it
-   `Cut` or `Join`.
+4. Otherwise, if a slot writes, and one has written since this was last asked, `guesses` says what the next pass may check:
+   copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
+   writes again, whatever comes between: requests that come and go, or some layers of a long prompt.
+5. Then asks `step` what runs, with these drafts. `Run` goes out, with the message that `lead` writes, and after it
+   `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
 
 If nothing is queued and nobody runs, it gives memory back (`slabs`), and waits for the next event.
 
