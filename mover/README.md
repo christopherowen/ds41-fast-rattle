@@ -542,10 +542,9 @@ Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the c
 (`verify_dspark_block_distributed`), `GLP`, `SAM_SOFT_PRIOR` and `PROPOSAL_CALIBRATE` are off in ds41-fast, and not
 here.
 
-The traces are the same only as rank 0 so far. As ranks 1 to 3 the drafter's lines still differ, and what is wrong there
-is being corrected. They compare: 1 its launches in all `prefill_*` and `decode_*`, 2 the same for the experts and the ends of layers, 3
-whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 `prefill_9000`
-to `prefill_40000`.
+As each of the four ranks, what is ported asks CUDA for the same as ds41-fast, in all phases that both programs have, but
+for what `tests/trace/same` gives a reason for. `compare.py` names the phases that only one of them has: it can't compare
+those. Which bytes the kernels then make isn't in a trace, and neither is what the other ranks really send.
 
 Notes for them:
 
