@@ -1,65 +1,115 @@
 //! The order of the answers of tools, and that of the pictures.
 
-ghost { from Rattle.ask.specs use AllKept, has_name, ordered, ordered_messages, place, shown_blocks, shown_in };
+ghost {
+    from Rattle.ask.specs use
+        AllKept, all_answers, Fits, has_name, in_one, ordered, ordered_messages, place, placed, shown_blocks, shown_in,
+        slots, those, Within
+};
 ghost { from Rattle.ask.types use Block-list-back as Block_list_back };
 
 use crate::image::words;
 use crate::{Block, Message};
 use http::bytes::is_same;
+use std::collections::BTreeMap;
 use std::vec::Vec;
 
-/// The last place of a call's name. An answer without a name, or with one that no call has, goes with the first call.
-#[total]
-fn place(ids: &[Vec<u8>], id: &[u8]) -> usize
-    ensures { result ≡ place ids.now id.now }
-    ensures range { 0 < length ids.now → result < length ids.now }
-{
-    if id.is_empty() {
-        return 0;
+/// The names of the last calls. A request can have very many calls and answers, so nothing here looks at all of the
+/// names for each answer.
+#[derive(Drop)]
+struct Names {
+    /// Each name with its last place.
+    places: BTreeMap<Vec<u8>, usize>,
+    count: usize,
+    /// Whether any of the calls has a name.
+    is_named: bool,
+}
+
+impl Names {
+    #[total]
+    fn new(ids: &[Vec<u8>]) -> Names
+        ensures { Fits ids.now result }
+    {
+        let mut places: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+        let mut count = 0;
+        for id in ids {
+            places.insert(words(id), count);
+            count += 1;
+        }
+        Names { places, count, is_named: has_name(ids) }
     }
-    let mut at = ids.len();
-    while at > 0 {
-        at -= 1;
-        if is_same(&ids[at], id) {
-            return at;
+
+    /// The last place of a call's name. An answer without a name, or with one that no call has, goes with the first
+    /// call.
+    #[total]
+    fn place(&self, id: &Vec<u8>) -> usize
+        ensures { (ids : List (List ℕ)) → Fits ids self.now → result ≡ place ids id.now }
+    {
+        if id.is_empty() {
+            return 0;
+        }
+        match self.places.get(id) {
+            Some(&at) => at,
+            None => 0,
         }
     }
-    0
+}
+
+/// Adds the blocks with these places in the order of the places, from `from` on. Those with the same place stay in
+/// their order.
+///
+/// Each half of the places gets its own blocks, and then the halves of the halves.
+#[total]
+fn spread(from: usize, count: usize, found: Vec<(usize, Block)>, out: &mut Vec<Block>)
+    requires within { Within from count found }
+    requires fits { from + count < 18446744073709551616 }
+    ensures { out.new ≡ out.old ++ in_one (those from count found) }
+{
+    if found.is_empty() {
+        return;
+    }
+    if count <= 1 {
+        for one in found {
+            out.push(one.1);
+        }
+        return;
+    }
+    let half = count / 2;
+    let (mut low, mut high) = (Vec::new(), Vec::new());
+    for this in found {
+        if this.0 < from + half {
+            low.push(this);
+        } else {
+            high.push(this);
+        }
+    }
+    spread(from, half, low, out);
+    spread(from + half, count - half, high, out);
 }
 
 /// `sort_tool_results_by_call_order`: the answers of tools in the order of their calls. Everything else stays where it
 /// is.
 #[total]
-fn ordered(ids: &[Vec<u8>], blocks: Vec<Block>) -> Vec<Block>
-    requires { 0 < length ids.now }
-    ensures { result ≡ ordered ids.now blocks }
+fn ordered(names: &Names, blocks: Vec<Block>) -> Vec<Block>
+    requires { (ids : List (List ℕ)) × Fits ids names.now × (0 < length ids) }
+    ensures { (ids : List (List ℕ)) → Fits ids names.now → result ≡ ordered ids blocks }
 {
-    let mut answers: Vec<Vec<Block>> = Vec::new();
-    let mut left = ids.len();
-    while left > 0 {
-        answers.push(Vec::new());
-        left -= 1;
-    }
+    let mut found: Vec<(usize, Block)> = Vec::new();
     let mut slots: Vec<Option<Block>> = Vec::new();
     for block in blocks {
         let at = match &block {
-            Block::Results(id, _) => Some(place(ids, id)),
+            Block::Results(id, _) => Some(names.place(id)),
             _ => None,
         };
         match at {
             Some(at) => {
-                answers[at].push(block);
+                found.push((at, block));
                 slots.push(None);
             }
             None => slots.push(Some(block)),
         }
     }
     let mut all: Vec<Block> = Vec::new();
-    for some in answers {
-        for answer in some {
-            all.push(answer);
-        }
-    }
+    spread(0, names.count, found, &mut all);
     let mut next = all.into_iter();
     let mut out: Vec<Block> = Vec::new();
     for slot in slots {
@@ -88,31 +138,20 @@ fn has_name(ids: &[Vec<u8>]) -> bool
     false
 }
 
-#[total]
-pub fn copied(texts: &[Vec<u8>]) -> Vec<Vec<u8>>
-    ensures { result ≡ texts.now }
-{
-    let mut out = Vec::new();
-    for text in texts {
-        out.push(words(text));
-    }
-    out
-}
-
 /// The second half of `normalize_messages`. Each message keeps all of its blocks, and none of them comes twice.
 #[total]
 pub fn ordered_messages(messages: Vec<Message>) -> Vec<Message>
     ensures { result ≡ ordered_messages [] messages }
     ensures kept { AllKept messages result }
 {
-    let mut ids: Vec<Vec<u8>> = Vec::new();
+    let mut names = Names::new(&[]);
     let mut out = Vec::new();
     for message in messages {
         let mut message = message;
         if is_same(&message.role, b"assistant") && !message.calls.is_empty() {
-            ids = copied(&message.call_ids);
-        } else if is_same(&message.role, b"user") && has_name(&ids) {
-            message.blocks = ordered(&ids, message.blocks);
+            names = Names::new(&message.call_ids);
+        } else if is_same(&message.role, b"user") && names.is_named {
+            message.blocks = ordered(&names, message.blocks);
         }
         out.push(message);
     }

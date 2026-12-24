@@ -1,10 +1,13 @@
 -- The order of the answers of tools, and that of the pictures.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.ask.types use
-    Block, Block-list, Block-list-cons, Block-list-nil, Format, Image, Message, Results, Text, Tools, Unsupported
+    Block, Block-list, Block-list-cons, Block-list-nil, Format, Image, Message, Results, Text, Tools, Unsupported,
+    order-Names as Names
+from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.http.specs use is_same
 from Rattle.json.specs use ascii
+from Rattle.std.specs.Collections.BTree use entries, lookup
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.Bool use eqb
 from native.List use length
@@ -41,6 +44,27 @@ abbrev pub in_one : List (List Block) → List Block
 in_one [] = []
 in_one (some ∷ rest) = some ++ in_one rest
 
+-- The same with the places at hand: the answers with their places, and those that have one of these places.
+abbrev pub answered : (ids : List (List ℕ)) → Block → List (ℕ × Block)
+answered ids (Results id blocks) = [ (place ids id, Results id blocks) ]
+answered _ _ = []
+
+abbrev pub placed : (ids : List (List ℕ)) → List Block → List (ℕ × Block)
+placed _ [] = []
+placed ids (block ∷ rest) = answered ids block ++ placed ids rest
+
+abbrev pub blocks_at : (at : ℕ) → List (ℕ × Block) → List Block
+blocks_at _ [] = []
+blocks_at at ((place, block) ∷ rest) = cond (eqb place at) (block ∷ blocks_at at rest) (blocks_at at rest)
+
+abbrev pub those : (from count : ℕ) → List (ℕ × Block) → List (List Block)
+those _ zero _ = []
+those from (suc count) found = blocks_at from found ∷ those (suc from) count found
+
+abbrev pub Within : (from count : ℕ) → List (ℕ × Block) → Type 0
+Within _ _ [] = ⊤
+Within from count ((at, _) ∷ rest) = ((from ≤ at) × (at < from + count)) × Within from count rest
+
 -- Nothing where an answer stood.
 abbrev pub slot : Block → Option Block
 slot (Results _ _) = None
@@ -64,6 +88,12 @@ abbrev pub has_name : List (List ℕ) → Bool
 has_name [] = false
 has_name ([] ∷ rest) = has_name rest
 has_name ((_ ∷ _) ∷ _) = true
+
+-- What is kept of the names of the calls.
+abbrev pub Fits : (ids : List (List ℕ)) → Names → Type 0
+Fits ids names =
+    ((id : List ℕ) → lookup (text_cmp id) (entries names.places) ≡ last_place id ids)
+      × ((names.count ≡ length ids) × (names.is_named ≡ has_name ids))
 
 abbrev pub has_calls : Message → Bool
 has_calls m = is_same m.role (ascii "assistant") && not (eqb (length m.calls) 0)
