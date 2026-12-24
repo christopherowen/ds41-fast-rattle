@@ -20,7 +20,7 @@ ghost {
         join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
         may_follow, may_run, once, pages_for, part_known, part_one, part_takes, point_of, prompt_of, prompts_go_on,
         put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
-        split_one, start, stops_well, tokens_fit, unmap_one, without
+        split_one, start, stops_well, tokens_fit, unmap_one, without, without_rows
 };
 ghost { from native.List use get_or, length, set };
 ghost { from std.List use ◌∷◌ };
@@ -70,7 +70,8 @@ const DEPTH: u32 = 7;
 pub struct Known {
     /// How many tokens it has.
     pub length: u32,
-    /// The rows of its last pass that a cut may still speak of: the position of the first one, and how many.
+    /// The rows that a cut may still speak of: the position of the first one, and how many. These are the slot's rows of
+    /// the last pass, if that wasn't one of prompts. The next pass writes over them, whichever slots it is for.
     pub from: u32,
     pub rows: u32,
     /// Nobody has said yet which drafts of its last pass stay.
@@ -210,6 +211,7 @@ impl Stage {
         let parts = work.parts.as_slice();
         let mut this = self;
         this.drafted = 0;
+        this.slots = without_rows(this.slots.as_slice());
         let rows = rows_in(parts);
         this.routed = if work.kind == DECODE && rows <= ROUTES { rows as u32 } else { 0 };
         let whole = leaves_out(work.kind, asked, parts);
@@ -677,7 +679,7 @@ impl Stage {
         let next = Known {
             length: part.from + rows,
             from: part.from,
-            rows,
+            rows: if kind == DECODE { rows } else { 0 },
             unsure,
             last: smaller(REMEMBERED, smaller(REMEMBERED, known.last) + rows),
             whole: if whole > 0 { whole } else { known.whole },
@@ -687,6 +689,18 @@ impl Stage {
         };
         Some(self.put(part.slot, next))
     }
+}
+
+/// What is known of each slot when another pass begins.
+#[total]
+fn without_rows(slots: &[Known]) -> Vec<Known>
+    ensures { result ≡ without_rows slots.now }
+{
+    let mut all = Vec::new();
+    for &known in slots {
+        all.push(Known { rows: 0, ..known });
+    }
+    all
 }
 
 /// A slot that has just started over.

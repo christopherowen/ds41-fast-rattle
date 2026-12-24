@@ -357,6 +357,7 @@ impl Run<'_> {
         let slots = self.slots(4, fits).into_iter().map(|slot| {
             let known = self.seen.slot(slot);
             let rows = match self.random.below(5) {
+                _ if known.rows == 0 && !self.random.one_in(8) => 0,
                 0 => 0,
                 1 => known.rows,
                 _ => 1 + self.random.below(known.rows),
