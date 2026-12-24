@@ -149,6 +149,30 @@ entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose,
 message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
 program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
 
+`tests/drive_check.cpp` does the same with the main loop, `drive`, as a whole. `tests/drive_run` is a program around
+the loop, and `tests/play` has the movers of four ranks. They get nothing but the words of the orders. A mover refuses
+each order that `mover/README.md` forbids, and each read of an entry that has no memory, that nobody wrote, or that is
+another text's. What a request should get is computed apart, one token at a time. The drafter is right always, never,
+or anything in between. Some drafts are missing, and how sure it says it is may fit, be random, be the wrong way
+round, or be no number at all. Requests come, end and are cancelled between `Draft`, `Run` and `Shorten`, and there is
+too little memory.
+
+In 793 schedules with 47,023 requests, each request got the tokens of the model, whatever the drafter said. 9,214 were
+cancelled, and 7,258 were refused for want of memory. 1,217,012 drafts were checked, and 462,827 of them were right.
+The drafter was asked 287,120 times. 11,698 of its answers didn't fit: then the loop goes on without drafts. 35 of
+these were answers to something else, and then it ends. With a drafter that is always right, a slot gets 5.11 tokens
+in each pass in which it writes, and with one that never is 1.09, all through copies from the text.
+
+The test also breaks something on purpose, once in each schedule, and has to notice it:
+
+| What goes wrong in a mover | How often | Noticed |
+|---|---|---|
+| Its answer agrees with a wrong draft | 42 | 42, by the tokens |
+| One rank doesn't take back what a wrong draft left | 42 | 38, by the state of that rank |
+
+In the other 4 cases there was nothing left to compare: no request got all its tokens after that, because it was
+cancelled or had a row without numbers.
+
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
 first, with garbage, with silence, or with the greeting of another job, build or rank. In 550 clusters with 3,800 rounds, no
