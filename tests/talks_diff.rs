@@ -94,14 +94,56 @@ mod compares {
         // How many of these steps are the engine's.
         news: usize,
         leaves: bool,
+        // The client takes all that is there before it leaves.
+        takes_all: bool,
+        // The model has written a call that can't be right, whatever comes after it.
+        broken: bool,
+        // How much the original had sent before the engine's last step.
+        before: usize,
+    }
+
+    // Notes where the last thing that was written begins.
+    #[derive(Default)]
+    struct Noting {
+        out: Vec<u8>,
+        last: usize,
+    }
+    impl Write for Noting {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.last = self.out.len();
+            self.out.extend(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // Whether the original finds a broken call, if the model goes on and closes all that is open.
+    fn is_broken(body: &str, tokenizer: &BpeTokenizer1214, store: &ResponseStore, room: usize, steps: &Steps) -> bool {
+        let Some(p) = parse_json(body).ok().and_then(|root| prepare(root, store, tokenizer, false, room).ok()) else {
+            return false;
+        };
+        let mut tokens: Vec<i32> = steps.iter().flat_map(|(step, _)| step.clone()).collect();
+        tokens.retain(|token| *token != 1);
+        crate::scripts::add(&mut tokens, "</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>");
+        tokens.push(1);
+        let engine = Script::new(results(&vec![(tokens, 1)]), 0);
+        let mut stream = engine.submit_request_ex(&p.params, p.prompt, ffi::Ds41SubmitOpts::default()).ok().unwrap();
+        let has_tools = crate::request_has_tools_enabled(&p.request.chat);
+        let (mut out, mut usage) = (Output::new(&p.request).unwrap(), Usage::default());
+        let mut send = |_: Option<&str>| Ok(());
+        let end = generate(&mut stream, tokenizer, &p.params, has_tools, &mut out, &mut usage, &|| false, &mut send);
+        matches!(end, Ok(Status::Failed(_, _)))
     }
 
     // The steps in which the engine makes an answer, each with the code of its end or 0.
-    fn steps_of(random: &mut Random) -> Vec<(Vec<i32>, u8)> {
+    type Steps = Vec<(Vec<i32>, u8)>;
+    fn steps_of(random: &mut Random) -> Steps {
         let thinks = !random.rarely(4);
         let tokens = answer(random, thinks);
         let last = random.pick(&[1u8, 1, 1, 1, 1, 2, 3, 4]);
-        let mut steps: Vec<(Vec<i32>, u8)> = Vec::new();
+        let mut steps: Steps = Vec::new();
         let mut rest = &tokens[..];
         let most = random.pick(&[1, 3, 8, 40]);
         while !rest.is_empty() {
@@ -290,12 +332,16 @@ mod compares {
         }
         // The original counts steps, and not the time alone.
         crate::TEST_MAX_STEPS_OVERRIDE.with(|cell| cell.set(Some(1 << 20)));
-        let mut expected = Vec::new();
+        let mut expected = Noting::default();
         let theirs = named_once(with_names(&req, clients));
+        // Another answer may take the place of the one that it goes on from.
+        let broken = is_broken(theirs.split_once("\r\n\r\n").unwrap().1, tokenizer, store, room, &steps);
         let other = serve(&engine, tokenizer, store, false, theirs.clone(), &mut expected, &|| false);
         assert!(other.is_none());
+        let Noting { out: expected, last: before } = expected;
         let asked = engine.asked.lock().unwrap().take();
         let leaves = asked.is_some() && !refused && many && r.rarely(12);
+        let takes_all = leaves && r.is();
         if leaves {
             // Nothing is stored for one that leaves before the end. So nothing else may go for it either.
             response_of(&String::from_utf8_lossy(&expected)).map(|id| store.delete(&id));
@@ -312,6 +358,9 @@ mod compares {
                 later.push(news);
                 if leaves && at + 1 == steps.len() {
                     later.push(vec![6, 0, key]);
+                    if takes_all {
+                        later.push(vec![2, 0, key, 1 << 30]);
+                    }
                 }
             }
         }
@@ -334,7 +383,7 @@ mod compares {
         let has_seed = parse_json(theirs.split_once("\r\n\r\n").unwrap().1)
             .is_ok_and(|root| root.get("seed").is_some_and(|value| !matches!(value, JsonVal::Null)));
         let said = format!("{req}\nas {theirs}\nsteps {steps:?}\nrefused {refused}, cached {cached}, leaves {leaves}");
-        Client { said, expected, asked, has_seed, earlier, later, news, leaves }
+        Client { said, expected, asked, has_seed, earlier, later, news, leaves, takes_all, broken, before }
     }
 
     fn play(step: &[u32], input: &mut Vec<u8>) {
@@ -416,31 +465,48 @@ mod compares {
         u32::from_le_bytes(word.try_into().unwrap())
     }
 
-    const BROKEN: &str = "The model produced a malformed tool call";
+    const FAILED: &str = concat!(
+        "\"status\":\"failed\",\"error\":{\"code\":\"server_error\",",
+        "\"message\":\"The model produced a malformed tool call\"}",
+    );
 
     // `calls` knows sooner that a call is broken, as `respond_diff.rs` says. Then ours has failed where the original
-    // goes on. All events before are the same, and after them ours only closes what is open.
-    fn fails_sooner(ours: &str, theirs: &str) -> bool {
-        if !ours.contains(BROKEN) {
+    // goes on. That is only right if the call is broken for the original too, once it has seen the marker after it. All
+    // events before are the same. After them ours only closes what is open, and says that it has failed. Of a client
+    // that leaves only the start is there.
+    fn fails_sooner(client: &Client, ours: &str, theirs: &str) -> bool {
+        if !client.broken || ours == theirs {
             return false;
         }
-        let events: Vec<&str> = ours.trim_end().split("\n\n").collect();
-        let fails = |last: &str| last.starts_with("event: response.failed\n");
-        let Some((last, before)) = events.split_last().filter(|(last, _)| fails(last)) else {
-            return ours.contains("\"status\":\"failed\"");
-        };
-        let same = before.iter().zip(theirs.split("\n\n")).take_while(|(one, other)| **one == *other).count();
-        last.contains(BROKEN) && before[same..].iter().all(|event| event.split('\n').next().unwrap().ends_with(".done"))
+        if !ours.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream") {
+            let said = ours.find("\"status\":").map_or("", |at| &ours[at..]);
+            let is_start = client.leaves && FAILED.starts_with(said);
+            return ours.starts_with("HTTP/1.1 200 OK") && (said.starts_with(FAILED) || is_start);
+        }
+        let mut events: Vec<&str> = ours.split("\n\n").collect();
+        // What comes after the last whole event.
+        let part = events.pop().unwrap();
+        let same = events.iter().zip(theirs.split("\n\n")).take_while(|(one, other)| **one == *other).count();
+        let mut more = &events[same..];
+        let fails = |last: &&str| last.starts_with("event: response.failed\n") && last.contains(FAILED);
+        let is_over = more.last().is_some_and(fails);
+        if is_over {
+            more = &more[..more.len() - 1];
+        }
+        let is_start = part.starts_with("event: response.") || "event: response.".starts_with(part);
+        let closes = |event: &&str| event.split('\n').next().unwrap().ends_with(".done");
+        more.iter().all(closes) && if is_over { part.is_empty() } else { client.leaves && is_start }
     }
 
     struct Got {
         closed: u32,
+        cancelled: u32,
         text: Vec<u8>,
         asked: Option<(Vec<i32>, [u32; 6])>,
     }
 
     fn got(rest: &mut &[u8]) -> Got {
-        let (closed, _cancelled) = (next(rest), next(rest));
+        let (closed, cancelled) = (next(rest), next(rest));
         let size = next(rest) as usize;
         let (text, more) = rest.split_at(size);
         *rest = more;
@@ -449,7 +515,7 @@ mod compares {
             let prompt: Vec<i32> = (0..count).map(|_| next(rest) as i32).collect();
             (prompt, [next(rest), next(rest), next(rest), next(rest), next(rest), next(rest)])
         });
-        Got { closed, text: text.to_vec(), asked }
+        Got { closed, cancelled, text: text.to_vec(), asked }
     }
 
     // Both from a little before the first difference.
@@ -467,15 +533,22 @@ mod compares {
         if client.leaves {
             // A time or a name may be cut in the middle.
             let cut = ours.len() - ours.bytes().rev().take_while(|c| c.is_ascii_hexdigit()).count();
-            let same = theirs.starts_with(&ours[..cut]);
-            // With a broken call ours can have a whole answer, of which the client took only a part, where the original
-            // hears later that the engine has cancelled the request.
-            let cancelled = theirs.contains("\"code\":\"cancelled\"");
-            let whole = cancelled && ours.starts_with("HTTP/1.1 200 OK\r\nContent-Type: a");
-            return (!same && !whole && !fails_sooner(ours, theirs)).then(|| "left".into());
-        }
-        if ours != theirs && !fails_sooner(ours, theirs) {
+            let same = if client.takes_all {
+                // It has all that there was. An answer may also be whole before the last step.
+                ours == theirs || ours == Names::default().plain(&client.expected[..client.before])
+            } else {
+                theirs.starts_with(&ours[..cut])
+            };
+            if !same && !fails_sooner(client, ours, theirs) {
+                return Some("left".into());
+            }
+            if got.cancelled != 1 {
+                return Some(format!("left, and cancelled {} times", got.cancelled));
+            }
+        } else if ours != theirs && !fails_sooner(client, ours, theirs) {
             return Some("other bytes".into());
+        } else if got.cancelled > 1 {
+            return Some(format!("cancelled {} times", got.cancelled));
         }
         let Some((params, prompt, opts)) = &client.asked else {
             return got.asked.as_ref().map(|asked| format!("asked for {asked:?}"));
@@ -535,11 +608,16 @@ mod compares {
                     count("not cancelled", theirs.contains("Only background responses"));
                     count("not found", theirs.contains("HTTP/1.1 404"));
                     count("left early", client.leaves);
+                    count("took all and left", client.takes_all);
+                    count("broken calls", client.broken);
                     count("skipped", apart);
                     if apart {
                         continue;
                     }
-                    apart |= fails_sooner(&ours, &theirs) && ours != theirs;
+                    let sooner = fails_sooner(client, &ours, &theirs);
+                    count("ours fails sooner", sooner && !client.leaves);
+                    count("failed sooner and left", sooner && client.leaves && !theirs.starts_with(&ours));
+                    apart |= sooner && !client.leaves;
                     if let Some(why) = wrong(client, &got, &ours, &theirs) {
                         differ += 1;
                         let (ours, theirs) = from_there(&ours, &theirs);
