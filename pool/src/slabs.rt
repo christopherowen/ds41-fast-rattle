@@ -6,7 +6,7 @@
 ghost {
     from Rattle.pool.specs use
         AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, empties, has_memory, in_slab,
-        other_slabs, slabs_of
+        other_slabs, pages_in, slabs_of
 };
 ghost { from native.List use get_or, length };
 
@@ -73,10 +73,10 @@ impl Pool {
             return false;
         }
         // They go out after the pages that are free already, so that these fill up first.
-        let (mut free, away) = split(self.backing.away.as_slice(), self.backing.slab, slab);
+        let has = pages_in(slab, self.backing.slab, self.holders.len());
+        let mut free = take_out(&mut self.backing.away, self.backing.slab, slab, has);
         free.extend_from_copies(self.free.as_slice());
         self.free = free;
-        self.backing.away = away;
         self.backing.mapped[slab as usize] = true;
         true
     }
@@ -115,6 +115,46 @@ impl Pool {
         }
         false
     }
+}
+
+/// How many pages a slab has.
+#[total]
+fn pages_in(slab: u32, size: u32, pages: usize) -> usize
+    ensures { result ≡ pages_in slab size pages }
+{
+    let start = slab as usize * size as usize;
+    let left = if pages < start { 0 } else { pages - start };
+    if (size as usize) < left { size as usize } else { left }
+}
+
+/// Takes the pages of this slab, which are `count`, out of a list. Both parts stay in their order. It begins at the end
+/// and stops when it has them all: the first slab without memory is there, and that is the one that gets some.
+#[total]
+fn take_out(pages: &mut Vec<u32>, size: u32, slab: u32, count: usize) -> Vec<u32>
+    requires some { 0 < size }
+    requires all { length (in_slab size slab pages.old) ≡ count }
+    ensures { (result ≡ in_slab size slab pages.old) × (pages.new ≡ other_slabs size slab pages.old) }
+{
+    let (mut found, mut others, mut left) = (Vec::new(), Vec::new(), count);
+    while left > 0 {
+        let Some(page) = pages.pop() else {
+            break;
+        };
+        if page / size == slab {
+            found.push(page);
+            left -= 1;
+        } else {
+            others.push(page);
+        }
+    }
+    while let Some(page) = others.pop() {
+        pages.push(page);
+    }
+    let mut inside = Vec::new();
+    while let Some(page) = found.pop() {
+        inside.push(page);
+    }
+    inside
 }
 
 /// The pages of this slab, and the others, as they come. A slab has `size` pages.
