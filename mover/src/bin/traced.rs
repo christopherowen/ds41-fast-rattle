@@ -691,6 +691,8 @@ fn real(device: &Device, kernels: &Rc<Kernels>, rank: u32, folder: &Path) -> Res
     check!(matches!(own, cards::Answer::Opened(_) | cards::Answer::OpenedCables(_)), "the ring has no addresses");
     let told = through(folder, rank, "offer", &own.words())?;
     ring.meet(cards::Order::read(34, &told)?)?;
+    // The engine lets nobody start before all are connected. A card gives up soon if the other end isn't there.
+    through(folder, rank, "connected", &[])?;
     ring.meet(cards::Order::Start { messages: true, cpu: None })?;
     Ok(ring)
 }

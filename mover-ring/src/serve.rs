@@ -125,7 +125,12 @@ impl Server {
                 return Ok(());
             }
             self.slab.is_well()?;
-            crate::check!(patience.lasts(), "the ring didn't finish in time");
+            if !patience.lasts() {
+                let why = self.slab.late().unwrap_or_else(|| {
+                    format!("{} writes to other ranks haven't ended", self.seen.pending.load(Acquire))
+                });
+                return Err(Error(format!("the ring didn't finish in time: {why}")));
+            }
             crate::check!(
                 self.thread.as_ref().is_some_and(|thread| !thread.is_finished()),
                 "the ring's thread has ended"

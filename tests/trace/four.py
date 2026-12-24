@@ -26,7 +26,8 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 
 With `cables` the ranks are in a ring of cables. Then they use the real library of SparkNet, on the stand-in for
 libibverbs, and FOLDER needs what `four.sh` makes with its last argument. A folder in CALLS gets what each asks that
-library for, in `calls0` to `calls3`. `run.py` in `verbs` compares it with ds41-fast (`like`).
+library for, in `calls0` to `calls3`. `run.py` in `verbs` compares it with ds41-fast (`like`). All that the movers write
+to their logs goes to the file SAID, if that is set.
 
 All but `start` use `ringed bare`, which has the ring of the mover and no weights. The mover loads them first, and that
 takes a minute on a free machine and ten on a busy one. WHOLE=1 loads them in every kind.
@@ -206,6 +207,11 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
             rank.run.wait()
         rank.decides.end()
     said = [rank.why() for rank in ranks]
+    if 'SAID' in os.environ:
+        with open(os.environ['SAID'], 'a') as file:
+            for rank in ranks:
+                rank.said.seek(0)
+                file.write(f'== rank {rank.rank}, ends {codes[rank.rank]}\n{rank.said.read()}')
     subprocess.run(['rm', '-rf', place])
     return outcome, [reason(answer) for answer in last], codes, said
 
