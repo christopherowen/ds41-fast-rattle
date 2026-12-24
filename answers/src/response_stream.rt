@@ -77,7 +77,7 @@ fn as_hex(value: u8) -> u8
 
 /// Adds a number in hexadecimal with at least `least` digits. `more` digits can still come before the last one.
 #[total]
-fn push_hex(out: &mut Vec<u8>, more: u8, least: u8, n: u64)
+pub fn push_hex(out: &mut Vec<u8>, more: u8, least: u8, n: u64)
     ensures { out.new ≡ out.old ++ hex_within more least n }
 {
     if more > 0 && (n >= 16 || least >= 2) {

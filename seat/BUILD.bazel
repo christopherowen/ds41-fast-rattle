@@ -9,6 +9,7 @@ rattle_library(
         "//intake",
         "//job",
         "//json",
+        "//respond",
         "//tokens",
         "@rattle//library/std",
     ],

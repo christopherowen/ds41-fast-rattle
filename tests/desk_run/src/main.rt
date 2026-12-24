@@ -1,4 +1,4 @@
-//! Plays connections with `desk`, for a comparison with the server's Rust.
+//! Plays connections with `desk` and `talks`, for two comparisons with the server's Rust.
 //!
 //! The input is words of four bytes, the lowest first, and texts with their length before them. It is a list of games.
 //! Each has its own desk, and says step by step what happens. `play` has the steps. The output has, for each
@@ -6,11 +6,14 @@
 
 #![targets("x86_64-linux")]
 
+use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{End, News, Request};
 use pace::rule::Rule;
+use replies::Limits;
 use std::io;
 use std::vec::Vec;
+use talks::Talks;
 use tokens::built_in::built_in;
 use tokens::vocabulary::Vocabulary;
 
@@ -26,11 +29,16 @@ struct Client {
     refused: bool,
     asked: Option<Request>,
     cancelled: u32,
+    /// What it still has to send.
+    rest: Vec<u8>,
 }
 
 #[derive(Drop)]
 struct Game {
     desk: Desk,
+    talks: Talks,
+    /// Makes the names of the responses.
+    draws: u64,
     clients: Vec<Client>,
     now: u64,
 }
@@ -55,8 +63,11 @@ fn play(vocabulary: Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
     let (room, most, paced) = (next(input, at), next(input, at), next(input, at));
     let mut hall = Hall::usual(1, room);
     hall.most = most as usize;
+    hall.replies = Limits::new(next(input, at), next(input, at), 0);
     let mut game = Game {
         desk: Desk::new(hall, vocabulary, Rule::new(paced != 0, 250, 8)),
+        talks: Talks::new(hall.replies),
+        draws: 0,
         clients: Vec::new(),
         now: 1_000_000,
     };
@@ -89,7 +100,8 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
         0 => {
             let number = game.desk.open(now);
             let closed = if number == Some(game.clients.len() as u64 + 1) { 0 } else { 9 };
-            game.clients.push(Client { got: Vec::new(), closed, refused: false, asked: None, cancelled: 0 });
+            let (got, rest) = (Vec::new(), Vec::new());
+            game.clients.push(Client { got, closed, refused: false, asked: None, cancelled: 0, rest });
         }
         1 => {
             let key = next(input, at) as u64;
@@ -122,6 +134,18 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
         }
         8 => game.desk.close(),
         9 => game.desk.breaks(now),
+        11 => {
+            let (key, size) = (next(input, at) as u64, next(input, at) as usize);
+            sends(game, key, size, now);
+        }
+        12 => {
+            let key = next(input, at) as u64;
+            let size = next(input, at) as usize;
+            let text = with_names(game, some(input, at, size));
+            if let Some(client) = client(game, key) {
+                client.rest = text;
+            }
+        }
         _ => game.desk.state(next(input, at) != 0),
     }
 }
@@ -159,9 +183,121 @@ fn takes(game: &mut Game, key: u32, count: usize) {
     }
 }
 
+/// The client sends some bytes of what it has.
+fn sends(game: &mut Game, key: u64, count: usize, now: u64) {
+    let Some(client) = client(game, key) else {
+        return;
+    };
+    let rest = std::mem::replace(&mut client.rest, Vec::new());
+    let count = if count < rest.len() { count } else { rest.len() };
+    let (first, more) = rest.as_slice().split_at(count);
+    client.rest.extend_from_copies(more);
+    game.desk.came(key, first, now);
+}
+
+/// Puts in the names that the server gave. `@@@@` stands before one, then whose answer has it, and which one it is
+/// there: a digit, 0 for the response and 1 for a call, four digits for the client, and three for the name.
+fn with_names(game: &mut Game, text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let name = name_at(game, text.split_at(at).1);
+        if name.len() == 0 {
+            out.push(text[at]);
+            at += 1;
+        } else {
+            out.extend_from_copies(name.as_slice());
+            at = at.saturating_add(name.len());
+        }
+    }
+    out
+}
+
+fn name_at(game: &mut Game, text: &[u8]) -> Vec<u8> {
+    let [b'@', b'@', b'@', b'@', kind, a, b, c, d, e, f, g, ..] = text else {
+        return Vec::new();
+    };
+    let key = number_of(&[*a, *b, *c, *d]);
+    let nth = number_of(&[*e, *f, *g]);
+    let Some(client) = client(game, key) else {
+        return Vec::new();
+    };
+    let marker: &[u8] = if *kind == b'0' { b"\"id\":\"resp_" } else { b"\"call_id\":\"" };
+    // The name of a response has this start itself.
+    name_after(&client.got, marker, if *kind == b'0' { 5 } else { 0 }, nth)
+}
+
+fn number_of(digits: &[u8]) -> u64 {
+    let mut number: u64 = 0;
+    for &digit in digits {
+        number = number.saturating_mul(10).saturating_add(digit.saturating_sub(b'0') as u64);
+    }
+    number
+}
+
+/// The different texts after a marker, up to the next quote: the one with this number, or an empty one.
+fn name_after(text: &[u8], marker: &[u8], back: usize, nth: u64) -> Vec<u8> {
+    let mut last = Vec::new();
+    let mut left = nth;
+    let mut at = 0;
+    while at < text.len() {
+        let rest = text.split_at(at).1;
+        if starts(rest, marker) {
+            let start = at.saturating_add(marker.len()).saturating_sub(back);
+            let name = until_quote(text, start);
+            if name.len() != last.len() || !starts(name.as_slice(), last.as_slice()) {
+                if left == 0 {
+                    return name;
+                }
+                left -= 1;
+                last = name;
+            }
+        }
+        at += 1;
+    }
+    Vec::new()
+}
+
+fn starts(text: &[u8], with: &[u8]) -> bool {
+    if text.len() < with.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < with.len() {
+        if text[at] != with[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+fn until_quote(text: &[u8], start: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = start;
+    while at < text.len() && text[at] != b'"' {
+        out.push(text[at]);
+        at += 1;
+    }
+    out
+}
+
+/// Every call gets other names.
+fn chance(game: &mut Game) -> Chance {
+    game.draws = game.draws.saturating_add(1);
+    let (id, items) = (0xa1b2_c3d4_e5f6_0718, 0xf1e2_d3c4_b5a6_9788);
+    Chance {
+        id: Name { high: id, low: game.draws },
+        items: Name { high: items, low: game.draws },
+        seed: 5,
+        created: 1_800_000_000,
+    }
+}
+
 fn acts(game: &mut Game) {
     loop {
-        let acts = game.desk.acts();
+        let chance = chance(game);
+        let acts = carries(&mut game.desk, &mut game.talks, chance, game.now);
         if acts.is_empty() {
             return;
         }
@@ -199,6 +335,8 @@ fn acts(game: &mut Game) {
                     page.extend_from_copies(b"LOOK");
                     game.desk.say(key, page, game.now);
                 }
+                // `carries` has done these.
+                Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
         }
     }

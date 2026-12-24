@@ -2,21 +2,36 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.door.crate.given as given
 from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.clerk.specs use are_plain
+from Rattle.clerk.specs.Kept use IsKept
+from Rattle.desk.specs.State use view_desk
+from Rattle.door.specs use heeds
 from native.List use length
+from std.Bool use true
+from std.List use [], ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-Door-interests {𝓁} : given.impl-Door-interests-given {𝓁, _}
 impl-Door-interests = record {
-  loop-line = λ here. length here.all + length here.line-iterator ≡ length here.self.now.lines;
+  loop-line = λ here. (length here.all + length here.line-iterator ≡ length here.self.now.lines)
+    × (here.all ++ heeds (view_desk here.self.now.desk) here.line-iterator
+        ≡ heeds (view_desk here.self.now.desk) here.self.now.lines);
 }
 
 -- No connection comes here.
 abbrev pub impl-Door-acts {𝓁} : given.impl-Door-acts-given {𝓁, _}
 impl-Door-acts = record {
-  loop-act = λ here. length here.self.old.lines ≤ 8192;
+  loop-act = λ here. (length here.self.old.lines ≤ 8192)
+    × IsKept (view_desk here.self.old.desk) here.self.old.talks × ((view_desk here.self.old.desk).acts ≡ []);
 }
 
 abbrev pub impl-Door-opens {𝓁} : given.impl-Door-opens-given {𝓁, _}
 impl-Door-opens = record {
-  loop-left = λ here. length here.self.old.lines ≤ 8192;
+  loop-left = λ here. (length here.self.old.lines ≤ 8192)
+    × IsKept (view_desk here.self.old.desk) here.self.old.talks;
+}
+
+abbrev pub impl-Door-writes_all {𝓁} : given.impl-Door-writes_all-given {𝓁, _}
+impl-Door-writes_all = record {
+  loop-at = λ here. are_plain (view_desk here.self.old.desk).acts ≡ true;
 }

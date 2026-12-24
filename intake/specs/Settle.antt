@@ -1,0 +1,43 @@
+-- From a conversation whose pictures are there to a request for the engine.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chat.specs.Prompt use ends_thinking
+from Rattle.intake.specs.Draft use ask_for, count_said, reads_after, unfit
+from Rattle.intake.specs.Refuse use misfit_said, open_wrong, other_wrong, refusal
+from Rattle.intake.specs.Reply use input_wrong, reply_ask
+from Rattle.intake.types use Aim, Draft, Goal, Say, Task
+from Rattle.job.types use shape-Kind as Kind
+from Rattle.json.specs use ascii
+from Rattle.responses.types use Value
+from Rattle.tokens.specs.Prompt use with_images
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.tokens.types use prompt-WithImages as WithImages
+from RattleGenerated.Prelude use Err, None, Ok, Some
+from native.List use length
+from std.Bool use Bool
+from std.List use List
+
+-- What is wrong with a conversation, as its interface says it.
+abbrev pub wrong_in : Goal → (message : List ℕ) → List ℕ
+wrong_in Goal.Count message = other_wrong message
+wrong_in (Goal.Answer Kind.Message _) message = other_wrong message
+wrong_in (Goal.Answer _ _) message = open_wrong message
+wrong_in (Goal.Response _) message = input_wrong Value message
+
+abbrev pub settle_aim : Kind → Aim → WithImages → (thinks : Bool) (pictures most : ℕ) → Task
+settle_aim kind aim made thinks pictures most = elim (unfit aim.options pictures) [
+  | Some name ↦ Say (refusal name (ascii "cache_salt and ignore_eos are not supported on multimodal requests")
+      (ascii "invalid_parameter"))
+  | None ↦ ask_for kind made.tokens made.starts aim (reads_after thinks) most
+]
+
+abbrev pub settle_goal : Goal → WithImages → (thinks : Bool) (pictures most : ℕ) → Task
+settle_goal Goal.Count made _ _ _ = Say (count_said (length made.tokens))
+settle_goal (Goal.Answer kind aim) made thinks pictures most = settle_aim kind aim made thinks pictures most
+settle_goal (Goal.Response reply) made thinks _ most = reply_ask reply made.tokens made.starts thinks most
+
+abbrev pub settled : Vocabulary → Draft → (sizes : List ℕ) (most : ℕ) → Task
+settled vocabulary draft sizes most = elim (with_images vocabulary draft.parts sizes) [
+  | Err misfit ↦ Say (wrong_in draft.goal (misfit_said misfit (length sizes)))
+  | Ok made ↦ settle_goal draft.goal made (ends_thinking draft.parts) (length sizes) most
+]

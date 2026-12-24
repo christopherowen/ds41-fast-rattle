@@ -1,0 +1,153 @@
+//! What `desk` wants of `talks`: the earlier conversation for a new response, something of a stored one, or to store
+//! one that is over.
+//!
+//! `desk` only knows the connections, and `talks` only the conversations. `door` calls `carries` before it writes
+//! anything into a socket. So a response is stored before its client can hear that it is over, and the client may ask
+//! for it at once.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.clerk.specs use are_plain, One, listed, long_hex, next_chance, next_name, Round, taken
+};
+ghost { from Rattle.clerk.specs.Kept use IsKept };
+ghost { from Rattle.desk.specs.State use view_desk, State };
+ghost { from Rattle.desk.types use Act as ActOf };
+ghost { from Rattle.talks.types use Talks as TalksOf };
+ghost { from std.Bool use true };
+
+use answers::response_stream::push_hex;
+use desk::{Act, Desk};
+use intake::Fresh;
+use std::vec::Vec;
+use talks::Talks;
+
+/// 128 random bits.
+#[derive(Clone, Copy)]
+pub struct Name {
+    pub high: u64,
+    pub low: u64,
+}
+
+/// What `door` draws for each call.
+#[derive(Clone, Copy)]
+pub struct Chance {
+    /// The name of the first new response. Who knows it can read the response, so nobody may guess it.
+    pub id: Name,
+    /// The same for the names of its items.
+    pub items: Name,
+    /// For a request that says no seed.
+    pub seed: u64,
+    /// The time in seconds since 1970.
+    pub created: u64,
+}
+
+impl Name {
+    /// Its 32 letters.
+    #[total]
+    fn letters(self) -> Vec<u8>
+        ensures { result ≡ long_hex self.high ++ long_hex self.low }
+    {
+        let mut out = Vec::new();
+        push_hex(&mut out, 15, 16, self.high);
+        push_hex(&mut out, 15, 16, self.low);
+        out
+    }
+
+    #[total]
+    fn next(self) -> Name
+        ensures { result ≡ next_name self }
+    {
+        Name { high: self.high, low: self.low.wrapping_add(1) }
+    }
+}
+
+impl Chance {
+    #[total]
+    fn fresh(self) -> Fresh
+        ensures { result ≡ specs.fresh_for self }
+    {
+        Fresh { id: self.id.letters(), seed: self.items.letters(), created: self.created }
+    }
+
+    /// For the next act: no two responses have the same name.
+    #[total]
+    fn next(self) -> Chance
+        ensures { result ≡ next_chance self }
+    {
+        Chance { id: self.id.next(), items: self.items.next(), seed: self.seed, created: self.created }
+    }
+}
+
+/// Carries out one act, if it is for `talks`. The others are for `door`.
+#[total]
+fn carry(desk: &mut Desk, talks: &mut Talks, act: Act, chance: Chance, now: u64) -> Option<Act>
+    ensures { One act chance now (view_desk desk.old) talks.old (view_desk desk.new) talks.new (listed result) }
+{
+    match act {
+        Act::Talk(number, talk) => {
+            if desk.opens(number) {
+                let task = talks.begin(number, talk, chance.fresh(), desk.sees(), now);
+                desk.go_on(number, task, now, chance.created, chance.seed);
+            }
+            None
+        }
+        Act::Order(number, order) => {
+            desk.say(number, talks.order(order, now), now);
+            None
+        }
+        Act::Keep(number, stored) => {
+            talks.keep(number, stored, now);
+            None
+        }
+        Act::Close(number) => {
+            talks.close(number);
+            Some(Act::Close(number))
+        }
+        act => Some(act),
+    }
+}
+
+/// All acts that there are now, one after the other. This gives those that are for `door`.
+#[total]
+fn round(desk: &mut Desk, talks: &mut Talks, chance: Chance, now: u64) -> Vec<Act>
+    ensures {
+        Round (view_desk desk.old).acts chance now (taken (view_desk desk.old)) talks.old (view_desk desk.new)
+          talks.new result
+    }
+{
+    let mut chance = chance;
+    let mut left = Vec::new();
+    for act in desk.acts() {
+        if let Some(act) = carry(desk, talks, act, chance, now) {
+            left.push(act);
+        }
+        chance = chance.next();
+    }
+    left
+}
+
+/// Does everything that `desk` wants of `talks`, in this order, and gives the acts that are left for `door`.
+///
+/// A new response asks the engine or gets an error, so there are new acts after the first round. Of these, `talks`
+/// only has to know which connections are closed.
+///
+/// No conversation is kept for a connection that is gone: `kept` says that this stays so, whatever the clients do.
+#[total]
+pub fn carries(desk: &mut Desk, talks: &mut Talks, chance: Chance, now: u64) -> Vec<Act>
+    ensures rounds {
+        (between : State) × (then : TalksOf) × (first last : List ActOf)
+          × Round (view_desk desk.old).acts chance now (taken (view_desk desk.old)) talks.old between then first
+          × Round between.acts chance now (taken between) then (view_desk desk.new) talks.new last
+          × (result ≡ first ++ last)
+    }
+    ensures done { (view_desk desk.new).acts ≡ [] }
+    ensures plain { are_plain result ≡ true }
+    ensures kept { IsKept (view_desk desk.old) talks.old → IsKept (view_desk desk.new) talks.new }
+{
+    let mut all = round(desk, talks, chance, now);
+    let mut more = round(desk, talks, chance, now);
+    all.append(&mut more);
+    all
+}

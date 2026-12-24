@@ -1,0 +1,100 @@
+        push_hex(&mut out, 15, 16, self.high);
+        push_hex(&mut out, 15, 16, self.low);
+=>
+        push_hex(&mut out, 15, 16, self.low);
+        push_hex(&mut out, 15, 16, self.low);
+----
+        push_hex(&mut out, 15, 16, self.high);
+=>
+        push_hex(&mut out, 15, 1, self.high);
+----
+        Name { high: self.high, low: self.low.wrapping_add(1) }
+=>
+        self
+----
+        Fresh { id: self.id.letters(), seed: self.items.letters(), created: self.created }
+=>
+        Fresh { id: self.id.letters(), seed: self.id.letters(), created: self.created }
+----
+        Fresh { id: self.id.letters(), seed: self.items.letters(), created: self.created }
+=>
+        Fresh { id: self.id.letters(), seed: self.items.letters(), created: self.seed }
+----
+        Chance { id: self.id.next(), items: self.items.next(), seed: self.seed, created: self.created }
+=>
+        Chance { id: self.id, items: self.items.next(), seed: self.seed, created: self.created }
+----
+            if desk.opens(number) {
+=>
+            if true {
+----
+                let task = talks.begin(number, talk, chance.fresh(), desk.sees(), now);
+=>
+                let task = talks.begin(number, talk, chance.fresh(), true, now);
+----
+                desk.go_on(number, task, now, chance.created, chance.seed);
+=>
+
+----
+                desk.go_on(number, task, now, chance.created, chance.seed);
+=>
+                desk.go_on(number, task, now, chance.seed, chance.created);
+----
+            desk.say(number, talks.order(order, now), now);
+=>
+            talks.order(order, now);
+----
+            talks.keep(number, stored, now);
+            None
+=>
+            None
+----
+            talks.keep(number, stored, now);
+            None
+=>
+            talks.close(number);
+            None
+----
+            talks.close(number);
+            Some(Act::Close(number))
+=>
+            Some(Act::Close(number))
+----
+            talks.close(number);
+            Some(Act::Close(number))
+=>
+            talks.close(number);
+            None
+----
+        act => Some(act),
+=>
+        Act::Page(_) => None,
+        act => Some(act),
+----
+        if let Some(act) = carry(desk, talks, act, chance, now) {
+            left.push(act);
+        }
+=>
+        if left.len() < 1000 {
+            if let Some(act) = carry(desk, talks, act, chance, now) {
+                left.push(act);
+            }
+        }
+----
+        chance = chance.next();
+=>
+
+----
+    let mut more = round(desk, talks, chance, now);
+=>
+    let mut more = Vec::new();
+----
+    let mut more = round(desk, talks, chance, now);
+=>
+    let mut more = desk.acts();
+----
+    all.append(&mut more);
+    all
+=>
+    more.append(&mut all);
+    more

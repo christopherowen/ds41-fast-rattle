@@ -272,6 +272,15 @@ room_for replies end items body =
         || (is_full replies || ltb replies.limits.bytes (whole_size replies.shelf.turns end items body))) None
       (Some (turn_size items))
 
+-- What the conversation leaves for a response, if all others went.
+abbrev pub left_for : Replies → (end : Option ℕ) → Option ℕ
+left_for replies end =
+    cond (not (is_on replies.limits && is_one_of end replies.held)) None
+      (cond (is_full replies) None (room_after replies.limits.bytes (chain_size replies.shelf.turns end)))
+
+abbrev pub has_room : (room : ℕ) (items : List (List ℕ)) (body : ℕ) → Bool
+has_room room items body = not (ltb room (turn_size items + body))
+
 abbrev pub fits : Replies → (end : Option ℕ) (items : List (List ℕ)) (body : ℕ) → Bool
 fits replies end items body = is_some (room_for replies end items body)
 

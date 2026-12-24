@@ -8,7 +8,7 @@ function states what it does, and the build fails unless a proof shows that it d
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+the engine's trees of drafts, its pictures, and answers by a grammar.
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
@@ -70,12 +70,15 @@ What there is:
 | `gauges` | What the server counts itself, and the whole answer to `/metrics`. Whoever reads the text line by line finds each name with its number, and no others. The server's numbers follow from all that has happened. Each bucket has the count of all times up to its bound. In the text no bucket has less than the one before it, and the last one has the count of all. Fractions have the digits that `{:.6}` gives, and the text has at most 12,000 bytes | Proved, without floats |
 | `lists` | The tokens and merges of a file `tokenizer.json`. They are exactly those that stand in it, in its order: written out again, each is what the file has there. A file is refused only if a part is missing, is of another kind, or has an ID that is too large | Proved |
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
-| `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved. Nothing calls it yet |
-| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. `/v1/responses` isn't there yet, nor grammars and the pixels of pictures |
+| `responses` | What a request to `/v1/responses` asks for: its fields, its tools and the conversation, with the items of the answer that it goes on from. It refuses what the original refuses, in the same words and in the same order, and says what does nothing here. The answer of a tool needs an earlier call. Many tools, calls or items take no more time each than a few. The answers that need no engine are here too | Proved |
+| `respond` | What the client of a response gets for the engine's tokens, whole or as a stream of events, and what is stored of it. A stream's events have numbers without a gap, each item is opened and closed once, and what the last event has is what the others said. Only a response that is over without an error is stored, with the items that its client got | Proved |
+| `talks` | The conversations of `/v1/responses`: which stored response a request goes on from, and what a client gets that fetches, deletes or cancels one. While a request runs, the conversation that it goes on with stays as the model saw it, whatever others delete. A response that is stored can be fetched at once, if there is room for it at all | Proved |
+| `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. A conversation is only kept for a connection that is there: when that goes, so does its conversation, whatever the clients do | Proved |
+| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. Grammars and the pixels of pictures aren't there yet |
 | `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
 | `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
 | `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
-| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, and no number overflows. Not proved: that a socket gets the bytes that `desk` has for it |
+| `door` | The sockets of the clients around `desk`: which files to wait for and until when, and the calls that take connections, read and write | Proved: it never panics, no number overflows, a response is stored before its client hears of the end, and no conversation stays for a client that is gone. Not proved: that a socket gets the bytes that `desk` has for it |
 | `decimal` | Numbers in decimal: whole ones in a range, the bits of the nearest `f64` and `f32`, the fewest digits that read as an `f64`, and the text that `{:.6}` gives, also for a quotient of two counts. All of it is computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved |
 | `ask` | What a request asks for: its parameters, stop texts, tools, pictures and messages, for `/v1/chat/completions`, `/v1/completions` and `/v1/messages`, with the same limits, defaults and errors as the original. Each picture that a message shows is there. The answers of tools are put in the order of their calls, and none is lost. Two salts never share a number | Proved. Missing: making pixels from the pictures, and the prompt from the messages |
@@ -165,6 +168,9 @@ research preview that its authors say isn't maintained or audited.
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
+| `respond` | `serve` and `generate` of `responses.rs`, with an engine that gives the same tokens in the same steps | 120,000 answers, whole and as streams, and what is stored of them. All the same but for the few hundred where a broken call [ends the answer sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
+| `talks`, `clerk` and `desk` | `serve` of `responses.rs` with its `ResponseStore`, for whole conversations: clients create responses, go on from earlier ones, and fetch, delete or cancel them, several at once and in pieces. Some leave early, and some stores keep only a few | 600,000 clients with 965 MB. 113,000 requests got to the engine, 38,000 of them after an earlier response, and 51,000 answers were streams. All the same but for broken calls, as above |
+| `desk` | The other three interfaces of `main.rs`, with clients that come in pieces, read slowly or leave | 120,000 clients, 31,700 of them with a request for the engine, and 3,900 that still waited when the engine was gone. All the same |
 | `ask` | `parse_chat_messages_with_images`, `parse_tools`, `tool_schema`, `tools_requested`, `is_mandatory_tool_choice`, the order of the answers of tools, `python_number` and `cache_salt_id` | 100,000 bodies with 191,000 messages and 31,000 calls, 48,000 of them read and the others refused in the same words. 100,000 numbers, values and salts. All the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
@@ -254,6 +260,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
+| `desk` | 66 of 66 | |
+| `job` | 29 of 29 | |
+| `intake` | 44 of 44 | |
+| `seat` | 41 of 41 | |
+| `talks` | 20 of 20 | |
 | `links` | 61 of 61 | |
 | `rounds` | 42 of 42 | |
 | `pace` | 30 of 30 | |
@@ -278,8 +289,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `json` | 24 of 24 | |
 | `decimal` | 86 of 86 | |
 | `http` | 33 of 33 | |
-| `responses` | not yet run: 34 are written | |
-| `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
+| `responses` | 34 of 34 | |
+| `respond` | 31 of 31 | |
+| `ask` | 53 of 53 | |
 | `wire` | 53 of 53 | |
 | `schema` | 43 of 43 | |
 | `grammar` | 47 of 47 | |
@@ -454,7 +466,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //intake //seat //desk //door //engine //schema //grammar //masks //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

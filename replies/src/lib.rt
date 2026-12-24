@@ -17,6 +17,9 @@ pub mod turns;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
 ghost { from native.List use length };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.Bool use false };
+ghost { from std.List use List };
 ghost {
     from Rattle.replies.specs use
         are_below, are_distinct, are_fresh, body_of, bytes_of, end_of, end_with, ends, ends_below, find, fresh, has,
@@ -51,10 +54,20 @@ impl Limits {
         let idle = if idle == 0 { None } else { Some(idle as u64 * 1_000_000) };
         Limits { most: most as u64, bytes: mib as u64 * 1_048_576, idle }
     }
+
+    /// `ResponseStore::enabled`: whether any response can be stored.
+    #[total]
+    pub fn is_on(&self) -> bool
+        ensures { result ≡ specs.is_on self.now }
+    {
+        self.most > 0 && self.bytes > 0
+    }
 }
 
 /// A conversation that a request goes on with: `History`. It stays whole until it is given back with `insert` or
-/// `close`, whatever happens to the stored responses. The compiler refuses a program that forgets that.
+/// `close`, whatever happens to the stored responses. The compiler lets a program forget that, and then its turns stay
+/// for ever. `talks` holds all of them, and proves that it forgets none.
+#[derive(Drop)]
 pub struct Open {
     end: Option<u64>,
 }
@@ -86,12 +99,12 @@ impl Replies {
         Replies { limits, shelf: Shelf::new(), held: Vec::new(), next: 0 }
     }
 
-    /// `ResponseStore::enabled`: whether any response can be stored.
+    /// Whether any response can be stored.
     #[total]
     pub fn is_on(&self) -> bool
         ensures { result ≡ specs.is_on self.now.limits }
     {
-        self.limits.most > 0 && self.limits.bytes > 0
+        self.limits.is_on()
     }
 
     /// How many responses are stored.
@@ -185,6 +198,26 @@ impl Replies {
         self.room(talk.end, items, body).is_some()
     }
 
+    /// How many bytes there are for a response that goes on with this conversation, if all others went. Nothing if none
+    /// can be kept. `has_room` then knows if one fits, also without this store.
+    #[total]
+    pub fn left(&self, talk: &Open) -> Option<u64>
+        ensures { result ≡ specs.left_for self.now talk.now.end }
+        ensures tells {
+            (items : List (List ℕ)) (body : ℕ)
+              → specs.fits self.now talk.now.end items body
+                ≡ elim result [ Some room ↦ specs.has_room room items body | None ↦ false ]
+        }
+    {
+        if !self.is_on() || !is_held(self.held.as_slice(), talk.end) {
+            return None;
+        }
+        if self.next == u64::MAX || self.shelf.turns.len() as u64 >= MANY {
+            return None;
+        }
+        turns::room_after(self.shelf.turns.as_slice(), talk.end, self.limits.bytes)
+    }
+
     /// The size of the turn with these items, or `None` if there is no room for all.
     #[total]
     fn room(&self, end: Option<u64>, items: &[Vec<u8>], body: u64) -> Option<u64>
@@ -206,14 +239,15 @@ impl Replies {
     /// `ResponseStore::insert`: keeps a response, whose turn has these items, and gives the conversation back. If there
     /// is no room for the response even without all others, nothing is kept, and the result is `false`.
     ///
-    /// `stays`: the new response is there afterwards. `whole`: its conversation is the one that the request went on
-    /// with, and then its own items.
+    /// `found`: whoever asks for the new response gets it. `whole`: its conversation is the one that the request went
+    /// on with, and then its own items.
     #[total]
     pub fn insert(&mut self, talk: Open, id: Vec<u8>, body: Vec<u8>, items: Vec<Vec<u8>>, now: u64) -> bool
         ensures fits { result ≡ specs.fits self.old talk.end items (length body) }
         ensures refused { result ≡ false → self.new.shelf.entries ≡ self.old.shelf.entries }
         ensures entries { result ≡ true → self.new.shelf.entries ≡ inserted self.old talk.end id body items now }
         ensures stays { result ≡ true → has id self.new.shelf.entries ≡ true }
+        ensures found { result ≡ true → body_of (find id self.new.shelf.entries) ≡ Some body }
         ensures whole {
             result ≡ true
               → history self.new.shelf.turns (end_with self.old talk.end items)
@@ -308,6 +342,17 @@ impl Replies {
         let shelf = std::mem::replace(&mut self.shelf, Shelf::new());
         self.shelf = shelf.fresh(self.limits.idle, now).kept(self.held.as_slice());
     }
+}
+
+/// Whether a response with these items has room in so many bytes: `Replies::fits`, for one who knows `Replies::left`.
+#[total]
+pub fn has_room(room: u64, items: &[Vec<u8>], body: u64) -> bool
+    ensures { result ≡ specs.has_room room items.now body }
+{
+    if room < body {
+        return false;
+    }
+    items.is_empty() || turns::size_of(items, room - body).is_some()
 }
 
 #[total]
