@@ -1,7 +1,7 @@
 # Kernels that the mover never launches, each once, with the reason. tests/trace/unlaunched.py compares the list with the program.
 # default: ds41-fast launches it as it is set up here, and we don't.
 # setting: ds41-fast launches it only with this setting, which isn't its default.
-# missing: ds41-fast falls back to it when something is missing or has failed. Ours refuses to start, or stops.
+# missing: ds41-fast falls back to it when something is missing or has failed. Ours never does.
 # part: it belongs to a part that isn't ported.
 # never: ds41-fast never launches it for this model, or not at all.
 
