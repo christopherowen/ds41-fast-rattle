@@ -3,6 +3,7 @@
 
 ghost { from Rattle.begin.specs use way_at };
 ghost { from Rattle.drive.specs use Blamed, CanRun, cached_by, origin_by };
+ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.orders.specs use tokens_fit };
 ghost { from native.List use length };
 
@@ -12,7 +13,9 @@ use begin::{starts, Pasts, Way};
 use crate::counts::{Counts, Origin};
 use cut::Config;
 use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
+use drafts::Limits as Room;
 use forwards::flight::Flight;
+use guesses::Guesses;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
 use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
@@ -23,9 +26,12 @@ use slabs::Slabs;
 use stage::Stage;
 use std::vec::Vec;
 use step::{Running, Stepper};
+use crate::writing::{that_write, writers};
 
 /// So often slabs that nobody needs may lose their memory, in microseconds. `kv_vmm_shrink_tick_locked`.
 const SHRINK: u64 = 500000;
+/// For so many rows of a pass the mover gives chances: `logits_buf_rows` for 64 slots.
+const HEADS: u32 = 512;
 
 /// What doesn't change while the engine runs.
 #[derive(Drop)]
@@ -67,6 +73,10 @@ pub struct Books {
     pub looked: u64,
     pub others: Others,
     pub pasts: Pasts,
+    /// What each request has shown so far, and the drafts of the next pass.
+    pub guesses: Guesses,
+    /// Whether `guesses` was asked since a slot has written.
+    pub guessed: bool,
     /// Of each request that has a slot, and maybe of some that have ended.
     pub lines: Vec<Line>,
     /// Nobody may use more of a slot than this.
@@ -87,6 +97,7 @@ pub struct Books {
     ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
     ghost some: { 0 < settings.slab },
+    ghost right: { Right guesses },
 }
 
 impl Books {
@@ -103,6 +114,7 @@ impl Books {
             left -= 1;
         }
         let (count, slabs) = (settings.slots, Slabs::new(settings.memory));
+        let room = Room { places: settings.longest, rows: rules.chunk, heads: HEADS };
         Books {
             settings,
             pages: 0,
@@ -112,6 +124,8 @@ impl Books {
             looked: 0,
             others: Others::new(count),
             pasts: Pasts::new(rules, count),
+            guesses: Guesses::new(room),
+            guessed: false,
             lines: Vec::new(),
             limits,
             waiting: Vec::new(),
@@ -499,6 +513,30 @@ impl Books {
         }
     }
 
+    /// Before a pass in which slots may write: what the drafter has to do first, if anything. It is asked once, and what it
+    /// guessed holds until the next one of these passes, whatever comes between.
+    #[total]
+    pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
+        if self.guessed {
+            return None;
+        }
+        let writers = writers(engine, self.lines.as_slice(), stage);
+        if writers.len() == 0 {
+            return None;
+        }
+        self.guessed = true;
+        let held = number(engine.memory().active().len()).saturating_add(number(self.waiting.len()));
+        self.guesses.plan(writers.as_slice(), held)
+    }
+
+    /// The drafts of each slot for the next pass.
+    #[total]
+    pub fn drafts(&self, engine: &Engine, stage: &Stage) -> Vec<Vec<u32>> {
+        self.guesses.ready(writers(engine, self.lines.as_slice(), stage).as_slice())
+    }
+
     /// The order for a pass with some of these parts, and what the mover has after it. Nothing if it wouldn't take it.
     #[total]
     pub fn pass(
@@ -520,6 +558,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures limits { self.new.limits ≡ self.old.limits }
         ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
+        ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
     {
         let mut at = 0;
@@ -546,6 +585,7 @@ impl Books {
             return None;
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
+        let wrote = that_write(run.engine(), parts.as_slice());
         let (mut stepper, answers) = run.take(flight.given.as_slice(), true, us);
         let slots = shortened(stepper.engine(), parts.as_slice());
         if slots.len() > 0 {
@@ -562,7 +602,16 @@ impl Books {
         let mut at = 0;
         for answer in answers {
             let end = end_of(answer.reason);
-            self.counts.answer(if at < parts.len() { parts[at].drafts.len() } else { 0 }, answer.tokens.len());
+            let drafts = if at < parts.len() { parts[at].drafts.len() } else { 0 };
+            if at < parts.len() && at < flight.given.len() && at < wrote.len() && wrote[at] {
+                let given = flight.given[at].as_slice();
+                self.guesses.ran(parts[at].slot, answer.id, number(drafts), given, answer.tokens.as_slice(), 0);
+            }
+            // Whoever got tokens writes now, or is done.
+            if answer.tokens.len() > 0 || is_end(end) {
+                self.guessed = false;
+            }
+            self.counts.answer(drafts, answer.tokens.len());
             at = at.saturating_add(1);
             if let Some(End::Fault) = end {
                 self.counts.fault();

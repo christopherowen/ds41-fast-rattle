@@ -1,0 +1,132 @@
+-- What the tokens after a wrong draft say about the next drafts, in parts of 2^30.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.misses.types use Guess, Miss
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub one : ℕ
+one = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+abbrev pub is_token : Option ℕ → ℕ → Bool
+is_token None _ = false
+is_token (Some there) token = eqb there token
+
+-- By the distance from the first place, 0.07 and 0.14 times 1, 0.82, 0.65 and 0.5.
+abbrev pub own : ℕ → ℕ
+own depth = get_or (75161928 ∷ 61632781 ∷ 48855253 ∷ 37580964 ∷ []) depth 0
+
+abbrev pub other : ℕ → ℕ
+other depth = get_or (150323855 ∷ 123265561 ∷ 97710506 ∷ 75161928 ∷ []) depth 0
+
+-- 0.34 and 0.28, and 0.14 times the same.
+abbrev pub second_most : ℕ → ℕ
+second_most depth = get_or (515396076 ∷ 488337782 ∷ 462782726 ∷ 440234148 ∷ []) depth 0
+
+abbrev pub third_most : ℕ → ℕ
+third_most depth = get_or (450971566 ∷ 423913272 ∷ 398358217 ∷ 375809638 ∷ []) depth 0
+
+-- The drafter's own token is right with this chance. The others get what is left at most.
+abbrev pub with_one : Guess → ℕ → Guess
+with_one guess chance =
+    let two = lesser guess.two (one - chance) in
+    record {
+      token = guess.token;
+      second = guess.second;
+      third = guess.third;
+      one = chance;
+      two = two;
+      three = lesser guess.three (one - chance - two);
+    }
+
+abbrev pub with_two : Guess → ℕ → Guess
+with_two guess chance =
+    cond (leb chance guess.two) guess (record {
+      token = guess.token;
+      second = guess.second;
+      third = guess.third;
+      one = guess.one;
+      two = chance;
+      three = lesser guess.three (one - guess.one - chance);
+    })
+
+-- The likelier one of the two others is the second.
+abbrev pub with_three : Guess → ℕ → Guess
+with_three guess chance =
+    cond (leb chance guess.three) guess (cond (ltb guess.two chance)
+      (record {
+        token = guess.token;
+        second = guess.third;
+        third = guess.second;
+        one = guess.one;
+        two = chance;
+        three = guess.two;
+      })
+      (record {
+        token = guess.token;
+        second = guess.second;
+        third = guess.third;
+        one = guess.one;
+        two = guess.two;
+        three = chance;
+      }))
+
+abbrev pub raised : Guess → (token depth : ℕ) → (drawn : Bool) → Guess
+raised guess token depth drawn =
+    let most = cond drawn 1009317315 966367642 in
+    let rest = one - guess.one in
+    cond (eqb guess.token token)
+      (cond (leb most guess.one) guess (with_one guess (lesser most (guess.one + own depth))))
+      (cond (leb rest 1073) guess
+        (cond (is_token guess.second token)
+          (with_two guess (lesser rest (lesser (second_most depth) (guess.two + other depth))))
+          (cond (is_token guess.third token)
+            (with_three guess (lesser (rest - guess.two) (lesser (third_most depth) (guess.three + other depth))))
+            guess)))
+
+abbrev pub Within : Guess → Type 0
+Within guess = (guess.one ≤ 1073741824) × (guess.two ≤ 1073741824) × (guess.three ≤ 1073741824)
+
+abbrev pub inside : Guess → Guess
+inside guess =
+    record {
+      token = guess.token;
+      second = guess.second;
+      third = guess.third;
+      one = lesser guess.one one;
+      two = lesser guess.two one;
+      three = lesser guess.three one;
+    }
+
+abbrev pub Each_within : List Guess → Type 0
+Each_within [] = ⊤
+Each_within (guess ∷ rest) = Within guess × Each_within rest
+
+abbrev pub together : Guess → ℕ
+together guess = guess.one + guess.two + guess.three
+
+-- The same tokens, but the two others may have changed places.
+abbrev pub Same_tokens : (old new : Guess) → Type 0
+Same_tokens old new =
+    (new.token ≡ old.token)
+      × (((new.second ≡ old.second) × (new.third ≡ old.third)) ⊎ ((new.second ≡ old.third) × (new.third ≡ old.second)))
+
+abbrev pub chosen_at : Miss → (place : ℕ) → Option ℕ
+chosen_at miss place = cond (leb miss.at place) (get_elem? miss.tokens (place - miss.at)) None
+
+abbrev pub raised_by : Option ℕ → Guess → (depth : ℕ) → (drawn : Bool) → Guess
+raised_by None guess _ _ = guess
+raised_by (Some token) guess depth drawn = cond (ltb depth 4) (raised guess token depth drawn) guess
+
+abbrev pub raised_all : Miss → (at depth : ℕ) → (drawn : Bool) → List Guess → List Guess
+raised_all miss at depth drawn [] = []
+raised_all miss at depth drawn (guess ∷ rest) =
+    raised_by (chosen_at miss (at + depth)) (inside guess) depth drawn ∷ raised_all miss at (suc depth) drawn rest

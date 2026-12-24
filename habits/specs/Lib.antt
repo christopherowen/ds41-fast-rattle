@@ -1,0 +1,208 @@
+-- What is learnt from the drafts of a request, in parts of 2^30.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.habits.types use Copying, Outcome, Window
+from RattleGenerated.Prelude use ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub one : ℕ
+one = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+-- ## How long runs are
+
+abbrev pub is_below : (part chance degree : ℕ) → Bool
+is_below part chance degree =
+    cond (eqb degree 1) (leb (part * 32768) chance)
+      (cond (eqb degree 2) (leb (part * part) chance)
+        (cond (eqb degree 3) (leb (part * part * part) (chance * 32768))
+          (leb (part * part * (part * part)) (chance * one))))
+
+-- The greatest number up to `most` for which it holds.
+unfoldable pub greatest : (ℕ → Bool) → (most : ℕ) → ℕ
+greatest holds zero = 0
+greatest holds (suc most) = cond (holds (suc most)) (suc most) (greatest holds most)
+
+abbrev pub root : (chance degree : ℕ) → ℕ
+root chance degree = greatest (λ part. is_below part chance degree) 32768
+
+-- How much of the next draft is left: its own chance, or that of the last one times the average.
+abbrev pub further : (chances : List ℕ) (drafted each at last : ℕ) → ℕ
+further chances drafted each at last =
+    cond (ltb at drafted) (lesser last (get_or chances at 0)) (last * each / 32768)
+
+abbrev pub beyond : (chances : List ℕ) (drafted base each at last left : ℕ) → ℕ
+beyond chances drafted base each at last zero = 0
+beyond chances drafted base each at last (suc left) =
+    further chances drafted each at last * one / base
+      + beyond chances drafted base each (suc at) (further chances drafted each at last) left
+
+abbrev pub base_of : (chances : List ℕ) (shown : ℕ) → ℕ
+base_of chances shown = cond (eqb shown 0) one (lesser (get_or chances (shown - 1) 0) one)
+
+abbrev pub each_of : (chances : List ℕ) (drafted : ℕ) → ℕ
+each_of chances drafted = cond (ltb drafted 5) (root (lesser (get_or chances (drafted - 1) 0) one) drafted) 0
+
+-- Of `drafted` drafts `shown` were in the pass, and `right` of these were accepted.
+abbrev pub run_from : (chances : List ℕ) (drafted shown right : ℕ) → ℕ
+run_from chances drafted shown right =
+    cond (ltb right shown || leb 5 shown) (lesser right 5 * one)
+      (cond (leb (base_of chances shown) 1073) (shown * one)
+        (shown * one
+          + beyond chances drafted (base_of chances shown) (each_of chances drafted) shown (base_of chances shown)
+              (5 - shown)))
+
+abbrev pub run_of : (chances : List ℕ) (checked accepted : ℕ) → ℕ
+run_of chances checked accepted =
+    run_from chances (lesser (length chances) 8) (lesser checked (lesser (length chances) 8))
+      (lesser accepted (lesser checked (lesser (length chances) 8)))
+
+abbrev pub learnt : (mean : ℕ) (chances : List ℕ) (checked accepted : ℕ) → ℕ
+learnt mean chances checked accepted =
+    cond (eqb (length chances) 0) mean ((4 * mean + run_of chances checked accepted) / 5)
+
+-- ## How the last drafts did
+
+abbrev pub Right : Window → Type 0
+Right self =
+    (0 < self.room) × (self.room ≤ 16) × (length self.outcomes ≤ self.room) × (self.next < self.room)
+      × (length self.outcomes < self.room → self.next ≡ length self.outcomes)
+
+abbrev pub added : Window → (count accepted : ℕ) → Window
+added self count accepted =
+    let outcome : Outcome = record { count = lesser count 64; accepted = lesser accepted (lesser count 64); } in
+    cond (eqb count 0) self (record {
+      room = self.room;
+      outcomes = cond (ltb (length self.outcomes) self.room) (self.outcomes ++ [ outcome ])
+          (set self.outcomes self.next outcome);
+      next = cond (eqb (self.next + 1) self.room) 0 (self.next + 1);
+    })
+
+abbrev pub nothing : Outcome
+nothing = record { count = 0; accepted = 0; }
+
+abbrev pub all_right : Window → Bool
+all_right self =
+    let last = get_or self.outcomes (cond (eqb self.next 0) (self.room - 1) (self.next - 1)) nothing in
+    eqb (length self.outcomes) 0 || leb last.count last.accepted
+
+-- Drafts that had all before this token right, and those of them that had this one wrong.
+abbrev pub is_risked : (count : ℕ) → Outcome → Bool
+is_risked count outcome = leb count outcome.count && leb count (outcome.accepted + 1)
+
+abbrev pub risked : List Outcome → (count : ℕ) → ℕ
+risked [] count = 0
+risked (outcome ∷ rest) count = cond (is_risked count outcome) (suc (risked rest count)) (risked rest count)
+
+abbrev pub failed : List Outcome → (count : ℕ) → ℕ
+failed [] count = 0
+failed (outcome ∷ rest) count =
+    cond (is_risked count outcome && ltb outcome.accepted count) (suc (failed rest count)) (failed rest count)
+
+abbrev pub survive_next : List Outcome → (before count : ℕ) → ℕ
+survive_next outcomes before count =
+    cond (eqb (risked outcomes count) 0) before
+      (before * (risked outcomes count - failed outcomes count) / risked outcomes count)
+
+abbrev pub blend : (count prior survives : ℕ) → ℕ
+blend count prior survives = (2 * prior + count * survives) / (2 + count)
+
+-- How likely the first `count` drafts are all right.
+abbrev pub survival : List Outcome → (count : ℕ) → ℕ
+survival outcomes zero = one
+survival outcomes (suc count) = survive_next outcomes (survival outcomes count) (suc count)
+
+-- ## Copies
+
+abbrev pub Kept : Copying → Type 0
+Kept self = Right self.copies × (self.copies.room ≡ 8) × (self.passes ≤ 8)
+
+abbrev pub copied : Copying → (count accepted : ℕ) → Copying
+copied self count accepted =
+    cond (eqb count 0) self (record { copies = added self.copies count accepted; passes = 0; rate = self.rate; })
+
+abbrev pub next_rate : (rate tokens time : ℕ) → ℕ
+next_rate rate tokens time =
+    let now = lesser (lesser tokens 64 * 1000 * one / time) 4294967295 in
+    cond (eqb rate 0) now ((4 * rate + now) / 5)
+
+abbrev pub passed : Copying → (tokens time : ℕ) → Copying
+passed self tokens time =
+    record {
+      copies = self.copies;
+      passes = lesser (self.passes + 1) 8;
+      rate = cond (eqb tokens 0 || eqb time 0) self.rate (next_rate self.rate tokens time);
+    }
+
+-- A copy is taken as long as it is after one that was all right, and if there was none for eight passes.
+abbrev pub takes_all : Copying → Bool
+takes_all self = leb 8 self.passes || all_right self.copies
+
+abbrev pub prior_of : (before count at : ℕ) → ℕ
+prior_of before count at = cond (ltb at 20480) (before * 1052148973 / one) (cond (leb count 4) one 644245094)
+
+abbrev pub time_of : (count at : ℕ) → ℕ
+time_of count at =
+    58245120 + 684 * lesser (at - 2048) 30720 + (4730880 + 116 * lesser (at - 2048) 30720) * (1 + count)
+
+-- Each for the first `count` tokens of a copy: how likely they are right before the request has any copies, and how
+-- many of them to expect with the token that comes after.
+abbrev pub prior : (at count : ℕ) → ℕ
+prior at zero = one
+prior at (suc count) = prior_of (prior at count) (suc count) at
+
+abbrev pub expected : (copies : List Outcome) (at count : ℕ) → ℕ
+expected copies at zero = one
+expected copies at (suc count) =
+    expected copies at count + blend (length copies) (prior at (suc count)) (survival copies (suc count))
+
+-- No tokens at all are worth nothing.
+abbrev pub tokens_at : (copies : List Outcome) (at count : ℕ) → ℕ
+tokens_at copies at count = cond (eqb count 0) 0 (expected copies at count)
+
+abbrev pub time_at : (at count : ℕ) → ℕ
+time_at at count = cond (eqb count 0) 1 (time_of count at)
+
+abbrev pub is_better : (copies : List Outcome) (at best count : ℕ) → Bool
+is_better copies at best count =
+    leb 2 count && ltb (tokens_at copies at best * time_of count at) (expected copies at count * time_at at best)
+
+-- The length up to `most` that brings the most tokens for its time.
+abbrev pub best_of : (copies : List Outcome) (at most : ℕ) → ℕ
+best_of copies at zero = 0
+best_of copies at (suc most) =
+    cond (is_better copies at (best_of copies at most) (suc most)) (suc most) (best_of copies at most)
+
+abbrev pub cap_of : (there most : ℕ) → ℕ
+cap_of there most = cond (leb most 2) 2 (lesser there most)
+
+-- 61440000 / 21 is what makes 1.05 times the rate comparable.
+abbrev pub choose : Copying → (there most at : ℕ) → ℕ
+choose self there most at =
+    let best = best_of self.copies.outcomes at (cap_of there most) in
+    cond (ltb there 2) 0
+      (cond (takes_all self) (cap_of there most)
+        (cond (ltb (21 * time_at at best * self.rate) (tokens_at self.copies.outcomes at best * 61440000)) best 0))
+
+abbrev pub part_of : ℕ → ℕ
+part_of matched = cond (ltb matched 8) 665719930 773094113
+
+abbrev pub own_prior : (part count : ℕ) → ℕ
+own_prior part zero = one
+own_prior part (suc count) = own_prior part count * part / one
+
+abbrev pub chance_at : (copies : List Outcome) (part count : ℕ) → ℕ
+chance_at copies part zero = one
+chance_at copies part (suc count) =
+    lesser (chance_at copies part count)
+      (blend (length copies) (own_prior part (suc count)) (survival copies (suc count)))
+
+abbrev pub chances_of : (copies : List Outcome) (part count : ℕ) → List ℕ
+chances_of copies part zero = []
+chances_of copies part (suc count) = chances_of copies part count ++ [ chance_at copies part (suc count) ]

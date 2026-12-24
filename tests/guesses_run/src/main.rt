@@ -1,0 +1,184 @@
+//! Runs whole plays of `guesses`, in which requests come and go, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
+//! 0 begins again, and has the limits. 1 gives a slot a text, 2 lets its text go on. 3 is `plan` with how many
+//! requests there are and the writers, and the answer to its order: the lists `tokens`, `sure`, `seen` and `others`. The
+//! output has the order, and whether the answer fits. 4 is `ready` with the writers, and the output has the drafts of
+//! each slot. 5 is `ran`. A writer is its slot, its number, the temperature, `top_p`, `top_k`, how many tokens may
+//! come, and whether it may draft.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.guesses.specs use Right };
+
+use drafts::Limits;
+use guesses::{Guesses, Writer};
+use orders::{Answer, Likely, Order, Sample};
+use std::io;
+use std::vec::Vec;
+
+const NONE: u32 = 4_294_967_295;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    let mut texts = no_texts();
+    let mut guesses = Guesses::new(Limits { places: 0, rows: 0, heads: 0 });
+    while at < input.len() / 4 {
+        let command = next(&input, &mut at);
+        if command == 0 {
+            let (places, rows, heads) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+            guesses = Guesses::new(Limits { places, rows, heads });
+            texts = no_texts();
+        } else if command == 1 {
+            let slot = next(&input, &mut at) as usize % 64;
+            texts[slot] = list(&input, &mut at);
+        } else if command == 2 {
+            let slot = next(&input, &mut at) as usize % 64;
+            texts[slot].extend_from_copies(list(&input, &mut at).as_slice());
+        } else if command == 3 {
+            let held = next(&input, &mut at);
+            let order = guesses.plan(writers(&input, &mut at, &texts).as_slice(), held);
+            put_order(&mut output, &order);
+            let answer = Answer::Drafts {
+                tokens: options(&input, &mut at),
+                sure: list(&input, &mut at),
+                seen: list(&input, &mut at),
+                others: likely(&input, &mut at),
+                after: Vec::new(),
+            };
+            put(&mut output, if order.is_some() { guesses.heard(&answer) as u32 } else { 1 });
+        } else if command == 4 {
+            let ready = guesses.ready(writers(&input, &mut at, &texts).as_slice());
+            for drafts in ready.as_slice() {
+                put(&mut output, drafts.len() as u32);
+                for &draft in drafts.as_slice() {
+                    put(&mut output, draft);
+                }
+            }
+        } else {
+            let (slot, id) = (next(&input, &mut at), next(&input, &mut at) as u64);
+            let (checked, more) = (next(&input, &mut at), next(&input, &mut at));
+            let (chosen, tokens) = (options(&input, &mut at), list(&input, &mut at));
+            guesses.ran(slot, id, checked, chosen.as_slice(), tokens.as_slice(), more);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn no_texts() -> Vec<Vec<u32>>
+    ensures { length result ≡ 64 }
+{
+    let (mut texts, mut slot) = (Vec::new(), 0);
+    while slot < 64 {
+        texts.push(Vec::new());
+        slot += 1;
+    }
+    texts
+}
+
+fn writers<'a>(input: &Vec<u8>, at: &mut usize, texts: &'a Vec<Vec<u32>>) -> Vec<Writer<'a>>
+    requires { length texts.now ≡ 64 }
+{
+    let (mut all, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let (slot, id) = (next(input, at), next(input, at) as u64);
+        let sample = Sample { seed: 1, temperature: next(input, at), top_p: next(input, at), top_k: next(input, at) };
+        let (may, can) = (next(input, at), next(input, at) == 1);
+        all.push(Writer { slot, id, sample, left: may, can, text: texts[slot as usize % 64].as_slice() });
+        left -= 1;
+    }
+    all
+}
+
+fn put_order(output: &mut Vec<u8>, order: &Option<Order>) {
+    if let Some(Order::Draft { count, slots }) = order {
+        put(output, *count);
+        put(output, slots.len() as u32);
+        for one in slots.as_slice() {
+            put(output, one.slot);
+            put(output, one.token);
+            put(output, one.position);
+            put(output, one.depth);
+            put(output, one.sample.temperature);
+        }
+    } else {
+        put(output, 0);
+        put(output, 0);
+    }
+}
+
+fn option(word: u32) -> Option<u32> {
+    if word == NONE { None } else { Some(word) }
+}
+
+fn options(input: &Vec<u8>, at: &mut usize) -> Vec<Option<u32>> {
+    let mut all = Vec::new();
+    for &word in list(input, at).as_slice() {
+        all.push(option(word));
+    }
+    all
+}
+
+fn likely(input: &Vec<u8>, at: &mut usize) -> Vec<Likely> {
+    let (mut all, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let token = option(next(input, at));
+        all.push(Likely { token, chance: next(input, at) });
+        left -= 1;
+    }
+    all
+}
+
+fn list(input: &Vec<u8>, at: &mut usize) -> Vec<u32> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        found.push(next(input, at));
+        left -= 1;
+    }
+    found
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

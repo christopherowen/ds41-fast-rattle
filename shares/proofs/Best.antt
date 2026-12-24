@@ -1,0 +1,537 @@
+-- That no other shares bring more tokens for their time.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Best ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.shares.specs use
+    Fair, all_bring, beats, between, brings, forward, give_out, is_size, lesser, line_of, lowest, offer, offers_of,
+    pays,
+    price, prices, sum_of, sure, turned, winner, wins, with_one, worth
+from RattleGenerated.Prelude use ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, replicate, set
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub plain : (n : ℕ) → 0 + n ≡ n
+plain _ = omega only
+
+-- ## Products
+
+pub more-times : (a b k : ℕ) → a ≤ b → a * k ≤ b * k
+more-times zero _ _ _ = omega only
+more-times (suc _) zero _ never = absurd (omega only never)
+more-times (suc a) (suc b) k less = omega only (more-times a b k (omega only less))
+
+pub once-less : (a b k : ℕ) → 0 < k → a * k ≤ b * k → a ≤ b
+once-less a b k some less = elim (true_or_not (leb a b)) [
+  | inl is ↦ grind only is
+  | inr isnt ↦ absurd (omega only (more-times (suc b) a k (grind only isnt), some, less))
+]
+
+-- If a pays no more than b, and b no more than c, then a pays no more than c.
+pub pays-on : (a b c p q r : ℕ) → 0 < q → a * q ≤ b * p → b * r ≤ c * q → a * r ≤ c * p
+pays-on a b c p q r some one two =
+    once-less (a * r) (c * p) q some
+      (grind only (more-times (a * q) (b * p) r one, more-times (b * r) (c * q) p two))
+
+-- ## Prices
+
+all_in : List ℕ → Bool
+all_in [] = true
+all_in (cost ∷ rest) = leb 194 cost && leb cost 1323 && all_in rest
+
+in-all : (list : List ℕ) (at : ℕ) → all_in list ≡ true → at < length list
+    → (194 ≤ get_or list at 0) × (get_or list at 0 ≤ 1323)
+unfolding all_in
+in-all [] _ _ never = absurd (omega only never)
+in-all (_ ∷ _) zero all _ = grind only all
+in-all (_ ∷ rest) (suc at) all inside = in-all rest at (grind only all) (omega only inside)
+
+prices-in : (at : ℕ) → at < 36 → (194 ≤ get_or prices at 0) × (get_or prices at 0 ≤ 1323)
+unfolding prices all_in
+prices-in at inside = in-all prices at refl inside
+
+-- What lies between two numbers, `part` of `whole` on the way, is as big as they are.
+between-two : (a b part whole low high : ℕ) → part ≤ whole → (low ≤ a) × (a ≤ high) → (low ≤ b) × (b ≤ high)
+    → (whole * low ≤ (whole - part) * a + part * b) × ((whole - part) * a + part * b ≤ whole * high)
+between-two a b part whole low high few (one, two) (three, four) =
+    let rest = whole - part in
+    let all : whole ≡ rest + part = omega only few in
+    let lows : whole * low ≡ rest * low + part * low = grind only all in
+    let highs : whole * high ≡ rest * high + part * high = grind only all in
+    (omega only (lows, times rest low a one, times part low b three),
+      omega only (highs, times rest a high two, times part b high four))
+  where
+    times : (k a b : ℕ) → a ≤ b → k * a ≤ k * b
+    times k a b less = grind only (more-times a b k less)
+
+pub forward-in : (line rows : ℕ) → line ≤ 3 → rows ≤ 64 → (21728 ≤ forward line rows) × (forward line rows ≤ 148176)
+forward-in line rows few less =
+    let column = (between rows).0 in
+    let far = (between rows).1 in
+    let inside : (column ≤ 7) × (far ≤ 112) = grind only less in
+    between-two (get_or prices (line * 9 + column) 0) (get_or prices (line * 9 + column + 1) 0) far 112 194 1323
+      (omega only inside) (prices-in (line * 9 + column) (omega only (inside, few)))
+      (prices-in (line * 9 + column + 1) (omega only (inside, few)))
+
+pub price-in : (rows slots fixed : ℕ) → rows ≤ 192 → (0 < price rows slots fixed) × (price rows slots fixed < 33554432)
+price-in rows slots fixed few =
+    let line = (line_of slots).0 in
+    let far = (line_of slots).1 in
+    let inside : (line ≤ 2) × (far ≤ 8) = grind only in
+    let some : lesser rows 64 ≤ 64 = grind only in
+    let table = between-two (forward line (lesser rows 64)) (forward (line + 1) (lesser rows 64)) far 8 21728 148176
+        (omega only inside) (forward-in line (lesser rows 64) (omega only inside) some)
+        (forward-in (line + 1) (lesser rows 64) (omega only inside) some) in
+    let rest : lesser fixed 8388608 ≤ 8388608 = grind only in
+    let tail : (rows - lesser rows 64) ≤ 128 = grind only few in
+    omega only (table, rest, tail)
+
+-- ## One slot
+
+-- Drafts that all have at least the chance m bring at least m each.
+at_least : (chances : List ℕ) (slot m count more : ℕ) → m ≤ lowest chances slot (count + more)
+    → brings chances slot count + m * more ≤ brings chances slot (count + more)
+at_least chances slot m count zero _ = grind only
+at_least chances slot m count (suc more) high =
+    let next : count + suc more ≡ suc (count + more) = omega only in
+    let here : m ≤ lowest chances slot (suc (count + more)) = subst (λ n. m ≤ lowest chances slot n) next high in
+    let before : m ≤ lowest chances slot (count + more) = grind only here in
+    let times : m * suc more ≡ m + m * more = grind only in
+    subst (λ n. brings chances slot count + m * suc more ≤ brings chances slot n) (sym next)
+      (omega only (at_least chances slot m count more before, here, times))
+
+pub lower : (chances : List ℕ) (slot count more : ℕ) → lowest chances slot (count + more) ≤ lowest chances slot count
+lower chances slot count zero = grind only
+lower chances slot count (suc more) =
+    let next : count + suc more ≡ suc (count + more) = omega only in
+    subst (λ n. lowest chances slot n ≤ lowest chances slot count) (sym next)
+      (grind only (lower chances slot count more))
+
+-- And drafts after one that has at most the chance m bring at most m each.
+at_most : (chances : List ℕ) (slot m count more : ℕ) → lowest chances slot (suc count) ≤ m
+    → brings chances slot (count + more) ≤ brings chances slot count + m * more
+at_most chances slot m count zero _ = grind only
+at_most chances slot m count (suc more) low =
+    let next : count + suc more ≡ suc (count + more) = omega only in
+    let times : m * suc more ≡ m + m * more = grind only in
+    let here = lower chances slot (suc count) more in
+    subst (λ n. brings chances slot n ≤ brings chances slot count + m * suc more) (sym next)
+      (grind only (at_most chances slot m count more low, here, times, low))
+
+-- ## All slots
+
+-- Each draft that is taken has at least the chance m, and each that is next at most this.
+abbrev Level : (chances : List ℕ) (slot m : ℕ) → List ℕ → Type 0
+Level chances slot m [] = ⊤
+Level chances slot m (taken ∷ rest) =
+    (taken ≤ 8) × (m ≤ lowest chances slot taken) × (offer chances slot taken ≤ m) × Level chances (suc slot) m rest
+
+dominated : (chances : List ℕ) (slot m : ℕ) (taken other : List ℕ) → length other ≡ length taken
+    → Level chances slot m taken → Fair chances slot other
+    → all_bring chances slot other + m * sum_of taken ≤ all_bring chances slot taken + m * sum_of other
+dominated chances slot m [] [] _ _ _ = omega only
+dominated chances slot m [] (_ ∷ _) never _ _ = absurd (omega only never)
+dominated chances slot m (_ ∷ _) [] never _ _ = absurd (omega only never)
+dominated chances slot m (taken ∷ rest) (other ∷ others) same (few, high, low, levels) (fine, _, fair) =
+    let on = dominated chances (suc slot) m rest others (omega only same) levels fair in
+    let one : m * (taken + sum_of rest) ≡ m * taken + m * sum_of rest = grind only in
+    let two : m * (other + sum_of others) ≡ m * other + m * sum_of others = grind only in
+    omega only (on, one, two, here)
+  where
+    here : brings chances slot other + m * taken ≤ brings chances slot taken + m * other
+    here = elim (true_or_not (leb other taken)) [
+      | inl less ↦
+          let is : other + (taken - other) ≡ taken = grind only less in
+          let times : m * taken ≡ m * other + m * (taken - other) = grind only is in
+          let more = at_least chances slot m other (taken - other)
+              (subst (λ n. m ≤ lowest chances slot n) (sym is) high) in
+          omega only (subst (λ n. brings chances slot other + m * (taken - other) ≤ brings chances slot n) is more,
+              times)
+      | inr more ↦
+          let is : taken + (other - taken) ≡ other = grind only more in
+          let times : m * other ≡ m * taken + m * (other - taken) = grind only is in
+          let next : lowest chances slot (suc taken) ≤ m = grind only (low, more, fine) in
+          omega only (subst (λ n. brings chances slot n ≤ brings chances slot taken + m * (other - taken)) is
+            (at_most chances slot m taken (other - taken) next), times)
+    ]
+
+-- ## Whose turn it is
+
+turned-is : (slots first steps : ℕ) → first < slots → steps < slots
+    → turned slots first steps ≡ cond (ltb (first + steps) slots) (first + steps) (first + steps - slots)
+turned-is slots first zero inside _ = grind only inside
+turned-is slots first (suc steps) inside few =
+    grind only (turned-is slots first steps inside (omega only few), inside, few)
+
+turned-below : (slots first steps : ℕ) → first < slots → steps < slots → turned slots first steps < slots
+turned-below slots first steps inside few = grind only (turned-is slots first steps inside few, inside, few)
+
+wins-below : (offers taken : List ℕ) (first steps : ℕ) → first < length offers → steps < length offers
+    → wins offers taken first steps < length offers
+wins-below offers taken first zero inside _ = inside
+wins-below offers taken first (suc steps) inside few =
+    elim (true_or_not (beats offers taken (turned (length offers) first (suc steps)) (wins offers taken first steps))) [
+      | inl is ↦ grind only (is, turned-below (length offers) first (suc steps) inside few)
+      | inr isnt ↦ grind only (isnt, wins-below offers taken first steps inside (omega only few))
+    ]
+
+better-is : (offers taken : List ℕ) (slot best : ℕ) → beats offers taken slot best ≡ true
+    → get_or offers best 0 ≤ get_or offers slot 0
+better-is offers taken slot best is = grind only is
+
+better-isnt : (offers taken : List ℕ) (slot best : ℕ) → beats offers taken slot best ≡ false
+    → get_or offers slot 0 ≤ get_or offers best 0
+better-isnt offers taken slot best isnt = grind only isnt
+
+wins-new : (offers taken : List ℕ) (first steps : ℕ)
+    → beats offers taken (turned (length offers) first (suc steps)) (wins offers taken first steps) ≡ true
+    → get_or offers (turned (length offers) first (suc steps)) 0 ≤ get_or offers (wins offers taken first (suc steps)) 0
+wins-new offers taken first steps is =
+    let slot = turned (length offers) first (suc steps) in
+    let same : wins offers taken first (suc steps) ≡ slot =
+        ap (λ b. cond b slot (wins offers taken first steps)) is in
+    subst (λ n. get_or offers slot 0 ≤ get_or offers n 0) (sym same) (omega only)
+
+-- The winner is at least as good as each slot that had its turn.
+wins-most : (offers taken : List ℕ) (first steps step : ℕ) → step ≤ steps
+    → get_or offers (turned (length offers) first step) 0 ≤ get_or offers (wins offers taken first steps) 0
+wins-most offers taken first zero step less = grind only less
+wins-most offers taken first (suc steps) step less =
+    let slot = turned (length offers) first (suc steps) in
+    let best = wins offers taken first steps in
+    elim (same_or_not step (suc steps)) [
+      | inl last ↦ subst (λ n. get_or offers (turned (length offers) first n) 0
+            ≤ get_or offers (wins offers taken first (suc steps)) 0) (sym last)
+              (elim (true_or_not (beats offers taken slot best)) [
+          | inl is ↦ wins-new offers taken first steps is
+          | inr isnt ↦ grind only (isnt, better-isnt offers taken slot best isnt)
+        ])
+      | inr other ↦
+          let before = wins-most offers taken first steps step (omega only (less, other)) in
+          elim (true_or_not (beats offers taken slot best)) [
+            | inl is ↦ grind only (wins-new offers taken first steps is, before, better-is offers taken slot best is)
+            | inr isnt ↦ grind only (isnt, before)
+          ]
+    ]
+
+pub wins-all : (offers taken : List ℕ) (first slot : ℕ) → first < length offers → slot < length offers
+    → get_or offers slot 0 ≤ get_or offers (wins offers taken first (length offers - 1)) 0
+wins-all offers taken first slot inside there =
+    let slots = length offers in
+    let step : ℕ = cond (ltb slot first) (slots - first + slot) (slot - first) in
+    let few : step < slots = grind only (inside, there) in
+    let is : turned slots first step ≡ slot = grind only (turned-is slots first step inside few, inside, there) in
+    subst (λ n. get_or offers n 0 ≤ get_or offers (wins offers taken first (slots - 1)) 0) is
+      (wins-most offers taken first (slots - 1) step (omega only few))
+
+-- ## Offers
+
+pub offers-length : (chances : List ℕ) (slot : ℕ) (taken : List ℕ)
+    → length (offers_of chances slot taken) ≡ length taken
+offers-length _ _ [] = refl
+offers-length chances slot (_ ∷ rest) = ap suc (offers-length chances (suc slot) rest)
+
+pub offers-get : (chances : List ℕ) (slot : ℕ) (taken : List ℕ) (at : ℕ) → at < length taken
+    → get_or (offers_of chances slot taken) at 0 ≡ offer chances (slot + at) (get_or taken at 0)
+offers-get _ _ [] _ never = absurd (omega only never)
+offers-get chances slot (_ ∷ _) zero _ = grind only
+offers-get chances slot (_ ∷ rest) (suc at) inside =
+    grind only (offers-get chances (suc slot) rest at (omega only inside))
+
+pub winner-below : (chances taken : List ℕ) (first : ℕ) → first < length taken
+    → winner chances taken first < length taken
+winner-below chances taken first inside =
+    let same = offers-length chances 0 taken in
+    subst (λ n. winner chances taken first < n) same
+      (wins-below (offers_of chances 0 taken) taken first (length taken - 1) (grind only (same, inside))
+        (grind only (same, inside)))
+
+winner-most : (chances taken : List ℕ) (first slot : ℕ) → first < length taken → slot < length taken
+    → offer chances slot (get_or taken slot 0)
+      ≤ offer chances (winner chances taken first) (get_or taken (winner chances taken first) 0)
+winner-most chances taken first slot inside there =
+    let same = offers-length chances 0 taken in
+    let most = wins-all (offers_of chances 0 taken) taken first slot (grind only (same, inside))
+        (grind only (same, there)) in
+    grind only (same, most, offers-get chances 0 taken slot there,
+      offers-get chances 0 taken (winner chances taken first) (winner-below chances taken first inside))
+
+-- ## One more row
+
+pub with-length : (taken : List ℕ) (slot value : ℕ) → length (set taken slot value) ≡ length taken
+with-length [] _ _ = grind only
+with-length (_ ∷ _) zero _ = refl
+with-length (_ ∷ rest) (suc slot) value = ap suc (with-length rest slot value)
+
+pub with-total : (taken : List ℕ) (slot : ℕ) → slot < length taken → sum_of (with_one taken slot) ≡ suc (sum_of taken)
+with-total [] _ never = absurd (omega only never)
+with-total (_ ∷ _) zero _ = grind only
+with-total (_ ∷ rest) (suc slot) inside = grind only (with-total rest slot (omega only inside))
+
+pub with-worth : (chances : List ℕ) (start : ℕ) (taken : List ℕ) (slot : ℕ) → slot < length taken
+    → get_or taken slot 0 < 8
+    → all_bring chances start (with_one taken slot)
+      ≡ all_bring chances start taken + offer chances (start + slot) (get_or taken slot 0)
+with-worth _ _ [] _ never _ = absurd (omega only never)
+with-worth chances start (_ ∷ _) zero _ few = grind only few
+with-worth chances start (_ ∷ rest) (suc slot) inside few =
+    grind only (with-worth chances (suc start) rest slot (omega only inside) few)
+
+pub with-fair : (chances : List ℕ) (start : ℕ) (taken : List ℕ) (slot : ℕ) → Fair chances start taken
+    → slot < length taken
+    → 0 < offer chances (start + slot) (get_or taken slot 0) → Fair chances start (with_one taken slot)
+with-fair _ _ [] _ _ never _ = absurd (omega only never)
+with-fair chances start (taken ∷ _) zero (few, _, fair) _ some = (grind only (few, some), grind only (few, some), fair)
+with-fair chances start (_ ∷ rest) (suc slot) (few, high, fair) inside some =
+    (few, high, with-fair chances (suc start) rest slot fair (omega only inside) (grind only some))
+
+-- If each next draft has at most the chance m, the best of them keeps the level.
+level-lower : (chances : List ℕ) (start m n : ℕ) (taken : List ℕ) → Level chances start m taken → n ≤ m
+    → ((at : ℕ) → at < length taken → offer chances (start + at) (get_or taken at 0) ≤ n) → Level chances start n taken
+level-lower _ _ _ _ [] _ _ _ = grind only
+level-lower chances start m n (taken ∷ rest) (few, high, _, levels) less all =
+    (few, omega only (high, less), grind only (all 0 (omega only)),
+      level-lower chances (suc start) m n rest levels less (λ at inside. grind only (all (suc at) (omega only inside))))
+
+level-with : (chances : List ℕ) (start n : ℕ) (taken : List ℕ) (slot : ℕ) → Level chances start n taken
+    → slot < length taken
+    → offer chances (start + slot) (get_or taken slot 0) ≡ n → 0 < n → Level chances start n (with_one taken slot)
+level-with _ _ _ [] _ _ never _ _ = absurd (omega only never)
+level-with chances start n (taken ∷ _) zero (few, high, low, levels) _ is some =
+    (grind only (few, is, some), grind only (few, is, some), grind only (few, is, some), levels)
+level-with chances start n (_ ∷ rest) (suc slot) (few, high, low, levels) inside is some =
+    (few, high, low, level-with chances (suc start) n rest slot levels (omega only inside) (grind only is) some)
+
+level-zeros : (chances : List ℕ) (start count : ℕ) → Level chances start sure (replicate count 0)
+unfolding replicate
+level-zeros _ _ zero = grind only
+level-zeros chances start (suc count) =
+    (omega only, grind only, grind only, level-zeros chances (suc start) count)
+
+-- ## The best of all
+
+-- When no next draft has any chance, others that have some for each draft can't have more of them.
+no-more : (chances : List ℕ) (start : ℕ) (taken other : List ℕ) → length other ≡ length taken
+    → Level chances start 0 taken
+    → Fair chances start other → sum_of other ≤ sum_of taken
+no-more _ _ [] [] _ _ _ = omega only
+no-more _ _ [] (_ ∷ _) never _ _ = absurd (omega only never)
+no-more _ _ (_ ∷ _) [] never _ _ = absurd (omega only never)
+no-more chances start (taken ∷ rest) (other ∷ others) same (few, _, low, levels) (fine, some, fair) =
+    let on = no-more chances (suc start) rest others (omega only same) levels fair in
+    elim (true_or_not (leb other taken)) [
+      | inl less ↦
+          let few : other ≤ taken = grind only less in
+          omega only (on, few)
+      | inr more ↦
+          let is : suc taken + (other - suc taken) ≡ other = grind only more in
+          let here = lower chances start (suc taken) (other - suc taken) in
+          absurd (grind only (subst (λ n. lowest chances start n ≤ lowest chances start (suc taken)) is here,
+            low, some, more, fine))
+    ]
+
+-- What has been kept is the best of all that have no more rows than were given out.
+abbrev Best_so_far : (chances : List ℕ) (fixed : ℕ) (taken kept : List ℕ) → Type 0
+Best_so_far chances fixed taken kept =
+    (other : List ℕ) → length other ≡ length taken → Fair chances 0 other → sum_of other ≤ sum_of taken
+      → is_size (length other + sum_of other) ≡ true
+      → worth chances other * price (length kept + sum_of kept) (length taken) fixed
+        ≤ worth chances kept * price (length other + sum_of other) (length taken) fixed
+
+rows-same : (one other : List ℕ) → length one ≡ length other → sum_of one ≡ sum_of other
+    → length one + sum_of one ≡ length other + sum_of other
+rows-same _ _ same is = omega only (same, is)
+
+best-step : (chances : List ℕ) (fixed n : ℕ) (taken next kept : List ℕ) → length next ≡ length taken
+    → length kept ≡ length taken
+    → sum_of next ≡ suc (sum_of taken) → Level chances 0 n next → Best_so_far chances fixed taken kept
+    → length kept + sum_of kept ≤ 192
+    → Best_so_far chances fixed next (cond (pays chances fixed kept next) next kept)
+best-step chances fixed n taken next kept same held one level before few other long fair less size =
+    let slots = length taken in
+    let old = price (slots + sum_of kept) slots fixed in
+    let new = price (slots + sum_of next) slots fixed in
+    let its = price (slots + sum_of other) slots fixed in
+    let old-some = price-in (slots + sum_of kept) slots fixed (omega only (held, few)) in
+    elim (true_or_not (pays chances fixed kept next)) [
+      | inl is ↦ elim (true_or_not (leb (sum_of other) (sum_of taken))) [
+          | inl fewer ↦
+              let was = before other (long ∙ same) fair (grind only fewer) size in
+              let better : worth chances kept * new ≤ worth chances next * old = grind only (is, same, held) in
+              grind only (is, same, held, long,
+                pays-on (worth chances other) (worth chances kept) (worth chances next) its old new (old-some.0)
+                  (grind only (was, same, held, long)) better)
+          | inr all ↦
+              let equal : sum_of other ≡ sum_of next = grind only (all, less, one) in
+              grind only (is, same, long, equal,
+                more-times (worth chances other) (worth chances next) new (most equal))
+        ]
+      | inr isnt ↦ elim (true_or_not (leb (sum_of other) (sum_of taken))) [
+          | inl fewer ↦ grind only (isnt, same, before other (long ∙ same) fair (grind only fewer) size)
+          | inr all ↦
+              let equal : sum_of other ≡ sum_of next = grind only (all, less, one) in
+              let worse : worth chances next * old ≤ worth chances kept * new =
+                  grind only (isnt, same, held, long, equal, size) in
+              grind only (isnt, same, held, long, equal, worse,
+                more-times (worth chances other) (worth chances next) old (most equal))
+        ]
+    ]
+  where
+    most : sum_of other ≡ sum_of next → worth chances other ≤ worth chances next
+    most equal =
+        let by = dominated chances 0 n next other long level fair in
+        grind only (by, equal, long)
+
+pub give-best : (chances : List ℕ) (fixed first left m : ℕ) (taken kept other : List ℕ) → first < length taken
+    → length kept ≡ length taken → length taken + sum_of taken + left ≤ 192 → sum_of kept ≤ sum_of taken
+    → Level chances 0 m taken → Best_so_far chances fixed taken kept
+    → length other ≡ length taken → Fair chances 0 other → sum_of other ≤ sum_of taken + left
+    → is_size (length other + sum_of other) ≡ true
+    → worth chances other
+        * price (length taken + sum_of (give_out chances fixed first left taken kept)) (length taken) fixed
+      ≤ worth chances (give_out chances fixed first left taken kept)
+        * price (length other + sum_of other) (length taken) fixed
+give-best chances fixed first zero m taken kept other inside held few kept-few level best long fair less size =
+    grind only (held, best other long fair (omega only less) size)
+give-best chances fixed first (suc left) m taken kept other inside held few kept-few level best long fair less size =
+    let slot = winner chances taken first in
+    let gain = offer chances slot (get_or taken slot 0) in
+    let below = winner-below chances taken first inside in
+    let most : (at : ℕ) → at < length taken → offer chances (0 + at) (get_or taken at 0) ≤ gain =
+        λ at there. subst (λ n. offer chances n (get_or taken at 0) ≤ gain) (sym (plain at))
+          (winner-most chances taken first at inside there) in
+    let low : gain ≤ m =
+        subst (λ n. offer chances n (get_or taken slot 0) ≤ m) (plain slot)
+            (level-top chances 0 m taken slot level below) in
+    let lowered = level-lower chances 0 m gain taken level low most in
+    elim (true_or_not (eqb gain 0)) [
+      | inl none ↦
+          let is : gain ≡ 0 = grind only none in
+          let zero-level = subst (λ n. Level chances 0 n taken) is lowered in
+          grind only (none, held, best other long fair (no-more chances 0 taken other long zero-level fair) size)
+      | inr some ↦
+          let next = with_one taken slot in
+          let same : length next ≡ length taken = with-length taken slot (suc (get_or taken slot 0)) in
+          let one = with-total taken slot below in
+          let level-next = level-with chances 0 gain taken slot lowered below
+              (ap (λ n. offer chances n (get_or taken slot 0)) (plain slot)) (grind only some) in
+          let better = best-step chances fixed gain taken next kept same held one level-next best
+              (omega only (held, few, kept-few)) in
+          let kept-next = cond (pays chances fixed kept next) next kept in
+          let held-next : length kept-next ≡ length next =
+              elim (true_or_not (pays chances fixed kept next)) [
+                | inl is ↦ grind only is
+                | inr isnt ↦ grind only (isnt, held, same)
+              ] in
+          let few-next : sum_of kept-next ≤ sum_of next =
+              elim (true_or_not (pays chances fixed kept next)) [
+                | inl is ↦ grind only is
+                | inr isnt ↦ grind only (isnt, kept-few, one)
+              ] in
+          let on = give-best chances fixed first left gain next kept-next other (grind only (inside, same)) held-next
+              (omega only (few, same, one)) few-next level-next better (long ∙ sym same) fair (omega only (less, one))
+                size in
+          grind only (some, same, on)
+    ]
+  where
+    level-top : (chances : List ℕ) (start m : ℕ) (taken : List ℕ) (at : ℕ) → Level chances start m taken
+        → at < length taken
+        → offer chances (start + at) (get_or taken at 0) ≤ m
+    level-top _ _ _ [] _ _ never = absurd (omega only never)
+    level-top chances start m (_ ∷ _) zero (_, _, low, _) _ = grind only low
+    level-top chances start m (_ ∷ rest) (suc at) (_, _, _, levels) inside =
+        grind only (level-top chances (suc start) m rest at levels (omega only inside))
+
+-- ## What is kept
+
+abbrev pub Fine : (chances : List ℕ) (slots rows : ℕ) → List ℕ → Type 0
+Fine chances slots rows kept =
+    (length kept ≡ slots) × Fair chances 0 kept
+      × (0 < sum_of kept → (slots + sum_of kept ≤ rows) × (is_size (slots + sum_of kept) ≡ true))
+
+pub give-fine : (chances : List ℕ) (fixed first left rows : ℕ) (taken kept : List ℕ) → first < length taken
+    → length taken + sum_of taken + left ≤ rows → Fair chances 0 taken → Fine chances (length taken) rows kept
+    → Fine chances (length taken) rows (give_out chances fixed first left taken kept)
+give-fine _ _ _ zero _ _ _ _ _ _ fine = fine
+give-fine chances fixed first (suc left) rows taken kept inside few fair fine =
+    let slot = winner chances taken first in
+    let below = winner-below chances taken first inside in
+    elim (true_or_not (eqb (offer chances slot (get_or taken slot 0)) 0)) [
+      | inl none ↦ grind only (none, fine)
+      | inr some ↦
+          let next = with_one taken slot in
+          let same : length next ≡ length taken = with-length taken slot (suc (get_or taken slot 0)) in
+          let one = with-total taken slot below in
+          let fair-next = with-fair chances 0 taken slot fair below (grind only some) in
+          let kept-next = cond (pays chances fixed kept next) next kept in
+          let fine-next : Fine chances (length next) rows kept-next =
+              elim (true_or_not (pays chances fixed kept next)) [
+                | inl is ↦ grind only (is, fair-next, few, one, same)
+                | inr isnt ↦ grind only (isnt, fine, same)
+              ] in
+          let on = give-fine chances fixed first left rows next kept-next (grind only (inside, same))
+              (omega only (few, same, one)) fair-next fine-next in
+          grind only (some, same, on)
+    ]
+
+pub zeros-total : (count : ℕ) → sum_of (replicate count 0) ≡ 0
+unfolding replicate
+zeros-total zero = refl
+zeros-total (suc count) = grind only (zeros-total count)
+
+pub zeros-length : (count : ℕ) → length {A = ℕ} (replicate count 0) ≡ count
+unfolding replicate
+zeros-length zero = refl
+zeros-length (suc count) = ap suc (zeros-length count)
+
+pub zeros-fair : (chances : List ℕ) (start count : ℕ) → Fair chances start (replicate count 0)
+unfolding replicate
+zeros-fair _ _ zero = grind only
+zeros-fair chances start (suc count) = (omega only, grind only, zeros-fair chances (suc start) count)
+
+zeros-best : (chances : List ℕ) (fixed count : ℕ) → Best_so_far chances fixed (replicate count 0) (replicate count 0)
+zeros-best chances fixed count other long fair less _ =
+    let none = zeros-total count in
+    let same : sum_of other ≡ sum_of (replicate count 0) = omega only (none, less) in
+    let by = dominated chances 0 sure (replicate count 0) other long (level-zeros chances 0 count) fair in
+    let most : worth chances other ≤ worth chances (replicate count 0) = grind only (by, same, long) in
+    grind only (long, same, more-times (worth chances other) (worth chances (replicate count 0))
+      (price (length other + sum_of other) (length {A = ℕ} (replicate count 0)) fixed) most)
+
+-- With `slots` slots, and a turn that is one of them.
+pub shares-fine : (chances : List ℕ) (fixed first left rows slots : ℕ) → first < slots
+    → (0 < left → slots + left ≤ rows)
+    → Fine chances slots rows (give_out chances fixed first left (replicate slots 0) (replicate slots 0))
+shares-fine chances fixed first zero rows slots _ _ =
+    (zeros-length slots, zeros-fair chances 0 slots, λ never. absurd (grind only (never, zeros-total slots)))
+shares-fine chances fixed first (suc left) rows slots inside few =
+    subst (λ n. Fine chances n rows (give_out chances fixed first (suc left) (replicate slots 0) (replicate slots 0)))
+      (zeros-length slots)
+      (give-fine chances fixed first (suc left) rows (replicate slots 0) (replicate slots 0)
+        (grind only (zeros-length slots, inside)) (grind only (zeros-length slots, zeros-total slots, few))
+        (zeros-fair chances 0 slots)
+        (refl, zeros-fair chances 0 slots, λ never. absurd (grind only (never, zeros-total slots))))
+
+pub shares-best : (chances : List ℕ) (fixed first left slots : ℕ) (other : List ℕ) → first < slots → slots + left ≤ 192
+    → length other ≡ slots → Fair chances 0 other → sum_of other ≤ left → is_size (length other + sum_of other) ≡ true
+    → worth chances other
+        * price (slots + sum_of (give_out chances fixed first left (replicate slots 0) (replicate slots 0))) slots fixed
+      ≤ worth chances (give_out chances fixed first left (replicate slots 0) (replicate slots 0))
+        * price (length other + sum_of other) slots fixed
+shares-best chances fixed first left slots other inside few long fair less size =
+    let zeros = replicate slots 0 in
+    let same = zeros-length slots in
+    let none = zeros-total slots in
+    let by = give-best chances fixed first left sure zeros zeros other (grind only (same, inside)) refl
+        (omega only (same, none, few)) (omega only) (level-zeros chances 0 slots) (zeros-best chances fixed slots)
+        (long ∙ sym same) fair (omega only (none, less)) size in
+    grind only (by, same)
