@@ -196,7 +196,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
-| `links` | 59 of 59 | |
+| `links` | 61 of 61 | |
 | `rounds` | 30 of 30 | |
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
