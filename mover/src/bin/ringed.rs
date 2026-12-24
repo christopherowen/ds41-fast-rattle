@@ -473,7 +473,7 @@ fn serve() -> Result<()> {
     let exam = Shared::default();
     let connect: Connect = {
         let exam = Rc::clone(&exam);
-        Box::new(move |device, kernels, rank| {
+        Box::new(move |device, kernels, rank, _| {
             let ring = Rc::new(Cluster::new(device, kernels, rank)?);
             *exam.borrow_mut() = Some(Exam::new(device, kernels, &ring, rank)?);
             Ok((ring, Rc::new(store::Missing)))

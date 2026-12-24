@@ -13,7 +13,7 @@ mod sockets;
 use mover::check;
 use mover::device::{Device, Side};
 use mover::engram::LOOKED;
-use mover::engram::disk::Disk;
+use mover::engram::disk::{Disk, Links};
 use mover::engram::fours::{BLOCK, Four};
 use mover::engram::store::Store;
 use mover::error::{During, Error, Result};
@@ -67,7 +67,8 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     let (stream, early) = (device.stream("stream", 0, true)?, device.stream("early", 0, true)?);
     let side = Side::new(&device)?;
     let hash = folder.join("engram_hash_meta_1214.bin");
-    let store = Disk::open(&device, Rc::clone(&mesh), &hash, folder, MOST, all_but(700)?)?;
+    let store = Disk::open(&device, Rc::clone(&mesh) as Rc<dyn Links>, &hash, folder, me, MOST)?;
+    store.keep(all_but(700)?)?;
     links::meet(&sockets).map_err(error)?;
     let mut looked = device.zeros::<u16>("d_engram_rows", BLOCK * LOOKED)?;
     device.settle()?;

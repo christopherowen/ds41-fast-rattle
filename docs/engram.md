@@ -25,7 +25,7 @@ The rules are in the Rattle package `engram`, and what moves bytes is in the Rus
 | The same with a header that gives whole heads to ranks | `include/ds41_engram_hot_cache.hpp:2023` to the end | none, the file says so |
 | Rows in pages of 4 KiB, 15 each | `include/ds41_engram_hot_cache.hpp:105` | none |
 | The cache in memory: the rows that were used last | `include/ds41_engram_hot_cache.hpp:563` | `DS41_ENGRAM_CACHE_MIB` unset, so its size comes from the free memory |
-| The cache's size | `include/ds41_engram_prewarm.hpp:379` to `:540`, `store:426`, `src/engine/14_c_api.cuh:638` | `DS41_ENGRAM_SAFETY_FLOOR_MIB` unset: 9216 stay free |
+| The cache's size | `include/ds41_engram_prewarm.hpp:379` to `:540`, `store:426`, `src/engine/14_c_api.cuh:638` | `DS41_ENGRAM_SAFETY_FLOOR_MIB` unset: 9216 stay free, and up to 4096 for slabs that have no memory yet (`DS41_KV_VMM_ENGRAM_RESERVE_MIB`). The cache is made last, when the runtime has its memory |
 | Pages of one batch joined into longer reads | `include/ds41_engram_uring.hpp:2088` | `DS41_ENGRAM_COALESCE` on, with gaps of 1 page |
 | Several readers for many rows of layer 1 | `include/ds41_engram_read_rings.hpp` | `DS41_ENGRAM_READ_RINGS` 4 |
 | A thread for each layer that reads before the GPU needs the rows | `store:3101` | `DS41_ENGRAM_PREFETCH` on |

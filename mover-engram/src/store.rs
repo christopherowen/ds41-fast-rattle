@@ -77,6 +77,9 @@ struct Share {
 #[derive(Default)]
 struct Work {
     ended: bool,
+    /// How many rows it is to keep from now on, and whether there was memory for them.
+    room: Option<usize>,
+    kept: Option<Result<()>>,
     passes: VecDeque<(u64, Lists)>,
     /// It reads for a pass now.
     busy: bool,
@@ -120,6 +123,14 @@ impl Shared {
         let mut scratch = Entries::default();
         let mut state = self.lock();
         while !state.stops {
+            if let Some(room) = state.layers[late].room.take() {
+                drop(state);
+                let kept = layer.keep(room);
+                state = self.lock();
+                state.layers[late].kept = Some(kept);
+                self.changed.notify_all();
+                continue;
+            }
             let early_busy = state.layers[0].busy || !state.layers[0].passes.is_empty();
             let own = &mut state.layers[late];
             match turn(late == 1, early_busy, own.passes.len(), own.ahead[0].len() + own.ahead[1].len()) {
@@ -222,15 +233,14 @@ pub fn cache_mib(later: u64) -> Result<u64> {
 }
 
 impl Store {
-    /// Opens the files and starts the threads. Both layers together keep rows of `mib` MiB in memory.
-    pub fn open(hash: &Path, folder: &Path, me: u32, mib: u64) -> Result<Self> {
+    /// Opens the files and starts the threads. No row stays in memory before `keep`.
+    pub fn open(hash: &Path, folder: &Path, me: u32) -> Result<Self> {
         check!(me < RANKS, "there is no rank {me}");
         let hash = Hash::open(hash)?;
         let table = |late| Table::open(folder, late, me, hash.keys(late)).map(Arc::new);
         let tables = [table(false)?, table(true)?];
         let awake = KeepAwake::start(&tables[0].path)?;
         let shared = Arc::new(Shared::default());
-        let room = usize::try_from((mib << 20) / 2 / ROW as u64).map_err(|_| Error("too large a cache".into()))?;
         let mut store = Self {
             me,
             hash,
@@ -250,7 +260,7 @@ impl Store {
                 let _ends = Ends(&shared, late);
                 // Another CPU does as well, only slower.
                 let _ = stay_on(CPUS[late]);
-                let layer = Layer::open(table, me, room, late == 0);
+                let layer = Layer::open(table, me, late == 0);
                 let (layer, said) = layer.map_or_else(|error| (None, Err(error)), |layer| (Some(layer), Ok(())));
                 let _ = says.send(said);
                 if let Some(mut layer) = layer {
@@ -265,6 +275,25 @@ impl Store {
             hears.recv().map_err(|_| Error("a thread of the Engram ended at its start".into()))??;
         }
         Ok(store)
+    }
+
+    /// From now on both layers together keep rows of `mib` MiB in memory: `init_hot_cache`. It returns when they have
+    /// that memory. This comes once, before the first pass.
+    pub fn keep(&self, mib: u64) -> Result<()> {
+        let rows = mib.checked_mul(1 << 20).map(|bytes| bytes / 2 / ROW as u64);
+        let room = rows.and_then(|rows| usize::try_from(rows).ok());
+        let room = room.ok_or_else(|| Error(format!("a cache of {mib} MiB is too large")))?;
+        let mut state = self.shared.lock();
+        state.layers.iter_mut().for_each(|work| work.room = Some(room));
+        self.shared.changed.notify_all();
+        for (late, layer) in LAYERS.iter().enumerate() {
+            while state.layers[late].kept.is_none() {
+                check!(!state.layers[late].ended, "the thread that reads layer {layer}'s rows has ended");
+                state = self.shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+            state.layers[late].kept.take().unwrap_or(Ok(()))?;
+        }
+        Ok(())
     }
 
     /// All ranks do this once, before anything else. It fails if they would find rows in different ways.
