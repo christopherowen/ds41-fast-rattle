@@ -1,4 +1,5 @@
 -- What is proved of the definitions.
+pub mod Commits
 pub mod Faults
 pub mod Scores
 pub mod Rows
