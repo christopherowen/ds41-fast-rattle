@@ -97,8 +97,8 @@ A case that isn't right says so in its line, and the others still run:
 
 | It prints | What it means |
 | :--- | :--- |
-| `WRONG: up_early_8 and down_early_8, 4 rows, layer 0: no bell for 2.0 s, neither` `` `ready` `` `nor a wave` | These kernels ran, or still do, and the CPU saw no bell of theirs |
-| `... no bell for wave 2 of 4 in 2.0 s.` `` `ready` `` `came, and the bells of waves: 0, 1, 3` | Only this wave's bell is missing |
+| ``WRONG: up_early_8 and down_early_8, 4 rows, layer 0: no bell for 2.0 s, neither `ready` nor a wave`` | These kernels ran, or still do, and the CPU saw no bell of theirs |
+| ``... no bell for wave 2 of 4 in 2.0 s. `ready` came, and the bells of waves: 0, 1, 3`` | Only this wave's bell is missing |
 | `... no bell, and a kernel that waits has given up, with fault 5` | The same, but a kernel noticed it first |
 | `... rang too early, or misses numbers` or `... bytes changed after the bell` | The CPU saw the bell before all numbers. That is worse than no bell: four Sparks wouldn't notice |
 | `... numbers are wrong at the bell` | All is there, but it isn't what the CPU has computed. If the same numbers are wrong each time, then it isn't about the bell |
