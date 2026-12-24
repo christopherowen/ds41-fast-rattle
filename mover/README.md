@@ -535,6 +535,14 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
+Long passes with images aren't done. They go in one batch, and two things here only know long passes in two:
+
+- `most_of_a_rank` in `products.rs` asks cuBLASLt for no more than 2,304 rows, a rank's part of the longest batch. So a
+  pass with images and more than 9,216 rows stops the mover when it makes entries: "cuBLASLt wasn't asked at the start".
+  ds41-fast runs it. This was tried with 13,001 rows.
+- From 12,000 rows on, ds41-fast multiplies with the experts by `rt_prefill_moe_w1w3_p24d_ws_kernel` in one batch too,
+  which is `up_team` here. `Experts::first_96` always launches `up_96`.
+
 Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
