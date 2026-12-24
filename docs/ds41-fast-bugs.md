@@ -448,6 +448,8 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `src/runtime/32_dspark_draft.cuh:1735` | The same for the graph of a draft of one shape, until the graphs are made anew. Nothing is printed, only a counter of the profile goes up |
 | `src/runtime/32_dspark_draft.cuh:331` | If there is no memory for the INT8 head of the drafter, the reason is dropped, and this rank takes the BF16 head. Each draft tries it again. The line at the start says `int8` all the same, since it only looks at the settings (`src/engine/14_c_api.cuh:1520`) |
 | `include/ds41_z2b_runtime_bridge.cuh:824`, `:789` | If a computer has too little free memory for the drafter's packed matrices, its rank does without all of them. That slows down all four, and nothing is printed |
+| `include/ds41_z2b_runtime_bridge.cuh:419`, `:426` | The same for the packed matrices of the layers, which count more. With too little free memory a rank packs only some of them, and nothing is printed, or none, and then only rank 0 prints a line. If it is another rank, all four are slower and no log says why |
+| `include/ds41_decode_moe_opt.cuh:654`, `:674`, `src/runtime/13_moe_decode.cuh:492`, `:509` | One thread fetches a block's next task, and the others read it after a barrier. If the task's expert has no rows, all go on to the next one without another barrier, so a slow thread could read that one instead. The experts in the list always have rows, so it can't happen today |
 
 ## 36. A silent connection blocks the start
 
