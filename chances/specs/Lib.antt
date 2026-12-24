@@ -1,0 +1,95 @@
+-- How likely a draft is accepted, in parts of 2^30.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.chances.types use Heat
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+
+abbrev pub one : ℕ
+one = 1073741824
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+abbrev pub Within : Option ℕ → Type 0
+Within None = ⊤
+Within (Some chance) = chance ≤ 1073741824
+
+-- ## Floats
+
+-- With the exponent e and the fraction f, a float is (2^23 + f) * 2^e / 2^150. The lowest exponent is for numbers that
+-- are below any part of 2^30, so they come out as 0 like this too.
+abbrev pub read : ℕ → Option ℕ
+read bits =
+    cond (eqb (bits / 8388608 % 256) 255 || ltb 2147483648 bits) None
+      (Some (lesser ((8388608 + bits % 8388608) * 2 ^ (bits / 8388608 % 256) / 2 ^ 120) one))
+
+-- 1062836634 has the bits of 0.85.
+abbrev pub heat_of : ℕ → Heat
+heat_of bits =
+    cond (eqb bits 0 || (leb 2147483648 bits && leb bits 4286578688)) Heat.Greedy
+      (cond (ltb bits 1062836634) Heat.Mild Heat.High)
+
+-- ## Logarithms
+
+-- How often `low` can be doubled up to `high`, up to `most` times.
+abbrev pub doublings : (most high low : ℕ) → ℕ
+doublings zero high low = 0
+doublings (suc most) high low = cond (leb (low * 2) high) (suc (doublings most high (low * 2))) 0
+
+-- 1/(2 l + 1) + x/(2 l + 3) + x^2/(2 l + 5) and so on. With l = 0 and x = y^2 this is atanh(y) / y.
+abbrev pub odds : (square l terms : ℕ) → ℕ
+odds square l zero = 0
+odds square l (suc terms) = one / (2 * l + 1) + odds square (suc l) terms * square / one
+
+-- ln(high / near) = 2 atanh((high - near) / (high + near)).
+abbrev pub log_near : (high near : ℕ) → ℕ
+log_near high near =
+    2 * ((high - near) * one / (high + near)
+        * odds ((high - near) * one / (high + near) * ((high - near) * one / (high + near)) / one) 0 8 / one)
+
+abbrev pub log_of : (high low : ℕ) → ℕ
+log_of high low = doublings 16 high low * 744261118 + log_near high (low * 2 ^ doublings 16 high low)
+
+-- Not nearer to 0 or 1 than `edge`.
+abbrev pub inner : (chance edge : ℕ) → ℕ
+inner chance edge = cond (ltb chance edge) edge (cond (ltb (one - edge) chance) (one - edge) chance)
+
+abbrev pub lean : (chance edge : ℕ) → ℕ
+lean chance edge =
+    cond (leb (one - inner chance edge) (inner chance edge))
+      (14 * one + log_of (inner chance edge) (one - inner chance edge))
+      (14 * one - log_of (one - inner chance edge) (inner chance edge))
+
+-- ## Exponentials
+
+-- 1 + x/t (1 + x/(t + 1) (1 + and so on. With t = 1 this is e^x.
+abbrev pub powers : (x t terms : ℕ) → ℕ
+powers x t zero = one
+powers x t (suc terms) = one + powers x (suc t) terms * x / one / t
+
+-- e^(-time) = e^(ln 2 - rest) / 2^(whole + 1)
+abbrev pub decay : ℕ → ℕ
+decay time = powers (744261118 - time % 744261118) 1 11 / 2 ^ (time / 744261118 + 1)
+
+-- ## Both numbers
+
+abbrev pub weights_of : Heat → Bool → ℕ × ℕ × ℕ
+weights_of Heat.Greedy first = (518, 544, cond first 15097 15277)
+weights_of Heat.Mild first = (572, 458, cond first 15181 15026)
+weights_of Heat.High first = (760, 416, cond first 16785 16720)
+
+-- 1 / (1 + e^((contra - pro) / parts))
+abbrev pub sigmoid : (pro contra parts : ℕ) → ℕ
+sigmoid pro contra parts =
+    cond (leb contra pro) (one * one / (one + decay ((pro - contra) / parts)))
+      (one * decay ((contra - pro) / parts) / (one + decay ((contra - pro) / parts)))
+
+abbrev pub accept : (seen sure : Option ℕ) → Heat → (first : Bool) → ℕ
+accept None None _ _ = 0
+accept None (Some sure) _ _ = sure
+accept (Some seen) None _ _ = seen
+accept (Some seen) (Some sure) heat first =
+    sigmoid ((weights_of heat first).0 * lean seen 107374 + (weights_of heat first).1 * lean sure 107374)
+      ((weights_of heat first).2 * one) 1000

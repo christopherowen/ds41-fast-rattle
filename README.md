@@ -8,19 +8,12 @@ function states what it does, and the build fails unless a proof shows that it d
 served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes nearly the same calls as ds41-fast
 on each of the four ranks, and [what differs](mover/README.md#what-the-comparison-found-since) is being repaired. The two
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
-the engine's drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
+the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
 
-**Known fault, 2026-12-24:** long prompts can get wrong results, and nothing reports it. Four kernels in
-`kernels/prefill/src/cyclic.rs` are launched with at most 96 blocks, as in ds41-fast. Its kernels go round until all rows
-are done, and ours don't:
-
-- `unpack_best`: rows after the 192nd keep what an earlier pass left there.
-- `unpack_word_rows`: only for long texts. Of the blocks that layer 20 chooses, only the first 12 rows arrive.
-- `unpack_rows`: the same with the keys of the window, after 744 rows.
-- `pack_best`: refused with more than 190 rows on a rank, and the mover stops.
-
-Random orders found it. The traces compare launches, and these are the same. The repair is on the branch `mover-arm64`,
-and comes here when its tests are through.
+Until 24 December 2026, four kernels of the prefill left rows out in long prompts, and nothing reported it. They are
+repaired. One of them, `unpack_word_rows`, is only launched for certain long texts. No recording has such a text yet, so
+only its own tests have run it. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could
+go unnoticed.
 
 What there is:
 
@@ -44,7 +37,7 @@ What there is:
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
-| `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For plain text; drafts, branches, grammars and images are missing |
+| `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For plain text, with drafts; branches, grammars and images are missing |
 | `orders` | What the engine tells its mover, the process that drives the GPU. Each order's message means that order and no other, and only orders that the mover takes can be written. Of an answer the engine knows at each moment if it is whole, how many bytes are missing, or that it is none | Proved |
 | `cards` | How the four movers find each other: what each one gets and answers until their network cards are connected. All ranks hear the same words and take the same step, so if one can't go on, or has other settings, all stop and say why. Messages between the CPUs go by RDMA only if each rank can reach each other one | Proved |
 | `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
@@ -57,6 +50,14 @@ What there is:
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported, and not on a Spark |
 | `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
 | `engram` | The rows that two layers look up in a table on the disks of the four ranks: which ones, who has them and where, what stays in memory, and what is sent to whom. Each rank gets exactly the rows that it asks for, each once. No byte is read outside of a file's rows, and the memory never gives one row for another | Proved. What moves the rows is in Rust, in `mover-engram` |
+| `copies` | Drafts that are copied from a slot's own text: `find` takes what comes after the longest of the last 16 places that end as the text does, within the last 65,536 tokens. The copy stands in the text, and up to 64 tokens before it are the same as at the end | Proved |
+| `shares` | How the rows of a pass are shared among slots: `share` gives each slot some of its up to eight drafts. No other way to share them, with a number of rows that the GPU has a form for, brings more tokens for its time. A pass never has more than 192 rows, or more than it may have | Proved |
+| `chances` | How likely a draft is accepted, from the two numbers that the drafter gives for it, and without floats. The logarithms and powers are the sums that `specs` has, digit by digit. A number that is none, or beyond 0 and 1, does no harm | Proved. How near the sums are to the real functions is measured |
+| `habits` | What a request's drafts did in its last passes, and what that says about the next ones: how many tokens in a row are accepted, and how far copies from the text are right. `choose` takes the length of a copy that brings the most tokens for its time, and no other length up to the limit brings more. Only the request's own passes count | Proved |
+| `drafts` | Where the drafts of each slot come from, and how many of them a pass checks, for up to 64 slots that decode: `plan` before the drafter runs, `cut` after it, and `learn` after the pass. A pass never has more rows than it may, and no draft stands after a request's last token or the model's last position. No other way to share the rows brings more tokens for the time. What a request learns comes only from its own drafts | Proved |
+| `misses` | What the model chose after the last wrong draft, as a second opinion on the next drafts. It changes how likely the drafter's tokens are, but no token comes in or goes, and chances that add up to at most 1 still do | Proved |
+| `alone` | The drafts while the engine has one request: how deep the drafter goes, whether a copy from the text is worth more, how many of the drafter's tokens are checked, and what of the text follows them. All of it comes from the request's own last passes and from fixed prices | Proved |
+| `guesses` | The drafts of all requests that write, from one pass to the next: what the drafter is asked, what the pass checks, and what each request learns from it. No draft stands after a request's last token or the model's last position, a pass never has more rows than it may, and a plan goes only with its own request and only while its text is the same | Proved |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved |
 | `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. It has a place for each image, and no others. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
@@ -148,6 +149,14 @@ research preview that its authors say isn't maintained or audited.
 | `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
 | `replies` | `ResponseStore`, `History` and `Segment` of `response_store.rs`, with a clock that the test sets | 7,000 plays with 720,000 events, all the same: which answers are there, their bytes, what each one says, and all items of the conversations |
 | `gauges` | The lines of `main.rs` for `/metrics` and all that they call, with `FrontendMetrics` | 42,000 answers with 4.4 million lines, all the same |
+| `copies` | `PromptLookup::propose` and `propose_for_tail` | 236,000 questions about 8,000 texts, also ones longer than the C++ remembers, all the same |
+| `shares` | `profiled_budget::plan` with the default `CostTable` | 100,000 passes with 1,487,054 slots, also ones at their limit: the same shares in all |
+| `chances` | `profiled_budget::accept_probability` | 2 million questions, a quarter of them with a number that is none. At most 0.000023 apart, and the C++ is as far from the same formula in doubles |
+| `habits` | `RunScore`, `AdaptiveWideCopyPolicy` and `copy_survival` | 701 requests with 1.5 million steps: 300,000 lengths of copies all the same, 299,000 means within 0.00014 and 1.2 million chances within 0.00000005 |
+| `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 95,971 passes of 25,415 requests, with 1,383,568 slots: the same sources, counts and shares, but for one depth at a bound, where the comparison left out the 173 passes after it |
+| `misses` | `WrongPathReuseState` and `apply_wpr_v2_multi_depth` | 284,877 passes with 1,197,851 guesses, 122,397 of them raised: all within 0.0000000005 |
+| `alone` | `C1AdaptiveDepthState`, `StaticSpecCostTable`, `dual_conf_prefix_limit`, and the tail from the text of `step_locked_tp4` | 1,846,534 questions in 1,000,000 passes, 146,504 of them with a copy and 15,522 with eight drafts, and 61,165 cuts: the same answers |
+| `guesses` | The order in which `step_locked_tp4` uses all of these | 249,694 passes of 42,177 requests that come and go, with 3,247,740 drafts and 8,610 cuts: the same orders for the drafter, and the same drafts for each pass. Both sides are without the trees, and without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
 | `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
@@ -174,6 +183,39 @@ gives alone. 22,700 of them were cancelled, and 15,100 waited for another one. 1
 entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose, the tokens differ. A changed bit in a
 message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
 program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
+
+`tests/drive_check.cpp` does the same with the main loop, `drive`, as a whole. `tests/drive_run` is a program around
+the loop, and `tests/play` has the movers of four ranks. They get nothing but the words of the orders. A mover refuses
+each order that `mover/README.md` forbids, and each read of an entry that has no memory, that nobody wrote, or that is
+another text's. What a request should get is computed apart, one token at a time. The drafter is right always, never,
+or anything in between. Some drafts are missing, and how sure it says it is may fit, be random, be the wrong way
+round, or be no number at all. Requests come, end and are cancelled between `Draft`, `Run` and `Shorten`, and there is
+too little memory.
+
+In 793 schedules with 47,023 requests, each request got the tokens of the model, whatever the drafter said. 9,214 were
+cancelled, and 7,258 were refused for want of memory. 1,217,012 drafts were checked, and 462,827 of them were right.
+The drafter was asked 287,120 times. 11,698 of its answers didn't fit: then the loop goes on without drafts. 35 of
+these were answers to something else, and then it ends. With a drafter that is always right, a slot gets 5.11 tokens
+in each pass in which it writes, and with one that never is 1.09, all through copies from the text.
+
+The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 60 schedules
+of 40 requests. In some of them there was nothing of that kind to break.
+
+| What goes wrong in a mover | How often | Noticed | How |
+|---|---|---|---|
+| A page isn't copied before a slot writes to it | 29 | 29 | a mover refuses to read what nobody wrote there |
+| An entry in a slot's pages changes | 57 | 56 | another state |
+| A slot gets the rows of another checkpoint | 22 | 22 | another state |
+| A slot that starts over keeps what it had in its window | 55 | 51 | another state |
+| Two answers of a pass are swapped | 23 | 23 | wrong tokens |
+| A bit of an order changes on its way to a rank | 57 | 55 | a mover refuses it 44 times, 11 times another state |
+| An answer agrees with a wrong draft | 52 | 52 | wrong tokens |
+| One rank doesn't take back what a wrong draft left | 54 | 46 | another state |
+
+"Another state" means that what the ranks say about a token shows it, also if the token itself is right. In the other 15
+cases nothing was left to compare. Either no request got all its tokens from that slot, because it was cancelled or had a
+row without numbers. Or the damage was gone before anything used it: the slot started over, or a checkpoint replaced its
+window. In other schedules it also was a changed draft that was wrong anyway, and was taken back on all ranks.
 
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
@@ -204,6 +246,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
 | `drive` | 18 of 18 | |
+| `guesses` | 34 of 34 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
 | `stage` | 64 of 64 | |
@@ -227,6 +270,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
 | `lists` | 26 of 26 | |
+| `copies` | 24 of 24 | |
+| `shares` | 26 of 26 | |
 | `json` | 24 of 24 | |
 | `decimal` | 86 of 86 | |
 | `http` | 33 of 33 | |
@@ -339,11 +384,12 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | A killed mover, `start.sh` right after it, and once more when all have ended | passed | passed |
   | Rank 1 has the pack of rank 2 | refused, as it should be | refused, as it should be |
   | Three long answers, which take memory and give it back, and more checkpoints than there is room for: `Unmap`, `Forget` | passed | not yet run |
+  | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | not yet run |
 
-  - Each ran once like that. The first four rows had the engine 684645f8…, and the last one had 285dfa08…, an engine from
-    the branch with the drafts. No mover refused an order but the one with the wrong pack, and no answer was one that the
+  - Each ran once like that. The first four rows had the engine 684645f8…, which orders no drafts, and the last two had
+    285dfa08…, which does. No mover refused an order but the one with the wrong pack, and no answer was one that the
     engine didn't expect.
-  - Since 4c6f55b6 the test also fails if a rank gets another order than rank 0, or gives another answer. Only the last row
+  - Since 4c6f55b6 the test also fails if a rank gets another order than rank 0, or gives another answer. Only the fifth row
     of the table ran with that. The others ran before, and then the test printed where the kind of an order or of an answer
     differed. It printed none but the refused pack.
   - The real mover hasn't had `Replay` and `Ahead` from the engine, see below. The engine never gives `Branch`, `Join`,
@@ -373,7 +419,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
     `tests/whole.py` has these two with its toys, with the least prompt, the least that is the same, and one token less of
     that. `docs/running.md` says how to see them on four Sparks.
   - On a computer that is too busy the test fails, and that says nothing: a pass takes more than the 60 seconds then, or
-    the 10 that the engine has for `/health_generate`.
+    the 10 that the engine has for `/health_generate`. The drafts in the ring were tried once like that, and `start.sh`
+    didn't get to its end.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 

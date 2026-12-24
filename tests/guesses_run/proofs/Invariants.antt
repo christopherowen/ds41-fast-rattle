@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.guesses_run.crate.given as given
+from Rattle.guesses.specs use Right
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from Prim.Native.Nat use ◌≤◌
+from std.Path use ◌≡◌
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record {
+  loop-at = λ now. Right now.guesses × (length now.texts ≡ 64);
+  loop-drafts = λ now. Right now.guesses × (length now.texts ≡ 64);
+  loop-draft = λ now. Right now.guesses × (length now.texts ≡ 64);
+}
+
+abbrev pub no_texts {𝓁} : given.no_texts-given {𝓁, _}
+no_texts = record { loop-slot = λ now. (now.slot ≤ 64) × (length now.texts ≡ now.slot); }
+
+abbrev pub writers {𝓁} : given.writers-given {𝓁, _}
+writers = record { loop-left = λ _. ⊤; }
+
+abbrev pub put_order {𝓁} : given.put_order-given {𝓁, _}
+put_order = record { loop-one = λ _. ⊤; }
+
+abbrev pub options {𝓁} : given.options-given {𝓁, _}
+options = record { loop-word = λ _. ⊤; }
+
+abbrev pub likely {𝓁} : given.likely-given {𝓁, _}
+likely = record { loop-left = λ _. ⊤; }
+
+abbrev pub list {𝓁} : given.list-given {𝓁, _}
+list = record { loop-left = λ _. ⊤; }

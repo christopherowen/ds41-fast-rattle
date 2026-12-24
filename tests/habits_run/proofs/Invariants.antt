@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.habits_run.crate.given as given
+from Prim.Native.Nat use ◌≤◌
+from Rattle.habits.specs use Kept
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record {
+  loop-at = λ now. (now.runs.mean ≤ 5368709120) × Kept now.copying;
+  loop-chance = λ now. (now.runs.mean ≤ 5368709120) × Kept now.copying;
+}
+
+abbrev pub list {𝓁} : given.list-given {𝓁, _}
+list = record { loop-left = λ _. ⊤; }

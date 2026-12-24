@@ -1,0 +1,137 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.misses.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.misses.specs use Each_within, Within, chosen_at, inside, raised, raised_all, raised_by
+from Rattle.misses.types use Guess
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pick-one : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
+pick-one {x} {y} is-so = ap (λ b. cond b x y) is-so
+
+pick-two : {A : Type 0} {b : Bool} {x y : A} → b ≡ false → cond b x y ≡ y
+pick-two {x} {y} not-so = ap (λ b. cond b x y) not-so
+
+drop-next : {A : Type 0} (list : List A) (at : ℕ) {one : A} {next : ℕ} → get_elem? list at ≡ Some one
+    → next ≡ at + 1 → drop at list ≡ one ∷ drop next list
+drop-next list at {one} found more = drop_next list at found ∙ ap (λ n. one ∷ drop n list) (sym more)
+
+-- A loop has put one more into its list: what is there and what is still to come are still the whole.
+push-on : {A : Type 0} {old new rest rest-too all : List A} {one : A} → new ≡ old ++ (one ∷ [])
+    → rest ≡ one ∷ rest-too → old ++ rest ≡ all → new ++ rest-too ≡ all
+push-on {old} {rest-too} {one} is split before =
+    ap (λ l. l ++ rest-too) is ∙ append_assoc old (one ∷ []) rest-too ∙ ap (λ l. old ++ l) (sym split) ∙ before
+
+one-more : {A : Type 0} (list : List A) (one : A) → length (list ++ (one ∷ [])) ≡ length list + 1
+one-more [] _ = omega only
+one-more (_ ∷ rest) one = let more = one-more rest one in omega only more
+
+get-none : {A : Type 0} (list : List A) (at : ℕ) → length list ≤ at → get_elem? list at ≡ None
+get-none [] zero _ = refl
+get-none [] (suc _) _ = refl
+get-none (_ ∷ _) zero never = absurd (omega only never)
+get-none (_ ∷ rest) (suc at) after = get-none rest at (omega only after)
+
+each-more : (list : List Guess) (one : Guess) → Each_within list → Within one → Each_within (list ++ (one ∷ []))
+each-more [] _ _ whole = (whole, tt)
+each-more (_ ∷ rest) one (first, others) whole = (first, each-more rest one others whole)
+
+-- ## What is kept
+
+pub impl-Miss-learn-loop-index-init : goal.impl-Miss-learn-loop-index-init-goal
+impl-Miss-learn-loop-index-init it =
+    let chosen = it.args.chosen.now in
+    let none : it.new-tokens.result ≡ [] = it.new-tokens.ensures.value in
+    (subst (λ l. length l ≤ 4) (sym none) (omega only),
+      ap (λ l. l ++ take (4 - length l) (drop it.index.result chosen)) none
+        ∙ ap (λ n. take 4 (drop n chosen)) it.index.is)
+
+pub impl-Miss-learn-loop-index-preserved : goal.impl-Miss-learn-loop-index-preserved-goal
+impl-Miss-learn-loop-index-preserved it =
+    let chosen = it.args.chosen.now in
+    let tokens = it.loop-index.self-tokens in
+    let (_, is) = it.loop-index.invariant in
+    let new = it.borrow-push.new in
+    let more : length new ≡ length tokens + 1 =
+        ap length it.push.ensures.value ∙ one-more tokens it.element-chosen.value in
+    let few : length tokens < 4 = omega only (it.if-len-lt4.is, it.len-then-index-len.ensures.value) in
+    let left : 4 - length tokens ≡ suc (4 - length new) = omega only (more, few) in
+    let rest = drop it.index-2.result chosen in
+    let split : take (4 - length tokens) (drop it.loop-index.index chosen)
+        ≡ it.element-chosen.value ∷ take (4 - length new) rest =
+        ap (λ n. take n (drop it.loop-index.index chosen)) left
+          ∙ ap (take (suc (4 - length new)))
+            (drop-next chosen it.loop-index.index it.element-chosen.is it.index-2.is) in
+    (omega only (more, few), push-on it.push.ensures.value split is)
+
+pub impl-Miss-chosen-returns : goal.impl-Miss-chosen-returns-goal
+impl-Miss-chosen-returns it =
+    let miss = it.args.self.now in
+    let place = it.args.place in
+    elim it.after-if-at-place.branch [
+      | inl way ↦
+          let after : leb miss.at place ≡ true = grind only way.if-at-place.is in
+          way.value-is ∙ sym way.element-value.is
+            ∙ ap (λ l. get_elem? l (place - miss.at)) way.deref.ensures.value ∙ sym (pick-one after)
+      | inr way ↦ way.value-is ∙ elim way.not-then-at-place.branch [
+          | inl by ↦
+              let before : leb miss.at place ≡ false = grind only by.if-at-place.is in
+              sym (pick-two before)
+          | inr by ↦
+              let after : leb miss.at place ≡ true = grind only by.if-at-place.is in
+              sym (pick-one after
+                ∙ get-none miss.tokens (place - miss.at) (omega only (by.if-place-len.is, by.len.ensures.value)))
+        ]
+    ]
+
+-- ## What it says
+
+pub impl-Miss-raise-loop-depth-preserved : goal.impl-Miss-raise-loop-depth-preserved-goal
+impl-Miss-raise-loop-depth-preserved it =
+    let miss = it.args.self.now in
+    let (at, drawn) : ℕ × Bool = (it.args.at, it.args.drawn) in
+    let guesses = it.args.guesses.now in
+    let depth = it.loop-depth.depth in
+    let guess = it.element-guesses.value in
+    let (_, long, whole, is) = it.loop-depth.invariant in
+    let said : chosen_at miss (at + depth) ≡ it.chosen.result = sym it.chosen.ensures.value in
+    let value : it.match-chosen.value ≡ raised_by it.chosen.result it.inside-guess.result depth drawn =
+        elim it.match-chosen.branch [
+          | inl way ↦ way.value-is ∙ elim way.if-depth-lt4.branch [
+              | inl by ↦
+                  let near : ltb depth 4 ≡ true = grind only by.if-depth-lt4.is in
+                  by.value-is ∙ by.raise.ensures.is ∙ sym (pick-one near)
+              | inr by ↦
+                  let far : ltb depth 4 ≡ false = grind only by.if-depth-lt4.is in
+                  by.value-is ∙ sym (pick-two far)
+            ] ∙ ap (λ o. raised_by o it.inside-guess.result depth drawn) (sym way.in-Some.is)
+          | inr way ↦ way.value-is ∙ ap (λ o. raised_by o it.inside-guess.result depth drawn) (sym way.in-None.is)
+        ] in
+    let within : Within it.match-chosen.value = elim it.match-chosen.branch [
+      | inl way ↦ elim way.if-depth-lt4.branch [
+          | inl by ↦ subst Within (sym (way.value-is ∙ by.value-is)) by.raise.ensures.within
+          | inr by ↦ subst Within (sym (way.value-is ∙ by.value-is)) it.inside-guess.ensures.within
+        ]
+      | inr way ↦ subst Within (sym way.value-is) it.inside-guess.ensures.within
+    ] in
+    let one : raised_by (chosen_at miss (at + depth)) (inside guess) depth drawn ≡ it.match-chosen.value =
+        ap (λ o. raised_by o (inside guess) depth drawn) said
+          ∙ ap (λ g. raised_by it.chosen.result g depth drawn) (sym it.inside-guess.ensures.is) ∙ sym value in
+    let rest = drop it.depth.result guesses in
+    let split : raised_all miss at depth drawn (drop depth guesses)
+        ≡ it.match-chosen.value ∷ raised_all miss at it.depth.result drawn rest =
+        ap (raised_all miss at depth drawn) (drop-next guesses depth it.element-guesses.is it.depth.is)
+          ∙ ap (λ g. g ∷ raised_all miss at (suc depth) drawn rest) one
+          ∙ ap (λ n. it.match-chosen.value ∷ raised_all miss at n drawn rest) (omega only it.depth.is) in
+    (omega only (it.depth.is, it.loop-depth-test.is, it.len.ensures.value),
+      ap length it.push.ensures.value ∙ one-more it.loop-depth.all it.match-chosen.value
+        ∙ omega only (long, it.depth.is),
+      subst Each_within (sym it.push.ensures.value) (each-more it.loop-depth.all it.match-chosen.value whole within),
+      push-on it.push.ensures.value split is)
