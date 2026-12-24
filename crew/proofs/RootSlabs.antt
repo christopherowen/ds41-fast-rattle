@@ -167,6 +167,9 @@ own_settles now order Answer.Done back later has _ unmaps rest = λ idle are_new
 own_settles now order (Answer.Tokens tokens) back later has _ unmaps rest = λ idle are_new.
     settle_right now order (some (Answer.Tokens tokens)) back later (does order has)
       ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1
+own_settles now order (Answer.Scored words) back later has _ unmaps rest = λ idle are_new.
+    settle_right now order (some (Answer.Scored words)) back later (does order has)
+      ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1
 own_settles now order (Answer.Drafts tokens sure seen others after) back later has _ unmaps rest = λ idle are_new.
     settle_right now order (some (Answer.Drafts tokens sure seen others after)) back later (does order has)
       ((λ full. absurd (grind only full)), unmaps) rest idle are_new.1

@@ -5,7 +5,7 @@
 //! come from other ranks through the host, and are brought while the graph before runs.
 
 use super::graphs::Key;
-use super::head::{self, Head, Suspects};
+use super::head::{Head, Suspects};
 use super::states;
 use crate::check;
 use crate::drafter;
@@ -14,11 +14,11 @@ use crate::kernels::On;
 use crate::layers::{Form, ROUTES, Rows, plan};
 use crate::model::{ENGRAM_LAYERS, LAYERS, WINDOW};
 use crate::mover::Loaded;
-use crate::orders::Answer;
 use crate::pass::Pass;
 use crate::slots::{Slots, UNSURE};
 use crate::weights::Weights;
 use crate::work::{Kind, Work};
+use ds41_core::slots::Candidate;
 use std::mem::take;
 
 /// The first layer of each graph. `kDecodeGraphSegmentA` and the next two.
@@ -29,7 +29,7 @@ const EARLY: usize = 16;
 /// The most rows with drafts that are made ready for the drafter. `early_work::seed_on`.
 const SEEDED: usize = 64;
 
-pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
+pub fn run(all: &mut Loaded, work: &Work) -> Result<Vec<Candidate>> {
     check!((work.from, work.to) == (0, LAYERS as u32), "a decode pass through some of the layers");
     check!(work.parts.iter().all(|part| part.len() <= UNSURE), "too many rows of one slot");
     let halves = plan::plan(Kind::Decode, work.rows(), None)?;
@@ -81,7 +81,7 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
         all.gpu.device.reach(&all.passes.ended)?;
     }
     all.gpu.ring.check()?;
-    Ok(Answer::Tokens(all.passes.head.sent(rows)?.iter().map(head::token).collect()))
+    all.passes.head.sent(rows)
 }
 
 /// The end of the last graph: the best token of each row on all ranks.
