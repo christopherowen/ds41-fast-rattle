@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Does first.py notice what it should? mistakes.py LOG{rank} ROWS
 
-The logs are of the program `digests`, with a prompt of ROWS tokens twice: `tests/trace/four.py FOLDER digests ROWS` with
-LOGS=FOLDER leaves them. Here they are also those of ds41-fast, with one mistake at a time."""
+The logs are of the program `digests`, with a prompt of ROWS tokens twice: `tests/trace/four.py FOLDER digests ROWS`
+with LOGS=FOLDER leaves `case0.{rank}`. Here they are also those of ds41-fast, with one mistake at a time."""
 
 import os
 import re
@@ -59,8 +59,9 @@ def main():
          ['ds41-fast does not agree with itself', 'after layer 12', 'rank 0 and rank 3']),
         ('another row the second time', alter(r'digest rows 3 13 ', lambda line: [changed(line)]), [], 1,
          ['ds41-fast does not agree with itself', 'after layer 12', 'turn 2']),
-        ('another token', other_token(), [], 1, ['token 77', 'so it is the head']),
-        ('no rows after layer 12', alter(r'digest rows [13] 13 ', lambda line: []), [], 1, ['after layer 12', 'has 0.']),
+        ('another token', other_token(), [], 1, ['has 77', 'so it is the head']),
+        ('no rows after layer 12', alter(r'digest rows [13] 13 ', lambda line: []), [], 1,
+         ['after layer 12', 'has 0.']),
         ('a row less', alter(r'digest rows [13] 13 ', lambda line: [line.rsplit(' ', 1)[0]]), [], 1,
          ['after layer 12', f'has {rows} rows', str(rows - 1)]),
         ('it ran once', alter(r'digest \w+ [34] ', lambda line: []), [], 2, ['ran 1 times']),

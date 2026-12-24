@@ -146,7 +146,8 @@ def same(key, one, other, names, everywhere=True):
                           f'{names[0]} and {names[1]}. The first is position {wrong[0]}')
     if None not in (one.token, other.token) and one.token != other.token:
         known = one.places.get(HEAD) and other.places.get(HEAD)
-        raise Differs(f'{pass_name(key)}: {names[0]} has token {one.token} and {names[1]} {other.token}. '
+        raise Differs(f'{pass_name(key)}: {names[0]} has token {one.token} and {names[1]} has '
+                      f'{other.token}. '
                       + ('What goes into the head is the same, so it is the head' if known else
                          'The layers are the same, and nobody said what goes into the head'))
 
@@ -197,14 +198,15 @@ def compare(words, fine):
     for program, ranks in read_logs:
         try: found.append(with_itself(program, ranks))
         except Differs as what:
-            raise Differs(f'{program} does not agree with itself. This has another cause than a wrong port:\n    {what}')
+            raise Differs(f'{program} does not agree with itself. This has another cause than a wrong port:\n'
+                          f'    {what}')
         rows = sum(len(one) for turns in found[-1][0] for key in found[-1][1] for one in turns[key][0].places.values())
         print(f'same   {program}: each turn, and all {RANKS} ranks, in {len(found[-1][1])} passes with {rows} rows')
     if len(found) == 1: return
     (ours, our_keys), (theirs, their_keys) = found
     keys = [key for key in our_keys if key in their_keys]
     for length in LENGTHS:
-        # A pass after the prompt is only in both if both have chosen the same token. If not, the prompt differs already.
+        # A pass after the prompt is only in both if both have chosen the same token. If not, the prompt differs.
         if (0, length, digest(prompt(length))) not in keys: raise Unclear(f'only one ran the prompt of {length} rows')
     for key in sorted(keys, key=lambda key: (key[0] + key[1], key)):
         for rank in range(RANKS):

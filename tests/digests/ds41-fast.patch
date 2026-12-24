@@ -1,6 +1,6 @@
 diff --git a/include/ds41_digests.hpp b/include/ds41_digests.hpp
 new file mode 100644
-index 0000000..a6e4936
+index 0000000..18ec0cf
 --- /dev/null
 +++ b/include/ds41_digests.hpp
 @@ -0,0 +1,212 @@
@@ -49,6 +49,14 @@ index 0000000..a6e4936
 +    return one;
 +}
 +
++inline bool allocate() {
++    State& all = state();
++    if (all.heads != nullptr) return true;
++    const size_t row = kHiddenSize * sizeof(__nv_bfloat16);
++    return cudaMalloc(&all.streams, static_cast<size_t>(kHead) * kKept * kHcMult * row) == cudaSuccess &&
++           cudaMalloc(&all.heads, static_cast<size_t>(kKept) * row) == cudaSuccess;
++}
++
 +inline uint64_t mix(uint64_t hash, uint64_t word) {
 +    hash = (hash ^ word) * 0x100000001b3ull;
 +    return hash ^ (hash >> 32);
@@ -69,7 +77,7 @@ index 0000000..a6e4936
 +// Keeps the last ones of `count` rows. The first is row `first` of the pass, and the next one is `step` rows after it.
 +inline void take(cudaStream_t stream, int place, const __nv_bfloat16* rows, int first, int step, int count) {
 +    State& all = state();
-+    if (count <= 0 || all.streams == nullptr) return;
++    if (count <= 0 || all.heads == nullptr) return;
 +    const size_t width = place == kHead ? kHiddenSize : kStreams;
 +    const int left_out = std::max(0, count - kKept);
 +    count -= left_out;
@@ -123,18 +131,10 @@ index 0000000..a6e4936
 +         const runtime::ForwardOutput* out)
 +        : stream_(stream), out_(out), rows_(M) {
 +        State& all = state();
-+        if (all.streams == nullptr) {
-+            const size_t streams = static_cast<size_t>(kHead) * kKept * kStreams * sizeof(__nv_bfloat16);
-+            if (cudaMalloc(&all.streams, streams) != cudaSuccess ||
-+                cudaMalloc(&all.heads, static_cast<size_t>(kKept) * kHiddenSize * sizeof(__nv_bfloat16)) !=
-+                    cudaSuccess) {
-+                all.streams = nullptr;
-+            }
-+        }
 +        all.taken.clear();
 +        all.with_engram = 0;
 +        all.graphs = false;
-+        all.failed = all.streams == nullptr;
++        all.failed = !allocate();
 +        one_slot_ = tokens != nullptr;
 +        for (int m = 1; m < M && one_slot_; ++m) {
 +            one_slot_ = slots[m] == slots[0] && positions[m] == positions[0] + m;

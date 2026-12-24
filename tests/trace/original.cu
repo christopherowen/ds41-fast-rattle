@@ -33,6 +33,9 @@
 #include <vector>
 // The names of the buffers are private.
 #define private public
+#if __has_include("ds41_digests.hpp")
+#include "ds41_digests.hpp"
+#endif
 #include "ds41_glp.hpp"
 #include "ds41_gumbel_top8_switch.hpp"
 #include "ds41_lmhead_g16_rt.hpp"
@@ -347,6 +350,12 @@ int main(int argc, char** argv) {
     static auto hooks = with_ring(trace::hooks(rank), rank);
     static auto engram = trace::engram();
     need(rt.init(&weights, config, hooks, engram, &error), "init");
+#if __has_include("ds41_digests.hpp")
+    // With the patch of `tests/digests`. The mover makes these when it has loaded, and not in its first pass.
+    need(ds41::digests::allocate(), "digests");
+    trace_name(ds41::digests::state().streams, "d_digest_rows");
+    trace_name(ds41::digests::state().heads, "d_digest_heads");
+#endif
     if (real_ring_stream) real_ring_stream(rt.stream());
     rt.set_vision_enabled(true);
     rt.set_gumbel_top8_config(gumbel_top8::parse_top8_switch_config_env(), bverify::SpecVerifyMode::Gumbel);

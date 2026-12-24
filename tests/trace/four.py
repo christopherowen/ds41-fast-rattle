@@ -16,7 +16,8 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
   ranks alike. With COPIES=1 the ring's other kernels and those of the streams run too, which takes long.
 - `digests`: `digests` runs such a prompt twice, each time with the token that comes after it, and `first.py` of
   `tests/digests` has to find that all ranks agree. Then a number changes on one rank, and it has to find that place.
-  These prompts have SEED tokens, or 4. LOGS=FOLDER keeps what the ranks wrote.
+  These prompts have SEED tokens, or 4. LOGS=FOLDER gets what the ranks wrote: `case0.0` to `case0.3` are
+  of the first prompt, where nothing changes.
 - `engram`: the mover itself runs prompts of all lengths and passes of slots that write. No kernel runs but a stand-in
   for the one that makes numbers of the Engram's rows. All rows that it gets are compared with those of ds41-fast, as
   each of the four ranks, and where they go. The tables need the rows of 7,400 tokens: `engram/tables.sh`.
@@ -323,13 +324,13 @@ elif kind == 'digests':
     # A turn copies the rows of each place once for the prompt, and once for the token that comes after it.
     places = digests.HEAD
     cases = [
+        (long, 'nothing changes', None, [], 0, ['PASS']),
         (short, f'rank 2 has another number after layer {layer}', 2, [layer + 1, 2 * places + layer + 1], 1,
          [f'after layer {layer}', f'1 of {short} rows', 'rank 0 and rank 2']),
         (short, 'it has that only the second time', 2, [2 * places + layer + 1], 1,
          [f'after layer {layer}', f'1 of {short} rows', 'the first turn of rank 2 and turn 2']),
         (short, 'rank 1 has it for the next token', 1, [places + layer + 1, 3 * places + layer + 1], 1,
-         [f'from position {short} on', f'after layer {layer}', 'rank 0 and rank 1']),
-        (long, 'nothing changes', None, [], 0, ['PASS'])]
+         [f'from position {short} on', f'after layer {layer}', 'rank 0 and rank 1'])]
     slabs, spoilt = range(2 * len(cases)), collections.defaultdict(list)
     orders = [message(MAP, len(slabs), *slabs), message(WARM)]
     for case, (rows, _, rank, copies, _, _) in enumerate(cases):
@@ -350,20 +351,20 @@ elif kind == 'digests':
     result = four('digests', LIVE | FLAGS, each, orders, logs=place)
     judge(f'prompts of {long} and {short} tokens and one more each, with digests', result[0][0] == 'stopped' and
           result[2] == [0] * 4, result)
-    if 'LOGS' in os.environ: subprocess.run(['cp', '-r', f'{place}/.', os.environ['LOGS']], check=True)
     for case, (rows, what, _, _, end, words) in enumerate(cases):
         for rank in range(4):
-            with open(f'{place}/said{rank}') as said, open(f'{place}/case{rank}', 'w') as out:
+            with open(f'{place}/said{rank}') as said, open(f'{place}/case{case}.{rank}', 'w') as out:
                 for line in said:
                     # Four passes are of this case. A line without a pass belongs to all.
                     of = re.match(r'digest (?!test)\w+ (\d+)', line)
                     if not of or (int(of[1]) - 1) // 4 == case: out.write(line)
-        found = subprocess.run([sys.executable, f'{DIGESTS}/first.py', 'mover', f'{place}/case{{rank}}', '--prompts',
-                                str(rows)], stdout=subprocess.PIPE, text=True)
+        found = subprocess.run([sys.executable, f'{DIGESTS}/first.py', 'mover', f'{place}/case{case}.{{rank}}',
+                                '--prompts', str(rows)], stdout=subprocess.PIPE, text=True)
         fine = found.returncode == end and all(word in found.stdout for word in words)
         bad += not fine
         print(f'{"ok  " if fine else "BAD "} {what}: first.py ends with {found.returncode} and says\n{found.stdout}',
               end='', flush=True)
+    if 'LOGS' in os.environ: subprocess.run(['cp', '-r', f'{place}/.', os.environ['LOGS']], check=True)
     subprocess.run(['rm', '-rf', place])
 elif kind == 'tables':
     # What is wrong with the tables of one rank, with which order it stops, and what it says.

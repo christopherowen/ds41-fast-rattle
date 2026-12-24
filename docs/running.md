@@ -288,4 +288,11 @@ tests/digests/first.py both ours.{rank}.txt theirs.{rank}.txt
 
 It says PASS, or the first pass, layer and row that differ, or which line of a log it doesn't accept.
 
-LOGSIZE
+**How large the logs get.** A digest is 17 bytes, and a pass has at most 128 rows at each of 41 places, so at most 90 KB on
+each rank. All that `ask` sends makes 0.4 MB on each rank, and the eight files have 3.3 MB, besides what the programs log
+anyway. A pass of 4 rows had 3.7 KB with stand-ins for the kernels, and one of 1 row 1.6 KB.
+
+**How much slower it is.** This is calculated, not measured. A prompt with 128 rows or more on a rank copies 215 MB on the GPU,
+and then one thread of the CPU reads them. That is about 0.07 s for the pass, most of it for the CPU. A pass of one token takes
+about 1 ms more. Both programs also need 215 MB more of the GPU's memory. So neither says how fast the engine is, and `mover`
+and the library without the patch are the ones to serve with.
