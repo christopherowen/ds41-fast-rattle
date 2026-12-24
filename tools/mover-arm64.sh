@@ -57,12 +57,16 @@ library() {
   local flags="$cross -fuse-ld=lld -g -Wall -Wextra -Wno-unused-parameter -fPIC -nostdinc++
     -isystem /usr/include/c++/13 -isystem /usr/include/x86_64-linux-gnu/c++/13 -nostdlib++"
   local cpp=$at/sysroot/usr/aarch64-linux-gnu/lib/libstdc++.so.6 traces=$here/tests/trace folder live
+  local exact="-std=c++20 -O2 -frounding-math -ffp-contract=off -w"
   local cuda="-std=c++17 -O1 -I/usr/local/cuda/include -I/usr/local/cuda/include/cccl"
-  mkdir -p "$at/lib" "$at/live/verbs"
-  clang++ $flags -std=c++20 -O2 -frounding-math -ffp-contract=off -w -c "$here/tests/ptx/interpret.cpp" \
-    -o "$at/live/interpret.o"
-  for folder in lib live; do
-    live=; [ $folder = lib ] || live="$traces/live.cpp $traces/sends.cpp $at/live/interpret.o"
+  mkdir -p "$at/lib" "$at/live/verbs" "$at/outside"
+  clang++ $flags $exact -c "$here/tests/ptx/interpret.cpp" -o "$at/live/interpret.o"
+  # The same with the interpreter in QEMU, and not in the program.
+  clang++ $flags -std=c++20 -O2 -c "$traces/outside.cpp" -o "$at/outside/interpret.o"
+  g++ $exact -march=native -fPIC -shared -static-libstdc++ -static-libgcc "$traces/inside_qemu.cpp" \
+    "$here/tests/ptx/interpret.cpp" -o "$at/outside/inside_qemu.so" -lpthread
+  for folder in lib live outside; do
+    live=; [ $folder = lib ] || live="$traces/live.cpp $traces/sends.cpp $at/$folder/interpret.o"
     clang++ $flags $cuda -shared -Wl,-soname,libcuda.so.1 "$traces"/{recorder,driver,runtime}.cpp $live "$cpp" \
       -o "$at/$folder/libcuda.so.1"
     clang++ $flags $cuda -shared -Wl,-soname,libcublasLt.so.13 -I"$traces" "$traces/cublaslt.cpp" "$cpp" \

@@ -8,11 +8,12 @@
 #   machine KERNEL COMMAND    COMMAND in an emulated computer with that kernel, in a folder with `bin`, `lib`, `parts`,
 #                             `tests/trace`, and `four` for four.py. The packs go into `/tmp/pack` there: `fake_pack.py`
 #                             makes them. The Sparks' kernel has pages of 64 KiB. It needs `boot.sh` in PATH
+# In `four`, what stands for the GPU runs outside of the emulation, see `outside.hpp`. In the last it can't.
 # All but the last need qemu-aarch64. It gives a program the pages and the order of memory of the computer on which it
 # runs, so it shows no mistake about these. The last has the right pages, but no ARM processor's order of memory either.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); at=$(realpath "$1") kind=$2; shift 2
-qemu="qemu-aarch64 -L $at/sysroot/usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=$at/lib"
+root="-L $at/sysroot/usr/aarch64-linux-gnu"; qemu="qemu-aarch64 $root -E LD_LIBRARY_PATH=$at/lib"
 script() { # NAME PROGRAM
   mkdir -p "$at/qemu"
   printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec %s %s "$@"\n' "$qemu" "$2" > "$at/qemu/$1"; chmod +x "$at/qemu/$1"
@@ -32,10 +33,11 @@ case $kind in
     # Beside the tables, `four.py` looks for the stand-in for the disk.
     mkdir "$folder/tables"; ln -s "$(realpath "$3")"/* "$folder/tables/"; shift 3
     rm -f "$folder/tables/libdisk.so"; cp "$at/live/libdisk.so" "$folder/tables/"
+    cp "$at/outside/libcuda.so.1" "$folder/"
     for each in mover ringed; do
       # The shell and QEMU can't use the libraries that `four.py` names, but the program has to.
       printf '#!/bin/sh\np=$LD_PRELOAD l=$LD_LIBRARY_PATH; unset LD_PRELOAD LD_LIBRARY_PATH\nexec %s %s "$@"\n' \
-        "qemu-aarch64 -L $at/sysroot/usr/aarch64-linux-gnu -E LD_PRELOAD=\$p -E LD_LIBRARY_PATH=\$l" \
+        "env LD_PRELOAD=$at/outside/inside_qemu.so qemu-aarch64 -B 0 $root -E LD_PRELOAD=\$p -E LD_LIBRARY_PATH=\$l" \
         "$at/target/aarch64-unknown-linux-gnu/release/$each" > "$folder/$each"; chmod +x "$folder/$each"
     done
     python3 "$here/four.py" "$folder" "$@";;
