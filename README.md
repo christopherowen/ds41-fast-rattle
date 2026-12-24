@@ -5,9 +5,9 @@ four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a 
 function states what it does, and the build fails unless a proof shows that it does that.
 
 **This has never run on a Spark, and isn't ready to.** The engine is there for plain text: four processes of it have
-served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, does the same as ds41-fast on rank 0 as far
-as the calls show, and still computes some things wrongly on the other three ranks. What isn't there: drafts, pictures, and
-answers by a grammar. What there is:
+served clients, with stand-ins for the GPUs. What drives the GPU, the `mover`, makes the same calls as ds41-fast on each of
+the four ranks. The two haven't run together. What isn't there: a ring of cables in the `mover`, the engine's drafts, its
+pictures, and answers by a grammar. What there is:
 
 | Part | What its contract says | State |
 | :--- | :--- | :--- |
@@ -242,14 +242,15 @@ all ranks got the same orders, but for those of a `Map` without memory.
   where some are connected by cables instead of a switch, and for 25 where ranks 1 to 3 were the ARM64 program in QEMU.
 - `tests/whole.py` starts the whole engine with `launch/start.sh` and is its client over HTTP. The movers are stand-ins that
   compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away, bad
-  requests, killed processes and ordinary stops: 16 of 16 tests pass, and each answer is the text that the toy gives when it is
+  requests, calls of tools, killed processes and ordinary stops. The 16 tests that were there first pass, and so does the
+  one with calls, but all 17 haven't run together. Each answer is the text that the toy gives when it is
   computed one token at a time.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 
 Not checked: anything on a DGX Spark. The processor was emulated in each of these, and no kernel has run on a GPU.
-Known to be wrong: on ranks 1 to 3 the `mover` takes some rows of a long prompt from the wrong place. Its calls were only
-compared as rank 0 until now.
+What a trace of calls can't show is which numbers the kernels then make of them. The same prompt has to go through ds41-fast
+and the port on four Sparks for that, before anybody trusts an answer.
 
 ## Building
 

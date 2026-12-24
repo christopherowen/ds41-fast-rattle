@@ -20,6 +20,7 @@
 #include <cerrno>
 #include <csignal>
 #include <fstream>
+#include <iterator>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -202,12 +203,12 @@ List with_pack(List order) {
     const std::string name = from.letters();
     if (name.rfind("toy ", 0) == 0) return order;
     std::ifstream file(name);
-    std::string line;
-    need((bool)std::getline(file, line) && line.rfind("toy ", 0) == 0, name + " isn't the pack of a toy");
+    const std::string all{std::istreambuf_iterator<char>(file), {}};
+    need(all.rfind("toy ", 0) == 0, name + " isn't the pack of a toy");
     List words(order.begin() + 2, order.begin() + 2 + 5);
-    words.push_back(line.size());
-    words.resize(words.size() + (line.size() + 3) / 4);
-    memcpy(&words[6], line.data(), line.size());
+    words.push_back(all.size());
+    words.resize(words.size() + (all.size() + 3) / 4);
+    memcpy(&words[6], all.data(), all.size());
     return message(kLoad, words);
 }
 

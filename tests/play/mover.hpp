@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 
 namespace play {
@@ -329,7 +330,7 @@ public:
         if (rounds_ > 0) return draft_on(sums);
         List tokens;
         for (size_t at = 0; at < sums.size(); ++at) {
-            tokens.push_back(bad_rows_[at] ? kAbsent : token_of(sums[at], words_));
+            tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at]));
             if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at]);
         }
         if (rank_ == 0 && breaker_ && !tokens.empty()) wrong_row(tokens);
@@ -359,6 +360,11 @@ private:
     Breaker *breaker_;
     std::map<u32, State> old_;  // what slots had before they started over, if that is to go wrong
     List answer_;
+    std::map<u64, u32> says_;  // tokens that the model is to say, by the sums of all ranks
+    u32 token_for(u64 sum) const {
+        const auto told = says_.find(sum);
+        return told == says_.end() ? token_of(sum, words_) : told->second;
+    }
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
     List asked_, asked_at_;
@@ -383,6 +389,9 @@ private:
         need(sscanf(pack.c_str(), "toy %u %u %u %u %llu", &words_, &few_, &memory_, &bad_once, &chance) >= 1
             && words_ > 0, "no such model: " + pack);
         this->chance = chance;
+        // More lines have a sum and the token that it means, for texts that the model is to say.
+        std::istringstream more(pack.substr(std::min(pack.size(), pack.find('\n'))));
+        for (u64 sum; more >> sum;) more >> says_[sum];
         pages_.resize(count_);
         loaded_ = true;
     }

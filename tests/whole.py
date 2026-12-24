@@ -9,7 +9,10 @@ wouldn't take. It needs neither a GPU nor network cards.
 
 What a client should get is computed apart: `tests/play/alone.cpp` runs the toy model one token at a time, and this
 script writes the prompts, reads the tokens and cuts the text by itself. So nothing here asks the engine what is
-right."""
+right.
+
+Environment: `SLOWER=5` gives everything five times as long. `STAND_INS` is a directory with `mover` and `alone`, if
+they are compiled already."""
 
 import codecs
 import contextlib
@@ -33,8 +36,10 @@ HERE = Path(__file__).resolve().parent
 LAUNCH = HERE.parent / 'launch'
 ENGINE = None
 PORT, MEETING = 18299, 29710
+# An emulated computer needs more time for everything: so many times as much.
+SLOWER = int(os.environ.get('SLOWER', 1))
 # The time for things that take a moment. The machine may be busy.
-SOON = 60
+SOON = 60 * SLOWER
 
 SSH = '''#!/bin/bash
 # HOST COMMAND: the host is a directory.
@@ -50,19 +55,22 @@ exec "$NODES/bin/mover" "$NODES/ring" "$@"
 # ---- The tokens of the toy
 
 START, END, PAD, FIRST = 0, 1, 2, 3
-THINK, THINK_END, SYSTEM, USER, ASSISTANT = 128798, 128799, 128802, 128803, 128804
-SPECIALS = {
+# The marks have the numbers of DeepSeek's `tokenizer.json`. The vocabulary that is built into the engine has others for
+# most of them. The file calls only these special.
+MARKS = {
     '<｜begin▁of▁sentence｜>': START, '<｜end▁of▁sentence｜>': END, '<｜▁pad▁｜>': PAD,
-    '<think>': THINK, '</think>': THINK_END,
-    '<｜System｜>': SYSTEM, '<｜User｜>': USER, '<｜Assistant｜>': ASSISTANT, '<｜deepseek_image｜>': 128815, '｜DSML｜': 128816,
-    '<｜point｜>': 129269, '<｜/point｜>': 129270, '<｜polygon｜>': 129271, '<｜/polygon｜>': 129272, '<｜box｜>': 129273,
-    '<｜/box｜>': 129274, '<｜ref｜>': 129275, '<｜/ref｜>': 129276,
+    '<｜System｜>': 128799, '<｜User｜>': 128803, '<｜Assistant｜>': 128804, '<think>': 128821, '</think>': 128822,
+    '｜DSML｜': 128825, '<｜deepseek_image｜>': 129264, '<｜/polygon｜>': 129271, '<｜polygon｜>': 129272,
+    '<｜/point｜>': 129273, '<｜point｜>': 129274, '<｜/box｜>': 129275, '<｜box｜>': 129276, '<｜/ref｜>': 129277,
+    '<｜ref｜>': 129278,
 }
+SPECIAL = {name for name, token in MARKS.items() if token <= PAD or token > 129264}
 # Each byte is a token. Those that can be read come first, so a small toy says only these.
 READABLE = [10, *range(32, 127)]
 BYTES = READABLE + [byte for byte in range(256) if byte not in READABLE]
 TOKEN_OF = {byte: FIRST + at for at, byte in enumerate(BYTES)}
-SAYS = {**{token: text.encode() for text, token in SPECIALS.items()},
+# The toy says no marks but the first three.
+SAYS = {**{MARKS[name]: name.encode() for name in list(MARKS)[:3]},
         **{token: bytes([byte]) for byte, token in TOKEN_OF.items()}}
 FEW, ALL = FIRST + len(READABLE), FIRST + 256
 
@@ -70,7 +78,7 @@ FEW, ALL = FIRST + len(READABLE), FIRST + 256
 BLANKS = '\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000' + ''.join(map(chr, range(0x2000, 0x200b)))
 
 
-def tokenizer():
+def tokenizer(marks):
     """A `tokenizer.json` without merges. A byte is written as the letter that GPT-2 has for it."""
     plain = [*range(33, 127), *range(161, 173), *range(174, 256)]
     letters, more = {}, 0
@@ -78,7 +86,7 @@ def tokenizer():
         letters[byte] = chr(byte if byte in plain else 256 + more)
         more += byte not in plain
     vocab = {letters[byte]: token for byte, token in TOKEN_OF.items()}
-    added = [{'id': token, 'content': text, 'special': True} for text, token in SPECIALS.items()]
+    added = [{'id': token, 'content': name, 'special': name in SPECIAL} for name, token in marks.items()]
     return json.dumps({'version': '1.0', 'added_tokens': added, 'model': {'type': 'BPE', 'vocab': vocab, 'merges': []}})
 
 
@@ -86,25 +94,65 @@ def tokens_of(text):
     return [TOKEN_OF[byte] for byte in text.encode()]
 
 
+def marked(marks, text):
+    """The same, but the names of marks are the marks."""
+    parts = re.split('(' + '|'.join(map(re.escape, marks)) + ')', text)
+    return [token for part in parts for token in ([marks[part]] if part in marks else tokens_of(part))]
+
+
 def text_of(tokens):
     """What the tokens say. Bytes that are no UTF-8 become U+FFFD, also if the text ends in the middle of a letter."""
     return codecs.decode(b''.join(SAYS[token] for token in tokens if token != END), 'utf-8', 'replace')
 
 
-def talk(messages, effort=None):
+def talk(marks, messages, effort=None):
     """The prompt for a conversation of a system message and turns of a user and the model."""
     out = [START]
-    if effort is not None or messages[0][0] == 'system': out.append(SYSTEM)
+    if effort is not None or messages[0][0] == 'system': out.append(marks['<｜System｜>'])
     if effort is not None:
         out += tokens_of(f'Reasoning Effort: {effort} (range 1-100, the higher the value, the more thorough the '
                          'reasoning)\n\n')
     for at, (role, text) in enumerate(messages):
-        if role == 'user': out += [USER, *tokens_of(text), ASSISTANT]
+        if role == 'user': out += [marks['<｜User｜>'], *tokens_of(text), marks['<｜Assistant｜>']]
         last = at == len(messages) - 1
-        if role == 'user': out.append(THINK if effort is not None and last else THINK_END)
+        if role == 'user': out.append(marks['<think>' if effort is not None and last else '</think>'])
         if role == 'assistant': out += [*tokens_of(text), END]
         if role == 'system': out += tokens_of(text)
     return out
+
+
+# What a prompt says about tools, from `render_tools` of ds41-fast.
+TOOLS = '''
+
+## Tools
+
+You have access to a set of tools to help answer the user's question. You can invoke tools by writing a \
+"<｜DSML｜ calls>" block like the following:
+
+<｜DSML｜ calls>
+<｜DSML｜ invoke name="$TOOL_NAME">
+<｜DSML｜ parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</｜DSML｜ parameter>
+...
+</｜DSML｜ invoke>
+<｜DSML｜ invoke name="$TOOL_NAME2">
+...
+</｜DSML｜ invoke>
+</｜DSML｜ calls>
+
+String parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, \
+objects), pass the value in JSON format and set `string="false"`.
+
+If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> \
+BEFORE any tool calls or final response.
+
+Otherwise, output directly after </think> with tool calls or final response.
+
+### Available Tool Schemas
+
+%s
+
+You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.
+'''
 
 
 class Model:
@@ -119,10 +167,12 @@ class Model:
         self.process.stdout.close()
         self.process.wait()
 
-    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END):
-        """The tokens that a request gets, with the one that ends them."""
+    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END, told=None):
+        """The tokens that a request gets, with the one that ends them. If the toy is `told` what to say, then the
+        numbers that make it do so."""
         bits = [struct.unpack('<I', struct.pack('<f', one))[0] for one in (temperature, top_p)]
         line = [self.words, most, stop, seed & 0xffffffff, seed >> 32, *bits, top_k, *prompt]
+        if told: line += [':', *told]
         with self.lock:
             print(*line, file=self.process.stdin, flush=True)
             return [int(one) for one in self.process.stdout.readline().split()]
@@ -213,6 +263,9 @@ def runs(pid):
 class Whole(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if 'STAND_INS' in os.environ:
+            cls.built = Path(os.environ['STAND_INS']).resolve()
+            return
         cls.built = Path(tempfile.mkdtemp(prefix='whole-'))
         cls.addClassCleanup(shutil.rmtree, cls.built, ignore_errors=True)
         for name, source in ('mover', 'process'), ('alone', 'alone'):
@@ -233,15 +286,16 @@ class Whole(unittest.TestCase):
             shutil.copy(ENGINE, self.home(rank) / 'ds41-run' / 'engine')
             (self.home(rank) / 'ds41-run' / 'engine').chmod(0o755)
             self.write(self.home(rank) / 'ds41-run' / 'mover', MOVER)
-            (packs / 'tokenizer.json').write_text(tokenizer())
             for name in ('pack_manifest.json', 'engram_hash_meta_1214.bin'): (packs / name).write_text(name)
             for name in (f'engram_L1_rank{rank}.bin', f'engram_L14_rank{rank}.bin'): (packs / name).write_text(name)
+        self.give(MARKS)
         # The nodes are one machine, so each rank needs an address of its own only in the list.
         self.settings = {
             'DS41_HOSTS': 'node0 node1 node2 node3', 'DS41_SSH': str(self.nodes / 'ssh'), 'NODES': str(self.nodes),
             'DS41_PEERS': ','.join([f'127.0.0.1:{MEETING}'] * 4), 'DS41_PORT': str(PORT), 'DS41_PREBOOT_COMPACT': '0',
             'DS41_MAX_SLOTS': '6', 'DS41_KV_TOKENS': '400000', 'DS41_MAX_MODEL_LEN': '100000',
-            'DS41_KV_FLOOR_MIB': '3072', 'DS41_STOP_TIMEOUT': '20', 'DS41_HEALTH_TIMEOUT': '180',
+            'DS41_KV_FLOOR_MIB': '3072', 'DS41_STOP_TIMEOUT': str(20 * SLOWER),
+            'DS41_HEALTH_TIMEOUT': str(180 * SLOWER),
         }
         self.model = None
 
@@ -264,22 +318,39 @@ class Whole(unittest.TestCase):
     def logs(self):
         return ''.join(f'\n---- rank {rank}\n{self.log(rank)[-3000:]}' for rank in range(4))
 
-    def call(self, script, *args, limit=600, **settings):
+    def call(self, script, *args, limit=600 * SLOWER, **settings):
         env = {name: value for name, value in os.environ.items() if not name.startswith('DS41_')}
         done = subprocess.run(['bash', LAUNCH / script, *args], env={**env, **self.settings, **settings},
                               capture_output=True, text=True, timeout=limit)
         return done.returncode, done.stdout + done.stderr
 
-    def start(self, words=FEW, bad=0, **settings):
-        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers."""
+    def shifted(self):
+        """The marks have neither the numbers of DeepSeek's file nor the built-in ones. The engine has 0 and 1 for the
+        start and the end of a text and 129264 for a part of an image as constants, as ds41-fast does."""
+        fixed = (START, END, PAD, 129264)
+        self.give({name: token if token in fixed else token + (7 if token < 129000 else 1)
+                   for name, token in MARKS.items()})
+
+    def give(self, marks):
+        """All ranks get a vocabulary with these marks."""
+        self.marks = marks
+        for rank in range(4):
+            (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
+
+    def start(self, words=FEW, bad=0, told=(), **settings):
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. `told` has pairs of a prompt
+        and what the toy says after it."""
+        self.model = Model(self.built / 'alone', words)
+        self.addCleanup(self.model.close)
+        # Each answer is a line of sums and tokens.
+        numbers = [self.model.says(prompt, 0, told=tokens) for prompt, tokens in told]
+        says = ''.join(' '.join(map(str, line)) + '\n' for line in numbers)
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
-                f'toy {words} 639 4294967295 {bad} 1\n')
+                f'toy {words} 639 4294967295 {bad} 1\n{says}')
         status, said = self.call('start.sh', **settings)
         self.assertEqual(status, 0, said + self.logs())
         self.assertIn('it answers', said)
-        self.model = Model(self.built / 'alone', words)
-        self.addCleanup(self.model.close)
         return said
 
     def keeper(self, rank):
@@ -306,7 +377,7 @@ class Whole(unittest.TestCase):
                     with contextlib.suppress(ProcessLookupError): os.kill(pid, signal.SIGKILL)
 
     def ends(self, pid, seconds):
-        end = time.time() + seconds
+        end = time.time() + seconds * SLOWER
         while runs(pid) and time.time() < end: time.sleep(0.05)
         self.assertFalse(runs(pid), f'process {pid} still runs' + self.logs())
 
@@ -330,7 +401,7 @@ class Whole(unittest.TestCase):
         """Compares an answer with what it should be. `cached` is how many tokens may have been there, at least."""
         if answer.status is None:
             # The engine is gone. The keepers soon write how it ended.
-            time.sleep(5)
+            time.sleep(5 * SLOWER)
             self.fail(self.logs())
         self.assertEqual(answer.status, 200, answer.bytes)
         text, thought, why, usage = getattr(self, f'{kind}_{"stream" if streams else "whole"}')(answer)
@@ -438,7 +509,7 @@ class Whole(unittest.TestCase):
             if streams: body['stream_options'] = {'include_usage': True}
         else:
             turns = [('user', prompt)] if isinstance(prompt, str) else prompt
-            tokens = talk(turns, 75 if thinks else None)
+            tokens = talk(self.marks, turns, 75 if thinks else None)
             system = [text for role, text in turns if role == 'system']
             said = [{'role': role, 'content': text} for role, text in turns if role != 'system']
             if kind == 'chat':
@@ -493,6 +564,99 @@ class Whole(unittest.TestCase):
         self.assertEqual(self.numbers()['ds41_emitted_tokens_total'] - before['ds41_emitted_tokens_total'],
                          len(want.tokens))
         self.stop()
+
+    def test_marks_with_other_numbers(self):
+        self.shifted()
+        self.start()
+        dice = random.Random(11)
+        for kind in 'text', 'chat', 'message':
+            for streams in False, True:
+                for thinks in (False, True) if kind != 'text' else (False,):
+                    with self.subTest(kind=kind, streams=streams, thinks=thinks):
+                        self.ask(dice, kind, streams, prompt=words(dice, 50), most=60, thinks=thinks)
+        turns = [('system', 'be kind'), ('user', 'yes?'), ('assistant', 'no'), ('user', 'why?')]
+        for kind in 'chat', 'message': self.ask(dice, kind, True, prompt=turns, most=60)
+        self.stop()
+
+    def test_tool_calls(self):
+        self.shifted()
+        schema = {'type': 'object', 'properties': {'name': {'type': 'string'}, 'id': {'type': 'integer'}}}
+        tool = {'name': 'look_up', 'description': 'Finds a "thing"', 'parameters': schema}
+        prompt = [START, self.marks['<｜System｜>'], *marked(self.marks, TOOLS % json.dumps(tool)),
+                  self.marks['<｜User｜>'], *tokens_of('Which one?'), self.marks['<｜Assistant｜>'], self.marks['</think>']]
+        # The same characters without the mark are no call.
+        text = ('I look.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="look_up">\n'
+                '<｜DSML｜ parameter name="name" string="true">an "übel" \\ <b>\n</｜DSML｜ parameter>\n'
+                '<｜DSML｜ parameter name="id" string="false">42</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n'
+                '<｜DSML｜ invoke name="look_up">\n<｜DSML｜ parameter name="id" string="false">[1, {"a": null}]'
+                '</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>')
+        calls = [('look_up', {'name': 'an "übel" \\ <b>\n', 'id': 42}), ('look_up', {'id': [1, {'a': None}]})]
+        plain = [*prompt[:-3], *tokens_of('!'), *prompt[-2:]]
+        self.start(told=[(prompt, [*marked(self.marks, text), END]), (plain, [*tokens_of(text), END])])
+        for asks, tokens, want in ('Which one?', prompt, ('I look.', calls)), ('Which one!', plain, (text, [])):
+            for kind in 'chat', 'message':
+                for streams in False, True:
+                    with self.subTest(asks=asks, kind=kind, streams=streams):
+                        body = {'model': 'toy', 'max_tokens': 2000, 'stream': streams, 'temperature': 0.0,
+                                'messages': [{'role': 'user', 'content': asks}]}
+                        if kind == 'chat':
+                            path, body['reasoning_effort'] = '/v1/chat/completions', 'none'
+                            body['tools'] = [{'type': 'function', 'function': tool}]
+                            if streams: body['stream_options'] = {'include_usage': True}
+                        else:
+                            path = '/v1/messages'
+                            body['tools'] = [{**{name: tool[name] for name in ('name', 'description')},
+                                              'input_schema': schema}]
+                        answer = Answer(path, body).whole()
+                        self.assertEqual(answer.status, 200, answer.bytes)
+                        said, found, why, used = getattr(self, f'calls_{kind}')(answer, streams)
+                        self.assertEqual((said, found), want)
+                        self.assertEqual(why, 'stop' if not want[1] else 'tool_calls' if kind == 'chat' else 'tool_use')
+                        self.assertEqual(used, len(tokens))
+        self.stop()
+
+    def calls_chat(self, answer, streams):
+        """The text of a chat's answer, the calls in it, why it ends, and how long the prompt was."""
+        if not streams:
+            body = json.loads(answer.bytes)
+            said, why = body['choices'][0]['message'], body['choices'][0]['finish_reason']
+            calls = [call['function'] for call in said.get('tool_calls') or []]
+            return (said.get('content') or '', [(call['name'], json.loads(call['arguments'])) for call in calls], why,
+                    body['usage']['prompt_tokens'])
+        events = [data for _, data in answer.events()]
+        self.assertEqual(events.pop(), '[DONE]')
+        text, calls, why, used = '', [], None, None
+        for event in events:
+            if event.get('usage'): used = event['usage']['prompt_tokens']
+            for choice in event['choices']:
+                why = choice['finish_reason'] or why
+                text += choice['delta'].get('content') or ''
+                for call in choice['delta'].get('tool_calls') or []:
+                    if call['index'] == len(calls): calls.append([call['function']['name'], ''])
+                    self.assertEqual(call['index'], len(calls) - 1)
+                    calls[-1][1] += call['function'].get('arguments') or ''
+        return text, [(name, json.loads(arguments)) for name, arguments in calls], why, used
+
+    def calls_message(self, answer, streams):
+        """The same of a message."""
+        why = {'end_turn': 'stop'}
+        if not streams:
+            body = json.loads(answer.bytes)
+            text = ''.join(block['text'] for block in body['content'] if block['type'] == 'text')
+            calls = [(block['name'], block['input']) for block in body['content'] if block['type'] == 'tool_use']
+            ends = why.get(body['stop_reason'], body['stop_reason'])
+            return text, calls, ends, self.message_usage(body['usage'])['prompt']
+        text, calls, ends, usage = '', [], None, {}
+        for name, data in answer.events():
+            if name == 'message_start': usage.update(data['message']['usage'])
+            if name == 'message_delta': usage.update(data['usage']); ends = data['delta']['stop_reason']
+            if name == 'content_block_start' and data['content_block']['type'] == 'tool_use':
+                calls.append([data['content_block']['name'], ''])
+            if name == 'content_block_delta':
+                if data['delta']['type'] == 'text_delta': text += data['delta']['text']
+                else: calls[-1][1] += data['delta']['partial_json']
+        calls = [(name, json.loads(arguments)) for name, arguments in calls]
+        return text, calls, why.get(ends, ends), self.message_usage(usage)['prompt']
 
     def test_a_ring_of_cables(self):
         for rank in range(4):
@@ -708,7 +872,7 @@ class Whole(unittest.TestCase):
 
     def test_a_mover_that_hangs(self):
         self.start()
-        found = self.open_ones(limit=200)
+        found = self.open_ones(limit=200 * SLOWER)
         os.kill(self.child(2, 'mover'), signal.SIGSTOP)
         self.fails_together(150)
         self.hear_of_the_end(found)
@@ -717,7 +881,8 @@ class Whole(unittest.TestCase):
         (self.home(2) / 'silent').touch()
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text('toy 99 639 9999 0 1\n')
-        status, said = self.call('start.sh', DS41_HEALTH_TIMEOUT='25', DS41_STOP_TIMEOUT='5')
+        status, said = self.call('start.sh', DS41_HEALTH_TIMEOUT=str(25 * SLOWER),
+                                 DS41_STOP_TIMEOUT=str(5 * SLOWER))
         self.assertEqual(status, 1, said)
         self.assertIn('is stopped again', said)
         self.nothing_runs()
