@@ -644,11 +644,12 @@ def as_plain(name, rust, theirs, head, k, room, cases, n, soon, real=None, **how
 
 def packed(plain):
     """Packs weights as `z2b::encode` does. The other way around is `unpacked`."""
-    n, k = plain.shape; rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]; assert count % 2 == 0
+    n, k = plain.shape; rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]; two = count // 2 * 2
     its = plain.reshape(rows, 8, count, 4, 4, 4).transpose(0, 2, 1, 4, 3, 5).reshape(rows, count, 32, 4, 4); exps = its >> 3 & 15
     order = np.argsort(-np.bincount(exps.ravel(), minlength=16), kind='stable')[:3]; codes = np.full(16, 3, np.uint32); codes[order] = 0, 1, 2; choice = codes[exps]; low = (its >> 4 & 8 | its & 7).astype(np.uint32)
     m, i = np.mgrid[:4, :4].astype(np.uint32); halves = (low << 8 * i + 4 * (m % 2)).reshape(rows, count, 32, 2, 8).sum(-1, dtype=np.uint32); coded = (choice << 4 * i + 16 * (m % 2) + 2 * (m // 2)).sum((-1, -2), dtype=np.uint32)
-    near = halves.reshape(rows, -1, 2, 32, 2).transpose(0, 1, 3, 2, 4).reshape(rows, -1, 128); panels = np.concatenate([near, coded.reshape(rows, -1, 2, 32).transpose(0, 1, 3, 2).reshape(rows, -1, 64)], -1).reshape(rows, count, 96)
+    near = halves[:, :two].reshape(rows, -1, 2, 32, 2).transpose(0, 1, 3, 2, 4).reshape(rows, -1, 128); pairs = np.concatenate([near, coded[:, :two].reshape(rows, -1, 2, 32).transpose(0, 1, 3, 2).reshape(rows, -1, 64)], -1).reshape(rows, two, 96)
+    panels = np.concatenate([pairs, np.concatenate([halves[:, two:].reshape(rows, -1, 64), coded[:, two:]], -1)], 1)  # The last panel of an odd number is by itself.
     extra, starts = [], [0]
     for r in range(rows):
         for g in range(4):
