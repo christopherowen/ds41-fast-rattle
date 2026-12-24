@@ -2,8 +2,9 @@
 //!
 //! If the other process ends, its kernel closes the connection, and `ppoll` says so at once. If the whole computer is
 //! gone, nobody closes anything. So this side's kernel asks after 5 quiet seconds, and then each second. If the other
-//! computer has said nothing for 10 seconds, or took nothing of what was sent, the connection is over, and `ppoll` says
-//! so too.
+//! computer has said nothing for 10 seconds, or took nothing of what was sent for as long, the connection is over, and
+//! `ppoll` says so too. If something is sent while the kernel asks, it can take longer than 10 seconds in all: up to 15
+//! in the tests. That rests on Linux and isn't proved.
 //!
 //! A process that is there but does nothing isn't noticed so. For that, answers have a deadline.
 

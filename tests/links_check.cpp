@@ -1,8 +1,9 @@
 // Starts four ranks as processes that talk over loopback, and tries to get them to disagree.
 //
-//   g++ -std=c++17 -O2 -I$DS41/include -I$DS41/src tests/links_check.cpp -o links_check && ./links_check COUNT SEED ./links_run
+//   g++ -std=c++17 -O2 -I$DS41/include -I$DS41/src tests/links_check.cpp -o links_check && ./links_check COUNT SEED [gone] ./links_run
 //
-// COUNT is how many clusters to start. In each, the ranks do rounds, some later than others, and one of these happens:
+// COUNT is how many clusters to start. With `gone`, a computer is gone in each of them, and nothing else is tried.
+// Otherwise the ranks do rounds in each, some later than others, and one of these happens:
 //
 // - Nothing. Every round has to work, also if a proxy hands its bytes on in small pieces.
 // - A rank is killed or halted, asked too late, or does another kind of round. The others have to answer by their
@@ -14,7 +15,7 @@
 //   all four name it.
 // - Nobody says anything for a while, and then a rank is killed, or its computer is gone: a proxy lets the kernel drop
 //   all that arrives, so nothing is answered any more. The ranks that wait for it have to notice, at once in the first
-//   case, and within 10 seconds or so in the second.
+//   case, and within 10 seconds or so in the second, or 10 after something was sent.
 //
 // Before that it compares the reader of the list of ranks with `parse_peers_csv`.
 
@@ -424,7 +425,7 @@ static pid_t proxy(u32 port, Harm harm, u32 after) {
 // ---- Rounds
 
 static u64 passed_on = 0;
-static double noticed_kill = 0, noticed_gone = 0;
+static double noticed_kill = 0, noticed_gone = 0, noticed_sending = 0, noticed_in_all = 0;
 static u64 votes_yes = 0, votes_no = 0, broken = 0, rounds = 0;
 
 static const u32 kTime = 20000;
@@ -759,7 +760,8 @@ static void see_timers(u32 port) {
 }
 
 // All wait for each other, and nobody says anything. Then a rank is gone.
-static void quiet(bool is_computer) {
+// How soon the others notice.
+static void quiet(bool is_computer, u32 most_rest = 1) {
     doing = is_computer ? "a computer is gone" : "a rank is killed while all are quiet";
     Cluster c;
     int victim = below(kRanks);
@@ -777,11 +779,14 @@ static void quiet(bool is_computer) {
     rest_ms(150);
     if (!is_computer) see_timers(c.homes[0].port);
     double begin = now_ms();
+    const double gone = begin;
     kill(is_computer ? c.helpers[0] : c.ranks[victim].pid, is_computer ? SIGUSR1 : SIGKILL);
     if (is_sending) {
         // More than the sockets hold.
-        rest_ms(50);
+        rest_ms(50 + below(most_rest));
         ask(c.ranks[0], join({10, long_time}, random_words(3000000)), long_time);
+        // The kernel's 10 seconds should begin anew with what is sent, and rank 0 has all of it only now.
+        begin = now_ms();
     }
     // Once rank 0 has noticed, it closes the links of the others.
     for (int rank = 0; rank < kRanks; ++rank) {
@@ -790,9 +795,10 @@ static void quiet(bool is_computer) {
         bool may_have_come = is_sending && rank && rank != victim;
         if (!got || got->empty() || ((*got)[0] != 0 && !may_have_come)) fail("rank " + std::to_string(rank) + " got " + (got ? show(*got) : "nothing"));
         double took = now_ms() - begin;
-        double &most = is_computer ? noticed_gone : noticed_kill;
+        double &most = is_sending ? noticed_sending : is_computer ? noticed_gone : noticed_kill;
         most = std::max(most, took);
-        if (took > (is_computer ? 16000 : 2000)) fail("rank " + std::to_string(rank) + " noticed after " + std::to_string(took) + " ms");
+        if (is_computer) noticed_in_all = std::max(noticed_in_all, now_ms() - gone);
+        if (took > (is_computer ? 13000 : 2000)) fail("rank " + std::to_string(rank) + " noticed after " + std::to_string(took) + " ms");
     }
 }
 
@@ -859,16 +865,22 @@ static void compare_lists(u32 count) {
 }
 
 int main(int count_of_args, char **args) {
-    if (count_of_args < 4) return fprintf(stderr, "links_check COUNT SEED PROGRAM\n"), 2;
+    if (count_of_args < 4) return fprintf(stderr, "links_check COUNT SEED [gone] PROGRAM\n"), 2;
+    // Only computers that are gone, since each takes 10 seconds.
+    bool only_gone = !strcmp(args[3], "gone");
     u64 count = strtoull(args[1], nullptr, 10);
     rng.seed(strtoull(args[2], nullptr, 10));
-    program = args[3];
+    program = args[count_of_args - 1];
     driver = getpid();
     setpgid(0, 0);
     signal(SIGPIPE, SIG_IGN);
-    compare_lists((u32)count * 100);
+    if (!only_gone) compare_lists((u32)count * 100);
     u64 done[11] = {};
     for (cluster = 0; cluster < count; ++cluster) {
+        if (only_gone) {
+            quiet(true, 9000);
+            continue;
+        }
         u32 what = (u32)(cluster % 11);
         ++done[what];
         switch (what) {
@@ -887,10 +899,11 @@ int main(int count_of_args, char **args) {
     }
     printf("%lu clusters, %lu rounds: %lu ranks heard yes, %lu no, and %lu broke\n", (unsigned long)count,
            (unsigned long)rounds, (unsigned long)votes_yes, (unsigned long)votes_no, (unsigned long)broken);
-    printf("%lu times words were passed on. A killed rank was noticed after %.0f ms at most, and a computer that was gone after %.0f\n",
-           (unsigned long)passed_on, noticed_kill, noticed_gone);
+    printf("%lu times words were passed on. A killed rank was noticed after %.0f ms at most\n", (unsigned long)passed_on, noticed_kill);
+    printf("A computer that was gone was noticed after %.0f ms at most, or %.0f after something was sent, and %.0f in all\n", noticed_gone,
+           noticed_sending, noticed_in_all);
     std::sort(lateness.begin(), lateness.end());
     size_t late = lateness.end() - std::upper_bound(lateness.begin(), lateness.end(), 0.0);
     printf("%zu answers, of which %zu came after their deadline: by %.1f ms at most, and all but 1 in 100 by %.1f ms\n[PASS]\n",
-           lateness.size(), late, lateness.back(), late ? lateness[lateness.size() - 1 - late / 100] : 0.0);
+           lateness.size(), late, lateness.empty() ? 0.0 : lateness.back(), late ? lateness[lateness.size() - 1 - late / 100] : 0.0);
 }
