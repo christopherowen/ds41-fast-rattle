@@ -304,21 +304,27 @@ elif kind == "late":
     def standing(seed):
         way, rank, long = ways[seed % len(ways)], seed // len(ways) % 4, seed // len(ways) // 4 % 2
         work = [f"small {[8, 40_000][long]}"] if way in ("nap host", "proxy") else \
-            [[gpu(3, 20_000, 4)], [gpu(8, 600_000, 1)]][long]
+            [[gpu(3, 20_000, 4)], [gpu(4 if way == "mesh" else 8, 600_000, 1)]][long]
         lines = ["small 8", *work, *([f"nap {rank} 25000"] if "nap" in way else []), *work * 12]
         each = {rank: {"SPARKNET_REAL": f"{folder}/sparknet_held.so", "SPARKNET_STUCK": f"{way}:4"}}
-        return way, rank, lines, *ring(["ring_rank"] * 4, lines, seed, each={} if "nap" in way else each)
+        return way, rank, long, lines, *ring(["ring_rank"] * 4, lines, seed, each={} if "nap" in way else each)
     seeds = range(seed0, seed0 + rounds)
     # They wait most of the time.
     with ThreadPoolExecutor(4) as pool:
-        for seed, (way, rank, lines, said, codes, _) in zip(seeds, pool.map(standing, seeds)):
+        for seed, (way, rank, long, lines, said, codes, _) in zip(seeds, pool.map(standing, seeds)):
             near, far = [(rank + 1) % 4, (rank + 3) % 4], (rank + 2) % 4
             end = [text.strip().splitlines()[-1] if text.strip() else "" for text in said]
             # Whoever waits for something that isn't passed on says so before the others blame that one.
             if way == "mesh": right = any(f"rank {rank} didn't pass on what rank {near[1 - i]} sent" in said[near[i]]
                 for i in range(2))
-            elif cables: right = all(f"nothing came from rank {rank} over the cable to rank {rank} (" in end[one]
-                for one in near) and f"nothing came from rank {rank}, neither way around" in end[far]
+            elif cables:
+                silent = [f"nothing came from rank {one} over the cable to rank {one} (" for one in range(4)]
+                right = all(silent[rank] in end[one] for one in near)
+                # The long operation 8 goes around the ring. There the opposite rank has only the two between to wait
+                # for, and these name the right one.
+                around = [silent[one] for one in near] if way == "nap gpu" and long else \
+                    [f"nothing came from rank {rank}, neither way around"]
+                right = right and all(text in end[far] for text in around)
             # Through a switch some exchanges go in turns, so one rank may wait for one that waits for this one.
             else: right = sum(f"nothing came from rank {rank}," in end[one] or f"exchange with rank {rank} " in end[one]
                 for one in [*near, far]) >= 2

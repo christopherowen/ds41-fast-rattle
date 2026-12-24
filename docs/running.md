@@ -246,7 +246,8 @@ What to do:
    `sparknet-proxy` and `sparknet-mesh` keep to the CPUs of `DS41_SPARKNET_PROXY_CPU`, and nothing else should be bound to these.
 
 **If the ranks name different ones, believe the one with the lowest number of an operation or exchange.** A rank that waits sends
-nothing more, so the others soon wait for it and name it, although it isn't the cause. The ring's thread writes such a line to the
+nothing more, so the others soon wait for it and name it, although it isn't the cause. If the numbers are the same, follow the
+names: if rank 1 waits for rank 2, and rank 2 for rank 3, then it is rank 3. The ring's thread writes such a line to the
 log after 3 s already, before any rank gives up. So the first line of this kind in the four logs is the one to go by:
 
 ```sh
