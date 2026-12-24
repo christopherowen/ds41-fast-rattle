@@ -13,10 +13,10 @@ ghost { from Rattle.orders.specs use message_fits };
 ghost { from Rattle.orders.types use Order as OrderOf };
 ghost {
     from Rattle.guesses.specs use
-        All_served, Asked_right, Each_inside, Empty, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of,
-        counted_of, drafting_of, drawn, ends_same, first_source, fits, guessed, heard_of, known, lesser, matching,
-        of_one, place_of, plain, plan_of, planned, ready_from, rows_after, rows_free, settled, slots_fit, slots_of,
-        sources_of, stay, tail_from, use_of
+        All_served, Asked_right, Each_inside, Empty, Good, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of,
+        best_depth, counted_of, drafting_of, drawn, ends_same, first_source, fits, flat, guessed, heard_of, known,
+        lesser, live, matching, of_one, place_of, plain, plan_of, planned, ready_from, rows_after, rows_free, settled,
+        slots_fit, slots_of, sources_of, stay, tail_from, use_of
 };
 ghost { from native.List use drop, length, take };
 
@@ -25,10 +25,12 @@ use chances::{heat_of, read, Heat};
 use copies::Copy;
 use drafts::plan as shared;
 use drafts::{cut, deepest, Cut, Limits, Request, Source};
+use earns::Earned;
 use misses::{Guess, Miss};
 use orders::{message, Answer, Drafting, Likely, Order, Sample, SLOTS};
 use std::mem;
 use std::vec::Vec;
+use tree::greedy;
 
 /// No pass has more rows.
 const ROWS: u32 = 192;
@@ -40,6 +42,8 @@ const ROWS_OF_TWO: u32 = 12;
 const SEEN: usize = 64;
 /// `StaticSpecCostTable`: what a row takes in microseconds.
 const ROW: u32 = 1750;
+/// Where `tree` has no token.
+const NONE: u32 = 0xffff_ffff;
 
 /// A slot that writes, before a pass.
 #[derive(Drop)]
@@ -62,6 +66,7 @@ struct Beside {
     id: u64,
     alone: Alone,
     miss: Miss,
+    earned: Earned,
 }
 
 /// What a pass checks for a slot.
@@ -76,6 +81,9 @@ struct Plan {
     own: u32,
     /// Its eight numbers of `Cut`, or none if it writes alone.
     chances: Vec<u32>,
+    /// What the pass takes in microseconds if it checks these drafts and nothing else, or 0 if `tree` didn't choose
+    /// them.
+    time: u32,
 }
 
 /// What the drafter was asked.
@@ -197,9 +205,9 @@ fn use_of(writer: &Writer) -> u32
 /// A slot has this writer now. If that isn't the request that it had, everything begins anew from the text.
 #[total]
 fn serve(request: &mut Request, beside: &mut Beside, writer: &Writer)
-    requires { Whole request.old × Alone_right beside.old.alone × length writer.now.text.now ≤ 4294967295 }
+    requires { Whole request.old × Good beside.old × length writer.now.text.now ≤ 4294967295 }
     ensures whole { Whole request.new }
-    ensures right { Alone_right beside.new.alone }
+    ensures right { Good beside.new }
     ensures is { Served writer.now request.old beside.old request.new beside.new }
 {
     if fits(request, beside, writer) {
@@ -208,15 +216,15 @@ fn serve(request: &mut Request, beside: &mut Beside, writer: &Writer)
     }
     let at = if writer.text.len() == 0 { 0 } else { (writer.text.len() - 1) as u32 };
     *request = Request::new(writer.text, heat_of(writer.sample.temperature), at, use_of(writer));
-    *beside = Beside { id: writer.id, alone: Alone::new(), miss: Miss::new() };
+    *beside = Beside { id: writer.id, alone: Alone::new(), miss: Miss::new(), earned: Earned::new() };
 }
 
 /// Nobody writes in a slot any more.
 #[total]
 fn leave(request: &mut Request, beside: &mut Beside)
-    requires { Whole request.old × Alone_right beside.old.alone }
+    requires { Whole request.old × Good beside.old }
     ensures whole { Whole request.new }
-    ensures right { Alone_right beside.new.alone }
+    ensures right { Good beside.new }
     ensures is { request.new.at ≡ 0 }
     ensures same { request.old.at ≡ 0 → (request.new ≡ request.old) × (beside.new ≡ beside.old) }
 {
@@ -224,7 +232,7 @@ fn leave(request: &mut Request, beside: &mut Beside)
         return;
     }
     *request = Request::new(&[], Heat::Greedy, 0, 0);
-    *beside = Beside { id: 0, alone: Alone::new(), miss: Miss::new() };
+    *beside = Beside { id: 0, alone: Alone::new(), miss: Miss::new(), earned: Earned::new() };
 }
 
 /// Whether each writer has a slot and a text, and there are no more of them than a pass may have rows.
@@ -378,8 +386,8 @@ fn drawn(temperature: u32) -> bool
     0 < temperature && temperature < 0x8000_0000
 }
 
-/// How many of one slot's drafts stay, by how likely each of them is: the drafter's own number and that of the draw,
-/// after the last miss has had its say.
+/// How many of one slot's drafts stay if its tokens are drawn, by how likely each of them is: the drafter's own number
+/// and that of the draw, after the last miss has had its say.
 #[total]
 fn stay(miss: &Miss, at: u32, temperature: u32, drafts: &[u32], sure: &[u32], seen: &[u32], others: &[Likely]) -> u32
     ensures is { result ≡ stay miss.now at temperature drafts.now sure.now seen.now others.now }
@@ -394,6 +402,57 @@ fn stay(miss: &Miss, at: u32, temperature: u32, drafts: &[u32], sure: &[u32], se
     keep(sure.as_slice(), raised(guesses.as_slice()).as_slice(), temperature)
 }
 
+/// Whether a float isn't below 0, and is a number. The drafter gives such numbers, or none at all.
+#[total]
+fn live(bits: u32) -> bool
+    ensures { result ≡ live bits }
+{
+    bits <= 0x7f80_0000 || bits == 0x8000_0000
+}
+
+/// The second and the third choices as `tree` reads them: each token, and the bits of its chance.
+#[total]
+fn flat(others: &[Likely]) -> Vec<u32>
+    ensures is { result ≡ flat others.now }
+    ensures count { length result ≡ 2 * length others.now }
+{
+    let mut all = Vec::new();
+    for other in others {
+        all.push(if let Some(token) = other.token { token } else { NONE });
+        all.push(other.chance);
+    }
+    all
+}
+
+/// How many drafts of a slot that writes alone stay if its tokens are the likeliest ones, and what the pass takes: the
+/// depth of `tree::greedy`, without a branch. `lonely` says that there is no other request at all. Without a number
+/// for the first draft all of them stay, and the time is 0.
+#[total]
+fn best_depth(
+    beside: &Beside,
+    at: u32,
+    drafts: &[u32],
+    sure: &[u32],
+    seen: &[u32],
+    others: &[Likely],
+    lonely: bool,
+) -> (u32, u32)
+    requires { Good beside.now }
+    ensures is { result ≡ best_depth beside.now at drafts.now sure.now seen.now others.now lonely }
+    ensures few { result.0 ≤ length drafts.now }
+{
+    let count = drafts.len();
+    if count == 0 || count > DRAFTS as usize || sure.len() < count || seen.len() < count || others.len() < 2 * count
+        || !live(sure[0])
+    {
+        return (at_most(count, 4_294_967_295), 0);
+    }
+    let (sure, seen, others) = (part(sure, 0, count), part(seen, 0, count), flat(part(others, 0, 2 * count)));
+    let (worth, extra, tested) = (beside.earned.worth(), extra_of(at), beside.alone.tested());
+    let plan = greedy(drafts, sure, seen, others.as_slice(), false, worth, extra, lonely, tested);
+    (plan.tree.depth, plan.time)
+}
+
 #[total]
 fn numbers(list: &[u32]) -> Vec<Option<u32>>
     ensures is { result ≡ Rattle.guesses.specs.numbers list.now }
@@ -406,8 +465,8 @@ fn numbers(list: &[u32]) -> Vec<Option<u32>>
     all
 }
 
-/// The raised chances of the drafter's own tokens. Where the drafter gave no number, it counts as 0, or as what the last
-/// miss makes of 0. `calibrate_tree_probs` does the same before `dual_conf_prefix_limit` sees them.
+/// The raised chances of the drafter's own tokens. Where the drafter gave no number, it counts as 0, or as what the
+/// last miss makes of 0. `calibrate_tree_probs` does the same before `dual_conf_prefix_limit` sees them.
 #[total]
 fn raised(guesses: &[Guess]) -> Vec<Option<u32>>
     ensures is { result ≡ Rattle.guesses.specs.raised guesses.now }
@@ -466,11 +525,14 @@ struct Counted {
     chances: Vec<u32>,
     /// Text may follow them: none was left out because it was unlikely.
     whole: bool,
+    /// `Plan::time` of the only slot.
+    time: u32,
 }
 
 impl Asked {
     /// The drafts of each slot, once it is known how many of them are checked. `heard` are the drafter's tokens, for
-    /// each slot that it worked for as many as for the deepest. `whole` says that text may follow them.
+    /// each slot that it worked for as many as for the deepest. `whole` says that text may follow them, and `time` is
+    /// that of `tree`.
     #[total]
     fn plans(
         &self,
@@ -480,13 +542,14 @@ impl Asked {
         chances: &[u32],
         heard: &[Option<u32>],
         whole: bool,
+        time: u32,
     ) -> Vec<Plan>
         requires {
             All_there requests.now self.now.who × (length self.now.sources ≡ length self.now.who)
               × (length counts.now ≡ length self.now.who)
         }
         ensures is {
-            result ≡ planned self.now requests.now limits counts.now chances.now heard.now whole
+            result ≡ planned self.now requests.now limits counts.now chances.now heard.now whole time
         }
     {
         let deep = deepest(self.sources.as_slice()) as usize;
@@ -515,6 +578,7 @@ impl Asked {
                 drafts,
                 own,
                 chances: copied(part(chances, 0, DRAFTS as usize)),
+                time,
             });
             chances = part(chances, DRAFTS as usize, chances.len());
             index += 1;
@@ -554,9 +618,9 @@ fn learn(
     tokens: &[u32],
     more: u32,
 )
-    requires { Whole request.old × Alone_right beside.old.alone }
+    requires { Whole request.old × Good beside.old }
     ensures whole { Whole request.new }
-    ensures right { Alone_right beside.new.alone }
+    ensures right { Good beside.new }
     ensures is { Learns request.old beside.old plan.now checked chosen.now tokens.now more request.new beside.new }
 {
     let drafts = part(plan.drafts.as_slice(), 0, lesser(checked, DRAFTS) as usize);
@@ -576,6 +640,10 @@ fn learn(
         beside.miss.learn(at, known(chosen).as_slice(), right);
     } else {
         beside.miss.forget();
+    }
+    // `topology_matched`: the pass checked what `tree` had chosen, and no text after it.
+    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
     }
     let more = lesser(more, 900_000) + ROW * (all - own);
     request.learn(plan.source, plan.chances.as_slice(), own, accepted, more, tokens);
@@ -631,6 +699,7 @@ fn no_plan() -> Plan
         drafts: Vec::new(),
         own: 0,
         chances: Vec::new(),
+        time: 0,
     }
 }
 
@@ -643,7 +712,7 @@ impl Guesses {
         let (mut requests, mut beside, mut slot) = (Vec::new(), Vec::new(), 0);
         while slot < SLOTS {
             requests.push(Request::new(&[], Heat::Greedy, 0, 0));
-            beside.push(Beside { id: 0, alone: Alone::new(), miss: Miss::new() });
+            beside.push(Beside { id: 0, alone: Alone::new(), miss: Miss::new(), earned: Earned::new() });
             slot += 1;
         }
         Guesses { limits, turn: 0, requests, beside, plans: Vec::new(), asked: None }
@@ -749,20 +818,24 @@ impl Guesses {
                 self.limits,
                 (self.turn % 4_294_967_296) as u32,
             );
-            return Counted { counts, chances, whole: true };
+            return Counted { counts, chances, whole: true, time: 0 };
         };
         let count = source.count();
-        let few = if let Source::Drafter(_) = *source {
+        let (few, time) = if let Source::Drafter(_) = *source {
             let drafts = known(part(heard, 0, count as usize));
-            let at = self.requests[*slot].at();
-            stay(&self.beside[*slot].miss, at, asked.temperature, drafts.as_slice(), sure, seen, others)
+            let (at, beside) = (self.requests[*slot].at(), &self.beside[*slot]);
+            if drawn(asked.temperature) {
+                (stay(&beside.miss, at, asked.temperature, drafts.as_slice(), sure, seen, others), 0)
+            } else {
+                best_depth(beside, at, drafts.as_slice(), sure, seen, others, asked.held == 1)
+            }
         } else {
-            count
+            (count, 0)
         };
         let mut counts = Vec::new();
         counts.push(few);
         // `sam_chain_k_limit`: no text follows the drafts of a slot that writes alone, if its tokens are drawn.
-        Counted { counts, chances: Vec::new(), whole: few == count && !drawn(asked.temperature) }
+        Counted { counts, chances: Vec::new(), whole: few == count && !drawn(asked.temperature), time }
     }
 
     #[total]
@@ -777,9 +850,10 @@ impl Guesses {
         requires { Right self.now × Asked_right asked.now }
         ensures { result ≡ settled self.now asked.now heard.now sure.now seen.now others.now }
     {
-        let Counted { counts, chances, whole } = self.counted(asked, heard, sure, seen, others);
+        let Counted { counts, chances, whole, time } = self.counted(asked, heard, sure, seen, others);
         let whole = whole && asked.held <= 2;
-        asked.plans(self.requests.as_slice(), self.limits, counts.as_slice(), chances.as_slice(), heard, whole)
+        let requests = self.requests.as_slice();
+        asked.plans(requests, self.limits, counts.as_slice(), chances.as_slice(), heard, whole, time)
     }
 
     /// The answer to the order of `plan`. It is false if the lists don't have the lengths that the order asked for, or

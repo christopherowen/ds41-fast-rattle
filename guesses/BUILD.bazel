@@ -7,8 +7,10 @@ rattle_library(
         "//chances",
         "//copies",
         "//drafts",
+        "//earns",
         "//misses",
         "//orders",
+        "//tree",
         "@rattle//library/std",
     ],
 )
