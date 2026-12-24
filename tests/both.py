@@ -233,6 +233,17 @@ class Switch(whole.Whole):
         self.fine()
         self.went('Keep', 'Restore')
 
+    def test_drafts(self):
+        """Requests that write for longer, first alone and then two at once. An engine without drafts has nothing to show
+        here."""
+        self.start()
+        self.ask('once upon a time', 24, 'alone')
+        both = [Answer('/v1/completions', self.body(text, 12), limit=1500) for text in ('one', 'the other one')]
+        for answer in both: self.gets(answer, 12, 'one of two')
+        self.stop()
+        self.fine()
+        self.went('Draft')
+
     def test_a_dead_mover(self):
         """The mover of rank 2 is killed while a request runs. The client gets an error, and all processes end. Who
         starts it again too early is told so, and after that it works."""
