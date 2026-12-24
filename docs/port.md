@@ -521,16 +521,17 @@ lists, small numbers and names in an object, the most was 2.1 GB.
 
 ### Speed: what grows with the requests
 
-These are instructions of rank 0, with the ARM64 engine d6003fcb…, `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and
-64 slots. *Counted* is what QEMU's user mode ran. *Reckoned* follows from the counts for one page, token or byte, for sizes that
-nobody ran, or from reading the source where it says so. The times take 2.6 to 11.7 billion instructions for a second. That is
-an estimate too, and nobody has measured it on a Spark.
+These are instructions of rank 0, with `DS41_KV_TOKENS=20971520` (819,200 pages in 400 slabs) and 64 slots. Passes and the
+tokenizer were counted twice: with the ARM64 engine ff8aeeb7…, which looked at all pages in each pass, and with cea02e24…, which
+doesn't. The other rows are of an older one, d6003fcb…, without drafts. *Counted* is what QEMU's user mode ran. *Reckoned*
+follows from the counts for one page, token or byte, for sizes that nobody ran, or from reading the source where it says so. The
+times take 2.6 to 11.7 billion instructions for a second. That is an estimate too, and nobody has measured it on a Spark.
 
 | What | Counted | Reckoned |
 |---|---|---|
-| **Each pass**, all of it: up to the next order, and then the text and the sockets. It looks at every page that running requests hold, and a request gets its pages for the prompt and `max_tokens` when it comes in | One text of 200 tokens: 2.7 million. One of 100,000 tokens: 6.6. 6 of 16,000: 15.8. 32 of 200 with `max_tokens` 8,000: 27.2 to 28.4 | 2.2 million, 0.48 for each running request, and 0.001 for each page. 64 short chats: 53 million, 5 to 20 ms. All pages held: 0.8 billion, 0.07 to 0.3 s |
-| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 14,434 for a byte, and 12,940 if the same text came before. 131 KB: 1.9 billion | 100,000 tokens: 0.4 to 1.6 s. 1,000,000 tokens: 4 to 16 s |
-| `tokens::kind_of`, a tenth of that | 1,419 for a character that wasn't kept from before | ASCII has a table since then. How much that leaves isn't counted yet |
+| **Each pass**, all of it: up to the next order, and then the text and the sockets. A request gets its pages for the prompt and `max_tokens` when it comes in, and they are looked at only before its first pass | 6 texts of 16,000 tokens: 11.0 to 11.3 million, and 21.6 to 21.9 before. 16 of 200 with `max_tokens` 8,000: 20.2 to 20.7. 32 of these: 36.5 to 37.7, and 49.9 to 51.2 before | 5 million, and 1 for each running request. 64 short chats: 69 million, 6 to 27 ms. Pages add nothing now. Before, each added 0.001, so 0.8 billion for all of them, 0.07 to 0.3 s |
+| **A prompt**, from text to tokens, in one go. No other stream gets on meanwhile | 13,197 for a byte, and 11,646 if the same text came before. 14,545 and 12,940 without the table for ASCII. 131 KB: 1.7 billion | 100,000 tokens: 0.3 to 1.5 s. 1,000,000 tokens: 3 to 15 s |
+| `tokens::kind_of`, 0.9 % of that | 120 for an ASCII character, from a table. 1,419 without it, a tenth of all | Other characters still take about 1,400 |
 | **A request that gets a slot**: `begin::donors` copies the prompts of all that run, twice | 6 of 16,000 tokens: 65 million, 335 for a token and copy | 32 of 100,000: 2.1 billion, 0.2 to 0.8 s |
 | **A request that waits for pages** while a slot is free: the same copies before every pass | | From reading: 0.6 to 2.7 s for each pass if long prompts fill all pages |
 | **Slabs that get memory** | 4 slabs at the start: 1.9 billion before `split` began at the end of the list, and a few million since | 1 million for a slab |
