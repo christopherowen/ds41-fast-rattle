@@ -14,7 +14,6 @@ mod bands;
 pub mod experts;
 pub mod mixes;
 pub mod plan;
-pub mod search;
 
 use crate::check;
 use crate::device::{Device, Event};
@@ -101,7 +100,7 @@ impl Long {
 impl Layers {
     /// A layer whose rows are in two batches. `forward_prefill_pingpong_range`.
     pub(crate) fn run_two(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &Pass, engram: &mut Engram,
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, engram: &mut Engram,
     ) -> Result<()> {
         let Self { rows, attention, experts, long } = self;
         let (number, layer, pairs) = (half.layer, &weights.layers[half.layer], &mut experts.pairs);

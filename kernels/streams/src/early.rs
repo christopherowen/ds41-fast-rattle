@@ -19,11 +19,11 @@ const WORDS: usize = 128;
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Accepted {
-    count: u32,
-    row: [u32; STAGED],
-    slot: [u32; STAGED],
+    pub count: u32,
+    pub row: [u32; STAGED],
+    pub slot: [u32; STAGED],
     /// The row's position in its ring.
-    at: [u32; STAGED],
+    pub at: [u32; STAGED],
 }
 
 #[cuda_module]

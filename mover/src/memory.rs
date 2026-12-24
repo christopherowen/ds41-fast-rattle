@@ -51,10 +51,49 @@ unsafe impl Plain for ds41_prefill::attention::Coded {}
 unsafe impl Plain for ds41_prefill::attention::Entry {}
 // SAFETY: 32 heads with 128 codes and four scales each, all in words, with a size of 2176.
 unsafe impl Plain for ds41_attention::top_keys::Query {}
+// SAFETY: these are arrays of bytes, aligned as the array of the whole is.
+unsafe impl Plain for ds41_attention::key_scores::KeyPage {}
+
+/// Structs of attention's kernels that have only numbers in them, and how many bytes these take. If a struct is as
+/// large, it has no gaps.
+macro_rules! plain_structs {
+    ($($name:path: $bytes:expr;)+) => {$(
+        const _: () = assert!(size_of::<$name>() == $bytes);
+        // SAFETY: every pattern of bits is a number, and the line above says that there is nothing between them.
+        unsafe impl Plain for $name {}
+    )+};
+}
+plain_structs! {
+    ds41_attention::flash::Entry: 64 * 4 + 32;
+    ds41_attention::top_keys::Groups: 1 + 33;
+    ds41_attention::verify::Share: 3 * 8 + 2 * 4;
+    ds41_attention::verify::Candidate: 2 * 8 + 2 * 4;
+    ds41_attention::verify::Packet: 24 + 10 * 8 + 8;
+    ds41_attention::verify::Weights: 4 * 8 * 8 + 3 * 9 * 8 + 2 * 4;
+    ds41_attention::verify::Verdict: 6 * 4 + 3 * 9 * 8;
+    ds41_attention::verify::Support: 8 * 4 + 32 * 4 + 2 * 32 * 8;
+    ds41_attention::verify::ForkShare: 32 * 8 + 2 * 8 + 4 * 4;
+    ds41_attention::verify::Decision: 6 * 4 + 7 * 8;
+    ds41_draft_body::forks::Forks: (3 + 4 + 4 + 5) * 4;
+}
 // SAFETY: a word and two halves of one.
 unsafe impl Plain for ds41_prefill::routes::Work {}
 // SAFETY: a score, a token and a word that is zero, with a size of 16.
 unsafe impl Plain for ds41_core::slots::Candidate {}
+// SAFETY: arrays of words, two of long words that start at a multiple of 8, and the words that fill 64 bytes.
+unsafe impl Plain for ds41_draft_body::setup::Batch {}
+// SAFETY: two words.
+unsafe impl Plain for ds41_draft_body::setup::Tile {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_draft_head::heads::Tile {}
+// SAFETY: 64 words and 32 halves of one.
+unsafe impl Plain for ds41_draft_head::heads::Draft5 {}
+// SAFETY: words, with four bytes for `switched`, `count` and `flags`, and a size of 48.
+unsafe impl Plain for ds41_draft_body::choice::Choice {}
+// SAFETY: twelve words.
+unsafe impl Plain for ds41_draft_body::logits::Choice {}
+// SAFETY: 28 words.
+unsafe impl Plain for ds41_draft_body::picks::Found {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
@@ -69,6 +108,8 @@ pub unsafe trait Shared: 'static {}
 unsafe impl<T: Plain> Shared for ds41_ring::span::Word<T> {}
 // SAFETY: the same.
 unsafe impl<T: Plain> Shared for ds41_moe::span::Word<T> {}
+// SAFETY: the same.
+unsafe impl<T: Plain> Shared for ds41_draft_body::parts::Word<T> {}
 
 macro_rules! shared {
     ($($kind:ty)+) => {
@@ -82,11 +123,16 @@ shared! {
     SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
+    ds41_ring::wait::Cursor
+    ds41_streams::ends::Meeting
     ds41_streams::wire::Waves
+    ds41_draft_body::ring::State
     ds41_moe::ring::Control
     ds41_moe::ring::State
     ds41_moe::wire::Waves
     ds41_draft_body::setup::Draft5
+    ds41_draft_body::ring::Control
+    ds41_draft_body::choice::Mailbox
 }
 
 /// Bytes on the GPU, as cuda-core wants to know them.
@@ -526,27 +572,60 @@ fn cast<T: Plain, U: Plain>(view: DeviceBuffer<T>) -> Result<DeviceBuffer<U>> {
     Ok(unsafe { DeviceBuffer::from_storage(view.into_storage(), bytes / size_of::<U>()) }?)
 }
 
+/// Some of the elements, as others.
+fn some<T: Plain, U: Plain>(view: &DeviceBuffer<T>, range: impl RangeBounds<usize>) -> Result<DeviceBuffer<U>> {
+    let (from, len) = part(range, view.len(), "a part of a buffer")?;
+    let raw = view.storage().slice_bytes(from * size_of::<T>(), len * size_of::<T>())?;
+    // SAFETY: any bytes are a `T`, by `Plain`, and the part was written before if the whole was.
+    cast(unsafe { DeviceBuffer::<T>::from_storage(raw, len) }?)
+}
+
+impl<T: Plain> Read<'_, T> {
+    /// Some of the elements, as others.
+    pub fn part<U: Plain>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, U>> {
+        Ok(Read { view: some(self, range)?, from: PhantomData })
+    }
+
+    /// The same part for a launch that comes later.
+    ///
+    /// # Safety
+    /// The buffer is a `Fixed` one: it is there until the process ends, and nobody writes it.
+    pub unsafe fn stays(&self) -> Result<Read<'static, T>> {
+        Ok(Read { view: some(self, ..)?, from: PhantomData })
+    }
+}
+
+impl<T: Plain> Write<'_, T> {
+    /// Some of the elements, as others. While anybody has them, nobody else gets any.
+    pub fn part<U: Plain>(&mut self, range: impl RangeBounds<usize>) -> Result<Write<'_, U>> {
+        Ok(Write { view: some(self, range)?, from: PhantomData })
+    }
+
+    /// The same for a launch that only reads them.
+    pub fn seen<U: Plain>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, U>> {
+        Ok(Read { view: some(self, range)?, from: PhantomData })
+    }
+}
+
 impl<'a, T: Plain> Read<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Read<'a, U>> {
         Ok(Read { view: cast(self.view)?, from: PhantomData })
+    }
+
+    /// Some of its bytes, as other elements.
+    pub fn bytes<U: Plain>(self, bytes: Range<usize>) -> Result<Read<'a, U>> {
+        let (from, count) = part(bytes, self.view.num_bytes(), "a part of a buffer")?;
+        check!(count.is_multiple_of(size_of::<U>()), "{count} bytes aren't whole elements of {}", size_of::<U>());
+        let all = self.view.into_storage();
+        // SAFETY: the part is inside of what this has, and any bytes are a `U`. `from_storage` checks the alignment.
+        let view = unsafe { DeviceBuffer::from_storage(all.slice_bytes(from, count)?, count / size_of::<U>()) }?;
+        Ok(Read { view, from: PhantomData })
     }
 }
 
 impl<'a, T: Plain> Write<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Write<'a, U>> {
         Ok(Write { view: cast(self.view)?, from: PhantomData })
-    }
-
-    /// A part of it, for a launch that writes nothing else.
-    pub fn part(&mut self, range: impl RangeBounds<usize>) -> Result<Write<'_, T>> {
-        let (from, len) = part(range, self.view.len(), "a part of a buffer")?;
-        let start = self.view.cu_deviceptr() + (from * size_of::<T>()) as u64;
-        let bytes = len * size_of::<T>();
-        let whole = Bytes { start, bytes, context: self.view.context().clone() };
-        // SAFETY: the part is inside of what this has, any bytes are a `T`, and nobody can use the rest while the part
-        // borrows it.
-        let view = unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(whole), bytes), len) }?;
-        Ok(Write { view, from: PhantomData })
     }
 
     /// For a kernel whose threads all write to it, with atomics.
@@ -812,6 +891,11 @@ impl Device {
 
 impl Words {
     pub fn read(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, SystemAtomicU32>> {
+        self.shared(range)
+    }
+
+    /// The same as other elements, for a kernel that knows what is where.
+    pub fn shared<T: Shared>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
         let (from, len) = part(range, self.here.len(), &self.open.name)?;
         self.open.part(from * 4..(from + len) * 4)
     }

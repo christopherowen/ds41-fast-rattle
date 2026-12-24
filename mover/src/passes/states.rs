@@ -8,7 +8,7 @@
 use crate::check;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::layers::{EPSILON, Form, Halves, Rows};
+use crate::layers::{EPSILON, Form, Halves, Rows, SHARED_OUTPUTS};
 use crate::memory::Fixed;
 use crate::model::{HIDDEN, LAYERS, RANKS, TAPS, WINDOW};
 use crate::pass::{Part, Pass};
@@ -48,10 +48,11 @@ pub fn keep_means(
         )?;
         return Ok(());
     }
-    // Each rank finds the means of its own block, and gets the others.
+    // Each rank finds the means of its own block, and gets the others. They stand where attention had its outputs.
+    let start = rows.scale.len() * SHARED_OUTPUTS;
     let own = half.own(rank, half.from);
     let each = count.div_ceil(RANKS);
-    let place = |row: usize| (row - half.from) * HIDDEN * size_of::<u16>();
+    let place = |row: usize| start + (row - half.from) * HIDDEN * size_of::<u16>();
     if !own.is_empty() {
         program.mean_tap(
             stream,
@@ -69,11 +70,11 @@ pub fn keep_means(
         )?;
     }
     let made = RANKS * each * HIDDEN * size_of::<u16>();
-    ring.gather(stream, &mut stream.write(&mut rows.shared, ..made)?)?;
+    ring.gather(stream, &mut stream.write(&mut rows.shared, start..start + made)?)?;
     program.place_taps(
         stream,
         &*kernels.two(blocks, [256, 1], |shape| program.prepare_place_taps(shape))?,
-        &*stream.read(&rows.shared, ..count * HIDDEN * size_of::<u16>())?.of()?,
+        &*stream.read(&rows.shared, start..start + count * HIDDEN * size_of::<u16>())?.of()?,
         &last,
         &mut all,
         &mut end,

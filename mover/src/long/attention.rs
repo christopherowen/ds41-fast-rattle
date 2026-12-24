@@ -107,7 +107,7 @@ impl Long {
     #[allow(clippy::too_many_arguments)]
     pub fn attend(
         &mut self, on: On<'_>, rows: &mut Rows, attention: &mut Attention, layer: &Layer, number: usize, batch: &Batch,
-        slots: &mut Slots, pass: &Pass,
+        slots: &mut Slots, pass: &mut Pass,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (own, m) = (batch.own.clone(), batch.own.len());

@@ -438,6 +438,7 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
 | `front/src/main.rs:931`, `:941` | A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
 | `front/src/main.rs:7721`, `:7730` | Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
+| `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
 | `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
 
 ## Kernels that nothing launches

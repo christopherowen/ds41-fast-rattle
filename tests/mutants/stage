@@ -1,0 +1,287 @@
+if slab as usize >= this.mapped.len() || this.mapped[slab as usize] {
+=>
+if slab as usize >= this.mapped.len() {
+----
+        page < self.pages && slab < self.mapped.len()
+=>
+        slab < self.mapped.len()
+----
+(self.has_memory(copied.from) && self.has_memory(copied.to) && copied.from != copied.to)
+=>
+(self.has_memory(copied.from) && self.has_memory(copied.to))
+----
+            && !in_fork(&self.forked, slot)
+
+=>
+
+
+----
+        if is_half(&this.half, slot) {
+            this.half = None;
+        }
+        this
+
+=>
+        this
+
+----
+(known.unsure || one.rows == known.rows)
+=>
+known.unsure
+----
+            let is_there = (one.slot as usize) < this.slots.len() && !in_fork(&this.forked, one.slot);
+=>
+            let is_there = (one.slot as usize) < this.slots.len();
+----
+one.rows <= known.rows && is_end
+=>
+is_end
+----
+            if slot as usize >= this.slots.len() || in_fork(&this.forked, slot) {
+=>
+            if slot as usize >= this.slots.len() {
+----
+Some(self.put(slot, Known { length: from, kept, ..fresh() }))
+=>
+Some(self.put(slot, Known { length: from, ..fresh() }))
+----
+        if known.last > 0 {
+            return None;
+        }
+
+=>
+
+----
+        if let Some(_) = self.forked {
+            return None;
+        }
+
+=>
+
+----
+known.window && known.whole <= known.length && base == known.length
+=>
+known.window && base == known.length
+----
+            most = 1;
+
+=>
+
+----
+one.slot != slot && !is_half(&self.half, one.slot)
+=>
+one.slot != slot
+----
+        let before = one.depth + 1;
+
+=>
+        let before = one.depth;
+
+----
+            if !(forked.ran && 0 < kept && kept <= length
+=>
+            if !(0 < kept && kept <= length
+----
+forked.ran && 0 < kept && kept <= length
+=>
+forked.ran && 0 < kept
+----
+join_known(length - kept,
+=>
+join_known(kept,
+----
+            this = this.put(one.slot, fresh());
+        }
+        Some(this)
+    }
+
+    // ## Checkpoints
+=>
+        }
+        Some(this)
+    }
+
+    // ## Checkpoints
+----
+self.is_whole(slot) && has_all && 0 < length && length == known.length
+=>
+self.is_whole(slot) && 0 < length && length == known.length
+----
+|| self.has_point(number) {
+=>
+{
+----
+self.is_whole(slot) && length == point.length
+=>
+self.is_whole(slot)
+----
+last: point.last, end: point.end
+=>
+last: point.last, end: true
+----
+known.window && known.whole <= known.length && known.end;
+            let fits = one.position == known.length
+=>
+known.window && known.whole <= known.length;
+            let fits = one.position == known.length
+----
+0 < one.depth && 0 < one.position
+=>
+0 < one.position
+----
+wanted < self.drafted - before
+=>
+wanted <= self.drafted - before
+----
+this.drafted = if slots.len() == 1 { *count } else { 0 };
+=>
+this.drafted = *count;
+----
+        // All others use what the drafter has left.
+        this.drafted = 0;
+
+=>
+        // All others use what the drafter has left.
+
+----
+one.position < known.length && known.length - one.position == 1
+=>
+one.position < known.length
+----
+half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
+=>
+half_takes(&self.half, asked, work)
+----
+rows <= FEW && work.from == 0
+=>
+work.from == 0
+----
+(parts.len() == 1 || rows <= TOGETHER)
+=>
+true
+----
+work.kind == PROMPT || prompt_of
+=>
+work.kind == PROMPT_END || prompt_of
+----
+asked.len() == parts.len() && once(parts)
+=>
+asked.len() == parts.len()
+----
+!decodes && known.whole <= one.prompt
+=>
+known.whole <= one.prompt
+----
+(!begins || smaller(BEFORE, part.from) <= known.last)
+=>
+true
+----
+&& tokens_fit(part.drafts.as_slice())
+
+=>
+
+----
+            && cover(part.tables.as_slice(), reach_of(&self.forked, &known, part))
+
+=>
+
+----
+            if table.len() > TABLE || !self
+=>
+            if !self
+----
+let mut this = self.put(part.slot, Known { rows: 0, ..known });
+=>
+let mut this = self;
+----
+part.drafts.len() > 0 && !is_branch(&self.forked, part.slot)
+=>
+part.drafts.len() > 0
+----
+whole: if whole > 0 { whole } else { known.whole },
+            kept
+=>
+whole,
+            kept
+----
+end: !unsure && kind != PROMPT
+=>
+end: kind != PROMPT
+----
+        window: known.window && !half &&
+=>
+        window: known.window &&
+----
+known.window && !half && (same || known.unsure && known.from <= one.length)
+=>
+known.window && !half && (same || known.unsure)
+----
+token >= VOCABULARY || token == IMAGE
+=>
+token >= VOCABULARY
+----
+work.kind == DECODE && !is_in(half.part.slot, parts)
+=>
+!is_in(half.part.slot, parts)
+----
+work.kind == half.kind && prompt_of(asked) == half.prompt
+=>
+work.kind == half.kind
+----
+same_part(half, part)
+}
+=>
+half.slot == part.slot && half.from == part.from
+}
+----
+one.len() == other.len() && starts_with(one, other)
+=>
+starts_with(one, other)
+----
+    other.len() == 0
+
+=>
+    true
+
+----
+parts.len() == 1 && end_of(parts) < prompt as u64
+=>
+end_of(parts) < prompt as u64
+----
+ && to != STOPS.2
+=>
+
+----
+    let halves = pages_for(reach / 2);
+=>
+    let halves = pages_for(reach) / 2;
+----
+if entries % PAGE == 0 { 0 } else { 1 }
+=>
+1
+----
+if part.from < known.kept { larger(end, known.kept as u64) } else { end }
+=>
+end
+----
+if forked.slot == part.slot { longest(
+=>
+if forked.slot != part.slot { longest(
+----
+(one.depth as u64) < own
+=>
+(one.depth as u64) <= own
+----
+    !forked.ran && work.kind == DECODE &&
+=>
+    work.kind == DECODE &&
+----
+            forked.ran = true;
+
+=>
+            forked.ran = false;
+
+----
+if work.kind == DECODE && rows <= ROUTES { rows as u32 }
+=>
+if work.kind == DECODE { rows as u32 }

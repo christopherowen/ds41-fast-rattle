@@ -124,24 +124,21 @@ def mean_tap(l):
     return 'mean_tap', [streams, 4 * ROW * m, slots, m, *means(all_rows, tail), kept, ROW * TAPS * SLOTS, m, room, taps,
                         tap, tail_from]
 
-# In blocks of a quarter each. The original has other memory for them, and nothing reads them later.
-SHARED = 'd_o_local', 'd_q_local'
-
+# In blocks of a quarter each.
 @same.launch('rt_sp_mhc_mean_tap_local_kernel')
 def mean_tap_of_block(l):
     streams, out, m, width = l.arguments
     m = int(m)
-    return 'mean_tap', [streams, 4 * ROW * m, *same.nothing, out.replace(*SHARED), ROW * m, *same.nothing,
+    return 'mean_tap', [streams, 4 * ROW * m, *same.nothing, out, ROW * m, *same.nothing,
                         *same.nothing, m, m, 1, 0, 0]
 
 @same.launch('rt_sp_scatter_taps_kernel')
 def place_taps(l):
     rows, slots, all_rows, kept, m, room, taps, tap, width, tail, tail_from = l.arguments
     m = int(m)
-    return 'place_taps', [rows.replace(*SHARED), ROW * m, slots, m, *means(all_rows, tail), kept, ROW * TAPS * SLOTS,
+    return 'place_taps', [rows, ROW * m, slots, m, *means(all_rows, tail), kept, ROW * TAPS * SLOTS,
                           m, room, taps, tap, tail_from]
 
-same.line(r'^(ring gather \()d_o_local, d_o_local, ', r'\1d_q_local, d_q_local, ', "the memory that all layers share")
 same.line(r'^ring best \((\d+)\)', lambda found: f'ring gather_host ({16 * int(found[1])})',
           "each rank gets all candidates at once, and compares them itself")
 

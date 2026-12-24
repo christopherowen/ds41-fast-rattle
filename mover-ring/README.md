@@ -22,9 +22,10 @@ its slot is free again. It decides nothing: which piece goes where is a table of
 
 These environment variables are gone, and their defaults are the code: `DS41_ROCE_QP_TIMEOUT` (10),
 `DS41_RDMA_TRAFFIC_CLASS` (0), `DS41_RING_RSAG_THREADS` (4), `DS41_RING_RSAG_PAR_MIN_ELEMS` (16384), `DS41_HOST_WFET`,
-`DS41_PROFILE_SKEW` and `DS41_P38A_PROF` (all off). So are an MTU of 1024, two rails, control messages over RDMA, and the ring for the all-gathers of a prefill. The bounds
-between the ways to do a collective (24,576 and 524,288 items, and pieces of 12 MiB) belong to the caller, as they
-decide which operation it asks for. SparkNet, the neighbour ring, and rings of two or three aren't here.
+`DS41_PROFILE_SKEW` and `DS41_P38A_PROF` (all off). So are an MTU of 1024, two rails, control messages over RDMA, and
+the ring for the all-gathers of a prefill. The bounds between the ways to do a collective (24,576 and 524,288 items, and
+pieces of 12 MiB) belong to the caller, as they decide which operation it asks for. SparkNet, the neighbour ring, and
+rings of two or three aren't here.
 
 ## How a ring starts
 

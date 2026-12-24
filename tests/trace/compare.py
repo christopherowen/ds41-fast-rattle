@@ -1,9 +1,9 @@
 """Compares what the mover asked of CUDA with what ds41-fast asked for the same work:
-compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N]
+compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N] [--more FOLDER]
 
 The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is
-in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. Everything else is
-a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
+in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. The folder FOLDER of
+`same` has more of these, for traces that need them. Everything else is a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
 ds41-fast are. In a phase whose order doesn't matter, only the buffers, streams and events that the mover has are
 compared, and the others are counted.
 
@@ -33,6 +33,7 @@ class Rules:
 
     def __init__(self):
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
+        self.renamed_there = []
         self.mixed, self.covered, self.moved, self.said = {}, [], [], []
 
     def launch(self, name):
@@ -71,9 +72,11 @@ class Rules:
         """Lines that may come at another place of the same phase."""
         self.moved.append((re.compile(pattern), reason, re.compile(phases)))
 
-    def name(self, cpp, rust, offset=0):
-        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on."""
-        self.renamed[cpp] = rust, offset
+    def name(self, cpp, rust, offset=0, phases=None):
+        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on. If that
+        is so only in some phases, this goes before what holds for all."""
+        if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
+        else: self.renamed[cpp] = rust, offset
 
 def split(text):
     """Arguments at the commas that are in no brackets."""
@@ -119,7 +122,7 @@ def ported(crates):
 
 def main():
     words = sys.argv[1:]
-    options = {'--phase': None, '--show': '20'}
+    options = {'--phase': None, '--show': '20', '--more': None}
     for option in options:
         if option in words:
             at = words.index(option)
@@ -127,7 +130,8 @@ def main():
             del words[at:at + 2]
     cpp, rust = map(phases, words)
     rules, names = Rules(), ported(HERE + '/../../kernels')
-    for path in sorted(glob.glob(HERE + '/same/*.py')):
+    more = glob.glob(f"{HERE}/same/{options['--more']}/*.py") if options['--more'] else []
+    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(more):
         spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
         module = importlib.util.module_from_spec(spec)
         module.same = rules
@@ -154,7 +158,7 @@ def main():
 
     def renamed(line):
         def other(m):
-            name, offset = rules.renamed.get(m[1], (m[1], 0))
+            name, offset = renamed_here.get(m[1]) or rules.renamed.get(m[1], (m[1], 0))
             offset += int(m[2] or 0)
             return name + (f'+{offset}' if offset else '')
         return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
@@ -237,6 +241,7 @@ def main():
     show = int(options['--show'])
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
+        renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
         rules.phase = phase
         theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]

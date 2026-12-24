@@ -407,6 +407,9 @@ void launch(Stream* s, const Launch& l) {
         if (size > 8) line += "}";
     }
     line += ")";
+    if (ran) {
+        if (auto run = ran(l)) { step(s, line, std::move(run)); return; }
+    }
     const auto result = state().results.find(l.kernel->name.substr(0, l.kernel->name.find('<')));
     if (result == state().results.end()) { step(s, line); return; }
     step(s, line, [run = result->second, values = std::move(values)] { run(values); });
@@ -426,7 +429,7 @@ void read_ptx(const char* text, size_t length) {
         const size_t name_end = all.find_first_of("( \t\n{", i);
         if (name_end == std::string_view::npos) return;
         const std::string symbol(all.substr(i, name_end - i));
-        Kernel k{short_name(symbol), {}, true};
+        Kernel k{short_name(symbol), symbol, {}, true};
         const size_t next = all.find_first_of("({", name_end);
         at = name_end;
         if (next != std::string_view::npos && all[next] == '(') {
@@ -454,12 +457,20 @@ void read_ptx(const char* text, size_t length) {
         }
         state().kernels[symbol] = k;
     }
+    if (read_code) read_code(text, length);
+}
+
+std::vector<std::pair<uint64_t, size_t>> buffers() {
+    Guard guard(state().lock);
+    std::vector<std::pair<uint64_t, size_t>> all;
+    for (const auto& [start, buffer] : state().buffers) if (buffer.live) all.emplace_back(start, buffer.bytes);
+    return all;
 }
 
 const Kernel* kernel(const std::string& symbol) {
     Guard guard(state().lock);
     auto it = state().kernels.find(symbol);
-    if (it == state().kernels.end()) it = state().kernels.emplace(symbol, Kernel{short_name(symbol), {}, false}).first;
+    if (it == state().kernels.end()) it = state().kernels.emplace(symbol, Kernel{short_name(symbol), symbol, {}, false}).first;
     return &it->second;
 }
 

@@ -4,10 +4,11 @@ use Rattle.chat.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, pieces_fit, pieces_said, texts_said
 from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
+from Rattle.chat.specs.Images use images_of, order_of_images, piece_images
 from Rattle.chat.specs.Order use
-    answers_keyed, blocks_of, by_place, fill, ids_at, images_of, in_order, kept, merged, order_of_images, others,
-    piece_images, pieces_of, pieces_of_block, place_of, with_place
-from Rattle.chat.specs.Parts use add, add_all, dsml, plain, says
+    answers_keyed, blocks_of, by_place, fill, ids_at, in_order, kept, merged, others, pieces_of, pieces_of_block,
+    place_of, with_place
+from Rattle.chat.specs.Parts use add, add_all, dsml, is_empty, plain, says
 from Rattle.chat.specs.Prompt use any_tools, encoded, rest_encoded
 from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
 from Rattle.chat.specs.Turns use
@@ -230,4 +231,16 @@ order-take_place = record {
 abbrev pub order-fill {𝓁} : given.order-fill-given {𝓁, _}
 order-fill = record {
   loop-block = λ now. now.out ++ fill now.block-iterator now.blocks ≡ fill now.args.kept now.args.blocks;
+}
+
+-- ## Images where there is no place for them
+
+abbrev pub prompt-no_images {𝓁} : given.prompt-no_images-given {𝓁, _}
+prompt-no_images = record {
+  loop-block = λ now. is_empty (images_of now.block-iterator) ≡ is_empty (images_of now.blocks.now);
+}
+
+abbrev pub prompt-any_image {𝓁} : given.prompt-any_image-given {𝓁, _}
+prompt-any_image = record {
+  loop-piece = λ now. is_empty (piece_images now.piece-iterator) ≡ is_empty (piece_images now.pieces.now);
 }
