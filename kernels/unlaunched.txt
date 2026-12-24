@@ -83,8 +83,9 @@ setting: DS41_ENGRAM_GATE_FAST=0 (src/runtime/02_env_flags.cuh:97)
 
 setting: DS41_P41B_DENSE=0 or 1 (include/ds41_decode_fused.cuh:116)
   streams: turned_32 turned_32_early turned_8_in_three turned_8_in_three_early turned_16_in_three turned_16_in_three_early turned_8_deep
-  streams: turned_8_deep_early project_queries_8 project_queries_8_early project_queries_16 project_queries_16_early project_queries_32_early
-  streams: project_queries_8_deep project_queries_8_deep_early norm_projections_shared_early
+  streams: turned_8_deep_early coded_8 coded_8_early coded_16 coded_16_early coded_32_early coded_48 coded_8_deep coded_8_deep_early project_queries_8
+  streams: project_queries_8_early project_queries_16 project_queries_16_early project_queries_32_early project_queries_8_deep
+  streams: project_queries_8_deep_early norm_projections_shared_early
 
 setting: DS41_BINV_COSCHED_ROUTER_SHARED=0 (include/ds41_decode_fused.cuh:184)
   streams: shared_8 shared_16 shared_48
@@ -307,7 +308,7 @@ missing: no pack of weights, only the model's own files
 missing: no memory for the experts' and attention's packed matrices (src/runtime/22_init_lifecycle.cuh:1914)
   streams: floats_8_by_6 floats_8_by_6_early floats_16_by_6 floats_16_by_6_early floats_32_by_6 floats_8_by_16 floats_8_by_16_early floats_16_by_16
   streams: floats_16_by_16_early floats_32_by_16 floats_64_by_8 sent_8 sent_8_early sent_16 sent_16_early sent_32 turned_16 coarse_8 coarse_8_early
-  streams: coarse_16 coarse_16_early coarse_32 coded_8 coded_8_early coded_16 coded_16_early coded_32_early coded_48 coded_8_deep coded_8_deep_early
+  streams: coarse_16 coarse_16_early coarse_32
   moe: coded_one coded_one_bf16 coded_row coded_row_bf16 coded_4_rows coded_4_rows_bf16 coded_8_rows coded_8_rows_bf16 coded_16x32 coded_16x32_bf16
   moe: coded_16x64 coded_16x64_bf16 decode_16x16 decode_16x32 decode_16x32_codes decode_32x16 decode_32x32 decode_32x32_codes decode_64x16 decode_64x32
   moe: decode_96x16 decode_96x32 decode_16x16_two decode_32x16_two decode_64x32_two decode_96x32_two linear_any_bf16
