@@ -2,7 +2,7 @@
 //! them. `resolve_and_fetch_owned_rows` and `prepare_local_rows_sparse_a2a` of `src/engine/07_engram_store.cuh`.
 
 use crate::check;
-use crate::error::{Error, Result};
+use crate::error::{During, Error, Result};
 use crate::files::Table;
 use crate::memory::{Memory, Pages, bytes};
 use crate::rules::{Cache, PAGE, ROW as WIDE, Run, at, held, is_ordered, once, runs};
@@ -53,7 +53,8 @@ fn loads(runs: &[Run]) -> impl Iterator<Item = Vec<(Run, u64)>> {
 }
 
 impl Layer {
-    /// Nothing stays in memory before `keep`. Only layer 1 has several readers, since the GPU waits for it first.
+    /// Nothing stays in memory before `keep`. The disk has to be one that can be read as quickly as it goes. Only layer
+    /// 1 has several readers, since the GPU waits for it first.
     pub fn open(table: Arc<Table>, me: u32, several: bool) -> Result<Self> {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
         let disk = if several {
@@ -61,7 +62,15 @@ impl Layer {
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
-        Ok(Self { own: held(&table.pieces, me), table, disk, buffer, cache: Cache::new(0), kept: Vec::new() })
+        let first = match &disk {
+            Disk::One(reader) => reader,
+            Disk::Several(readers) => readers.any(),
+        };
+        // ds41-fast would go on without them, and each pass would wait for the disk.
+        check!(first.is_direct(), "{}: the file system can't read around its cache (O_DIRECT)", table.path.display());
+        check!(first.is_quick(), "{}: the system has no io_uring to read this with", table.path.display());
+        let cache = Cache::new(0).ok_or_else(|| Error("no memory".into()))?;
+        Ok(Self { own: held(&table.pieces, me), table, disk, buffer, cache, kept: Vec::new() })
     }
 
     /// From now on `room` rows stay in memory: `init_hot_cache`.
@@ -72,7 +81,8 @@ impl Layer {
         kept.try_reserve_exact(bytes).map_err(|error| none(&error))?;
         // All bytes are written here, so that the system finds the memory now and not during a pass.
         kept.resize(bytes, 0xFF);
-        (self.cache, self.kept) = (Cache::new(room), kept);
+        self.cache = Cache::new(room).ok_or_else(|| none(&"their index is too large"))?;
+        self.kept = kept;
         Ok(())
     }
 
@@ -129,14 +139,15 @@ impl Layer {
         for load in loads(&runs(&pages)) {
             let read = |&(run, to): &(Run, u64)| Read { from: run.page * PAGE, to, len: (run.pages * PAGE) as u32 };
             let reads: Vec<Read> = load.iter().map(read).collect();
-            match &mut self.disk {
-                Disk::One(reader) => reader.read(&reads, &self.buffer)?,
+            let done = match &mut self.disk {
+                Disk::One(reader) => reader.read(&reads, &self.buffer),
                 Disk::Several(readers) => {
                     let parts = if rows.len() < MANY { 1 } else { readers.count() };
                     let parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
-                    readers.read(&parts, &self.buffer)?;
+                    readers.read(&parts, &self.buffer)
                 }
-            }
+            };
+            done.during(self.table.path.display())?;
             beat();
             for (run, to) in load {
                 let end = (run.page + run.pages) * PAGE;

@@ -13,6 +13,7 @@ use crate::kernels::On;
 use crate::layers::plan;
 use crate::memory::{Buffer, Pinned, Write};
 use crate::model::{ENGRAM_LAYERS, RANKS};
+use mover_engram::clock::Clock;
 use mover_engram::rules::HEADS;
 use mover_engram::store::{self as rows, Fill, Staging, TOKEN, cache_mib};
 use mover_ring::hosts::Hosts;
@@ -82,8 +83,7 @@ fn ours<T>(result: mover_engram::error::Result<T>) -> Result<T> {
 }
 
 impl Disk {
-    /// Opens the tables of rank `me` in `folder` for passes of up to `most` rows. The links needn't be there yet, so the
-    /// ranks find out in the first fetch whether their tables belong together.
+    /// Opens the tables of rank `me` in `folder` for passes of up to `most` rows. The links needn't be there yet.
     pub fn open(
         device: &Device, links: Rc<dyn Links>, hash: &Path, folder: &Path, me: u32, most: usize,
     ) -> Result<Self> {
@@ -101,9 +101,28 @@ impl Disk {
     }
 }
 
+impl Disk {
+    /// For a test: the times of the last fetch.
+    pub fn note(&self, clock: &mut Clock, number: u32) -> Result<()> {
+        ours(clock.note(number, &self.inner.borrow().store))
+    }
+}
+
 impl Store for Disk {
     fn keep(&self, later: u64) -> Result<()> {
-        ours(self.inner.borrow().store.keep(ours(cache_mib(later))?))
+        let mib = ours(cache_mib(later))?;
+        eprintln!("mover: {mib} MiB of memory are for rows of the Engram, and {later} MiB for slabs are still free");
+        ours(self.inner.borrow().store.keep(mib))
+    }
+
+    /// The first fetch does this if there was no `Order::Warm`.
+    fn agree(&self) -> Result<()> {
+        let Inner { store, agreed, .. } = &mut *self.inner.borrow_mut();
+        if !*agreed {
+            self.links.lend(&mut |hosts| store.agree(hosts))?;
+            *agreed = true;
+        }
+        Ok(())
     }
 
     fn ahead(&self, fours: &[Four]) -> Result<()> {
@@ -120,15 +139,12 @@ impl Store for Disk {
         let late = layer == ENGRAM_LAYERS[1];
         check!(late || layer == ENGRAM_LAYERS[0], "layer {layer} has no Engram");
         check!(to.len() == fours.len() * LOOKED, "room for {} numbers, and {} rows", to.len(), fours.len());
+        self.agree()?;
         let On { kernels, stream, .. } = on;
-        let Inner { store, agreed, here, there, there_14 } = &mut *self.inner.borrow_mut();
+        let Inner { store, here, there, there_14, .. } = &mut *self.inner.borrow_mut();
         let mut places = Here { places: here, stream };
         let mut found = None;
         self.links.lend(&mut |hosts| {
-            if !*agreed {
-                store.agree(hosts)?;
-                *agreed = true;
-            }
             found = Some(store.fetch(hosts, late, fours, &mut places)?);
             Ok(())
         })?;

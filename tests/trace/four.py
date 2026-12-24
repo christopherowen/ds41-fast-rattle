@@ -15,6 +15,7 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `engram`: the mover itself runs prompts of all lengths and passes of slots that write. No kernel runs but a stand-in
   for the one that makes numbers of the Engram's rows. All rows that it gets are compared with those of ds41-fast, as
   each of the four ranks, and where they go. The tables need the rows of 7,400 tokens: `engram/tables.sh`.
+- `tables`: what the mover says if one rank has wrong tables, and with which order.
 - `broken`: a call of one rank fails, or its process dies, at COUNT places from SEED on. All four have to stop.
 - `misfit`: one rank says something that doesn't fit to the others. All have to stop with the same reason.
 
@@ -85,7 +86,11 @@ class Rank:
         if program == 'mover':
             # It fills what this file says is free with rows of the Engram, and not the memory of this machine.
             env['TRACE_MEMINFO'] = f'{folder}/tables/meminfo'
-            env['LD_PRELOAD'] = ':'.join([f'{folder}/libmemory.so', *filter(None, [env.get('LD_PRELOAD')])])
+            # A container has no io_uring, and without that the store refuses to start. The stand-in only reads files
+            # that are below DISK_ROOT.
+            env = {'DISK_ROOT': f'{folder}/tables/', 'DISK_SEED': str(rank), **env}
+            env['LD_PRELOAD'] = ':'.join([f'{folder}/libmemory.so', f'{folder}/tables/libdisk.so',
+                                          *filter(None, [env.get('LD_PRELOAD')])])
         self.rank, self.said, self.decides = rank, open(f'{place}/said{rank}', 'w+'), Decides()
         self.run = subprocess.Popen([f'{folder}/{program}', *how], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.said, env=env, bufsize=0)
@@ -114,15 +119,17 @@ def reason(answer):
     if answer[0] != FAILED: return f'an answer of kind {answer[0]}'
     return struct.pack(f'<{len(answer) - 3}I', *answer[3:])[:answer[2]].decode()
 
-def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None, most=16384):
+def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None, most=16384,
+         tables={}):
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
-    step at which its process dies. No pass has more than `most` rows."""
-    tables = f'{folder}/tables'
-    how = [f'{tables}/engram_hash_meta_1214.bin', tables] if program == 'mover' else (
-        [] if os.environ.get('WHOLE') else ['bare'])
+    step at which its process dies. No pass has more than `most` rows, and `tables`
+    has the folders of ranks whose tables are elsewhere."""
+    def how(rank):
+        if program != 'mover': return [] if os.environ.get('WHOLE') else ['bare']
+        return [f'{folder}/tables/engram_hash_meta_1214.bin', tables.get(rank, f'{folder}/tables')]
     place = tempfile.mkdtemp(prefix='four-', dir=os.environ.get('RING_TMP', '/tmp'))
-    ranks = [Rank(rank, place, program, how, {**settings, **each.get(rank, {})}) for rank in range(4)]
+    ranks = [Rank(rank, place, program, how(rank), {**settings, **each.get(rank, {})}) for rank in range(4)]
     step, last, outcome = 0, [None] * 4, None
     def all_do(messages, patience=PATIENCE):
         nonlocal step, last
@@ -181,7 +188,7 @@ def judge(what, fine, result):
     sys.stdout.flush()
 
 class Slots:
-    """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, and it has its own slab."""
+    """Passes of slots, laid out as in `mover/src/work.rs`. Token i of each slot is 1000 + i, and each has a slab."""
     def __init__(self): self.had = collections.defaultdict(lambda: [0] * 4)
     def run(self, kind, parts, prompt=0):
         """Each part is a slot, its length up to now, and how many tokens and drafts it gets."""
@@ -216,7 +223,7 @@ def looked_up(start, rows):
     yield 'end'
 
 def other_rows(got, should, lines):
-    """The first line for which a rank has other rows or has them elsewhere, or nothing, and how many tokens are right."""
+    """The first line for which a rank has other rows or has them elsewhere, or nothing, and how many are right."""
     got, should = open(got, 'rb').read(), open(should, 'rb').read()
     at, i, tokens, places = 0, 0, 0, {}
     while i < len(should):
@@ -231,7 +238,8 @@ def other_rows(got, should, lines):
         inside = 'begin' in ' '.join(lines[:line]).rpartition('end')[2]
         buffer = places.setdefault('14' in lines[line].split()[1] and not inside, place - 12288 * first)
         if (place - buffer, numbers) != (12288 * first, 6144 * count):
-            return f'`{lines[line]}`: {numbers} numbers at {place - buffer} instead of {count} tokens at {first}', tokens
+            return (f'`{lines[line]}`: {numbers} numbers at {place - buffer} instead of {count} tokens at {first}',
+                    tokens)
         if got[at + 16:at + 16 + len(rows)] != rows: return f'`{lines[line]}`, which has other rows', tokens
         at += 16 + len(rows)
         tokens += count
@@ -254,6 +262,35 @@ elif kind == 'prompt':
     result = four('mover', LIVE, orders=[message(MAP, 2, 0, 1), run(1, [(0, 0, rows, 0)], rows),
                                          run(2, [(0, rows, 1, 0)])])
     judge(f'a prompt of {rows} tokens, and one more', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+elif kind == 'tables':
+    # What is wrong with the tables of one rank, with which order it stops, and what it says.
+    place = tempfile.mkdtemp(prefix='tables-', dir=os.environ.get('RING_TMP', '/tmp'))
+    def other(name, change):
+        os.mkdir(f'{place}/{name}')
+        for layer in LAYERS:
+            for rank in range(4):
+                file = f'engram_L{layer}_rank{rank}.bin'
+                os.symlink(os.path.realpath(f'{folder}/tables/{file}'), f'{place}/{name}/{file}')
+        change(f'{place}/{name}')
+        return f'{place}/{name}'
+    def twice(where):
+        one, two = (f'{where}/engram_L1_rank{rank}.bin' for rank in range(2))
+        subprocess.run(['cp', '--sparse=always', '--remove-destination', os.path.realpath(one), one], check=True)
+        # The marks of files are about places like this one, and the made-up tables have a hole there.
+        with open(one, 'r+b') as file: file.seek(1536 << 20); file.write(b'rows')
+        os.remove(two)
+        os.symlink(one, two)
+    both = other('twice', twice)
+    for what, when, word, case in [
+        ('a table is missing', 'load', 'engram_L14_rank2.bin', dict(tables={2: other('none',
+            lambda where: os.remove(f'{where}/engram_L14_rank2.bin'))})),
+        ('there is no io_uring', 'load', 'no io_uring', dict(each={3: {'DISK_FAIL': 'setup:1'}})),
+        ('two ranks have the same table', 'failed', 'engram_L1_rank1.bin is the same file as', dict(
+            tables={0: both, 1: both}, orders=[message(MAP, 2, 0, 1), message(WARM)], each={rank: {'DISK_ROOT': '/'}
+            for rank in range(2)}))]:
+        result = four('mover', **case)
+        judge(f'{what}: `{word}`', result[0][0] == when and any(word in said for said in result[1]), result)
+    subprocess.run(['rm', '-rf', place])
 elif kind == 'engram':
     for most in 16384, 8192:
         print(f'passes of up to {most} rows', flush=True)

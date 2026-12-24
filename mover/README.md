@@ -312,6 +312,7 @@ of them make the same calls in the same order.
 
 - `keep(later)` comes once, when all else has its memory. The store may fill what is left with rows that it has read, but
   for `later` MiB. The mover asks for as much as the slabs still lack, and for 4 GiB at most.
+- `agree()` comes with the order `Warm`, before the first pass. The ranks compare their tables.
 - `ahead(fours)` says that rows are needed soon, in both layers. A decode pass calls it before layer 0, and so does the
   order `Ahead`. It returns at once.
 - `begin(fours, first, beside)` starts a prompt's pass, before its tokens are embedded. A long prompt runs in two
@@ -336,7 +337,8 @@ ones. `bin/engram_disk.rs` runs it with the stand-ins for the driver and the net
 
 The process gets the paths: `mover HASH FOLDER`. HASH is the file `engram_hash_meta_1214.bin`, and FOLDER has
 `engram_L1_rank{R}.bin` and `engram_L14_rank{R}.bin` of its rank. If they are missing or don't fit, the answer to `Load`
-is `Failed` and says why. The ranks compare their tables in the first fetch, as they aren't connected before.
+is `Failed` and says why. At `Warm` all ranks compare theirs (`agree`).
+[mover-engram](../mover-engram/README.md#what-stops-the-start) has the list, and how much memory it takes.
 
 **The mover fills nearly all free memory with rows.** ds41-fast does so too: up to 24 GiB, as long as 9 GiB stay free. So
 a test on a computer that others use needs `tests/trace/memory.cpp`, which tells the mover of less free memory.

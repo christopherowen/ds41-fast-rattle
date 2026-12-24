@@ -8,9 +8,9 @@
 
 use crate::check;
 use crate::error::{During, Error, Result};
-use crate::files::{Hash, LAYERS, Table};
+use crate::files::{Hash, LAYERS, Table, name};
 use crate::layer::{Entries, Layer, Lists};
-use crate::rules::{FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, quarter, turn};
+use crate::rules::{Cache, FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, quarter, turn};
 use mover_disk::keep_awake::KeepAwake;
 use mover_ring::cpu::stay_on;
 use mover_ring::hosts::{ENTRY, Hosts, ROW};
@@ -19,7 +19,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A token and the three before it, the nearest one first.
 pub type Four = [u32; 4];
@@ -188,7 +188,15 @@ pub struct Store {
     passes: Passes,
     prompt: Option<Prompt>,
     tickets: u64,
+    /// When the last fetch began, and when this rank had its own rows for it.
+    asked: SystemTime,
+    had: Option<SystemTime>,
     _awake: KeepAwake,
+}
+
+/// Seconds since 1970. The computers' clocks are close enough to compare those of different ranks.
+fn seconds(time: SystemTime) -> f64 {
+    time.duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
 }
 
 /// The tokens of a rank in a pass that is shared out: its quarter of each half.
@@ -250,6 +258,8 @@ impl Store {
             passes: Passes::default(),
             prompt: None,
             tickets: 0,
+            asked: UNIX_EPOCH,
+            had: None,
             _awake: awake,
         };
         // Each thread makes its own memory, both at the same time.
@@ -277,10 +287,11 @@ impl Store {
         Ok(store)
     }
 
-    /// From now on both layers together keep rows of `mib` MiB in memory: `init_hot_cache`. It returns when they have
-    /// that memory. This comes once, before the first pass.
+    /// From now on both layers together keep as many rows in memory as go into `mib` MiB with their index:
+    /// `init_hot_cache` and `max_capacity_for_budget`. It returns when they have that memory. This comes once, before
+    /// the first pass.
     pub fn keep(&self, mib: u64) -> Result<()> {
-        let rows = mib.checked_mul(1 << 20).map(|bytes| bytes / 2 / ROW as u64);
+        let rows = mib.checked_mul(1 << 20).map(|bytes| bytes / 2 / (ROW + Cache::EACH) as u64);
         let room = rows.and_then(|rows| usize::try_from(rows).ok());
         let room = room.ok_or_else(|| Error(format!("a cache of {mib} MiB is too large")))?;
         let mut state = self.shared.lock();
@@ -296,15 +307,29 @@ impl Store {
         Ok(())
     }
 
-    /// All ranks do this once, before anything else. It fails if they would find rows in different ways.
+    /// All ranks do this once, before anything else. It fails if they would find rows in different ways, or if two of
+    /// them have the same file. A file without a header doesn't say whose it is, so nobody notices if two ranks have
+    /// each other's.
     pub fn agree(&self, hosts: &mut Hosts<'_>) -> Result<()> {
-        let mine = [self.hash.sum, self.tables[0].sum(), self.tables[1].sum()].concat();
+        let [early, late] = &self.tables;
+        let mine = [self.hash.sum, early.sum(), late.sum(), early.mark, late.mark].concat();
         let all = hosts.small(&mine)?;
-        for (rank, theirs) in all.chunks(mine.len()).enumerate() {
-            for (what, (mine, theirs)) in
-                ["hash", "table of layer 1", "table of layer 14"].iter().zip(mine.chunks(32).zip(theirs.chunks(32)))
-            {
-                check!(mine == theirs, "rank {rank} has another {what} of the Engram than rank {}", self.me);
+        let all: Vec<&[[u8; 32]]> = all.chunks(mine.len()).map(|theirs| theirs.as_chunks().0).collect();
+        let mut marks = Vec::new();
+        for (rank, theirs) in (0..).zip(&all) {
+            let own = all[self.me as usize];
+            check!(theirs[0] == own[0], "rank {rank} has another file of the Engram's hash than rank {}", self.me);
+            for late in [false, true] {
+                let (at, name) = (usize::from(late), name(late, rank));
+                let same = theirs[1 + at] == own[1 + at];
+                check!(same, "{name} shares out the rows in another way than the file of rank {}", self.me);
+                let mark = theirs[3 + at];
+                if let Some((_, other)) = marks.iter().find(|(known, _)| *known == mark) {
+                    return Err(Error(format!("{name} is the same file as {other}, but each has rows of its own")));
+                }
+                if mark != [0; 32] {
+                    marks.push((mark, name));
+                }
             }
         }
         Ok(())
@@ -398,7 +423,29 @@ impl Store {
 
     /// Brings the rows that a layer needs for these tokens: a prompt's next block, or the rows of a decode pass, which
     /// may come between a prompt's two layers.
+    ///
+    /// An error says when this rank asked and when it had its own rows. All ranks stop if one does, so together they
+    /// say who was late, and whether that was because of its disk.
     pub fn fetch(&mut self, hosts: &mut Hosts<'_>, late: bool, fours: &[Four], to: &mut dyn Staging) -> Result<Found> {
+        (self.asked, self.had) = (SystemTime::now(), None);
+        self.bring(hosts, late, fours, to).map_err(|error| {
+            let had = self.had.map_or("never".into(), |had| format!("at {:.3}", seconds(had)));
+            Error(format!(
+                "{error} (layer {} for {} tokens: asked at {:.3}, had this rank's rows {had}, gave up at {:.3})",
+                LAYERS[usize::from(late)],
+                fours.len(),
+                seconds(self.asked),
+                seconds(SystemTime::now()),
+            ))
+        })
+    }
+
+    /// When the last fetch began, and when this rank had its own rows for it.
+    pub fn times(&self) -> (SystemTime, Option<SystemTime>) {
+        (self.asked, self.had)
+    }
+
+    fn bring(&mut self, hosts: &mut Hosts<'_>, late: bool, fours: &[Four], to: &mut dyn Staging) -> Result<Found> {
         let block = |at: u32| at as usize..at as usize + fours.len();
         // A decode pass has no more than 192 tokens, and a prompt's first block has as few only if every rank gets all
         // rows. So if a decode pass looks like the prompt's next block, it gets the right rows all the same, and then
@@ -439,6 +486,7 @@ impl Store {
         let (lists, _) = split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me);
         let ticket = self.read(late, lists);
         let entries = self.wait(late, ticket)?;
+        self.had = Some(SystemTime::now());
         to.write(late, false, fours.len() * TOKEN, &mut |to| hosts.compact(&entries[0], to))?;
         self.reuse(late, entries);
         Ok(Found { prompt: false, tokens: 0..fours.len(), from: 0 })
@@ -450,6 +498,7 @@ impl Store {
         let prompt = self.prompt.as_ref().ok_or_else(|| Error("no prompt's pass has begun".into()))?;
         let share = &prompt.layers[usize::from(late)];
         let entries = self.wait(late, share.ticket)?;
+        self.had = Some(SystemTime::now());
         if prompt.pass.whole {
             let len = prompt.fours.len() * TOKEN;
             to.write(late, true, len, &mut |to| hosts.compact(&entries[0], to))?;

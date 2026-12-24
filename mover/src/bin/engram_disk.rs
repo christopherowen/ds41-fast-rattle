@@ -19,6 +19,7 @@ use mover::engram::store::Store;
 use mover::error::{During, Error, Result};
 use mover::kernels::{Kernels, On};
 use mover::ring::Missing;
+use mover_engram::clock::Clock;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -78,6 +79,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     let some = |from: usize, count: usize| {
         fours.get(from..from + count).ok_or_else(|| Error::new("the script asks for tokens that aren't there"))
     };
+    let mut clock = Clock::new(std::env::var_os("ENGRAM_CLOCK")).map_err(error)?;
     let (mut fetched, mut out) = (0, BufWriter::new(File::create(out).map_err(error)?));
     for (number, line) in (0u32..).zip(std::fs::read_to_string(script).map_err(error)?.lines()) {
         let mut words = line.split_whitespace();
@@ -93,9 +95,9 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
                 let to = if layer == 14 && count <= 16 { &early } else { &stream };
                 let on = On { kernels: &kernels, stream: to, side: &side, ring: &Missing };
                 to.fill(&mut looked, ..count * LOOKED, UNTOUCHED)?;
-                store
-                    .fetch(on, layer, some(from, count)?, &mut to.write(&mut looked, ..count * LOOKED)?)
-                    .during(format!("line {number}"))?;
+                let done = store.fetch(on, layer, some(from, count)?, &mut to.write(&mut looked, ..count * LOOKED)?);
+                store.note(&mut clock, number)?;
+                done.during(format!("line {number}"))?;
                 to.finish()?;
                 let values = device.get_now(&looked, ..count * LOOKED)?;
                 let none = u16::from_le_bytes([UNTOUCHED; 2]);
