@@ -79,8 +79,10 @@ impl Device {
         unsafe { sys::cuStreamCreateWithPriority(&mut made, flags, priority) }
             .result()
             .during(format_args!("make stream {name}"))?;
-        // SAFETY: the stream is new, of this context, and `Stream` destroys it only when it goes away.
-        let cuda = unsafe { CudaStream::borrow_raw(made.cast(), &self.context) };
+        let owner = Arc::new(StreamOwner { handle: made as usize, context: Arc::clone(&self.context) });
+        // SAFETY: this is a new stream in this context. The owner keeps both alive until cuda-core
+        // has finished querying the stream, including when it retires work still in flight.
+        let cuda = unsafe { CudaStream::borrow_with_owner(made.cast(), &self.context, owner) };
         self.name(Named::Stream(made as u64), name);
         let id = self.order.stream(name, tied);
         Ok(Stream { cuda, device: self.clone(), name, id })
@@ -215,12 +217,21 @@ impl Deref for Stream {
     }
 }
 
-impl Drop for Stream {
+/// A non-default stream created by Device::stream. cuda-core borrows the handle.
+struct StreamOwner {
+    handle: usize,
+    context: Arc<CudaContext>,
+}
+
+impl Drop for StreamOwner {
     fn drop(&mut self) {
-        if self.id != DEFAULT {
-            // SAFETY: nobody else has the handle: `cuda` is only lent. CUDA lets the work that is left on it finish.
-            let _ = unsafe { sys::cuStreamDestroy_v2(self.cuda.cu_stream()) };
+        if self.context.bind_to_thread().is_err() {
+            // As in cuda-core's RetiredStream, keep the context when cleanup is unsafe.
+            std::mem::forget(Arc::clone(&self.context));
+            return;
         }
+        // SAFETY: the last borrower has retired and only this owner destroys the stream.
+        let _ = unsafe { sys::cuStreamDestroy_v2(self.handle as CUstream) };
     }
 }
 
