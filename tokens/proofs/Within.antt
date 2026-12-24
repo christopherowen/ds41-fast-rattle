@@ -1,0 +1,314 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Within {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.tokens.crate.proofs.Prompt {𝓁} use placed-image, placed-other
+from Rattle.tokens.crate.proofs.Steps {𝓁} use grown
+from Rattle.tokens.crate.proofs.Words {𝓁} use next-piece
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Prompt use
+    is_image, many, misfit_of, part_tokens, placed, places, prompt_tokens, with_images, within
+from Rattle.tokens.specs.Split use split
+from Rattle.tokens.specs.Words use Vocabulary, all_tokens, word_tokens
+from Rattle.tokens.types use
+    More, Only, prompt-Misfit as Misfit, prompt-Part as Part, prompt-WithImages as WithImages
+from RattleGenerated.Prelude use Err, None, Ok, Some, leb
+from native.List use drop, drop-take, get_elem?, length, length-append, length-drop, take
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Lemmas
+
+-- What one part does to a prompt with images.
+abbrev with_part : Vocabulary → WithImages → Part → WithImages
+with_part vocabulary now part = record { tokens = now.tokens ++ part_tokens vocabulary part; starts = now.starts; }
+
+abbrev with_image : WithImages → (size : ℕ) → WithImages
+with_image now size = record { tokens = now.tokens ++ many size; starts = now.starts ++ [ length now.tokens ]; }
+
+after-part : (vocabulary : Vocabulary) (now : WithImages) (part : Part) (later : List Part) (sizes : List ℕ)
+    → is_image part ≡ false
+    → placed vocabulary now (part ∷ later) sizes ≡ placed vocabulary (with_part vocabulary now part) later sizes
+after-part vocabulary now part later sizes here =
+    sym (placed-other vocabulary now.tokens now.starts part later sizes refl here refl)
+
+after-image : (vocabulary : Vocabulary) (now : WithImages) (part : Part) (later : List Part) (size : ℕ)
+    (left : List ℕ) → is_image part ≡ true
+    → placed vocabulary now (part ∷ later) (size ∷ left) ≡ placed vocabulary (with_image now size) later left
+after-image vocabulary now part later size left here =
+    sym (placed-image vocabulary now.tokens now.starts part later (size ∷ left) refl here refl)
+
+no-image : (vocabulary : Vocabulary) (now : WithImages) (part : Part) (later : List Part) → is_image part ≡ true
+    → placed vocabulary now (part ∷ later) [] ≡ Err More
+no-image vocabulary now part later here =
+    sym (placed-image vocabulary now.tokens now.starts part later [] refl here refl)
+
+-- If there are `most` tokens, the later parts don't change that.
+late : (vocabulary : Vocabulary) (most : ℕ) (now : WithImages) (parts : List Part) (sizes : List ℕ)
+    → most ≤ length now.tokens → places parts ≡ length sizes
+    → within most (placed vocabulary now parts sizes) ≡ Ok None
+late vocabulary most now [] [] full is = grind only (full)
+late vocabulary most now [] (size ∷ sizes) full is = absurd (omega only (is))
+late vocabulary most now (part ∷ later) sizes full is =
+    by_kind (is_image part) refl sizes is (λ now sizes. late vocabulary most now later sizes)
+  where
+    by_kind : (kind : Bool) → is_image part ≡ kind → (sizes : List ℕ) → places (part ∷ later) ≡ length sizes
+        → ((now : WithImages) (sizes : List ℕ) → most ≤ length now.tokens → places later ≡ length sizes
+          → within most (placed vocabulary now later sizes) ≡ Ok None)
+        → within most (placed vocabulary now (part ∷ later) sizes) ≡ Ok None
+    by_kind false here sizes is after =
+        ap (within most) (after-part vocabulary now part later sizes here)
+          ∙ after (with_part vocabulary now part) sizes
+              (omega only (full, length-append now.tokens (part_tokens vocabulary part))) (grind only (is, here))
+    by_kind true here [] is after = absurd (grind only (is, here))
+    by_kind true here (size ∷ left) is after =
+        ap (within most) (after-image vocabulary now part later size left here)
+          ∙ after (with_image now size) left
+              (omega only (full, length-append now.tokens (many size))) (grind only (is, here))
+
+-- With more places than images, or fewer, the prompt is wrong.
+too-many : (vocabulary : Vocabulary) (now : WithImages) (parts : List Part) (sizes : List ℕ)
+    → length sizes < places parts → placed vocabulary now parts sizes ≡ Err More
+too-many vocabulary now [] sizes more = absurd (omega only (more))
+too-many vocabulary now (part ∷ later) sizes more =
+    by_kind (is_image part) refl sizes more (λ now sizes. too-many vocabulary now later sizes)
+  where
+    by_kind : (kind : Bool) → is_image part ≡ kind → (sizes : List ℕ) → length sizes < places (part ∷ later)
+        → ((now : WithImages) (sizes : List ℕ) → length sizes < places later
+          → placed vocabulary now later sizes ≡ Err More)
+        → placed vocabulary now (part ∷ later) sizes ≡ Err More
+    by_kind false here sizes more after = after-part vocabulary now part later sizes here
+        ∙ after (with_part vocabulary now part) sizes (grind only (more, here))
+    by_kind true here [] more after = no-image vocabulary now part later here
+    by_kind true here (size ∷ left) more after = after-image vocabulary now part later size left here
+        ∙ after (with_image now size) left (grind only (more, here))
+
+too-few : (vocabulary : Vocabulary) (now : WithImages) (parts : List Part) (sizes : List ℕ)
+    → places parts < length sizes
+    → placed vocabulary now parts sizes ≡ Err (Only (length now.starts + places parts))
+too-few vocabulary now [] [] few = absurd (omega only (few))
+too-few vocabulary now [] (size ∷ sizes) few = grind
+too-few vocabulary now (part ∷ later) sizes few =
+    by_kind (is_image part) refl sizes few (λ now sizes. too-few vocabulary now later sizes)
+  where
+    by_kind : (kind : Bool) → is_image part ≡ kind → (sizes : List ℕ) → places (part ∷ later) < length sizes
+        → ((now : WithImages) (sizes : List ℕ) → places later < length sizes
+          → placed vocabulary now later sizes ≡ Err (Only (length now.starts + places later)))
+        → placed vocabulary now (part ∷ later) sizes ≡ Err (Only (length now.starts + places (part ∷ later)))
+    by_kind false here sizes few after = after-part vocabulary now part later sizes here
+        ∙ after (with_part vocabulary now part) sizes (grind only (few, here)) ∙ grind only (here)
+    by_kind true here [] few after = absurd (omega only (few))
+    by_kind true here (size ∷ left) few after = after-image vocabulary now part later size left here
+        ∙ after (with_image now size) left (grind only (few, here))
+        ∙ grind only (here, length-append now.starts [ length now.tokens ])
+
+wrong : (vocabulary : Vocabulary) (most : ℕ) (parts : List Part) (sizes : List ℕ) (misfit : Misfit)
+    → ¬ (length sizes ≡ 0) → misfit_of (places parts) (length sizes) ≡ Some misfit
+    → Err misfit ≡ within most (with_images vocabulary parts sizes)
+wrong vocabulary most parts [] misfit some is = absurd (some refl)
+wrong vocabulary most parts (size ∷ sizes) misfit some is =
+    by_count (leb (places parts) images) (leb images (places parts)) refl refl is
+  where
+    images : ℕ
+    images = length (size ∷ sizes)
+
+    none : WithImages
+    none = record { tokens = []; starts = []; }
+
+    by_count : (few many : Bool) → leb (places parts) images ≡ few → leb images (places parts) ≡ many
+        → cond few (cond many None (Some (Only (places parts)))) (Some More) ≡ Some misfit
+        → Err misfit ≡ within most (placed vocabulary none parts (size ∷ sizes))
+    by_count true true few many is = absurd (grind only (is))
+    by_count true false few many is =
+        grind only (is, too-few vocabulary none parts (size ∷ sizes) (grind only (few, many)))
+    by_count false _ few many is = grind only (is, too-many vocabulary none parts (size ∷ sizes) (grind only (few)))
+
+-- If a part makes it too many tokens, all parts do.
+full : (out more rest : List ℕ) {whole : List ℕ} {most : ℕ} → false ≡ not (leb most (length (out ++ more)))
+    → out ++ (more ++ rest) ≡ whole → most ≤ length whole
+full out more rest is same =
+    grind only (is, same, length-append out more, length-append more rest, length-append out (more ++ rest))
+
+-- ## The goals
+
+pub within-misfit_of-loop-at-preserved : goal.within-misfit_of-loop-at-preserved-goal
+within-misfit_of-loop-at-preserved it =
+    let (in_parts, few, same) = it.loop-at.invariant in
+    let step = drop_next it.args.parts.now it.loop-at.at it.element-parts.is in
+    elim it.if-is_image.branch [
+      | inl way ↦ (omega, omega only (few, way.count-is, way.count.is, it.at.is),
+          grind only (step, same, it.at.is, way.count-is, way.count.is, way.if-is_image.is,
+              it.is_image.ensures.value))
+      | inr way ↦ (omega, omega only (few, way.count-is, it.at.is),
+          grind only (step, same, it.at.is, way.count-is, way.if-is_image.is, it.is_image.ensures.value))
+    ]
+
+pub within-impl-Vocabulary-push_text_within-overflow_add-at :
+  goal.within-impl-Vocabulary-push_text_within-overflow_add-at-goal
+within-impl-Vocabulary-push_text_within-overflow_add-at it =
+    let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
+    omega (in_text, it.len.ensures.value, it.len.range)
+
+pub within-impl-Vocabulary-push_text_within-index-2-requires :
+  goal.within-impl-Vocabulary-push_text_within-index-2-requires-goal
+within-impl-Vocabulary-push_text_within-index-2-requires it =
+    let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
+    (omega, grind only (in_text, it.deref-3.ensures.value))
+
+pub within-impl-Vocabulary-push_text_within-overflow_add-at-2 :
+  goal.within-impl-Vocabulary-push_text_within-overflow_add-at-2-goal
+within-impl-Vocabulary-push_text_within-overflow_add-at-2 it =
+    let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
+    omega (in_text, it.len.ensures.value, it.len.range)
+
+pub within-impl-Vocabulary-push_text_within-loop-at-preserved :
+  goal.within-impl-Vocabulary-push_text_within-loop-at-preserved-goal
+within-impl-Vocabulary-push_text_within-loop-at-preserved it =
+    let codes = it.characters-codes.result in
+    let vocabulary = it.args.self.now in
+    let (small, in_text, next) = next-piece codes it.loop-at.at
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
+    let (_, same) = it.loop-at.invariant in
+    let word = take it.piece-len.result (drop it.loop-at.at codes) in
+    let count : (it.loop-at.at + it.piece-len.result) - it.loop-at.at ≡ it.piece-len.result = omega in
+    let one : it.borrow-push_word.new ≡ it.loop-at.tokens ++ word_tokens vocabulary word =
+        it.push_word.ensures.value ∙ ap (λ word. it.loop-at.tokens ++ word_tokens vocabulary word)
+          (it.index-2.ensures.value
+            ∙ ap (λ list. between list it.loop-at.at (it.loop-at.at + it.piece-len.result)) it.deref-3.ensures.value
+            ∙ drop-take it.loop-at.at (it.loop-at.at + it.piece-len.result) codes
+            ∙ ap (λ count. take count (drop it.loop-at.at codes)) count) in
+    (omega (in_text, it.at.is),
+      grown it.loop-at.tokens (word_tokens vocabulary word)
+          (all_tokens vocabulary (split (drop it.at.result codes))) one
+        (ap (λ at. it.loop-at.tokens ++ (word_tokens vocabulary word
+            ++ all_tokens vocabulary (split (drop at codes)))) it.at.is
+          ∙ ap (λ words. it.loop-at.tokens ++ all_tokens vocabulary words) (sym next) ∙ same))
+
+pub within-impl-Vocabulary-push_text_within-loop-at-smaller :
+  goal.within-impl-Vocabulary-push_text_within-loop-at-smaller-goal
+within-impl-Vocabulary-push_text_within-loop-at-smaller it =
+    let (small, in_text, next) = next-piece it.characters-codes.result it.loop-at.at
+        it.loop-at-test.is it.len.ensures.value it.piece-len.ensures.value it.index.ensures.value
+        it.deref-2.ensures.value it.kinds_of-kinds.ensures.value it.deref.ensures.value in
+    omega (small, in_text, it.at.is)
+
+pub within-impl-Vocabulary-encode_within-returns-then-not-push_part_within :
+  goal.within-impl-Vocabulary-encode_within-returns-then-not-push_part_within-goal
+within-impl-Vocabulary-encode_within-returns-then-not-push_part_within it =
+    let (_, same) = it.loop-at.invariant in
+    let vocabulary = it.args.self.now in
+    let parts = it.args.parts.now in
+    let step = drop_next parts it.loop-at.at it.element-parts.is in
+    full it.loop-at.tokens (part_tokens vocabulary it.element-parts.value)
+      (prompt_tokens vocabulary (drop (it.loop-at.at + 1) parts))
+      (sym it.if-not-push_part_within.is ∙ it.push_part_within.ensures.value)
+      (ap (λ list. it.loop-at.tokens ++ prompt_tokens vocabulary list) (sym step) ∙ same)
+
+pub within-impl-Vocabulary-encode_within-loop-at-preserved :
+  goal.within-impl-Vocabulary-encode_within-loop-at-preserved-goal
+within-impl-Vocabulary-encode_within-loop-at-preserved it =
+    let (in_text, same) = it.loop-at.invariant in
+    let vocabulary = it.args.self.now in
+    let parts = it.args.parts.now in
+    let step = drop_next parts it.loop-at.at it.element-parts.is in
+    (omega,
+      grown it.loop-at.tokens (part_tokens vocabulary it.element-parts.value)
+        (prompt_tokens vocabulary (drop it.at.result parts))
+        (it.push_part_within.ensures.all it.if-not-push_part_within.is)
+        (ap (λ at. it.loop-at.tokens ++ (part_tokens vocabulary it.element-parts.value
+              ++ prompt_tokens vocabulary (drop at parts))) it.at.is
+          ∙ ap (λ list. it.loop-at.tokens ++ prompt_tokens vocabulary list) (sym step) ∙ same))
+
+pub within-impl-Vocabulary-encode_with_images_within-returns-in-Some :
+  goal.within-impl-Vocabulary-encode_with_images_within-returns-in-Some-goal
+within-impl-Vocabulary-encode_with_images_within-returns-in-Some it =
+    wrong it.args.self.now it.args.most it.args.parts.now it.args.sizes.now it.in-Some-misfit_of.field-0
+      (λ none. it.if-len-eq0.is (it.len.ensures.value ∙ none))
+      (ap (misfit_of (places it.args.parts.now)) (sym it.len-2.ensures.value) ∙ sym it.misfit_of.ensures.value
+        ∙ it.in-Some-misfit_of.is)
+
+-- The images that are left are as many as the places that are left.
+left-fit : (starts sizes : List ℕ) (places : ℕ) → length starts + places ≡ length sizes
+    → places ≡ length (drop (length starts) sizes)
+left-fit starts sizes places fits = omega only (fits, length-drop (length starts) sizes)
+
+pub within-impl-Vocabulary-placed_within-returns-then-len-most :
+  goal.within-impl-Vocabulary-placed_within-returns-then-len-most-goal
+within-impl-Vocabulary-placed_within-returns-then-len-most it =
+    let (_, fits, same) = it.loop-at.invariant in
+    let parts = drop it.loop-at.at it.args.parts.now in
+    let sizes = drop (length it.loop-at.starts) it.args.sizes.now in
+    sym (late it.args.self.now it.args.most (record { tokens = it.loop-at.tokens; starts = it.loop-at.starts; })
+        parts sizes (omega only (it.if-len-most.is, it.len-2.ensures.value))
+        (left-fit it.loop-at.starts it.args.sizes.now (places parts) fits))
+      ∙ ap (within it.args.most) same
+
+pub within-impl-Vocabulary-placed_within-in_bounds-sizes :
+  goal.within-impl-Vocabulary-placed_within-in_bounds-sizes-goal
+within-impl-Vocabulary-placed_within-in_bounds-sizes it =
+    let (_, fits, _) = it.loop-at.invariant in
+    grind only (fits, drop_next it.args.parts.now it.loop-at.at it.element-parts.is, it.if-is_image.is,
+      it.is_image.ensures.value, it.len-then-is_image.ensures.value)
+
+pub within-impl-Vocabulary-placed_within-returns-then-not-push_part_within :
+  goal.within-impl-Vocabulary-placed_within-returns-then-not-push_part_within-goal
+within-impl-Vocabulary-placed_within-returns-then-not-push_part_within it =
+    let (_, fits, same) = it.loop-at.invariant in
+    let vocabulary = it.args.self.now in
+    let part = it.element-parts.value in
+    let later = drop (it.loop-at.at + 1) it.args.parts.now in
+    let sizes = drop (length it.loop-at.starts) it.args.sizes.now in
+    let step = drop_next it.args.parts.now it.loop-at.at it.element-parts.is in
+    let here : is_image part ≡ false = sym it.is_image.ensures.value ∙ it.if-is_image.is in
+    let now : WithImages = record { tokens = it.loop-at.tokens; starts = it.loop-at.starts; } in
+    let fits_later : length it.loop-at.starts + places later ≡ length it.args.sizes.now =
+        grind only (fits, step, here) in
+    sym (late vocabulary it.args.most (with_part vocabulary now part) later sizes
+        (grind only (it.push_part_within.ensures.value, it.if-not-push_part_within.is))
+        (left-fit it.loop-at.starts it.args.sizes.now (places later) fits_later))
+      ∙ ap (within it.args.most) (placed-other vocabulary now.tokens now.starts part later sizes step here same)
+
+pub within-impl-Vocabulary-placed_within-loop-at-preserved :
+  goal.within-impl-Vocabulary-placed_within-loop-at-preserved-goal
+within-impl-Vocabulary-placed_within-loop-at-preserved it =
+    let (in_text, fits, same) = it.loop-at.invariant in
+    let vocabulary = it.args.self.now in
+    let parts = it.args.parts.now in
+    let sizes = it.args.sizes.now in
+    let starts = it.loop-at.starts in
+    let part = it.element-parts.value in
+    let later = drop (it.loop-at.at + 1) parts in
+    let step = drop_next parts it.loop-at.at it.element-parts.is in
+    elim it.if-is_image.branch [
+      | inl place ↦
+          let here : is_image part ≡ true = sym it.is_image.ensures.value ∙ place.if-is_image.is in
+          let next = placed-image vocabulary it.loop-at.tokens starts part later (drop (length starts) sizes) step here
+              same in
+          let size : drop (length starts) sizes ≡ place.element-sizes.value ∷ drop (length starts + 1) sizes =
+              grind only (drop_next sizes place.len-then-is_image.result place.element-sizes.is,
+                place.len-then-is_image.ensures.value) in
+          let start = length it.loop-at.tokens in
+          let starts_are : it.if-is_image.starts ≡ starts ++ [ start ] =
+              grind only (place.starts-is, place.push.ensures.value, place.len-then-is_image-2.ensures.value) in
+          let more : length it.if-is_image.starts ≡ length starts + 1 =
+              grind only (starts_are, length-append starts [ start ]) in
+          (omega, grind only (more, fits, step, here, it.at.is),
+            grind only (size, next, more, starts_are, place.tokens-is, place.push_image.ensures.value, it.at.is))
+      | inr other ↦
+          let here : is_image part ≡ false = sym it.is_image.ensures.value ∙ other.if-is_image.is in
+          let next = placed-other vocabulary it.loop-at.tokens starts part later (drop (length starts) sizes) step here
+              same in
+          (omega, grind only (other.starts-is, fits, step, here, it.at.is),
+            grind only (other.starts-is, other.tokens-is, it.at.is, next,
+              other.push_part_within.ensures.all other.if-not-push_part_within.is))
+    ]

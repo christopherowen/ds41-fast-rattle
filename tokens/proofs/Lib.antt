@@ -16,5 +16,6 @@ pub mod Tree
 pub mod Trip
 pub mod Utf8
 pub mod Vocabulary
+pub mod Within
 pub mod Words
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
