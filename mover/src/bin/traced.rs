@@ -174,6 +174,11 @@ impl Ring for Told {
         self.tell(Some(on), "gather", &said)
     }
 
+    fn sum_to_owners(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
+        let said = [At(values.cu_deviceptr()), At(own.cu_deviceptr()), Number(values.len() as u64)];
+        self.tell(Some(on), "sum_scatter", &said)
+    }
+
     fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
         check!(own.len() == band.values, "{} own values of a band of {}", own.len(), band.values);
         let [at, ranks] = [band.at, band.ranks].map(|number| Number(number.into()));
