@@ -1,0 +1,118 @@
+//! Reads requests one after the other, as the server's only thread does, so that somebody can measure how long each
+//! takes.
+//!
+//! The input begins with a frame, a file `tokenizer.json`. The answer to it is a 0. Then each request is three numbers
+//! and a frame: how far to go, how many bytes come at once, the most tokens, and the request. The answer is a number
+//! and a frame: a 1 with the tokens of the prompt, a 0 with what the client gets, or another number.
+
+#![targets("x86_64-linux")]
+
+use frames::{put_frame, put_number, write_output};
+use http::Reader;
+use intake::{read, Asking, Task};
+use json::read::parse_json;
+use lists::read::read as read_lists;
+use std::io;
+use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
+
+const ONLY_HTTP: usize = 1;
+const ONLY_JSON: usize = 2;
+const WITHOUT_TOKENS: usize = 3;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(file) = frame() else { return 1 };
+    let Ok(lists) = read_lists(file.as_slice()) else { return 2 };
+    let Ok(vocabulary) = Vocabulary::load(lists.texts.as_slice(), lists.specials, lists.merges.as_slice()) else {
+        return 3;
+    };
+    if write_output(&0u32.to_le_bytes()) != 0 {
+        return 4;
+    }
+    loop {
+        let Some(until) = number() else { return 0 };
+        let (Some(piece), Some(most)) = (number(), number()) else { return 5 };
+        let Some(request) = frame() else { return 6 };
+        let mut output = Vec::new();
+        one(&vocabulary, until, piece, most, request.as_slice(), &mut output);
+        if write_output(output.as_slice()) != 0 {
+            return 7;
+        }
+    }
+}
+
+fn one(vocabulary: &Vocabulary, until: usize, piece: usize, most: usize, request: &[u8], output: &mut Vec<u8>) {
+    let mut reader = Reader::new(33_554_432);
+    let mut rest = request;
+    while rest.len() > 0 {
+        let count = if piece == 0 || rest.len() < piece { rest.len() } else { piece };
+        let (now, later) = rest.split_at(count);
+        reader.feed(now);
+        rest = later;
+    }
+    let Ok(request) = reader.finish() else { return none(9, output) };
+    if until == ONLY_HTTP {
+        return none(10, output);
+    }
+    if until == ONLY_JSON {
+        return none(if parse_json(&request.body).is_ok() { 11 } else { 12 }, output);
+    }
+    let most = if most < 4_294_967_295 { most as u32 } else { 4_294_967_295 };
+    let mut task = read(&request, vocabulary, most, true, false);
+    if until == WITHOUT_TOKENS {
+        return none(13, output);
+    }
+    if let Task::Look(draft) = task {
+        task = draft.settle(vocabulary, &[], most);
+    }
+    match task {
+        Task::Say(said) => {
+            put_number(output, 0);
+            put_frame(output, &said);
+        }
+        Task::Go(asking) => {
+            let Asking { prompt, .. } = asking;
+            let mut tokens = Vec::new();
+            for &token in &prompt {
+                put_number(&mut tokens, token as usize);
+            }
+            put_number(output, 1);
+            put_frame(output, &tokens);
+        }
+        _ => none(2, output),
+    }
+}
+
+fn none(code: usize, output: &mut Vec<u8>) {
+    put_number(output, code);
+    put_frame(output, &[]);
+}
+
+#[unconfined]
+fn number() -> Option<usize> {
+    let bytes = exactly(4)?;
+    if let [a, b, c, d] = bytes.as_slice() { Some(u32::from_le_bytes([*a, *b, *c, *d]) as usize) } else { None }
+}
+
+#[unconfined]
+fn frame() -> Option<Vec<u8>> {
+    let len = number()?;
+    exactly(len)
+}
+
+/// So many bytes of the standard input, or nothing if it ends before.
+#[unconfined]
+fn exactly(len: usize) -> Option<Vec<u8>> {
+    let (mut all, mut buffer) = (Vec::new(), [0; 65536]);
+    while all.len() < len {
+        let left = len - all.len();
+        let count = if left < 65536 { left } else { 65536 };
+        let Ok(count) = io::read(0, buffer.split_at_mut(count).0) else { return None };
+        if count == 0 {
+            return None;
+        }
+        all.extend_from_copies(buffer.split_at(count).0);
+    }
+    Some(all)
+}

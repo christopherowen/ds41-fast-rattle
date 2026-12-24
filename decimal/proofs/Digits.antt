@@ -4,8 +4,8 @@ mod Digits where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.decimal.crate.proofs.Near use units-grow, units-large, units-rise, units-small
 from Rattle.decimal.specs use
-    Above, Below, IsNearest, IsShortest, Reads, found, infinite, infinity, is_below, low_at, nearest_to, picked, reads,
-    scaled, short_of, size, step, unit, units, within
+    Above, Below, Going, IsNearest, IsShortest, Reads, found, infinite, infinity, is_below, low_at, nearest_to, picked,
+    reads, scaled, short_of, size, step, unit, units, within
 from Rattle.decimal.specs.Shortest use first_below, short_from
 from Rattle.decimal.types use Short
 from RattleGenerated.Prelude use inl, inr, leb, not, ◌&&◌, ◌||◌, ◌⊎◌
@@ -529,13 +529,50 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
         (to-nearest 4503599627370496 1074 2047 two bits (10 ^ more) (10 ^ 400) there less (picked bits more)
           (good-at more is).0))
 
-  pub skipped : (start more : ℕ) → size bits < step start → short_from bits (start + more) ≡ short_from bits start
-  unfolding short_from
-  skipped start zero _ = ap (short_from bits) (omega only)
-  skipped start (suc more) above =
-      let next : start + suc more ≡ suc (start + more) = omega only in
-      ap (short_from bits) next ∙ grind only (none-beyond start (suc (start + more)) above (omega only),
-        skipped start more above)
+  -- Digits that read as the float at a place do so one place to the right too, with a 0 behind them.
+  pub lower : (place : ℕ) → found bits (place + 1) ≡ true → found bits place ≡ true
+  lower place is = go (found bits place) refl
+    where
+      digits : ℕ
+      digits = picked bits (place + 1)
+      above : Reads bits digits (place + 1)
+      above = to-nearest 4503599627370496 1074 2047 two bits (10 ^ (place + 1)) (10 ^ 400) there less digits
+        (good-at (place + 1) is).0
+      same : digits * 10 ^ (place + 1) ≡ digits * 10 * 10 ^ place
+      same = omega only (ap (λ n. digits * n) (pow-add 10 place 1))
+      here : Reads bits (digits * 10) place
+      here = subst (λ n. IsNearest 4503599627370496 1074 2047 n (10 ^ 400) bits) same above
+      go : (at : Bool) → found bits place ≡ at → found bits place ≡ true
+      go true at = at
+      go false none = absurd (none-at place none (digits * 10) here)
+
+  none-after : (place more : ℕ) → found bits (place + 1) ≡ false → found bits (place + 1 + more) ≡ false
+  none-after place zero none = subst (λ n. found bits n ≡ false) (omega only) none
+  none-after place (suc more) none = go (found bits (place + 1 + suc more)) refl (none-after place more none)
+    where
+      go : (at : Bool) → found bits (place + 1 + suc more) ≡ at → found bits (place + 1 + more) ≡ false
+        → found bits (place + 1 + suc more) ≡ false
+      go false at _ = at
+      go true at before =
+          let is : found bits (place + 1 + more + 1) ≡ true = subst (λ n. found bits n ≡ true) (omega only) at in
+          absurd (grind only (lower (place + 1 + more) is, before))
+
+  pub climbed : (place rest : ℕ) → found bits (place + 1) ≡ false
+    → short_from bits (place + rest) ≡ short_from bits place
+  climbed place zero _ = ap (short_from bits) (omega only)
+  climbed place (suc rest) none =
+      let next : place + suc rest ≡ place + 1 + rest = omega only in
+      let before : place + suc rest - 1 ≡ place + rest = omega only in
+      short-lower bits (place + suc rest) (omega only)
+          (subst (λ n. found bits n ≡ false) (sym next) (none-after place rest none))
+        ∙ (ap (short_from bits) before ∙ climbed place rest none)
+
+  pub found-most : (place : ℕ) → found bits place ≡ true → place ≤ 709
+  found-most place is = go (omega only)
+    where
+      go : (place ≤ 709) ⊎ (709 < place) → place ≤ 709
+      go (inl less) = less
+      go (inr far) = absurd (grind only (none-beyond 709 place (size-most bits inside) far, is))
 
   -- 17 digits are enough.
   pub enough : (place : ℕ) → step (place + 16) ≤ size bits → found bits place ≡ true
@@ -581,17 +618,6 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
               let rest = later near in (omega only (rest.0), rest.1, rest.2,
                 λ more far within. none rest more far (omega only (within)))
 
-  -- With 17 digits before it, there is one that reads as the float.
-  pub not-last : (start place : ℕ) → step (start - 1) ≤ size bits → 17 < start → start ≤ place + 17
-    → found bits place ≡ false → start ≤ place + 16
-  not-last start place first some near none = go (omega only (near))
-    where
-      go : (start ≤ place + 16) ⊎ (start ≡ place + 17) → start ≤ place + 16
-      go (inl less) = less
-      go (inr same) =
-          let before-is : start - 1 ≡ place + 16 = omega only (same) in
-          absurd (grind only (none, enough place (subst (λ n. step n ≤ size bits) before-is first)))
-
   pub shortest-is : (start at : ℕ) → size bits < step start → start ≤ 750 → at ≤ start → found bits at ≡ true
     → IsShortest bits (short_of bits)
   shortest-is start at above high lower is = (reads-it, none, nearer)
@@ -617,3 +643,46 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
             × (it.digits < digits → 2 * size bits < (digits + it.digits) * step it.place)
       nearer digits reads = good.1 digits (from-nearest 4503599627370496 1074 2047 two bits (10 ^ it.place)
         (10 ^ 400) there less digits reads)
+
+  -- The search goes on.
+  pub went-on : (place low : ℕ) → low ≡ low_at bits place → low < 10 ^ 17 → found bits place ≡ true
+    → Going bits (low / 10) (place + 1) (record { digits = picked bits place; place = place; })
+  went-on place low low-is-it small is =
+      (low-is bits (place + 1) (low / 10) under over, omega only (small), omega only (found-most place is),
+        inr (omega only, subst (λ n. found bits n ≡ true) (sym back) is,
+          ap placed (sym back)))
+    where
+      placed : ℕ → Short
+      placed n = record { digits = picked bits n; place = n; }
+      back : place + 1 - 1 ≡ place
+      back = omega only
+      under : low / 10 * step (place + 1) ≤ size bits
+      under =
+          let fewer : low / 10 * 10 * step place ≤ low * step place = mul-le-mul_right (step place) (omega only) in
+          let tens : low / 10 * step (place + 1) ≡ low / 10 * 10 * step place = omega only
+            (ap (λ n. low / 10 * n) (step-next place)) in
+          omega only (fewer, tens, is-low place, ap (λ n. n * step place) low-is-it)
+      over : size bits < (low / 10 + 1) * step (place + 1)
+      over =
+          let more : (low + 1) * step place ≤ (low / 10 + 1) * 10 * step place = mul-le-mul_right (step place)
+            (omega only) in
+          let tens : (low / 10 + 1) * step (place + 1) ≡ (low / 10 + 1) * 10 * step place = omega only
+            (ap (λ n. (low / 10 + 1) * n) (step-next place)) in
+          omega only (more, tens, is-high place, ap (λ n. (n + 1) * step place) low-is-it)
+
+  -- It ends at the first place without digits. The place before it has the fewest ones.
+  pub ended : (place low : ℕ) (best : Short) → Going bits low place best → found bits place ≡ false
+    → (best ≡ short_of bits) × IsShortest bits best
+  ended place low best (_, _, near, inl never) none = absurd (grind only (never, none))
+  ended place low best (_, _, near, inr (some, is, best-is)) none =
+      (same, subst (IsShortest bits) (sym same) (shortest-is 709 (place - 1) (size-most bits inside) (omega only)
+        (omega only (near)) is))
+    where
+      after : place - 1 + 1 ≡ place
+      after = omega only (some)
+      whole : place - 1 + (750 - (place - 1)) ≡ 750
+      whole = omega only (near)
+      same : best ≡ short_of bits
+      same = best-is ∙ (sym (short-here bits (place - 1) is)
+        ∙ (sym (climbed (place - 1) (750 - (place - 1)) (subst (λ n. found bits n ≡ false) (sym after) none))
+          ∙ ap (short_from bits) whole))

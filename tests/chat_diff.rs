@@ -1,12 +1,17 @@
 // Compares `chat` with the code that it replaces, by way of the program `chat_run`. WORK is a folder with
 // tests/original1214.rs and the files that it names.
 //   rustc -O --crate-type lib --crate-name original WORK/original1214.rs
-//   rustc -O --extern original=liboriginal.rlib tests/chat_diff.rs && ./chat_diff COUNT SEED ./chat_run
+//   rustc -O --extern original=liboriginal.rlib tests/chat_diff.rs && ./chat_diff COUNT SEED ./chat_run [FILE]
 //
-// Each of the COUNT cases is a made-up conversation: its prompt as it is, its messages in order, the prompt for those,
-// and its images. Images that the original's prompt leaves out are refused here. That is the one difference.
+// Each of the COUNT cases is a made-up conversation: its prompt as it is, and the one with its messages in the order in
+// which the original puts them before. Images that the original's prompt leaves out are refused here. That is the one
+// difference. FILE is a `tokenizer.json`. With it, the tokens of both prompts are compared too, with sizes for the
+// images.
 use original::dsml_parser::{ToolCall, ToolParam};
-use original::encoding1214::{ChatMessage, ContentBlock, encode_normalized, image_order, normalize_messages};
+use original::encoding1214::{
+    ChatMessage, ContentBlock, EncodedPrompt, encode_normalized, image_order, normalize_messages,
+};
+use original::tokenizer1214::BpeTokenizer1214;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -178,14 +183,13 @@ fn put_pieces(out: &mut Vec<u8>, count: &mut usize, blocks: &[ContentBlock]) {
     }
 }
 
-// `whole` has the calls, for the input. The answer has only how many there are.
-fn put_message(out: &mut Vec<u8>, message: &ChatMessage, whole: bool) {
+fn put_message(out: &mut Vec<u8>, message: &ChatMessage) {
     bytes(out, message.role.as_bytes());
     number(out, message.blocks.len());
     message.blocks.iter().for_each(|block| put_block(out, block));
     bytes(out, message.reasoning.as_deref().unwrap_or("").as_bytes());
     number(out, message.tool_calls.len());
-    for call in message.tool_calls.iter().filter(|_| whole) {
+    for call in &message.tool_calls {
         bytes(out, call.name.as_bytes());
         number(out, call.params.len());
         for param in &call.params {
@@ -234,7 +238,42 @@ fn fails(messages: &[ChatMessage], at: usize, thinking: bool, effort: u32) -> bo
     encode_normalized(&some, thinking, effort).is_err()
 }
 
-fn put_prompt(out: &mut Vec<u8>, messages: &[ChatMessage], thinking: bool, effort: u32, counts: &mut Counts) {
+// The tokens of a prompt, or that it has another count of images.
+fn put_tokens(
+    out: &mut Vec<u8>,
+    tokenizer: &BpeTokenizer1214,
+    prompt: &EncodedPrompt,
+    sizes: &[u32],
+    counts: &mut Counts,
+) {
+    match tokenizer.encode_prompt_vl(prompt, sizes) {
+        Ok((tokens, starts)) => {
+            number(out, 0);
+            number(out, tokens.len());
+            tokens.iter().for_each(|&token| number(out, token as usize));
+            number(out, starts.len());
+            starts.iter().for_each(|&start| number(out, start as usize));
+            counts.tokens += tokens.len();
+            counts.images += starts.len();
+        }
+        Err(message) => {
+            counts.misfits += 1;
+            if message.starts_with("more") {
+                return number(out, 1);
+            }
+            number(out, 2);
+            number(out, message.split(['(', ')']).nth(1).unwrap().parse().unwrap());
+        }
+    }
+}
+
+fn put_prompt(
+    out: &mut Vec<u8>,
+    messages: &[ChatMessage],
+    (thinking, effort): (bool, u32),
+    tokenizer: Option<(&BpeTokenizer1214, &[u32])>,
+    counts: &mut Counts,
+) {
     let found = encode_normalized(messages, thinking, effort);
     if let Some(at) = left_out(messages) {
         if found.is_ok() || at <= wrong_place(messages, thinking, effort) {
@@ -253,6 +292,9 @@ fn put_prompt(out: &mut Vec<u8>, messages: &[ChatMessage], thinking: bool, effor
                 put_text(out, special as usize, text);
             }
             number(out, prompt.opens_thinking() as usize);
+            if let Some((tokenizer, sizes)) = tokenizer {
+                put_tokens(out, tokenizer, &prompt, sizes, counts);
+            }
             counts.right += 1;
         }
         Err(error) => {
@@ -275,6 +317,9 @@ struct Counts {
     right: usize,
     wrong: usize,
     left_out: usize,
+    tokens: usize,
+    images: usize,
+    misfits: usize,
 }
 
 struct Expected {
@@ -305,31 +350,39 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (count, mut random) = (args[1].parse().unwrap(), Random(args[2].parse().unwrap()));
     let (mut raw, mut normal, mut joined, mut sorted) = (Counts::default(), Counts::default(), 0, 0);
+    let file = args.get(4).map(|path| std::fs::read(path).unwrap());
+    let tokenizer = args.get(4).map(|path| BpeTokenizer1214::from_hf_json(std::path::Path::new(path)).unwrap());
     let mut done = 0;
     while done < count {
         let (mut input, mut expected) = (Vec::new(), Expected { bytes: Vec::new(), cases: Vec::new() });
+        number(&mut input, file.is_some() as usize);
+        file.iter().for_each(|file| bytes(&mut input, file));
         for _ in 0..1000.min(count - done) {
             let len = [1, 2, 3, 5, 9][random.below(5)];
             let messages: Vec<_> = (0..random.below(len + 1)).map(|_| message(&mut random)).collect();
             let thinking = random.below(2) == 0;
             let effort = [0, 1, 7, 9, 10, 55, 99, 100, 101, u32::MAX][random.below(10)];
             expected.cases.push((expected.bytes.len(), format!("{thinking} {effort} {messages:?}")));
-            number(&mut input, messages.len());
-            messages.iter().for_each(|message| put_message(&mut input, message, true));
-            number(&mut input, thinking as usize);
-            number(&mut input, effort as usize);
-
-            let out = &mut expected.bytes;
-            put_prompt(out, &messages, thinking, effort, &mut raw);
             let ordered = normalize_messages(messages.clone());
             joined += (ordered.len() != messages.len()) as usize;
             sorted += answers_moved(&messages, &ordered) as usize;
-            number(out, ordered.len());
-            ordered.iter().for_each(|message| put_message(out, message, false));
-            put_prompt(out, &ordered, thinking, effort, &mut normal);
-            let images = image_order(&ordered);
-            number(out, images.len());
-            images.iter().for_each(|&image| number(out, image));
+            let mut sizes = Vec::new();
+            if file.is_some() {
+                let images = image_order(&ordered).len() + (random.below(10) == 0) as usize * random.below(3);
+                sizes.extend((0..images).map(|_| random.below(1025) as u32));
+            }
+            let tokenizer = tokenizer.as_ref().map(|tokenizer| (tokenizer, &sizes[..]));
+            for (messages, counts) in [(&messages, &mut raw), (&ordered, &mut normal)] {
+                number(&mut input, messages.len());
+                messages.iter().for_each(|message| put_message(&mut input, message));
+                number(&mut input, thinking as usize);
+                number(&mut input, effort as usize);
+                if file.is_some() {
+                    number(&mut input, sizes.len());
+                    sizes.iter().for_each(|&size| number(&mut input, size as usize));
+                }
+                put_prompt(&mut expected.bytes, messages, (thinking, effort), tokenizer, counts);
+            }
             done += 1;
         }
         check(&expected, &run(&args[3], input));
@@ -340,4 +393,12 @@ fn main() {
          {} and {} with an image where the prompt has no place for one",
         raw.right, raw.wrong, normal.right, normal.wrong, raw.left_out, normal.left_out
     );
+    if file.is_some() {
+        println!(
+            "The prompts have {} tokens and {} images, all the same, and {} have a wrong count of images for both",
+            raw.tokens + normal.tokens,
+            raw.images + normal.images,
+            raw.misfits + normal.misfits
+        );
+    }
 }
