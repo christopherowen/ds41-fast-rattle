@@ -270,6 +270,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
 | `desk` | 66 of 66 | |
+| `job` | 29 of 29 | |
+| `seat` | 41 of 41 | |
+| `talks` | 20 of 20 | |
 | `links` | 61 of 61 | |
 | `rounds` | 42 of 42 | |
 | `pace` | 30 of 30 | |
