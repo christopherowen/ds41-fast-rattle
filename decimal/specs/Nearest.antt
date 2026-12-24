@@ -1,8 +1,9 @@
 -- The bits of the float that is nearest to a fraction, in whole numbers only.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
-from native.Bool use ltb
-from std.Bool use cond
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, not
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -34,3 +35,9 @@ mod _ (hidden low ones : ℕ) where
   -- infinity.
   abbrev pub IsNearest : (num den bits : ℕ) → Type 0
   IsNearest num den bits = (bits ≤ infinity) × Above num den bits × ((bits ≡ infinity) ⊎ Below num den bits)
+
+  -- For a fraction between a float and the next one: if it goes with the next one.
+  abbrev pub GoesUp : (num den bits : ℕ) → Bool
+  GoesUp num den bits =
+      cond (eqb (bits % 2) 1) (leb ((units bits + units (bits + 1)) * den) (2 * scaled num))
+        (not (leb (2 * scaled num) ((units bits + units (bits + 1)) * den)))

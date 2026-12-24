@@ -1,0 +1,469 @@
+-- The numbers that read as a float, counted in digits at a place.
+from RattleGenerated.Prelude use ThisTarget
+mod Ends where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.decimal.crate.proofs.Bigs use leb-common
+from Rattle.decimal.crate.proofs.Digits use low-is, step-more, step-some, units-double
+from Rattle.decimal.crate.proofs.Near use units-large, units-rise, units-small
+from Rattle.decimal.specs use AreEnds, common, low_at, reads, size, step, twos, unit, within
+from Rattle.decimal.types use shortest-Ends
+from RattleGenerated.Prelude use inl, inr, leb, not, ◌&&◌, ◌⊎◌
+from native.Bool use ltb
+from native.Nat use div-mul-le_self, lt_of_mul-lt-mul_right, mul-le-mul_right, mul-lt-mul_of_pos_right, pow-add
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What all numbers at a place are multiples of
+
+mod _ (bits place : ℕ) where
+  tens-part : 10 ^ (place - min place 400) * 10 ^ min place 400 ≡ 10 ^ place
+  tens-part = sym (pow-add 10 (place - min place 400) (min place 400)) ∙ ap (λ n. 10 ^ n) (omega only)
+
+  ground-part : 10 ^ (400 - min place 400) * 10 ^ min place 400 ≡ 10 ^ 400
+  ground-part =
+      let all : 400 - min place 400 + min place 400 ≡ 400 = omega only in
+      sym (pow-add 10 (400 - min place 400) (min place 400)) ∙ ap (λ n. 10 ^ n) all
+
+  abbrev by-two : ℕ
+  by-two = min (twos bits) 1074
+
+  low-part : 2 ^ (1074 - by-two) * 2 ^ by-two ≡ 2 ^ 1074
+  low-part =
+      let all : 1074 - by-two + by-two ≡ 1074 = omega only in
+      sym (pow-add 2 (1074 - by-two) by-two) ∙ ap (λ n. 2 ^ n) all
+
+  high-part : 2 ^ (twos bits - by-two) * 2 ^ by-two ≡ 2 ^ twos bits
+  high-part = sym (pow-add 2 (twos bits - by-two) by-two) ∙ ap (λ n. 2 ^ n) (omega only)
+
+  crossed : (a b c d ab cd : ℕ) → a * b ≡ ab → c * d ≡ cd → a * c * (b * d) ≡ ab * cd
+  crossed a b c d ab cd one other =
+      let parts : a * c * (b * d) ≡ a * b * (c * d) = omega only in
+      parts ∙ (ap (λ n. n * (c * d)) one ∙ ap (λ n. ab * n) other)
+
+  pub common-some : 0 < common bits place
+  common-some = native.Nat.mul-pos (omega only) (omega only)
+
+  pub unit-is : 10 ^ (place - min place 400) * 2 ^ (1074 - min (twos bits) 1074) * common bits place ≡ step place
+  unit-is =
+      crossed (10 ^ (place - min place 400)) (10 ^ min place 400) (2 ^ (1074 - by-two)) (2 ^ by-two) (10 ^ place)
+        (2 ^ 1074) tens-part low-part
+
+  pub one-is : 10 ^ (400 - min place 400) * 2 ^ (twos bits - min (twos bits) 1074) * common bits place
+    ≡ 2 ^ twos bits * 10 ^ 400
+  one-is =
+      crossed (10 ^ (400 - min place 400)) (10 ^ min place 400) (2 ^ (twos bits - by-two)) (2 ^ by-two) (10 ^ 400)
+        (2 ^ twos bits) ground-part high-part ∙ omega only
+
+-- What some bits stand for, as a multiple of a power of two.
+pub over-small : (bits by : ℕ) → bits < 4503599627370496 → by ≤ bits / 4503599627370496 - 1
+  → (bits * 2 ^ by ≡ unit bits) × (bits < 2 ^ 54)
+over-small bits by small near =
+    let none-by : by ≡ 0 = omega only (small, near) in
+    let one : 2 ^ by ≡ 1 = ap (λ n. 2 ^ n) none-by in
+    let is : unit bits ≡ bits = units-small 4503599627370496 1074 2047 (omega only) bits small in
+    (omega only (is, ap (λ n. bits * n) one), omega only (small))
+
+pub over-large : (bits by digits : ℕ) → 4503599627370496 ≤ bits
+  → digits ≡ 4503599627370496 + bits % 4503599627370496
+    → (by < bits / 4503599627370496 - 1 → bits / 4503599627370496 - 1 ≤ by + 1
+        → (2 * digits * 2 ^ by ≡ unit bits) × (2 * digits < 2 ^ 54))
+      × (by ≡ bits / 4503599627370496 - 1 → (digits * 2 ^ by ≡ unit bits) × (digits < 2 ^ 54))
+over-large bits by digits large digits-is = (more, same)
+  where
+    exponent : ℕ
+    exponent = bits / 4503599627370496 - 1
+    rest : ℕ
+    rest = bits % 4503599627370496
+    parts : bits ≡ rest + 4503599627370496 * suc exponent
+    parts = omega only (large)
+    is : unit bits ≡ (4503599627370496 + rest) * 2 ^ exponent
+    is = ap unit parts ∙ units-large 4503599627370496 1074 2047 (omega only) rest exponent (omega only)
+    same : by ≡ exponent → (digits * 2 ^ by ≡ unit bits) × (digits < 2 ^ 54)
+    same equal =
+        (ap (λ n. n * 2 ^ by) digits-is ∙ (ap (λ n. (4503599627370496 + rest) * 2 ^ n) equal ∙ sym is),
+          omega only (digits-is))
+    more : by < exponent → exponent ≤ by + 1 → (2 * digits * 2 ^ by ≡ unit bits) × (2 * digits < 2 ^ 54)
+    more less near =
+        let next : exponent ≡ by + 1 = omega only (less, near) in
+        let double : 2 ^ exponent ≡ 2 ^ by * 2 = ap (λ n. 2 ^ n) next ∙ pow-add 2 by 1 in
+        let all : unit bits ≡ (4503599627370496 + rest) * (2 ^ by * 2) =
+            is ∙ ap (λ n. (4503599627370496 + rest) * n) double in
+        let here : digits * 2 ^ by ≡ (4503599627370496 + rest) * 2 ^ by = ap (λ n. n * 2 ^ by) digits-is in
+        (omega only (all, here), omega only (digits-is))
+
+-- `digits` times what a scale counts are the digits' own number, in the same units as `size`.
+pub counted : (bits place one digits units-of : ℕ) → one * common bits place ≡ 2 ^ twos bits * 10 ^ 400
+  → digits * 2 ^ twos bits ≡ units-of → one * digits * common bits place ≡ units-of * 10 ^ 400
+counted bits place one digits units-of one-same digits-are =
+    omega only (ap (λ n. digits * n) one-same, ap (λ n. n * 10 ^ 400) digits-are)
+
+-- A number below 10 ^ 19 digits at the place is so without the common factor too.
+pub top-fits : (bits place unit-one number top : ℕ) → unit-one * common bits place ≡ step place
+  → number * common bits place ≡ top → top < 10 ^ 19 * step place → number < 10 ^ 19 * unit-one
+top-fits bits place unit-one number top unit-same is less =
+    lt_of_mul-lt-mul_right (common bits place) (omega only (is, less, ap (λ n. 10 ^ 19 * n) unit-same))
+
+pub reaches-is : (bits place unit-one one digits many : ℕ) → unit-one * common bits place ≡ step place
+  → one * common bits place ≡ 2 ^ twos bits * 10 ^ 400 → digits * 2 ^ twos bits ≡ unit bits
+    → leb (unit-one * many) (one * digits) ≡ leb (many * step place) (size bits)
+reaches-is bits place unit-one one digits many unit-same one-same digits-are =
+    let left : unit-one * many * common bits place ≡ many * step place = omega only (ap (λ n. many * n) unit-same) in
+    let right = counted bits place one digits (unit bits) one-same digits-are in
+    sym (leb-common (unit-one * many) (one * digits) (common bits place) (common-some bits place))
+      ∙ (ap (λ n. leb n (one * digits * common bits place)) left ∙ ap (leb (many * step place)) right)
+
+-- ---- Numbers of digits that aren't above or below another number
+
+-- `whole` is how often `s` fits into `top`.
+mod _ (s odd whole top : ℕ) (more : 0 < s) (small : odd ≤ 1) (under : whole * s ≤ top)
+  (over : top < (whole + 1) * s) where
+  -- The least one that isn't below `top`, and above it if `odd` is 1.
+  abbrev pub IsFirst : (first : ℕ) → Type 0
+  IsFirst first =
+      ((first ≡ whole + 1) × ((0 < odd) ⊎ (whole * s < top))) ⊎ ((first ≡ whole) × (odd ≡ 0) × (top ≤ whole * s))
+
+  pub first-fits : (first many : ℕ) → IsFirst first → leb (top + odd) (many * s) ≡ leb first many
+  first-fits first many is = go (omega only)
+    where
+      go : (many < whole) ⊎ ((many ≡ whole) ⊎ (whole < many)) → leb (top + odd) (many * s) ≡ leb first many
+      go (inl less) =
+          let product : (many + 1) * s ≤ whole * s = mul-le-mul_right s (omega only (less)) in
+          let apart : many * s < top + odd = omega only (product, under, more) in
+          let above : many < first = last is in
+          grind only (apart, above)
+        where
+          last : IsFirst first → many < first
+          last (inl (same, _)) = omega only (same, less)
+          last (inr (same, _, _)) = omega only (same, less)
+      go (inr (inl equal)) = last is
+        where
+          here : many * s ≡ whole * s
+          here = ap (λ n. n * s) equal
+          last : IsFirst first → leb (top + odd) (many * s) ≡ leb first many
+          last (inl (same, inl is-odd)) =
+              let apart : many * s < top + odd = omega only (here, under, is-odd) in
+              let above : many < first = omega only (same, equal) in grind only (apart, above)
+          last (inl (same, inr below)) =
+              let apart : many * s < top + odd = omega only (here, below) in
+              let above : many < first = omega only (same, equal) in grind only (apart, above)
+          last (inr (same, even, all)) =
+              let near : top + odd ≤ many * s = omega only (here, even, all) in
+              let fits : first ≤ many = omega only (same, equal) in grind only (near, fits)
+      go (inr (inr greater)) =
+          let product : (whole + 1) * s ≤ many * s = mul-le-mul_right s (omega only (greater)) in
+          let near : top + odd ≤ many * s = omega only (product, over, small) in
+          let fits : first ≤ many = last is in grind only (near, fits)
+        where
+          last : IsFirst first → first ≤ many
+          last (inl (same, _)) = omega only (same, greater)
+          last (inr (same, _, _)) = omega only (same, greater)
+
+  -- The largest one that isn't above `top`, and below it if `odd` is 1.
+  abbrev pub IsLast : (last : ℕ) → Type 0
+  IsLast last =
+      ((last + 1 ≡ whole) × (odd ≡ 1) × (top ≤ whole * s)) ⊎ ((last ≡ whole) × ((odd ≡ 0) ⊎ (whole * s < top)))
+
+  pub last-fits : (last many : ℕ) → IsLast last → leb (many * s + odd) top ≡ leb many last
+  last-fits last many is = go (omega only)
+    where
+      go : (many < whole) ⊎ ((many ≡ whole) ⊎ (whole < many)) → leb (many * s + odd) top ≡ leb many last
+      go (inl less) =
+          let product : (many + 1) * s ≤ whole * s = mul-le-mul_right s (omega only (less)) in
+          let near : many * s + odd ≤ top = omega only (product, under, more, small) in
+          let fits : many ≤ last = end is in grind only (near, fits)
+        where
+          end : IsLast last → many ≤ last
+          end (inl (same, _, _)) = omega only (same, less)
+          end (inr (same, _)) = omega only (same, less)
+      go (inr (inl equal)) = end is
+        where
+          here : many * s ≡ whole * s
+          here = ap (λ n. n * s) equal
+          end : IsLast last → leb (many * s + odd) top ≡ leb many last
+          end (inl (same, is-odd, all)) =
+              let apart : top < many * s + odd = omega only (here, is-odd, all) in
+              let above : last < many = omega only (same, equal) in grind only (apart, above)
+          end (inr (same, inl even)) =
+              let near : many * s + odd ≤ top = omega only (here, under, even) in
+              let fits : many ≤ last = omega only (same, equal) in grind only (near, fits)
+          end (inr (same, inr below)) =
+              let near : many * s + odd ≤ top = omega only (here, below, small) in
+              let fits : many ≤ last = omega only (same, equal) in grind only (near, fits)
+      go (inr (inr greater)) =
+          let product : (whole + 1) * s ≤ many * s = mul-le-mul_right s (omega only (greater)) in
+          let apart : top < many * s + odd = omega only (product, over) in
+          let above : last < many = end is in grind only (apart, above)
+        where
+          end : IsLast last → last < many
+          end (inl (same, _, _)) = omega only (same, greater)
+          end (inr (same, _)) = omega only (same, greater)
+
+-- ---- Digits at a later place
+
+mod _ (bits : ℕ) (ends : shortest-Ends) (are : AreEnds bits ends) (more tens : ℕ) (tens-is : tens ≡ 10 ^ more) where
+  abbrev place : ℕ
+  place = ends.place + more
+
+  abbrev s : ℕ
+  s = step ends.place
+
+  abbrev half : ℕ
+  half = ends.twice / 2
+
+  abbrev low : ℕ
+  low = half / tens
+
+  step-here : step place ≡ s * tens
+  step-here = step-more ends.place more ∙ ap (λ n. s * n) (sym tens-is)
+
+  tens-some : 0 < tens
+  tens-some = subst (λ n. 0 < n) (sym tens-is) (omega only)
+
+  times-here : (digits : ℕ) → digits * step place ≡ digits * tens * s
+  times-here digits = omega only (ap (λ n. digits * n) step-here)
+
+  under : low * step place ≤ size bits
+  under =
+      let fewer : low * tens * s ≤ half * s = mul-le-mul_right s (div-mul-le_self half tens) in
+      let double : 2 * half * s ≤ ends.twice * s = mul-le-mul_right s (omega only) in
+      omega only (fewer, double, times-here low, are.3)
+
+  over : size bits < (low + 1) * step place
+  over =
+      let next : half < (low + 1) * tens = omega only (native.Nat.lt-div-mul-add {a = half} {b = tens} tens-some) in
+      let further : (half + 1) * s ≤ (low + 1) * tens * s = mul-le-mul_right s (omega only (next)) in
+      let double : (ends.twice + 1) * s ≤ 2 * (half + 1) * s = mul-le-mul_right s (omega only) in
+      omega only (further, double, times-here (low + 1), are.4)
+
+  pub low-here : low ≡ low_at bits place
+  low-here = low-is bits place low under over
+
+  pub reads-here : (digits many : ℕ) → many ≡ 2 * digits * tens
+    → reads bits digits place ≡ (leb ends.first many && leb many ends.last)
+  reads-here digits many many-is =
+      let product : 2 * (digits * step place) ≡ many * s = omega only
+        (times-here digits, ap (λ n. n * s) many-is) in
+      ap (λ n. within bits n (size (bits - 1) + size bits) (size bits + size (bits + 1))) product ∙ are.7 many
+
+  pub nearer-here : (middle : ℕ) → middle ≡ 2 * low * tens + tens
+    → ltb ends.twice middle ≡ ltb (2 * size bits) ((2 * low + 1) * step place)
+  nearer-here middle middle-is = go (omega only)
+    where
+      product : (2 * low + 1) * step place ≡ middle * s
+      product = omega only (times-here (2 * low + 1), ap (λ n. n * s) middle-is)
+      go : (ends.twice < middle) ⊎ (middle ≤ ends.twice)
+          → ltb ends.twice middle ≡ ltb (2 * size bits) ((2 * low + 1) * step place)
+      go (inl less) =
+          let far : (ends.twice + 1) * s ≤ middle * s = mul-le-mul_right s (omega only (less)) in
+          let below : 2 * size bits < (2 * low + 1) * step place = omega only (far, product, are.4) in
+          grind only (less, below)
+      go (inr greater) =
+          let far : middle * s ≤ ends.twice * s = mul-le-mul_right s greater in
+          let above : (2 * low + 1) * step place ≤ 2 * size bits = omega only (far, product, are.3) in
+          grind only (greater, above)
+
+-- Digits that aren't 0 are below 10 ^ 19, and so is what one of them counts.
+pub few-tens : (digits tens many last : ℕ) → 0 < many → many ≡ 2 * digits * tens → many ≤ last → last < 10 ^ 19
+  → tens < 5 * 10 ^ 18
+few-tens zero tens many last some-many is _ _ = absurd (omega only (some-many, is))
+few-tens (suc digits) tens many last _ is near small =
+    let one : 1 * tens ≤ suc digits * tens = mul-le-mul_right tens (omega only) in
+    omega only (one, is, near, small)
+
+-- A power of ten below 5 * 10 ^ 18 can be multiplied by ten again.
+pub next-ten : (more tens : ℕ) → tens ≡ 10 ^ more → more ≤ 19 → tens < 5 * 10 ^ 18
+  → (more < 19) × (tens * 10 ≤ 10 ^ 19) × (tens * 10 ≡ 10 ^ (more + 1))
+next-ten more tens is near small =
+    let less : more < 19 = go (omega only (near)) in
+    let most : 10 ^ more ≤ 10 ^ 18 =
+        native.Nat.pow-le-pow_right {n = 10} (omega only) {i = more} {j = 18} (omega only (less)) in
+    (less, omega only (is, most), omega only (is, pow-add 10 more 1))
+  where
+    go : (more < 19) ⊎ (more ≡ 19) → more < 19
+    go (inl less) = less
+    go (inr last) = absurd (omega only (is ∙ ap (λ n. 10 ^ n) last, small))
+
+-- ---- The floats beside one
+
+mod _ (bits : ℕ) (there : 0 < bits) where
+  abbrev u : ℕ → ℕ
+  u = unit
+
+  pub less-before : u (bits - 1) ≤ u bits
+  less-before = units-rise 4503599627370496 1074 2047 (omega only) (bits - 1) bits (omega only)
+
+  pub less-after : u (bits + 1) ≤ 2 * u bits
+  less-after = units-double 4503599627370496 1074 2047 (omega only) bits there
+
+  -- What the float has in common with the ones beside it.
+  pub twos-near :
+    ((twos bits ≤ (bits - 1) / 4503599627370496 - 1) × ((bits - 1) / 4503599627370496 - 1 ≤ twos bits + 1))
+      × ((twos bits ≤ bits / 4503599627370496 - 1) × (bits / 4503599627370496 - 1 ≤ twos bits + 1))
+      × ((twos bits ≤ (bits + 1) / 4503599627370496 - 1) × ((bits + 1) / 4503599627370496 - 1 ≤ twos bits + 1))
+  twos-near = ((omega only, omega only), (omega only, omega only), (omega only, omega only (there)))
+
+-- A sum that was cut down at 64 bits is above the last number anyway.
+pub saturated : (first last below tens one above many : ℕ) → one ≡ min (below + tens) 18446744073709551615
+  → above ≡ min (one + tens) 18446744073709551615 → many ≡ below + 2 * tens → last < 10 ^ 19
+    → (leb first above && leb above last) ≡ (leb first many && leb many last)
+saturated first last below tens one above many one-is above-is many-is small = go (omega only)
+  where
+    go : (many ≤ 18446744073709551615) ⊎ (18446744073709551615 < many)
+        → (leb first above && leb above last) ≡ (leb first many && leb many last)
+    go (inl fits) =
+        let same : above ≡ many = omega only (fits, one-is, above-is, many-is) in
+        ap (λ n. leb first n && leb n last) same
+    go (inr large) =
+        let most : last < above = omega only (large, one-is, above-is, many-is, small) in
+        let more : last < many = omega only (large, small) in
+        grind only (most, more)
+
+pub whole-few : (whole number unit-one : ℕ) → whole * unit-one ≤ number → number < 10 ^ 19 * unit-one
+  → whole < 10 ^ 19
+whole-few whole number unit-one one other = lt_of_mul-lt-mul_right unit-one (omega only (one, other))
+
+-- What the middle before a float counts fits, as a quotient.
+pub before-fits : (bits place unit-one one d0 d1 : ℕ) → 0 < bits → unit-one * common bits place ≡ step place
+  → one * common bits place ≡ 2 ^ twos bits * 10 ^ 400 → d0 * 2 ^ twos bits ≡ unit (bits - 1)
+    → d1 * 2 ^ twos bits ≡ unit bits → size bits < 10 ^ 18 * step place → one * (d0 + d1) < 10 ^ 19 * unit-one
+before-fits bits place unit-one one d0 d1 there unit-same one-same d0-is d1-is less =
+    let top = counted bits place one (d0 + d1) (unit (bits - 1) + unit bits) one-same (omega only (d0-is, d1-is)) in
+    let few : unit (bits - 1) * 10 ^ 400 ≤ size bits = mul-le-mul_right (10 ^ 400) (less-before bits there) in
+    top-fits bits place unit-one (one * (d0 + d1)) (size (bits - 1) + size bits) unit-same (omega only (top))
+      (omega only (less, few))
+
+-- ---- From the quotients of long numbers to the ends
+
+mod _ (bits : ℕ) (there : 0 < bits) (unit-one one place d0 d1 d2 : ℕ)
+  (unit-same : unit-one * common bits place ≡ step place)
+  (one-same : one * common bits place ≡ 2 ^ twos bits * 10 ^ 400)
+  (d0-is : d0 * 2 ^ twos bits ≡ unit (bits - 1)) (d1-is : d1 * 2 ^ twos bits ≡ unit bits)
+  (d2-is : d2 * 2 ^ twos bits ≡ unit (bits + 1)) (above : 10 ^ 16 * step place ≤ size bits)
+  (below : size bits < 10 ^ 18 * step place) where
+  abbrev c : ℕ
+  c = common bits place
+
+  abbrev here : ℕ
+  here = step place
+
+  abbrev before : ℕ
+  before = size (bits - 1) + size bits
+
+  abbrev after : ℕ
+  after = size bits + size (bits + 1)
+
+  twice-top : one * (2 * d1) * c ≡ 2 * size bits
+  twice-top = omega only (counted bits place one (2 * d1) (2 * unit bits) one-same (omega only (d1-is)))
+
+  before-top : one * (d0 + d1) * c ≡ before
+  before-top = omega only
+    (counted bits place one (d0 + d1) (unit (bits - 1) + unit bits) one-same (omega only (d0-is, d1-is)))
+
+  after-top : one * (d1 + d2) * c ≡ after
+  after-top = omega only
+    (counted bits place one (d1 + d2) (unit bits + unit (bits + 1)) one-same (omega only (d1-is, d2-is)))
+
+  before-small : before ≤ 2 * size bits
+  before-small = omega only (mul-le-mul_right (10 ^ 400) (less-before bits there))
+
+  after-small : after ≤ 3 * size bits
+  after-small = omega only (mul-le-mul_right (10 ^ 400) (less-after bits there))
+
+  steps : (many : ℕ) → many * unit-one * c ≡ many * here
+  steps many = omega only (ap (λ n. many * n) unit-same)
+
+  -- The same quotient without the common factor and with it.
+  under-top : (number top whole : ℕ) → number * c ≡ top → whole * unit-one ≤ number → whole * here ≤ top
+  under-top number top whole is less = omega only (mul-le-mul_right c less, steps whole, is)
+
+  over-top : (number top whole : ℕ) → number * c ≡ top → number < (whole + 1) * unit-one → top < (whole + 1) * here
+  over-top number top whole is less =
+      omega only (mul-lt-mul_of_pos_right {k = c} less (common-some bits place), steps (whole + 1), is)
+
+  all-same : (number top whole : ℕ) → number * c ≡ top → leb number (whole * unit-one) ≡ leb top (whole * here)
+  all-same number top whole is =
+      sym (leb-common number (whole * unit-one) c (common-some bits place))
+        ∙ (ap (λ n. leb n (whole * unit-one * c)) is ∙ ap (leb top) (steps whole))
+
+  abbrev Quotient : (number whole : ℕ) (is-all : Bool) → Type 0
+  Quotient number whole is-all =
+      (whole * unit-one ≤ number) × (number < (whole + 1) * unit-one) × (is-all ≡ leb number (whole * unit-one))
+
+  pub ends-are : (twice b a first last : ℕ) (b-all a-all t-all : Bool) → place ≤ 692
+    → Quotient (one * (2 * d1)) twice t-all → Quotient (one * (d0 + d1)) b b-all → Quotient (one * (d1 + d2)) a a-all
+    → ((first ≡ b + 1) × ((bits % 2 ≡ 1) ⊎ (b-all ≡ false))) ⊎ ((first ≡ b) × (bits % 2 ≡ 0) × (b-all ≡ true))
+    → ((last ≡ a - 1) × (bits % 2 ≡ 1) × (a-all ≡ true)) ⊎ ((last ≡ a) × ((bits % 2 ≡ 0) ⊎ (a-all ≡ false)))
+    → AreEnds bits (record { twice = twice; first = first; last = last; place = place; })
+  ends-are twice b a first last b-all a-all t-all near (t-under, t-over, _) (b-under, b-over, b-is)
+    (a-under, a-over, a-is) first-is last-is =
+      (above, near, few, twice-under, twice-over, first-some, last-few, decides)
+    where
+      twice-under : twice * here ≤ 2 * size bits
+      twice-under = under-top (one * (2 * d1)) (2 * size bits) twice twice-top t-under
+      twice-over : 2 * size bits < (twice + 1) * here
+      twice-over = over-top (one * (2 * d1)) (2 * size bits) twice twice-top t-over
+      few : twice < 2 * 10 ^ 18
+      few = lt_of_mul-lt-mul_right here (omega only (twice-under, below))
+      before-under : b * here ≤ before
+      before-under = under-top (one * (d0 + d1)) before b before-top b-under
+      before-over : before < (b + 1) * here
+      before-over = over-top (one * (d0 + d1)) before b before-top b-over
+      before-all : b-all ≡ leb before (b * here)
+      before-all = b-is ∙ all-same (one * (d0 + d1)) before b before-top
+      after-under : a * here ≤ after
+      after-under = under-top (one * (d1 + d2)) after a after-top a-under
+      after-over : after < (a + 1) * here
+      after-over = over-top (one * (d1 + d2)) after a after-top a-over
+      after-all : a-all ≡ leb after (a * here)
+      after-all = a-is ∙ all-same (one * (d1 + d2)) after a after-top
+      odd : bits % 2 ≤ 1
+      odd = omega only
+      -- The middle after the float has many digits.
+      a-some : 0 < a
+      a-some =
+          let less : 10 ^ 16 * here < (a + 1) * here = omega only (above, after-over) in
+          omega only (lt_of_mul-lt-mul_right here less)
+      a-few : a < 10 ^ 19
+      a-few = lt_of_mul-lt-mul_right here (omega only (after-under, after-small, below))
+      first-kind : IsFirst here (bits % 2) b before (step-some place) odd before-under before-over first
+      first-kind = go first-is
+        where
+          go : ((first ≡ b + 1) × ((bits % 2 ≡ 1) ⊎ (b-all ≡ false))) ⊎ ((first ≡ b) × (bits % 2 ≡ 0) × (b-all ≡ true))
+            → IsFirst here (bits % 2) b before (step-some place) odd before-under before-over first
+          go (inl (same, inl one)) = inl (same, inl (omega only (one)))
+          go (inl (same, inr not-all)) = inl (same, inr (grind only (not-all, before-all)))
+          go (inr (same, even, all)) = inr (same, even, grind only (all, before-all))
+      last-kind : IsLast here (bits % 2) a after (step-some place) odd after-under after-over last
+      last-kind = go last-is
+        where
+          go : ((last ≡ a - 1) × (bits % 2 ≡ 1) × (a-all ≡ true)) ⊎ ((last ≡ a) × ((bits % 2 ≡ 0) ⊎ (a-all ≡ false)))
+            → IsLast here (bits % 2) a after (step-some place) odd after-under after-over last
+          go (inl (same, one, all)) = inl (omega only (same, a-some), one, grind only (all, after-all))
+          go (inr (same, inl even)) = inr (same, inl even)
+          go (inr (same, inr not-all)) = inr (same, inr (grind only (not-all, after-all)))
+      first-some : 0 < first
+      first-some = go first-kind
+        where
+          full : 0 < before
+          full = omega only (above, step-some place)
+          go : IsFirst here (bits % 2) b before (step-some place) odd before-under before-over first → 0 < first
+          go (inl (same, _)) = omega only (same)
+          go (inr (same, _, all)) = some-b (omega only)
+            where
+              some-b : (b ≡ 0) ⊎ (0 < b) → 0 < first
+              some-b (inl nothing) = absurd (omega only (ap (λ n. n * here) nothing, all, full))
+              some-b (inr more) = omega only (same, more)
+      last-few : last < 10 ^ 19
+      last-few = go last-is
+        where
+          go : ((last ≡ a - 1) × (bits % 2 ≡ 1) × (a-all ≡ true)) ⊎ ((last ≡ a) × ((bits % 2 ≡ 0) ⊎ (a-all ≡ false)))
+            → last < 10 ^ 19
+          go (inl (same, _, _)) = omega only (same, a-few)
+          go (inr (same, _)) = omega only (same, a-few)
+      decides : (many : ℕ) → within bits (many * here) before after ≡ (leb first many && leb many last)
+      decides many =
+          let one = first-fits here (bits % 2) b before (step-some place) odd before-under before-over first many
+            first-kind in
+          let other = last-fits here (bits % 2) a after (step-some place) odd after-under after-over last many
+            last-kind in
+          ap (λ is. is && leb (many * here + bits % 2) after) one ∙ ap (λ is. leb first many && is) other
