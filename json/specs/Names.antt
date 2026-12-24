@@ -1,0 +1,40 @@
+-- The names in an object.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.json.types use Entry, Entry-list-view, Json, Obj, make
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- Whether two names have the same bytes.
+abbrev pub same : List ℕ → List ℕ → Bool
+same = text_eq
+
+-- As a Python dict takes an entry: a new name goes to the end, and a known one gets the new value where it is.
+abbrev pub put : List Entry → Entry → List Entry
+put [] entry = [ entry ]
+put (make name old ∷ rest) (make key value) =
+    cond (same key name) (make name value ∷ rest) (make name old ∷ put rest (make key value))
+
+abbrev pub put_all : (found entries : List Entry) → List Entry
+put_all found [] = found
+put_all found (entry ∷ rest) = put_all (put found entry) rest
+
+-- Each name once, where it first stood, with its last value.
+abbrev pub once : List Entry → List Entry
+once = put_all []
+
+-- Where a name is.
+abbrev pub place_of : (name : List ℕ) → List Entry → Option ℕ
+place_of _ [] = none
+place_of name (make key _ ∷ rest) =
+    cond (same name key) (some 0) (elim (place_of name rest) [ none ↦ none | some at ↦ some (suc at) ])
+
+abbrev pub value_of : (name : List ℕ) → List Entry → Option Json
+value_of _ [] = none
+value_of name (make key value ∷ rest) = cond (same name key) (some value) (value_of name rest)
+
+abbrev pub named : (name : List ℕ) → Json → Option Json
+named name (Obj entries) = value_of name (Entry-list-view entries)
+named _ _ = none

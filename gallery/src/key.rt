@@ -1,0 +1,57 @@
+//! What an image is known by.
+
+ghost { from Rattle.digest.specs use sha256 };
+ghost { from Rattle.gallery.specs use message, same };
+
+use digest::Sha256;
+
+/// `PREPROCESS_VERSION`: "ds41-vision-1214/stb+pil-bicubic/v1" and a 0. It has to change when `pictures` makes other
+/// numbers of the same file.
+pub const VERSION: [u8; 36] = [
+    100, 115, 52, 49, 45, 118, 105, 115, 105, 111, 110, 45, 49, 50, 49, 52, 47, 115, 116, 98, 43, 112, 105, 108, 45, 98,
+    105, 99, 117, 98, 105, 99, 47, 118, 49, 0,
+];
+
+/// `SourceId`: the hash of all that the features of an image depend on.
+#[derive(Clone, Copy)]
+pub struct Key {
+    hash: [u8; 32],
+}
+
+impl Key {
+    /// `source_id`: the key of a file. `weights` names the weights that encode it.
+    #[total]
+    pub fn of(weights: &[u8], file: &[u8]) -> Key
+        ensures { result.hash ≡ sha256 (message weights.now file.now) }
+    {
+        let mut hash = Sha256::new();
+        hash.update(&VERSION);
+        hash.update(&(weights.len() as u64).to_le_bytes());
+        hash.update(weights);
+        hash.update(file);
+        Key { hash: hash.finish() }
+    }
+
+    /// The bytes of the hash.
+    #[total]
+    pub fn hash(&self) -> [u8; 32]
+        ensures { result ≡ self.now.hash }
+    {
+        self.hash
+    }
+
+    /// Whether two keys are the same.
+    #[total]
+    pub fn is(&self, other: &Key) -> bool
+        ensures { result ≡ same self.now.hash other.now.hash }
+    {
+        let mut at = 0;
+        while at < 32 {
+            if self.hash[at] != other.hash[at] {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+}

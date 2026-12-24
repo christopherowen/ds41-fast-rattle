@@ -181,7 +181,7 @@ macro_rules! first_parts {
 macro_rules! first {
     ($(#[$attribute:meta])* $name:ident, early $early:literal, at least $blocks:literal, $rows:literal rows $subs:tt,
         $burst:literal blocks a step,
-        $room:ident) => {
+        $room:ident $bytes:literal) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
@@ -189,7 +189,7 @@ macro_rules! first {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 32 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
                 w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
             ))]
@@ -353,16 +353,16 @@ macro_rules! first {
 }
 twins!(first!(
     /// `rt_moe_decode_w1w3_p13c_k32pp_kernel` (:904), up to 8 rows at a time.
-    first_8 | first_8_early, at least 3, 8 rows [0], 32 blocks a step, fixed));
+    first_8 | first_8_early, at least 3, 8 rows [0], 32 blocks a step, fixed 0));
 twins!(first!(
     /// `rt_moe_decode_w1w3_p13c_k32pp_kernel` (:904), up to 16 rows at a time.
-    first_16 | first_16_early, at least 3, 16 rows [0], 32 blocks a step, fixed));
+    first_16 | first_16_early, at least 3, 16 rows [0], 32 blocks a step, fixed 0));
 first!(
     /// `rt_moe_prefill_w1w3_p15m_m32_kernel` (:1228), up to 32 rows at a time, with 48 KiB of dynamic shared memory.
-    first_32, early false, at least 2, 32 rows [0 1], 32 blocks a step, given);
+    first_32, early false, at least 2, 32 rows [0 1], 32 blocks a step, given 49152);
 twins!(first!(
     /// `rt_moe_decode_w1w3_p15i_k16seq_kernel` (:583): the same with shorter steps, so that more blocks fit.
-    first_16_short | first_16_short_early, at least 4, 16 rows [0], 16 blocks a step, fixed));
+    first_16_short | first_16_short_early, at least 4, 16 rows [0], 16 blocks a step, fixed 0));
 
 #[cuda_module]
 pub mod burst {

@@ -73,19 +73,37 @@ impl Rows {
     }
 
     /// The same in decode passes, for all rows. It runs beside the half itself, on `side.mhc`, and `sum_and_go_on` or
-    /// `sum` wait for it.
-    pub fn share_beside(&mut self, on: On<'_>, mix: &Mix, half: Half, rows: usize) -> Result<()> {
+    /// `sum` wait for it. If the pass or a graph `starts` with this half, nobody has found the size of the rows yet.
+    pub fn share_beside(&mut self, on: On<'_>, mix: &Mix, half: Half, starts: bool, rows: usize) -> Result<()> {
         let mhc = &on.side.mhc;
         on.stream.record(&self.fork)?;
         mhc.wait_for(&self.fork)?;
+        if starts {
+            self.measure(On { stream: mhc, ..on }, rows)?;
+        }
         for first in (0..rows).step_by(PARTED) {
             self.project(On { stream: mhc, ..on }, mix, first..rows.min(first + PARTED), true)?;
         }
         mhc.record(&self.mixed[half as usize])
     }
 
+    /// Finds one over the root mean square of each row's streams. Else the kernel that made the streams has done so.
+    /// `rt_mhc_rsqrt_kernel`.
+    pub(super) fn measure(&mut self, on: On<'_>, rows: usize) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let program = &kernels.core.small;
+        program.inverse_rms(
+            stream,
+            &*kernels.one(rows, 256, |shape| program.prepare_inverse_rms(shape))?,
+            &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.scale, ..rows)?,
+            EPSILON,
+        )?;
+        Ok(())
+    }
+
     /// Makes the 24 numbers of the mixes of up to `PARTED` rows, in 40 parts each. If `balances`, the last block does
-    /// what `balance` does too.
+    /// what `balance` does too. Passes of up to eight rows have a kernel that balances two of them at once.
     fn project(&mut self, on: On<'_>, mix: &Mix, rows: Range<usize>, balances: bool) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (programs, count) = (&kernels.streams, rows.len());
@@ -113,7 +131,9 @@ impl Rows {
             }};
         }
         match count {
-            ..=8 if balances => project!(project_16_in_40_paired, prepare_project_16_in_40_paired, 128),
+            ..=8 if balances && rows.start == 0 => {
+                project!(project_16_in_40_paired, prepare_project_16_in_40_paired, 128)
+            }
             ..=16 => project!(project_16_in_40, prepare_project_16_in_40, 128),
             ..=32 => project!(project_32_in_40, prepare_project_32_in_40, 128),
             ..=64 => project!(project_64_in_40, prepare_project_64_in_40, 128),
@@ -236,7 +256,6 @@ impl Rows {
     /// `half`, goes into the streams comes from another stream, and is recorded in `mixed`.
     pub fn sum_and_go_on(&mut self, on: On<'_>, mix: &Mix, half: Half, rows: usize, sent: Sent) -> Result<()> {
         let On { stream, ring, .. } = on;
-        ring.wait_for_parts(stream, rows, sent)?;
         stream.wait_for(&self.mixed[half as usize])?;
         let mixing = Mixing {
             streams: stream.read(&self.streams, ..rows * 4 * HIDDEN)?,

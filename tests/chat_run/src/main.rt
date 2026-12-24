@@ -1,0 +1,278 @@
+//! Makes prompts from conversations, for a comparison with the original.
+//!
+//! The input has cases until it ends. A case has its messages, whether the model is to think, and how much. The answer
+//! has the prompt for the messages as they are, the messages in order, the prompt for those, and the images in it. Each
+//! list and text has its length before it. Numbers have four bytes, the lowest first.
+
+#![targets("x86_64-linux")]
+
+use chat::message::{Block, Call, Message, Param, Piece, Role, Task};
+use chat::order::{image_order, normalize};
+use chat::prompt::{Wrong, encode, opens_thinking};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        case(input.as_slice(), &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn case(input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let (mut messages, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        messages.push(message(input, at));
+        count -= 1;
+    }
+    let thinking = next(input, at) == 1;
+    let effort = next(input, at);
+    put_prompt(messages.as_slice(), thinking, effort, output);
+    let messages = normalize(messages);
+    put(small(messages.len()), output);
+    for message in messages.as_slice() {
+        put_message(message, output);
+    }
+    put_prompt(messages.as_slice(), thinking, effort, output);
+    let images = image_order(messages.as_slice());
+    put(small(images.len()), output);
+    for &image in images.as_slice() {
+        put(small(image), output);
+    }
+}
+
+fn put_prompt(messages: &[Message], thinking: bool, effort: u32, output: &mut Vec<u8>) {
+    match encode(messages, thinking, effort) {
+        Ok(parts) => {
+            put(0, output);
+            put(small(parts.len()), output);
+            for part in parts.as_slice() {
+                put(part.special as u32, output);
+                put_bytes(part.text.as_slice(), output);
+            }
+            put(opens_thinking(parts.as_slice()) as u32, output);
+        }
+        Err(Wrong::Role(at)) => put_two(1, small(at), output),
+        Err(Wrong::Blocks(at)) => put_two(2, small(at), output),
+        Err(Wrong::Task(at)) => put_two(3, small(at), output),
+        Err(Wrong::Image(at)) => put_two(4, small(at), output),
+    }
+}
+
+fn message(input: &[u8], at: &mut usize) -> Message {
+    let role = Role::read(bytes(input, at).as_slice());
+    let (mut blocks, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        blocks.push(block(input, at));
+        count -= 1;
+    }
+    let reasoning = bytes(input, at);
+    let (mut calls, mut ids, mut count) = (Vec::new(), Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        let name = bytes(input, at);
+        calls.push(Call { name, params: params(input, at) });
+        count -= 1;
+    }
+    let mut count = next(input, at);
+    while 0 < count && *at < input.len() {
+        ids.push(bytes(input, at));
+        count -= 1;
+    }
+    let answers = bytes(input, at);
+    let has_tools = next(input, at) == 1;
+    let task = if next(input, at) == 1 { Some(Task::read(bytes(input, at).as_slice())) } else { None };
+    let goes_on = next(input, at) == 1;
+    Message { role, blocks, reasoning, calls, ids, answers, has_tools, task, goes_on }
+}
+
+fn params(input: &[u8], at: &mut usize) -> Vec<Param> {
+    let (mut list, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        let name = bytes(input, at);
+        let is_text = next(input, at) == 1;
+        list.push(Param { name, is_text, value: bytes(input, at) });
+        count -= 1;
+    }
+    list
+}
+
+fn block(input: &[u8], at: &mut usize) -> Block {
+    match next(input, at) {
+        0 => Block::Text(bytes(input, at)),
+        1 => {
+            let schemas = bytes(input, at);
+            Block::Tools { schemas, instruction: bytes(input, at) }
+        }
+        2 => Block::Format(bytes(input, at)),
+        3 => Block::Image(next(input, at) as usize),
+        4 => {
+            let id = bytes(input, at);
+            let (mut pieces, mut count) = (Vec::new(), next(input, at));
+            while 0 < count && *at < input.len() {
+                pieces.push(piece(input, at));
+                count -= 1;
+            }
+            Block::Answer { id, pieces }
+        }
+        _ => Block::Other(bytes(input, at)),
+    }
+}
+
+fn piece(input: &[u8], at: &mut usize) -> Piece {
+    match next(input, at) {
+        0 => Piece::Text(bytes(input, at)),
+        3 => Piece::Image(next(input, at) as usize),
+        5 => Piece::Other(bytes(input, at)),
+        6 => Piece::Open,
+        7 => Piece::Close,
+        _ => Piece::Misplaced,
+    }
+}
+
+fn put_message(message: &Message, output: &mut Vec<u8>) {
+    match &message.role {
+        Role::System => put_bytes(b"system", output),
+        Role::Developer => put_bytes(b"developer", output),
+        Role::User => put_bytes(b"user", output),
+        Role::Assistant => put_bytes(b"assistant", output),
+        Role::Tool => put_bytes(b"tool", output),
+        Role::Reminder => put_bytes(b"latest_reminder", output),
+        Role::Other(name) => put_bytes(name.as_slice(), output),
+    }
+    put(small(message.blocks.len()), output);
+    for block in message.blocks.as_slice() {
+        put_block(block, output);
+    }
+    put_bytes(message.reasoning.as_slice(), output);
+    put(small(message.calls.len()), output);
+    put(small(message.ids.len()), output);
+    for id in message.ids.as_slice() {
+        put_bytes(id.as_slice(), output);
+    }
+    put_bytes(message.answers.as_slice(), output);
+    put(message.has_tools as u32, output);
+    match &message.task {
+        None => put(0, output),
+        Some(Task::Action) => put_task(b"action", output),
+        Some(Task::Query) => put_task(b"query", output),
+        Some(Task::Authority) => put_task(b"authority", output),
+        Some(Task::Domain) => put_task(b"domain", output),
+        Some(Task::Title) => put_task(b"title", output),
+        Some(Task::ReadUrl) => put_task(b"read_url", output),
+        Some(Task::Other(name)) => put_task(name.as_slice(), output),
+    }
+    put(message.goes_on as u32, output);
+}
+
+fn put_task(name: &[u8], output: &mut Vec<u8>) {
+    put(1, output);
+    put_bytes(name, output);
+}
+
+fn put_block(block: &Block, output: &mut Vec<u8>) {
+    match block {
+        Block::Text(text) => put_kind(0, text.as_slice(), output),
+        Block::Tools { schemas, instruction } => {
+            put_kind(1, schemas.as_slice(), output);
+            put_bytes(instruction.as_slice(), output);
+        }
+        Block::Format(schema) => put_kind(2, schema.as_slice(), output),
+        Block::Image(image) => put_two(3, small(*image), output),
+        Block::Answer { id, pieces } => {
+            put_kind(4, id.as_slice(), output);
+            put(small(pieces.len()), output);
+            for piece in pieces.as_slice() {
+                put_piece(piece, output);
+            }
+        }
+        Block::Other(name) => put_kind(5, name.as_slice(), output),
+    }
+}
+
+fn put_piece(piece: &Piece, output: &mut Vec<u8>) {
+    match piece {
+        Piece::Text(text) => put_kind(0, text.as_slice(), output),
+        Piece::Image(image) => put_two(3, small(*image), output),
+        Piece::Other(name) => put_kind(5, name.as_slice(), output),
+        Piece::Open => put(6, output),
+        Piece::Close => put(7, output),
+        Piece::Misplaced => put(8, output),
+    }
+}
+
+fn put_kind(kind: u32, text: &[u8], output: &mut Vec<u8>) {
+    put(kind, output);
+    put_bytes(text, output);
+}
+
+fn put_bytes(text: &[u8], output: &mut Vec<u8>) {
+    put(small(text.len()), output);
+    output.extend_from_copies(text);
+}
+
+fn bytes(input: &[u8], at: &mut usize) -> Vec<u8> {
+    let len = next(input, at) as usize;
+    let mut list = Vec::new();
+    list.extend_from_copies(some(input, at, len));
+    list
+}
+
+// The next bytes, or as many as there are.
+fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
+    if *at > input.len() {
+        return input.split_at(0).0;
+    }
+    let left = input.split_at(*at).1;
+    let count = if len < left.len() { len } else { left.len() };
+    *at += count;
+    left.split_at(count).0
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
+}
+
+fn small(count: usize) -> u32 {
+    if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }
+}
+
+fn put(number: u32, output: &mut Vec<u8>) {
+    output.extend_from_copies(&number.to_le_bytes());
+}
+
+fn put_two(one: u32, other: u32, output: &mut Vec<u8>) {
+    put(one, output);
+    put(other, output);
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

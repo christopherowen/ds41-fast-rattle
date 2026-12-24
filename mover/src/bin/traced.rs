@@ -1,7 +1,8 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
+//! which rank this is, as for ds41-fast.
 //!
-//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, each with its `RANK`.
+//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -12,7 +13,7 @@ use mover::device::{Device, Named, Stream};
 use mover::engram::fours::{Four, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
-use mover::kernels::Kernels;
+use mover::kernels::{Kernels, On};
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
@@ -23,7 +24,6 @@ use mover::work::{Copied, Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
     recorder: Recorder,
+    rank: u32,
     memory: Memory,
 }
 
@@ -42,13 +43,13 @@ enum Given {
 use Given::{At, Number};
 
 impl Told {
-    fn new(recorder: Recorder, device: &Device) -> Result<Self> {
+    fn new(recorder: Recorder, rank: u32, device: &Device) -> Result<Self> {
         let made = |name| -> Result<_> {
             let bytes = device.zeros::<u8>(name, 1 << 16)?;
             device.settle()?;
             bytes.open()
         };
-        Ok(Self { recorder, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
+        Ok(Self { recorder, rank, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
     }
 
     fn tell(&self, on: Option<&Stream>, name: &str, given: &[Given]) -> Result<()> {
@@ -112,10 +113,6 @@ impl Ring for Told {
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
-    fn wait_for_parts(&self, on: &Stream, _rows: usize, _sent: Sent) -> Result<()> {
-        self.tell(Some(on), "sum_mix_wait", &[])
-    }
-
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         let mut said = vec![
             At(rows.streams.cu_deviceptr()), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),
@@ -167,8 +164,8 @@ impl Ring for Told {
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
         check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
-        let at = At(all.cu_deviceptr());
-        self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+        let (at, each) = (all.cu_deviceptr(), all.len() as u64 / 4);
+        self.tell(Some(on), "gather", &[At(at + self.rank as u64 * each), At(at), Number(each)])
     }
 
     fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
@@ -217,7 +214,7 @@ impl Ring for Told {
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        check!(own.len() <= 4096 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
+        check!(own.len() <= 8192 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
         let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
         self.tell(Some(on), "gather_small", &said)
     }
@@ -283,9 +280,9 @@ impl Store for Told {
         self.tell(None, "engram_arm", &[Number(beside.into()), Number(1), Number(1)])
     }
 
-    fn fetch(&self, on: &Stream, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
+    fn fetch(&self, on: On<'_>, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
         let given = [Number(layer as u64), Number(fours.len() as u64), At(to.cu_deviceptr())];
-        self.tell(Some(on), "engram_rows", &given)
+        self.tell(Some(on.stream), "engram_rows", &given)
     }
 
     fn end(&self) -> Result<()> {
@@ -311,6 +308,7 @@ fn token(at: u32) -> u32 {
 /// long each slot is.
 struct Engine {
     recorder: Recorder,
+    rank: u32,
     mover: Mover,
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The tables that each slot had in its last pass, as all ranks know them.
@@ -328,9 +326,9 @@ enum Ends {
 }
 
 impl Engine {
-    fn new(recorder: Recorder, mover: Mover) -> Self {
+    fn new(recorder: Recorder, rank: u32, mover: Mover) -> Self {
         let (tables, free, lengths) = Default::default();
-        Self { recorder, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
+        Self { recorder, rank, mover, tables, known: Tables::new(PAGES, ROWS), free, next: 0, lengths }
     }
 
     fn phase(&self, name: &str) {
@@ -408,9 +406,9 @@ impl Engine {
     }
 
     /// Several short prompts in one pass.
-    fn prompts(&mut self, slots: Range<u32>, length: usize) -> Result<()> {
-        self.reset(&slots.clone().collect::<Vec<_>>())?;
-        let work = self.work(Kind::PromptEnd, &slots.map(|slot| (slot, 0, length)).collect::<Vec<_>>());
+    fn prompts(&mut self, slots: &[u32], length: usize) -> Result<()> {
+        self.reset(slots)?;
+        let work = self.work(Kind::PromptEnd, &slots.iter().map(|&slot| (slot, 0, length)).collect::<Vec<_>>());
         self.run(&work, length, SAMPLE)?;
         Ok(())
     }
@@ -427,8 +425,11 @@ impl Engine {
         let other = self.length(8);
         let beside = self.work(Kind::Decode, &[(8, other, 1)]);
         self.run(&beside, 0, SAMPLE)?;
-        let experts = self.order(Order::Experts)?;
-        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        // Only rank 0 has them, and the engine asks nobody else.
+        if self.rank == 0 {
+            let experts = self.order(Order::Experts)?;
+            check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        }
         self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
         (work.from, work.to) = (5, 12);
         self.run(&work, ROWS, SAMPLE)?;
@@ -436,8 +437,12 @@ impl Engine {
         self.go_back(9, 0);
         self.prompt(3, 1000)?;
         (work.from, work.to) = (12, 40);
-        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
-        Ok(())
+        // Another error isn't the refusal, and has to end the program.
+        match self.run(&work, ROWS, SAMPLE) {
+            Err(error) if error.to_string().contains("no pass has stopped before layer 12") => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(Error::new("a chunk goes on that was given up")),
+        }
     }
 
     /// A pass over so many rows, up to six for each slot.
@@ -451,10 +456,15 @@ impl Engine {
 
     /// The drafter guesses so many tokens for each of the slots.
     fn draft(&mut self, slots: &[u32], count: u32) -> Result<()> {
-        let of = |&slot: &u32| Drafting {
-            slot, token: 1000, position: self.length(slot) as u32 - 1, depth: count, sample: SAMPLE,
+        self.draft_uneven(slots, count, &vec![count; slots.len()])
+    }
+
+    /// The same if some slots have asked for fewer.
+    fn draft_uneven(&mut self, slots: &[u32], count: u32, own: &[u32]) -> Result<()> {
+        let of = |(&slot, &depth): (&u32, &u32)| Drafting {
+            slot, token: 1000, position: self.length(slot) as u32, depth, sample: SAMPLE,
         };
-        let slots = slots.iter().map(of).collect();
+        let slots = slots.iter().zip(own).map(of).collect();
         self.order(Order::Draft { count, slots })?;
         Ok(())
     }
@@ -653,18 +663,18 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     leave_out_what_is_missing();
     let names = Rc::new(move |what, name: &str| recorder.named(what, name));
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
-    let rank = std::env::var("RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
         move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
-            let told = Rc::new(Told::new(recorder, device)?);
+            let told = Rc::new(Told::new(recorder, rank, device)?);
             match folder {
                 Some(folder) => Ok((Rc::new(real(device, kernels, rank, &folder)?), told)),
                 None => Ok((told.clone(), told)),
             }
         },
     );
-    let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
+    let mut all = Engine::new(recorder, rank, Mover::new(Some(names), connect));
     all.phase("load");
     all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
@@ -676,9 +686,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.prompt(slot, length)?;
     }
     all.phase("prefill_3x300");
-    all.prompts(10..13, 300)?;
+    all.prompts(&[10, 11, 12], 300)?;
     all.phase("prefill_24x64");
-    all.prompts(10..34, 64)?;
+    all.prompts(&(10..34).collect::<Vec<_>>(), 64)?;
     all.phase("prefill_sliced");
     all.reset(&[9])?;
     let mut work = all.work(Kind::PromptEnd, &[(9, 0, 9000)]);
@@ -720,7 +730,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("decode_greedy");
     all.wide(6, GREEDY)?;
-    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`.
+    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`, the
+    // last phase of ds41-fast.
     all.phase("decode_logits");
     all.wide(6, SAMPLE)?;
 
@@ -765,6 +776,47 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("prefill_3000");
     all.prompt(50, 3000)?;
+    all.phase("prefill_13001");
+    all.prompt(51, 13001)?;
+    for depth in 1..=5 {
+        all.phase(&format!("draft_1_of_{depth}"));
+        all.draft(&[9], depth)?;
+    }
+    all.phase("draft_follow");
+    all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
+    all.phase("draft_follow_one");
+    all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
+    // `more_slots` in ds41-fast's trace. It is compared as `prefill_24x64`.
+    all.phase("filled");
+    all.prompts(&(34..58).collect::<Vec<_>>(), 64)?;
+    for (count, depth) in [
+        (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7), (7, 3), (6, 5),
+        (8, 1), (12, 2), (12, 5), (20, 4), (24, 7), (32, 6), (44, 2), (56, 3),
+    ] {
+        all.phase(&format!("draft_{count}_of_{depth}"));
+        all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
+    }
+    all.phase("draft_uneven");
+    all.draft_uneven(&[0, 1, 2, 3], 7, &[7, 3, 6, 5])?;
+    // One row for each slot. All of them need rows first. Those passes are compared as `prefill_24x64`.
+    for slots in [(0..9).collect::<Vec<_>>(), (34..49).collect(), [49].into_iter().chain(52..64).collect()] {
+        all.phase("filled_too");
+        all.prompts(&slots, 64)?;
+    }
+    for count in [2, 8, 9, 16, 17, 32, 33, 48, 49, 64] {
+        all.phase(&format!("decode_{count}_slots"));
+        let rows: Vec<_> = (0..count).map(|slot| (slot, all.length(slot), 1)).collect();
+        let work = all.work(Kind::Decode, &rows);
+        all.run(&work, 0, SAMPLE)?;
+    }
+    all.phase("map");
+    all.order(Order::Map { slabs: vec![4] })?;
+    all.phase("unmap");
+    all.order(Order::Unmap { slabs: vec![4] })?;
+    // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare,
+    // and it comes last.
+    all.phase("draft_in_two");
+    all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;

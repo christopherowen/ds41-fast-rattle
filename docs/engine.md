@@ -19,8 +19,8 @@ prompts begin anew after that.
 ## One order at a time
 
 Rank 0 decides, and says it as an order (`orders`). It sends every other rank the very words that it gives its own mover.
-So all four movers get the same orders in the same sequence, but for the first one, `Load`, which names the rank and its
-pack. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
+So all four movers get the same orders in the same sequence, but for two. The first one, `Load`, names the rank and its
+pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
 and decides alike, and much of its protocol checks that they still agree.
 
 - Rank 0 writes the order to the links and to its own mover, and goes on serving HTTP.
@@ -35,8 +35,8 @@ and decides alike, and much of its protocol checks that they still agree.
   is available there.
 
 `crew` has this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
-them hasn't got yet, but for `Load`, and for each `Map` that one of them had no memory for, with its `Unmap`. After those two
-all ranks have the same slabs again. (Not written.)
+them hasn't got yet, but for `Load`, `Experts`, and each `Map` that one of them had no memory for, with its `Unmap`. After
+those two all ranks have the same slabs again. (Not written.)
 
 ## How the ranks connect
 
@@ -70,7 +70,8 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 
 ## What an engine knows
 
-`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. (Not written.)
+`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
+for plain text. Drafts, branches, grammars and images aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -91,6 +92,27 @@ Between two orders it does these things, in this order:
 
 If nothing is queued and nobody runs, it gives memory back (`slabs`), and waits for the next event.
 
+A turn of `step` can need several passes, since the mover computes long and short parts differently, and prompts apart
+from slots that write. `forwards` splits it, and puts the answers together again. Each part is in exactly one pass, and
+the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
+
+`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take the order, the engine
+ends and says so, before any rank has begun it. The same holds for orders that the mover would take although the result
+would be wrong, such as a draft from a slot whose last drafts nobody has judged. Its comments name each of them.
+`mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
+
+These orders depend on others before them:
+
+| Order | When |
+| :--- | :--- |
+| `Fork` | The slot has no open drafts. The next pass has the slot, with the drafts before each branch, and all rows of all branches. `Join` comes after it, or instead of it |
+| `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
+| `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
+| The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
+
+The orders for images are below, under "Pictures". Those for masks aren't there yet. `mover/README.md` has the numbers that
+are kept for them.
+
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
 
@@ -98,14 +120,15 @@ says. So `drive` has to show four things, and these are its contract:
   slots have open drafts or branches, how long each slot is, and which checkpoints there are.
 - The rows, tokens and pages of a `Run` are exactly the parts of the pass that `serve` planned, and the answer to it gives
   each part its own tokens.
-- Copies of pages go out with the first pass after the change that needs them, before anything writes there.
+- Copies of pages go out with the first pass after the change that needs them, before anything writes there. The mover
+  makes them one after another, so one may read what another has written.
 - It never waits for an event that can't come: while any request is left, there is an order on its way.
 
 ## What a request begins with
 
 `begin` holds what the engine remembers of each slot beside its text and pages: its checkpoints, what is known of the
 kernels that computed its entries (`resume::known_after`), its images and its salt. For a prompt it lists the choices, the
-best first. (Not written.)
+best first. (Written, and its proofs are open.)
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
@@ -121,12 +144,77 @@ A checkpoint is made where the prompt ends, before the first token is run, and w
 Off by default in ds41-fast, and not in the engine: the KV files (`shelf`, `recall`) and Layer-20 checkpoints (`store`).
 Both are ported, and `begin` is where they would come in.
 
+## Pictures
+
+A picture's rows are computed by the image model, whose weights are in the pack. Only rank 0 runs it. Then all four
+ranks get its rows over the ring, as they are, and keep them on their GPUs. So the engine never sees them, and all four
+movers get the same words.
+
+| Kind | Order | Words | Answer |
+| :--- | :--- | :--- | :--- |
+| 40 | `Look` | the picture's number, its rows of patches, its columns of patches, word* | `Done`, or `Full` |
+| 41 | `Place` | slot, position of the picture's first row, the picture's number | `Done` |
+| 42 | `Drop` | number* | `Done` |
+
+The list of `Look` is the answer of `pictures`: 588 words for each patch, the bits of an `f32`, one row of patches after
+the other. `images::plan` has the two counts. `H` and `W` are a third of them, rounded up. The picture fills
+`H * (W + 1) + 2` rows of the prompt, and all of these have the token 129264.
+
+`Done` to `Look` means that all ranks have the rows. `Full` means that some rank has no memory for them. All ranks ask
+each other before they start, so all of them say `Full`, or none, and then the number is still free. A picture takes
+10,240 bytes for each of its rows, on each rank. While the image model runs, nothing else does.
+
+A place holds until all of its rows have run. Then the mover forgets it. A chunk that begins or ends within a picture
+takes the rows that it has, so a place needs no first row and no count.
+
+| Limit | Value | Who looks |
+| :--- | :--- | :--- |
+| Rows and columns of patches | 1 to 3072 each | both |
+| Rows of the prompt for a picture | up to 1024 | both |
+| Places of a slot that haven't run | 16, with up to 4096 rows | both |
+| All pictures together | 256 MiB (`images::MOST_HELD`) | only the engine |
+
+These are refused, and a refused order ends the mover:
+
+| Order | When |
+| :--- | :--- |
+| `Look` | The number has a picture. Its sides are past a limit. The list has another length than they say, or a number that is infinite or none |
+| `Place` | There is no such picture. The slot has a place that ends after the position. All of the picture's rows are before the slot's length, or its last one is past the longest text. The slot would have too many places or rows. It has open drafts or branches, or a chunk that has stopped |
+| `Drop` | A number has no picture, or is there twice, or the list is empty. A slot still has a place with that picture |
+| `Run` | A row that a place covers has another token than 129264. The pass is for slots that write, and one has a place, or the first word has the bit 2. It has that bit, and a place covers one of the rows |
+
+What the orders about slots do with places:
+
+| Order | The places of its slot |
+| :--- | :--- |
+| `Reset`, `Restore`, `Cut` | They are forgotten. So `Place` comes after these, and before the first pass that has the rows |
+| `Replay` | They stay. It only moves the slot's length, and comes right after `Reset` |
+| `Keep` | They stay, and the checkpoint doesn't have them |
+| `Fork`, `Draft` | The slot may have none, or the order is refused. The whole prompt has run by then, so there is nothing to copy for a branch |
+
+A row with the token 129264 that no place covers is text: it gets what the table of tokens has for it, and the Engram takes
+it for the edge of an image. ds41-fast does the same. So the engine has to place each picture that a chunk needs, since
+the mover can't notice if it doesn't.
+
+The first word of `Run` has two bits now. 1 stays what it was: the kernels for many rows. 2 says that the pass runs as if a
+picture were in it. The engine sets that where ds41-fast does (`chunk_vision_class` in
+`include/ds41_prefix_image.hpp`): the request reuses a prefix, the chunk has more than 1024 rows and none of a picture,
+and some picture of the prompt is in the same stretch of positions. A stretch is as long as the longest chunk, and the
+first one begins at 0. The kernels are then those that computed these rows the first time.
+
+ds41-fast keeps the rows of recent pictures in the memory of rank 0's host. The mover needs nothing for that: the engine
+sends `Drop` later, and gives the same number to `Place` again.
+
 ## The memory of the pages
 
-`slabs` says which slabs of pages have memory. `Map` comes before the first pass with a page in a slab without any. When
-that is refused, the request loses a parked slot after another to it, and if none is left, it is refused, unless
-others still run. Then it waits for them. Slabs without a page in use are given back when nothing runs, or when any rank
-has little memory left.
+The pool only gives out pages that have memory. It begins with none, `add_slab` gives it the pages of one more slab after
+a `Map`, and `take_slab` takes them back before an `Unmap`, if none of them is in use. So no pass can ever name a page
+without memory, and a refused `Map` leaves no request behind with pages that it can't use.
+
+`slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
+rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
+nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
+left. (Not written.)
 
 ## The HTTP side
 

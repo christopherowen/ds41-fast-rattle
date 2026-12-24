@@ -1,0 +1,182 @@
+//! What a message holds, piece by piece.
+
+ghost {
+    from Rattle.ask.specs use
+        blocks_of, field_at, kind_of, list_of, or_empty, picture_item, text_in, with_item, with_text
+};
+
+use crate::image::{picture_of, words};
+use crate::params::{field, text_in};
+use crate::text::{trimmed_text, unbilled};
+use crate::Block;
+use http::bytes::is_same;
+use json::Json;
+use std::vec::Vec;
+
+/// A request has so many pictures at most.
+pub const MOST_PICTURES: usize = 16;
+/// So deep may the results of tools stand in each other. No text that is read as JSON gets there.
+pub const LEVELS: u32 = 64;
+
+/// The text of a field, or an empty one.
+#[total]
+pub fn text_or_empty(value: &Json, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ or_empty (text_in (field_at name.now value.now)) }
+{
+    match text_in(field(value, name)) {
+        Some(text) => words(text),
+        None => Vec::new(),
+    }
+}
+
+/// The entries of a field that is a list.
+#[total]
+pub fn list_in<'a>(value: Option<&'a Json>) -> &'a [Json]
+    ensures { result.now ≡ list_of (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Arr(items)) => items,
+        _ => &[],
+    }
+}
+
+#[total]
+pub fn push_all(blocks: &mut Vec<Block>, more: Vec<Block>)
+    ensures { blocks.new ≡ blocks.old ++ more }
+{
+    for block in more {
+        blocks.push(block);
+    }
+}
+
+/// A text that has nothing left without its bill is left out.
+#[total]
+fn push_text(blocks: &mut Vec<Block>, strip: bool, raw: &[u8])
+    ensures { blocks.new ≡ with_text strip raw.now blocks.old }
+{
+    if !strip {
+        blocks.push(Block::Text(words(raw)));
+        return;
+    }
+    let text = unbilled(raw);
+    if text.len() != raw.len() && trimmed_text(&text).is_empty() {
+        return;
+    }
+    blocks.push(Block::Text(text));
+}
+
+#[total]
+fn kind_of(item: &Json) -> Vec<u8>
+    ensures { result ≡ kind_of item.now }
+{
+    match text_in(field(item, b"type")) {
+        Some(kind) => words(kind),
+        None => words(b"text"),
+    }
+}
+
+#[total]
+fn push_picture(
+    blocks: &mut Vec<Block>,
+    pictures: &mut Vec<Vec<u8>>,
+    sees: bool,
+    kind: &[u8],
+    item: &Json,
+) -> Result<(), Vec<u8>>
+    ensures {
+        elim result [ Ok _ ↦ Ok (blocks.new, pictures.new) | Err wrong ↦ Err wrong ]
+        ≡ picture_item sees kind.now item.now (blocks.old, pictures.old)
+    }
+{
+    if !sees {
+        return Err(words(b"vision is disabled; restart without --no-vision"));
+    }
+    if pictures.len() >= MOST_PICTURES {
+        return Err(words(b"too many images in request (max 16)"));
+    }
+    let bytes = picture_of(is_same(kind, b"image_url"), item)?;
+    blocks.push(Block::Image(pictures.len()));
+    pictures.push(bytes);
+    Ok(())
+}
+
+#[total]
+fn push_item(
+    blocks: &mut Vec<Block>,
+    pictures: &mut Vec<Vec<u8>>,
+    strip: bool,
+    mark: bool,
+    sees: bool,
+    levels: u32,
+    item: &Json,
+) -> Result<(), Vec<u8>>
+    ensures {
+        elim result [ Ok _ ↦ Ok (blocks.new, pictures.new) | Err wrong ↦ Err wrong ]
+        ≡ with_item (blocks_of levels false true sees) strip mark sees (kind_of item.now) item.now
+            (blocks.old, pictures.old)
+    }
+{
+    let kind = kind_of(item);
+    if is_same(&kind, b"text") {
+        push_text(blocks, strip, &text_or_empty(item, b"text"));
+        return Ok(());
+    }
+    if is_same(&kind, b"thinking") || is_same(&kind, b"redacted_thinking") {
+        return Ok(());
+    }
+    if is_same(&kind, b"image") || is_same(&kind, b"image_url") {
+        return push_picture(blocks, pictures, sees, &kind, item);
+    }
+    if is_same(&kind, b"tool_result") {
+        let id = text_or_empty(item, b"tool_use_id");
+        let found = match field(item, b"content") {
+            Some(value) => blocks_of(value, false, true, sees, levels, pictures)?,
+            None => Vec::new(),
+        };
+        blocks.push(Block::Results(id, found));
+        return Ok(());
+    }
+    match text_in(field(item, b"text")) {
+        Some(text) => push_text(blocks, strip, text),
+        None => {
+            if mark {
+                blocks.push(Block::Unsupported(kind));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `parse_content_blocks_with_images`. The pictures go behind those of the messages before.
+///
+/// `strip` takes the lines of a bill out, and `mark` names what can't be shown. `sees` is false for a model without
+/// vision.
+#[total]
+pub fn blocks_of(
+    value: &Json,
+    strip: bool,
+    mark: bool,
+    sees: bool,
+    levels: u32,
+    pictures: &mut Vec<Vec<u8>>,
+) -> Result<Vec<Block>, Vec<u8>>
+    ensures {
+        elim result [ Ok blocks ↦ Ok (blocks, pictures.new) | Err wrong ↦ Err wrong ]
+        ≡ blocks_of levels strip mark sees value.now pictures.old
+    }
+{
+    if levels == 0 {
+        return Err(words(b"tool results nested too deeply"));
+    }
+    let mut blocks = Vec::new();
+    match value {
+        Json::Str(text) => push_text(&mut blocks, strip, text),
+        Json::Arr(items) => {
+            for item in items {
+                push_item(&mut blocks, pictures, strip, mark, sees, levels - 1, item)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(blocks)
+}

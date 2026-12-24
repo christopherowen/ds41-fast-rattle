@@ -1,0 +1,51 @@
+-- A long piece's tokens as the leaves of a tree. Each fork knows its first and its last token, and the lowest rank of a
+-- pair in it.
+
+from Prim.Native.Nat use min, ℕ, ◌+◌
+from Rattle.tokens.specs.Merge use rank
+from Rattle.tokens.types use merge-Merge as Merge, tree-Tree as Tree, Fork, Leaf
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub leaves : Tree → List ℕ
+leaves (Leaf token) = [ token ]
+leaves (Fork _ _ _ left right) = leaves left ++ leaves right
+
+abbrev pub size : Tree → ℕ
+size (Leaf _) = 0
+size (Fork _ _ _ left right) = 1 + size left + size right
+
+abbrev pub start_of : Tree → ℕ
+start_of (Leaf token) = token
+start_of (Fork first _ _ _ _) = first
+
+abbrev pub end_of : Tree → ℕ
+end_of (Leaf token) = token
+end_of (Fork _ last _ _ _) = last
+
+abbrev pub best_of : List Merge → Tree → ℕ
+best_of merges (Leaf _) = length merges
+best_of merges (Fork _ _ best _ _) = best
+
+abbrev pub best_with : List Merge → (left right : Tree) → ℕ
+best_with merges left right =
+    min (best_of merges left) (min (rank merges (end_of left) (start_of right)) (best_of merges right))
+
+-- That what the forks know is right.
+abbrev pub Sound : List Merge → Tree → Type 0
+Sound merges (Leaf _) = ⊤
+Sound merges (Fork first last best left right) =
+    (first ≡ start_of left) × (last ≡ end_of right) × (best ≡ best_with merges left right)
+    × Sound merges left × Sound merges right
+
+-- The list with another last token, and without its first one.
+abbrev pub with_last : (token : ℕ) → List ℕ → List ℕ
+with_last token [] = []
+with_last token (one ∷ []) = [ token ]
+with_last token (one ∷ next ∷ rest) = one ∷ with_last token (next ∷ rest)
+
+abbrev pub tail_of : List ℕ → List ℕ
+tail_of [] = []
+tail_of (_ ∷ rest) = rest

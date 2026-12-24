@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Split {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, bit_and
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Kinds use ascii_letter, han, kind, letter, line_end, number, sign, space
+from Rattle.tokens.specs.Split use cut, goes_on, has, piece, run, signs, spaces, split, upto_last
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
+from RattleGenerated.Prelude use Some
+from native.List use
+    drop, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take, take,
+    take-append-drop
+from std.Bool use cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+run-bound : (flag : ℕ) (kinds : List ℕ) → run flag kinds ≤ length kinds
+run-bound flag [] = omega
+run-bound flag (kind ∷ rest) = grind only (run-bound flag rest)
+
+upto_last-end : (flag : ℕ) (kinds : List ℕ) (kind : ℕ)
+    → upto_last flag (kinds ++ [ kind ]) ≡ cond (has flag kind) (length kinds + 1) (upto_last flag kinds)
+upto_last-end flag [] kind = grind
+upto_last-end flag (first ∷ rest) kind = grind (upto_last-end flag rest kind)
+
+pub split-run-loop-count-preserved : goal.split-run-loop-count-preserved-goal
+split-run-loop-count-preserved it =
+    grind (drop_next it.args.kinds.now it.loop-count.count it.element-kinds.is)
+
+pub split-run-returns : goal.split-run-returns-goal
+split-run-returns it = elim it.not-then-count-len.branch [
+    | inl way ↦ grind (drop_of_length-le it.args.kinds.now {i = it.loop-count.count})
+    | inr way ↦ grind (drop_next it.args.kinds.now it.loop-count.count way.element-kinds.is)
+  ]
+
+pub split-spaces-loop-more-preserved : goal.split-spaces-loop-more-preserved-goal
+split-spaces-loop-more-preserved it =
+    let next = drop_next it.args.rest.now it.loop-more.more it.element-rest.is in
+    let last = upto_last-end line_end (it.args.kind ∷ take it.loop-more.more it.args.rest.now) it.element-rest.value in
+    let more = take_next it.args.rest.now it.loop-more.more it.element-rest.is in
+    let len = length-take it.loop-more.more it.args.rest.now in
+    let bound = at_bound it.args.rest.now it.loop-more.more it.element-rest.is in
+    elim it.if-rest-ne0-then-rest-ne0.branch [
+      | inl way ↦ grind (next, last, more, len, bound)
+      | inr way ↦ grind (next, last, more, len, bound)
+    ]
+
+all-spaces : (rest : List ℕ) (more : ℕ) → more ≤ length rest → run space (drop more rest) ≡ 0
+    → more + run space (drop more rest) ≡ run space rest → more ≡ run space rest
+all-spaces rest more bound ends all = grind only (ends, all)
+
+-- The last space stays with the word after it.
+by-word : {value more lines kind : ℕ} {rest : List ℕ} → more ≡ run space rest
+    → lines ≡ upto_last line_end (kind ∷ take more rest) → lines ≤ 0 → 0 < more → goes_on (drop more rest) ≡ true
+    → value ≡ more → value ≡ spaces kind rest
+by-word {rest = rest} same last no_line some next is = grind only (same, last, no_line, some, next, is)
+
+all-of-them : {value more lines kind : ℕ} {rest : List ℕ} → more ≡ run space rest
+    → lines ≡ upto_last line_end (kind ∷ take more rest) → lines ≤ 0
+    → (more ≤ 0) ⊎ (goes_on (drop more rest) ≡ false) → value ≡ 1 + more → value ≡ spaces kind rest
+all-of-them {rest = rest} same last no_line (inl none) is = grind only (same, last, no_line, none, is)
+all-of-them {rest = rest} same last no_line (inr next) is = grind only (same, last, no_line, next, is)
+
+pub split-spaces-returns : goal.split-spaces-returns-goal
+split-spaces-returns it =
+    let ends : run space (drop it.loop-more.more it.args.rest.now) ≡ 0 = elim it.not-then-more-len.branch [
+        | inl way ↦ grind (drop_of_length-le it.args.rest.now {i = it.loop-more.more})
+        | inr way ↦ grind (drop_next it.args.rest.now it.loop-more.more way.element-rest.is)
+      ] in
+    let (bound, all, lines) = it.loop-more.invariant in
+    let more : it.loop-more.more ≡ run space it.args.rest.now = grind only (ends, all) in
+    elim it.if-lines-gt0.branch [
+      | inl way ↦ grind (way, lines, more)
+      | inr way ↦ elim way.after-if-more-gt0.branch [
+          | inl some ↦ by-word more lines way.if-lines-gt0.is some.if-more-gt0.is
+              (sym (some.goes_on.ensures.value ∙ ap goes_on some.index.ensures.value) ∙ some.if-goes_on.is)
+              (way.value-is ∙ some.value-is)
+          | inr none ↦ elim none.not-then-more-gt0.branch [
+              | inl other ↦ all-of-them more lines way.if-lines-gt0.is (inl other.if-more-gt0.is)
+                  (way.value-is ∙ none.value-is)
+              | inr other ↦ all-of-them more lines way.if-lines-gt0.is
+                  (inr (sym (other.goes_on.ensures.value ∙ ap goes_on other.index.ensures.value) ∙ other.if-goes_on.is))
+                  (way.value-is ∙ none.value-is)
+            ]
+        ]
+    ]
+
+-- ## The pieces of a text
+
+upto_last-bound : (flag : ℕ) (kinds : List ℕ) → upto_last flag kinds ≤ length kinds
+upto_last-bound flag [] = omega
+upto_last-bound flag (kind ∷ rest) = grind (upto_last-bound flag rest)
+
+signs-bound : (rest : List ℕ) → signs rest ≤ 1 + length rest
+signs-bound rest =
+    omega (run-bound sign rest, run-bound line_end (drop (run sign rest) rest), length-drop (run sign rest) rest)
+
+spaces-bound : (kind : ℕ) (rest : List ℕ) → (1 ≤ spaces kind rest) × (spaces kind rest ≤ 1 + length rest)
+spaces-bound kind rest =
+    let more = run space rest in
+    grind only (run-bound space rest, upto_last-bound line_end (kind ∷ take more rest), length-take more rest)
+
+pub piece-bound : (kind : ℕ) (rest : List ℕ) → (1 ≤ piece (kind ∷ rest)) × (piece (kind ∷ rest) ≤ 1 + length rest)
+piece-bound kind rest =
+    grind only (run-bound number rest, run-bound han rest, run-bound ascii_letter rest, run-bound letter rest,
+        signs-bound rest,
+      spaces-bound kind rest)
+
+-- With room for all of the text it doesn't matter how much more there is.
+cut-same : (one other : ℕ) (text : List ℕ) → length text ≤ one → length text ≤ other → cut one text ≡ cut other text
+cut-same zero zero text few many = refl
+cut-same zero (suc other) [] few many = refl
+cut-same zero (suc other) (c ∷ rest) few many = absurd (omega only (few))
+cut-same (suc one) zero [] few many = refl
+cut-same (suc one) zero (c ∷ rest) few many = absurd (omega only (many))
+cut-same (suc one) (suc other) [] few many = refl
+cut-same (suc one) (suc other) (c ∷ rest) few many =
+    let len = piece (map kind (c ∷ rest)) in
+    let bound = piece-bound (kind c) (map kind rest) in
+    let left = length-drop len (c ∷ rest) in
+    ap (λ later. take len (c ∷ rest) ∷ later)
+      (cut-same one other (drop len (c ∷ rest)) (omega only (left, bound.0, few)) (omega only (left, bound.0, many)))
+
+-- The first piece, and those of the rest.
+pub split-next : (c : ℕ) (rest : List ℕ)
+    → let len = piece (map kind (c ∷ rest)) in split (c ∷ rest) ≡ take len (c ∷ rest) ∷ split (drop len (c ∷ rest))
+split-next c rest =
+    let len = piece (map kind (c ∷ rest)) in
+    let bound = piece-bound (kind c) (map kind rest) in
+    let left = length-drop len (c ∷ rest) in
+    ap (λ later. take len (c ∷ rest) ∷ later)
+      (cut-same (length rest) (length (drop len (c ∷ rest))) (drop len (c ∷ rest)) (omega only (left, bound.0)) omega)
+
+-- The pieces together are the text.
+abbrev pub glued : (words : List (List ℕ)) → List ℕ
+glued [] = []
+glued (word ∷ later) = word ++ glued later
+
+glued-cut : (most : ℕ) (text : List ℕ) → length text ≤ most → glued (cut most text) ≡ text
+glued-cut zero [] few = refl
+glued-cut zero (c ∷ rest) few = absurd (omega only (few))
+glued-cut (suc most) [] few = refl
+glued-cut (suc most) (c ∷ rest) few =
+    let len = piece (map kind (c ∷ rest)) in
+    let bound = piece-bound (kind c) (map kind rest) in
+    let left = length-drop len (c ∷ rest) in
+    ap (λ later. take len (c ∷ rest) ++ later) (glued-cut most (drop len (c ∷ rest)) (omega only (left, bound.0, few)))
+      ∙ take-append-drop len (c ∷ rest)
+
+pub glued-split : (text : List ℕ) → glued (split text) ≡ text
+glued-split text = glued-cut (length text) text omega

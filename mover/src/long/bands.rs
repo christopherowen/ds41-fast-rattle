@@ -22,6 +22,9 @@ use std::ops::Range;
 const FOR_THE_RING: usize = 2;
 /// Rows and columns of a tile of `down_by_turns`.
 const SMALL: usize = 64;
+/// A band of which a rank has no more bytes than this goes to all ranks at once, so that its sum can follow right away.
+/// `w2_direct_mr_pairwise_min_bytes`.
+const AT_ONCE: usize = 512 << 10;
 
 /// One launch of the last matrix.
 struct Down<'a> {
@@ -34,6 +37,8 @@ struct Down<'a> {
     /// How many pairs the pass has.
     pairs: usize,
     blocks: usize,
+    /// Whether the last reader of an expert's weights is the only one that lets go of them in the cache.
+    keep_weights: bool,
 }
 
 impl Bands {
@@ -72,7 +77,9 @@ impl Long {
     ) -> Result<()> {
         let end = batches[1].rows.end;
         self.band_by_band(on, rows, bands, |rows, band, blocks| {
-            down(on, pairs, rows, layer, Down { bands, band, rows: 0..end, of: None, pairs: end * PICKED, blocks })
+            let (of, pairs_of_all) = (None, end * PICKED);
+            let one = Down { bands, band, rows: 0..end, of, pairs: pairs_of_all, blocks, keep_weights: true };
+            down(on, pairs, rows, layer, one)
         })?;
         self.added.iter().try_for_each(|added| on.side.comm.record(added))
     }
@@ -94,8 +101,8 @@ impl Long {
             None => {
                 stream.fill(&mut pairs.next, ..32, 0)?;
                 self.band_by_band(on, rows, bands, |rows, band, blocks| {
-                    let pairs_of_all = count * PICKED;
-                    let one = Down { bands, band, rows: 0..count, of: None, pairs: pairs_of_all, blocks };
+                    let (of, all) = (None, count * PICKED);
+                    let one = Down { bands, band, rows: 0..count, of, pairs: all, blocks, keep_weights: false };
                     down(on, pairs, rows, layer, one)
                 })?;
             }
@@ -105,7 +112,7 @@ impl Long {
     }
 
     /// Runs `down` for one band after the other, with the blocks that it may have. The ring gets each as soon as there
-    /// is room for it, and adds up the one before.
+    /// is room for it, and adds up the one before, or the same one if it is small.
     fn band_by_band(
         &self, on: On<'_>, rows: &mut Rows, bands: &Bands, mut down: impl FnMut(&mut Rows, usize, usize) -> Result<()>,
     ) -> Result<()> {
@@ -120,6 +127,7 @@ impl Long {
             let mut to = comm.write(&mut rows.made, ..bands.rows * HIDDEN)?;
             ring.sum_band(comm, &own, bands.values(), &mut to, bands.columns(band, lag))
         };
+        let lags = bands.values() * size_of::<f32>() > AT_ONCE;
         reserve(rows, 0)?;
         for band in 0..bands.count {
             stream.wait_for(&self.free[band])?;
@@ -130,11 +138,13 @@ impl Long {
             if band + 1 < bands.count {
                 reserve(rows, band + 1)?;
             }
-            if band > 0 {
+            if !lags {
+                add(rows, band, 0)?;
+            } else if band > 0 {
                 add(rows, band - 1, 1)?;
             }
         }
-        add(rows, bands.count - 1, 0)
+        if lags { add(rows, bands.count - 1, 0) } else { Ok(()) }
     }
 
     /// Each batch in bands of its own, so that the first one can go on with the next layer before the second is done.
@@ -152,7 +162,8 @@ impl Long {
                 let (own, slot) = (bands.own(batch.rows.start, band), number % SLOTS);
                 ring.reserve_band(stream, bands.band(0), &mut stream.write(&mut rows.output, own.clone())?)?;
                 let blocks = if number == 0 { PROCESSORS } else { PROCESSORS - FOR_THE_RING };
-                let one = Down { bands, band, rows: batch.rows.clone(), of: Some(batch.which), pairs: count, blocks };
+                let (batch_rows, of) = (batch.rows.clone(), Some(batch.which));
+                let one = Down { bands, band, rows: batch_rows, of, pairs: count, blocks, keep_weights: true };
                 down(on, pairs, rows, layer, one)?;
                 if number >= SLOTS {
                     stream.wait_for(&self.free[slot])?;
@@ -205,7 +216,7 @@ fn list_tiles(on: On<'_>, pairs: &mut Pairs, which: Option<usize>, tile: usize) 
 /// what `Ring::reserve_band` has reserved, and those of the own rows into `rows.output`.
 fn down(on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: Down<'_>) -> Result<()> {
     let On { kernels, stream, ring, .. } = on;
-    let Down { bands, band, rows: which, of: batch, pairs: all, blocks } = one;
+    let Down { bands, band, rows: which, of: batch, pairs: all, blocks, keep_weights } = one;
     let program = &kernels.prefill.down;
     let (forward, m) = (&layer.forward, which.len());
     let (starts, ends) = match batch {
@@ -257,7 +268,7 @@ fn down(on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, layer: &Layer, one: Down
         0,
         0,
         false,
-        false,
+        keep_weights,
         false,
         batch.is_some(),
         false,

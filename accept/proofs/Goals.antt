@@ -5,8 +5,8 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌≤◌
 use Rattle.accept.crate.needs {𝓁} as goal
 from Rattle.accept.crate.proofs.Walk use last-of, step-exact, step-kept, walked-goes
-from Rattle.accept.specs use Rest, Whole, ends, find, last, other, reason, unless, walked
-from Rattle.accept.types use Step
+from Rattle.accept.specs use Rest, Whole, ends, find, lacks, last, other, reason, unless, walked, why
+from Rattle.accept.types use Reason, Step
 from RattleGenerated.Prelude use List, None, Option, Some, [], cond, length, ℕ, ◌++◌, ◌∷◌, ◌≡◌
 from native.List use get_elem?, length-append
 from std.Bool use false, true
@@ -15,52 +15,78 @@ from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
 pub reason-returns : goal.reason-returns-goal
-reason-returns it =
-    let count = it.len.ensures.value in
-    let same = last-of (ap (λ count. count - 1) count) it.element-tokens.is in
-    grind only (it.if-is_end.branch, it.is_end.ensures.value, count, same)
+reason-returns it = elim it.if-lacks.branch [
+  | inl way ↦ way.value-is ∙ ap (λ lacks. why lacks it.args.stop.now it.args.tokens.now) (sym way.if-lacks.is)
+  | inr way ↦
+      let count = way.len.ensures.value in
+      let same = last-of (ap (λ count. count - 1) count) way.element-tokens.is in
+      let said : way.if-is_end.value ≡ reason it.args.stop.now it.args.tokens.now =
+        grind only (way.if-is_end.branch, way.is_end.ensures.value, count, same) in
+      way.value-is ∙ said ∙ ap (λ lacks. why lacks it.args.stop.now it.args.tokens.now) (sym way.if-lacks.is)
+]
 
+-- The state of the loop, one token later.
 pub walk-loop-given-preserved : goal.walk-loop-given-preserved-goal
 walk-loop-given-preserved it =
     let end = it.args.stop.now.end in
     let left = it.args.stop.now.left in
     let old = it.loop-given.tokens in
-    let token = it.element-given.value in
+    let token = it.in-Some.field-0 in
     let pushed : it.borrow-push.new ≡ old ++ [ token ] = it.push.ensures.value in
     let longer : length it.borrow-push.new ≡ length old + 1 = ap length pushed ∙ length-append old [ token ] in
     let room : left - length old ≡ suc (left - length it.borrow-push.new) =
       omega only (longer, it.if-len-left.is, it.len.ensures.value) in
-    let given : it.loop-given.given.now ≡ token ∷ it.middle-later.result.now =
-      it.element-given.starts ∙ ap (λ rest. token ∷ rest) it.middle-later.ensures.rest in
+    let given : it.loop-given.given.now ≡ Some token ∷ it.middle-later.result.now =
+      it.element-given.starts ∙ ap (λ rest. it.element-given.value ∷ rest) it.middle-later.ensures.rest
+        ∙ ap (λ first. first ∷ it.middle-later.result.now) it.in-Some.is in
     let drafts : it.loop-given.drafts.now ≡ token ∷ it.middle-others.result.now =
       it.element-drafts.starts ∙ ap (λ rest. it.element-drafts.value ∷ rest) it.middle-others.ensures.rest
         ∙ ap (λ draft. draft ∷ it.middle-others.result.now) it.if-draft-token.is in
-    let step : token ∷ walked end (left - length it.borrow-push.new) it.middle-others.result.now it.middle-later.result.now
-        ≡ walked end (left - length old) it.loop-given.drafts.now it.loop-given.given.now =
-      walked-goes (sym it.is_end.ensures.value ∙ it.if-is_end.is)
-        ∙ sym (ap (λ room. walked end room (token ∷ it.middle-others.result.now) (token ∷ it.middle-later.result.now)) room)
-        ∙ sym (ap (λ drafts. walked end (left - length old) drafts (token ∷ it.middle-later.result.now)) drafts)
-        ∙ sym (ap (walked end (left - length old) it.loop-given.drafts.now) given) in
+    let (step, step') = walked-goes {end = end} {left = left - length it.borrow-push.new} {drafts = it.middle-others.result.now}
+      {later = it.middle-later.result.now} {token = token} (sym it.is_end.ensures.value ∙ it.if-is_end.is) in
     let rest = walked end (left - length it.borrow-push.new) it.middle-others.result.now it.middle-later.result.now in
+    let same : token ∷ rest ≡ walked end (left - length old) it.loop-given.drafts.now it.loop-given.given.now =
+      rw room (rw drafts (rw given step)) in
+    let same' : lacks end (left - length it.borrow-push.new) it.middle-others.result.now it.middle-later.result.now
+        ≡ lacks end (left - length old) it.loop-given.drafts.now it.loop-given.given.now =
+      rw room (rw drafts (rw given step')) in
     (omega only (it.if-len-left.is, it.len.ensures.value),
-      ap (λ tokens. tokens ++ rest) pushed ∙ append_assoc old [ token ] rest ∙ ap (λ more. old ++ more) step
-        ∙ it.loop-given.invariant.1)
+      ap (λ tokens. tokens ++ rest) pushed ∙ append_assoc old [ token ] rest ∙ ap (λ more. old ++ more) same
+        ∙ it.loop-given.invariant.1,
+      same' ∙ it.loop-given.invariant.2)
 
-pub walk-returns : goal.walk-returns-goal
-walk-returns it =
+-- Nothing comes from a list that ends, or that begins with nothing.
+stops-none : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (rest : List (Option ℕ)) → walked end left drafts (None ∷ rest) ≡ []
+stops-none _ zero _ _ = refl
+stops-none _ (suc _) _ _ = refl
+
+stops : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) → walked end left drafts [] ≡ []
+stops _ zero _ = refl
+stops _ (suc _) _ = refl
+
+nothing : (given : List (Option ℕ)) → length given ≤ 0 → given ≡ []
+nothing [] _ = refl
+nothing (_ ∷ _) none = absurd (omega only none)
+
+pub walk-returns-clause-tokens : goal.walk-returns-clause-tokens-goal
+walk-returns-clause-tokens it =
     let none : it.loop-given.given.now ≡ [] = nothing it.loop-given.given.now (omega only it.if-len-ge1.is) in
     let end = it.args.stop.now.end in
     let room = it.args.stop.now.left - length it.loop-given.tokens in
     it.end-tokens ∙ sym (append-nil _) ∙ sym (ap (λ more. it.loop-given.tokens ++ more)
-        (ap (walked end room it.loop-given.drafts.now) none ∙ walked-none end room it.loop-given.drafts.now))
+        (ap (walked end room it.loop-given.drafts.now) none ∙ stops end room it.loop-given.drafts.now))
       ∙ it.loop-given.invariant.1
-  where
-    nothing : (given : List ℕ) → length given ≤ 0 → given ≡ []
-    nothing [] _ = refl
-    nothing (_ ∷ _) none = absurd (omega only none)
-    walked-none : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) → walked end left drafts [] ≡ []
-    walked-none _ zero _ = refl
-    walked-none _ (suc _) _ = refl
+
+pub walk-returns-else-first-clause-tokens : goal.walk-returns-else-first-clause-tokens-goal
+walk-returns-else-first-clause-tokens it =
+    let none : it.loop-given.given.now ≡ None ∷ it.middle-later.result.now =
+      it.element-given.starts ∙ ap (λ rest. it.element-given.value ∷ rest) it.middle-later.ensures.rest
+        ∙ ap (λ first. first ∷ it.middle-later.result.now) it.in-None.is in
+    let end = it.args.stop.now.end in
+    let room = it.args.stop.now.left - length it.loop-given.tokens in
+    it.end-tokens ∙ sym (append-nil _) ∙ sym (ap (λ more. it.loop-given.tokens ++ more)
+        (ap (walked end room it.loop-given.drafts.now) none ∙ stops-none end room it.loop-given.drafts.now it.middle-later.result.now))
+      ∙ it.loop-given.invariant.1
 
 -- ## The step
 
@@ -71,62 +97,80 @@ pub accept-returns-clause-whole : goal.accept-returns-clause-whole-goal
 accept-returns-clause-whole it =
     let stop = it.args.stop.now in
     let branches = it.args.branches.now in
-    let first = walked stop.end stop.left it.args.drafts.now it.args.given.now in
+    let drafts = it.args.drafts.now in
+    let given = it.args.given.now in
+    let first = walked stop.end stop.left drafts given in
+    let lacking = lacks stop.end stop.left drafts given in
+    let ended : Option Reason = why lacking stop first in
     let step : Step = record {
       tokens = it.after-match-reason.tokens;
       rows = it.len-rows.result;
       branch = it.after-match-reason.branch-2;
       reason = it.reason-2.result;
     } in
+    let empty : it.new-tokens.result ≡ [] = it.new-tokens.ensures.value in
     let is_first : it.borrow-walk.new ≡ first =
-      it.walk.ensures.value
-        ∙ ap (λ before. before ++ walked stop.end (stop.left - length before) it.args.drafts.now it.args.given.now)
-            it.new-tokens.ensures.value
-        ∙ ap (λ room. walked stop.end room it.args.drafts.now it.args.given.now) (less-none stop.left) in
+      it.walk-lacks.ensures.tokens
+        ∙ ap (λ before. before ++ walked stop.end (stop.left - length before) drafts given) empty
+        ∙ ap (λ room. walked stop.end room drafts given) (less-none stop.left) in
+    let is_lacking : it.walk-lacks.result ≡ lacking =
+      it.walk-lacks.ensures.lacks ∙ ap (λ before. lacks stop.end (stop.left - length before) drafts given) empty
+        ∙ ap (λ room. lacks stop.end room drafts given) (less-none stop.left) in
     let is_rows : it.len-rows.result ≡ length first = it.len-rows.ensures.value ∙ ap length is_first in
-    let is_reason : it.reason.result ≡ reason stop first =
-      it.reason.ensures.value ∙ ap (reason stop) (it.as_slice.ensures.value ∙ is_first) in
-    let is_whole_reason : it.reason-2.result ≡ reason stop it.after-match-reason.tokens =
-      it.reason-2.ensures.value ∙ ap (reason stop) it.as_slice-2.ensures.value in
+    let is_reason : it.reason.result ≡ ended =
+      it.reason.ensures.value ∙ ap (λ tokens. why it.walk-lacks.result stop tokens) (it.as_slice.ensures.value ∙ is_first)
+        ∙ ap (λ lacking. why lacking stop first) is_lacking in
+    let is_whole_reason : it.reason-2.result ≡ why it.after-match-reason.lacks stop it.after-match-reason.tokens =
+      it.reason-2.ensures.value ∙ ap (why it.after-match-reason.lacks stop) it.as_slice-2.ensures.value in
     (is_rows, elim it.after-match-reason.branch [
       | inl way ↦
-          let goes : reason stop first ≡ None = sym is_reason ∙ way.in-None.is in
+          let goes : ended ≡ None = sym is_reason ∙ way.in-None.is in
           let same : last first ≡ way.element-value.value =
             last-of (ap (λ count. count - 1) is_rows)
               (subst (λ all. get_elem? all (it.len-rows.result - 1) ≡ Some way.element-value.value)
                 (way.deref.ensures.value ∙ is_first) way.element-value.is) in
-          let sought : other stop branches first ≡ find (it.len-rows.result - 1) way.element-value.value branches =
+          let sought : other ended branches first ≡ find (it.len-rows.result - 1) way.element-value.value branches =
             ap (λ why. unless why (find (length first - 1) (last first) branches)) goes
               ∙ ap (λ depth. find (depth - 1) (last first) branches) (sym is_rows)
               ∙ ap (λ token. find (it.len-rows.result - 1) token branches) same in
           elim way.after-match-find.branch [
             | inl found ↦
                 let branch = found.in-Some-find.field-0.now in
-                let is : other stop branches first ≡ Some branch =
+                let is : other ended branches first ≡ Some branch =
                   sought ∙ way.find.ensures.found _ found.in-Some-find.is in
-                subst (λ chosen. Rest stop first chosen step) (sym is)
-                  (way.tokens-is ∙ found.tokens-is ∙ found.walk-in-Some.ensures.value
-                    ∙ ap (λ drafts. it.borrow-walk.new ++ walked stop.end (stop.left - length it.borrow-walk.new) drafts
-                        found.as_slice-in-Some-2.result.now) found.as_slice-in-Some.ensures.value
-                    ∙ ap (λ given. it.borrow-walk.new ++ walked stop.end (stop.left - length it.borrow-walk.new) branch.drafts
-                        given) found.as_slice-in-Some-2.ensures.value
-                    ∙ ap (λ first. first ++ walked stop.end (stop.left - length first) branch.drafts branch.given) is_first,
-                    way.branch-2-is ∙ found.branch-2-is)
+                let its-drafts = found.as_slice-in-Some.ensures.value in
+                let its-given = found.as_slice-in-Some-2.ensures.value in
+                let left : stop.left - length it.borrow-walk.new ≡ stop.left - length first = ap (λ all. stop.left - length all) is_first in
+                let tokens : it.after-match-reason.tokens ≡ first ++ walked stop.end (stop.left - length first) branch.drafts branch.given =
+                  way.tokens-is ∙ found.tokens-is ∙ found.walk-lacks-in-Some.ensures.tokens
+                    ∙ rw its-drafts (rw its-given (ap (λ all. all ++ walked stop.end (stop.left - length all) branch.drafts branch.given) is_first)) in
+                let lacking' : it.after-match-reason.lacks ≡ lacks stop.end (stop.left - length first) branch.drafts branch.given =
+                  way.lacks-is ∙ found.lacks-is ∙ found.walk-lacks-in-Some.ensures.lacks
+                    ∙ rw its-drafts (rw its-given (ap (λ left. lacks stop.end left branch.drafts branch.given) left)) in
+                subst (λ chosen. Rest stop first ended chosen step) (sym is)
+                  (tokens, way.branch-2-is ∙ found.branch-2-is,
+                    is_whole_reason ∙ ap (λ lacking. why lacking stop it.after-match-reason.tokens) lacking')
             | inr none ↦
-                let is : other stop branches first ≡ None = sought ∙ way.find.ensures.none none.in-None-find.is in
-                subst (λ chosen. Rest stop first chosen step) (sym is)
-                  (way.tokens-is ∙ none.tokens-is ∙ is_first, way.branch-2-is ∙ none.branch-2-is)
+                let is : other ended branches first ≡ None = sought ∙ way.find.ensures.none none.in-None-find.is in
+                let tokens = way.tokens-is ∙ none.tokens-is ∙ is_first in
+                subst (λ chosen. Rest stop first ended chosen step) (sym is)
+                  (tokens, way.branch-2-is ∙ none.branch-2-is,
+                    is_whole_reason ∙ ap (λ lacking. why lacking stop it.after-match-reason.tokens) (way.lacks-is ∙ none.lacks-is ∙ is_lacking)
+                      ∙ ap (why lacking stop) tokens)
           ]
       | inr way ↦
-          let is : other stop branches first ≡ None =
+          let is : other ended branches first ≡ None =
             ap (λ why. unless why (find (length first - 1) (last first) branches)) (sym is_reason ∙ way.in-Some.is) in
-          subst (λ chosen. Rest stop first chosen step) (sym is) (way.tokens-is ∙ is_first, way.branch-2-is)
-    ], is_whole_reason)
+          let tokens = way.tokens-is ∙ is_first in
+          subst (λ chosen. Rest stop first ended chosen step) (sym is) (tokens, way.branch-2-is,
+            is_whole_reason ∙ ap (λ lacking. why lacking stop it.after-match-reason.tokens) (way.lacks-is ∙ is_lacking)
+              ∙ ap (why lacking stop) tokens)
+    ])
 
 pub accept-returns-clause-exact : goal.accept-returns-clause-exact-goal
 accept-returns-clause-exact it model history follow all =
-    step-exact it.requires.some.0 it.requires.some.1 (accept-returns-clause-whole it) model history follow all
+    step-exact it.requires.some (accept-returns-clause-whole it) model history follow all
 
 pub accept-returns-clause-rows : goal.accept-returns-clause-rows-goal
 accept-returns-clause-rows it before =
-    step-kept it.requires.some.0 it.requires.some.1 (accept-returns-clause-whole it) before
+    step-kept it.requires.some (accept-returns-clause-whole it) before

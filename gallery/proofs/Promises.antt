@@ -1,0 +1,299 @@
+-- The promises of several calls.
+from RattleGenerated.Prelude use ThisTarget
+mod Promises where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.gallery.crate.proofs.Lists use at-more, at-set, either, same-is
+from Rattle.gallery.crate.proofs.States use evicted-keeps, leaving-there, oldest-there, some-kept
+from Rattle.gallery.specs use
+    Accounted, Right, Says, admitted, emptied, entered, entry_place, evicted, features_at, filled, forgotten, found, fresh,
+    given, is_kept, is_new, is_taken, kept, leaving, left_out, listed, looked, lost, many, names, need_of, number_of, numbers,
+    oldest_kept, picture_at, place_of, pushed_out, room_for, same, target_of, tick, trimmed, trimmed_off
+from Rattle.gallery.types use Kept, Known, cache-Gallery as Gallery, cache-Picture as Picture, key-Key as Key
+from Rattle.images.types use grid-Grid as Grid
+from RattleGenerated.Prelude use None, Option, Some, leb, not, ◌&&◌
+from native.Bool use eqb, ltb
+from native.List use length, length-append, length-set, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One picture changes
+
+pub right-set : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (at : ℕ) (new : Picture) (pictures : List Picture)
+    → Right whose plan pictures → at < length pictures → ((n : ℕ) → new.features ≡ Some n → whose n ≡ new.key.hash)
+    → plan new.key.hash ≡ new.grid → Right whose plan (set pictures at new)
+right-set {whose} {plan} at new pictures right within features plans = record {
+  features = λ other n is. elim (either (eqb at other)) [
+    | inl so ↦ grind (at-set at other new pictures within, so, features n, is)
+    | inr so ↦ grind (at-set at other new pictures within, so, right.features other n, is)
+  ];
+  plans = λ other less. elim (either (eqb at other)) [
+    | inl so ↦ grind (at-set at other new pictures within, so, plans)
+    | inr so ↦ grind (at-set at other new pictures within, so, right.plans other, less, length-set pictures at new)
+  ];
+}
+
+pub right-more : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (new : Picture) (pictures : List Picture)
+    → Right whose plan pictures → new.features ≡ None → plan new.key.hash ≡ new.grid → Right whose plan (pictures ++ new ∷ [])
+right-more {whose} {plan} new pictures right none plans = record {
+  features = λ other n is. elim (either (eqb other (length pictures))) [
+    | inl so ↦ grind (at-more other new pictures, so, none, is)
+    | inr so ↦ grind (at-more other new pictures, so, right.features other n, is)
+  ];
+  plans = λ other less. elim (either (eqb other (length pictures))) [
+    | inl so ↦ grind (at-more other new pictures, so, plans)
+    | inr so ↦ grind (at-more other new pictures, so, right.plans other, less, length-append pictures (new ∷ []))
+  ];
+}
+
+pub right-emptied : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (at : ℕ) (old : Gallery) → at < length old.pictures
+    → Right whose plan old.pictures → Right whose plan (emptied at old).pictures
+right-emptied at old within right =
+    right-set at (record (picture_at at old.pictures) { features = None; }) old.pictures right within
+      (λ n never. absurd (grind only (never))) (right.plans at within)
+
+-- ---- The calls
+
+is-none : (one : Option ℕ) → is_kept one ≡ false → one ≡ None
+is-none None _ = refl
+is-none (Some _) never = absurd (grind only (never))
+
+kept-or-not : (one : Option ℕ) → (one ≡ None) ⊎ ((n : ℕ) × (one ≡ Some n))
+kept-or-not None = inl refl
+kept-or-not (Some n) = inr (n, refl)
+
+pub right-evicted : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (left target : ℕ) (old : Gallery) → Right whose plan old.pictures
+    → Right whose plan (evicted left target old).pictures
+right-evicted zero target old right = right
+right-evicted {whose} {plan} (suc left) target old right =
+    elim (either (not (leb old.held target) && is_kept (oldest_kept old.pictures))) [
+      | inl so ↦
+          let (found, is) = some-kept (oldest_kept old.pictures) (grind only (so)) in
+          let (within, _) = oldest-there old found is in
+          subst (Right whose plan) {y = (evicted (suc left) target old).pictures} (grind only (so, is))
+            (right-evicted left target (emptied found old) (right-emptied found old within right))
+      | inr so ↦ subst (Right whose plan) {y = (evicted (suc left) target old).pictures} (grind only (so)) right
+    ]
+
+-- The picture that a search for a key finds has this key.
+pub found-place : (hash : List ℕ) (pictures : List Picture) → place_of hash pictures < length pictures
+    → (picture_at (place_of hash pictures) pictures).key.hash ≡ hash
+found-place hash [] never = absurd (grind only (never))
+found-place hash (one ∷ rest) within =
+    elim (either (same hash one.key.hash)) [
+      | inl so ↦ grind only (so, same-is hash one.key.hash so)
+      | inr so ↦ grind only (so, found-place hash rest, within)
+    ]
+
+pub right-looked : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (hash : List ℕ) (old : Gallery) → Right whose plan old.pictures
+    → Right whose plan (looked hash old).pictures
+right-looked {whose} {plan} hash old right =
+    let at = place_of hash old.pictures in
+    elim (either (ltb at (length old.pictures))) [
+      | inl so ↦
+          let within : at < length old.pictures = grind only (so) in
+          subst (Right whose plan) (grind only (so))
+            (right-set at (record (picture_at at old.pictures) { used = tick old.clock; }) old.pictures right within
+              (right.features at) (right.plans at within))
+      | inr so ↦ subst (Right whose plan) (grind only (so)) right
+    ]
+
+pub says-found : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (hash : List ℕ) (pictures : List Picture) → Right whose plan pictures
+    → Says whose plan hash (found hash pictures)
+says-found {whose} {plan} hash pictures right =
+    let at = place_of hash pictures in
+    elim (either (ltb at (length pictures))) [
+      | inl so ↦
+          let within : at < length pictures = grind only (so) in
+          let key = found-place hash pictures within in
+          let plans = right.plans at within in
+          elim (kept-or-not (features_at at pictures)) [
+            | inl none ↦ record {
+                known = λ grid is. grind only (so, none, is, key, plans);
+                kept = λ grid n is. absurd (grind only (so, none, is));
+              }
+            | inr (number, some) ↦ record {
+                known = λ grid is. absurd (grind only (so, some, is));
+                kept = λ grid n is. (grind only (so, some, is, key, plans), grind only (so, some, is, key, right.features at number some));
+              }
+          ]
+      | inr so ↦ record { known = λ grid is. absurd (grind only (so, is)); kept = λ grid n is. absurd (grind only (so, is)) }
+    ]
+
+-- Where a new or known picture is, its key is there.
+pub entry-there : (key : Key) (grid : Grid) (old : Gallery)
+    → (entry_place key.hash old < length (entered key grid old).pictures)
+      × ((picture_at (entry_place key.hash old) (entered key grid old).pictures).key.hash ≡ key.hash)
+entry-there key grid old =
+    let at = place_of key.hash old.pictures in
+    let new = fresh key grid (tick old.clock) in
+    elim (either (is_new key.hash old.pictures)) [
+      | inl so ↦ elim (either (ltb (length old.pictures) 4096)) [
+          | inl room ↦
+              (grind only (so, room, length-append old.pictures (new ∷ [])),
+                grind only (so, room, at-more (length old.pictures) new old.pictures))
+          | inr full ↦
+              let out = leaving old.pictures in
+              let (_, within) = leaving-there old.pictures (grind only (full)) in
+              let long : length (emptied out old).pictures ≡ length old.pictures = length-set old.pictures out _ in
+              let there : out < length (emptied out old).pictures = grind only (long, within) in
+              (grind only (so, full, there, length-set (emptied out old).pictures out new),
+                grind only (so, full, at-set out out new (emptied out old).pictures there))
+        ]
+      | inr so ↦
+          let within : at < length old.pictures = grind only (so) in
+          let seen = record (picture_at at old.pictures) { used = tick old.clock; } in
+          (grind only (so, within, length-set old.pictures at seen),
+            grind only (so, at-set at at seen old.pictures within, found-place key.hash old.pictures within))
+    ]
+
+pub right-entered : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (key : Key) (grid : Grid) (old : Gallery)
+    → Right whose plan old.pictures → plan key.hash ≡ grid → Right whose plan (entered key grid old).pictures
+right-entered {whose} {plan} key grid old right plans =
+    let at = place_of key.hash old.pictures in
+    let new = fresh key grid (tick old.clock) in
+    elim (either (is_new key.hash old.pictures)) [
+      | inl so ↦ elim (either (ltb (length old.pictures) 4096)) [
+          | inl room ↦ subst (Right whose plan) (grind only (so, room)) (right-more new old.pictures right refl plans)
+          | inr full ↦
+              let out = leaving old.pictures in
+              let (_, within) = leaving-there old.pictures (grind only (full)) in
+              let long : length (emptied out old).pictures ≡ length old.pictures = length-set old.pictures out _ in
+              subst (Right whose plan) (grind only (so, full))
+                (right-set out new (emptied out old).pictures (right-emptied out old within right) (grind only (long, within))
+                  (λ n never. absurd (grind only (never))) plans)
+        ]
+      | inr so ↦
+          let within : at < length old.pictures = grind only (so) in
+          subst (Right whose plan) (grind only (so))
+            (right-set at (record (picture_at at old.pictures) { used = tick old.clock; }) old.pictures right within
+              (right.features at) (right.plans at within))
+    ]
+
+pub right-kept : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (at : ℕ) (available : Option ℕ) (old : Gallery)
+    → Right whose plan old.pictures → at < length old.pictures
+    → ((n : ℕ) → number_of at available old ≡ Some n → whose n ≡ (picture_at at old.pictures).key.hash)
+    → Right whose plan (kept at available old).pictures
+right-kept {whose} {plan} at available old right within new =
+    let room = room_for at available old in
+    let left = length old.pictures in
+    elim (either (is_taken at available old)) [
+      | inl so ↦
+          let none : features_at at old.pictures ≡ None = is-none (features_at at old.pictures) (grind (so)) in
+          let less = evicted left (room - need_of at old) old in
+          let (same, long, _, _, next) = evicted-keeps left (room - need_of at old) old at none in
+          let there : at < length less.pictures = grind only (long, within) in
+          let before = right-evicted {whose = whose} {plan = plan} left (room - need_of at old) old right in
+          subst (Right whose plan) (grind only (so))
+            (right-set at (record (picture_at at less.pictures) { features = Some less.next; }) less.pictures before there
+              (λ n is. grind only (is, next, same, so, new old.next)) (before.plans at there))
+      | inr so ↦ subst (Right whose plan) (grind only (so)) (right-evicted left room old right)
+    ]
+
+pub right-admitted : {whose : ℕ → List ℕ} {plan : List ℕ → Grid} (key : Key) (grid : Grid) (with_features : Bool)
+    (available : Option ℕ) (old : Gallery) → Right whose plan old.pictures → plan key.hash ≡ grid
+    → ((n : ℕ) → given key grid with_features available old ≡ Some n → whose n ≡ key.hash)
+    → Right whose plan (admitted key grid with_features available old).pictures
+right-admitted key grid true available old right plans new =
+    let (within, there) = entry-there key grid old in
+    right-kept (entry_place key.hash old) available (entered key grid old) (right-entered key grid old right plans) within
+      (λ n is. new n is ∙ sym there)
+right-admitted key grid false available old right plans _ =
+    right-evicted _ _ (entered key grid old) (right-entered key grid old right plans)
+
+-- ---- Numbers
+
+pub many-append : (n : ℕ) (one other : List ℕ) → many n (one ++ other) ≡ many n one + many n other
+many-append n [] other = omega only
+many-append n (x ∷ one) other = grind (many-append n one other)
+
+pub many-set : (n at : ℕ) (new : Picture) (pictures : List Picture) → at < length pictures
+    → many n (numbers (set pictures at new)) + many n (names at pictures) ≡ many n (numbers pictures) + many n (listed new.features)
+many-set n at new [] within = absurd (grind only (within))
+many-set n zero new (one ∷ rest) _ =
+    omega only (many-append n (listed new.features) (numbers rest), many-append n (listed one.features) (numbers rest))
+many-set n (suc at) new (one ∷ rest) within =
+    omega only (many-append n (listed one.features) (numbers (set rest at new)), many-append n (listed one.features) (numbers rest),
+      many-set n at new rest (grind only (within)))
+
+many-more : (n : ℕ) (new : Picture) (pictures : List Picture) → new.features ≡ None
+    → many n (numbers (pictures ++ new ∷ [])) ≡ many n (numbers pictures)
+many-more n new [] none = grind only (none)
+many-more n new (one ∷ rest) none =
+    omega only (many-append n (listed one.features) (numbers (rest ++ new ∷ [])), many-append n (listed one.features) (numbers rest),
+      many-more n new rest none)
+
+many-emptied : (n at : ℕ) (old : Gallery) → at < length old.pictures
+    → many n (numbers old.pictures) ≡ many n (numbers (emptied at old).pictures) + many n (names at old.pictures)
+many-emptied n at old within =
+    sym (many-set n at (record (picture_at at old.pictures) { features = None; }) old.pictures within ∙ omega only)
+
+pub many-evicted : (n left target : ℕ) (old : Gallery)
+    → many n (numbers old.pictures) ≡ many n (numbers (evicted left target old).pictures) + many n (forgotten left target old)
+many-evicted n zero target old = omega only
+many-evicted n (suc left) target old =
+    elim (either (not (leb old.held target) && is_kept (oldest_kept old.pictures))) [
+      | inl so ↦
+          let (found, is) = some-kept (oldest_kept old.pictures) (grind only (so)) in
+          let (within, _) = oldest-there old found is in
+          grind only (so, is, many-emptied n found old within, many-evicted n left target (emptied found old),
+            many-append n (names found old.pictures) (forgotten left target (emptied found old)))
+      | inr so ↦ grind only (so)
+    ]
+
+many-entered : (n : ℕ) (key : Key) (grid : Grid) (old : Gallery) → length old.pictures ≤ 4096
+    → many n (numbers old.pictures) ≡ many n (numbers (entered key grid old).pictures) + many n (left_out key.hash old)
+many-entered n key grid old few =
+    let at = place_of key.hash old.pictures in
+    let new = fresh key grid (tick old.clock) in
+    elim (either (is_new key.hash old.pictures)) [
+      | inl so ↦ elim (either (ltb (length old.pictures) 4096)) [
+          | inl room ↦ grind only (so, room, many-more n new old.pictures refl)
+          | inr full ↦
+              let out = leaving old.pictures in
+              let (_, within) = leaving-there old.pictures (grind only (full)) in
+              let gone = record (picture_at out old.pictures) { features = None; } in
+              let long : length (emptied out old).pictures ≡ length old.pictures = length-set old.pictures out gone in
+              grind only (so, full, many-emptied n out old within, at-set out out gone old.pictures within,
+                many-set n out new (emptied out old).pictures (grind only (long, within)))
+        ]
+      | inr so ↦
+          let within : at < length old.pictures = grind only (so) in
+          grind only (so, many-set n at (record (picture_at at old.pictures) { used = tick old.clock; }) old.pictures within)
+    ]
+
+many-kept : (n at : ℕ) (available : Option ℕ) (old : Gallery) → at < length old.pictures
+    → many n (numbers old.pictures) + many n (listed (number_of at available old))
+      ≡ many n (numbers (kept at available old).pictures) + many n (pushed_out at available old)
+many-kept n at available old within =
+    let room = room_for at available old in
+    let left = length old.pictures in
+    elim (either (is_taken at available old)) [
+      | inl so ↦
+          let none : features_at at old.pictures ≡ None = is-none (features_at at old.pictures) (grind (so)) in
+          let less = evicted left (room - need_of at old) old in
+          let (same, long, _, _, next) = evicted-keeps left (room - need_of at old) old at none in
+          let there : at < length less.pictures = grind only (long, within) in
+          grind only (so, same, none, next, many-evicted n left (room - need_of at old) old,
+            many-set n at (record (picture_at at less.pictures) { features = Some less.next; }) less.pictures there)
+      | inr so ↦ grind only (so, many-evicted n left room old)
+    ]
+
+pub accounted-trimmed : (available : Option ℕ) (old : Gallery)
+    → Accounted old.pictures None (trimmed available old).pictures (trimmed_off available old)
+accounted-trimmed available old n = grind only (many-evicted n (length old.pictures) (target_of old.most old.reserve available old.held) old)
+
+pub accounted-admitted : (key : Key) (grid : Grid) (with_features : Bool) (available : Option ℕ) (old : Gallery)
+    → length old.pictures ≤ 4096
+    → Accounted old.pictures (given key grid with_features available old) (admitted key grid with_features available old).pictures
+        (lost key grid with_features available old)
+accounted-admitted key grid true available old few n =
+    let at = entry_place key.hash old in
+    let now = entered key grid old in
+    omega only (many-entered n key grid old few, many-kept n at available now (entry-there key grid old).0,
+      many-append n (left_out key.hash old) (pushed_out at available now))
+accounted-admitted key grid false available old few n =
+    let now = entered key grid old in
+    grind only (many-entered n key grid old few, accounted-trimmed available now n,
+      many-append n (left_out key.hash old) (trimmed_off available now))

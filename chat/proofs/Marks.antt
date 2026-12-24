@@ -1,0 +1,281 @@
+-- The texts of a conversation make no special tokens.
+
+mod Marks where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.chat.specs.Blocks use
+    all_fit, block_said, blocks_said, closes, extra_said, extras_said, gap, opens, piece_fits, piece_said, pieces_fit,
+    pieces_said, texts_said
+from Rattle.chat.specs.Images use images_of, piece_images
+from Rattle.chat.specs.Marks use
+    bare, bare_block, bare_blocks, bare_calls, bare_message, bare_piece, bare_pieces, marked, marks
+from Rattle.chat.specs.Parts use add, add_all, add_some, dsml, plain, says, special, start
+from Rattle.chat.specs.Prompt use
+    any_tools, body_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said, keeps,
+    later_said, message_said, over, rest_encoded, setting_of, tail_said, thought_said, turn_said, unless_wrong
+from Rattle.chat.specs.Tools use all_calls_said, call_said
+from Rattle.chat.specs.Turns use last_turn
+from Rattle.chat.types use
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Piece as Piece,
+    message-Role as Role, prompt-Setting as Setting, prompt-Wrong as Wrong
+from Rattle.tokens.types use prompt-Part as Part
+from RattleGenerated.Prelude use None, Ok, Option, Result, Some
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub marks-append : (one other : List Part) → marks (one ++ other) ≡ marks one ++ marks other
+marks-append [] other = refl
+marks-append (part ∷ later) other = grind (marks-append later other)
+
+marks-some : (parts : List Part) (part : Part) → marks (add_some parts part) ≡ marks parts ++ marks [ part ]
+marks-some [] part = refl
+marks-some (last ∷ []) part = grind
+marks-some (one ∷ next ∷ later) part = grind (marks-some (next ∷ later) part)
+
+marks-add : (parts : List Part) (part : Part) → marks (add parts part) ≡ marks parts ++ marks [ part ]
+marks-add parts part = grind (marks-some parts part, append-nil (marks parts))
+
+pub marks-all : (parts more : List Part) → marks (add_all parts more) ≡ marks parts ++ marks more
+marks-all parts [] = sym (append-nil (marks parts))
+marks-all parts (part ∷ later) =
+    grind (marks-all (add parts part) later, marks-add parts part, marks-append [ part ] later,
+      append_assoc (marks parts) (marks [ part ]) (marks later))
+
+-- Texts have none, whoever wrote them, but the model's.
+pub texts : (first : Bool) (blocks : List Block) → marks (texts_said false first blocks) ≡ []
+texts first [] = refl
+texts true (Block.Text text ∷ later) = texts false later
+texts false (Block.Text text ∷ later) = texts false later
+texts first (Block.Tools _ _ ∷ later) = texts first later
+texts first (Block.Format _ ∷ later) = texts first later
+texts first (Block.Image _ ∷ later) = texts first later
+texts first (Block.Answer _ _ ∷ later) = texts first later
+texts first (Block.Other _ ∷ later) = texts first later
+
+extra : (block : Block) → marks (extra_said block) ≡ marks (extra_said (bare_block block))
+extra (Block.Text _) = refl
+extra (Block.Tools _ _) = refl
+extra (Block.Format _) = refl
+extra (Block.Image _) = refl
+extra (Block.Answer _ _) = refl
+extra (Block.Other _) = refl
+
+extras : (blocks : List Block) → marks (extras_said blocks) ≡ marks (extras_said (bare_blocks blocks))
+extras [] = refl
+extras (block ∷ later) =
+    grind only (extra block, extras later, marks-append (extra_said block) (extras_said later),
+      marks-append (extra_said (bare_block block)) (extras_said (bare_blocks later)))
+
+pub marks-three : (one two three : List Part) → marks (one ++ (two ++ three)) ≡ marks one ++ (marks two ++ marks three)
+marks-three one two three = marks-append one (two ++ three) ∙ ap (λ list. marks one ++ list) (marks-append two three)
+
+pub gap-none : (first : Bool) → marks (gap first) ≡ []
+gap-none true = refl
+gap-none false = refl
+
+piece-same : (piece : Piece) → marks (piece_said piece) ≡ marks (piece_said (bare_piece piece))
+piece-same (Piece.Text _) = refl
+piece-same (Piece.Image _) = refl
+piece-same (Piece.Other _) = refl
+piece-same Piece.Open = refl
+piece-same Piece.Close = refl
+piece-same Piece.Misplaced = refl
+
+opens-same : (piece : Piece) → opens piece ≡ opens (bare_piece piece)
+opens-same (Piece.Text _) = refl
+opens-same (Piece.Image _) = refl
+opens-same (Piece.Other _) = refl
+opens-same Piece.Open = refl
+opens-same Piece.Close = refl
+opens-same Piece.Misplaced = refl
+
+fits-same : (piece : Piece) → piece_fits piece ≡ piece_fits (bare_piece piece)
+fits-same (Piece.Text _) = refl
+fits-same (Piece.Image _) = refl
+fits-same (Piece.Other _) = refl
+fits-same Piece.Open = refl
+fits-same Piece.Close = refl
+fits-same Piece.Misplaced = refl
+
+pieces : (first : Bool) (list : List Piece)
+    → marks (pieces_said first list) ≡ marks (pieces_said first (bare_pieces list))
+pieces first [] = refl
+pieces first (piece ∷ later) =
+    let other = bare_piece piece in
+    grind only (
+      marks-three (gap (first || closes piece)) (piece_said piece) (pieces_said (opens piece) later),
+      marks-three (gap (first || closes other)) (piece_said other) (pieces_said (opens other) (bare_pieces later)),
+      gap-none (first || closes piece), gap-none (first || closes other), piece-same piece, opens-same piece,
+      pieces (opens piece) later)
+
+block-same : (block : Block) → marks (block_said block) ≡ marks (block_said (bare_block block))
+block-same (Block.Text _) = refl
+block-same (Block.Tools _ _) = refl
+block-same (Block.Format _) = refl
+block-same (Block.Image _) = refl
+block-same (Block.Answer _ list) =
+    marks-append (pieces_said true list) [ says "</tool_result>" ]
+      ∙ ap (λ list. list ++ marks [ says "</tool_result>" ]) (pieces true list)
+      ∙ sym (marks-append (pieces_said true (bare_pieces list)) [ says "</tool_result>" ])
+block-same (Block.Other _) = refl
+
+blocks : (first : Bool) (list : List Block)
+    → marks (blocks_said first list) ≡ marks (blocks_said first (bare_blocks list))
+blocks first [] = refl
+blocks first (block ∷ later) =
+    let other = bare_block block in
+    grind only (
+      marks-three (gap first) (block_said block) (blocks_said false later),
+      marks-three (gap first) (block_said other) (blocks_said false (bare_blocks later)),
+      block-same block, blocks false later)
+
+fit-pieces : (list : List Piece) → pieces_fit list ≡ pieces_fit (bare_pieces list)
+fit-pieces [] = refl
+fit-pieces (piece ∷ later) = grind only (fits-same piece, fit-pieces later)
+
+fit : (list : List Block) → all_fit list ≡ all_fit (bare_blocks list)
+fit [] = refl
+fit (Block.Text _ ∷ later) = fit later
+fit (Block.Tools _ _ ∷ later) = refl
+fit (Block.Format _ ∷ later) = refl
+fit (Block.Image _ ∷ later) = fit later
+fit (Block.Answer _ pieces ∷ later) = grind only (fit-pieces pieces, fit later)
+fit (Block.Other _ ∷ later) = fit later
+
+all_calls : (list : List Call) → marks (all_calls_said list) ≡ marks (all_calls_said (bare_calls list))
+all_calls [] = refl
+all_calls (call ∷ later) =
+    marks-append (call_said call) (all_calls_said later)
+      ∙ ap (λ list. marks (call_said call) ++ list) (all_calls later)
+      ∙ sym (marks-append (call_said (record { name = []; params = call.params; })) (all_calls_said (bare_calls later)))
+
+calls : (list : List Call) → marks (if_calls_said list) ≡ marks (if_calls_said (bare_calls list))
+calls [] = refl
+calls (call ∷ later) =
+    let last = [ says "</", dsml, says " calls>" ] in
+    let list = call ∷ later in
+    let other = bare_calls list in
+    ap (λ list. dsml.text ∷ list)
+      ( marks-append (all_calls_said list) last ∙ ap (λ list. list ++ marks last) (all_calls list)
+        ∙ sym (marks-append (all_calls_said other) last) )
+
+body : (setting : Setting) (at : ℕ) (asked : Bool) (message : Message)
+    → marks (body_said setting at asked message) ≡ marks (body_said setting at asked (bare_message message))
+body setting at asked message = by_role message.role refl
+  where
+    by_role : (role : Role) → message.role ≡ role
+        → marks (body_said setting at asked message) ≡ marks (body_said setting at asked (bare_message message))
+    by_role Role.System is =
+        grind only (is, extras message.blocks, texts true message.blocks, texts true (bare_blocks message.blocks),
+          marks-three (later_said at) (texts_said false true message.blocks) (extras_said message.blocks),
+          marks-three (later_said at) (texts_said false true (bare_blocks message.blocks))
+              (extras_said (bare_blocks message.blocks)))
+    by_role Role.User is = grind only (is, blocks true message.blocks)
+    by_role Role.Reminder is = grind only (is, texts true message.blocks, texts true (bare_blocks message.blocks))
+    by_role Role.Assistant is =
+        let thought = thought_said (keeps setting at && not asked) message.reasoning in
+        let said = texts_said true true message.blocks in
+        let end = end_said message.goes_on in
+        grind only (is, calls message.calls,
+          marks-three thought said (if_calls_said message.calls ++ end),
+          marks-three thought said (if_calls_said (bare_calls message.calls) ++ end),
+          marks-append (if_calls_said message.calls) end, marks-append (if_calls_said (bare_calls message.calls)) end)
+    by_role Role.Developer is = grind only (is)
+    by_role Role.Tool is = grind only (is)
+    by_role (Role.Other _) is = grind only (is)
+
+piece-images : (pieces : List Piece) → piece_images pieces ≡ piece_images (bare_pieces pieces)
+piece-images [] = refl
+piece-images (Piece.Text _ ∷ later) = piece-images later
+piece-images (Piece.Image image ∷ later) = ap (λ list. image ∷ list) (piece-images later)
+piece-images (Piece.Other _ ∷ later) = piece-images later
+piece-images (Piece.Open ∷ later) = piece-images later
+piece-images (Piece.Close ∷ later) = piece-images later
+piece-images (Piece.Misplaced ∷ later) = piece-images later
+
+images : (blocks : List Block) → images_of blocks ≡ images_of (bare_blocks blocks)
+images [] = refl
+images (Block.Text _ ∷ later) = images later
+images (Block.Tools _ _ ∷ later) = images later
+images (Block.Format _ ∷ later) = images later
+images (Block.Image image ∷ later) = ap (λ list. image ∷ list) (images later)
+images (Block.Answer _ pieces ∷ later) = grind only (piece-images pieces, images later)
+images (Block.Other _ ∷ later) = images later
+
+wrong : (at : ℕ) (over : Bool) (message : Message)
+    → first_wrong at over message ≡ first_wrong at over (bare_message message)
+wrong at over message = by_role message.role refl
+  where
+    by_role : (role : Role) → message.role ≡ role
+        → first_wrong at over message ≡ first_wrong at over (bare_message message)
+    by_role Role.User is = grind only (is, fit message.blocks)
+    by_role Role.System is = grind only (is, images message.blocks)
+    by_role Role.Reminder is = grind only (is, images message.blocks)
+    by_role Role.Assistant is = grind only (is, images message.blocks)
+    by_role Role.Developer is = grind only (is)
+    by_role Role.Tool is = grind only (is)
+    by_role (Role.Other _) is = grind only (is)
+
+said : (setting : Setting) (at : ℕ) (asked over : Bool) (message : Message)
+    → marks (message_said setting at asked over message)
+      ≡ marks (message_said setting at asked over (bare_message message))
+said setting at asked over message =
+    let head = head_said setting at message.role in
+    let tail = cond over (tail_said setting at message) [] in
+    marks-three head (body_said setting at asked message) tail
+      ∙ ap (λ list. marks head ++ (list ++ marks tail)) (body setting at asked message)
+      ∙ sym (marks-three head (body_said setting at asked (bare_message message)) tail)
+
+over-same : (messages : List Message) → over messages ≡ over (bare messages)
+over-same [] = refl
+over-same (message ∷ later) = refl
+
+unless-same : (one other : Option Wrong) (first second : Result (List Part) Wrong) → one ≡ other
+    → marked first ≡ marked second → marked (unless_wrong one first) ≡ marked (unless_wrong other second)
+unless-same None None first second is same = same
+unless-same None (Some wrong) first second is same = grind (is)
+unless-same (Some wrong) None first second is same = grind (is)
+unless-same (Some one) (Some other) first second is same = grind (is)
+
+rest : (setting : Setting) (at : ℕ) (asked goes_on : Bool) (parts others : List Part) (messages : List Message)
+    → marks parts ≡ marks others
+    → marked (rest_encoded setting at asked goes_on parts messages)
+      ≡ marked (rest_encoded setting at asked goes_on others (bare messages))
+rest setting at asked goes_on parts others [] same =
+    let more = cond goes_on [] (turn_said setting.thinking) in
+    ap Ok (marks-all parts more ∙ ap (λ list. list ++ marks more) same ∙ sym (marks-all others more))
+rest setting at asked goes_on parts others (message ∷ later) same =
+    let other = bare_message message in
+    let one = message_said setting at asked (over later) message in
+    let two = message_said setting at asked (over later) other in
+    let next = marks-all parts one ∙ ap (λ list. list ++ marks one) same
+      ∙ ap (λ list. marks others ++ list) (said setting at asked (over later) message) ∙ sym (marks-all others two) in
+    let after = rest setting (at + 1) (has_task message.task) (goes_on_after at (over later) message)
+      (add_all parts one) (add_all others two) later next in
+    let step = unless-same (first_wrong at (over later) message) (first_wrong at (over later) other)
+      (rest_encoded setting (at + 1) (has_task message.task) (goes_on_after at (over later) message)
+        (add_all parts one) later)
+      (rest_encoded setting (at + 1) (has_task message.task) (goes_on_after at (over later) message)
+        (add_all others two) (bare later))
+      (wrong at (over later) message) after in
+    step ∙ ap (λ over. marked (unless_wrong (first_wrong at over other)
+      (rest_encoded setting (at + 1) (has_task message.task) (goes_on_after at over message)
+        (add_all others (message_said setting at asked over other)) (bare later)))) (over-same later)
+
+tools-same : (messages : List Message) → any_tools messages ≡ any_tools (bare messages)
+tools-same [] = refl
+tools-same (message ∷ later) = ap (λ any. message.has_tools || any) (tools-same later)
+
+-- What the user, the system and the tools say decides over no special token, but by where the last turn begins.
+pub apart : (messages others : List Message) (thinking : Bool) (effort : ℕ) → bare messages ≡ bare others
+    → last_turn 0 None messages ≡ last_turn 0 None others
+    → marked (encoded messages thinking effort) ≡ marked (encoded others thinking effort)
+apart messages others thinking effort same turn =
+    let one = setting_of messages thinking effort in
+    let two = setting_of others thinking effort in
+    let tools : one.has_tools ≡ two.has_tools = tools-same messages ∙ ap any_tools same ∙ sym (tools-same others) in
+    let setting : one ≡ two = grind only (tools, turn) in
+    rest one 0 false false [ start ] [ start ] messages refl
+      ∙ ap (λ setting. marked (rest_encoded setting 0 false false [ start ] (bare messages))) setting
+      ∙ ap (λ list. marked (rest_encoded two 0 false false [ start ] list)) same
+      ∙ sym (rest two 0 false false [ start ] [ start ] others refl)

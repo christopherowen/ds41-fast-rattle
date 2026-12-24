@@ -1,0 +1,207 @@
+-- Putting messages in order loses nothing.
+
+mod Rearranged where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.chat.specs.Images use block_images, images_of, order_of_images, piece_images
+from Rattle.chat.specs.Order use
+    add_keyed, answer_of, answer_place, answers_in_order, answers_keyed, blocks_of, by_place, by_system,
+    calls_tools, fill, fits_answer, fits_user, in_call_order, in_order, is_user, kept, merged, normal, others,
+    pieces_of, pieces_of_block, times, to_last, weigh, user_with, with_blocks, with_message, with_place
+from Rattle.chat.types use
+    message-Block as Block, message-Message as Message, message-Piece as Piece, message-Role as Role,
+    order-Keyed as Keyed
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## The images of joined messages
+
+pieces-append : (one other : List Piece) → piece_images (one ++ other) ≡ piece_images one ++ piece_images other
+pieces-append [] other = refl
+pieces-append (piece ∷ later) other = grind (pieces-append later other)
+
+images-append : (one other : List Block) → images_of (one ++ other) ≡ images_of one ++ images_of other
+images-append [] other = refl
+images-append (block ∷ later) other =
+    grind only (images-append later other, append_assoc (block_images block) (images_of later) (images_of other))
+
+order-append : (one other : List Message) → order_of_images (one ++ other) ≡ order_of_images one
+    ++ order_of_images other
+order-append [] other = refl
+order-append (message ∷ later) other =
+    grind only (order-append later other,
+      append_assoc (images_of message.blocks) (order_of_images later) (order_of_images other))
+
+block-pieces : (block : Block) → piece_images (pieces_of_block block) ≡ block_images block
+block-pieces (Block.Text _) = refl
+block-pieces (Block.Image _) = refl
+block-pieces (Block.Other _) = refl
+block-pieces (Block.Answer _ pieces) =
+    pieces-append pieces [ Piece.Close ] ∙ append-nil (piece_images pieces)
+block-pieces (Block.Tools _ _) = refl
+block-pieces (Block.Format _) = refl
+
+pieces-same : (blocks : List Block) → piece_images (pieces_of blocks) ≡ images_of blocks
+pieces-same [] = refl
+pieces-same (block ∷ later) =
+    grind only (pieces-append (pieces_of_block block) (pieces_of later), block-pieces block, pieces-same later)
+
+joined : (fits : Message → Bool) (blocks : List Block) (new : Message) (list : List Message)
+    → images_of new.blocks ≡ images_of blocks
+    → order_of_images (to_last fits blocks new list) ≡ order_of_images list ++ images_of blocks
+joined fits blocks new [] same = grind only (same, append-nil (images_of new.blocks))
+joined fits blocks new (last ∷ []) same =
+    grind only (same, append-nil (images_of new.blocks), append-nil (images_of last.blocks),
+      append-nil (images_of (last.blocks ++ blocks)), images-append last.blocks blocks)
+joined fits blocks new (one ∷ next ∷ later) same =
+    grind only (joined fits blocks new (next ∷ later) same,
+      append_assoc (images_of one.blocks) (order_of_images (next ∷ later)) (images_of blocks))
+
+added : (out : List Message) (message : Message)
+    → order_of_images (with_message out message) ≡ order_of_images out ++ images_of message.blocks
+added out message = by_role message.role refl
+  where
+    by_role : (role : Role) → message.role ≡ role
+        → order_of_images (with_message out message) ≡ order_of_images out ++ images_of message.blocks
+    by_role Role.Tool is =
+        let answer = answer_of message in
+        let one : images_of [ answer ] ≡ images_of message.blocks =
+            append-nil (piece_images (pieces_of message.blocks)) ∙ pieces-same message.blocks in
+        grind only (is, joined fits_answer [ answer ] (user_with answer) out refl, one)
+    by_role Role.User is = grind only (is, joined fits_user message.blocks message out refl)
+    by_role Role.Developer is =
+        grind only (is, order-append out [ by_system message ], append-nil (images_of message.blocks))
+    by_role Role.System is = grind only (is, order-append out [ message ], append-nil (images_of message.blocks))
+    by_role Role.Assistant is = grind only (is, order-append out [ message ], append-nil (images_of message.blocks))
+    by_role Role.Reminder is = grind only (is, order-append out [ message ], append-nil (images_of message.blocks))
+    by_role (Role.Other _) is = grind only (is, order-append out [ message ], append-nil (images_of message.blocks))
+
+merging : (out messages : List Message)
+    → order_of_images (merged out messages) ≡ order_of_images out ++ order_of_images messages
+merging out [] = sym (append-nil (order_of_images out))
+merging out (message ∷ later) =
+    grind only (merging (with_message out message) later, added out message,
+      append_assoc (order_of_images out) (images_of message.blocks) (order_of_images later))
+
+-- ## The answers of a message
+
+placed-total : (weight : Block → ℕ) (place : ℕ) (answers : List Keyed)
+    → weigh weight (with_place place answers) + weigh weight (blocks_of (others place answers))
+      ≡ weigh weight (blocks_of answers)
+placed-total weight place [] = refl
+placed-total weight place (answer ∷ later) = by_case (placed-total weight place later) (eqb answer.place place)
+  where
+    by_case : weigh weight (with_place place later) + weigh weight (blocks_of (others place later))
+          ≡ weigh weight (blocks_of later)
+        → (is : Bool)
+        → weigh weight (cond is (answer.block ∷ with_place place later) (with_place place later))
+            + weigh weight (blocks_of (cond is (others place later) (answer ∷ others place later)))
+          ≡ weight answer.block + weigh weight (blocks_of later)
+    by_case after true = omega only (after)
+    by_case after false = omega only (after)
+
+total-append : (weight : Block → ℕ) (one other : List Block)
+    → weigh weight (one ++ other) ≡ weigh weight one + weigh weight other
+total-append weight [] other = omega
+total-append weight (block ∷ later) other = omega only (total-append weight later other)
+
+by_place-total : (weight : Block → ℕ) (place more : ℕ) (answers : List Keyed)
+    → weigh weight (by_place place more answers) ≡ weigh weight (blocks_of answers)
+by_place-total weight place zero answers = refl
+by_place-total weight place (suc more) answers =
+    let rest = others place answers in
+    omega only (total-append weight (with_place place answers) (by_place (place + 1) more rest),
+      by_place-total weight (place + 1) more rest, placed-total weight place answers)
+
+abbrev free : List (Option Block) → ℕ
+free [] = 0
+free (None ∷ later) = suc (free later)
+free (Some _ ∷ later) = free later
+
+abbrev total_kept : (weight : Block → ℕ) → List (Option Block) → ℕ
+total_kept weight [] = 0
+total_kept weight (None ∷ later) = total_kept weight later
+total_kept weight (Some block ∷ later) = weight block + total_kept weight later
+
+fill-total : (weight : Block → ℕ) (list : List (Option Block)) (blocks : List Block)
+    → free list ≡ weigh (λ _. 1) blocks → weigh weight (fill list blocks) ≡ total_kept weight list + weigh weight blocks
+fill-total weight [] [] same = omega
+fill-total weight [] (block ∷ blocks) same = absurd (omega only (same))
+fill-total weight (Some one ∷ later) blocks same = omega only (fill-total weight later blocks same)
+fill-total weight (None ∷ later) [] same = absurd (omega only (same))
+fill-total weight (None ∷ later) (block ∷ blocks) same =
+    omega only (fill-total weight later blocks (omega only (same)))
+
+keyed-total : (weight : Block → ℕ) (ids : List (List ℕ)) (blocks : List Block)
+    → total_kept weight (kept blocks) + weigh weight (blocks_of (answers_keyed ids blocks)) ≡ weigh weight blocks
+keyed-total weight ids [] = refl
+keyed-total weight ids (Block.Answer id pieces ∷ later) = omega only (keyed-total weight ids later)
+keyed-total weight ids (Block.Text text ∷ later) = omega only (keyed-total weight ids later)
+keyed-total weight ids (Block.Tools one two ∷ later) = omega only (keyed-total weight ids later)
+keyed-total weight ids (Block.Format schema ∷ later) = omega only (keyed-total weight ids later)
+keyed-total weight ids (Block.Image image ∷ later) = omega only (keyed-total weight ids later)
+keyed-total weight ids (Block.Other kind ∷ later) = omega only (keyed-total weight ids later)
+
+keyed-free : (ids : List (List ℕ)) (blocks : List Block)
+    → free (kept blocks) ≡ weigh (λ _. 1) (blocks_of (answers_keyed ids blocks))
+keyed-free ids [] = refl
+keyed-free ids (Block.Answer id pieces ∷ later) = omega only (keyed-free ids later)
+keyed-free ids (Block.Text text ∷ later) = keyed-free ids later
+keyed-free ids (Block.Tools one two ∷ later) = keyed-free ids later
+keyed-free ids (Block.Format schema ∷ later) = keyed-free ids later
+keyed-free ids (Block.Image image ∷ later) = keyed-free ids later
+keyed-free ids (Block.Other kind ∷ later) = keyed-free ids later
+
+-- Each block of a message is there as often as before.
+pub rearranged : (weight : Block → ℕ) (ids : List (List ℕ)) (blocks : List Block)
+    → weigh weight (in_call_order ids blocks) ≡ weigh weight blocks
+rearranged weight ids blocks =
+    let answers = answers_keyed ids blocks in
+    let list = by_place 0 (length ids) answers in
+    let whole = fill-total weight (kept blocks) list
+      (keyed-free ids blocks ∙ sym (by_place-total (λ _. 1) 0 (length ids) answers)) in
+    omega only (whole, by_place-total weight 0 (length ids) answers, keyed-total weight ids blocks)
+
+-- ## The images of messages in order
+
+times-append : (image : ℕ) (one other : List ℕ) → times image (one ++ other) ≡ times image one + times image other
+times-append image [] other = omega
+times-append image (first ∷ later) other = omega only (times-append image later other)
+
+times-total : (image : ℕ) (blocks : List Block)
+    → times image (images_of blocks) ≡ weigh (λ block. times image (block_images block)) blocks
+times-total image [] = refl
+times-total image (block ∷ later) =
+    omega only (times-append image (block_images block) (images_of later), times-total image later)
+
+answers-times : (image : ℕ) (ids : List (List ℕ)) (message : Message)
+    → times image (images_of (answers_in_order ids message).blocks) ≡ times image (images_of message.blocks)
+answers-times image ids message = by_case (is_user message.role)
+  where
+    by_case : (is : Bool)
+        → times image (images_of (cond is (with_blocks (in_call_order ids message.blocks) message) message).blocks)
+          ≡ times image (images_of message.blocks)
+    by_case true =
+        times-total image (in_call_order ids message.blocks)
+          ∙ rearranged (λ block. times image (block_images block)) ids message.blocks
+          ∙ sym (times-total image message.blocks)
+    by_case false = refl
+
+ordering : (image : ℕ) (ids : List (List ℕ)) (messages : List Message)
+    → times image (order_of_images (in_order ids messages)) ≡ times image (order_of_images messages)
+ordering image ids [] = refl
+ordering image ids (message ∷ later) =
+    let next = cond (calls_tools message) message.ids ids in
+    omega only (times-append image (images_of (answers_in_order ids message).blocks)
+        (order_of_images (in_order next later)),
+      times-append image (images_of message.blocks) (order_of_images later), answers-times image ids message,
+      ordering image next later)
+
+-- Each image is there as often as before.
+pub images-stay : (image : ℕ) (messages : List Message)
+    → times image (order_of_images (normal messages)) ≡ times image (order_of_images messages)
+images-stay image messages =
+    ordering image [] (merged [] messages) ∙ ap (times image) (merging [] messages)

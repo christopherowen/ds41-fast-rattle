@@ -1,0 +1,205 @@
+-- The prompt for a conversation.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, texts_said
+from Rattle.chat.specs.Content use content
+from Rattle.chat.specs.Images use images_of
+from Rattle.chat.specs.Parts use
+    add_all, assistant, end, is_empty, plain, reminder, says, special, start, system, think, think_end, user, utf8
+from Rattle.chat.specs.Tools use calls_said
+from Rattle.chat.specs.Turns use last_turn
+from Rattle.chat.types use
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Role as Role,
+    message-Task as Task, prompt-Setting as Setting, prompt-Wrong as Wrong
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.tokens.types use prompt-Part as Part
+from Rattle.tokens.specs.Vocabulary use same
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## What the messages ask for
+
+abbrev pub any_tools : List Message → Bool
+any_tools [] = false
+any_tools (message ∷ later) = message.has_tools || any_tools later
+
+abbrev pub is_since : (turn : Option ℕ) (at : ℕ) → Bool
+is_since None at = true
+is_since (Some turn) at = leb turn at
+
+-- Whether the thoughts of the message at a place stay: with tools all do, and else those of the last turn.
+abbrev pub keeps : Setting → (at : ℕ) → Bool
+keeps setting at = setting.thinking && (setting.has_tools || is_since setting.turn at)
+
+-- Whether the model speaks next.
+abbrev pub is_next : Role → Bool
+is_next Role.Assistant = true
+is_next Role.Reminder = true
+is_next _ = false
+
+abbrev pub over : (later : List Message) → Bool
+over [] = true
+over (message ∷ _) = is_next message.role
+
+abbrev pub is_system : Role → Bool
+is_system Role.System = true
+is_system _ = false
+
+abbrev pub is_assistant : Role → Bool
+is_assistant Role.Assistant = true
+is_assistant _ = false
+
+-- Whether a message asks the model for an answer. A system message at the start doesn't.
+abbrev pub asks : (at : ℕ) → Role → Bool
+asks at Role.User = true
+asks at Role.System = ltb 0 at
+asks at _ = false
+
+abbrev pub has_task : Option Task → Bool
+has_task None = false
+has_task (Some _) = true
+
+-- Whether the model goes on where the prompt ends, if this message is the last.
+abbrev pub goes_on_after : (at : ℕ) (over : Bool) → Message → Bool
+goes_on_after at over message =
+    over && (has_task message.task || asks at message.role) || is_assistant message.role && message.goes_on
+
+-- ## What is wrong with a message
+
+-- Only what a user says has places for images, and so for the answers of tools.
+abbrev pub unless_images : (at : ℕ) → List Block → Option Wrong
+unless_images at blocks = cond (is_empty (images_of blocks)) None (Some (Wrong.Image at))
+
+abbrev pub wrong_body : (at : ℕ) → Message → Option Wrong
+wrong_body at message = by_role message.role
+  where
+    by_role : Role → Option Wrong
+    by_role Role.System = unless_images at message.blocks
+    by_role Role.User = cond (all_fit message.blocks) None (Some (Wrong.Blocks at))
+    by_role Role.Reminder = unless_images at message.blocks
+    by_role Role.Assistant = unless_images at message.blocks
+    by_role _ = Some (Wrong.Role at)
+
+abbrev pub wrong_task : (at : ℕ) → Option Task → Option Wrong
+wrong_task at (Some (Task.Other _)) = Some (Wrong.Task at)
+wrong_task at _ = None
+
+abbrev pub or_else : Option Wrong → Option Wrong → Option Wrong
+or_else None other = other
+or_else (Some wrong) other = Some wrong
+
+abbrev pub first_wrong : (at : ℕ) (over : Bool) → Message → Option Wrong
+first_wrong at over message = or_else (wrong_body at message) (cond over (wrong_task at message.task) None)
+
+-- ## What a message says
+
+abbrev pub bounded : (effort : ℕ) → ℕ
+bounded effort = cond (ltb effort 1) 1 (cond (ltb 100 effort) 100 effort)
+
+abbrev pub effort_said : (effort : ℕ) → List Part
+effort_said effort = [
+    says "Reasoning Effort: ",
+    plain (of_natural (bounded effort)),
+    says " (range 1-100, the higher the value, the more thorough the reasoning)\n\n" ]
+
+-- Before the first message. A thinking model always gets a system message.
+abbrev pub head_said : Setting → (at : ℕ) → Role → List Part
+head_said setting at role =
+    cond (ltb 0 at) []
+      (cond setting.thinking (system ∷ effort_said setting.effort) (cond (is_system role) [ system ] []))
+
+abbrev pub thought_said : (stays : Bool) (reasoning : List ℕ) → List Part
+thought_said stays reasoning = cond stays (content reasoning ++ [ think_end ]) []
+
+abbrev pub if_calls_said : List Call → List Part
+if_calls_said [] = []
+if_calls_said (call ∷ later) = calls_said (call ∷ later)
+
+abbrev pub end_said : (goes_on : Bool) → List Part
+end_said goes_on = cond goes_on [] [ end ]
+
+-- What the model said and called.
+abbrev pub answer_said : (stays : Bool) → Message → List Part
+answer_said stays message =
+    thought_said stays message.reasoning
+      ++ (texts_said true true message.blocks ++ (if_calls_said message.calls ++ end_said message.goes_on))
+
+-- `head_said` has the mark of the first one.
+abbrev pub later_said : (at : ℕ) → List Part
+later_said at = cond (ltb 0 at) [ system ] []
+
+abbrev pub system_said : (at : ℕ) → List Block → List Part
+system_said at blocks = later_said at ++ (texts_said false true blocks ++ extras_said blocks)
+
+abbrev pub reminder_said : List Block → List Part
+reminder_said blocks = reminder ∷ texts_said false true blocks
+
+-- `asked` says that the message before had a task. Then the model didn't think.
+abbrev pub body_said : Setting → (at : ℕ) (asked : Bool) → Message → List Part
+body_said setting at asked message = by_role message.role
+  where
+    by_role : Role → List Part
+    by_role Role.System = system_said at message.blocks
+    by_role Role.User = user ∷ blocks_said true message.blocks
+    by_role Role.Reminder = reminder_said message.blocks
+    by_role Role.Assistant = answer_said (keeps setting at && not asked) message
+    by_role _ = []
+
+-- The beginning of the model's turn.
+abbrev pub turn_said : (thinks : Bool) → List Part
+turn_said thinks = [ assistant, cond thinks think think_end ]
+
+abbrev pub task_said : (thinking : Bool) → Task → List Part
+task_said thinking Task.Action = turn_said thinking ++ [ special (utf8 "<｜action｜>") ]
+task_said thinking Task.Query = [ special (utf8 "<｜query｜>") ]
+task_said thinking Task.Authority = [ special (utf8 "<｜authority｜>") ]
+task_said thinking Task.Domain = [ special (utf8 "<｜domain｜>") ]
+task_said thinking Task.Title = [ special (utf8 "<｜title｜>") ]
+task_said thinking Task.ReadUrl = [ special (utf8 "<｜read_url｜>") ]
+task_said thinking (Task.Other _) = []
+
+abbrev pub tail_said : Setting → (at : ℕ) → Message → List Part
+tail_said setting at message = by_task message.task
+  where
+    by_task : Option Task → List Part
+    by_task None = cond (asks at message.role) (turn_said (keeps setting at)) []
+    by_task (Some task) = task_said setting.thinking task
+
+abbrev pub message_said : Setting → (at : ℕ) (asked over : Bool) → Message → List Part
+message_said setting at asked over message =
+    head_said setting at message.role
+      ++ (body_said setting at asked message ++ cond over (tail_said setting at message) [])
+
+-- ## The prompt
+
+abbrev pub unless_wrong : Option Wrong → Result (List Part) Wrong → Result (List Part) Wrong
+unless_wrong (Some wrong) other = Err wrong
+unless_wrong None other = other
+
+-- `parts` are there before the message at a place, `asked` says that the message before had a task, and `goes_on` that
+-- the model goes on after it.
+abbrev pub rest_encoded : Setting → (at : ℕ) (asked goes_on : Bool) (parts : List Part) → List Message
+    → Result (List Part) Wrong
+rest_encoded setting at asked goes_on parts [] = Ok (add_all parts (cond goes_on [] (turn_said setting.thinking)))
+rest_encoded setting at asked goes_on parts (message ∷ later) =
+    unless_wrong (first_wrong at (over later) message)
+      (rest_encoded setting (at + 1) (has_task message.task) (goes_on_after at (over later) message)
+        (add_all parts (message_said setting at asked (over later) message)) later)
+
+abbrev pub setting_of : List Message → (thinking : Bool) (effort : ℕ) → Setting
+setting_of messages thinking effort = record {
+  thinking = thinking; effort = effort; has_tools = any_tools messages; turn = last_turn 0 None messages;
+}
+
+abbrev pub encoded : List Message → (thinking : Bool) (effort : ℕ) → Result (List Part) Wrong
+encoded messages thinking effort = rest_encoded (setting_of messages thinking effort) 0 false false [ start ] messages
+
+abbrev pub is_last_think : List Part → Bool
+is_last_think [] = false
+is_last_think (last ∷ []) = last.special && same last.text (utf8 "<think>")
+is_last_think (_ ∷ next ∷ later) = is_last_think (next ∷ later)
+
+abbrev pub ends_thinking : List Part → Bool
+ends_thinking = is_last_think

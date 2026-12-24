@@ -21,6 +21,8 @@ pub const PAGE: usize = 64;
 pub const TAPS: usize = 3;
 /// The inner width of an expert that each rank has.
 pub const INNER: usize = 2304 / RANKS;
+/// What the heads' queries are made from, and those for the index. `kQLoraRank`.
+pub const QUERY: usize = 1280;
 /// Fp8 weights have a scale for each 32 x 32 of them, and fp4 weights one for each 32 of a row.
 pub const SCALED: usize = 32;
 

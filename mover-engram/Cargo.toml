@@ -1,0 +1,24 @@
+[package]
+name = "ds41-mover-engram"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The Engram's rows: they are read from each rank's disk, kept in memory, and shared between the ranks."
+
+# The kernels' crates have workspaces of their own, and so has the mover, which uses this one.
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_engram"
+
+[dependencies]
+ds41-mover-common = { path = "../mover-common" }
+ds41-mover-disk = { path = "../mover-disk" }
+ds41-mover-ring = { path = "../mover-ring" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+debug = 1

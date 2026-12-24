@@ -51,6 +51,11 @@ impl Faults {
         Ok(Told { bad: part(BAD)?, from: part(FROM)?, good: part(GOOD)?, pass: part(PASS..PASS + 1)? })
     }
 
+    /// The number of the pass that runs, for kernels that don't read it. `fault_seq_`.
+    pub fn pass(&self) -> u32 {
+        self.pass
+    }
+
     /// The word of one slot, and the last pass that doesn't count for it.
     pub fn of(&self, slot: usize) -> Result<(Read<'_, SystemAtomicU32>, u32)> {
         Ok((self.words.read(BAD.start + slot..BAD.start + slot + 1)?, self.words[GOOD][slot].load(Acquire)))

@@ -4,6 +4,7 @@
 pub mod branches;
 pub mod cards;
 pub mod cluster;
+pub mod cublaslt;
 pub mod device;
 pub mod drafter;
 pub mod engram;
@@ -23,6 +24,7 @@ pub mod pages;
 pub mod pass;
 pub mod passes;
 pub mod pipe;
+pub mod products;
 pub mod ring;
 mod sha256;
 pub mod slab;

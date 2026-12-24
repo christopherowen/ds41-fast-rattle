@@ -1,0 +1,38 @@
+-- What several calls together promise.
+
+from Prim.Native.Nat use zero, ℕ, ◌+◌, ◌<◌
+from Rattle.gallery.specs.Cache use features_at, listed, picture_at
+from Rattle.gallery.types use Kept, Known, cache-Found as Found, cache-Picture as Picture
+from Rattle.images.types use grid-Grid as Grid
+from RattleGenerated.Prelude use Option, Some
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- `whose` says for each number which image its features come from, by the hash of its key, and `plan` says how the
+-- image with this hash is cut. The caller knows both, and the gallery never mixes them up. As the hash is that of the
+-- weights and of the file's bytes, nobody gets the features of another image: see `same-image`.
+pub record Right (whose : ℕ → List ℕ) (plan : List ℕ → Grid) (pictures : List Picture) : Type 0 where
+  pub features : (at n : ℕ) → features_at at pictures ≡ Some n → whose n ≡ (picture_at at pictures).key.hash
+  pub plans : (at : ℕ) → at < length pictures → plan (picture_at at pictures).key.hash ≡ (picture_at at pictures).grid
+
+-- What is said of an image is right.
+pub record Says (whose : ℕ → List ℕ) (plan : List ℕ → Grid) (hash : List ℕ) (said : Found) : Type 0 where
+  pub known : (grid : Grid) → said ≡ Known grid → plan hash ≡ grid
+  pub kept : (grid : Grid) (n : ℕ) → said ≡ Kept grid n → (plan hash ≡ grid) × (whose n ≡ hash)
+
+-- The numbers of all features that are kept, and how often one is in a list.
+abbrev pub numbers : List Picture → List ℕ
+numbers [] = []
+numbers (one ∷ rest) = listed one.features ++ numbers rest
+
+abbrev pub many : (n : ℕ) → List ℕ → ℕ
+many _ [] = 0
+many n (one ∷ rest) = cond (eqb n one) 1 0 + many n rest
+
+-- Each number that was there or is new is still there, or it is said to be forgotten. It is never both.
+abbrev pub Accounted : (before : List Picture) (new : Option ℕ) (after : List Picture) (forgotten : List ℕ) → Type 0
+Accounted before new after forgotten =
+    (n : ℕ) → many n (numbers before) + many n (listed new) ≡ many n (numbers after) + many n forgotten

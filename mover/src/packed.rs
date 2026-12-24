@@ -12,7 +12,8 @@ use crate::check;
 use crate::device::Device;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::memory::Fixed;
+use crate::memory::{Buffer, Fixed};
+use crate::model::SCALED;
 use crate::weights::Fp8;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -173,13 +174,43 @@ fn pack(matrix: &[u8], scales: &[u8], columns: usize) -> Result<Blob> {
     Ok(Blob { bytes, panels, starts, scales, extra, frequent, most: most as usize })
 }
 
+/// Some columns of a matrix that has `all`.
+fn some_columns(matrix: &[u8], all: usize, columns: Range<usize>) -> Vec<u8> {
+    matrix.chunks(all).flat_map(|row| &row[columns.clone()]).copied().collect()
+}
+
 impl Packed {
     /// Packs a matrix that is on the GPU already, and lets a kernel compare both. `init_from_sources` and
     /// `verify_z2b_roundtrip_gpu`. The original goes on without packing if a matrix gets hardly smaller, if there is
     /// little memory or after a failure. A rank that does so alone gets other sums, so here each of these is an error.
     pub fn new(device: &Device, on: On<'_>, name: &str, matrix: &Fp8, columns: usize) -> Result<Self> {
+        let numbers = (device.get_now(&matrix.weight, ..)?, device.get_now(&matrix.scale, ..)?);
+        Self::of(device, on, name, numbers, (&matrix.weight, &matrix.scale), columns)
+    }
+
+    /// The same for some columns of a matrix that has `all`.
+    pub fn of_columns(
+        device: &Device, on: On<'_>, name: &str, matrix: &Fp8, all: usize, columns: Range<usize>,
+    ) -> Result<Self> {
+        let numbers = some_columns(&device.get_now(&matrix.weight, ..)?, all, columns.clone());
+        let scales = columns.start / SCALED..columns.end / SCALED;
+        let scales = some_columns(&device.get_now(&matrix.scale, ..)?, all / SCALED, scales);
+        // The kernel that compares needs them side by side too.
+        let mut there = (
+            device.unwritten(format!("{name}.columns"), numbers.len())?,
+            device.unwritten(format!("{name}.columns_scale"), scales.len())?,
+        );
+        device.put_now(&mut there.0, 0, &numbers)?;
+        device.put_now(&mut there.1, 0, &scales)?;
+        Self::of(device, on, name, (numbers, scales), (&there.0, &there.1), columns.len())
+    }
+
+    /// Packs numbers and scales that are `there` too.
+    fn of(
+        device: &Device, on: On<'_>, name: &str, (numbers, scales): (Vec<u8>, Vec<u8>),
+        there: (&Buffer<u8>, &Buffer<u8>), columns: usize,
+    ) -> Result<Self> {
         let On { kernels, stream, .. } = on;
-        let (numbers, scales) = (device.get_now(&matrix.weight, ..)?, device.get_now(&matrix.scale, ..)?);
         let blob = pack(&numbers, &scales, columns)?;
         let (before, after) = (numbers.len() + scales.len(), blob.bytes.len());
         // `kDefaultMaxRatio`.
@@ -209,8 +240,8 @@ impl Packed {
             columns as u32,
             LAYOUT[0],
             true,
-            &*stream.read(&matrix.weight, ..)?.of()?,
-            &*stream.read(&matrix.scale, ..)?,
+            &*stream.read(there.0, ..)?.of()?,
+            &*stream.read(there.1, ..)?,
             &*stream.write(&mut wrong, ..)?.shared()?,
         )?;
         stream.finish()?;
@@ -224,9 +255,25 @@ impl Packed {
 mod tests {
     use super::*;
 
-    /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from a
-    /// program with its `encode_mxfp8` and the same weights.
-    const THEIRS: [(usize, usize, usize, u64); 0] = [];
+    #[test]
+    fn some_columns_of_a_matrix_are_side_by_side() {
+        let matrix: Vec<u8> = (0..24).collect();
+        assert_eq!(some_columns(&matrix, 8, 2..4), [2, 3, 10, 11, 18, 19]);
+        assert_eq!(some_columns(&matrix, 8, 0..8), matrix);
+    }
+
+    /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from
+    /// a program with its `encode_mxfp8` and the same weights.
+    const THEIRS: [(usize, usize, usize, u64); 8] = [
+        (64, 576, 33024, 0x5753_f601_9f74_6044),
+        (32, 1280, 36608, 0xd8ec_f5a8_ff7f_a14b),
+        (96, 4096, 345344, 0x99da_25df_1276_7f1c),
+        (64, 2048, 115456, 0x4713_81e3_c6b0_ebf0),
+        (128, 576, 65792, 0xf673_9a30_db77_0e05),
+        (64, 1280, 72448, 0x61a0_e2cc_fd3f_18af),
+        (256, 5120, 1_149_440, 0x1988_644c_22f9_bae6),
+        (5120, 576, 2_598_912, 0x4889_e043_6136_0974),
+    ];
 
     #[test]
     fn matrices_are_packed_as_in_ds41_fast() {

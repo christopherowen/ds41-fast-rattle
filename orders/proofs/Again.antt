@@ -3,12 +3,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.orders.specs use
-    AreBytes, Sized, answer_fits, answer_kind, answer_message, answer_words, asked_words, body, branch_words, cut_words,
-    drafting_words, each_fits, each_rest, each_words, is_letter, is_number, is_token, kind, list_rest, list_words,
-    message_fits, message_words, order_fits, packed, path_fits, read_answer, read_asked, read_branch, read_cut,
-    read_drafting, read_each, read_list, read_order, read_sample, read_sampling, read_text, sample_words,
-    sampling_words, text_words, token_fits, tokens_fit
-from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling
+    AreBytes, Are_likely, Sized, answer_fits, answer_kind, answer_message, answer_words, asked_words, body, branch_words, cut_words,
+    drafting_words, each_fits, each_rest, each_words, expert_fits, expert_of, half, is_letter, is_number, is_token,
+    kind, likely_fits, likely_words, list_rest, list_words, message_fits, message_words, order_fits, packed, paired,
+    path_fits, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts, read_each, read_likely,
+    read_list, read_order, read_pairs, read_sample,
+    read_sampling, read_text, sample_words, sampling_words, text_words, token_fits, tokens_fit
+from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Likely, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, word
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, false, true
@@ -175,14 +176,47 @@ order_again (Order.Choose slots) _ =
         ∙ (each_again sampling_words read_sampling 7 sampling_back slots []).0)
 order_again (Order.Ahead slot from_ tokens) _ = ap (Order.Ahead slot from_) (all_of tokens)
 order_again Order.Stop _ = refl
+order_again Order.Experts _ = refl
+order_again (Order.Follow _ _ _) _ = refl
 
 -- ## Answers
+
+number_again : (token : Option ℕ) → token_fits token ≡ true → number (word token) ≡ token
+number_again none _ = refl
+number_again (some token) fits = grind
 
 pub options_again : (tokens : List (Option ℕ)) → each_fits token_fits tokens ≡ true
     → (length (options_words tokens) ≡ length tokens) × (read_options (options_words tokens) ≡ tokens)
 options_again [] _ = (refl, refl)
 options_again (none ∷ tokens) fits = grind (options_again tokens (grind only fits))
 options_again (some token ∷ tokens) fits = grind (options_again tokens (grind only fits))
+
+likely_again : (all : List Likely) → each_fits likely_fits all ≡ true → read_likely (each_words likely_words all) ≡ all
+likely_again [] _ = refl
+likely_again (one ∷ all) fits =
+    grind (likely_again all (grind only fits), number_again one.token (grind only fits))
+
+half_small : (expert : Option ℕ) → expert_fits expert ≡ true → half expert < 65536
+half_small none _ = grind
+half_small (some expert) fits = grind
+
+half_again : (expert : Option ℕ) → expert_fits expert ≡ true → expert_of (half expert) ≡ expert
+half_again none _ = refl
+half_again (some expert) fits = grind
+
+pub pairs_again : (experts : List (Option ℕ)) → each_fits expert_fits experts ≡ true → length experts % 2 ≡ 0
+    → (length (paired experts) ≡ length experts / 2) × (read_pairs (paired experts) ≡ experts)
+pairs_again [] _ _ = (refl, refl)
+pairs_again [ _ ] _ even = absurd (omega only even)
+pairs_again (first ∷ second ∷ rest) fits even =
+    let one : expert_fits first ≡ true = grind only fits in
+    let two : expert_fits second ≡ true = grind only fits in
+    let (long, again) = pairs_again rest (grind only fits) (omega only even) in
+    let small = half_small first one in
+    let small_too = half_small second two in
+    let low : (half first + 65536 * half second) % 65536 ≡ half first = omega only (small, small_too) in
+    let high : (half first + 65536 * half second) / 65536 ≡ half second = omega only (small, small_too) in
+    (omega only long, grind only (low, high, half_again first one, half_again second two, again))
 
 pub answer_again : (answer : Answer) → answer_fits answer ≡ true → Sized answer
     → read_answer (answer_kind answer) (answer_words answer) ≡ answer
@@ -193,18 +227,57 @@ answer_again (Answer.Tokens tokens) fits _ =
     let front : take (length tokens) (options_words tokens) ≡ options_words tokens =
       ap (λ count. take count (options_words tokens)) (sym long) ∙ all_of (options_words tokens) in
     ap Answer.Tokens (ap read_options front ∙ again)
-answer_again (Answer.Drafts tokens sure) _ _ =
-    let (first, left) = list_again tokens (list_words sure) in
-    let second : read_list (list_rest (list_words tokens ++ list_words sure)) ≡ sure =
-      ap read_list left ∙ all_of sure in
-    grind only (first, second)
+answer_again (Answer.Drafts tokens sure seen others after) fits _ =
+    let (long, again) = options_again tokens (grind only fits) in
+    let ends = list_words (each_words likely_words after) in
+    let fourth = list_words (each_words likely_words others) ++ ends in
+    let third = list_words seen ++ fourth in
+    let second = list_words sure ++ third in
+    let counted : (length tokens ∷ options_words tokens) ++ second ≡ list_words (options_words tokens) ++ second =
+      ap (λ count. (count ∷ options_words tokens) ++ second) (sym long) in
+    let (are_tokens, left) = list_again (options_words tokens) second in
+    let (are_sure, left_2) = list_again sure third in
+    let (are_seen, left_3) = list_again seen fourth in
+    let (are_others, left_4) = list_again (each_words likely_words others) ends in
+    let at_second : list_rest (answer_words (Answer.Drafts tokens sure seen others after)) ≡ second =
+      ap list_rest counted ∙ left in
+    let at_third : list_rest (list_rest (answer_words (Answer.Drafts tokens sure seen others after))) ≡ third =
+      ap list_rest at_second ∙ left_2 in
+    let at_fourth : list_rest (list_rest (list_rest (answer_words (Answer.Drafts tokens sure seen others after)))) ≡ fourth =
+      ap list_rest at_third ∙ left_3 in
+    let one : read_options (read_list (answer_words (Answer.Drafts tokens sure seen others after))) ≡ tokens =
+      ap (λ words. read_options (read_list words)) counted ∙ ap read_options are_tokens ∙ again in
+    let two : read_list (list_rest (answer_words (Answer.Drafts tokens sure seen others after))) ≡ sure =
+      ap read_list at_second ∙ are_sure in
+    let three : read_list (list_rest (list_rest (answer_words (Answer.Drafts tokens sure seen others after)))) ≡ seen =
+      ap read_list at_third ∙ are_seen in
+    let four : read_likely (read_list (list_rest (list_rest (list_rest (answer_words (Answer.Drafts tokens sure seen others after))))))
+        ≡ others =
+      ap (λ words. read_likely (read_list words)) at_fourth ∙ ap read_likely are_others ∙ likely_again others (grind only fits) in
+    let five : read_likely (read_list (list_rest (list_rest (list_rest (list_rest
+          (answer_words (Answer.Drafts tokens sure seen others after)))))))
+        ≡ after =
+      ap (λ words. read_likely (read_list (list_rest words))) at_fourth ∙ ap (λ words. read_likely (read_list words)) left_4
+      ∙ ap read_likely (all_of (each_words likely_words after)) ∙ likely_again after (grind only fits) in
+    grind only (one, two, three, four, five)
 answer_again (Answer.Failed why) _ sized = ap Answer.Failed (text_again why sized)
+answer_again (Answer.Experts experts) fits _ =
+    let whole_rows : length experts % 24 ≡ 0 = grind only fits in
+    let even : length experts % 2 ≡ 0 = omega only whole_rows in
+    let (long, again) = pairs_again experts (grind only fits) even in
+    let front : take (length experts / 2) (paired experts) ≡ paired experts =
+      ap (λ count. take count (paired experts)) (sym long) ∙ all_of (paired experts) in
+    ap Answer.Experts (ap read_pairs front ∙ again)
 
 -- ## The size of the words
 
 tokens_small : (tokens : List ℕ) → tokens_fit tokens ≡ true → AreWords tokens
 tokens_small [] _ = tt
 tokens_small (token ∷ tokens) fits = (grind, tokens_small tokens (grind))
+
+word_small : (token : Option ℕ) → token_fits token ≡ true → word token < 4294967296
+word_small none _ = grind
+word_small (some token) fits = grind
 
 options_small : (tokens : List (Option ℕ)) → each_fits token_fits tokens ≡ true → AreWords (options_words tokens)
 options_small [] _ = tt
@@ -219,6 +292,23 @@ packed_small [ a, b, c ] (a_small, (b_small, (c_small, _))) = (omega only (a_sma
 packed_small (a ∷ b ∷ c ∷ d ∷ text) (a_small, (b_small, (c_small, (d_small, small)))) =
     (omega only (a_small, b_small, c_small, d_small), packed_small text small)
 
+pairs_small : (experts : List (Option ℕ)) → each_fits expert_fits experts ≡ true → AreWords (paired experts)
+pairs_small [] _ = tt
+pairs_small [ _ ] _ = tt
+pairs_small (first ∷ second ∷ rest) fits =
+    let one = half_small first (grind only fits) in
+    let two = half_small second (grind only fits) in
+    (omega only (one, two), pairs_small rest (grind only fits))
+
+pub likely_length : (all : List Likely) → length (each_words likely_words all) ≡ 2 * length all
+likely_length [] = refl
+likely_length (_ ∷ all) = omega only (likely_length all)
+
+likely_small : (all : List Likely) → each_fits likely_fits all ≡ true → Are_likely all
+    → AreWords (each_words likely_words all)
+likely_small [] _ _ = tt
+likely_small (one ∷ all) fits (small, are) = (word_small one.token (grind only fits), (small, likely_small all (grind only fits) are))
+
 words_append : (first second : List ℕ) → AreWords first → AreWords second → AreWords (first ++ second)
 words_append [] _ _ those = those
 words_append (_ ∷ first) second (small, are) those = (small, words_append first second are those)
@@ -227,16 +317,28 @@ body_small : (answer : Answer) → answer_fits answer ≡ true → Sized answer 
 body_small Answer.Done _ _ = tt
 body_small Answer.Full _ _ = tt
 body_small (Answer.Tokens tokens) fits _ = (grind, options_small tokens (grind only fits))
-body_small (Answer.Drafts tokens sure) fits sized =
-    words_append (list_words tokens) (list_words sure) (grind, tokens_small tokens (grind only fits)) (grind, sized)
+body_small (Answer.Drafts tokens sure seen others after) fits (sure_small, seen_small, others_small, after_small) =
+    let one = each_words likely_words others in
+    let two = each_words likely_words after in
+    let few = likely_length others in
+    let few_too = likely_length after in
+    let five = words_append (list_words one) (list_words two)
+      (grind, likely_small others (grind only fits) others_small) (grind, likely_small after (grind only fits) after_small) in
+    let four = words_append (list_words seen) (list_words one ++ list_words two) (grind, seen_small) five in
+    let three = words_append (list_words sure) (list_words seen ++ (list_words one ++ list_words two)) (grind, sure_small) four in
+    words_append (length tokens ∷ options_words tokens)
+      (list_words sure ++ (list_words seen ++ (list_words one ++ list_words two)))
+      (grind, options_small tokens (grind only fits)) three
 body_small (Answer.Failed why) fits sized = (grind, packed_small why sized)
+body_small (Answer.Experts experts) fits _ = (grind, pairs_small experts (grind only fits))
 
 kind_small : (answer : Answer) → answer_kind answer < 2 ^ 32
 kind_small Answer.Done = grind
 kind_small Answer.Full = grind
 kind_small (Answer.Tokens _) = grind
-kind_small (Answer.Drafts _ _) = grind
+kind_small (Answer.Drafts _ _ _ _ _) = grind
 kind_small (Answer.Failed _) = grind
+kind_small (Answer.Experts _) = grind
 
 pub count_small : (answer : Answer) → answer_fits answer ≡ true → length (answer_words answer) < 16777217
 count_small answer fits = grind only fits

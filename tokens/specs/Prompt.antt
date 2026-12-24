@@ -1,0 +1,120 @@
+-- The tokens of a prompt, which has special tokens between its texts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.tokens.specs.Decode use dsml, think_end
+from Rattle.tokens.specs.Utf8 use read
+from Rattle.tokens.specs.Vocabulary use find, known, same
+from Rattle.tokens.specs.Words use Vocabulary, text_tokens
+from Rattle.tokens.types use
+    Free, More, Only, Special, Text, prompt-Misfit as Misfit, prompt-Part as Part, prompt-WithImages as WithImages,
+    vocabulary-Name as Name
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Special tokens
+
+-- `<｜deepseek_image｜>`
+abbrev pub image : List ℕ
+image = [ 60, 65372, 100, 101, 101, 112, 115, 101, 101, 107, 95, 105, 109, 97, 103, 101, 65372, 62 ]
+
+-- `<｜begin▁of▁sentence｜>`
+abbrev pub start : List ℕ
+start = [ 60, 65372, 98, 101, 103, 105, 110, 9601, 111, 102, 9601, 115, 101, 110, 116, 101, 110, 99, 101, 65372, 62 ]
+
+-- `<｜end▁of▁sentence｜>`
+abbrev pub end_text : List ℕ
+end_text = [ 60, 65372, 101, 110, 100, 9601, 111, 102, 9601, 115, 101, 110, 116, 101, 110, 99, 101, 65372, 62 ]
+
+abbrev pub is_there : Option ℕ → Bool
+is_there None = false
+is_there (Some _) = true
+
+abbrev pub has_controls : Vocabulary → Bool
+has_controls vocabulary = is_there (find vocabulary.specials dsml) && is_there (find vocabulary.specials think_end)
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some id) = id
+
+abbrev pub first_token : Vocabulary → ℕ
+first_token vocabulary = or_zero (find vocabulary.specials start)
+
+abbrev pub is_one : Option ℕ → Bool
+is_one None = false
+is_one (Some id) = eqb id 1
+
+abbrev pub ends_right : Vocabulary → Bool
+ends_right vocabulary = is_one (find vocabulary.specials end_text)
+
+abbrev pub is_token : Name → Bool
+is_token Free = false
+is_token (Text _) = true
+is_token (Special _) = true
+
+abbrev pub if_any : Name → Option (List ℕ)
+if_any (Text (byte ∷ rest)) = Some (byte ∷ rest)
+if_any (Text []) = None
+if_any Free = None
+if_any (Special _) = None
+
+-- The bytes that a token adds to a text that follows a grammar. The token 1 ends the text.
+abbrev pub bytes_for_grammar : Vocabulary → (id : ℕ) → Option (List ℕ)
+bytes_for_grammar vocabulary id = cond (eqb id 1) None (if_any (known vocabulary.names id))
+
+-- ## Prompts
+
+abbrev pub or_text : Vocabulary → (text : List ℕ) → Option ℕ → List ℕ
+or_text vocabulary text None = text_tokens vocabulary text
+or_text vocabulary text (Some id) = [ id ]
+
+abbrev pub part_tokens : Vocabulary → Part → List ℕ
+part_tokens vocabulary part =
+    cond part.special (or_text vocabulary part.text (find vocabulary.specials (read part.text)))
+      (text_tokens vocabulary part.text)
+
+abbrev pub prompt_tokens : Vocabulary → List Part → List ℕ
+prompt_tokens vocabulary [] = []
+prompt_tokens vocabulary (part ∷ later) = part_tokens vocabulary part ++ prompt_tokens vocabulary later
+
+-- ## Images
+
+abbrev pub is_image : Part → Bool
+is_image part = part.special && same (read part.text) image
+
+-- How many places for images a prompt has.
+abbrev pub places : List Part → ℕ
+places [] = 0
+places (part ∷ later) = cond (is_image part) 1 0 + places later
+
+abbrev pub many : (size : ℕ) → List ℕ
+many zero = []
+many (suc size) = 129264 ∷ many size
+
+-- The next image, if there is one.
+abbrev pub next_image : (sizes : List ℕ) → ((size : ℕ) (left : List ℕ) → Result WithImages Misfit)
+    → Result WithImages Misfit
+next_image [] next = Err More
+next_image (size ∷ left) next = next size left
+
+abbrev pub if_none_left : (sizes : List ℕ) → WithImages → Result WithImages Misfit
+if_none_left [] now = Ok now
+if_none_left (_ ∷ _) now = Err (Only (length now.starts))
+
+-- `now` has what the parts before gave, and `sizes` has the images that are left.
+abbrev pub placed : Vocabulary → (now : WithImages) → List Part → (sizes : List ℕ) → Result WithImages Misfit
+placed vocabulary now [] sizes = if_none_left sizes now
+placed vocabulary now (part ∷ later) sizes =
+    cond (is_image part)
+      (next_image sizes (λ size left.
+        placed vocabulary (record { tokens = now.tokens ++ many size; starts = now.starts
+            ++ [ length now.tokens ]; }) later left))
+      (placed vocabulary (record { tokens = now.tokens
+          ++ part_tokens vocabulary part; starts = now.starts; }) later sizes)
+
+abbrev pub with_images : Vocabulary → List Part → (sizes : List ℕ) → Result WithImages Misfit
+with_images vocabulary parts [] = Ok (record { tokens = prompt_tokens vocabulary parts; starts = []; })
+with_images vocabulary parts (size ∷ sizes) = placed vocabulary (record { tokens = []; starts = []; }) parts
+    (size ∷ sizes)

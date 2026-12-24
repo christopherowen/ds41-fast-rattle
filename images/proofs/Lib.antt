@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub mod Doubles
+pub mod Goals
+pub mod Headers
+pub mod Rows
+pub mod Sizes
+pub mod Unique
