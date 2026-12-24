@@ -106,6 +106,15 @@ impl-Engine-evict-returns-clause-others it =
     rw it.end-self (rest {before = old} {after = after} {slot = it.args.slot} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound
       (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) (out did.goes did.empty did.others did.loses_none did.same) (refl, refl))
 
+pub impl-Engine-evict-returns-clause-nobody : goal.impl-Engine-evict-returns-clause-nobody-goal
+impl-Engine-evict-returns-clause-nobody it =
+    λ _.
+      let old = it.args.self.old in
+      let after : Engine = record { memory = it.borrow-evict.new; texts = old.texts; jobs = old.jobs } in
+      let did = it.evict.ensures in
+      no-job {before = old} {after = after} {slot = it.args.slot} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound
+        (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) (out did.goes did.empty did.others did.loses_none did.same) (refl, refl)
+
 pub impl-Engine-evict-returns-clause-right : goal.impl-Engine-evict-returns-clause-right-goal
 impl-Engine-evict-returns-clause-right it model rows cells right =
     let old = it.args.self.old in

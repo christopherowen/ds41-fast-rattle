@@ -1,19 +1,19 @@
 -- The work of a pass, as `serve` planned it.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
-from Rattle.lead.types use Span
+from Rattle.lead.types use Others, Span
 from Rattle.pool.types use Copied
-from Rattle.serve.types use Engine, Part
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.serve.specs use job_of
+from Rattle.share.specs use fits, four_of, is_other, work_words
 from Rattle.share.types use Rows, Work
+from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use ltb
-from native.List use get_or, length
-from std.Bool use Bool, true, ◌&&◌
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-
-abbrev pub page_lists : (tables : List (List ℕ)) → (slot : ℕ) → List (List ℕ)
-page_lists tables slot =
-    [ get_or tables (4 * slot + 0) [], get_or tables (4 * slot + 1) [], get_or tables (4 * slot + 2) [],
-      get_or tables (4 * slot + 3) [] ]
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
 
 abbrev pub rows_of : Engine → Part → Rows
 rows_of engine part = record {
@@ -21,7 +21,7 @@ rows_of engine part = record {
   from = part.from;
   tokens = part.tokens;
   drafts = part.drafts;
-  tables = page_lists engine.memory.slots.pool.tables part.slot;
+  tables = four_of engine.memory.slots.pool.tables part.slot;
 }
 
 abbrev pub all_rows : Engine → List Part → List Rows
@@ -49,3 +49,37 @@ work_of copies engine span parts = record {
   to = span.to;
   parts = all_rows engine parts;
 }
+
+-- The message for these parts. Nothing if one of them isn't there, or if it would be too long.
+abbrev pub message_of : Others → Engine → Span → List Part → (which : List ℕ) → Option (List ℕ)
+message_of others engine span parts which =
+    let work = work_of others.copies engine span (picked parts which) in
+    cond (are_there engine.memory.count parts which && fits others.tables.lists work)
+      (Some (work_words others.tables.lists work)) None
+
+-- ## What stays from pass to pass
+
+-- If a slot is marked, and has a request, then the other ranks know the tables that it has now. So nobody has to look at its
+-- pages.
+abbrev pub Knows : Others → Engine → Type 0
+Knows others engine =
+    (slot : ℕ) (one : Job) → get_or others.known slot false ≡ true → job_of slot engine ≡ Some one
+    → four_of others.tables.lists slot ≡ four_of engine.memory.slots.pool.tables slot
+
+-- There are as many tables and marks as slots.
+abbrev pub Sized : Others → (slots : ℕ) → Type 0
+Sized others slots = (length others.tables.lists ≡ 4 * slots) × (length others.known ≡ slots)
+
+-- The slots of these parts are marked.
+abbrev pub marked : (known : List Bool) → List Rows → List Bool
+marked known [] = known
+marked known (part ∷ rest) = marked (set known part.slot true) rest
+
+-- Some tables of these parts' slots aren't there. All others are.
+pub record Lent (parts : List Rows) (before after : Others) : Type 0 where
+  pub size : (length after.tables.lists ≡ length before.tables.lists) × (length after.known ≡ length before.known)
+  pub others : (at : ℕ) → ((part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → is_other rows.slot at)
+      → get_or after.tables.lists at [] ≡ get_or before.tables.lists at []
+  pub marks : (slot : ℕ) → ((part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → rows.slot ≢ slot)
+      → get_or after.known slot false ≡ get_or before.known slot false
+  pub copies : after.copies ≡ before.copies

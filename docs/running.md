@@ -23,6 +23,9 @@ git clone https://github.com/knapcio/ds41-fast && cd ds41-fast && git checkout d
 python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install numpy torch safetensors 'tokenizers<1'
 ```
 
+An image for containers that has these packages already does as well. The programs need no network then, and the checkpoint
+can be mounted so that nothing can write to it.
+
 The second step of its `docs/running.md` has the command that downloads the checkpoint. Then:
 
 ```sh
@@ -33,7 +36,9 @@ cp "$MODEL/tokenizer.json" "$PACK/tokenizer.json"
 python3 -B pack/export_engram_hash_1214.py --tokenizer "$PACK/tokenizer.json" --out-dir "$PACK"
 ```
 
-ds41-fast plans with 600 GB for all of it, and 150 GB on each of the other nodes. Every node needs
+On a Spark with the checkpoint on its own disk, the packs of all four ranks took 5 minutes, and the tables as long. The
+programs needed less than 400 MiB of memory and no GPU. Together it is 530 GB, and what one node needs is 132 GB. ds41-fast
+plans with 600 GB, and 150 GB on each of the other nodes. Every node needs
 `pack_manifest.json`, `tokenizer.json` and `engram_hash_meta_1214.bin`, and of the large files those of its rank:
 `rankN.ds41`, `engram_L1_rankN.bin` and `engram_L14_rankN.bin`. ds41-fast's `ds41_cert_int8_head_rankN.bin` isn't used. The
 mover makes the same from the pack when it starts.
@@ -55,6 +60,8 @@ for rank in 0 1 2 3; do
     "$PACK"/{rank$rank.ds41,engram_L1_rank$rank.bin,engram_L14_rank$rank.bin} "${hosts[$rank]}:models/ds41-pack-tp4/"
 done
 ```
+
+From one Spark to the three others at once, over the fast network, copying took 4 minutes, and reading back 1.5 minutes.
 
 Then this reads them back from the disk on each node, and compares. An ordinary `sha256sum -c` may read what the copy has left
 in memory, and `iflag=direct` doesn't. It has to call six files right, the three of all nodes and the three of its rank. Don't
@@ -129,6 +136,33 @@ watched with it.
   Each node needs `libsparknet_roce.so` of [SparkNet](https://github.com/christopherowen/dgx-spark-networking) 0.8.0 in
   `~/ds41-run`, and the same file with the map of the cables, such as `nodes-ring4.local.json`. `DS41_SPARKNET_MAP` names that
   one. The ranks follow the cables, 0, 1, 2, 3 and back to 0.
+
+### With a switch: is the network right?
+
+Each Spark has one cable to the switch, in port 0. That port is two devices, `rocep1s0f0` and `roceP2p1s0f0`, and each has an
+address in a network of its own. A switch needs no `libsparknet_roce.so` and no map. In this order, on all four nodes:
+
+1. **`rdma link`** has both devices with `state ACTIVE physical_state LINK_UP`.
+2. **`show_gids`** has both with an IPv4 address and `v2` at the same index, mostly 3. `ip link` says `mtu 9000`.
+3. **`ping -c 3 -M do -s 8972 ADDRESS`** reaches each other node at both of its addresses. If only small packets come through,
+   the switch or a node has a smaller MTU.
+4. **`ring_rank`** without a map, [see below](#trying-the-network-before-the-engine). It sends up to 12 MiB from three ranks to
+   one at the same time.
+5. **What the cards had to send again**: these numbers should be the same before and after step 4, and after the first start.
+
+   ```sh
+   cd /sys/class/infiniband/rocep1s0f0/ports/1/hw_counters        # and those of roceP2p1s0f0
+   grep . out_of_sequence packet_seq_err local_ack_timeout_err roce_adp_retrans
+   ```
+
+If they grow, the switch drops packets when all send to one. No number gets wrong by that, since the cards send them again.
+But a rank may wait 4 ms or more each time, and after seven times in vain the ranks end. `np_cnp_sent` in the same folder may
+grow: there the switch has marked packets, and the card told the sender to slow down. That is how it should be. The mover's
+packets have traffic class 0, which is also ds41-fast's default. There `DS41_RDMA_TRAFFIC_CLASS` sets another one, for a switch
+that never drops packets of some class. The port doesn't have that setting yet.
+
+Four Sparks at a switch have passed all five steps, and the mover has run there with made-up weights. None of the four numbers
+of step 5 grew.
 
 ### The cables and their addresses
 
@@ -244,8 +278,9 @@ done; wait
 
 Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
 ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in
-`DS41_PEERS`. It uses the network cards, so nothing else may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries
-a ring through a switch, with the default cards.
+`DS41_PEERS`. Through a switch it also opens some of 29701 to 29711 on ranks 0 to 2. It uses the network cards, so nothing else
+may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries a ring through a switch, always with `rocep1s0f0:3` and
+`roceP2p1s0f0:3`.
 
 What it says if the cables are wrong, and the mover too:
 
@@ -276,7 +311,8 @@ launch/start.sh --config cluster.conf --dry-run  # says what it would start, and
 | `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
 | `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
 
-What stands in the file goes before what the shell has. `launch/start.sh --help` has all settings.
+A path with a `~` has to be in quotes there: `DS41_PACK_DIR="~/packs"`. What stands in the file goes before what the shell
+has. `launch/start.sh --help` has all settings.
 
 ## 5. The start
 

@@ -310,6 +310,7 @@ impl Engine {
         ensures evicted {
             result ≡ true → (is_parked slot self.old.memory.parked ≡ true) × Evicted slot self.old.memory self.new.memory
         }
+        ensures nobody { result ≡ true → job_of slot self.old ≡ None }
         ensures same { (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs) }
         ensures others { Beside slot self.old self.new }
         ensures right {

@@ -16,6 +16,7 @@ rattle_binary(
         "//serve",
         "//share",
         "//stage",
+        "//tests/known",
         "//turn",
         "@rattle//library/std",
     ],

@@ -6,7 +6,7 @@
 //! and a frame: a 1 with the tokens of the prompt, a 0 with what the client gets, or another number.
 //!
 //! A request to `/v1/responses` can be stored instead of answered. Then others can go on from `resp_long`, and its
-//! items can be read alone.
+//! items can be read alone. The tokens of a prompt can also come back, as they do through a pipe.
 
 #![targets("x86_64-linux")]
 
@@ -23,12 +23,14 @@ use std::io;
 use std::vec::Vec;
 use talks::Talks;
 use tokens::vocabulary::Vocabulary;
+use wire::words::from_bytes;
 
 const ONLY_HTTP: usize = 1;
 const ONLY_JSON: usize = 2;
 const WITHOUT_TOKENS: usize = 3;
 const STORES: usize = 5;
 const ONLY_ITEMS: usize = 6;
+const ONLY_WORDS: usize = 7;
 
 #[unconfined]
 fn main() -> u8 {
@@ -96,6 +98,10 @@ fn one(
 ) {
     if until == ONLY_ITEMS {
         return none(if kept.read() { 14 } else { 15 }, output);
+    }
+    if until == ONLY_WORDS {
+        let Some(tokens) = from_bytes(request) else { return none(18, output) };
+        return none(tokens.len(), output);
     }
     let mut reader = Reader::new(33_554_432);
     let mut rest = request;

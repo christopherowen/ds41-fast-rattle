@@ -229,7 +229,8 @@ fn down_part(
     let program = &kernels.prefill.down;
     let (forward, m) = (&layer.forward, which.len());
     let (starts, ends) = match batch {
-        None => (stream.read(&pairs.starts, ..EXPERTS)?, stream.nothing()?),
+        // An expert ends where the next one starts, so the last one needs the start after it.
+        None => (stream.read(&pairs.starts, ..)?, stream.nothing()?),
         Some(0) => (stream.read(&pairs.starts, ..EXPERTS)?, stream.read(&pairs.middles, ..EXPERTS)?),
         Some(_) => (stream.read(&pairs.middles, ..EXPERTS)?, stream.read(&pairs.starts, 1..)?),
     };

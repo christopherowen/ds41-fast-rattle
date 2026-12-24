@@ -12,7 +12,7 @@
 ----
         Ok(count) if count > 0 => {
 =>
-        Ok(count) => {
+        Ok(count) if count < 65537 => {
 ----
             bytes.extend_from_copies(buffer.split_at(count).0);
 =>
