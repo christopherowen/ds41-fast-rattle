@@ -65,7 +65,9 @@ cases = [
     ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 9),
     ('stop before anything', stop, '', 0, [DONE]),
     # The slabs of an order that is answered with `Full` are not there, so slab 0 can be asked for again.
-    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:1', 0, [DONE, FULL, DONE]),
+    # The first memory that is asked for is the ring's.
+    ('no memory for the ring', load() + stop, 'cuMemCreate:1', 1, [FAILED]),
+    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:2', 0, [DONE, FULL, DONE]),
     ('no memory for the second slab', b''.join([load(), work[0], message(MAP, 1, 0), stop]), 'cuMemCreate:30', 0,
      [DONE, FULL, DONE, DONE]),
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
