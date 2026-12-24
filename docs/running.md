@@ -292,6 +292,10 @@ gone.
 | `the mover's answer doesn't fit its order`, `the mover wouldn't take what comes next`, `requests are left, and nothing can run` | A mistake in the engine | Keep all four logs. It isn't the Sparks |
 | `somebody else has the port` | Port 8199 is in use, perhaps by another engine | `ss -ltnp` on rank 0 |
 
+If `start.sh` ends with `it runs, but had no token within 10 seconds`, all have loaded, but each pass of the model takes longer
+than that. The engine answers `/health_generate` with 503 then, as the original does. On a Spark that would be far too slow: look
+for another program on a GPU, and at the clock of each (`nvidia-smi`).
+
 To start it again, just run `start.sh`; `stop.sh` isn't needed first. If it says `this rank runs already`, a mover is still waiting
 for data of the rank that is gone. Its keeper kills it after 20 seconds, so try again then. In the test with four real movers,
 everything had ended 21 seconds after one of them was killed. On a Spark this wasn't measured.
