@@ -569,6 +569,18 @@ class Whole(unittest.TestCase):
 
     # ---- The tests
 
+    def test_a_start_a_stream_and_a_stop(self):
+        """The least that has to work, and how long each step took. On a slow computer this comes first."""
+        def at(what): print(f'{what} at {time.monotonic() - began:.0f} s', file=sys.stderr, flush=True)
+        began = time.monotonic()
+        self.start()
+        at('it runs')
+        self.ask(random.Random(11), 'text', True, prompt='one stream', most=40)
+        at('the stream was right')
+        self.stop()
+        at('it has stopped')
+        print(self.logs(), file=sys.stderr, flush=True)
+
     def test_pages(self):
         self.start()
         self.assertEqual(Answer('/health_generate').whole().status, 200)
