@@ -92,4 +92,4 @@ impl-Slabs-may_get-returns-clause-never it is_false =
       → choose it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 must 0 ≡ []
       → (lacks more : ℕ) → choose it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 lacks more ≡ []
   nothing zero some _ _ _ = absurd (some refl)
-  nothing (suc must) _ none = all-have it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 must none
+  nothing (suc must) _ none lacks more = all-have it.args.backing.now.slab it.args.pages it.args.backing.now.mapped 0 must none lacks more
