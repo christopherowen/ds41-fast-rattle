@@ -357,6 +357,7 @@ pub mod kernels {
     /// ranks.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         far_count0.len() == 1, far_count1.len() == 1, far_count2.len() == 1, far_count3.len() == 1, count.len() == 1,
         4 <= grid.y,

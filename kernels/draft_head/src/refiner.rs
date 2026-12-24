@@ -494,7 +494,9 @@ macro_rules! step {
             /// depth, what belongs to the depth, and two products of the last token. A warp takes a value of the state.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= $m * grid.y))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                64 <= grid.x, drafts <= $m * grid.y,
+            ))]
             pub fn $fuse(
                 hidden: &[f32], slots: &[f32], places: &[f32], tokens: &[i32], markov: &[u128], short: &[f32],
                 markov_in: &[u32], markov_scales: &[f32], short_in: &[u32], short_scales: &[f32],
@@ -605,7 +607,9 @@ macro_rules! step {
             /// first block also keeps the input that it normalized. Before the first token the state is zero.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= $m * grid.y))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                128 <= grid.x, drafts <= $m * grid.y,
+            ))]
             pub fn $gate(
                 input: &[f32], norm: &[f32], state: &[f32], matrix: &[u128], scales: &[f32], bias: &[f32],
                 mut even: DisjointSlice<f32, Grid>, mut renew: DisjointSlice<f32, Grid>,
@@ -668,7 +672,9 @@ macro_rules! step {
             /// says. It is also what the layers after this start from.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= $m * grid.y))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                64 <= grid.x, drafts <= $m * grid.y,
+            ))]
             pub fn $update(
                 even: &[f32], seen: &[f32], renew: &[f32], matrix: &[u128], scales: &[f32], bias: &[f32],
                 mut state: DisjointSlice<f32, Grid>, mut out: DisjointSlice<f32, Grid>, drafts: u32, fresh: u32,
@@ -717,7 +723,9 @@ macro_rules! step {
             /// times the SiLU of another.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= $m * grid.y))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                128 <= grid.x, drafts <= $m * grid.y,
+            ))]
             pub fn $widen(
                 from: &[f32], norm: &[f32], gate: &[u128], gate_scales: &[f32], up: &[u128], up_scales: &[f32],
                 mut out: DisjointSlice<f32, Grid>, drafts: u32,
@@ -756,7 +764,9 @@ macro_rules! step {
             /// `k_ff_down_res` (:1743): the second half of the layer: adds the product of what `widen` made.
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= $m * grid.y))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                64 <= grid.x, drafts <= $m * grid.y,
+            ))]
             pub fn $narrow(
                 from: &[f32], matrix: &[u128], scales: &[f32], mut out: DisjointSlice<f32, Grid>, drafts: u32,
             ) {

@@ -160,7 +160,7 @@ def main(crate, *only):
         if name in free: answers.setdefault(name, dict(x='up to the launch'))
         none = [axis for axis, it in answers.get(name, {'any': None}).items() if it is None]
         if 'round' in answers.get(name, {}).values() and name not in rounds: bad += 1; print(f'BAD {name}: it goes round until all is done, and no comment `// Any grid: ...` before its contract says so')
-        if name in rounds and 'round' not in answers.get(name, {'any': None}).values(): bad += 1; print(f'BAD {name}: a comment says that any grid is enough, and no test shows it')
+        if name in rounds and answers.get(name, {}).get('x') != 'contract' and 'round' not in answers.get(name, {'any': None}).values(): bad += 1; print(f'BAD {name}: a comment says that any grid is enough, and no test shows it')
         if none: bad += 1; print(f'BAD {name}: no test shows whether more than one block is needed along {", ".join(none)}')
         kind = next((it for it in ('contract', 'up to the launch', 'round') if it in answers.get(name, {}).values()), 'one block does it'); kinds[kind] = kinds.get(kind, 0) + 1
     print(f'{n} cases, {bad} bad. {", ".join(f"{it}: {count}" for it, count in sorted(kinds.items()))}'); return bad != 0

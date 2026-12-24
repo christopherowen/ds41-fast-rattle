@@ -223,6 +223,7 @@ pub mod kernels {
     /// best with their noise. The C++ has a kernel for each `count` and `clean`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the depths: a row of blocks takes one, and only the launch says how many there are.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         count >= 1, count <= 12, clean <= 8, drafts <= grid.x,
     ))]

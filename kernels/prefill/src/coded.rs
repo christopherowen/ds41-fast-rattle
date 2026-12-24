@@ -70,6 +70,7 @@ pub mod kernels {
     /// `apart` for each. If the count isn't a multiple of 32, `encode_last` does the rest.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, floats.len() == 4 * quarter, 4 <= grid.y,
     ))]
@@ -329,6 +330,7 @@ pub mod kernels {
     /// isn't sure of, and `far_counts` how many of them are far, by rank.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         control.len() == 1, state.len() == 1, counts.len() == 3, far_counts.len() == 4, 3 <= grid.y,
     ))]
@@ -376,6 +378,7 @@ pub mod kernels {
     /// out of its receive buffer. Stops the ring if the buffer doesn't have those of `count` elements, or is too long.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         control.len() == 1, state.len() == 1, count.len() == 1, 3 <= grid.y,
     ))]

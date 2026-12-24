@@ -239,6 +239,7 @@ macro_rules! fast_weights {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 4)]
+            // Any grid: the blocks of a row go round until all is done.
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 weights.len() == $parts * biases.len(), keys.len() == $rank * slots.len(), slots.len() <= grid.y,
             ))]
@@ -299,6 +300,7 @@ macro_rules! fast_weights {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 4)]
+            // Any grid: the blocks of a row go round until all is done.
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 weights.len() == $parts * biases.len(), target_rows.len() == slots.len(),
                 draft_rows.len() == slots.len(), target_heat.len() == slots.len(), draft_heat.len() == slots.len(),

@@ -43,7 +43,7 @@ def learned(rng, slots, vocabulary, rank):
 for rank in (16, 32):
     @test(f'recall{rank}')
     def _(rng, rank=rank, vocabulary=1000, depths=3, depth=1):
-        b = learned(rng, 4, vocabulary, rank) | dict(slots=np.array([2, 0, 3, 99, -1], np.int32), keys=floats(rng, (5, rank), -4, 2), logits=floats(rng, (5 * depths, vocabulary), -4, 5))
+        b = learned(rng, 4, vocabulary, rank) | dict(slots=np.array([2, 99, -1, 0, 3], np.int32), keys=floats(rng, (5, rank), -4, 2), logits=floats(rng, (5 * depths, vocabulary), -4, 5))
         b['keys'][0, 3] = np.nan; b['logits'][1, 7] = np.inf
         grid = (-(-vocabulary * rank // 2048), 5)
         return b, Call(f'rt_hfd_add_logits_batched_kernel<{rank}>', grid, 256, [bank(4, vocabulary, rank), 'slots', 'keys', 'logits', 5, depths, depth, 2.5]), \
@@ -54,7 +54,7 @@ for rank in (16, 32):
         found = np.zeros(n, np.dtype([('z_p', '<f8', 8), ('z_q', '<f8', 8), ('p', '<f8', 8), ('q', '<f8', 8), ('rest', '<f8', 28)]))
         for k in ('z_p', 'z_q'): found[k] = rng.uniform(3, 6, (n, 8))
         for k in ('p', 'q'): found[k] = -rng.exponential(2, (n, 8))
-        found['z_p'][1, 1] = np.inf; found['p'][0, 0] = -np.inf; found['z_q'][5] = np.nan
+        found['z_p'][1, 1] = np.inf; found['p'][0, 0] = -np.inf; found['z_q'][2] = np.nan
         verdicts = np.zeros(n, np.dtype([('accepted', '<i4'), ('token', '<i4'), ('proposed', '<i4'), ('more', '<i4', 3), ('w', '<f8', 18), ('mass', '<f8', 9)]))
         verdicts['accepted'] = [2, 5, 0, 7, 1, 2]; verdicts['proposed'] = [5, 5, 3, 7, 0, 4]; verdicts['mass'] = rng.uniform(-0.2, 1.3, (n, 9))
         b = learned(rng, 6, vocabulary, rank) | dict(
@@ -559,7 +559,7 @@ def keys(values, tokens):
 @test('best_of_tile', flips=12)
 def _(rng, vocabulary=6000, depths=2):
     logits = floats(rng, (depths, vocabulary), -3, 4); logits[0, ::5] = np.round(logits[0, ::5]); logits[:, 7:11] = (np.nan, np.inf, -np.inf, -0.0); logits[1, 4096:4200] = -np.inf
-    b = dict(logits=logits, out=junk(rng, (depths, 16, 64), np.uint64)); grid = (4, depths)
+    b = dict(logits=logits, out=junk(rng, (depths, 16, 64), np.uint64)); grid = (16, depths)
     return b, Call('select_tiles', grid, 256, ['logits', 'out', vocabulary]), Call('best_of_tile', grid, 256, [Slice('logits'), Slice('out'), vocabulary])
 
 

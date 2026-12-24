@@ -316,8 +316,9 @@ pub mod sum_in_shared {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
-    // Any grid: the blocks go round until all is done.
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98832)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98832, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn sum_in_shared(
         x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32,
         k: u32, x_stride: u32, x_slice: u64, of_x_stride: u32, of_x_slice: u64, w_stride: u32, y_stride: u32,

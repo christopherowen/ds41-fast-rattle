@@ -370,6 +370,7 @@ pub mod kernels {
     /// draft's scale.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (drafts <= grid.y))]
     pub fn scale_rows(
         mut logits: DisjointSlice<f32, Grid>, scales: &[f32], drafts: u32, depths: u32, depth: u32, vocabulary: u32,

@@ -572,6 +572,7 @@ pub mod kernels {
     /// bits of the floats for each other rank, and `list` the elements.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, 3 <= grid.y))]
     pub fn send_rest(
         state: &[State], slab: &[Word<u8>], rest: &[u16], list: &[u32], numbers: &[Numbers], band: u32, elements: u64,
@@ -607,6 +608,7 @@ pub mod kernels {
     /// the head. `extra` has them for each other rank, where there are some.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks of a row go round until all is done.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, 3 <= grid.y))]
     pub fn send_more(
         state: &[State], slab: &[Word<u8>], rest: &[u16], extra: &[u16], list: &[u32], numbers: &[Numbers], band: u32,

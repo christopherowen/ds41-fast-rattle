@@ -860,7 +860,7 @@ for name, wide, step, cpp, size in (('mapped_two', 128, 64, '<128, 64, 3, 2>', 5
 
 
 for name, step, cpp, size, block in (('mapped_sum', 128, 'rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel', 66688, 256), ('mapped_sum_64', 64, 'rt_tma_256t_wob_128x128_k64_s2_zerows_kernel', 98944, 256), ('mapped_sum_kept', 128, 'rt_tma_ws_wob_128x128_k128_s3_6mb_kernel', 99968, 288)):
-    @test(name, cases=[dict(m=150, n=256, k=3 * step), dict(m=20, n=128, k=step, apart=True)], flips=12)
+    @test(name, cases=[dict(m=150, n=256, k=3 * step), dict(m=20, n=128, k=step, apart=True)], flips=12, by_grid=('kept',))
     def _(rng, m, n, k, apart=False, name=name, step=step, cpp=cpp, size=size, block=block):
         b = mapped(rng, m, n, k, slices=4) | dict(y=junk(rng, (m, n), np.uint16)); stride, along = k // 32 + 2 * apart, 0; grid = (n // 128, blocks(m, 128)); maps = [by_value(b, 'x', 128, step), by_value(b, 'w', 128, step)]
         if apart: along = m * stride; b['x_scales'] = scales(rng, 4 * along)  # Each rank's scales are a block of rows.
@@ -931,7 +931,7 @@ def _(rng, ratio, wide, at, both=True, lost=False, n=21, pages=9):
 
 # ---------------------------------------------------------------- slices.rs
 for name, cpp, size in (('sum_in_slab', 'rt_prefill_wob_canon4_128x128_persist_2cta_kernel', 0), ('sum_in_shared', 'rt_prefill_wob_canon4_smem_128x128_kernel', 98832)):
-    @test(name, cases=[dict(m=150, n=256, k=320), dict(m=20, n=136, k=64, apart=True), dict(m=129, n=128, k=128, apart=True)], flips=12)
+    @test(name, cases=[dict(m=150, n=256, k=320), dict(m=20, n=136, k=64, apart=True), dict(m=129, n=128, k=128, apart=True)], flips=12, by_grid=('slab',))
     def _(rng, m, n, k, apart=False, name=name, cpp=cpp, size=size):
         b = dict(x=fp8(rng, (m, 4 * k)), x_scales=scales(rng, (m, k // 8)), w=fp8(rng, (n, 4 * k)), w_scales=scales(rng, (blocks(n, 32), k // 8), 112, 121), y=junk(rng, (m, n + 8), np.uint16)); b['x'][3] = 0; tiles = blocks(m, 128) * blocks(n, 128); grid = (blocks(n, 128), blocks(m, 128)); slab = []
         if not size: grid = min(tiles, 3); b['slab'] = np.zeros((grid, 32768), np.float32); slab = ['slab']
@@ -1058,7 +1058,7 @@ def half(rng, m, spread, wide, blocks, stride):
 def halves(name, mode, later, cases):
     for piped in (True, False):
         cpp = f'<{mode}, {str(later).lower()}, {str(piped).lower()}>'
-        @test(f'{name} {cpp}', cases=cases if piped else cases[1:2], seeds=1, flips=12)
+        @test(f'{name} {cpp}', cases=cases if piped else cases[1:2], seeds=1, flips=12, by_grid=('scratch', 'x'))
         def _(rng, m, grid=None, spread=False, wide=True, scratch=True, keep=mode == 0, out=(), band=0, band_rows=0, cpp=cpp):
             grid = grid or blocks(m, 16); stride = 5376 if 'packed' in out else 5328; b = half(rng, m, spread, wide, grid, stride); of = '' if wide else '_bf16'
             if band_rows: b['second'] = bf16(rng, (band_rows, HIDDEN), -5, 2)
@@ -1204,7 +1204,7 @@ def receive(r, codes, most, at):
     for k in range(3): place = r.place(r.slot(r.seq), 'receive', k); put_in(r, place, codes[r.rank ^ k + 1]); put_in(r, place + at, most[r.rank ^ k + 1])
 
 
-@test('sum_codes', 'engine', cases=[dict(count=3000), dict(count=1005, rank=0), dict(count=2100, rank=2, room=30), dict(count=1300, rank=3, off=2, far=0.1), dict(count=64, failed=1)], seeds=1, flips=12)
+@test('sum_codes', 'engine', cases=[dict(count=3000), dict(count=1005, rank=0), dict(count=2100, rank=2, room=30), dict(count=1300, rank=3, off=2, far=0.1), dict(count=64, failed=1)], seeds=1, flips=12, by_grid=('kept', 'counts', 'full'))
 def _(rng, count, room=0, off=0, far=0.01, **how):
     at, part = of_codes(count); groups = blocks(count, 32); grid = blocks(groups, 32); r = Ring(rng, receive=part + 64, **how); codes, most = coded(parts_of_sum(rng, count, far)); receive(r, codes, most, at); room = room or (blocks(groups, grid) * 32 + 3) // 4 + 64
     b = r.buffers(codes=codes[r.rank].copy(), largest=most[r.rank].copy(), out=junk(rng, count + 4, np.uint16), unsure=u32(rng, groups), kept=u32(rng, (grid * room, 4)), counts=u32(rng, grid), full=u32(rng, grid))

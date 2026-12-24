@@ -83,10 +83,11 @@ pub mod kernels {
     use super::*;
 
     /// `select_tiles` (:12): the keys of the 64 best logits of a tile of the vocabulary, sorted.
+    /// `best_of_tiles` reads those of all 16 tiles, so that one without tokens has to write its zeros too.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        vocabulary <= 2048 * grid.x, logits.len() <= vocabulary * grid.y,
+        16 <= grid.x, vocabulary <= 2048 * grid.x, logits.len() <= vocabulary * grid.y,
     ))]
     pub fn best_of_tile(logits: &[f32], mut out: DisjointSlice<u64, Grid>, vocabulary: u32) {
         static mut KEYS: SharedArray<u64, TILE> = SharedArray::UNINIT;
