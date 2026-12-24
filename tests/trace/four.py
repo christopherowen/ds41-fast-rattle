@@ -10,6 +10,8 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `start`: the mover itself starts, does nothing, and stops.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
+- `refused`: `ringed` uses the ring in ways in which a rank could write into a slot that another one still reads. The
+  movers have to see that before anything goes out.
 - `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then TOKENS more, one after the other, or one.
   Only those of the ring's kernels run that wait or signal, and `sends.cpp` sends for the kernels of other modules. So
   the numbers mean nothing, and it doesn't show that the real ones send. But every order has to be answered, by all
@@ -315,6 +317,20 @@ elif kind == 'exam':
     result = four('ringed', LIVE, orders=[message(WARM)])
     judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
     print('\n'.join(result[3]))
+elif kind == 'refused':
+    # The first one is what the exam did until 24 December. In the others small bands are added up one band later.
+    late = 'operation {} on the ring, {}, would come into the slot of operation {}, {}, which another rank may still'
+    small, few = 'a band of 5120 x 4 bytes', 'a gather of 100 x 1 bytes'
+    for bands, why in [('600+7,4+2', late.format(4, few, 1, 'a band of 768000 x 4 bytes')),
+                       # The exam does all twice, and only the second time there is something in the slot.
+                       ('4*4', late.format(4, small, 1, small)), ('4*3', late.format(5, small, 2, small)),
+                       ('600*3,4', None)]:
+        # All see it, unless the others are gone before: then a rank only says that nothing comes from them. That takes
+        # seconds of the slow clock, so it is not as slow as in the exam.
+        result = four('ringed', {**LIVE, 'EXAM': f'bands:{bands}', 'RING_SLOW': '20'}, orders=[message(WARM)])
+        fine = result[0][0] == 'stopped' and result[2] == [0] * 4 if why is None else \
+            result[0] == ('failed', [0, 1, 2, 3]) and result[2] == [1] * 4 and any(why in it for it in result[1])
+        judge(f'the bands {bands}', fine, result)
 elif kind == 'prompt':
     # The kernels of the experts and of the attention's last product don't run here: `sends.cpp` stands in for their
     # sends and does nothing else of them. So this doesn't show that the real ones send.

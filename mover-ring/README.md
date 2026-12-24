@@ -66,11 +66,22 @@ from something else:
 - A smaller piece is written at once. If a band is added up after something else was sent, and small operations follow,
   then the third one can land in a slot that a slower rank still adds up. Nothing notices that: the flags are there, and
   only the sum is wrong.
+- That can't happen if another operation was sent after s was read, and goes in phases or is added up by the CPUs. The
+  ring's thread takes one after the other, and is done with such a one only when all ranks have begun it. So the last,
+  small piece of a long gather may go out before the piece before it was read.
 
-So `Ring::send_band_in`, and `sum_band` for the band before the last one, refuse bands of 512 KiB or less. ds41-fast
-keeps to the same bound (`can_use_w2_decoupled_tx_split_ab` and `dmr_lag1`). All bands that `long/plan.rs` makes are
-larger, 2,361,344 bytes at least, and a unit test goes through all lengths. The ring itself doesn't look at each
-operation yet, so a new sequence can still break the rule.
+So the mover looks at each operation before it launches a kernel for it: `mover/src/cluster/slots.rs`. All ranks launch
+the same in the same order. So it is enough that a rank looks at its own streams, and at the events that they waited
+for. If an operation breaks the rule, the mover stops and names both operations, that one and the one whose slot it
+would get. It also counts the operations, and after each pass compares that with the kernels' own count. Two things it
+can't see:
+
+- Kernels of the experts, of the attention and of the drafter send by themselves. The mover counts these operations when
+  it waits for them. So for them the error comes after the launch, but before any result goes to the engine.
+- If a graph has work on two streams, it is checked as it is recorded. When it runs, all of it counts as one stream.
+
+ds41-fast has no such check. It keeps late bands above 512 KiB (`can_use_w2_decoupled_tx_split_ab` and `dmr_lag1`). All
+bands that `long/plan.rs` makes are larger too, 2,361,344 bytes at least, and a unit test goes through all lengths.
 
 **The exam broke it until 24 December**, and no pass did. `ringed` sent a band of 600 rows, 100 bytes, a band of 4 rows
 and 100 bytes, before the first band had to be added up everywhere. In 3 of 19 runs on a busy computer a sum was wrong.
@@ -86,6 +97,10 @@ rule, and the mover refuses the old bands. On 24 December:
 | The mover | 19,891 | 463,256 | 0 |
 | ds41-fast | 19,398 | 453,640 | 0 |
 | The old exam's bands | 18 | 212 | 24 |
+
+A kernel that waits sees a flag as raised if it has the operation's number or a higher one. `slots.py` also counts the
+waits that could see the number of the third operation after theirs, which would hide that a piece is missing. There are
+none among the 1,400,052 waits of 744 phases.
 
 This holds for what was recorded, through a switch and over cables, with the same counts:
 

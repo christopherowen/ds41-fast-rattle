@@ -29,6 +29,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
 | `cluster.rs`, `cluster/`, `slab.rs` | the real one: it launches the kernels of `kernels/ring`, and `mover-ring` serves them |
+| `cluster/slots.rs` | refuses an operation that would write to a slot which another rank may still read |
 | `cards.rs` | the orders that connect the ranks |
 | `passes.rs`, `passes/prompt.rs`, `passes/decode.rs` | a pass from its tokens to the next ones, `Warm` and `Sample` |
 | `passes/graphs.rs` | the graphs of decode passes |
@@ -211,6 +212,7 @@ tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLE
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
+tests/trace/four.py FOUR refused                        # what could write to a slot too early must not go out
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
 tests/trace/four.py FOUR digests 48                     # they write digests, and a changed number has to be found
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
@@ -233,6 +235,8 @@ stand-in for libibverbs. ds41-fast uses the same one.
 - In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
   other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
   streams.
+- In `refused` it sends bands in ways that break the rule of the slots. Before anything goes out, all four movers have to
+  say which two operations it is about. The unit tests of `cluster/slots.rs` have more such cases.
 - In `prompt` only the ring's kernels run that wait or signal, and every operation goes around the ring with its true
   size. The kernels of the experts, of the attention's last product and of the streams don't run, since they are too
   slow for the interpreter. But they send their results themselves: the first two in decode passes, and the experts in
@@ -250,8 +254,9 @@ stand-in for libibverbs. ds41-fast uses the same one.
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
 did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
 December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
-exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. The mutants haven't run
-yet.
+exam has 164 exchanges now, and all were right in one run with a switch and in one with cables. Since the mover looks at
+the slots itself, the exam and `refused` passed again both ways, and all 744 phases of `MORE=1` ran over cables without a
+refusal. The mutants haven't run yet.
 
 ### Sends that no run on a GPU has shown yet
 
