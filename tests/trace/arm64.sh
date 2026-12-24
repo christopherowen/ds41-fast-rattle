@@ -1,8 +1,8 @@
 #!/bin/bash
 # arm64.sh ARM64 KIND ...: runs what `tools/mover-arm64.sh` made in the folder ARM64, with the stand-ins, under QEMU.
 #   program PROGRAM           prints the path of a script that runs PROGRAM of the mover, for `run.sh ARM64/lib ...`
-#   rings X86 [ARGUMENTS...]  verbs/run.py with ranks of both processors. X86 has `ring_rank` and `libibverbs.so.1` of
-#                             an x86-64 build, which takes the place of ds41-fast in the kinds `mixed` and `same`
+#   rings X86 [ARGUMENTS...]  verbs/run.py with ranks of both processors. X86 is what `verbs/build.sh` made. Without its
+#                             `original` the x86-64 `ring_rank` there takes the place of ds41-fast
 #   four CARDS_RUN PACKS TABLES [ARGUMENTS...]  four.py with ARM64 programs. CARDS_RUN and TABLES are as for `four.sh`,
 #                             and PACKS has the four packs
 #   machine KERNEL COMMAND    COMMAND in an emulated computer with that kernel, in a folder with `bin`, `lib`, `parts`,
@@ -25,8 +25,13 @@ four() { # FOLDER: what `four.sh` would fill, but for the packs, the programs an
 case $kind in
   program) script "$1" "$at/target/aarch64-unknown-linux-gnu/release/$1"; echo "$at/qemu/$1";;
   rings)
-    script ring_rank "$at/parts/ring_rank"; folder=$(mktemp -d)
-    cp "$1/libibverbs.so.1" "$at/qemu/ring_rank" "$folder/"; cp "$1/ring_rank" "$folder/original"; shift
+    # All of X86 comes along. Its `ring_rank` takes the place of ds41-fast, unless there is a ring of that too.
+    folder=$(mktemp -d); find "$(realpath "$1")" -maxdepth 1 -type f ! -name ring_rank -exec ln -s {} "$folder/" \;
+    [ -e "$folder/original" ] || ln -s "$(realpath "$1")/ring_rank" "$folder/original"; shift
+    # QEMU's own libraries aren't these, and an ARM64 program needs ARM64's.
+    printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec qemu-aarch64 %s -E LD_LIBRARY_PATH=%s %s %s "$@"\n' "$root" \
+      "$at/live/verbs" "-E SPARKNET_REAL=$at/live/verbs/sparknet_real.so" "$at/parts/ring_rank" > "$folder/ring_rank"
+    chmod +x "$folder/ring_rank"
     python3 "$here/verbs/run.py" "$folder" "$@";;
   four)
     folder=$(mktemp -d); four "$folder"; ln -s "$(realpath "$2")" "$folder/pack"; cp "$1" "$folder/cards_run"
