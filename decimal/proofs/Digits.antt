@@ -2,10 +2,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Digits where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.decimal.crate.proofs.Near use units-grow, units-large, units-rise, units-small
+from Rattle.decimal.crate.proofs.Near use units-first, units-grow, units-large, units-next, units-rise, units-small
 from Rattle.decimal.specs use
-    Above, Below, IsNearest, IsShortest, Reads, found, infinite, infinity, is_below, low_at, nearest_to, picked, reads,
-    scaled, short_of, size, step, unit, units, within
+    Above, Below, Going, IsNearest, IsShortest, Reads, found, infinite, infinity, is_below, low_at, nearest_to, picked,
+    reads, scaled, short_of, size, step, unit, units, within
 from Rattle.decimal.specs.Shortest use first_below, short_from
 from Rattle.decimal.types use Short
 from RattleGenerated.Prelude use inl, inr, leb, not, ◌&&◌, ◌||◌, ◌⊎◌
@@ -121,32 +121,6 @@ mod _ (bits one value before after : ℕ) (small : before + bits % 2 ≤ 2 * val
             let product : hidden * after ≤ hidden * (before + 2 * one) = native.Nat.mul-le-mul_left hidden narrow in
               absurd (omega only (product, gap, close))
 
--- ---- A common factor
-
-pub within-scaled : (bits twice before after more : ℕ) → 0 < more
-  → within bits (twice * more) (before * more) (after * more) ≡ within bits twice before after
-within-scaled bits twice before after more some = go (within bits twice before after) refl
-  where
-    go : (is : Bool) → within bits twice before after ≡ is
-      → within bits (twice * more) (before * more) (after * more) ≡ is
-    go true is =
-        let lower : before + bits % 2 ≤ twice = grind only (is) in
-          let upper : twice + bits % 2 ≤ after = grind only (is) in
-        let one = mul-le-mul_right more lower in let two = mul-le-mul_right more upper in
-        let rest : bits % 2 ≤ bits % 2 * more = native.Nat.le-mul_of_pos_right (bits % 2) some in
-        let above : before * more + bits % 2 ≤ twice * more = omega only (one, rest) in
-        let below : twice * more + bits % 2 ≤ after * more = omega only (two, rest) in grind only (above, below)
-    go false is = last out
-      where
-        out : (twice < before + bits % 2) ⊎ (after < twice + bits % 2)
-        out = grind only (is)
-        last : (twice < before + bits % 2) ⊎ (after < twice + bits % 2)
-          → within bits (twice * more) (before * more) (after * more) ≡ false
-        last (inl less) = let near : twice + 1 ≤ before + bits % 2 = omega only (less) in
-          let one = mul-le-mul_right more near in grind only (one, less, some)
-        last (inr less) = let near : after + 1 ≤ twice + bits % 2 = omega only (less) in
-          let one = mul-le-mul_right more near in grind only (one, less, some)
-
 -- ---- How far floats are from each other
 
 mod _ (hidden low ones : ℕ) (two : 1 < hidden) where
@@ -156,30 +130,6 @@ mod _ (hidden low ones : ℕ) (two : 1 < hidden) where
   some : 0 < hidden
   some = omega only (two)
 
-  units-next : (exponent left : ℕ) → left < hidden
-    → u (suc (left + hidden * suc exponent)) ≡ (hidden + left + 1) * 2 ^ exponent
-  units-next exponent left small = go (omega only (small))
-    where
-      go : (suc left < hidden) ⊎ (suc left ≡ hidden)
-        → u (suc (left + hidden * suc exponent)) ≡ (hidden + left + 1) * 2 ^ exponent
-      go (inl more) =
-          let same : hidden + suc left ≡ hidden + left + 1 = omega only in
-          let next : suc (left + hidden * suc exponent) ≡ suc left + hidden * suc exponent = omega only in
-          ap u next ∙ (units-large hidden low ones some (suc left) exponent more ∙ ap (λ n. n * 2 ^ exponent) same)
-      go (inr last) =
-          let next : suc (left + hidden * suc exponent) ≡ 0 + hidden * suc (suc exponent) = omega only (last) in
-          let doubled : (hidden + 0) * 2 ^ suc exponent ≡ (hidden + hidden) * 2 ^ exponent = omega only in
-          let whole : hidden + hidden ≡ hidden + left + 1 = omega only (last) in
-          ap u next ∙ (units-large hidden low ones some 0 (suc exponent) some
-            ∙ (doubled ∙ ap (λ n. n * 2 ^ exponent) whole))
-
-  units-first : (bits : ℕ) → bits ≤ hidden → u bits ≡ bits
-  units-first bits less = go (omega only (less))
-    where
-      go : (bits < hidden) ⊎ (bits ≡ 0 + hidden * suc 0) → u bits ≡ bits
-      go (inl more) = units-small hidden low ones some bits more
-      go (inr last) = ap u last ∙ (units-large hidden low ones some 0 0 some ∙ omega only (last))
-
   -- The next float is at most twice as large.
   pub units-double : (bits : ℕ) → 0 < bits → u (bits + 1) ≤ 2 * u bits
   units-double bits there = go (bits / hidden) (bits % hidden) (omega only) (omega only (some))
@@ -187,12 +137,13 @@ mod _ (hidden low ones : ℕ) (two : 1 < hidden) where
       next : bits + 1 ≡ suc bits
       next = omega only
       go : (exponent left : ℕ) → bits ≡ left + hidden * exponent → left < hidden → u (bits + 1) ≤ 2 * u bits
-      go zero left is small = omega only (units-first bits (omega only (is, small)),
-        units-first (bits + 1) (omega only (is, small)), there)
+      go zero left is small = omega only (units-first hidden low ones some bits (omega only (is, small)),
+        units-first hidden low ones some (bits + 1) (omega only (is, small)), there)
       go (suc exponent) left is small =
           let product : (hidden + left + 1) * 2 ^ exponent ≤ (2 * (hidden + left)) * 2 ^ exponent = mul-le-mul_right
             (2 ^ exponent) (omega only (some)) in
-          omega only (ap u next ∙ (ap (λ n. u (suc n)) is ∙ units-next exponent left small), ap u is
+          omega only
+            (ap u next ∙ (ap (λ n. u (suc n)) is ∙ units-next hidden low ones some exponent left small), ap u is
             ∙ units-large hidden low ones some left exponent small, product)
 
   -- The floats beside one are at least a part in `hidden` of it apart.
@@ -204,9 +155,9 @@ mod _ (hidden low ones : ℕ) (two : 1 < hidden) where
       go : (exponent left : ℕ) → bits ≡ left + hidden * exponent → left < hidden
         → u bits + hidden * u (bits - 1) ≤ hidden * u (bits + 1)
       go zero left is small =
-          let one : u bits ≡ bits = units-first bits (omega only (is, small)) in
-          let above : u (bits + 1) ≡ bits + 1 = units-first (bits + 1) (omega only (is, small)) in
-          let below : u (bits - 1) ≡ bits - 1 = units-first (bits - 1) (omega only (is, small)) in
+          let one : u bits ≡ bits = units-first hidden low ones some bits (omega only (is, small)) in
+          let above : u (bits + 1) ≡ bits + 1 = units-first hidden low ones some (bits + 1) (omega only (is, small)) in
+          let below : u (bits - 1) ≡ bits - 1 = units-first hidden low ones some (bits - 1) (omega only (is, small)) in
           let whole : u (bits + 1) ≡ u (bits - 1) + 2 = omega only (above, below, there) in
           let product : hidden * u (bits + 1) ≡ hidden * u (bits - 1) + hidden * 2 = ap (λ n. hidden * n) whole
             ∙ omega only in
@@ -215,7 +166,7 @@ mod _ (hidden low ones : ℕ) (two : 1 < hidden) where
           let one : u bits ≡ (hidden + 0) * 2 ^ exponent = ap u is
             ∙ units-large hidden low ones some 0 exponent small in
           let above : u (bits + 1) ≡ (hidden + 0 + 1) * 2 ^ exponent = ap u next
-            ∙ (ap (λ n. u (suc n)) is ∙ units-next exponent 0 small) in
+            ∙ (ap (λ n. u (suc n)) is ∙ units-next hidden low ones some exponent 0 small) in
           let whole : u (bits + 1) ≡ u bits + 2 ^ exponent = omega only (one, above) in
           let below : u (bits - 1) ≤ u bits = go-below in
           let product : hidden * u (bits + 1) ≡ hidden * u bits + hidden * 2 ^ exponent = ap (λ n. hidden * n) whole
@@ -230,7 +181,7 @@ mod _ (hidden low ones : ℕ) (two : 1 < hidden) where
           let one : u bits ≡ (hidden + suc left) * 2 ^ exponent = ap u is
             ∙ units-large hidden low ones some (suc left) exponent small in
           let above : u (bits + 1) ≡ (hidden + suc left + 1) * 2 ^ exponent = ap u next
-            ∙ (ap (λ n. u (suc n)) is ∙ units-next exponent (suc left) small) in
+            ∙ (ap (λ n. u (suc n)) is ∙ units-next hidden low ones some exponent (suc left) small) in
           let less : left < hidden = omega only (small) in
           let before : bits - 1 ≡ left + hidden * suc exponent = omega only (is) in
           let below : u (bits - 1) ≡ (hidden + left) * 2 ^ exponent = ap u before
@@ -335,7 +286,7 @@ nearest-is num den bits here is =
 
 -- ---- From place to place
 
-step-some : (place : ℕ) → 0 < step place
+pub step-some : (place : ℕ) → 0 < step place
 step-some place = native.Nat.mul-pos (omega only) (omega only)
 
 pub step-more : (place more : ℕ) → step (place + more) ≡ step place * 10 ^ more
@@ -343,56 +294,6 @@ step-more place more = omega only (ap (λ n. n * 2 ^ 1074) (pow-add 10 place mor
 
 pub step-next : (place : ℕ) → step (place + 1) ≡ 10 * step place
 step-next place = omega only (step-more place 1)
-
--- What the search computes, without the factor.
-pub reads-scaled : (bits digits place more one twice before after : ℕ) → one ≡ step (place + more)
-  → twice ≡ one * (2 * digits)
-    → before ≡ (size (bits - 1) + size bits) * 10 ^ more → after ≡ (size bits + size (bits + 1)) * 10 ^ more
-    → within bits twice before after ≡ reads bits digits place
-reads-scaled bits digits place more one twice before after one-is twice-is before-is after-is =
-    let product : twice ≡ 2 * (digits * step place) * 10 ^ more =
-          twice-is ∙ (ap (λ n. n * (2 * digits)) (one-is ∙ step-more place more) ∙ omega only) in
-    ap (λ n. within bits n before after) product
-      ∙ (ap (λ n. within bits (2 * (digits * step place) * 10 ^ more) n after) before-is
-        ∙ (ap (λ n. within bits (2 * (digits * step place) * 10 ^ more) ((size (bits - 1) + size bits) * 10 ^ more) n)
-          after-is
-          ∙ within-scaled bits (2 * (digits * step place)) (size (bits - 1) + size bits) (size bits + size (bits + 1))
-            (10 ^ more) (omega only)))
-
-pub nearer-scaled : (value low place more one middle twice : ℕ) → one ≡ step (place + more)
-  → middle ≡ one * (2 * low) + one → twice ≡ value * 10 ^ more * 2
-    → not (leb middle twice) ≡ ltb (2 * value) ((2 * low + 1) * step place)
-nearer-scaled value low place more one middle twice one-is middle-is twice-is =
-    go (ltb (2 * value) ((2 * low + 1) * step place)) refl
-  where
-    product : middle ≡ (2 * low + 1) * step place * 10 ^ more
-    product = omega only (middle-is, ap (λ n. n * (2 * low + 1)) (one-is ∙ step-more place more))
-    double : twice ≡ 2 * value * 10 ^ more
-    double = omega only (twice-is)
-    go : (is : Bool) → ltb (2 * value) ((2 * low + 1) * step place) ≡ is → not (leb middle twice) ≡ is
-    go true is =
-        let less : 2 * value < (2 * low + 1) * step place = grind only (is) in
-        let more-less = mul-lt-mul_of_pos_right {k = 10 ^ more} less (omega only) in
-          grind only (more-less, product, double)
-    go false is =
-        let less : (2 * low + 1) * step place ≤ 2 * value = grind only (is) in
-        let more-less = mul-le-mul_right (10 ^ more) less in grind only (more-less, product, double)
-
-pub fits-scaled : (value low place more one many whole : ℕ) → one ≡ step (place + more) → many ≡ one * low
-  → whole ≡ value * 10 ^ more
-    → leb many whole ≡ leb (low * step place) value
-fits-scaled value low place more one many whole one-is many-is whole-is = go (leb (low * step place) value) refl
-  where
-    product : many ≡ low * step place * 10 ^ more
-    product = many-is ∙ (ap (λ n. n * low) (one-is ∙ step-more place more) ∙ omega only)
-    go : (is : Bool) → leb (low * step place) value ≡ is → leb many whole ≡ is
-    go true is =
-        let less : low * step place ≤ value = grind only (is) in
-        let more-less = mul-le-mul_right (10 ^ more) less in grind only (more-less, product, whole-is)
-    go false is =
-        let less : value < low * step place = grind only (is) in
-        let more-less = mul-lt-mul_of_pos_right {k = 10 ^ more} less (omega only) in
-          grind only (more-less, product, whole-is)
 
 pub low-is : (bits place low : ℕ) → low * step place ≤ size bits → size bits < (low + 1) * step place
   → low ≡ low_at bits place
@@ -408,16 +309,6 @@ place-less one other value first last = go (omega only)
     go (inr more) =
         let tens : 10 ^ other ≤ 10 ^ one = pow-le-pow_right {n = 10} (omega only) more in
         absurd (omega only (mul-le-mul_right (2 ^ 1074) tens, first, last))
-
--- There are at most 17 digits.
-pub low-small : (value low place start : ℕ) → low * step place ≤ value → value < step start → start ≤ place + 17
-  → low < 10 ^ 17
-low-small value low place start is-low above near =
-    let tens : 10 ^ start ≤ 10 ^ (place + 17) = pow-le-pow_right {n = 10} (omega only) near in
-    let steps : step start ≤ 10 ^ 17 * step place = omega only
-      (mul-le-mul_right (2 ^ 1074) tens, pow-add 10 place 17) in
-    let product : low * step place < 10 ^ 17 * step place = omega only (is-low, above, steps) in
-      lt_of_mul-lt-mul_right (step place) product
 
 pub short-here : (bits place : ℕ) → found bits place ≡ true
   → short_from bits place ≡ record { digits = picked bits place; place = place; }
@@ -529,13 +420,53 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
         (to-nearest 4503599627370496 1074 2047 two bits (10 ^ more) (10 ^ 400) there less (picked bits more)
           (good-at more is).0))
 
-  pub skipped : (start more : ℕ) → size bits < step start → short_from bits (start + more) ≡ short_from bits start
-  unfolding short_from
-  skipped start zero _ = ap (short_from bits) (omega only)
-  skipped start (suc more) above =
-      let next : start + suc more ≡ suc (start + more) = omega only in
-      ap (short_from bits) next ∙ grind only (none-beyond start (suc (start + more)) above (omega only),
-        skipped start more above)
+  -- Digits that read as the float at a place do so one place to the right too, with a 0 behind them.
+  pub lower : (place : ℕ) → found bits (place + 1) ≡ true → found bits place ≡ true
+  lower place is = go (found bits place) refl
+    where
+      digits : ℕ
+      digits = picked bits (place + 1)
+      above : Reads bits digits (place + 1)
+      above = to-nearest 4503599627370496 1074 2047 two bits (10 ^ (place + 1)) (10 ^ 400) there less digits
+        (good-at (place + 1) is).0
+      same : digits * 10 ^ (place + 1) ≡ digits * 10 * 10 ^ place
+      same = omega only (ap (λ n. digits * n) (pow-add 10 place 1))
+      here : Reads bits (digits * 10) place
+      here = subst (λ n. IsNearest 4503599627370496 1074 2047 n (10 ^ 400) bits) same above
+      go : (at : Bool) → found bits place ≡ at → found bits place ≡ true
+      go true at = at
+      go false none = absurd (none-at place none (digits * 10) here)
+
+  none-after : (place more : ℕ) → found bits (place + 1) ≡ false → found bits (place + 1 + more) ≡ false
+  none-after place zero none = subst (λ n. found bits n ≡ false) (omega only) none
+  none-after place (suc more) none = go (found bits (place + 1 + suc more)) refl (none-after place more none)
+    where
+      go : (at : Bool) → found bits (place + 1 + suc more) ≡ at → found bits (place + 1 + more) ≡ false
+        → found bits (place + 1 + suc more) ≡ false
+      go false at _ = at
+      go true at before =
+          let is : found bits (place + 1 + more + 1) ≡ true = subst (λ n. found bits n ≡ true) (omega only) at in
+          absurd (grind only (lower (place + 1 + more) is, before))
+
+  pub climbed : (place rest : ℕ) → found bits (place + 1) ≡ false
+    → short_from bits (place + rest) ≡ short_from bits place
+  climbed place zero _ = ap (short_from bits) (omega only)
+  climbed place (suc rest) none =
+      let next : place + suc rest ≡ place + 1 + rest = omega only in
+      let before : place + suc rest - 1 ≡ place + rest = omega only in
+      short-lower bits (place + suc rest) (omega only)
+          (subst (λ n. found bits n ≡ false) (sym next) (none-after place rest none))
+        ∙ (ap (short_from bits) before ∙ climbed place rest none)
+
+  pub found-most : (place : ℕ) → found bits place ≡ true → place ≤ 709
+  found-most place is = go (omega only)
+    where
+      go : (place ≤ 709) ⊎ (709 < place) → place ≤ 709
+      go (inl less) = less
+      go (inr far) = absurd (grind only (none-beyond 709 place (size-most bits inside) far, is))
+
+  pub size-some : 0 < size bits
+  size-some = omega only (size-least bits there, step-some 17)
 
   -- 17 digits are enough.
   pub enough : (place : ℕ) → step (place + 16) ≤ size bits → found bits place ≡ true
@@ -581,17 +512,6 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
               let rest = later near in (omega only (rest.0), rest.1, rest.2,
                 λ more far within. none rest more far (omega only (within)))
 
-  -- With 17 digits before it, there is one that reads as the float.
-  pub not-last : (start place : ℕ) → step (start - 1) ≤ size bits → 17 < start → start ≤ place + 17
-    → found bits place ≡ false → start ≤ place + 16
-  not-last start place first some near none = go (omega only (near))
-    where
-      go : (start ≤ place + 16) ⊎ (start ≡ place + 17) → start ≤ place + 16
-      go (inl less) = less
-      go (inr same) =
-          let before-is : start - 1 ≡ place + 16 = omega only (same) in
-          absurd (grind only (none, enough place (subst (λ n. step n ≤ size bits) before-is first)))
-
   pub shortest-is : (start at : ℕ) → size bits < step start → start ≤ 750 → at ≤ start → found bits at ≡ true
     → IsShortest bits (short_of bits)
   shortest-is start at above high lower is = (reads-it, none, nearer)
@@ -617,3 +537,32 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
             × (it.digits < digits → 2 * size bits < (digits + it.digits) * step it.place)
       nearer digits reads = good.1 digits (from-nearest 4503599627370496 1074 2047 two bits (10 ^ it.place)
         (10 ^ 400) there less digits reads)
+
+  -- The search goes on.
+  pub went-on : (place : ℕ) → found bits place ≡ true
+    → Going bits (place + 1) (record { digits = picked bits place; place = place; })
+  went-on place is =
+      (omega only (found-most place is),
+        inr (omega only, subst (λ n. found bits n ≡ true) (sym back) is, ap placed (sym back)))
+    where
+      placed : ℕ → Short
+      placed n = record { digits = picked bits n; place = n; }
+      back : place + 1 - 1 ≡ place
+      back = omega only
+
+  -- It ends at the first place without digits. The place before it has the fewest ones.
+  pub ended : (place : ℕ) (best : Short) → Going bits place best → found bits place ≡ false
+    → (best ≡ short_of bits) × IsShortest bits best
+  ended place best (near, inl never) none = absurd (grind only (never, none))
+  ended place best (near, inr (some, is, best-is)) none =
+      (same, subst (IsShortest bits) (sym same) (shortest-is 709 (place - 1) (size-most bits inside) (omega only)
+        (omega only (near)) is))
+    where
+      after : place - 1 + 1 ≡ place
+      after = omega only (some)
+      whole : place - 1 + (750 - (place - 1)) ≡ 750
+      whole = omega only (near)
+      same : best ≡ short_of bits
+      same = best-is ∙ (sym (short-here bits (place - 1) is)
+        ∙ (sym (climbed (place - 1) (750 - (place - 1)) (subst (λ n. found bits n ≡ false) (sym after) none))
+          ∙ ap (short_from bits) whole))

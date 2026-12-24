@@ -4,7 +4,8 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 use Rattle.decimal.crate.given as given
 use Rattle.decimal.specs as specs
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
-from RattleGenerated.Prelude use ⊤
+from Rattle.decimal.types use nearest-Format
+from RattleGenerated.Prelude use leb, ⊤
 from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, length, take
 from std.Logic use ◌⊎◌
@@ -18,12 +19,27 @@ big-times = record {
         ≡ specs.big now.number.now * now.by + now.more);
 }
 
+abbrev pub big-times_long {𝓁} : given.big-times_long-given {𝓁, _}
+big-times_long = record {
+  loop-low = λ now. (now.carry < 18446744073709551616)
+      × (specs.big now.out + specs.weight (length now.out) * (specs.big now.low-iterator * now.by + now.carry)
+        ≡ specs.big now.number.now * now.by);
+}
+
 abbrev pub big-minus {𝓁} : given.big-minus-given {𝓁, _}
 big-minus = record {
   loop-at = λ now. (now.at ≡ length now.out) × (now.borrow ≤ 1) × (specs.big now.out < specs.weight now.at)
       × (specs.big (take now.at now.from.now) + specs.weight now.at * now.borrow
         ≡ specs.big now.out + specs.big (take now.at now.what.now));
   loop-at-measure = λ now. (length now.from + length now.what) - now.at;
+}
+
+abbrev pub big-at_most {𝓁} : given.big-at_most-given {𝓁, _}
+big-at_most = record {
+  loop-at = λ now. (specs.big (take now.at now.one.now) < specs.weight now.at)
+      × (specs.big (take now.at now.other.now) < specs.weight now.at)
+      × (now.is ≡ leb (specs.big (take now.at now.one.now)) (specs.big (take now.at now.other.now)));
+  loop-at-measure = λ now. (length now.one + length now.other) - now.at;
 }
 
 abbrev pub big-plus {𝓁} : given.big-plus-given {𝓁, _}
@@ -43,15 +59,41 @@ big-shifted = record {
   loop-more-measure = λ now. now.more;
 }
 
+abbrev pub nearest-first_bits {𝓁} : given.nearest-first_bits-given {𝓁, _}
+nearest-first_bits = record {
+  loop-len = λ now. now.len ≤ length now.number.now;
+  loop-len-measure = λ now. now.len;
+  loop-left = λ _. ⊤;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub nearest-guess_whole {𝓁} : given.nearest-guess_whole-given {𝓁, _}
+nearest-guess_whole = record {
+  loop-left = λ _. ⊤;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub nearest-guess {𝓁} : given.nearest-guess-given {𝓁, _}
+nearest-guess = record {
+  loop-left = λ _. ⊤;
+  loop-left-measure = λ now. now.left;
+  loop-less = λ _. ⊤;
+  loop-less-measure = λ now. now.less;
+}
+
+-- `num / den` is from the float with the bits `low` to before the one with the bits `high`.
+abbrev Between : (format : nearest-Format) (num den low high : ℕ) → Type 0
+Between format num den low high =
+    let units = specs.units format.hidden format.low format.ones in
+    let value = specs.scaled format.hidden format.low format.ones num in
+    (low < high) × (high ≤ format.ones * format.hidden) × (units low * den ≤ value)
+      × ((high ≡ format.ones * format.hidden) ⊎ (value < units high * den))
+
 abbrev pub nearest-nearest {𝓁} : given.nearest-nearest-given {𝓁, _}
 nearest-nearest = record {
-  loop-high = λ now. let units = specs.units now.format.hidden now.format.low now.format.ones in
-      (now.low < now.high) × (now.high ≤ now.format.ones * now.format.hidden)
-      × (units now.low * specs.big now.den.now ≤ specs.scaled now.format.hidden now.format.low now.format.ones
-        (specs.big now.num.now))
-      × ((now.high ≡ now.format.ones * now.format.hidden)
-        ⊎ (specs.scaled now.format.hidden now.format.low now.format.ones
-          (specs.big now.num.now) < units now.high * specs.big now.den.now));
+  loop-turn = λ now. Between now.format (specs.big now.num.now) (specs.big now.den.now) now.low now.high;
+  loop-turn-measure = λ now. 4 - now.turn;
+  loop-high = λ now. Between now.format (specs.big now.num.now) (specs.big now.den.now) now.low now.high;
   loop-high-measure = λ now. now.high - now.low;
 }
 
@@ -78,12 +120,17 @@ float-tens = record {
   loop-left = λ now. (now.left ≤ now.by) ×
     (specs.big now.out * 10 ^ now.left ≡ specs.big now.args.number * 10 ^ now.by);
   loop-left-measure = λ now. now.left;
+  loop-rest = λ now. (now.scale * 10 ^ now.rest ≤ 1000000000000000000)
+    × (specs.big now.out * (now.scale * 10 ^ now.rest) ≡ specs.big now.args.number * 10 ^ now.by);
+  loop-rest-measure = λ now. now.rest;
 }
 
 abbrev pub float-digits_value {𝓁} : given.float-digits_value-given {𝓁, _}
 float-digits_value = record {
-  loop-at = λ now. (now.at ≤ length now.digits.now)
-      × (value_after (specs.big now.out) (drop now.at now.digits.now) ≡ value_after 0 (drop now.from now.digits.now));
+  loop-at = λ now. (now.at ≤ length now.digits.now) × (now.held < 8) × (now.scale ≡ 10 ^ now.held)
+      × (now.few ≤ 23 * (now.scale - 1))
+      × (value_after (specs.big now.out * now.scale + now.few) (drop now.at now.digits.now)
+        ≡ value_after 0 (drop now.from now.digits.now));
   loop-at-measure = λ now. length now.digits - now.at;
 }
 
@@ -96,27 +143,50 @@ float-size_bits = record {
   loop-from-measure = λ now. length now.digits - now.from;
 }
 
-abbrev pub shortest-first_scales {𝓁} : given.shortest-first_scales-given {𝓁, _}
-shortest-first_scales = record {
-  loop-unit = λ now. (400 ≤ now.place) × (now.place ≤ 709) × (specs.big now.unit ≡ specs.step now.place);
-  loop-unit-measure = λ now. 710 - now.place;
-  down = λ now. (17 < now.place) × (now.place ≤ 709) × (now.place + now.more ≤ 709)
-    × (specs.big now.unit ≡ specs.step (now.place + now.more))
-      × (specs.big now.den ≡ 10 ^ 400 * 10 ^ now.more) × (specs.big now.value ≡ specs.size now.bits * 10 ^ now.more)
-        × (specs.size now.bits < specs.step now.place);
-  down-measure = λ now. now.place;
+abbrev pub plain-tens_below {𝓁} : given.plain-tens_below-given {𝓁, _}
+plain-tens_below = record {
+  loop-left = λ now. (now.out * 10 ^ now.left ≡ now.value * 10 ^ now.by) × (now.out < now.most);
+  loop-left-measure = λ now. now.left;
 }
 
-abbrev pub shortest-low_from {𝓁} : given.shortest-low_from-given {𝓁, _}
-shortest-low_from = record {
-  loop-scales = λ now. now.low * specs.step now.scales.now.place ≤ specs.size now.bits;
-  loop-scales-measure = λ now. 10 ^ 18 - now.low;
+abbrev pub plain-plain {𝓁} : given.plain-plain-given {𝓁, _}
+plain-plain = record {
+  loop-at = λ now. (now.at ≤ length now.digits.now) × (now.zeros ≤ now.at)
+      × (value_after (now.value * 10 ^ now.zeros) (drop now.at now.digits.now) ≡ value_after 0 now.digits.now)
+      × (now.value < 1000000000000000) × ((now.value ≡ 0) ⊎ (0 < now.value % 10))
+      × AreDigits (drop now.at now.digits.now);
+  loop-at-measure = λ now. length now.digits - now.at;
+}
+
+abbrev pub shortest-guess_place {𝓁} : given.shortest-guess_place-given {𝓁, _}
+shortest-guess_place = record { loop-rest = λ _. ⊤; loop-rest-measure = λ now. now.rest }
+
+abbrev pub shortest-first_scales {𝓁} : given.shortest-first_scales-given {𝓁, _}
+shortest-first_scales = record {
+  up = λ now. specs.AreScales now.bits now.scales × (now.scales.place ≤ 692);
+  up-measure = λ now. 710 - now.scales.place;
+  down = λ now. specs.AreScales now.bits now.scales × (now.scales.place ≤ 692)
+    × (specs.size now.bits < 10 ^ 18 * specs.step now.scales.place);
+  down-measure = λ now. now.scales.place;
+}
+
+abbrev pub shortest-quotient {𝓁} : given.shortest-quotient-given {𝓁, _}
+shortest-quotient = record {
+  down = λ now. now.whole ≤ 10 ^ 19;
+  down-measure = λ now. now.whole;
+  up = λ now. now.whole * specs.big now.by.now ≤ specs.big now.number.now;
+  up-measure = λ now. 10 ^ 19 - now.whole;
 }
 
 abbrev pub shortest-shortest {𝓁} : given.shortest-shortest-given {𝓁, _}
 shortest-shortest = record {
-  place = λ now. specs.AreScales now.bits now.scales × specs.Going now.bits now.low now.scales.place now.scales.more;
-  place-measure = λ now. now.scales.place;
+  place = λ now. (now.ends.place ≤ now.place) × (now.place ≤ now.ends.place + 19)
+    × (now.tens ≡ 10 ^ (now.place - now.ends.place)) × specs.Going now.bits now.place now.best;
+  place-measure = λ now. 711 - now.place;
+}
+shortest-shortest = record {
+  place = λ now. specs.AreScales now.bits now.scales × specs.Going now.bits now.low now.scales.place now.best;
+  place-measure = λ now. 711 - now.scales.place;
 }
 
 abbrev pub fixed-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ

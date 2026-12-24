@@ -29,25 +29,9 @@
 =>
     let mut more = 0;
 ----
-    let digits = times_long(den, format.hidden + bits % format.hidden);
-=>
-    let digits = times_long(den, bits % format.hidden);
-----
     shifted(&digits, (bits / format.hidden - 1) as usize)
 =>
     shifted(&digits, (bits / format.hidden) as usize)
-----
-    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
-=>
-    let up = at_most(&both, &twice);
-----
-    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
-=>
-    let up = !at_most(&twice, &both);
-----
-    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
-=>
-    let up = false;
 ----
     let mut high = format.ones * format.hidden;
 =>
@@ -121,42 +105,6 @@ ones: 254 }
 =>
     None
 ----
-    let is_nearer = !at_most(&middle, &times(&scales.value, 2, 0));
-=>
-    let is_nearer = !at_most(&middle, &scales.value);
-----
-    if bits % 2 == 1 {
-        !at_most(twice, before) && !at_most(after, twice)
-=>
-    if bits % 2 == 1 {
-        at_most(before, twice) && at_most(twice, after)
-----
-        at_most(before, twice) && at_most(twice, after)
-    }
-=>
-        !at_most(twice, before) && !at_most(after, twice)
-    }
-----
-    let after = plus(&value, &units_of(DOUBLE, bits + 1, &den));
-=>
-    let after = plus(&value, &units_of(DOUBLE, bits, &den));
-----
-    let above = plus(&middle, &scales.unit);
-=>
-    let above = plus(&below, &scales.unit);
-----
-        low = low_from(bits, &scales, low * 10);
-=>
-        low = low_from(bits, &scales, low);
-----
-    while at_most(&times_long(&scales.unit, low + 1), &scales.value) {
-=>
-    while !at_most(&scales.value, &times_long(&scales.unit, low + 1)) {
-----
-    let after = times(&scales.after, 10, 0);
-=>
-    let after = times(&scales.after, 9, 0);
-----
     Some(Size { negative: number.negative, bits })
 =>
     Some(Size { negative: false, bits })
@@ -224,19 +172,9 @@ const POINT: usize = 33;
 =>
     nearest(DOUBLE, &den, &num, guess_quotient(part, all))
 ----
-        if !at_most(&units_of(format, guess, den), &value) {
-            high = guess;
-        } else {
-            low = guess;
+        if low < at && at < high {
 =>
-        {
-            low = guess;
-----
-            if !at_most(&units_of(format, guess + 1, den), &value) {
-                high = guess + 1;
-            }
-=>
-            high = guess + 1;
+        if low < at {
 ----
         scale *= 2;
 =>
@@ -251,3 +189,178 @@ const POINT: usize = 33;
         push_digits(out, count - 1, n / 10);
 =>
         push_digits(out, count - 1, n);
+----
+        out = times_long(&out, 10_000_000_000_000_000_000);
+=>
+        out = times_long(&out, 1_000_000_000_000_000_000);
+----
+            out = times(&out, scale, few);
+            few = 0;
+=>
+            out = times(&out, scale, few);
+            few = 1;
+----
+            is = left < right;
+=>
+            is = left <= right && is;
+----
+const FEW: u64 = 1_000_000_000_000_000;
+=>
+const FEW: u64 = 1_000_000_000_000_000_000;
+----
+        (400 + zeros as u64, number.places as u64 + number.exponent)
+=>
+        (400 + zeros as u64 + number.exponent, number.places as u64)
+----
+    if digits.len() > MOST_DIGITS {
+        return None;
+    }
+    let mut value: u64 = 0;
+=>
+    let mut value: u64 = 0;
+----
+    if bits == INFINITE {
+        return Some(Written { negative, meant: Meant::Infinite });
+    }
+    Some(Written { negative, meant: Meant::Fewest(shortest(bits)) })
+=>
+    Some(Written { negative, meant: Meant::Fewest(shortest(bits)) })
+----
+    let digits = times_long(den, format.hidden + bits % format.hidden);
+    shifted(
+=>
+    let digits = times_long(den, bits % format.hidden);
+    shifted(
+----
+    let digits = times_long(den, format.hidden + bits % format.hidden);
+    at_most(
+=>
+    let digits = times_long(den, bits % format.hidden);
+    at_most(
+----
+    if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
+=>
+    at_most(&both, &twice)
+----
+    if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
+=>
+    !at_most(&twice, &both)
+----
+    if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
+=>
+    false
+----
+2 * digits + 1), twos - by)
+=>
+2 * digits + 2), twos - by)
+----
+    at_most(&shifted(&digits, twos - by), &shifted(num, format.low - by))
+=>
+    at_most(&shifted(&digits, twos - by), &shifted(num, format.low))
+----
+            if is_from(format, at, num, den) {
+                low = at;
+            } else {
+                high = at;
+            }
+=>
+            low = at;
+----
+    out.push((carry / LIMB) as u32);
+    out
+=>
+    out
+----
+    (bits.saturating_sub(1) / HIDDEN).saturating_sub(1)
+=>
+    (bits / HIDDEN).saturating_sub(1)
+----
+    if bits / HIDDEN - 1 > by { 2 * digits } else { digits }
+=>
+    digits
+----
+(1074 - by_two) as usize)
+=>
+1074)
+----
+place.min(400)
+=>
+place
+----
+&scales, 1_000_000_000_000_000_000) {
+=>
+&scales, 10_000_000_000_000_000_000) {
+----
+&scales, 10_000_000_000_000_000) {
+=>
+&scales, 1_000_000_000_000_000) {
+----
+    'down: while whole > 0 && !at_most(&times_long(by, whole), number) {
+        whole -= 1;
+    }
+
+=>
+
+----
+    'up: while at_most(&times_long(by, whole + 1), number) {
+=>
+    'up: while !at_most(number, &times_long(by, whole + 1)) {
+----
+    let first = if is_odd || !before.is_all {
+=>
+    let first = if !before.is_all {
+----
+    let last = if is_odd && after.is_all {
+=>
+    let last = if after.is_all {
+----
+    let last = if is_odd && after.is_all {
+=>
+    let last = if is_odd {
+----
+digits + digits_over(bits + 1, twos)
+=>
+2 * digits
+----
+    let low = ends.twice / 2 / tens;
+=>
+    let low = ends.twice / tens;
+----
+below.saturating_add(tens).saturating_add(tens)
+=>
+below.saturating_add(tens)
+----
+ends.twice < below + tens)
+=>
+ends.twice <= below + tens)
+----
+        best = Short { digits, place };
+=>
+        best = Short { digits, place: place + 1 };
+----
+        tens *= 10;
+        place += 1;
+=>
+        tens *= 10;
+----
+tens_below(value, zeros + 1, FEW)? + digit
+=>
+tens_below(value, 1, FEW)? + digit
+----
+        if out > (most - 1) / 10 {
+=>
+        if out > most / 10 {
+----
+    if up < down + 77 || up > down + 708 {
+=>
+    if up < down || up > down + 708 {
+----
+    if place > 692 {
+        // The
+=>
+    if place > 700 {
+        // The
+----
+const LARGEST: u64 = 17_976_931_348_623_157;
+=>
+const LARGEST: u64 = 20_000_000_000_000_000;

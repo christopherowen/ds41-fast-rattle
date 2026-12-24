@@ -13,7 +13,7 @@ const LIMB: u64 = 4_294_967_296;
 pub fn times(number: &[u32], by: u32, more: u32) -> Vec<u32>
     ensures { big result ≡ big number.now * by + more }
 {
-    let mut out: Vec<u32> = Vec::new();
+    let mut out: Vec<u32> = Vec::with_capacity(number.len().saturating_add(1));
     let mut carry = more as u64;
     for &low in number {
         let sum = low as u64 * by as u64 + carry;
@@ -39,7 +39,7 @@ pub fn limb_at(number: &[u32], at: usize) -> u32
 pub fn minus(from: &[u32], what: &[u32]) -> Option<Vec<u32>>
     ensures { elim result [ Some left ↦ big left + big what.now ≡ big from.now | None ↦ big from.now < big what.now ] }
 {
-    let mut out: Vec<u32> = Vec::new();
+    let mut out: Vec<u32> = Vec::with_capacity(from.len());
     let mut borrow = 0;
     let mut at = 0;
     while at < from.len() || at < what.len() {
@@ -56,7 +56,7 @@ pub fn minus(from: &[u32], what: &[u32]) -> Option<Vec<u32>>
 pub fn plus(one: &[u32], other: &[u32]) -> Vec<u32>
     ensures { big result ≡ big one.now + big other.now }
 {
-    let mut out: Vec<u32> = Vec::new();
+    let mut out: Vec<u32> = Vec::with_capacity(one.len().max(other.len()).saturating_add(1));
     let mut carry = 0;
     let mut at = 0;
     while at < one.len() || at < other.len() {
@@ -76,7 +76,7 @@ pub fn plus(one: &[u32], other: &[u32]) -> Vec<u32>
 pub fn shifted(number: &[u32], by: usize) -> Vec<u32>
     ensures { big result ≡ big number.now * 2 ^ by }
 {
-    let mut out: Vec<u32> = Vec::new();
+    let mut out: Vec<u32> = Vec::with_capacity((by / 32).saturating_add(number.len()).saturating_add(1));
     let mut left = by;
     while left >= 32 {
         out.push(0);
@@ -97,8 +97,16 @@ pub fn shifted(number: &[u32], by: usize) -> Vec<u32>
 pub fn times_long(number: &[u32], by: u64) -> Vec<u32>
     ensures { big result ≡ big number.now * by }
 {
-    let high = shifted(&times(number, (by / LIMB) as u32, 0), 32);
-    plus(&times(number, (by % LIMB) as u32, 0), &high)
+    let mut out: Vec<u32> = Vec::with_capacity(number.len().saturating_add(2));
+    let mut carry: u64 = 0;
+    for &low in number {
+        let sum = low as u128 * by as u128 + carry as u128;
+        out.push((sum % LIMB as u128) as u32);
+        carry = (sum / LIMB as u128) as u64;
+    }
+    out.push((carry % LIMB) as u32);
+    out.push((carry / LIMB) as u32);
+    out
 }
 
 /// If `one` isn't above `other`.
@@ -106,5 +114,14 @@ pub fn times_long(number: &[u32], by: u64) -> Vec<u32>
 pub fn at_most(one: &[u32], other: &[u32]) -> bool
     ensures { result ≡ leb (big one.now) (big other.now) }
 {
-    minus(other, one).is_some()
+    let mut is = true;
+    let mut at = 0;
+    while at < one.len() || at < other.len() {
+        let (left, right) = (limb_at(one, at), limb_at(other, at));
+        if left != right {
+            is = left < right;
+        }
+        at += 1;
+    }
+    is
 }

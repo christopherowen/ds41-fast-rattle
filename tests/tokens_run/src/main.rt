@@ -1,12 +1,14 @@
 //! Makes tokens and texts with a vocabulary, for a comparison with the original.
 //!
-//! The input has a vocabulary: its tokens, its special tokens, and its merges, or 2^32 - 1 for the one that is built
-//! in. Then come prompts, tokens to read, and IDs to ask about. Each list has its length before it. Numbers have four
-//! bytes, the lowest first. The answers come in the same order.
+//! The input starts with where the vocabulary comes from. After `LISTS` come its tokens, its special tokens, and its
+//! merges, and after `FILE` and `ONLY_ENCODED` a whole file `tokenizer.json`. Then come prompts, tokens to read, and IDs
+//! to ask about. Each list has its length before it. Numbers have four bytes, the lowest first. The answers come in the
+//! same order.
 
 #![targets("x86_64-linux")]
 
 use calls::Letter;
+use lists::read::read;
 use std::io;
 use std::vec::Vec;
 use tokens::built_in::built_in;
@@ -15,6 +17,12 @@ use tokens::prompt::{Misfit, Part};
 use tokens::trip::rehearse;
 use tokens::utf8::characters;
 use tokens::vocabulary::{Listed, Pair, Vocabulary, Wrong};
+
+const LISTS: u32 = 0;
+const BUILT_IN: u32 = 1;
+const FILE: u32 = 2;
+// Prompts are only encoded here, for a look at the time, and nothing else is answered.
+const ONLY_ENCODED: u32 = 3;
 
 #[unconfined]
 fn main() -> u8 {
@@ -28,7 +36,8 @@ fn main() -> u8 {
 
 fn answer(input: &[u8], output: &mut Vec<u8>) {
     let mut at = 0;
-    let vocabulary = match load(input, &mut at) {
+    let from = next(input, &mut at);
+    let vocabulary = match load(from, input, &mut at) {
         Ok(vocabulary) => vocabulary,
         Err(wrong) => {
             match wrong {
@@ -47,7 +56,13 @@ fn answer(input: &[u8], output: &mut Vec<u8>) {
     put(vocabulary.ends_right() as u32, output);
     let mut count = next(input, &mut at);
     while 0 < count && at < input.len() {
-        prompt(&vocabulary, input, &mut at, output);
+        if from == ONLY_ENCODED {
+            let parts = parts(input, &mut at);
+            let sizes = numbers(input, &mut at);
+            put_with_images(&vocabulary, parts.as_slice(), sizes.as_slice(), output);
+        } else {
+            prompt(&vocabulary, input, &mut at, output);
+        }
         count -= 1;
     }
     let mut count = next(input, &mut at);
@@ -67,11 +82,16 @@ fn answer(input: &[u8], output: &mut Vec<u8>) {
     }
 }
 
-fn load(input: &[u8], at: &mut usize) -> Result<Vocabulary, Wrong> {
-    let mut start = *at;
-    if next(input, &mut start) == 0xffff_ffff {
-        *at = start;
+// A file without lists counts as one with too many tokens.
+fn load(from: u32, input: &[u8], at: &mut usize) -> Result<Vocabulary, Wrong> {
+    if from == BUILT_IN {
         return built_in();
+    }
+    if from != LISTS {
+        return match read(bytes(input, at).as_slice()) {
+            Ok(lists) => Vocabulary::load(lists.texts.as_slice(), lists.specials, lists.merges.as_slice()),
+            Err(_) => Err(Wrong::TooMany),
+        };
     }
     let texts = listed(input, at);
     let specials = listed(input, at);
@@ -79,17 +99,27 @@ fn load(input: &[u8], at: &mut usize) -> Result<Vocabulary, Wrong> {
     Vocabulary::load(texts.as_slice(), specials, pairs.as_slice())
 }
 
-// The tokens of a prompt, those with images, and the text of the tokens.
-fn prompt(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+fn parts(input: &[u8], at: &mut usize) -> Vec<Part> {
     let (mut parts, mut count) = (Vec::new(), next(input, at));
     while 0 < count && *at < input.len() {
         let special = next(input, at) == 1;
         parts.push(Part { special, text: bytes(input, at) });
         count -= 1;
     }
+    parts
+}
+
+// The tokens of a prompt, those with images, and the text of the tokens.
+fn prompt(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let parts = parts(input, at);
     let sizes = numbers(input, at);
     put_all(vocabulary.encode(parts.as_slice()).as_slice(), output);
-    match vocabulary.encode_with_images(parts.as_slice(), sizes.as_slice()) {
+    put_with_images(vocabulary, parts.as_slice(), sizes.as_slice(), output);
+    put_letters(rehearse(vocabulary, parts.as_slice()).as_slice(), output);
+}
+
+fn put_with_images(vocabulary: &Vocabulary, parts: &[Part], sizes: &[u32], output: &mut Vec<u8>) {
+    match vocabulary.encode_with_images(parts, sizes) {
         Ok(made) => {
             put(0, output);
             put_all(made.tokens.as_slice(), output);
@@ -101,7 +131,6 @@ fn prompt(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Ve
         Err(Misfit::More) => put(1, output),
         Err(Misfit::Only(count)) => put_two(2, small(count), output),
     }
-    put_letters(rehearse(vocabulary, parts.as_slice()).as_slice(), output);
 }
 
 // The text of tokens that come in steps: what each step gives, and what the end does.

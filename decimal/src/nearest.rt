@@ -1,9 +1,9 @@
 //! The float that is nearest to a fraction.
 
-ghost { from Rattle.decimal.specs use IsNearest, infinity, scaled, units };
-ghost { from Rattle.decimal.specs use big };
+ghost { from Rattle.decimal.specs use GoesUp, IsNearest, big, infinity, scaled, units };
+ghost { from RattleGenerated.Prelude use leb };
 
-use crate::big::{at_most, plus, shifted, times, times_long};
+use crate::big::{at_most, limb_at, shifted, times, times_long};
 use std::vec::Vec;
 
 /// A format of floats, without the sign.
@@ -34,10 +34,137 @@ pub fn units_of(format: Format, bits: u64, den: &[u32]) -> Vec<u32>
     shifted(&digits, (bits / format.hidden - 1) as usize)
 }
 
+/// The first 64 bits of a number that isn't 0, and how many bits follow them. Nothing is claimed.
+#[total]
+fn first_bits(number: &[u32]) -> (u64, u64) {
+    let mut len = number.len();
+    while len > 0 && limb_at(number, len - 1) == 0 {
+        len -= 1;
+    }
+    let mut first = limb_at(number, len.wrapping_sub(1)) as u64 * 4_294_967_296;
+    first = first.wrapping_add(limb_at(number, len.wrapping_sub(2)) as u64);
+    let mut next = limb_at(number, len.wrapping_sub(3)) as u64 * 4_294_967_296;
+    // 10,000 more, so that a small number doesn't have less than none.
+    let mut follow = (len as u64).wrapping_mul(32).wrapping_add(9_936);
+    let mut left: u32 = 64;
+    while left > 0 && first < 9_223_372_036_854_775_808 {
+        first = first.wrapping_mul(2).wrapping_add(next / 9_223_372_036_854_775_808);
+        next = next.wrapping_mul(2);
+        follow = follow.wrapping_sub(1);
+        left -= 1;
+    }
+    (first, follow)
+}
+
+/// `num / den` without what is behind the point, or one more or less, if that is below `2 ^ 60`. It is only a guess,
+/// and nothing is claimed.
+#[total]
+pub fn guess_whole(num: &[u32], den: &[u32]) -> u64 {
+    let ((num, up), (den, down)) = (first_bits(num), first_bits(den));
+    if up < down || up - down > 62 {
+        return 0;
+    }
+    let (mut rest, by) = (num / 2, den / 2);
+    let mut whole: u64 = 0;
+    let mut left = up - down + 1;
+    while left > 0 {
+        whole = whole.wrapping_mul(2);
+        if rest >= by {
+            rest = rest.wrapping_sub(by);
+            whole = whole.wrapping_add(1);
+        }
+        rest = rest.wrapping_mul(2);
+        left -= 1;
+    }
+    whole
+}
+
+/// The bits of the float below `num / den`, or of one next to it. It is only a guess, and nothing is claimed.
+#[total]
+pub fn guess(format: Format, num: &[u32], den: &[u32]) -> u64 {
+    let ((num, up), (den, down)) = (first_bits(num), first_bits(den));
+    if num == 0 || den == 0 {
+        return 0;
+    }
+    let (mut rest, by, mut down) = (num / 2, den / 2, down);
+    if rest < by {
+        rest = rest.wrapping_mul(2);
+        down = down.wrapping_add(1);
+    }
+    // The digits until the hidden one is there.
+    let mut digits: u64 = 0;
+    let mut up = up.wrapping_add(format.low as u64).wrapping_add(2);
+    let mut left: u32 = 64;
+    while left > 0 && digits < format.hidden {
+        digits = digits.wrapping_mul(2);
+        if rest >= by {
+            rest = rest.wrapping_sub(by);
+            digits = digits.wrapping_add(1);
+        }
+        rest = rest.wrapping_mul(2);
+        up = up.wrapping_sub(1);
+        left -= 1;
+    }
+    if up > down {
+        return (up - down - 1).wrapping_mul(format.hidden).wrapping_add(digits);
+    }
+    // One of the numbers below the exponents.
+    let mut less = down - up;
+    if less > 64 {
+        return 0;
+    }
+    while less > 0 {
+        digits /= 2;
+        less -= 1;
+    }
+    digits / 2
+}
+
+/// If the float with these bits isn't above `num / den`.
+///
+/// Both sides are divided by what they have in common, so that the numbers are as short as can be.
+#[total]
+fn is_from(format: Format, bits: u64, num: &[u32], den: &[u32]) -> bool
+    requires { 0 < format.hidden × format.hidden ≤ 2 ^ 62 }
+    ensures {
+        result ≡ leb (units format.hidden format.low format.ones bits * big den.now)
+          (scaled format.hidden format.low format.ones (big num.now))
+    }
+{
+    if bits < format.hidden {
+        return at_most(&times_long(den, bits), &shifted(num, format.low));
+    }
+    let twos = (bits / format.hidden - 1) as usize;
+    let by = twos.min(format.low);
+    let digits = times_long(den, format.hidden + bits % format.hidden);
+    at_most(&shifted(&digits, twos - by), &shifted(num, format.low - by))
+}
+
+/// If `num / den` is nearer to the next float than to the one with these bits, when it is between the two. In the
+/// middle it goes with the even one.
+#[total]
+fn is_nearer_next(format: Format, bits: u64, num: &[u32], den: &[u32]) -> bool
+    requires { 0 < format.hidden × format.hidden ≤ 2 ^ 62 }
+    ensures {
+        result ≡ GoesUp format.hidden format.low format.ones (big num.now) (big den.now) bits
+    }
+{
+    let (digits, twos) = if bits < format.hidden {
+        (bits, 0)
+    } else {
+        (format.hidden + bits % format.hidden, (bits / format.hidden - 1) as usize)
+    };
+    let by = twos.min(format.low);
+    // The two floats have `digits` and `digits + 1`.
+    let both = shifted(&times_long(den, 2 * digits + 1), twos - by);
+    let twice = shifted(&times(num, 2, 0), format.low - by);
+    if bits % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) }
+}
+
 /// The bits of the float that is nearest to `num / den`, and the even ones in the middle of two.
 ///
 /// The result doesn't depend on `guess`. But if the fraction is between the float with these bits and the next one, it
-/// takes 2 steps, and otherwise up to 65.
+/// takes 2 steps. If it is next to there, it takes up to 4, and otherwise up to 68.
 #[total]
 pub fn nearest(format: Format, num: &[u32], den: &[u32], guess: u64) -> u64
     requires {
@@ -47,29 +174,27 @@ pub fn nearest(format: Format, num: &[u32], den: &[u32], guess: u64) -> u64
     requires { 0 < big den.now }
     ensures { IsNearest format.hidden format.low format.ones (big num.now) (big den.now) result }
 {
-    let value = shifted(num, format.low);
     let mut low = 0;
     let mut high = format.ones * format.hidden;
-    if guess < high - 1 {
-        if !at_most(&units_of(format, guess, den), &value) {
-            high = guess;
-        } else {
-            low = guess;
-            if !at_most(&units_of(format, guess + 1, den), &value) {
-                high = guess + 1;
+    let mut turn: u32 = 0;
+    while turn < 4 {
+        let at = if turn < 3 { guess.saturating_add(turn as u64) } else { guess.saturating_sub(1) };
+        if low < at && at < high {
+            if is_from(format, at, num, den) {
+                low = at;
+            } else {
+                high = at;
             }
         }
+        turn += 1;
     }
     while high - low > 1 {
         let middle = low + (high - low) / 2;
-        if at_most(&units_of(format, middle, den), &value) {
+        if is_from(format, middle, num, den) {
             low = middle;
         } else {
             high = middle;
         }
     }
-    let both = plus(&units_of(format, low, den), &units_of(format, low + 1, den));
-    let twice = times(&value, 2, 0);
-    let up = if low % 2 == 1 { at_most(&both, &twice) } else { !at_most(&twice, &both) };
-    if up { low + 1 } else { low }
+    if is_nearer_next(format, low, num, den) { low + 1 } else { low }
 }

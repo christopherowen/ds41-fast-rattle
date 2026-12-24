@@ -9,8 +9,8 @@ ghost {
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.Option use some };
 
-use crate::big::times;
-use crate::nearest::{nearest, Format, DOUBLE, SINGLE};
+use crate::big::{times, times_long};
+use crate::nearest::{guess, nearest, Format, DOUBLE, SINGLE};
 use crate::number::{read, Number};
 use crate::{Both, Size};
 use std::vec::Vec;
@@ -27,11 +27,17 @@ pub fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
 {
     let mut out = number;
     let mut left = by;
-    while left > 0 {
-        out = times(&out, 10, 0);
-        left -= 1;
+    while left >= 19 {
+        out = times_long(&out, 10_000_000_000_000_000_000);
+        left -= 19;
     }
-    out
+    let mut scale: u64 = 1;
+    let mut rest = left;
+    while rest > 0 {
+        scale *= 10;
+        rest -= 1;
+    }
+    times_long(&out, scale)
 }
 
 /// The value of the digits from a place on.
@@ -41,17 +47,27 @@ fn digits_value(digits: &[u8], from: usize) -> Vec<u32>
     ensures { big result ≡ value_after 0 (drop from digits.now) }
 {
     let mut out: Vec<u32> = Vec::new();
+    // Up to 8 digits that aren't in `out` yet, and 10 to the number of them.
+    let (mut few, mut scale, mut held): (u32, u32, usize) = (0, 1, 0);
     let mut at = from;
     while at < digits.len() {
-        out = times(&out, 10, digits[at].saturating_sub(48) as u32);
+        few = few * 10 + digits[at].saturating_sub(48) as u32;
+        scale *= 10;
+        held += 1;
         at += 1;
+        if held == 8 {
+            out = times(&out, scale, few);
+            few = 0;
+            scale = 1;
+            held = 0;
+        }
     }
-    out
+    times(&out, scale, few)
 }
 
 /// The bits without the sign, or nothing if there are too many digits.
 #[total]
-fn size_bits(format: Format, number: &Number) -> Option<u64>
+pub fn size_bits(format: Format, number: &Number) -> Option<u64>
     requires { IsUsual format.hidden format.low format.ones }
     requires { AreDigits number.now.digits × number.now.places ≤ 2 ^ 32 × number.now.exponent ≤ 1000000000000000 }
     ensures { (n : Parts) → Sees (some n) (Some number.now) → SizeOf format.hidden format.low format.ones n result }
@@ -87,7 +103,9 @@ fn size_bits(format: Format, number: &Number) -> Option<u64>
     }
     let mut one: Vec<u32> = Vec::new();
     one.push(1);
-    Some(nearest(format, &tens(digits_value(digits, from), rise), &tens(one, fall), 0))
+    let num = tens(digits_value(digits, from), rise);
+    let den = tens(one, fall);
+    Some(nearest(format, &num, &den, guess(format, &num, &den)))
 }
 
 /// The bits of the `f64` that is nearest to a number's text, and of the even one in the middle of two. What is too
