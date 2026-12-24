@@ -100,7 +100,9 @@ impl Sparse {
     fn four_wide(self, signs: [f32; RANKS]) -> Self {
         let columns = self.columns;
         let four = |row: &Vec<(usize, f32)>| {
-            let part = |(at, sign): (usize, f32)| row.iter().map(move |&(column, value)| (at * columns + column, sign * value));
+            let part = |(at, sign): (usize, f32)| {
+                row.iter().map(move |&(column, value)| (at * columns + column, sign * value))
+            };
             signs.into_iter().enumerate().flat_map(part).collect()
         };
         Self { columns: RANKS * columns, rows: self.rows.iter().map(four).collect(), powers: self.powers.clone() }
