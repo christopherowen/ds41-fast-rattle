@@ -47,8 +47,11 @@ SLOWER = int(os.environ.get('SLOWER', 1))
 SOON = 60 * SLOWER
 STRACE = os.environ.get('STRACE') or shutil.which('strace')
 
+# `start.sh` wants every session to be allowed to lock all memory, for the network cards. Here are none.
 SSH = '''#!/bin/bash
 # HOST COMMAND: the host is a directory.
+ulimit() { if [ "$*" = -l ]; then echo unlimited; else builtin ulimit "$@"; fi; }
+export -f ulimit
 export HOME="$NODES/$1"
 cd "$HOME" && exec bash -c "$2"
 '''
@@ -419,9 +422,9 @@ class Whole(unittest.TestCase):
                 f'here=$(dirname "$0")\nexec {STRACE} -D -s 0 $(< "$here/holds") -o "$here/calls" --argv0="$0" '
                 '-e trace=write,ppoll,getrandom,sendto,recvfrom,exit_group "$here/held" "$@"\n')
 
-    def calls(self):
-        """The calls of rank 0 since its start, without the end that strace gives a line on."""
-        lines = (self.home(0) / 'ds41-run' / 'calls').read_text(errors='replace').splitlines()
+    def calls(self, rank=0):
+        """The calls of a rank since its start, without the end that strace gives a line on."""
+        lines = (self.home(rank) / 'ds41-run' / 'calls').read_text(errors='replace').splitlines()
         return [line for line in lines if '(' in line]
 
     # ---- The three interfaces, whole and as streams
@@ -1061,22 +1064,56 @@ class Whole(unittest.TestCase):
 
     @unittest.skipUnless(STRACE, 'this needs strace')
     def test_held_at_the_last_order(self):
-        """Rank 0 is held for 5 seconds after it told its own mover to stop. There are only 3 for that order, and all
-        have done it when rank 0 goes on. Which one is the last is known from the start before. The request is always
-        the same, or some would take more passes than others. It may still take some tries."""
+        """Rank 0 is held after it told its own mover to stop. For 5 seconds that is within the time for this order. For 18
+        it isn't, but all have done the order when rank 0 goes on, so it has to look before it calls anyone late. Which
+        order is the last is known from the start before. The request is always the same, or some would take more passes
+        than others. It may still take some tries."""
+        # The keeper would end a held engine 10 seconds after its mover, if nobody sets this.
+        self.settings['DS41_STOP_TIMEOUT'] = '60'
         self.hold()
         self.start()
         self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
         self.stop()
-        for _ in range(6):
-            orders = sum(line.startswith('write(') for line in self.calls())
-            self.hold(f'write:delay_exit=5000000:when={orders}')
-            self.start()
-            self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
-            self.stop()
-            last = [line for line in self.calls() if line.startswith('write(3,')][-1]
-            if 'DELAYED' in last: return
-        self.fail('rank 0 was never held at its last order, so this shows nothing')
+        for seconds in 5, 18:
+            for _ in range(6):
+                orders = sum(line.startswith('write(') for line in self.calls())
+                self.hold(f'write:delay_exit={seconds}000000:when={orders}')
+                self.start()
+                self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
+                self.stop()
+                last = [line for line in self.calls() if line.startswith('write(3,')][-1]
+                if 'DELAYED' in last: break
+            else: self.fail(f'rank 0 was never held for {seconds} s at its last order, so this shows nothing')
+
+    @unittest.skipUnless(STRACE, 'this needs strace')
+    def test_others_held_at_the_last_order(self):
+        """The same for the other three. They have 8 seconds after rank 0's own mover. For 5 all ends well. For 12 rank 0
+        says who was late, after how long, and that no client was waiting any more."""
+        self.settings['DS41_STOP_TIMEOUT'] = '60'
+        self.hold()
+        self.start()
+        self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
+        self.stop()
+        for seconds in 5, 12:
+            for _ in range(6):
+                orders = sum(line.startswith('write(') for line in self.calls(2))
+                self.hold(others=[f'write:delay_exit={seconds}000000:when={orders}'])
+                self.start()
+                self.ask(random.Random(8), 'text', False, prompt='does it still work?', most=20)
+                status, said = self.call('stop.sh')
+                self.assertEqual(status, 0, said + self.logs())
+                self.nothing_runs()
+                last = [[line for line in self.calls(rank) if line.startswith('write(3,')][-1] for rank in (1, 2, 3)]
+                if all('DELAYED' in line for line in last): break
+            else: self.fail(f'they were never all held for {seconds} s at the last order, so this shows nothing')
+            if seconds == 5: self.assertNotIn('with an error', said, self.logs())
+            else:
+                self.assertRegex(self.log(0), "rank 1 doesn't answer\nengine: rank 2 doesn't answer\nengine: rank 3 "
+                                              "doesn't answer\nengine: it had [89] s to close its network cards, .* "
+                                              "No client was waiting any more\n")
+                # The others have done their order when they go on, and end well.
+                wrong = [line.split()[1] for line in said.splitlines() if ', with an error: see ' in line]
+                self.assertEqual(wrong, ['0'], said + self.logs())
 
     def test_what_is_refused(self):
         self.start()
@@ -1207,4 +1244,7 @@ if __name__ == '__main__':
     if len(sys.argv) < 2: sys.exit(__doc__)
     ENGINE = Path(sys.argv.pop(1)).resolve()
     if 'TALK' in os.environ: faulthandler.dump_traceback_later(240, repeat=True)
-    unittest.main()
+    done = unittest.main(exit=False).result
+    # A count alone hides which ones they were.
+    for test, why in done.skipped: print(f'left out: {test.id().split(".")[-1]}: {why}', file=sys.stderr)
+    sys.exit(not done.wasSuccessful())
