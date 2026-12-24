@@ -4,9 +4,10 @@
     tests/gaps.py ENGINE TOKENIZER TEXT [TOKENS...]
 
 It starts the whole engine with stand-ins for the GPUs, as `tests/whole.py` does, and with DeepSeek's tokenizer.
-For each size it stores a conversation of so many tokens, cut from the file TEXT. Then one client has a stream, and another
-one sends requests of a few words that go on from it, one after the other. The largest time between two pieces of the
-stream counts, from when such a request is sent until its answer is there, and before that for as long without one.
+For each size it stores a conversation of so many tokens, cut from the file TEXT. Then one client has a stream, and
+another one sends requests of a few words that go on from it, one after the other. The largest time between two pieces
+of the stream counts, from when such a request is sent until its answer is there, and before that for as long without
+one.
 
 The stand-ins compute almost nothing, so what is left is the engine's own time, and that of a busy computer.
 """
