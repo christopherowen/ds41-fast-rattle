@@ -211,8 +211,8 @@ Not in it yet:
   (`DS41_C1_DUAL_CONF_C` and the like), and tails from a corpus.
 - **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005
   apart. If the second and the third token are as likely as each other, either may come first.
-- **`guesses`, a request that sits out a pass.** What was learnt about it is gone, and it begins anew from its text. In the
-  C++ it stays with the request.
+- **`guesses`, a request that sits out a `plan`.** What was learnt about it is gone, and it begins anew from its text. In
+  the C++ it stays with the request. The loop names every slot that writes in each `plan`, so none of them sits out.
 - **`guesses`, numbers that aren't any.** If the drafter has no token at some place, the slot's drafts end there. If its
   answer hasn't as many numbers as were asked for, the pass has no drafts.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
