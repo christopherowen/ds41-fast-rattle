@@ -6,6 +6,7 @@ pub mod cables;
 pub mod cpu;
 pub mod drive;
 pub mod hosts;
+pub mod late;
 pub mod layout;
 mod library;
 pub mod link;

@@ -21,10 +21,13 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `broken`: a call of one rank fails, or its process dies, at COUNT places from SEED on. All four have to stop.
 - `misfit`: one rank says something that doesn't fit to the others. All have to stop with the same reason.
 - `cabling`: a cable is missing, two are swapped, or a map is wrong. Each rank at that place has to name its card.
+- `still`: a thread of SparkNet does nothing any more in one rank, as if nobody woke it (`verbs/held.py`). All four have
+  to stop, and those who wait for that rank have to name it and the cable.
 
 With `cables` the ranks are in a ring of cables. Then they use the real library of SparkNet, on the stand-in for
 libibverbs, and FOLDER needs what `four.sh` makes with its last argument. A folder in CALLS gets what each asks that
-library for, in `calls0` to `calls3`. `run.py` in `verbs` compares it with ds41-fast (`like`).
+library for, in `calls0` to `calls3`. `run.py` in `verbs` compares it with ds41-fast (`like`). All that the movers write
+to their logs goes to the file SAID, if that is set.
 
 All but `start` use `ringed bare`, which has the ring of the mover and no weights. The mover loads them first, and that
 takes a minute on a free machine and ten on a busy one. WHOLE=1 loads them in every kind.
@@ -204,6 +207,11 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
             rank.run.wait()
         rank.decides.end()
     said = [rank.why() for rank in ranks]
+    if 'SAID' in os.environ:
+        with open(os.environ['SAID'], 'a') as file:
+            for rank in ranks:
+                rank.said.seek(0)
+                file.write(f'== rank {rank.rank}, ends {codes[rank.rank]}\n{rank.said.read()}')
     subprocess.run(['rm', '-rf', place])
     return outcome, [reason(answer) for answer in last], codes, said
 
@@ -446,6 +454,23 @@ elif kind == 'cabling':
     def other_net(node): node['roce_subnets']['roceP2p1s0f1'] = '10.9.9.0/24'
     cabling('another network in one map', [2], {2: ['roceP2p1s0f1', '10.9.9.0', 'rank 1']}, rails={2: other_net})
     cabling('a rank that the map lacks', [2], {2: ['rank 2']}, rails={2: lambda node: node.update(rank=7)})
+elif kind == 'still':
+    for thread, rank in [(thread, rank) for thread in ('proxy', 'mesh') for rank in range(4)]:
+        held = {'SPARKNET_REAL': f'{folder}/verbs/sparknet_held.so', 'SPARKNET_STUCK': f'{thread}:3'}
+        # The clock goes slower for the interpreter, but not as slow as in the exam, since this waits for its end.
+        settings = {'EXAM': 'what goes'} if thread == 'proxy' else {**LIVE, 'EXAM': 'sums', 'RING_SLOW': '10'}
+        result = four('ringed', settings, {rank: held}, orders=[message(WARM)])
+        near = [other for other in range(4) if other not in (rank, rank ^ 2)]
+        if thread == 'proxy':
+            cable = f'nothing came from rank {rank} over the cable to rank {rank} ('
+            fine = all(cable in result[1][one] for one in near) \
+                and f'nothing came from rank {rank}, neither way around' in result[1][rank ^ 2] \
+                and "this rank's own thread sparknet-proxy stands still" in result[1][rank]
+        else: fine = any(f"rank {rank} didn't pass on what rank {one ^ 2} sent, over the cable" in result[1][one]
+            for one in near)
+        judge(f'the thread sparknet-{thread} of rank {rank} stands still',
+              fine and result[0] == ('failed', [0, 1, 2, 3]) and result[2] == [1] * 4, result)
+        for one in range(4): print(f'      rank {one}: {result[1][one]}', flush=True)
 elif kind == 'broken':
     # Each call that can fail, at some of the times that it is made, in one rank. `run.py` has the numbers.
     calls = {'get_device_list': 1, 'open_device': 2, 'alloc_pd': 2, 'create_cq': 9, 'reg_mr': 12, 'create_qp': 15,
