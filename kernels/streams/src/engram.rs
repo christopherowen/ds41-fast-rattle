@@ -5,7 +5,8 @@
 use crate::tools::{either, largest, scale_for, two};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, verify,
+    warp,
 };
 use ds41_common::{Grid, HIDDEN, inverse, put, take};
 
@@ -236,45 +237,31 @@ pub mod gather_coded {
     }
 }
 
-/// The value of an e4m3 code.
-#[inline(always)]
-fn value_of_code(code: u32) -> f32 {
-    let (sign, exponent, rest) = (code >> 7 << 31, code >> 3 & 15, code & 7);
-    if exponent == 15 && rest == 7 {
-        f32::NAN
-    } else if exponent == 0 {
-        let size = rest as f32 * (1.0 / 512.0);
-        if sign != 0 { -size } else { size }
-    } else {
-        f32::from_bits(sign | (exponent + 120) << 23 | rest << 20)
-    }
-}
-
 #[cuda_module]
 pub mod decode_rows {
     use super::*;
 
     /// `rt_engram_dequant_264b_to_bf16_kernel` (src/engine/07_engram_store.cuh:112): rows of 256 e4m3 codes with a
-    /// scale for each 32, as bf16.
+    /// scale for each 32, as bf16. Both slices must hold whole rows: their ratio alone also allows 33 bytes
+    /// and 32 outputs, with no room for the scales.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        33 * out.len() == 32 * rows.len(),
+        rows.len() == 264 * count, out.len() == 256 * count,
     ))]
-    pub fn decode_rows(rows: &[u8], mut out: DisjointSlice<u16>) {
-        let _ = launch;
+    #[verify(no_oob_idx(rows, out), disjoint_writes(out), writes_all_elems(out))]
+    pub fn decode_rows(rows: &[u8], out: &mut [u16], count: u32) {
+        let _ = (launch, count);
         let (row, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
-        if row * 256 >= out.len() {
-            return;
+        let at = row * 256 + thread;
+        if at < out.len() {
+            let code = rows[row * 264 + thread] as u16;
+            let scale = rows[row * 264 + 256 + thread / 32] as u32;
+            let value = convert::cvt_f32x2_f16x2(convert::cvt_rn_f16x2_e4m3x2(code)).0;
+            // Bit 22 gives 2^-127 when the exponent is zero and a quiet NaN when it is 255.
+            let special = ((scale == 0) | (scale == 255)) as u32;
+            let by = f32::from_bits(scale << 23 | special << 22);
+            out[at] = convert::f32_to_bf16_rne(value * by);
         }
-        let (code, scale) = (rows[row * 264 + thread] as u32, rows[row * 264 + 256 + thread / 32] as u32);
-        let scale = f32::from_bits(if scale == 255 {
-            0x7FC0_0000
-        } else if scale == 0 {
-            0x0040_0000
-        } else {
-            scale << 23
-        });
-        put!(out, row * 256 + thread, convert::f32_to_bf16_rne(value_of_code(code) * scale));
     }
 }

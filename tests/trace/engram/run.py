@@ -11,7 +11,8 @@ PROGRAMS holds `libibverbs.so.1` (tests/trace/verbs), `libdisk.so` (tests/trace/
 - `mover` is like `right` with `engram_disk` of `mover`, which has the memory of the GPU too. `libcuda.so.1` stands in
   for CUDA, and `libkernel.so` does what the kernel would do.
 - `broken` lets something go wrong in one rank, and looks at how all of them end.
-- `memory` looks at the memory of ranks that read COUNT times as many rows as their caches keep."""
+- `memory` looks at the memory of ranks that read COUNT times as many rows as their caches keep.
+- `gpu` is `right` followed by the two kernels on one GPU. Only the ranks get the stand-ins, not `gpu`."""
 import hashlib, os, random, re, shutil, struct, subprocess, sys, time
 
 programs, top, kind = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
@@ -144,6 +145,19 @@ def expected(folder, lines):
     subprocess.run([f"{programs}/files", what, folder, f"{folder}/script"], check=True)
     return [open(f"{folder}/expect{rank}", "rb").read() for rank in range(4)]
 
+def on_gpu(wrote, rows):
+    # The raw bytes and the headers have already been checked against files.cpp. Leave out the headers.
+    command = [f"{programs}/gpu", f"{programs}/cpp.cubin", f"{programs}/rust.cubin", str(rows)]
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as gpu:
+        for rank in wrote:
+            at = 0
+            while at < len(rank):
+                _, _, tokens = struct.unpack_from("<3I", rank, at)
+                end = at + 12 + tokens * 24 * 264
+                gpu.stdin.write(memoryview(rank)[at + 12:end])
+                at = end
+    if gpu.returncode: raise subprocess.CalledProcessError(gpu.returncode, command)
+
 def first_difference(wrote, should, lines):
     """The first fetch for which a rank has something else, and what."""
     for rank, (mine, theirs) in enumerate(zip(wrote, should)):
@@ -168,9 +182,10 @@ def failed(what, said, codes, why):
     print(f"{what}: {why}; ends {codes}")
     for text in said: print("    " + "\n    ".join(text.strip().splitlines()[-3:]))
 
+if kind == "gpu" and count < 1: sys.exit("the GPU test needs at least one script")
 folders = {version: make(version) for version in (1, 2)}
 disk = {"LD_PRELOAD": f"{programs}/libdisk.so"}
-if kind in ("right", "mover"):
+if kind in ("right", "mover", "gpu"):
     rows = 0
     # `libkernel.so` finds the stand-in for CUDA only if that is there from the start.
     kernel = f"{programs}/libcuda.so.1 {programs}/libkernel.so" if kind == "mover" else ""
@@ -184,7 +199,10 @@ if kind in ("right", "mover"):
         if os.environ.get("CLOCKS") or codes != [0] * 4: print(f"script {seed}: the latest fetch is {latest(lines)}")
         if codes != [0] * 4: failed(f"script {seed}", said, codes, "it should end well")
         elif wrote != should: failed(f"script {seed}", said, codes, first_difference(wrote, should, lines))
-        else: rows += 24 * sum(int(re.search(r"(\d+) tokens", text)[1]) for text in said)
+        else:
+            fetched = 24 * sum(int(re.search(r"(\d+) tokens", text)[1]) for text in said)
+            if kind == "gpu": on_gpu(wrote, fetched)
+            rows += fetched
     print(f"{count - bad} of {count} scripts bring the rows that ds41-fast gives, {rows} in all")
 elif kind == "memory":
     # The tables have holes where these tokens have their rows, but a hole is read like all else.
