@@ -302,3 +302,119 @@ home.port + rank as u16)
     if are_peers(found.as_slice()) && are_same(text_of(found.as_slice()).as_slice(), whole.as_slice()) {
 =>
     if are_peers(found.as_slice()) {
+----
+    if linux::setsockopt_keepalive(socket, 1, 9, Some(&[1, 0, 0, 0]), 4) != 0 {
+        return false;
+    }
+
+=>
+
+----
+    if linux::setsockopt_keepidle(socket, 6, 4, Some(&[5, 0, 0, 0]), 4) != 0 {
+=>
+    if linux::setsockopt_keepidle(socket, 6, 4, Some(&[0, 5, 0, 0]), 4) != 0 {
+----
+    if linux::setsockopt_user_timeout(socket, 6, 18, Some(&[16, 39, 0, 0]), 4) != 0 {
+        return false;
+    }
+=>
+    if linux::setsockopt_user_timeout(socket, 6, 18, Some(&[16, 39, 0, 0]), 4) != 0 {
+        return true;
+    }
+----
+        all.extend_from_copies(&[a, b, c, d, one.events, 0, 0, 0]);
+=>
+        all.extend_from_copies(&[a, b, c, d, 1, 0, 0, 0]);
+----
+        found.push(*low != 0 || *high != 0);
+=>
+        found.push(*low != 0);
+----
+        Some(now) if now < deadline => now,
+        _ => return answers(all.as_slice()),
+=>
+        Some(now) if now < deadline => now,
+        _ => 0,
+----
+    linux::ppoll(all.as_mut_slice(), those.len() as u32, Some(&mut span), 0);
+=>
+    linux::ppoll(all.as_mut_slice(), 1, Some(&mut span), 0);
+----
+        if self.say(PASSED, words, deadline) { Told::Yes } else { Told::Broken }
+=>
+        if self.say(PASSED, words, deadline) { Told::Yes } else { Told::NoSuch }
+----
+        if words.len() > MOST as usize {
+            return Told::NoSuch;
+        }
+        if self.say(PASSED, words, deadline) { Told::Yes }
+=>
+        if self.say(PASSED, words, deadline) { Told::Yes }
+----
+        if self.say(PASSED, words, deadline) {
+=>
+        if self.say(REPLY, words, deadline) {
+----
+        lists.push(words);
+    }
+    Some(lists)
+=>
+        lists.push(words);
+        break;
+    }
+    Some(lists)
+----
+        let Heard::Whole(words) = frame::take(socket, &wanted, deadline, deadline) else {
+            return None;
+=>
+        let Heard::Whole(words) = frame::take(socket, &wanted, deadline, deadline) else {
+            return Some(lists);
+----
+        if let Next::Got(_) = &next {
+            self.count_one();
+        }
+        next
+=>
+        self.count_one();
+        next
+----
+        let Some(lists) = hear_replies(self.sockets(), self.turn(), deadline) else {
+            self.close();
+            return None;
+=>
+        let Some(lists) = hear_replies(self.sockets(), self.turn(), deadline) else {
+            return None;
+----
+            return None;
+        };
+        self.count_one();
+        Some(lists)
+=>
+            return None;
+        };
+        Some(lists)
+----
+        self.hear_at(rank as usize - 1, REPLY, first, last)
+=>
+        self.hear_at(0, REPLY, first, last)
+----
+        let next = self.hear_at(0, PASSED, first, last);
+=>
+        let next = self.hear_at(0, PASSED, last, last);
+----
+            Heard::Nothing => Next::Nothing,
+            Heard::Broken => {
+                self.close();
+                Next::Broken
+=>
+            Heard::Nothing => Next::Nothing,
+            Heard::Broken => {
+                Next::Broken
+----
+        match frame::take(self.sockets()[place], &wanted, first, last) {
+            Heard::Whole(words) => Next::Got(words),
+            Heard::Nothing => Next::Nothing,
+=>
+        match frame::take(self.sockets()[place], &wanted, first, last) {
+            Heard::Whole(words) => Next::Got(words),
+            Heard::Nothing => Next::Broken,

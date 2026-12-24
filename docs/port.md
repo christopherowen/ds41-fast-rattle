@@ -20,9 +20,9 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | ---: | :--- | :--- | :--- |
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
-| 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
+| 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`, with the slabs of pages that have memory, and `slabs`, which says when they get it and lose it. The calls that map it are the mover's |
 | 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. Left: which checkpoints of a cancelled slot stay exact. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
-| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, and `links` the TCP connections: the start, votes, gathers and commands. Left: the same over RDMA |
+| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp`, `04_net_helpers.cuh`, `06_cluster_mesh.cuh` | `wire` has all messages, and `links` the TCP connections: the start, votes, gathers and orders. `crew` has what a rank does with an order and its answers. The original's own messages [aren't needed to run](#what-the-ranks-say-to-each-other) |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the calls to `io_uring`, the Engram reader's timeouts and its probe of the disk, the process that moves the data of the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 251 of the 614 that ds41-fast launches: all of the ring's, the LM head's, the vision's, the drafter's body's and those of a slot's state, and a part of the streams'. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. Left: see below |
@@ -59,7 +59,26 @@ Not in it yet:
   same. `plan` makes the groups of the prompts.
 - Values of tool parameters that aren't text. `answers` leaves them to a trait, `Tidy`, which the package that reads JSON
   has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
-- The other ranks. `links` brings a message to them, but nothing calls it from the step loop yet.
+- The other ranks. `links` brings an order to them, and `crew` knows what to do with it, but nothing calls them from the
+  step loop yet.
+
+## What the ranks say to each other
+
+In ds41-fast rank 0 describes each piece of work in a format of its own: a forward pass, a reset, an image, a grammar's
+masks, a change of the pages' memory, and 20 more. Each rank turns that into work for its GPU. Here rank 0 decides all of
+it and writes an order for its mover (`orders`). It sends the same words to the other ranks, which pass them on. So these
+formats aren't needed to run. `wire` has them all, with proofs, and `tests/wire_diff.cpp` compares them, since they were
+the best description of what the ranks have to know. But only this is used in the engine:
+
+- `wire::words`, how words lie in bytes;
+- `wire::handshake` and `wire::agreement`, what the ranks say when they meet.
+
+`links::commands` sends the original's commands, and only `tests/links_run` calls it. `wire::order` and `wire::defer`, which
+command goes over RDMA and which one waits for the next, have no use either: every order goes over TCP, and each has its
+answer before the next one.
+
+Nothing of the original's protocol is left out but its way through RDMA buffers (`CtrlRxBuffer`, `parse_verbs_csv`,
+`parse_rdma_ctrl_str`, `parse_ctrl_coalesce_trunc_str`), for the same reason.
 
 ## Where it differs from the C++ on purpose
 
@@ -174,6 +193,23 @@ Not in it yet:
 - **`links`, who comes first.** Rank 0 lets the workers in in the order of their ranks. The C++ takes them as they come.
 - **`links`, the list of ranks.** It has to be as it would be printed: no blanks, no comma at the end, and nothing after
   a port. The C++ accepts these.
+- **`links`, a computer that is gone.** All sockets have keepalive and `TCP_USER_TIMEOUT`, so a rank that says nothing
+  because its computer lost power is noticed after about 10 seconds, also while nobody waits for a message. If something
+  is sent to it in that time, it can take longer, up to 15 seconds in the tests. The C++ has neither. There it shows at
+  the next message, or never if the worker only listens.
+- **`crew`, an order that some rank has no memory for.** The answer of each rank has the memory that is left there, so
+  rank 0 knows the least of all. In the C++ all ranks vote yes or no, and each measures its own.
+- **`pool`, which page is free next.** The one that was freed last, and those of a new slab after all others. The C++
+  takes the lowest. So which slabs become empty can differ.
+- **`slabs`, what stays in reserve.** Nothing. The C++ keeps 64 pages with memory for copies before a write
+  (`kForkReservePages`), and asks before each pass if the pages for it have memory. Here a request has all pages that it
+  can come to need, with memory, from its start.
+- **`admit`, memory for what is shared.** There is memory for the pages of all requests that run as if they shared none,
+  so that one can always start over. The C++ maps only the pages in use, so it needs less if many requests share a long
+  prompt. It is never more than all pages.
+- **`slabs`, after a refusal.** The C++ asks again with the same slabs at every admission. `slabs` asks only for fewer, or
+  when some rank has more memory than it had.
+- **`slabs`, while a long chunk is stopped.** Slabs may be given back then too. The C++ waits for the chunk's end.
 
 ## What Rattle and its ARM64 backend still lack for this
 

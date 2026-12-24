@@ -110,3 +110,25 @@ begun: None
             return true;
         }
         self.engine.evict(slot)
+----
+        Loop { engine: Engine::bare(count, capacity, slab), begun: None }
+=>
+        Loop { engine: Engine::new(count, capacity), begun: None }
+----
+        self.engine.add_slab(slab)
+=>
+        self.engine.take_slab(slab)
+----
+        self.engine.add_slab(slab)
+=>
+        self.begun = None;
+        self.engine.add_slab(slab)
+----
+        self.engine.take_slab(slab)
+=>
+        self.engine.take_slab(slab / 2)
+----
+        self.engine.take_slab(slab)
+=>
+        self.engine.take_slab(slab);
+        true

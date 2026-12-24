@@ -1,0 +1,154 @@
+short: floor as u64 + 1024 }
+=>
+short: floor as u64 }
+----
+if self.config.first == 0 { 1 } else { self.config.first })
+=>
+self.config.first)
+----
+        if lacks == 0 {
+            return Vec::new();
+        }
+
+=>
+
+----
+        if self.allows(all.len(), free) {
+            return all;
+        }
+
+=>
+        if self.allows(all.len(), free) {
+            return all;
+        }
+        if self.config.more == 0 {
+            return all;
+        }
+
+----
+        let few = choose(backing, pages, lacks, 0);
+=>
+        let few = choose(backing, pages, lacks, 1);
+----
+        if self.allows(few.len(), free) {
+            return few;
+        }
+        Vec::new()
+=>
+        few
+----
+        let all = choose(backing, pages, lacks, self.config.more);
+=>
+        let all = choose(backing, pages, lacks + 64, self.config.more);
+----
+        self.grown = Some(now);
+=>
+        self.grown = Some(now);
+        self.refused = None;
+----
+        self.refused = Some(Refused { slabs, free });
+=>
+        self.refused = Some(Refused { slabs, free: 0 });
+----
+        self.refused = None;
+=>
+        self.grown = None;
+----
+        if !short && self.is_recent(now) {
+=>
+        if self.is_recent(now) {
+----
+        let short = free < self.config.short;
+=>
+        let short = free <= self.config.short;
+----
+        let keep = if short || idle { 0 } else { self.config.more as usize };
+=>
+        let keep = if idle { 0 } else { self.config.more as usize };
+----
+        if !short && empty <= keep + self.config.slack as usize {
+=>
+        if !short && empty < keep + self.config.slack as usize {
+----
+        let least = if short { 1 } else { self.config.least as usize };
+=>
+        let least = if short { 0 } else { self.config.least as usize };
+----
+        let lose = if left < over { left } else { over };
+=>
+        let lose = left;
+----
+        spare(backing.mapped.as_slice(), used, empty - lose)
+=>
+        spare(backing.mapped.as_slice(), used, 0)
+----
+            Some(last) => slabs < last.slabs as usize || last.free < free,
+=>
+            Some(last) => slabs <= last.slabs as usize || last.free < free,
+----
+            Some(last) => slabs < last.slabs as usize || last.free < free,
+            None => true,
+=>
+            Some(last) => slabs < last.slabs as usize || last.free <= free,
+            None => true,
+----
+            Some(grown) => now < grown || now - grown < self.config.pause,
+=>
+            Some(grown) => now >= grown && now - grown < self.config.pause,
+----
+                left = if left < has { 0 } else { left - has };
+=>
+                left -= if left < has { left } else { 1 };
+----
+            } else if extra > 0 {
+                extra -= 1;
+            } else {
+                return chosen;
+            }
+=>
+            } else {
+                return chosen;
+            }
+----
+        if !*has_memory {
+            if left > 0 {
+=>
+        if *has_memory {
+            if left > 0 {
+----
+            chosen.push(slab);
+        }
+        slab += 1;
+=>
+            chosen.push(slab);
+            slab += 1;
+        }
+----
+    let start = slab as u64 * size as u64;
+=>
+    let start = slab as u64 * size as u64 + 1;
+----
+    (if (size as u64) < left { size as u64 } else { left }) as usize
+=>
+    size as usize
+----
+            all += 1;
+            if at >= used.len() || !used[at] {
+=>
+            all += 1;
+            if at < used.len() && !used[at] {
+----
+        if mapped[at] && (at >= used.len() || !used[at]) {
+=>
+        if mapped[at] {
+----
+            if stay > 0 {
+                stay -= 1;
+            } else {
+                spare.push(at as u32);
+            }
+=>
+            if stay > 0 {
+                stay -= 1;
+            }
+            spare.push(at as u32);

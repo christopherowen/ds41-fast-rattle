@@ -91,29 +91,29 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
         newest.push(time);
 
 ----
-        let entries = (5 * capacity as u64 + 1) / 2;
+    let entries = (5 * capacity as u64 + 1) / 2;
 =>
-        let entries = 5 * capacity as u64 / 2;
+    let entries = 5 * capacity as u64 / 2;
 ----
-        let pages = (entries + 63) / 64 + 4 * count as u64;
+    ((entries + 63) / 64 + 4 * count as u64) as u32
 =>
-        let pages = (entries + 63) / 64;
+    ((entries + 63) / 64) as u32
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.promised() + end as u64 > self.capacity as u64 {
+        self.promised() + end as u64 > self.capacity as u64
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() >= self.count as usize {
+        self.active.len() >= self.count as usize
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 >= self.capacity as u64
 ----
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
-        if self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        self.active.len() + self.parked.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 ----
 victim(self.parked.as_slice(), self.keep(choices, choice))
 =>
@@ -351,4 +351,54 @@ donor: donor as u64, shared: tokens / 128 * 128 });
 
 =>
         self.slots.truncate(slot as usize, tokens);
+----
+        if self.slots.pages() < self.wanted() + self.slots.backing().slab as usize {
+            return false;
+        }
 
+=>
+        
+----
+self.slots.pages() < self.wanted() + self.slots.backing().slab as usize
+=>
+self.slots.pages() < self.wanted()
+----
+            || self.wanted() + fork_pages(0, end) > self.slots.pages()
+=>
+            || false
+----
+            || self.wanted() + fork_pages(0, end) > self.slots.pages()
+=>
+            || fork_pages(0, end) > self.slots.pages()
+----
+            || self.wanted() + fork_pages(0, end) > self.slots.pages()
+=>
+            || self.wanted() + fork_pages(0, end) >= self.slots.pages()
+----
+            all += fork_pages(0, self.active[at].end);
+=>
+            all = fork_pages(0, self.active[at].end);
+----
+        while at < choices.len() && !self.usable(choices[at], end) {
+=>
+        while at < choices.len() && self.usable(choices[at], end) {
+----
+        let more = if takes < free { 0 } else { takes - free };
+=>
+        let more = 0;
+----
+        let enough = if wanted < there { 0 } else { wanted - there };
+=>
+        let enough = 0;
+----
+        if more < enough { enough } else { more }
+=>
+        more + enough
+----
+            slots: Slots::bare(pages_for(count, capacity), slab, count as usize),
+=>
+            slots: Slots::bare(pages_for(count, capacity), 1, count as usize),
+----
+    ((entries + 63) / 64 + 4 * count as u64) as u32
+=>
+    ((entries + 63) / 64 + 3 * count as u64) as u32

@@ -192,3 +192,91 @@ self.pool.fork(to, from, whole, held)
             copies.push(Copied { from: first, to: last });
         }
         Some(copies)
+----
+            if self.holders[page] > 0 {
+                return true;
+=>
+            if self.holders[page] > 1 {
+                return true;
+----
+while page < self.holders.len() && page < start + size {
+=>
+while page < self.holders.len() && page + 1 < start + size {
+----
+        let start = slab as usize * size;
+=>
+        let start = slab as usize * size + 1;
+----
+|| self.backing.mapped[slab as usize] {
+            return false;
+=>
+{
+            return false;
+----
+|| !self.backing.mapped[slab as usize] || self.in_use(slab) {
+=>
+|| self.in_use(slab) {
+----
+|| !self.backing.mapped[slab as usize] || self.in_use(slab) {
+=>
+|| !self.backing.mapped[slab as usize] {
+----
+        self.backing.away = away;
+
+=>
+        
+----
+        self.backing.mapped[slab as usize] = true;
+
+=>
+        
+----
+        self.backing.mapped[slab as usize] = false;
+
+=>
+        
+----
+        self.backing.away.extend_from_copies(gone.as_slice());
+
+=>
+        
+----
+        free.extend_from_copies(self.free.as_slice());
+        self.free = free;
+=>
+        self.free = free;
+----
+        let (gone, free) = split(self.free.as_slice(), self.backing.slab, slab);
+        self.free = free;
+=>
+        let (gone, _) = split(self.free.as_slice(), self.backing.slab, slab);
+----
+        if *page / size == slab {
+=>
+        if *page / size <= slab {
+----
+            outside.push(*page);
+=>
+            inside.push(*page);
+----
+    (inside, outside)
+
+=>
+    (outside, inside)
+
+----
+        pool.backing = Backing { slab, mapped, away };
+=>
+        pool.backing = Backing { slab, mapped, away: Vec::new() };
+----
+(pages as u64 + (slab as u64 - 1)) / slab as u64
+=>
+pages as u64 / slab as u64
+----
+            mapped.push(false);
+=>
+            mapped.push(true);
+----
+        self.holders.len() - self.backing.away.len()
+=>
+        self.holders.len()

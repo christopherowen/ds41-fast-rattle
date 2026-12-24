@@ -348,3 +348,26 @@ held < job.prompt && job.prompt >= least
 held < job.prompt && job.prompt - held >= least
 =>
 held < job.prompt && job.prompt - held > least
+----
+            inner: Loop::bare(count, capacity, slab),
+=>
+            inner: Loop::bare(capacity, count, slab),
+----
+        self.inner.add_slab(slab)
+=>
+        self.inner.take_slab(slab)
+----
+        self.inner.add_slab(slab)
+=>
+        self.owed = false;
+        self.inner.add_slab(slab)
+----
+        self.inner.take_slab(slab)
+=>
+        self.inner.take_slab(slab);
+        false
+----
+        self.inner.take_slab(slab)
+=>
+        self.started = None;
+        self.inner.take_slab(slab)

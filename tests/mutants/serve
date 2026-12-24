@@ -354,3 +354,37 @@ Some(Job { id, prompt: text.len() as u32, end, stop })
 =>
         self.memory.evict(slot);
         false
+----
+        let mut engine = Engine::new(count, capacity);
+        engine.memory = Memory::bare(count, capacity, slab);
+=>
+        let mut engine = Engine::new(count, capacity);
+----
+        engine.memory = Memory::bare(count, capacity, slab);
+=>
+        engine.memory = Memory::bare(count, slab, capacity);
+----
+        self.memory.add_slab(slab)
+=>
+        self.memory.add_slab(slab + 1)
+----
+        self.memory.add_slab(slab)
+=>
+        self.memory.take_slab(slab)
+----
+        self.memory.take_slab(slab)
+=>
+        self.memory.add_slab(slab)
+----
+        self.memory.take_slab(slab)
+=>
+        self.memory.take_slab(slab) || true
+----
+        let choices = self.sensible(choices, prompt);
+        self.memory.lacks(choices.as_slice(), prompt.len() as u32 + most)
+=>
+        self.memory.lacks(choices, prompt.len() as u32 + most)
+----
+        self.memory.lacks(choices.as_slice(), prompt.len() as u32 + most)
+=>
+        self.memory.lacks(choices.as_slice(), prompt.len() as u32)

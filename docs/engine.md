@@ -36,7 +36,8 @@ and decides alike, and much of its protocol checks that they still agree.
 
 `crew` has this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
 them hasn't got yet, but for `Load`, and for each `Map` that one of them had no memory for, with its `Unmap`. After those two
-all ranks have the same slabs again. (Not written.)
+all ranks have the same slabs again. It also proves that nothing goes out before all have answered, and that while rank 0
+waits, there is somebody whose answer is missing.
 
 ## What an engine knows
 
@@ -102,14 +103,25 @@ Both are ported, and `begin` is where they would come in.
 
 ## The memory of the pages
 
-The pool only gives out pages that have memory. It begins with none, `add_slab` gives it the pages of one more slab after
-a `Map`, and `take_slab` takes them back before an `Unmap`, if none of them is in use. So no pass can ever name a page
-without memory, and a refused `Map` leaves no request behind with pages that it can't use.
+The device maps memory behind whole slabs of pages. `pool` gives out only pages that have some: a page of another slab is
+never free, and in no table. So whatever happens to a `Map`, no request has a page that it can't use.
 
-`slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
-rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
-nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
-left. (Not written.)
+- The engine begins without memory (`Stepper::bare`). `slabs` says which slabs to `Map` at the start (`first`).
+- Before a request is admitted, `Stepper::engine().lacks` says how many pages more need memory for the first of its
+  choices that is possible, and `slabs::wanted` which slabs to `Map` for that: the lowest, and two to spare. Once all
+  ranks have done it, each goes to `add_slab`, and the request to `submit`.
+- After `Full` the engine says so to `slabs` and asks again. First it gets fewer slabs, without the two to spare. If that
+  is refused too, there are none to ask for. Then the request goes to `submit` as it is. Parked slots are evicted for it
+  if that makes room. If not even all of them would, it is refused, and waits until a request ends, or gets an error if
+  none runs. `slabs` doesn't ask for as many again before some rank has more memory, or slabs were given back.
+- Between two passes `slabs::spare` says which slabs may go: when no request runs, or too many are empty, but not within
+  two seconds after some got memory. If a rank is short of memory, all empty ones go at once, but one stays. Each goes to
+  `take_slab` first, and only then comes the `Unmap`, so none of its pages is given out in between.
+
+A request gets all pages that it can come to need when it is admitted, so nothing that runs needs a slab later. But
+requests may share pages, and one that starts over shares none. So there is always memory for all that the requests want
+that run, as if they shared nothing: a request isn't admitted without, and `take_slab` refuses a slab that is needed for
+it, or that has a page in any table. That a request which starts over has room is proved from this.
 
 ## The HTTP side
 
