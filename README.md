@@ -238,6 +238,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
 | `drive` | 18 of 18 | |
+| `guesses` | 34 of 34 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
 | `stage` | 62 of 62 | |
