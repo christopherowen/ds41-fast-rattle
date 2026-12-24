@@ -99,7 +99,7 @@ def _(rng, offset, rows):
 @test('unpack_rows', cases=[dict(it, width=w) for it in SPANS for w in (640, 2560)] + [dict(offset=258, rows=790, width=33, grid=96)], flips=12)
 def _(rng, offset, rows, width, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, width)), values=quads(rng, (rows, width)))
-    return b, Call('rt_cyclic4_unpack_bf16_rows_kernel', grid, 256, ['packed', 'values', offset, rows, stride, width * 8]), Call('unpack_rows', grid, 256, [Slice('packed'), Slice('values'), offset, stride, width])
+    return b, Call('rt_cyclic4_unpack_bf16_rows_kernel', grid, 256, ['packed', 'values', offset, rows, stride, width * 8]), Call('unpack_rows', grid, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, width])
 
 
 @test('unpack_word_rows', cases=[dict(it, width=w) for it in SPANS for w in (1, 4, 512, 2048)] + [dict(MANY, width=2048)], flips=12)
@@ -116,13 +116,13 @@ def _(rng, offset, rows, rank):
 
 @test('pack_best', cases=[dict(cpp='rt_cyclic4_pack_idx_topk_kernel'), dict(cpp='rt_p15q_idx_a2a_pack_topk_kernel'), dict(cpp='rt_cyclic4_pack_idx_topk_kernel', n=492, grid=96)])
 def _(rng, cpp, n=21, grid=7):
-    b = dict(best=quads(rng, (n, 128)), counts=u32(rng, n), packed=quads(rng, (n, 129))); return b, Call(cpp, grid, 256, ['best', 'counts', 'packed', n]), Call('pack_best', grid, 256, [Slice(k) for k in b])
+    b = dict(best=quads(rng, (n, 128)), counts=u32(rng, n), packed=quads(rng, (n, 129))); return b, Call(cpp, grid, 256, ['best', 'counts', 'packed', n]), Call('pack_best', grid, 256, [Slice('best'), Slice('counts'), *quarters(b, 'packed')])
 
 
 @test('unpack_best', cases=[dict(it, cpp='rt_cyclic4_unpack_idx_topk_kernel') for it in SPANS + [MANY]] + [dict(offset=0, rows=27, cpp=k) for k in ('rt_p15q_idx_a2a_unpack_topk_kernel', 'rt_p15q_idx_ag_unperm_packed_topk_kernel')])
 def _(rng, cpp, offset, rows, grid=7):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 129)), best=quads(rng, (rows, 128)), counts=u32(rng, rows))
-    return b, Call(cpp, grid, 256, ['packed', 'best', 'counts'] + [offset] * ('cyclic4' in cpp) + [rows, stride]), Call('unpack_best', grid, 256, [Slice(k) for k in b] + [offset, stride])
+    return b, Call(cpp, grid, 256, ['packed', 'best', 'counts'] + [offset] * ('cyclic4' in cpp) + [rows, stride]), Call('unpack_best', grid, 256, [Slice('packed'), *quarters(b, 'best'), Slice('counts')] + [offset, stride])
 
 
 @test('deal_queries')
@@ -352,7 +352,7 @@ def _(rng, rank, rows=560, stride=140):
 @test('unpack_rows of the window', cases=SPANS, flips=12)
 def _(rng, offset, rows):
     stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 33)), values=quads(rng, (rows, 33)))
-    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', blocks(rows * 33), 256, [Slice('packed'), Slice('values'), offset, stride, 33])
+    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', 2, 256, [Slice('packed'), *quarters(b, 'values'), offset, stride, 33])
 
 
 @test('turns', cases=[dict(copies=1), dict(copies=4)])
