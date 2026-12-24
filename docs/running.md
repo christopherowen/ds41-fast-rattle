@@ -418,7 +418,7 @@ doesn't. No Spark has run any of this yet.
 
 | File | From |
 | :--- | :--- |
-| `digests` | made along with `mover`, by `tools/mover-arm64.sh build` |
+| `digests` | made along with `mover`, by `tools/mover-arm64.sh mover` |
 | `libds41_fast_digests.so` | ds41-fast at `d29e908` with `tests/digests/ds41-fast.patch`: the README there has the commands |
 
 ds41-fast also needs its own `ds41-serve` and `cluster.conf`, as for serving. Make a copy of that `cluster.conf` as

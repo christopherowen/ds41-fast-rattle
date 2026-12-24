@@ -41,7 +41,7 @@ pub struct Passes {
     paused: Option<Paused>,
     /// For each slot the weights 1, 0, 0 and 0.
     first: Pinned<f32>,
-    /// `Rows::routes` of the last decode pass, and of how many rows. `h_tetris_eids`.
+    /// `Rows::routes` of the last decode pass, which only rank 0 reads, and of how many rows. `h_tetris_eids`.
     routes: Pinned<u16>,
     routed: Option<usize>,
 }

@@ -191,8 +191,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `drive` | 18 of 18 | |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
-| `stage` | 62 of 62 | |
-| `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `stage` | 64 of 64 | |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `engram` | 27 of 27 | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |

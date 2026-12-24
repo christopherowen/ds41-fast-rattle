@@ -285,3 +285,12 @@ if forked.slot != part.slot { longest(
 if work.kind == DECODE && rows <= ROUTES { rows as u32 }
 =>
 if work.kind == DECODE { rows as u32 }
+----
+        this.slots = without_rows(this.slots.as_slice());
+
+=>
+
+----
+rows: if kind == DECODE { rows } else { 0 },
+=>
+rows,
