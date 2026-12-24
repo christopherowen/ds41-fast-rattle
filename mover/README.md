@@ -493,7 +493,8 @@ to do for it has the package's number:
 - **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
 - **The drafter's packed matrices** (4). A `wq_b` with more than 640 words of extra exponents in a row of tiles, or a
   `wo_a` with more than 1600, has no kernel for few rows, and `Packs::new` refuses it. ds41-fast takes other kernels
-  then, on this rank alone.
+  then, on this rank alone. It also goes on without packing if memory is short or a matrix hardly gets smaller, and
+  doesn't say so. Here that is an error too.
 - **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
   one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
   different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
@@ -541,10 +542,16 @@ to do for it has the package's number:
 - The mover forgets a chunk that has stopped between two layers when its slot is cut or starts over. ds41-fast lets the
   chunk run to its end first.
 - The device isn't waited for as a whole. The mover waits for its streams.
-- A draft of more than 192 rows is made in two batches. ds41-fast has kernels for up to 256, and beyond that takes
-  others that nobody has seen work.
+- A draft of more than 192 rows is made in batches, with five guesses from 39 slots on. ds41-fast has kernels for up to
+  256 rows, and beyond that takes others that nobody has seen work. So 39 to 51 slots are one batch there and two here.
+  That costs time, but a pass with drafts has no more than 192 rows either, and so one limit does for all buffers.
+- The drafter's scores have room for 192 rows, and not for 512, and it has no room for what is never sent.
+- The drafter has tokens, positions and seeds of its own, and `Follow` still finds there what its draft had. In
+  ds41-fast they are where a pass has its own. The positions of the rows that the last layer keeps have a buffer too,
+  and don't borrow that of the windows' rows, so that each buffer has one use.
 - Rows that a slot's window still lacks before a checkpoint are made by all ranks together, as before a pass. In
-  ds41-fast each rank then makes all of them alone.
+  ds41-fast each rank then makes all of them alone. One way is enough, and it is the one that the traces compare.
+- Rows for the windows are sent from pinned memory, and in ds41-fast from vectors.
 - `Follow` is refused unless the last order that used the drafter's memory was a `Draft` for one slot. It only sends the
   token, since the seed, the temperature and the position are still there.
 
@@ -592,9 +599,21 @@ Long passes with images aren't done. They go in one batch, and two things here o
 Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
 how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
-Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the check of whole blocks
-(`verify_dspark_block_distributed`), `GLP`, `SAM_SOFT_PRIOR` and `PROPOSAL_CALIBRATE` are off in ds41-fast, and not
-here.
+Package 4 has the default way only. What is off in ds41-fast isn't here, and no order asks for it. All kernels that
+these parts launch are ported, so what they need is code in the mover, and phases in `original.cu` to compare it with:
+
+| Left out | On in ds41-fast with | What the engine needs before it can use it |
+|---|---|---|
+| Drafts with a second model, EAGLE-3 | `DS41_EAGLE3_PATH` | `load_eagle3` and `draft_eagle3_block` of `34_eagle3` (600 lines). `Load` has to get the file, and `Draft` has to say which model guesses. The kernels are in `kernels/draft_body/src/eagle.rs` |
+| The check of a draft by its tokens or as a block | `DS41_SPEC_VERIFY_MODE=token` or `block` | Most of `33_verify` (3,000 lines). `Draft` has to keep its scores, and a new order has to answer how many guesses stay and which token comes next. The kernels are in `kernels/attention/src/verify.rs`, `kernels/head/src/interval.rs` and `verdict.rs`, and `rt_dspark_local_top2_lse_kernel` in `kernels/draft_body/src/logits.rs` |
+| A direction that is taken out of the text's states, GLP | `--glp`, `--glp-alpha` | It is a part of the layers and not of the drafter: `05b_glp_fused`, and its places in `27_layer_forward` and `28_prefill_pingpong`. `Load` has to get the file and the strength, and the ranks have to compare both in `Warm`. The kernels are in `kernels/streams/src/glp.rs` |
+| Guesses that a slot's own text makes likelier | `DS41_SAM_SOFT_PRIOR=1` | `ensure_p25b_draft_scratch` and `set_p25b_draft_state` of `33_verify`, and a table for each slot in `Draft`, which the engine makes. The kernels are in `kernels/draft_body/src/extras.rs` |
+| Scales for the drafter's scores | `DS41_PROPOSAL_CALIBRATE=1` | `set_proposal_scales` of `33_verify`: two numbers in `Draft`, which the kernels read on the GPU (`kernels/draft_body/src/logits.rs`). The engine finds the numbers |
+| One exchange for the whole draft of a single slot | `DS41_DSPARK_GUMBEL_1AG=1` | Its branch in `run_chunk_head_and_rollout` of `32_dspark_draft`, and the buffers of `ensure_dspark_shortlist_scratch`. The kernels are in `kernels/draft_head/src/gather_once.rs` |
+
+`Batch::mail` is written, but the Engram has to read it to fetch the rows of guesses early. ds41-fast does that for up
+to 32 slots. `DS41_DSPARK_PREP_FAST=0`, `DS41_DSPARK_K7_PROTECT_MASK=0` and `DS41_CONC_UNIFY=0` have no counterpart
+here: the mover has the default way, and the engine chooses how many guesses it asks for.
 
 As each of the four ranks, what is ported asks CUDA for the same as ds41-fast, in all phases that both programs have, but
 for what `tests/trace/same` gives a reason for, and for [these](#what-the-comparison-found-since). `compare.py` names the phases that only one of them has: it can't compare
