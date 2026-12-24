@@ -280,7 +280,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   |---|---|---|---|
   | is held for 35 seconds in a turn, while three answers are on their way | x86-64 | 4 of 4 failed | 6 of 6 passed |
   | is held for 5 seconds right after the last order | x86-64 | 4 of 4 failed | 6 of 6 passed |
-  | gets hardly any CPU until an answer has lain there for 35 seconds | ARM64 in QEMU | 3 of 3 failed | 3 of 3 passed |
+  | gets hardly any CPU until an answer has lain there for 35 seconds | ARM64 in QEMU | 2 of 2 failed | 3 of 3 passed |
 
   - The program after it is ea193583… for x86-64 and 39c5199d… for ARM64. With the latter, the tests with a stop while
     requests are open and with a killed mover also passed, 3 times of 3 each. The other tests haven't run with it.
