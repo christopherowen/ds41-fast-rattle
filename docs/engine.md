@@ -220,7 +220,7 @@ at most one answer for each request that it sent.
   a process stays with the two: when one ends, so does the other, and both end when too little memory is free.
   `launch/stop.sh` tells that process on each node to stop. It holds the other end of the engine's standard input. So rank 0
   stops too if that process is killed. If the engine ends while requests are open, each gets an error, whatever the reason
-  is (`Door::breaks`, not written yet). The engine takes no signals: the ARM64 backend of Rattle doesn't have their calls.
+  is (`Door::breaks`). The engine takes no signals: the ARM64 backend of Rattle doesn't have their calls.
 
 Its settings are arguments, `--name value`, and `settings` reads them. Each has to be there, once: only the launcher has
 defaults. It gives all ranks the same but for `--rank`, and the ranks compare what they have to share when they meet
