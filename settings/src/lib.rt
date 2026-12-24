@@ -256,7 +256,7 @@ fn number(args: &[Vec<u8>], name: &[u8], least: u64, most: u64) -> Result<u64, W
 #[total]
 fn path(args: &[Vec<u8>], name: &[u8]) -> Result<Option<Vec<u8>>, Wrong>
     ensures none { result ≡ Ok None → Has args.now name.now [ 110, 111, 110, 101 ] }
-    ensures some { (text : _) → result ≡ Ok (Some text) → Has args.now name.now text × 0 < length text }
+    ensures some { (text : _) → result ≡ Ok (Some text) → specs.MaybeText args.now name.now (Some text) }
 {
     let text = text(args, name)?;
     if same(text.as_slice(), b"none") { Ok(None) } else { Ok(Some(text)) }

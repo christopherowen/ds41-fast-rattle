@@ -1,13 +1,12 @@
 from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Decimal use ReadsAs
 use Rattle.settings.crate.needs {𝓁} as goal
 from Rattle.settings.specs use Has, Maybe, MaybeText, Means, Number
 from Rattle.settings.types use
     CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SLOTS, TOKENIZER, TOKENS
-from native.List use length
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
@@ -42,7 +41,7 @@ maybe_is _ _ _ is_none _ none is = is_none is
 maybe_is _ _ _ _ is_some (some n) is = (is_some n is).0
 
 maybe_text : (args : List (List ℕ)) (name : List ℕ) {E : Type 0} (result : Result (Option (List ℕ)) E)
-    → (result ≡ Ok none → Has args name [ 110, 111, 110, 101 ]) → ((text : List ℕ) → result ≡ Ok (some text) → Has args name text × 0 < length text)
+    → (result ≡ Ok none → Has args name [ 110, 111, 110, 101 ]) → ((text : List ℕ) → result ≡ Ok (some text) → MaybeText args name (some text))
     → (map : Option (List ℕ)) → result ≡ Ok map → MaybeText args name map
 maybe_text _ _ _ is_none _ none is = is_none is
 maybe_text _ _ _ _ is_some (some text) is = is_some text is
