@@ -194,7 +194,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
 | `forwards` | 26 of 26 | |
-| `drive` | 21 of 21 | In one of these the first error is only that a proof no longer fits the code |
+| `drive` | 21 of 21 | |
 | `pipes` | 7 of 7 | |
 | `lead` | 10 of 10 | |
 | `stage` | 64 of 64 | |
