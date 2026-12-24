@@ -244,9 +244,9 @@ stand-in for libibverbs. ds41-fast uses the same one.
   and with which arguments. No kernel runs there.
 
 `four.py` ran on 23 December. In the exam all 144 exchanges were right. All ten starts with a misfit ended as they should. So
-did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. Two
-things haven't run yet: `start` with the weights since its first failure was corrected, and the mutants. `real.sh` ends
-without a difference on 24 December.
+did 64 starts with a failure: in 57 all four movers stopped, and in 7 the failure had a way around it or never came. On 24
+December `start` with the weights passed too, with a switch and with cables, and `real.sh` ended without a difference. The
+mutants haven't run yet.
 
 ### Sends that no run on a GPU has shown yet
 
