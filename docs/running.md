@@ -145,6 +145,33 @@ watched with it.
   `~/ds41-run`, and the same file with the map of the cables, such as `nodes-ring4.local.json`. `DS41_SPARKNET_MAP` names that
   one. The ranks follow the cables, 0, 1, 2, 3 and back to 0.
 
+### With a switch: is the network right?
+
+Each Spark has one cable to the switch, in port 0. That port is two devices, `rocep1s0f0` and `roceP2p1s0f0`, and each has an
+address in a network of its own. A switch needs no `libsparknet_roce.so` and no map. In this order, on all four nodes:
+
+1. **`rdma link`** has both devices with `state ACTIVE physical_state LINK_UP`.
+2. **`show_gids`** has both with an IPv4 address and `v2` at the same index, mostly 3. `ip link` says `mtu 9000`.
+3. **`ping -c 3 -M do -s 8972 ADDRESS`** reaches each other node at both of its addresses. If only small packets come through,
+   the switch or a node has a smaller MTU.
+4. **`ring_rank`** without a map, [see below](#trying-the-network-before-the-engine). It sends up to 12 MiB from three ranks to
+   one at the same time.
+5. **What the cards had to send again**: these numbers should be the same before and after step 4, and after the first start.
+
+   ```sh
+   cd /sys/class/infiniband/rocep1s0f0/ports/1/hw_counters        # and those of roceP2p1s0f0
+   grep . out_of_sequence packet_seq_err local_ack_timeout_err roce_adp_retrans
+   ```
+
+If they grow, the switch drops packets when all send to one. No number gets wrong by that, since the cards send them again.
+But a rank may wait 4 ms or more each time, and after seven times in vain the ranks end. `np_cnp_sent` in the same folder may
+grow: there the switch has marked packets, and the card told the sender to slow down. That is how it should be. The mover's
+packets have traffic class 0, which is also ds41-fast's default. There `DS41_RDMA_TRAFFIC_CLASS` sets another one, for a switch
+that never drops packets of some class. The port doesn't have that setting yet.
+
+Four Sparks at a switch have passed all five steps, and the mover has run there with made-up weights. None of the four numbers
+of step 5 grew.
+
 ### The cables and their addresses
 
 Four cables, in the ports of the ConnectX-7. Port 0 of each Spark goes to the next rank, and port 1 to the one before. The
@@ -259,8 +286,9 @@ done; wait
 
 Each rank does every kind of operation that the engine uses, and compares what it gets with what the others must have sent. It
 ends with `rank N: 30 lines, … all as computed`, or says what is wrong. It opens ports 29801 to 29803 on rank 0's address in
-`DS41_PEERS`. It uses the network cards, so nothing else may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries
-a ring through a switch, with the default cards.
+`DS41_PEERS`. Through a switch it also opens some of 29701 to 29711 on ranks 0 to 2. It uses the network cards, so nothing else
+may be measured there meanwhile. Without `DS41_SPARKNET_MAP` it tries a ring through a switch, always with `rocep1s0f0:3` and
+`roceP2p1s0f0:3`.
 
 What it says if the cables are wrong, and the mover too:
 
@@ -291,7 +319,8 @@ launch/start.sh --config cluster.conf --dry-run  # says what it would start, and
 | `DS41_HEALTH_TIMEOUT=…` | Only if 900 seconds until the first token aren't enough. After that `start.sh` stops all ranks. Nobody has measured how long the weights take to load, and the engine itself gives that 600 seconds |
 | `DS41_CUDA_LIB_DIR=…` | Only if `libcublasLt.so.13` isn't in `/usr/local/cuda/lib64` |
 
-What stands in the file goes before what the shell has. `launch/start.sh --help` has all settings.
+A path with a `~` has to be in quotes there: `DS41_PACK_DIR="~/packs"`. What stands in the file goes before what the shell
+has. `launch/start.sh --help` has all settings.
 
 ## 5. The start
 
@@ -324,7 +353,7 @@ differs. If a rank ends, all end, and it shows the last lines of each. The logs 
 
 Before the movers load any weights, rank 0's engine reads the tokenizer. That keeps one processor busy, and the log says
 nothing yet. DeepSeek's `tokenizer.json` takes the ARM64 engine 39 billion instructions, counted in QEMU. On a Spark that
-should be 3 to 10 seconds, but nobody has measured it there. If it takes a minute, something is wrong. The x86-64 engine
+should be 3 to 15 seconds, but nobody has measured it there. If it takes a minute, something is wrong. The x86-64 engine
 needs 0.4 seconds for the same file.
 
 Before the first pass, each mover asks cuBLASLt how to multiply, once for each number of rows from 1,025 on that a rank can
@@ -437,6 +466,12 @@ gone.
 
 `stop.sh` ends with 0 as soon as nothing runs any more. If a rank ended with an error, its line says `has ended, with an error: see`
 and the name of its log. If that log only has the lines about the network cards from above, there is nothing to do.
+
+While clients still get answers, a stop may not get through to rank 0's engine. That happens if the movers' next answer is
+always there before rank 0 has written the last tokens to its clients. New clients then wait as well. After twice
+`DS41_STOP_TIMEOUT`, which is 20 seconds without a setting, the keepers kill all processes, and `stop.sh` says `with an
+error`. Nothing runs after that, but the clients' streams just break off. We don't expect this on a Spark, where a pass
+should take much longer than that work. The next version of the engine won't have this fault.
 
 If `start.sh` ends with `it runs, but had no token within 10 seconds`, all have loaded, but each pass of the model takes longer
 than that. The engine answers `/health_generate` with 503 then, as the original does. On a Spark that would be far too slow: look

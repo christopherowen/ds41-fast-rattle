@@ -177,7 +177,9 @@ after their deadline, the latest by 0.25 s.
 come too early or are wrong, and movers break. In 20,000 runs with 384,000 orders, a third of them a `Map`, the movers of
 all ranks got the same orders, but for those of a `Map` without memory.
 
-- With bugs put in, one at a time, to see if the proofs refuse them:
+- With bugs put in, one at a time, to see if the proofs refuse them. Most of these counts were made with an older rule, which
+  also counted a bug if the proofs only missed the name of a step that the bug took away. So a number can be too high. The
+  branch `next` says for which packages that is so, and these are being run again there:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
@@ -332,8 +334,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
     starved for 30 seconds, and no answer lay there for 35, since it looks whenever it runs.
 - The ARM64 engine d6003fcb…, from 3c2b1f1a and with all proofs, ran in the same emulated computer, a `neoverse-n2`. There a
   start, a stream and a stop passed, also with the slots and the memory that `start.sh` chooses, and so did a rank 0 with
-  hardly any CPU. With DeepSeek's `tokenizer.json` it was ready after 2,253 seconds, since that computer is slow, gave the
-  answers of `tests/digests/first.py`, and stopped with 0 on all ranks. Each of these ran once.
+  hardly any CPU. With DeepSeek's `tokenizer.json` it was ready after 2,253 seconds, since that computer is slow. It answered
+  all that `tests/digests/first.py ask` asks, and stopped with 0 on all ranks. Each of these ran once.
   - An engine before it, eac73b8c…, failed that stop. It freed the vocabulary before the last order, which took more than 13
     seconds there, and so rank 3 was late. Now it gives the last order first, and leaves the freeing to Linux. No test and no
     contract would notice if somebody changed that order again.

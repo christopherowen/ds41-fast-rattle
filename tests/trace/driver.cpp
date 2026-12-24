@@ -86,6 +86,11 @@ CUresult cuCtxGetCurrent(CUcontext* out) { *out = current; return CUDA_SUCCESS; 
 CUresult cuCtxSetCurrent(CUcontext context) { current = context; return CUDA_SUCCESS; }
 CUresult cuCtxSetFlags(unsigned) { return CUDA_SUCCESS; }
 CUresult cuCtxGetDevice(CUdevice* out) { *out = 0; return CUDA_SUCCESS; }
+// The same number as `cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags` in `runtime.cpp`, and as made up.
+CUresult cuOccupancyMaxActiveBlocksPerMultiprocessor(int* blocks, CUfunction, int, size_t) {
+    *blocks = 4;
+    return CUDA_SUCCESS;
+}
 CUresult cuCtxGetApiVersion(CUcontext, unsigned* version) { *version = CUDA_VERSION; return CUDA_SUCCESS; }
 CUresult cuCtxGetLimit(size_t* value, CUlimit) { *value = 0; return CUDA_SUCCESS; }
 CUresult cuCtxSetLimit(CUlimit limit, size_t value) {

@@ -38,6 +38,8 @@ const MOST_ROOM: c_int = 1;
 const SPLIT_K: c_int = 2;
 /// `CUBLASLT_ALGO_CONFIG_ID` and those after it, which say how a way multiplies.
 const SETTINGS: std::ops::Range<c_int> = 0..9;
+/// The bytes of each. The inner shape and the cluster's shape are `uint16_t`, and the library refuses any other size.
+const SETTING_BYTES: [usize; SETTINGS.end as usize] = [4, 4, 4, 4, 4, 4, 4, 2, 2];
 
 type Status = c_int;
 type Set = unsafe extern "C" fn(*mut c_void, c_int, *const c_void, usize) -> Status;
@@ -247,14 +249,12 @@ impl Library {
     }
 
     fn setting(&self, algorithm: &Algorithm, what: c_int) -> Result<u32> {
-        let (mut value, mut written) = (0u32, 0);
-        // SAFETY: there is room for the four bytes that each of these settings has, and it is told so.
-        let status = unsafe {
-            (self.calls.setting)(algorithm, what, (&raw mut value).cast(), size_of::<u32>(), &mut written)
-        };
-        good(status, "a setting")?;
-        check!(written == size_of::<u32>(), "cuBLASLt: setting {what} has {written} bytes");
-        Ok(value)
+        let (mut value, mut written, bytes) = ([0; size_of::<u32>()], 0, SETTING_BYTES[what as usize]);
+        // SAFETY: there is room for the two or four bytes that each of these settings has, and it is told how many.
+        let status = unsafe { (self.calls.setting)(algorithm, what, value.as_mut_ptr().cast(), bytes, &mut written) };
+        good(status, &format!("setting {what}"))?;
+        check!(written == bytes, "cuBLASLt: setting {what} has {written} bytes");
+        Ok(u32::from_le_bytes(value))
     }
 
     /// Multiplies. `launch_prefill_cublaslt_mxfp8_single` and `launch_prefill_cublaslt_bf16_single`. `room` has
