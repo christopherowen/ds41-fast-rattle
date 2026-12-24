@@ -51,7 +51,7 @@ pub(crate) struct Setting {
     turn: Option<usize>,
 }
 
-/// `encode_normalized`: the prompt for a conversation that `normalize` put in order. `effort` counts if the model is to
+/// `encode_normalized`: the prompt for a conversation whose messages are in order. `effort` counts if the model is to
 /// think, and is from 1 to 100.
 ///
 /// No text of a user, a system message or a tool can pass for a special token. `apart` says it so: two conversations
@@ -59,7 +59,7 @@ pub(crate) struct Setting {
 /// message. `bare` is what is left without these texts. What the model said before keeps its tokens for places in
 /// images, and no others: see `push_content`.
 ///
-/// `places` says that the prompt has a place for each image of `image_order`, and no others.
+/// `places` says that the prompt has a place for each image of the messages, and no others.
 #[total]
 pub fn encode(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, Wrong>
     ensures { result ≡ encoded messages.now thinking effort }

@@ -10,6 +10,7 @@ pub mod Fixed
 pub mod Floats
 pub mod Goals
 pub mod Near
+pub mod Plain
 pub mod Texts
 pub mod Whole
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le)

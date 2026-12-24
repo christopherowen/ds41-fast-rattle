@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "tokens_run",
     deps = [
+        "//lists",
         "//calls",
         "//tokens",
         "@rattle//library/std",

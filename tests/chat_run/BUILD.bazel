@@ -5,6 +5,7 @@ rattle_binary(
     name = "chat_run",
     deps = [
         "//chat",
+        "//lists",
         "//tokens",
         "@rattle//library/std",
     ],

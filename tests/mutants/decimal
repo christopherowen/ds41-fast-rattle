@@ -145,17 +145,17 @@ ones: 254 }
 =>
     let above = plus(&below, &scales.unit);
 ----
-        low = low_from(bits, &scales, low * 10);
+        low /= 10;
 =>
-        low = low_from(bits, &scales, low);
+        low = low / 10 + 1;
 ----
     while at_most(&times_long(&scales.unit, low + 1), &scales.value) {
 =>
     while !at_most(&scales.value, &times_long(&scales.unit, low + 1)) {
 ----
-    let after = times(&scales.after, 10, 0);
+    let unit = times(&scales.unit, 10, 0);
 =>
-    let after = times(&scales.after, 9, 0);
+    let unit = times(&scales.unit, 9, 0);
 ----
     Some(Size { negative: number.negative, bits })
 =>
@@ -224,19 +224,17 @@ const POINT: usize = 33;
 =>
     nearest(DOUBLE, &den, &num, guess_quotient(part, all))
 ----
-        if !at_most(&units_of(format, guess, den), &value) {
-            high = guess;
-        } else {
-            low = guess;
-=>
-        {
-            low = guess;
-----
-            if !at_most(&units_of(format, guess + 1, den), &value) {
-                high = guess + 1;
+            if at_most(&units_of(format, at, den), &value) {
+                low = at;
+            } else {
+                high = at;
             }
 =>
-            high = guess + 1;
+            low = at;
+----
+        if low < at && at < high {
+=>
+        if low < at {
 ----
         scale *= 2;
 =>
@@ -251,3 +249,69 @@ const POINT: usize = 33;
         push_digits(out, count - 1, n / 10);
 =>
         push_digits(out, count - 1, n);
+----
+        best = Short { digits, place: scales.place };
+=>
+        best = Short { digits, place: scales.place + 1 };
+----
+    'down: while low > 0 && !at_most(&times_long(&scales.unit, low), &scales.value) {
+        low -= 1;
+    }
+=>
+    while low > 100_000_000_000_000_000 {
+        low -= 1;
+    }
+----
+    while at_most(&times_long(&unit, 100_000_000_000_000_000), &value) {
+=>
+    while at_most(&times_long(&unit, 1_000_000_000_000_000_000), &value) {
+----
+        out = times(&out, 1_000_000_000, 0);
+        left -= 9;
+=>
+        out = times(&out, 1_000_000_000, 0);
+        left -= 8;
+----
+            out = times(&out, scale, few);
+            few = 0;
+=>
+            out = times(&out, scale, few);
+            few = 1;
+----
+            is = left < right;
+=>
+            is = left <= right && is;
+----
+const FEW: u64 = 1_000_000_000_000_000;
+=>
+const FEW: u64 = 1_000_000_000_000_000_000;
+----
+            value = few_tens(value, zeros + 1)? + digit;
+=>
+            value = few_tens(value, 1)? + digit;
+----
+    if up < down + 77 || up > down + 692 {
+=>
+    if up < down || up > down + 692 {
+----
+    if up < down + 77 || up > down + 692 {
+=>
+    if up < down + 77 || up > down + 750 {
+----
+        (400 + zeros as u64, number.places as u64 + number.exponent)
+=>
+        (400 + zeros as u64 + number.exponent, number.places as u64)
+----
+    if digits.len() > MOST_DIGITS {
+        return None;
+    }
+    let mut value: u64 = 0;
+=>
+    let mut value: u64 = 0;
+----
+    if bits == INFINITE {
+        return Some(Written { negative, meant: Meant::Infinite });
+    }
+    Some(Written { negative, meant: Meant::Fewest(shortest(bits)) })
+=>
+    Some(Written { negative, meant: Meant::Fewest(shortest(bits)) })
