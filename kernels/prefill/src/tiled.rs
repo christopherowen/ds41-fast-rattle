@@ -198,6 +198,7 @@ macro_rules! up {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(384, 1)]
+            // No grid in the contract: the number of tasks is on the GPU, in the only element of `count`.
             #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), dynamic_shared = $bytes, requires = (
                 x_stride > 0, count.len() == 1, shares.len() == rows.len(), w1.len() == w3.len(),
             ))]
@@ -436,6 +437,7 @@ pub mod up_team {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(512, 1)]
+    // No grid in the contract: the number of tasks is on the GPU, in the only element of `count`.
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 90368, requires = (
         x_stride > 0, count.len() == 1, shares.len() == rows.len(), w1.len() == w3.len(),
     ))]

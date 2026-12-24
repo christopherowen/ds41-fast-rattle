@@ -236,6 +236,7 @@ pub mod many {
     /// row `tile_row` of its rows on. Block x has columns from 256 x on.
     #[kernel(launch_context = launch)]
     #[launch_bounds(512)]
+    // No grid in the contract for the tiles: their number is on the GPU, in the only element of `count`.
     #[launch_contract(domain = 2, coordinates = u32, block = (512, 1, 1), dynamic_shared = 65536, requires = (
         rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, w.len() == w_scales.len(),
         width <= 256 * grid.x,

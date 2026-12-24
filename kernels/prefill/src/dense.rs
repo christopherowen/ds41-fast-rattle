@@ -110,7 +110,10 @@ macro_rules! dense {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (high > 0))]
+            // One group along y: each has `high` rows of blocks, and only the launch says how many groups there are.
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+                high > 0, m <= 64 * high, high <= grid.y, n <= 4 * grid.x,
+            ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16],
                 $(mut $out: DisjointSlice<$of, Grid>,)* m: u32, n: u32, k: u32, w_row: u32, w_column: u32,
@@ -321,7 +324,7 @@ pub mod shared {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        codes.len() == 4 * m * n, scales.len() == 2 * m * n,
+        codes.len() == 4 * m * n, scales.len() == 2 * m * n, n <= grid.x, m <= 64 * grid.y,
     ))]
     pub fn shared_gate(
         x: &[Quad], x_scales: &[u32], w1: &[Quad], w1_scales: &[u32], w3: &[Quad], w3_scales: &[u32],
@@ -443,7 +446,7 @@ macro_rules! narrow {
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
-                x.len() == 8 * m * k, w.len() == 16 * n * k, y.len() == m * n, n <= 64 * grid.x, m <= 64 * grid.y,
+                x.len() == 8 * m * k, w.len() == 16 * n * k, y.len() == m * n, n <= 32 * grid.x, m <= 64 * grid.y,
             ))]
             pub fn $name(x: &[Quad], w: &[Quad], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, k: u32, scale: f32) {
                 static mut P: SharedArray<u32, 8192, 16> = SharedArray::UNINIT;

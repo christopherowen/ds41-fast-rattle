@@ -3,12 +3,13 @@
 
 For each byte test this looks for the smallest grid that the kernel's `launch_contract` lets through, and launches it with
 that one instead of the test's. It has to leave what ds41-fast's kernel does. If the contract doesn't name a direction, one
-block has to do in it, and a second one must change nothing. With one block less in a direction that the contract does name, it has to leave something else in
-one of the cases, or the contract refuses more than it must. The test's own grid has to be one that the contract takes.
+block has to do in it, and a second one must change nothing. With one block less in a direction that the contract does name, it has to
+leave something else in one of the cases, or the contract refuses more than it must. The test's own grid has to be one that the contract takes.
 
 The tests say how many blocks they launch, so without this a contract could be wrong or missing and nobody would see it.
-A kernel that asks for the number of blocks in a direction may go round. That is for one_block.py, and this leaves the
-direction as it is, unless the contract names it. So it does if a comment before the contract says why it has no grid. CPP and RUST are as for ptx.py.
+A kernel that asks for the number of blocks in a direction may go round until all is done. So it also has to do with one block, unless
+the contract names the direction. If a comment before the contract says why it has no grid, this leaves the direction as it is. CPP and
+RUST are as for ptx.py.
 
 SHIFT=1 takes each contract as if it asked for one block less, and SHIFT=-1 for one more. Both have to be found, in at
 least one test of each kernel: that tries this program itself."""
@@ -23,9 +24,12 @@ def three(it): return (tuple(it) + (1, 1))[:3] if hasattr(it, '__len__') else (i
 
 def values(module, call, names, buffers):
     """The numbers that a contract may name, as the launch gives them: the lengths of slices, and the scalars."""
-    params = iter(module.params(call.name)); found = {}
-    for arg, name in zip(call.args, names, strict=True):
+    params = iter(module.params(call.name)); found = {}; args = list(call.args)
+    while len(args) > len(names):  # some tests give an empty slice as its two numbers
+        at = next(at for at, it in enumerate(args) if it is None and args[at + 1] == 0); args[at:at + 2] = [Ellipsis]
+    for arg, name in zip(args, names, strict=True):
         p = next(params)
+        if arg is Ellipsis: next(params); found[name] = 0; continue
         if isinstance(arg, ptx.Slice):
             size = p[4] if p[4] > 1 else arg.size; next(params)
             found[name] = (buffers[arg.name].nbytes - arg.offset) // size if arg.length is None else arg.length
@@ -43,14 +47,16 @@ def least(relations, known, grid, steps):
     grid = list(grid)
     for k, axis in enumerate('xyz'):
         if any(f'grid.{axis}' in it for it in relations):
-            step = steps.get(axis, 1); fits = [n for n in range(step, grid[k] + 1, step) if holds(relations, known, grid[:k] + [n] + grid[k + 1:])]
+            step = steps.get(axis, 1)
+            if not step: continue  # there may be more groups than the contract knows of
+            fits = [n for n in range(step, grid[k] + 1, step) if holds(relations, known, grid[:k] + [n] + grid[k + 1:])]
             if not fits: raise ptx.Wrong(f'no grid up to {tuple(grid)} fits {relations} with {known}')
             grid[k] = fits[0]
     return tuple(grid)
 
 def main(crate, *only):
     sys.argv = sys.argv[:1]; importlib.import_module(crate)
-    said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, *_) in kernels(crate).items()}; free = {name for name, it in kernels(crate).items() if it[2]}; bad = n = 0
+    said = {name: (names, [as_relation(it) for it in relations]) for name, (names, relations, *_) in kernels(crate).items()}; free = {name for name, it in kernels(crate).items() if it[2]}; bad = n = 0; few = set(); many = set()
     rust = ptx.Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); cuda = {}; answers = {}; code = {}
     def reads(name, what, axis):
         """Whether a kernel asks for its block's number (`ctaid`) in this direction, or for how many there are (`nctaid`)."""
@@ -79,13 +85,14 @@ def main(crate, *only):
                     known = values(rust, it, names, buffers) | dict(BLOCK=np.prod(it.block).item())
                     if not holds(relations, known, grid): wrong.append(f'{sizes}: the contract refuses the grid {grid} of the test'); continue
                     it.steps = {axis: int(known.get(step, step)) for axis, step in kernels(crate)[short][3].items()}
-                    if any(grid['xyz'.index(axis)] % step for axis, step in it.steps.items()): wrong.append(f'{sizes}: the grid {grid} of the test is no multiple of {it.steps}'); continue
+                    if any(step and grid['xyz'.index(axis)] % step for axis, step in it.steps.items()): wrong.append(f'{sizes}: the grid {grid} of the test is no multiple of {it.steps}'); continue
                     try: it.grid = least(relations, known, grid, it.steps)
                     except ptx.Wrong as error: wrong.append(f'{sizes}: {error}'); continue
                 for k, axis in enumerate('xyz'):
-                    if any(f'grid.{axis}' in r for r in relations): smaller.append((at, k)); mine[axis] = 'contract'
+                    if kernels(crate)[short][3].get(axis) == '0': mine[axis] = 'up to the launch'
+                    elif any(f'grid.{axis}' in r for r in relations): smaller.append((at, k)); mine[axis] = 'contract'
                     elif short in free: mine[axis] = 'up to the launch'
-                    elif reads(it.name, 'nctaid', axis): mine[axis] = 'round'
+                    elif reads(it.name, 'nctaid', axis): it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'round'
                     elif not reads(it.name, 'ctaid', axis): mine[axis] = 'one block does it'
                     elif grid[k] > 1: it.grid = tuple(1 if i == k else size for i, size in enumerate(it.grid)); mine[axis] = 'one block does it'
                     else: mine.setdefault(axis, None); wider.append((at, k))
@@ -106,14 +113,15 @@ def main(crate, *only):
                 except ptx.Wrong: pass
                 it.grid = full
             for at, k in smaller:
-                it = ours[at]; key = it.name, 'xyz'[k]; seen.setdefault(key, False); full = it.grid; step = it.steps.get('xyz'[k], 1)
-                if full[k] <= step or seen[key]: continue
+                it = ours[at]; key = it.name, 'xyz'[k]; seen.setdefault(key, None); full = it.grid; step = it.steps.get('xyz'[k], 1); step = step if full[k] > step else 1
+                if full[k] < 2 or seen[key]: continue
                 it.grid = tuple(n - step * (i == k) for i, n in enumerate(full))
                 try: fewer = run(rust, ours, buffers, links); seen[key] = any(not np.array_equal(fewer[b], mine[b]) for b in buffers if b not in loose)
                 except ptx.Wrong: seen[key] = True
                 it.grid = full
-        wrong += [f'one block less along {axis} changes nothing for {name}' for (name, axis), it in seen.items() if not it]; bad += bool(wrong)
+        wrong += [f'one block less along {axis} changes nothing for {name}' for (name, axis), it in seen.items() if it is False]; few |= {f'{name} {axis}' for (name, axis), it in seen.items() if it is None}; many |= {f'{name} {axis}' for (name, axis), it in seen.items() if it}; bad += bool(wrong)
         if wrong or seen: print(f'{"BAD" if wrong else "ok "} {test}: {"; ".join(grids[:4])}', *wrong[:4], sep='\n      ' if wrong else '', flush=True)
+    if few - many: print(f'One block is enough in each test, so these factors are only shown not to refuse too much: {", ".join(sorted(few - many))}')
     kinds = {}
     for name, (_, relations) in sorted(said.items()):
         if only and name not in answers: continue

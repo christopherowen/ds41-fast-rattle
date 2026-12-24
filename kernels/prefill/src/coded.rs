@@ -71,7 +71,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        state.len() == 1, floats.len() == 4 * quarter,
+        state.len() == 1, floats.len() == 4 * quarter, 4 <= grid.y,
     ))]
     pub fn encode_quarters(
         state: &[State], slab: &[Word<u8>], floats: &[u32], mut codes: DisjointSlice<[u32; 2], Grid>,
@@ -125,7 +125,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        state.len() == 1, floats.len() == 4 * quarter,
+        state.len() == 1, floats.len() == 4 * quarter, 4 <= grid.x,
     ))]
     pub fn encode_last(
         state: &[State], slab: &[Word<u8>], floats: &[u32], mut codes: DisjointSlice<u16>,
@@ -328,7 +328,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        control.len() == 1, state.len() == 1, counts.len() == 3, far_counts.len() == 4,
+        control.len() == 1, state.len() == 1, counts.len() == 3, far_counts.len() == 4, 3 <= grid.y,
     ))]
     pub fn send_lost_bits(
         control: &[Control], state: &[State], slab: &[Word<u8>], counts: &[u32], far_counts: &[u32], packed0: &[u32],
@@ -375,7 +375,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
-        control.len() == 1, state.len() == 1, count.len() == 1,
+        control.len() == 1, state.len() == 1, count.len() == 1, 3 <= grid.y,
     ))]
     pub fn take_lost_bits(
         control: &[Control], state: &[State], slab: &[Word<u8>], count: &[u32],

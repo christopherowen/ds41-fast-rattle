@@ -389,6 +389,7 @@ pub mod encode {
     /// be empty. A warp does one entry.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: a rank's entries are a number of the array `counts`, which `requires` can't name.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn place_entries(
         entries: &[u32], pages: &[i32], mut values: DisjointSlice<u32>, mut codes: DisjointSlice<u8>,

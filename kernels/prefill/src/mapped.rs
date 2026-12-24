@@ -385,7 +385,9 @@ pub mod mapped {
     /// `w_row`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 50048)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 50048, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn mapped_queries(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
         mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, w_row: u32, positions: &[i32], speeds: &[f32],
@@ -436,8 +438,10 @@ pub mod mapped {
     /// lead from one to the next.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
+    // One group along y: each has `high` rows of blocks, and only the launch says how many groups there are.
     #[launch_contract(
-        domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456, requires = (high > 0),
+        domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456,
+        requires = (high > 0, n <= 256 * grid.x, m <= 128 * high, high <= grid.y),
     )]
     pub fn mapped_codes(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
@@ -489,7 +493,9 @@ pub mod mapped {
     /// The weights begin at row `w_row` and column `w_column`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 50048)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 50048, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn mapped_floats(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
         mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, w_row: u32, w_column: u32, w_stride: u32,
@@ -562,7 +568,9 @@ macro_rules! two {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, $least)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = $bytes)]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = $bytes, requires = (
+                n_a + n_kv <= $wide * grid.x, m <= 128 * grid.y,
+            ))]
             pub fn $name(
                 #[grid_constant] x: &TmaDescriptor, #[grid_constant] w_a: &TmaDescriptor,
                 #[grid_constant] w_kv: &TmaDescriptor, x_scales: &[u16], a_scales: &[u16], kv_scales: &[u16],
@@ -635,7 +643,9 @@ pub mod mapped_output {
     /// of 128 elements.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 66688)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 66688, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn mapped_sum(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
         mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, x_stride: u32, x_slice: u64, w_stride: u32,
@@ -666,7 +676,9 @@ pub mod mapped_output {
     /// sum of the first two slices stays in shared memory, where the result goes too.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98944)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98944, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn mapped_sum_64(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
         mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, x_stride: u32, x_slice: u64, w_stride: u32,
@@ -903,7 +915,9 @@ pub mod mapped_gate {
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456, requires = (
+        n <= 128 * grid.x, m <= 128 * grid.y,
+    ))]
     pub fn mapped_gate(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w1: &TmaDescriptor, #[grid_constant] w3: &TmaDescriptor,
         x_scales: &[u16], w1_scales: &[u16], w3_scales: &[u16], mut codes: DisjointSlice<Quad, Grid>,

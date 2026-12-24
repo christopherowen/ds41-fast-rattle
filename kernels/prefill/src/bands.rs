@@ -451,6 +451,7 @@ pub mod kernels {
     /// isn't right.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the maps: only the launch says whether there is one, or one for each other rank.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1,
     ))]
@@ -498,6 +499,7 @@ pub mod kernels {
     /// in the block with 16 barriers. Here shuffles do most of it.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the maps: only the launch says whether there is one, or one for each other rank.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
     pub fn place_maps(counts: &[u32], mut places: DisjointSlice<u32, Grid>, numbers: &[Numbers], blocks: u32) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
@@ -520,6 +522,7 @@ pub mod kernels {
     /// counted. A block does the same share. Each other rank has a list of `32 * words`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract for the maps: only the launch says whether there is one, or one for each other rank.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1,
     ))]
@@ -567,7 +570,7 @@ pub mod kernels {
     /// bits of the floats for each other rank, and `list` the elements.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, 3 <= grid.y))]
     pub fn send_rest(
         state: &[State], slab: &[Word<u8>], rest: &[u16], list: &[u32], numbers: &[Numbers], band: u32, elements: u64,
         part_bytes: u64, lost_at: u64,
@@ -602,7 +605,7 @@ pub mod kernels {
     /// the head. `extra` has them for each other rank, where there are some.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1, 3 <= grid.y))]
     pub fn send_more(
         state: &[State], slab: &[Word<u8>], rest: &[u16], extra: &[u16], list: &[u32], numbers: &[Numbers], band: u32,
         bands: u32, elements: u64, part_bytes: u64, payload: u64, map_bytes: u64, has_floats: u32, has_map: u32,

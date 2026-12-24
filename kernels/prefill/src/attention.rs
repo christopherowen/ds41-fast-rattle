@@ -527,6 +527,7 @@ macro_rules! half_rows {
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), dynamic_shared = 100928, requires = (
                 slots.len() == positions.len(), queries.len() == 4096 * positions.len(),
                 codes.len() == 2048 * positions.len(), scales.len() == 64 * positions.len(), layer < layers,
+                positions.len() <= 4 * grid.x,
             ))]
             pub fn $name(
                 queries: &[Quad], coded: &[Coded], wide: &[Quad], ring: &[Quad], entries: &[Entry], found: &[i32],

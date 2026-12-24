@@ -40,8 +40,9 @@ pub mod parts {
     /// `second`. These have the strides `first_stride` and `second_stride` from pick to pick.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // No grid in the contract: only the launch says how many experts have rows, and how many columns there are.
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 69632, requires = (
-        rows.len() == slots.len(), w.len() == w_scales.len(), 2 <= grid.x,
+        rows.len() == slots.len(), w.len() == w_scales.len(),
     ))]
     pub fn two_chunks_to_parts(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], middles: &[u32], active: &[u32],
