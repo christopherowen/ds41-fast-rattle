@@ -124,7 +124,8 @@ impl-Guesses-new = record {
   loop-slot = λ now.
       (now.slot ≤ 64) × (length now.requests ≡ now.slot) × (length now.beside ≡ now.slot)
         × ((at : ℕ) → at < now.slot → drafts-specs.One_there (get_elem? now.requests at))
-        × ((at : ℕ) → at < now.slot → specs.Right_beside (get_elem? now.beside at));
+        × ((at : ℕ) → at < now.slot → specs.Right_beside (get_elem? now.beside at))
+        × ((at : ℕ) → at < now.slot → specs.Nobody (get_elem? now.requests at));
   loop-slot-measure = λ now. 64 - now.slot;
 }
 

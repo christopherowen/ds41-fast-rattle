@@ -30,7 +30,7 @@ uint32_t bits(float value) { uint32_t out; std::memcpy(&out, &value, 4); return 
 
 struct Request {
     Words text;
-    std::unique_ptr<ds41::pld::PromptLookup> index = std::make_unique<ds41::pld::PromptLookup>();
+    std::shared_ptr<ds41::pld::PromptLookup> index = std::make_shared<ds41::pld::PromptLookup>();
     adapt::RunScore score;
     ds41::AdaptiveWideCopyPolicy copies;
     float temperature = 0;

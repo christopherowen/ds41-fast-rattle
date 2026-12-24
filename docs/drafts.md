@@ -111,7 +111,41 @@ With one request in the engine:
 3. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
    model chose after the first wrong draft.
 
-Branches aren't in it yet. They need the chances after `misses`, the second and the third choices, and `Follow`.
+Branches aren't in it yet. The next part says what they need.
+
+## What branches need from the loop
+
+None of this is written yet. A branch tries another token in place of a draft. Only a slot that writes alone has any,
+and only without a copy or a grammar. The packages for the trees choose it, `Stepper::branch` finds a slot and pages for it,
+and the mover has the orders `Follow`, `Fork` and `Join`.
+
+`guesses` would get two more questions, and one of its functions would hear more:
+
+- `follow(&self) -> Option<Order>`, after `heard`: whether it is worth to know what comes after a second token.
+  `followed(&mut self, answer) -> bool` takes the answer. That is again `Drafts`, with `tokens` and `seen`.
+- `tries(&self, slot, id, free) -> Vec<Try>`, beside `ready`: the branches of this pass. `free` says whether a slot is
+  free. A tree may also have fewer drafts of its own than the plan without one, so with branches `ready` must know what
+  `tries` says.
+- `ran` also hears which branch won and how many rows the branches had, and, at a temperature above 0, the answer
+  `Experts`.
+
+The loop would do this for a pass:
+
+1. `Draft`, and `heard` as now. If `follow` has an order, it goes to the mover right after that, before any other pass:
+   `stage` allows `Follow` only as long as the last `Draft` still stands.
+2. `ready`, and `Stepper::next` as now. If the pass has one part, and that part writes, `tries` goes to
+   `Stepper::branch`. It gives the forks that got a slot and pages, maybe none. Nothing has to be given back later.
+3. With forks, the order `Fork` with the slot, where its rows begin, and the branches. The pages that `Fork::copies`
+   names are copied before the pass, as those of any other pass. Then `Run`, with the parts of the forks behind the
+   slot's own. A pass with forks isn't cut into pieces.
+4. If the temperature is above 0, `Experts`, before anything else runs.
+5. `Stepper::take_branched` in place of `take`, with the tokens of the slot's rows and of each branch. It says who won.
+6. `Join` with the winner, or none, and how many rows the slot keeps. It has to come after every `Fork`, also if nobody
+   won. It takes the place of `Shorten` for this slot.
+7. `ran`, with the winner.
+
+If the request ends or is cancelled between `Fork` and `Join`, the `Join` still has to come first, without a winner. The
+other ranks need the forks too, so `share` has to carry them with the pass.
 
 ## Not reached by default
 

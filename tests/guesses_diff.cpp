@@ -118,6 +118,7 @@ int main(int argc, char** argv) {
     Words in;
     std::vector<Want> wants;
     size_t requests = 0, passes = 0, lonely = 0, two = 0, cuts = 0, tails = 0, copies = 0, drafts = 0, changed = 0;
+    size_t twice = 0;
     uint32_t ids = 0;
     for (size_t play = 0; play < plays; ++play) {
         const int most = below(3) == 0 ? 1 : below(2) ? 2 : below(2) ? 12 : 64;
@@ -180,6 +181,11 @@ int main(int argc, char** argv) {
             if (int(who.size()) > std::min(64, limits.rows) || who.empty()) continue;
             const int held = active + (below(4) ? 0 : below(3));
             const bool alone = held == 1 && who.size() == 1;
+            // Now and then nothing runs after the plan, and the next one is about the same texts.
+            const bool again = below(40) == 0;
+            std::vector<Request> all_before;
+            std::vector<More> more_before;
+            if (again) all_before = all, more_before = more;
             ++steps, ++passes, lonely += alone, two += held == 2 && who.size() == 2;
             Want want{play, false, {}, {}};
             in.insert(in.end(), {3, uint32_t(held)});
@@ -285,9 +291,16 @@ int main(int argc, char** argv) {
             }
             want.near = near;
             wants.push_back(want);
-            // Now and then a request goes, or another one begins, before the pass runs.
+            // Now and then a request goes, or another one begins, before the pass runs. One that begins in a free slot
+            // runs without drafts.
             std::vector<int> now = who;
-            if (below(40) == 0) {
+            int late = -1;
+            if (!again && below(40) == 0 && who.size() < size_t(std::min(64, limits.rows))) {
+                late = below(64);
+                while (more[size_t(late)].there) late = (late + 1) % 64;
+                begin(size_t(late)), now.push_back(late), ++changed;
+            }
+            if (!again && below(40) == 0) {
                 ++changed;
                 const size_t at = size_t(below(int(who.size())));
                 if (below(2)) now.erase(now.begin() + long(at)), more[size_t(who[at])].there = false;
@@ -300,6 +313,18 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < who.size(); ++i)
                 ready.drafts[size_t(who[i])] = checked[i], drafts += checked[i].size();
             wants.push_back(ready);
+            if (again) {
+                all = std::move(all_before), more = std::move(more_before), ++twice;
+                continue;
+            }
+            if (late >= 0) {
+                Request& r = all[size_t(late)];
+                const uint32_t token = next_token(r);
+                in.insert(in.end(), {5, uint32_t(late), more[size_t(late)].id, 0, 0, 1, token, 1, token});
+                in.insert(in.end(), {2, uint32_t(late), 1, token});
+                r.text.push_back(token), r.index->append(int32_t(token)), ++r.next_pos;
+                more[size_t(late)].there = --r.left > 0;
+            }
             for (size_t i = 0; i < who.size(); ++i) {
                 Request& r = all[size_t(who[i])];
                 More& m = more[size_t(who[i])];
@@ -388,8 +413,8 @@ int main(int argc, char** argv) {
     }
     wrong += at != got.size();
     std::printf("%zu requests, %zu passes, %zu with one request and %zu with two; %zu copies, %zu drafts, %zu cuts, "
-                "%zu tails, %zu changes before a pass; %zu plays with another choice, %zu answers after it; exit %d: "
-                "%zu wrong\n", requests, passes, lonely, two, copies, drafts, cuts, tails, changed, others, skipped,
-                status, wrong);
+                "%zu tails, %zu changes before a pass, %zu plans twice; %zu plays with another choice, %zu answers "
+                "after it; exit %d: %zu wrong\n", requests, passes, lonely, two, copies, drafts, cuts, tails, changed,
+                twice, others, skipped, status, wrong);
     return wrong != 0;
 }
