@@ -321,6 +321,9 @@ impl Stage {
 
     /// The mover also cuts slots that take part in branches. The `Join` after that would find other rows than it needs,
     /// so here it has to come first.
+    ///
+    /// It would also cut a slot to nothing whose entries came from another one. Which tokens were to run again would stay
+    /// in its books then, as in ds41-fast. The engine stops such a slot where its pass began, which is never at 0.
     #[total]
     fn cut(self, cuts: &[Cut]) -> Option<Stage>
         ensures { result ≡ each cut cuts.now (Some self) }
@@ -331,7 +334,8 @@ impl Stage {
             let is_end = one.rows == 0
                 || known.from as u64 + one.rows as u64 == one.length as u64 && (known.unsure || one.rows == known.rows);
             let is_there = (one.slot as usize) < this.slots.len() && !in_fork(&this.forked, one.slot);
-            if !(is_there && one.length <= known.length && one.rows <= known.rows && is_end) {
+            let is_kept = known.kept == 0 || 0 < one.length;
+            if !(is_there && is_kept && one.length <= known.length && one.rows <= known.rows && is_end) {
                 return None;
             }
             let half = is_half(&this.half, one.slot);

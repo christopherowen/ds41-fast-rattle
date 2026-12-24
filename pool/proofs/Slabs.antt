@@ -11,7 +11,7 @@ from Rattle.pool.crate.proofs.Moves {𝓁} use read
 from Rattle.pool.crate.proofs.Split use
     away-few, free-has, length-parts, less-accounts, less-apart, less-size, more-accounts, more-apart, more-size, none-there,
     one-more-away, used-has
-from Rattle.pool.specs use Accounts, Apart, UsedSlab, all_away, empties, in_slab, other_slabs, slab_of, uses
+from Rattle.pool.specs use Accounts, Apart, UsedSlab, all_away, empties, in_slab, other_slabs, pages_in, slab_of, uses
 from Rattle.pool.specs.Slots use Kept
 from native.List use get_or, get_or-eq_default, length, length-append, set
 from native.Nat use div-eq_of_lt-le, div-mul-le_self, lt-div-mul-add
@@ -194,6 +194,17 @@ slabs-impl-Pool-add_slab-returns-then-deref-clause-refused it _ =
           ∙ way.if-deref.is)
     ])
 
+pub slabs-impl-Pool-add_slab-take_out-free-requires-clause-all :
+    goal.slabs-impl-Pool-add_slab-take_out-free-requires-clause-all-goal
+slabs-impl-Pool-add_slab-take_out-free-requires-clause-all it =
+    let old = it.args.self.old in
+    let here : it.args.slab < length old.backing.mapped = omega only (it.if-slab-len.is, it.len.ensures.value) in
+    let was : get_or old.backing.mapped it.args.slab false ≡ false =
+      sym (read false here it.deref.ensures.value it.element-value.is) ∙ it.if-deref.is in
+    more-size {backing = old.backing} {free = old.free} it.ranges.self-invariant.accounts it.ranges.self-invariant.apart
+        it.args.slab here it.ranges.self-backing-invariant.some was
+      ∙ sym (it.pages_in-has.ensures.value ∙ ap (pages_in it.args.slab old.backing.slab) it.len-2.ensures.value)
+
 pub slabs-impl-Pool-add_slab-invariant_of-self : goal.slabs-impl-Pool-add_slab-invariant_of-self-goal
 slabs-impl-Pool-add_slab-invariant_of-self it =
     let old = it.args.self.old in
@@ -203,9 +214,9 @@ slabs-impl-Pool-add_slab-invariant_of-self it =
     let mapped : it.borrow-deref_mut.new ≡ set old.backing.mapped slab true =
       cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
     let free : it.borrow-extend_from_copies.new ≡ in_slab old.backing.slab slab old.backing.away ++ old.free =
-      cc only (it.extend_from_copies.ensures.value, it.split-free.ensures.value.0, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
-    let away : it.split-free.result.1 ≡ other_slabs old.backing.slab slab old.backing.away =
-      cc only (it.split-free.ensures.value.1, it.as_slice.ensures.value) in
+      cc only (it.extend_from_copies.ensures.value, it.take_out-free.ensures.value.0, it.as_slice.ensures.value) in
+    let away : it.borrow-take_out.new ≡ other_slabs old.backing.slab slab old.backing.away =
+      it.take_out-free.ensures.value.1 in
     let some = it.ranges.self-backing-invariant.some in
     let accounts = it.ranges.self-invariant.accounts in
     let apart = it.ranges.self-invariant.apart in
@@ -224,9 +235,9 @@ slabs-impl-Pool-add_slab-returns-clause-added it _ =
       cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
     let new = in_slab old.backing.slab slab old.backing.away in
     let free : it.borrow-extend_from_copies.new ≡ new ++ old.free =
-      cc only (it.extend_from_copies.ensures.value, it.split-free.ensures.value.0, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
-    let away : it.split-free.result.1 ≡ other_slabs old.backing.slab slab old.backing.away =
-      cc only (it.split-free.ensures.value.1, it.as_slice.ensures.value) in
+      cc only (it.extend_from_copies.ensures.value, it.take_out-free.ensures.value.0, it.as_slice.ensures.value) in
+    let away : it.borrow-take_out.new ≡ other_slabs old.backing.slab slab old.backing.away =
+      it.take_out-free.ensures.value.1 in
     let size = more-size {backing = old.backing} {free = old.free} it.ranges.self-invariant.accounts it.ranges.self-invariant.apart slab here
       it.ranges.self-backing-invariant.some was in
     rw it.end-self (record {
