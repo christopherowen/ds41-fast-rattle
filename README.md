@@ -190,15 +190,24 @@ The drafter was asked 287,120 times. 11,698 of its answers didn't fit: then the 
 these were answers to something else, and then it ends. With a drafter that is always right, a slot gets 5.11 tokens
 in each pass in which it writes, and with one that never is 1.09, all through copies from the text.
 
-The test also breaks something on purpose, once in each schedule, and has to notice it:
+The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 60 schedules
+of 40 requests. In some of them there was nothing of that kind to break.
 
-| What goes wrong in a mover | How often | Noticed |
-|---|---|---|
-| Its answer agrees with a wrong draft | 42 | 42, by the tokens |
-| One rank doesn't take back what a wrong draft left | 42 | 38, by the state of that rank |
+| What goes wrong in a mover | How often | Noticed | How |
+|---|---|---|---|
+| A page isn't copied before a slot writes to it | 29 | 29 | a mover refuses to read what nobody wrote there |
+| An entry in a slot's pages changes | 57 | 56 | another state |
+| A slot gets the rows of another checkpoint | 22 | 22 | another state |
+| A slot that starts over keeps what it had in its window | 55 | 51 | another state |
+| Two answers of a pass are swapped | 23 | 23 | wrong tokens |
+| A bit of an order changes on its way to a rank | 57 | 55 | a mover refuses it 44 times, 11 times another state |
+| An answer agrees with a wrong draft | 52 | 52 | wrong tokens |
+| One rank doesn't take back what a wrong draft left | 54 | 46 | another state |
 
-In the other 4 cases there was nothing left to compare: no request got all its tokens after that, because it was
-cancelled or had a row without numbers.
+"Another state" means that what the ranks say about a token shows it, also if the token itself is right. In the other 15
+cases nothing was left to compare. Either no request got all its tokens from that slot, because it was cancelled or had a
+row without numbers. Or the damage was gone before anything used it: the slot started over, or a checkpoint replaced its
+window. In other schedules it also was a changed draft that was wrong anyway, and was taken back on all ranks.
 
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
