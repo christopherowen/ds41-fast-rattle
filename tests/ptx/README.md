@@ -90,10 +90,25 @@ prints their names. 45 of them are in `ring`, where most kernels ring or wait fo
 need a bigger case, or a reason. 38 tests don't end with one block, since their blocks wait for each other, and neither does the
 C++. 11 stop by themselves.
 
-Eight tests fail for now. Seven of `moe` (`few_8`, `few_16`, `many_16`, `many_32`, `many_48`, `together_8`, `together_16`) count
-their finished blocks in another word of `Waves` than the C++. A whole launch sets that word back to 0, so only a launch with too
-few blocks shows it. `project_8_in_40_by_terms` in `streams` counts its blocks in one dimension only, and waits for too few if
-the second one has more than one. The changes for both are on `mover-contracts`, whose kernels aren't merged here yet.
+One test fails for now: `project_8_in_40_by_terms` in `streams` counts its blocks in one dimension only, and waits for too few if
+the second one has more than one. The change is on `mover-contracts`, whose kernels aren't merged here yet. Seven tests of `moe`
+failed until 2026-12-24, because these kernels counted their finished blocks in another word of `Waves` than the C++.
+
+## What a kernel touches
+
+A test compares the bytes that are left at the end. A counter that goes up and is then set back to 0 leaves nothing, so a kernel
+may count in a word that belongs to another one, and pass. `touched.py CRATE` looks at the launches themselves. For each byte of
+each buffer it notes whether a kernel counts there (an atomic), writes there, or looks there (a read with an order), and both sides
+have to do that in the same places. Plain reads don't matter: a read of a wrong place gives wrong results.
+
+Which block takes a task is chance in some kernels. If a case differs, both sides run six more times in other orders, and only what
+is different in all runs together counts. What may differ stands in `MAY_DIFFER` with its reason, and an entry that nothing needs
+any more fails.
+
+`ring.py` also fills the words of `Waves` that a kernel has no business with (`counters`). So a kernel that counts in one of them
+never gets to its number, and the usual test fails.
+
+With `MOVER=mover/src` the tests of kernels that the mover launches come first, and a line says how they went.
 
 ## Pairs that ptxas may fuse
 
