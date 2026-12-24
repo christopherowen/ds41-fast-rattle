@@ -3,6 +3,8 @@
 -- rows of a batch, and `Seeing` the rows that were made already.
 pub mod Faults
 pub from Faults use *
+pub mod Pass
+pub mod Reduced
 pub mod Rows
 pub mod Tokens
 pub mod Walking

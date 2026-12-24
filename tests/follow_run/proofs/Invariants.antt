@@ -13,3 +13,9 @@ answer = record { loop-rows = λ _. ⊤; }
 
 abbrev pub json {𝓁} : given.json-given {𝓁, _}
 json = record { loop-left = λ _. ⊤; loop-left-then-kind-eq5 = λ _. ⊤; }
+
+abbrev pub frame {𝓁} : given.frame-given {𝓁, _}
+frame = record { loop-left = λ _. ⊤; }
+
+abbrev pub passes {𝓁} : given.passes-given {𝓁, _}
+passes = record { loop-left = λ _. ⊤; loop-token = λ _. ⊤; }

@@ -1,3 +1,49 @@
+drafts.len() >= left
+=>
+drafts.len() > left
+----
+ready(size, later, after(words, 3))
+=>
+true
+----
+first <= emitted
+=>
+first < emitted
+----
+left - 1, Fault::Clear
+=>
+left, Fault::Clear
+----
+draft, prior, inject(inject_at
+=>
+draft, Fault::Clear, inject(inject_at
+----
+accepted: before, stop: Stop::Next(advanced)
+=>
+accepted: before + 1, stop: Stop::Next(advanced)
+----
+tokens, accepted: before, stop: Stop::Failed
+=>
+tokens: Vec::new(), accepted: before, stop: Stop::Failed
+----
+tokens, accepted, stop: Stop::Complete
+=>
+tokens, accepted: before, stop: Stop::Complete
+----
+stop: Stop::Failed(fault)
+=>
+stop: Stop::Failed(Fault::NonFinite)
+----
+later, after(words, 3), left - 1
+=>
+later, words, left - 1
+----
+if accepted {
+                    return walk
+=>
+if !accepted {
+                    return walk
+----
 prior.sampled(true, injected, classify(bits))
 =>
 Fault::Clear.sampled(true, injected, classify(bits))

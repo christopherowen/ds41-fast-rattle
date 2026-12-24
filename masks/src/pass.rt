@@ -1,0 +1,128 @@
+//! The grammar path of step_locked_tp4 without packets, block verification or a fork.
+//! One part at the end of its known text, after removing rows replayed for the cache.
+
+ghost { from Rattle.masks.specs.Pass use answer, good_rows, inject_here, retained, run_rows };
+ghost { from native.List use length };
+ghost { from Rattle.masks.specs.Tokens use size_of };
+ghost { from std.Bool use true };
+
+use super::fault::Fault;
+use super::reduced::checked;
+use super::session::{Decision, Session};
+use super::vocabulary::Vocabulary;
+use std::vec::Vec;
+use wire::words::{after, at, wide};
+
+#[derive(Drop)]
+pub enum Stop {
+    /// Keep the advanced session for the next pass, also after a correction.
+    Next(Session),
+    Complete,
+    Length,
+    Failed(Fault),
+}
+
+#[derive(Drop)]
+pub struct Taken {
+    pub tokens: Vec<u32>,
+    /// Matching drafts that were emitted, including one that ended the answer.
+    pub accepted: usize,
+    pub stop: Stop,
+}
+
+/// Each draft has a row and there is a bonus row. Each row has a token and the low and high
+/// words of its binary64 score. A failed score must carry 0xffffffff instead of a token, even
+/// in an unused row. The caller supplies the full vocabulary, including any empty padding.
+/// This is the input to this helper. The mover does not send these triples yet.
+/// The prompt or checkpoint may already have failed. A forced failure starts at the indicated
+/// offset in this pass. Refusal returns the unchanged session, even for a bad row after a stop.
+#[total]
+pub fn follow(
+    session: Session, vocabulary: &Vocabulary, drafts: &[u32], words: &[u32], left: usize,
+    prior: Fault, inject_at: Option<usize>,
+) -> Result<Taken, Session>
+    ensures { result ≡ retained session (answer vocabulary.now.words vocabulary.now.end session drafts.now words.now left prior inject_at) }
+{
+    if drafts.len() >= left || drafts.len() >= 9 {
+        return Err(session);
+    }
+    if !ready(vocabulary.size(), drafts, words) {
+        return Err(session);
+    }
+    Ok(walk(session, vocabulary, drafts, words, left, prior, inject_at, Vec::new()))
+}
+
+/// Check framing and token ranges throughout. An unused, correctly encoded fault is allowed.
+#[total]
+fn ready(size: usize, drafts: &[u32], words: &[u32]) -> bool
+    requires { length drafts.now < 9 }
+    ensures { result ≡ good_rows size drafts.now words.now }
+{
+    let Some((token, _)) = checked(words, drafts.len() + 1, 0) else {
+        return false;
+    };
+    if token != 4_294_967_295 && token as usize >= size {
+        return false;
+    }
+    let [draft, later @ ..] = drafts else { return true };
+    if *draft >= 129_280 || *draft as usize >= size {
+        return false;
+    }
+    ready(size, later, after(words, 3))
+}
+
+#[total]
+fn inject(at: Option<usize>, emitted: usize) -> bool
+    ensures { result ≡ inject_here at emitted }
+{
+    match at {
+        None => false,
+        Some(first) => first <= emitted,
+    }
+}
+
+/// Until the first difference, each emitted token is also an accepted draft.
+#[total]
+fn walk(
+    session: Session, vocabulary: &Vocabulary, drafts: &[u32], words: &[u32], left: usize,
+    prior: Fault, inject_at: Option<usize>, tokens: Vec<u32>,
+) -> Taken
+    requires { length drafts.now < 9 }
+    requires room { length drafts.now < left }
+    requires ready_rows { good_rows (size_of vocabulary.now.words vocabulary.now.end) drafts.now words.now ≡ true }
+    ensures { Some result ≡ run_rows vocabulary.now.words vocabulary.now.end session drafts.now words.now left prior inject_at tokens }
+{
+    let mut tokens = tokens;
+    let before = tokens.len();
+    let draft = if drafts.len() == 0 { None } else { Some(drafts[0]) };
+    // ready checked the token and score together for every suffix before we moved the session.
+    let step = session.commit(
+        vocabulary, draft, prior, inject(inject_at, before), wide(words, 1), at(words, 0), left,
+    );
+    let fault = step.fault();
+    match step {
+        Decision::Take { token, accepted, next: advanced } => {
+            tokens.push(token);
+            if let [_, later @ ..] = drafts {
+                if accepted {
+                    return walk(advanced, vocabulary, later, after(words, 3), left - 1, Fault::Clear, inject_at, tokens);
+                }
+            }
+            return Taken { tokens, accepted: before, stop: Stop::Next(advanced) };
+        }
+        Decision::End { token, accepted } => {
+            tokens.push(token);
+            if accepted {
+                let accepted = tokens.len();
+                return Taken { tokens, accepted, stop: Stop::Complete };
+            }
+            return Taken { tokens, accepted: before, stop: Stop::Complete };
+        }
+        Decision::Length { token, accepted } => {
+            tokens.push(token);
+            let accepted = if accepted { tokens.len() } else { before };
+            return Taken { tokens, accepted, stop: Stop::Length };
+        }
+        _ => return Taken { tokens, accepted: before, stop: Stop::Failed(fault) },
+    }
+}
