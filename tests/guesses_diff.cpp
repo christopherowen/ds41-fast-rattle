@@ -13,6 +13,7 @@
 #include "ds41_c1_adaptive_depth.hpp"
 #include "ds41_c1_routing_tree.hpp"
 #include "ds41_gumbel_top8_switch.hpp"
+#include "ds41_hybrid_toprace.hpp"
 
 namespace {
 constexpr uint32_t kNone = 0xffffffffu;
