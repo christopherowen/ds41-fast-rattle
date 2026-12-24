@@ -10,10 +10,8 @@ on each of the four ranks, and [what differs](mover/README.md#what-the-compariso
 have run together only on one computer without a GPU, where the tokens mean nothing (`tests/both.py`). What isn't there:
 the engine's trees of drafts, its pictures, answers by a grammar, and the requests of `/v1/responses`.
 
-Until 24 December 2026, four kernels of the prefill left rows out in long prompts, and nothing reported it. They are
-repaired. One of them, `unpack_word_rows`, is only launched for certain long texts. No recording has such a text yet, so
-only its own tests have run it. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could
-go unnoticed.
+Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
+repaired. [What each check can't see](mover/README.md#what-each-check-cant-see) says how this could go unnoticed.
 
 What there is:
 

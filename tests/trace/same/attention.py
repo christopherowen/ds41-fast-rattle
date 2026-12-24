@@ -171,7 +171,24 @@ def unpack_best(l):
 @same.launch('rt_cyclic4_unpack_i32_rows_kernel')
 def unpack_word_rows(l):
     packed, words, first, rows, each, width = l.arguments
+    # For `share_candidates`, which reads these counts from some row on.
+    if width == '1': told['counts'] = words, int(rows)
     return 'unpack_word_rows', [packed, 4 * int(each) * int(width), words, int(rows) * int(width), first, each, width]
+
+told = {}
+
+@same.launch('rt_cyclic4_gather_cand_kernel')
+def share_candidates(l):
+    blocks, counts, own_blocks, own_counts, first, rank, rows, width = l.arguments
+    (name, start), (of, at), m = place(counts), place(told['counts'][0]), told['counts'][1]
+    left = m - (start - at) // 4
+    assert (name, width) == (of, '2048') and 0 < left <= m, l.arguments
+    return 'share_candidates', [blocks, 2048 * left, counts, left, own_blocks, 2048 * int(rows), own_counts, rows,
+                                first, rank]
+
+def place(pointer):
+    name, _, start = pointer.partition('+')
+    return name, int(start or 0)
 
 @same.launch('rt_prefill_csa2_flash_attn_cqsp64_kernel')
 def attend_full(l):
@@ -515,6 +532,15 @@ def finish_keys(l):
     if ranks != '1':
         return 'finish_part', [*given, values, 512 * m, most, ratio, stride, rank, ranks]
     return 'finish_keys', [*given, counts, m, block_counts, m, layer, ratio, stride]
+
+@same.launch('lctx_csa2_tp4_merge_top512_kernel')
+def merge_ranks(l):
+    # It also gets the place of the chosen blocks there, and never writes to it (ds41_csa2_longctx.cuh:627).
+    values, places, positions, tops, counts, _, block_counts, rows, layer, ratio, ranks = l.arguments
+    m, all = int(rows), 512 * int(rows) * int(ranks)
+    assert l.template == ['true']
+    return 'merge_ranks', [values, all, places, all, positions, m, tops, 512 * m, counts, m, block_counts, m, layer,
+                           ratio, ranks]
 
 @same.launch('lctx_select_l20_blocks_kernel')
 def choose_blocks(l):
