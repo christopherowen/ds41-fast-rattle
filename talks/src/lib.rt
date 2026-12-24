@@ -20,7 +20,11 @@ ghost {
         All, answered, are_distinct, begun, conversation, end_in, entries_after, entries_by, entries_for, entries_in,
         entries_with, joined, now_fresh, Others, parent_for, parent_of, running_with, Same, without_it
 };
+ghost { from Rattle.http.specs use answer };
+ghost { from Rattle.http.types use Fine, JsonText };
+ghost { from Rattle.intake.types use stored-Order as OrderOf };
 ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.Bool use ltb };
 ghost { from native.List use length };
 ghost { from std.Bool use true };
 
@@ -169,6 +173,14 @@ impl Talks {
         self.replies.is_on()
     }
 
+    /// Whether no response is stored.
+    #[total]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ ltb (length self.now.replies.shelf.entries) 1 }
+    {
+        self.replies.count() == 0
+    }
+
     /// The connection doesn't wait for its response any more. If it doesn't have one, nothing happens.
     #[total]
     pub fn close(&mut self, number: u64)
@@ -236,6 +248,8 @@ impl Talks {
 
     /// The response of a connection is over, and it can be asked for from now on. It is stored with the conversation
     /// that its request went on with, and then its own items.
+    ///
+    /// `there`: if there is room for it at all, a client that asks for it now gets it.
     #[total]
     pub fn keep(&mut self, number: u64, stored: Stored, now: u64)
         ensures running { self.new.running ≡ without_it number self.old.running }
@@ -245,6 +259,11 @@ impl Talks {
               → fits self.old.replies end stored.items (length stored.body) ≡ true
               → history self.new.replies.shelf.turns (end_with self.old.replies end stored.items)
                 ≡ conversation number self.old ++ stored.items
+        }
+        ensures there {
+            (end : End) → end_in number self.old.running ≡ Some end
+              → fits self.old.replies end stored.items (length stored.body) ≡ true
+              → answered (OrderOf.Fetch stored.id) (now_fresh now self.new) ≡ answer Fine JsonText stored.body
         }
         ensures others { Others number self.old self.new }
         ensures limits { self.new.replies.limits ≡ self.old.replies.limits }

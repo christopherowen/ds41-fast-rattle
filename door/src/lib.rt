@@ -7,7 +7,8 @@
 //! A step is short: it takes at most 64 KiB from each client, and reads the JSON of one request at most.
 //!
 //! What isn't proved here: that the bytes for a client are all that is written into its socket. `desk` says which they
-//! are.
+//! are. Nor that `acts` runs before anything is written, so that a response is stored before its client hears of the
+//! end.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -16,6 +17,7 @@ ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from native.List use length };
 ghost { from Rattle.http.specs use endless };
 
+use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
 use gauges::Front;
@@ -24,6 +26,7 @@ use pace::rule::Rule;
 use seat::said::crowded;
 use std::os::linux;
 use std::vec::Vec;
+use talks::Talks;
 use tokens::vocabulary::Vocabulary;
 
 const DONT_WAIT: u32 = 0x40;
@@ -34,6 +37,8 @@ const INTERRUPTED: isize = -4;
 const AT_ONCE: usize = 16;
 /// There are never more connections than this.
 const MOST: usize = 8192;
+/// So often the stored responses go that nobody wants any more, in microseconds.
+const SWEEP: u64 = 10_000_000;
 
 /// What the engine has to do.
 #[derive(Drop)]
@@ -58,6 +63,10 @@ pub struct Door {
     listener: Option<u32>,
     lines: Vec<Line>,
     desk: Desk,
+    /// The conversations of `/v1/responses`.
+    talks: Talks,
+    /// When the old ones went last, in microseconds.
+    swept: u64,
     asked: Vec<Asked>,
     ghost few: { length lines ≤ 8192 },
 }
@@ -121,15 +130,34 @@ fn today() -> u64
     u64::from_le_bytes([a, b, c, d, e, f, g, h])
 }
 
-/// A random number, for a request that says no seed.
+/// A random number.
+///
+/// Linux always gives one, unless it has just started or isn't allowed to. Then this waits: with a number that isn't
+/// random, everybody could guess the names of the responses.
 #[partial]
 #[never_panics]
-fn chance() -> u64
+fn random() -> u64
     always io { ⊤ }
 {
     let mut raw = [0; 8];
-    linux::getrandom(&mut raw, 0);
+    while linux::getrandom(&mut raw, 0) != 8 {}
     u64::from_le_bytes(raw)
+}
+
+#[partial]
+#[never_panics]
+fn name() -> Name
+    always io { ⊤ }
+{
+    Name { high: random(), low: random() }
+}
+
+#[partial]
+#[never_panics]
+fn chance() -> Chance
+    always io { ⊤ }
+{
+    Chance { id: name(), items: name(), seed: random(), created: today() }
 }
 
 /// What came of a call for a socket.
@@ -169,6 +197,8 @@ impl Door {
             lines: Vec::new(),
             // Nobody here makes pictures small.
             desk: Desk::new(Hall { sees: false, ..hall }, vocabulary, rule),
+            talks: Talks::new(hall.replies),
+            swept: 0,
             asked: Vec::new(),
         }
     }
@@ -200,19 +230,24 @@ impl Door {
         if self.desk.has_whole() {
             return 0;
         }
-        match self.desk.due() {
-            Some(due) => due.saturating_mul(1_000),
-            None => u64::MAX,
-        }
+        let sweep = if self.talks.is_empty() { u64::MAX } else { self.swept.saturating_add(SWEEP) };
+        let due = match self.desk.due() {
+            Some(due) if due < sweep => due,
+            _ => sweep,
+        };
+        due.saturating_mul(1_000)
     }
 
     /// Does what `desk` says.
     #[partial]
     #[never_panics]
-    fn acts(&mut self)
+    fn acts(&mut self, now: u64)
         always io { ⊤ }
     {
-        for act in self.desk.acts() {
+        if !self.desk.has_acts() {
+            return;
+        }
+        for act in carries(&mut self.desk, &mut self.talks, chance(), now) {
             match act {
                 Act::Close(number) => self.leave(number),
                 Act::Enter(key, request) => self.asked.push(Asked::Request { key, request }),
@@ -220,6 +255,8 @@ impl Door {
                 Act::Page(key) => self.asked.push(Asked::Page { key }),
                 // `new` says that the model sees nothing, so `intake` refuses pictures.
                 Act::Look(_) => {}
+                // `carries` has done these.
+                Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
         }
     }
@@ -303,12 +340,14 @@ impl Door {
     fn writes_all(&mut self, now: u64)
         always io { ⊤ }
     {
+        // First of all, what is over is stored.
+        self.acts(now);
         let mut at = 0;
         while at < self.lines.len() {
             self.writes(self.lines[at], now);
             at += 1;
         }
-        self.acts();
+        self.acts(now);
     }
 
     /// Reads and writes what is ready, and reads one request that is there. It never waits. `there` is what
@@ -333,9 +372,13 @@ impl Door {
             }
         }
         if self.desk.has_whole() {
-            self.desk.prepare(now, today(), chance());
+            self.desk.prepare(now, today(), random());
         }
         self.desk.tick(now);
+        if now.saturating_sub(self.swept) >= SWEEP {
+            self.talks.sweep(now);
+            self.swept = now;
+        }
         self.writes_all(now);
     }
 
@@ -411,7 +454,8 @@ impl Door {
             self.listener = None;
         }
         self.desk.close();
-        self.acts();
+        // This only closes connections, so the time doesn't matter.
+        self.acts(self.swept);
     }
 
     /// Nobody is connected.

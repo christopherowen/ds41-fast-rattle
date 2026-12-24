@@ -239,14 +239,15 @@ impl Replies {
     /// `ResponseStore::insert`: keeps a response, whose turn has these items, and gives the conversation back. If there
     /// is no room for the response even without all others, nothing is kept, and the result is `false`.
     ///
-    /// `stays`: the new response is there afterwards. `whole`: its conversation is the one that the request went on
-    /// with, and then its own items.
+    /// `found`: whoever asks for the new response gets it. `whole`: its conversation is the one that the request went
+    /// on with, and then its own items.
     #[total]
     pub fn insert(&mut self, talk: Open, id: Vec<u8>, body: Vec<u8>, items: Vec<Vec<u8>>, now: u64) -> bool
         ensures fits { result ≡ specs.fits self.old talk.end items (length body) }
         ensures refused { result ≡ false → self.new.shelf.entries ≡ self.old.shelf.entries }
         ensures entries { result ≡ true → self.new.shelf.entries ≡ inserted self.old talk.end id body items now }
         ensures stays { result ≡ true → has id self.new.shelf.entries ≡ true }
+        ensures found { result ≡ true → body_of (find id self.new.shelf.entries) ≡ Some body }
         ensures whole {
             result ≡ true
               → history self.new.shelf.turns (end_with self.old talk.end items)

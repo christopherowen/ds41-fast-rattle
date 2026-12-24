@@ -28,6 +28,8 @@ ghost { from Rattle.http.specs use endless };
 ghost { from Rattle.intake.types use Task as TaskOf };
 ghost { from Rattle.seat.specs use is_news, moment, view, view_after };
 ghost { from RattleGenerated.Prelude use None };
+ghost { from native.Bool use ltb };
+ghost { from native.List use length };
 ghost { from std.Bool use false };
 
 use ask::salts::Salts;
@@ -436,6 +438,22 @@ impl Desk {
             lets_in: true,
             acts: Vec::new(),
         }
+    }
+
+    /// Whether the model sees pictures.
+    #[total]
+    pub fn sees(&self) -> bool
+        ensures { result ≡ (view_desk self.now).hall.sees }
+    {
+        self.hall.sees
+    }
+
+    /// Whether there is something to be done.
+    #[total]
+    pub fn has_acts(&self) -> bool
+        ensures { result ≡ ltb 0 (length (view_desk self.now).acts) }
+    {
+        self.acts.len() > 0
     }
 
     /// What is to be done since the last time, in this order.

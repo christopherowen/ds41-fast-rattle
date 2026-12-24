@@ -5,6 +5,7 @@ rattle_library(
     name = "door",
     visibility = ["//visibility:public"],
     deps = [
+        "//clerk",
         "//desk",
         "//drive",
         "//gauges",
@@ -12,6 +13,7 @@ rattle_library(
         "//links",
         "//pace",
         "//seat",
+        "//talks",
         "//tokens",
         "@rattle//library/std",
     ],
