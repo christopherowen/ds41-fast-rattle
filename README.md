@@ -218,8 +218,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `json` | 24 of 24 | |
 | `decimal` | 53 of 53 | |
 | `http` | 33 of 33 | |
-| `responses` | not yet run: 34 are written | |
-| `ask` | not yet repeated since the order of the answers changed | 43 of 43 before that |
+| `responses` | 34 of 34 | |
+| `respond` | 31 of 31 | |
+| `ask` | 53 of 53 | |
 | `wire` | 53 of 53 | |
 | `schema` | 43 of 43 | |
 | `grammar` | 47 of 47 | |
