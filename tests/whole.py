@@ -50,19 +50,22 @@ exec "$NODES/bin/mover" "$NODES/ring" "$@"
 # ---- The tokens of the toy
 
 START, END, PAD, FIRST = 0, 1, 2, 3
-THINK, THINK_END, SYSTEM, USER, ASSISTANT = 128798, 128799, 128802, 128803, 128804
-SPECIALS = {
+# The marks have the numbers of DeepSeek's `tokenizer.json`. The vocabulary that is built into the engine has others for
+# most of them. The file calls only these special.
+MARKS = {
     '<｜begin▁of▁sentence｜>': START, '<｜end▁of▁sentence｜>': END, '<｜▁pad▁｜>': PAD,
-    '<think>': THINK, '</think>': THINK_END,
-    '<｜System｜>': SYSTEM, '<｜User｜>': USER, '<｜Assistant｜>': ASSISTANT, '<｜deepseek_image｜>': 128815, '｜DSML｜': 128816,
-    '<｜point｜>': 129269, '<｜/point｜>': 129270, '<｜polygon｜>': 129271, '<｜/polygon｜>': 129272, '<｜box｜>': 129273,
-    '<｜/box｜>': 129274, '<｜ref｜>': 129275, '<｜/ref｜>': 129276,
+    '<｜System｜>': 128799, '<｜User｜>': 128803, '<｜Assistant｜>': 128804, '<think>': 128821, '</think>': 128822,
+    '｜DSML｜': 128825, '<｜deepseek_image｜>': 129264, '<｜/polygon｜>': 129271, '<｜polygon｜>': 129272,
+    '<｜/point｜>': 129273, '<｜point｜>': 129274, '<｜/box｜>': 129275, '<｜box｜>': 129276, '<｜/ref｜>': 129277,
+    '<｜ref｜>': 129278,
 }
+SPECIAL = {name for name, token in MARKS.items() if token <= PAD or token > 129264}
 # Each byte is a token. Those that can be read come first, so a small toy says only these.
 READABLE = [10, *range(32, 127)]
 BYTES = READABLE + [byte for byte in range(256) if byte not in READABLE]
 TOKEN_OF = {byte: FIRST + at for at, byte in enumerate(BYTES)}
-SAYS = {**{token: text.encode() for text, token in SPECIALS.items()},
+# The toy says no marks but the first three.
+SAYS = {**{MARKS[name]: name.encode() for name in list(MARKS)[:3]},
         **{token: bytes([byte]) for byte, token in TOKEN_OF.items()}}
 FEW, ALL = FIRST + len(READABLE), FIRST + 256
 
@@ -70,7 +73,7 @@ FEW, ALL = FIRST + len(READABLE), FIRST + 256
 BLANKS = '\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000' + ''.join(map(chr, range(0x2000, 0x200b)))
 
 
-def tokenizer():
+def tokenizer(marks):
     """A `tokenizer.json` without merges. A byte is written as the letter that GPT-2 has for it."""
     plain = [*range(33, 127), *range(161, 173), *range(174, 256)]
     letters, more = {}, 0
@@ -78,7 +81,7 @@ def tokenizer():
         letters[byte] = chr(byte if byte in plain else 256 + more)
         more += byte not in plain
     vocab = {letters[byte]: token for byte, token in TOKEN_OF.items()}
-    added = [{'id': token, 'content': text, 'special': True} for text, token in SPECIALS.items()]
+    added = [{'id': token, 'content': name, 'special': name in SPECIAL} for name, token in marks.items()]
     return json.dumps({'version': '1.0', 'added_tokens': added, 'model': {'type': 'BPE', 'vocab': vocab, 'merges': []}})
 
 
@@ -91,17 +94,17 @@ def text_of(tokens):
     return codecs.decode(b''.join(SAYS[token] for token in tokens if token != END), 'utf-8', 'replace')
 
 
-def talk(messages, effort=None):
+def talk(marks, messages, effort=None):
     """The prompt for a conversation of a system message and turns of a user and the model."""
     out = [START]
-    if effort is not None or messages[0][0] == 'system': out.append(SYSTEM)
+    if effort is not None or messages[0][0] == 'system': out.append(marks['<｜System｜>'])
     if effort is not None:
         out += tokens_of(f'Reasoning Effort: {effort} (range 1-100, the higher the value, the more thorough the '
                          'reasoning)\n\n')
     for at, (role, text) in enumerate(messages):
-        if role == 'user': out += [USER, *tokens_of(text), ASSISTANT]
+        if role == 'user': out += [marks['<｜User｜>'], *tokens_of(text), marks['<｜Assistant｜>']]
         last = at == len(messages) - 1
-        if role == 'user': out.append(THINK if effort is not None and last else THINK_END)
+        if role == 'user': out.append(marks['<think>' if effort is not None and last else '</think>'])
         if role == 'assistant': out += [*tokens_of(text), END]
         if role == 'system': out += tokens_of(text)
     return out
@@ -233,9 +236,9 @@ class Whole(unittest.TestCase):
             shutil.copy(ENGINE, self.home(rank) / 'ds41-run' / 'engine')
             (self.home(rank) / 'ds41-run' / 'engine').chmod(0o755)
             self.write(self.home(rank) / 'ds41-run' / 'mover', MOVER)
-            (packs / 'tokenizer.json').write_text(tokenizer())
             for name in ('pack_manifest.json', 'engram_hash_meta_1214.bin'): (packs / name).write_text(name)
             for name in (f'engram_L1_rank{rank}.bin', f'engram_L14_rank{rank}.bin'): (packs / name).write_text(name)
+        self.give(MARKS)
         # The nodes are one machine, so each rank needs an address of its own only in the list.
         self.settings = {
             'DS41_HOSTS': 'node0 node1 node2 node3', 'DS41_SSH': str(self.nodes / 'ssh'), 'NODES': str(self.nodes),
@@ -270,11 +273,19 @@ class Whole(unittest.TestCase):
                               capture_output=True, text=True, timeout=limit)
         return done.returncode, done.stdout + done.stderr
 
-    def start(self, words=FEW, bad=0, **settings):
-        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers."""
+    def give(self, marks):
+        """All ranks get a vocabulary with these marks."""
+        self.marks = marks
+        for rank in range(4):
+            (self.home(rank) / 'models' / 'ds41-pack-tp4' / 'tokenizer.json').write_text(tokenizer(marks))
+
+    def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, **settings):
+        """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. Of 100 drafts so many are
+        right and so many are missing, and `manner` is how the drafter says how sure it is (see `tests/play/mover.hpp`).
+        """
         for rank in range(4):
             (self.home(rank) / 'models' / 'ds41-pack-tp4' / f'rank{rank}.ds41').write_text(
-                f'toy {words} 639 4294967295 {bad} 1\n')
+                f'toy {words} 639 4294967295 {bad} 1 {right} {missing} {manner}\n')
         status, said = self.call('start.sh', **settings)
         self.assertEqual(status, 0, said + self.logs())
         self.assertIn('it answers', said)
@@ -438,7 +449,7 @@ class Whole(unittest.TestCase):
             if streams: body['stream_options'] = {'include_usage': True}
         else:
             turns = [('user', prompt)] if isinstance(prompt, str) else prompt
-            tokens = talk(turns, 75 if thinks else None)
+            tokens = talk(self.marks, turns, 75 if thinks else None)
             system = [text for role, text in turns if role == 'system']
             said = [{'role': role, 'content': text} for role, text in turns if role != 'system']
             if kind == 'chat':
@@ -493,6 +504,39 @@ class Whole(unittest.TestCase):
         self.assertEqual(self.numbers()['ds41_emitted_tokens_total'] - before['ds41_emitted_tokens_total'],
                          len(want.tokens))
         self.stop()
+
+    def test_marks_with_other_numbers(self):
+        # Neither those of DeepSeek's file nor the built-in ones. The engine has 0 and 1 for the start and the end of a
+        # text and 129264 for a part of an image as constants, as ds41-fast does.
+        fixed = (START, END, PAD, 129264)
+        self.give({name: token if token in fixed else token + (7 if token < 129000 else 1)
+                   for name, token in MARKS.items()})
+        self.start()
+        dice = random.Random(11)
+        for kind in 'text', 'chat', 'message':
+            for streams in False, True:
+                for thinks in (False, True) if kind != 'text' else (False,):
+                    with self.subTest(kind=kind, streams=streams, thinks=thinks):
+                        self.ask(dice, kind, streams, prompt=words(dice, 50), most=60, thinks=thinks)
+        turns = [('system', 'be kind'), ('user', 'yes?'), ('assistant', 'no'), ('user', 'why?')]
+        for kind in 'chat', 'message': self.ask(dice, kind, True, prompt=turns, most=60)
+        self.stop()
+
+    def test_drafts(self):
+        # Whatever the drafter says, the answers are the same.
+        for right, missing, manner in (100, 0, 0), (0, 0, 2), (50, 30, 3):
+            with self.subTest(right=right, missing=missing, manner=manner):
+                self.start(right=right, missing=missing, manner=manner)
+                self.ask(random.Random(12), 'text', True, prompt=words(random.Random(13), 40), most=600)
+                self.at_once(8, 2)
+                found = self.numbers()
+                drafts, taken = found['ds41_draft_tokens_total'], found['ds41_accepted_tokens_total']
+                print(f'right {right}: {drafts:.0f} drafts, {taken:.0f} taken, '
+                      f'{found["ds41_emitted_tokens_total"]:.0f} tokens', file=sys.stderr)
+                self.assertGreater(drafts, 0)
+                self.assertLessEqual(taken, drafts)
+                if right == 100: self.assertGreater(taken, 0.8 * drafts)
+                self.stop()
 
     def test_a_ring_of_cables(self):
         for rank in range(4):
