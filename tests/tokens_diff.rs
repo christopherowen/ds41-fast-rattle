@@ -795,11 +795,13 @@ struct Times<'a> {
     original: &'a BpeTokenizer1214,
     // The seconds that the program needs to load the file.
     load: f64,
+    // How many kinds of text took too long.
+    slow: std::cell::Cell<usize>,
 }
 
 impl Times<'_> {
     fn of<'a>(program: &'a str, file: &'a [u8], original: &'a BpeTokenizer1214) -> Times<'a> {
-        let mut times = Times { program, file, original, load: 0.0 };
+        let mut times = Times { program, file, original, load: 0.0, slow: Default::default() };
         times.load = least(5, || times.ours(&[], 0, &mut Vec::new()));
         times
     }
@@ -848,6 +850,7 @@ impl Times<'_> {
         }
         let shown = |times: [f64; 3]| times.map(|time| format!("{time:.2}")).join(" ");
         let slow = best[0][2] > 2.5 * best[0][0] + 0.1 || best[0][2] > 10.0 * best[1][2] + 0.1;
+        self.slow.set(self.slow.get() + slow as usize);
         let odd = best[1][2] > 2.5 * best[1][0] + 0.1;
         let note = if slow { "  TOO SLOW" } else if odd { "  the original grows too fast" } else { "" };
         println!("  {} | {} | {name}{note}", shown(best[0]), shown(best[1]));
@@ -948,6 +951,7 @@ fn model(count: usize, r: &mut Random, program: &str, path: &str, folder: &str) 
     times.grow("spaces before an end of a line", &|len| [&b" ".repeat(len - 1)[..], b"\n"].concat());
     times.grow("signs before a word", &|len| [&b"!".repeat(len - 1)[..], b"a"].concat());
     times.grow("a space and signs", &|len| [&b" "[..], &b"!".repeat(len - 1)].concat());
+    assert_eq!(times.slow.get(), 0, "some kinds of text take too long");
 }
 
 // Each has its own way through the code, and goes on for as long as wanted.

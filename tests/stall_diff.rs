@@ -9,8 +9,9 @@
 // or the same answer for it, but for pictures: nobody reads them here. It fails if the time of ours grows faster than
 // the bytes, or is more than ten times that of the original.
 //
-// With LARGE=1 it measures requests of 400 KB, of 100,000 tokens and of 32 MB. ONLY takes the kinds with this text in
-// their names.
+// With LARGE=1 it measures requests of 400 KB, of 100,000 tokens and of 32 MB. ONLY=one_word+digits takes the kinds
+// with one of these texts in their names. DESK=./desk_run also gives each request of 1 MB to a whole desk, which has a
+// small vocabulary of its own.
 #[cfg(test)]
 mod compares {
     use super::*;
@@ -45,6 +46,8 @@ mod compares {
     // How far the program goes with a request.
     const WAYS: [(u32, &str); 4] = [(1, "HTTP"), (2, "JSON"), (3, "messages"), (4, "tokens")];
     const PIECE: u32 = 65536;
+    // If 64 KB take longer, the larger requests are left out. The steps are those of 16 KB then.
+    const PATIENCE: f64 = 1.0;
 
     extern "C" {
         fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
@@ -55,6 +58,39 @@ mod compares {
         let (clock, mut time) = (if process == 0 { 2 } else { (!(process as i32) << 3) | 2 }, [0; 2]);
         assert_eq!(unsafe { clock_gettime(clock, &mut time) }, 0);
         time[0] as f64 + time[1] as f64 / 1e9
+    }
+
+    extern "C" {
+        fn getrusage(who: i32, used: *mut [i64; 18]) -> i32;
+    }
+
+    // The processor time of the programs that have ended, without what the system did for them.
+    fn used_by_ended() -> f64 {
+        let mut used = [0; 18];
+        assert_eq!(unsafe { getrusage(-1, &mut used) }, 0);
+        used[0] as f64 + used[1] as f64 / 1e6
+    }
+
+    // How long a desk needs for a game with these requests, in seconds. The game has room for any answer. Each request
+    // comes in pieces of 64 KB, the engine is asked, and the client takes its answer.
+    fn desk(program: &str, request: Option<&str>) -> f64 {
+        let words = |of: &[u32]| of.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<u8>>();
+        let mut steps = vec![words(&[0, 0])];
+        if let Some(request) = request {
+            for piece in request.as_bytes().chunks(PIECE as usize) {
+                steps.push([words(&[1, 0, 1, piece.len() as u32]), piece.to_vec()].concat());
+            }
+            steps.extend([words(&[4, 0]), words(&[2, 0, 1, 1 << 30])]);
+        }
+        let game = [words(&[1 << 30, 256, 0, steps.len() as u32]), steps.concat()].concat();
+        let before = used_by_ended();
+        let mut child = Command::new(program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || stdin.write_all(&game));
+        let done = child.wait_with_output().unwrap();
+        writer.join().unwrap().unwrap();
+        assert!(done.status.success(), "the desk failed: {}", done.status);
+        used_by_ended() - before
     }
 
     type Answer = (u32, Vec<u8>);
@@ -503,13 +539,23 @@ mod compares {
         let mut program = Program::start(&std::fs::read(&path).unwrap());
         let tokenizer = tokenizer1214::BpeTokenizer1214::from_hf_json(std::path::Path::new(&path)).unwrap();
         let only = std::env::var("ONLY").unwrap_or_default();
-        let kinds: Vec<Kind> = kinds().into_iter().filter(|kind| kind.0.contains(&only)).collect();
+        let wanted = |kind: &Kind| only.split('+').any(|name| kind.0.contains(&name.replace('_', " ")));
+        let kinds: Vec<Kind> = kinds().into_iter().filter(wanted).collect();
+        let desk_run = std::env::var("DESK").ok();
+        let desk_starts = desk_run.as_ref().map_or(0.0, |it| (0..3).map(|_| desk(it, None)).fold(f64::MAX, f64::min));
         if std::env::var("LARGE").is_ok() {
             return large(&mut program, &tokenizer, &kinds);
         }
         println!("Seconds for 16 times 64 KB, 4 times 256 KB and once 1 MB: ours | the original's | what: ours in ms");
         let mut slow = 0;
         for (name, make) in &kinds {
+            let [first, theirs] = both(&mut program, &tokenizer, (name, &make(1 << 16)), 1);
+            if first > PATIENCE {
+                let steps = steps(&mut program, &make(1 << 14));
+                println!("{first:.3} for 64 KB | {theirs:.3} | {name}: {steps}  TOO SLOW");
+                slow += 1;
+                continue;
+            }
             let mut best = [[f64::MAX; 2]; 3];
             let over = |best: &[[f64; 2]; 3]| {
                 best[2][0] > 2.5 * best[0][0] + 0.02 || best[2][0] > 10.0 * best[2][1] + 0.02
@@ -528,7 +574,12 @@ mod compares {
             let note = if over(&best) { "  TOO SLOW" } else { "" };
             let odd = if odd { "  the original grows too fast" } else { "" };
             slow += over(&best) as usize;
-            println!("{} | {} | {name}: {}{note}{odd}", row(0), row(1), steps(&mut program, &make(1 << 20)));
+            let large = make(1 << 20);
+            let by_desk = desk_run.as_ref().map_or(String::new(), |it| {
+                let time = (0..3).map(|_| desk(it, Some(&large))).fold(f64::MAX, f64::min) - desk_starts;
+                format!(", by the desk {:.0}", time * 1e3)
+            });
+            println!("{} | {} | {name}: {}{by_desk}{note}{odd}", row(0), row(1), steps(&mut program, &large));
         }
         println!("{} kinds with the same answers, {slow} of them too slow", kinds.len());
         assert_eq!(slow, 0);
@@ -536,6 +587,11 @@ mod compares {
 
     fn large(program: &mut Program, tokenizer: &tokenizer1214::BpeTokenizer1214, kinds: &[Kind]) {
         for (name, make) in kinds {
+            let first = program.ask(4, PIECE, &make(1 << 16)).1;
+            if first > PATIENCE {
+                println!("{name}: 64 KB take {first:.3} s already");
+                continue;
+            }
             // The size that gives about 100,000 tokens, by those of one with 1 MB.
             let tokens = program.ask(4, PIECE, &make(1 << 20)).0 .1.len() / 4;
             for size in [100_000 * (1 << 20) / tokens.max(1), 400 << 10, (32 << 20) - 4096] {
