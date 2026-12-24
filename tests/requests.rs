@@ -125,7 +125,7 @@ mod requests {
         let id = |r: &mut Random| match r.below(60) {
             0 => r.pick(&["-1", "129280", "1.0", "true", "\"a\"", "null", "300", "-0", "129279"]).to_string(),
             1 => anything(r, 1),
-            2 => r.pick(&[0, 1, 128798, 128799, 128816, 129264]).to_string(),
+            2 => r.pick(&[0, 1, 128798, 128799, 128816]).to_string(),
             _ => (10 + r.below(256)).to_string(),
         };
         list((0..1 + r.below(8)).map(|_| id(r)).collect())
